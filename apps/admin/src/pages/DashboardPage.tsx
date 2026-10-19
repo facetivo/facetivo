@@ -4,7 +4,7 @@ import { Avatar, Button, Card, EmptyState, RoleBadge, Spinner, StatusBadge } fro
 import { ArrowUpRightIcon, PlusIcon } from '../components/icons'
 import { useI18n } from '../i18n'
 import { api } from '../lib/api'
-import type { MessageKey } from '../i18n/messages'
+import type { MessageKey } from '../i18n/locales'
 
 export function DashboardPage() {
   const navigate = useNavigate()
@@ -53,8 +53,8 @@ export function DashboardPage() {
           <section>
             <div className="panel-header">
               <h2 className="panel-title">{t('dashboard.roleDistribution')}</h2>
-              <Link className="link-quiet" to="/roles">
-                {t('nav.roles')} <ArrowUpRightIcon size={12} />
+              <Link className="link-quiet" to="/access">
+                {t('nav.access')} <ArrowUpRightIcon size={12} />
               </Link>
             </div>
 

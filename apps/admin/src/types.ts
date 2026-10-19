@@ -1,4 +1,6 @@
-export type RoleKey = 'owner' | 'admin' | 'member'
+// Roles are rows, not a closed set: an owner can create new ones at runtime, so
+// the key is a string. The three built-ins keep their well-known keys.
+export type RoleKey = string
 export type UserStatus = 'active' | 'invited' | 'suspended'
 
 export interface User {
@@ -7,20 +9,53 @@ export interface User {
   email: string
   name: string
   role: RoleKey
+  roleRank: number
   status: UserStatus
+  mustChangePassword: boolean
+  // Filled for the signed-in account only.
+  permissions?: string[]
   lastLoginAt: string | null
   createdAt: string
   updatedAt: string
   version: number
 }
 
+export interface RoleTranslation {
+  name: string
+  description: string
+}
+
 export interface RoleInfo {
   key: RoleKey
   name: string
   description: string
+  translations: Record<string, RoleTranslation>
   rank: number
   builtin: boolean
+  isDefault: boolean
   memberCount: number
+  version: number
+}
+
+export interface CreateRolePayload {
+  key: string
+  name: string
+  description: string
+}
+
+export interface UpdateRolePayload {
+  name?: string
+  description?: string
+  isDefault?: boolean
+  expectedVersion: number
+}
+
+export interface Permission {
+  key: string
+  name: string
+  description: string
+  category: string
+  sortOrder: number
 }
 
 export interface Overview {

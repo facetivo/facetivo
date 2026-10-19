@@ -105,12 +105,6 @@ export function LoginPage() {
             {t('auth.continue')}
           </Button>
         </form>
-
-        {import.meta.env.DEV ? (
-          <p className="auth-hint">
-            {t('auth.seedHint')} <code>admin</code> / <code>facetivo-admin</code>
-          </p>
-        ) : null}
       </div>
 
       <IconButton

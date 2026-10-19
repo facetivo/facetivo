@@ -1,0 +1,522 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Avatar, Button, Field, Input, Modal, Spinner, Tabs, Toggle } from '../ui'
+import { PlusIcon } from '../icons'
+import { useI18n } from '../../i18n'
+import type { MessageKey } from '../../i18n/locales'
+import { ApiError, api } from '../../lib/api'
+import { useToast } from '../../state/toast'
+import { useAuth } from '../../state/auth'
+import type { RoleInfo, UpdateRolePayload, User } from '../../types'
+
+type Tab = 'members' | 'details' | 'permissions'
+
+export function RoleDialog({
+  open,
+  role,
+  onClose,
+}: {
+  open: boolean
+  role: RoleInfo | null
+  onClose: () => void
+}) {
+  const { t, permLabel, permDescription, errorText, fieldText } =
+    useI18n()
+  const { push } = useToast()
+  const { can } = useAuth()
+  const queryClient = useQueryClient()
+
+  const [tab, setTab] = useState<Tab>('members')
+  const [key, setKey] = useState('')
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const [isDefault, setIsDefault] = useState(false)
+  const [granted, setGranted] = useState<Set<string>>(new Set())
+  const [memberSearch, setMemberSearch] = useState('')
+  const [debouncedMemberSearch, setDebouncedMemberSearch] = useState('')
+  const [comboOpen, setComboOpen] = useState(false)
+  const [comboAnchor, setComboAnchor] = useState<DOMRect | null>(null)
+  const comboRef = useRef<HTMLDivElement>(null)
+  const [fields, setFields] = useState<Record<string, string>>({})
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  const permissionsQuery = useQuery({
+    queryKey: ['permissions'],
+    queryFn: api.permissions,
+    staleTime: 300_000,
+  })
+
+  const rolePermissionsQuery = useQuery({
+    queryKey: ['role-permissions', role?.key],
+    queryFn: () => api.rolePermissions(role!.key),
+    enabled: open && Boolean(role),
+  })
+
+  const candidates = useQuery({
+    queryKey: ['users', { q: debouncedMemberSearch, pageSize: 8 }],
+    queryFn: () => api.listUsers({ q: debouncedMemberSearch || undefined, pageSize: 8 }),
+    enabled: open && tab === 'members' && debouncedMemberSearch.length > 0,
+  })
+
+  const membersQuery = useQuery({
+    queryKey: ['role-members', role?.key],
+    queryFn: () => api.roleMembers(role!.key),
+    enabled: open && Boolean(role) && tab === 'members',
+  })
+
+  useEffect(() => {
+    if (!open) return
+    setTab(role ? 'members' : 'details')
+    setKey(role?.key ?? '')
+    setName(role?.name ?? '')
+    setDescription(role?.description ?? '')
+    setIsDefault(role?.isDefault ?? false)
+    setMemberSearch('')
+    setDebouncedMemberSearch('')
+    setFields({})
+    setError('')
+    setSaving(false)
+  }, [open, role])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedMemberSearch(memberSearch.trim()), 240)
+    return () => window.clearTimeout(timer)
+  }, [memberSearch])
+
+  // The bubble is portalled out of the dialog: .modal clips its overflow, so an
+  // absolutely positioned list would be cut at the dialog edge. It re-measures on
+  // scroll and resize for the same reason a dropdown inside a scroll box does.
+  useEffect(() => {
+    if (!comboOpen) {
+      setComboAnchor(null)
+      return
+    }
+    const measure = () => {
+      const rect = comboRef.current?.getBoundingClientRect()
+      if (rect) setComboAnchor(rect)
+    }
+    measure()
+    window.addEventListener('scroll', measure, true)
+    window.addEventListener('resize', measure)
+    return () => {
+      window.removeEventListener('scroll', measure, true)
+      window.removeEventListener('resize', measure)
+    }
+  }, [comboOpen])
+
+  useEffect(() => {
+    if (!rolePermissionsQuery.data) return
+    setGranted(new Set(rolePermissionsQuery.data.items))
+  }, [rolePermissionsQuery.data])
+
+  const canAssign = can('users:update')
+  const memberIds = new Set((membersQuery.data?.items ?? []).map((member) => member.id))
+  const matched = candidates.data?.items ?? []
+  const suggestions = matched.filter(
+    (candidate) => candidate.role !== role?.key && !memberIds.has(candidate.id),
+  )
+
+  // Membership is a property of the account, so "adding" here is the same write
+  // as changing a role in the user drawer — issued from the side the operator is
+  // already looking at.
+  const assignMutation = useMutation({
+    mutationFn: (candidate: User) =>
+      api.updateUser(candidate.id, { role: role!.key, expectedVersion: candidate.version }),
+    onSuccess: (_result, candidate) => {
+      push('success', t('access.memberAssigned'), candidate.name)
+      setMemberSearch('')
+      queryClient.invalidateQueries({ queryKey: ['role-members', role?.key] })
+      queryClient.invalidateQueries({ queryKey: ['users'] })
+      queryClient.invalidateQueries({ queryKey: ['overview'] })
+    },
+    onError: (err) => {
+      push('error', t('access.roleSaveFailed'), errorText(err))
+    },
+  })
+
+  const lockedIdentity = Boolean(role?.builtin)
+  const detailsDirty =
+    Boolean(role) &&
+    (name.trim() !== role!.name ||
+      description.trim() !== role!.description ||
+      isDefault !== role!.isDefault)
+  const originalPermissions = useMemo(
+    () => new Set(rolePermissionsQuery.data?.items ?? []),
+    [rolePermissionsQuery.data],
+  )
+  const permissionsDirty =
+    granted.size !== originalPermissions.size ||
+    [...granted].some((item) => !originalPermissions.has(item))
+
+  const permissionGroups = useMemo(() => {
+    const items = permissionsQuery.data?.items ?? []
+    const byCategory = new Map<string, typeof items>()
+    for (const item of items) {
+      const bucket = byCategory.get(item.category) ?? []
+      bucket.push(item)
+      byCategory.set(item.category, bucket)
+    }
+    return [...byCategory.entries()].map(([category, groupItems]) => ({
+      category,
+      items: groupItems,
+    }))
+  }, [permissionsQuery.data])
+
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ['roles'] })
+    queryClient.invalidateQueries({ queryKey: ['role-permissions'] })
+    queryClient.invalidateQueries({ queryKey: ['overview'] })
+  }
+
+  const saveDetails = async () => {
+    if (!role) {
+      if (!key.trim()) {
+        setFields({ key: t('drawer.nameRequired') })
+        return
+      }
+      if (!name.trim()) {
+        setFields({ name: t('drawer.nameRequired') })
+        return
+      }
+      setSaving(true)
+      setError('')
+      try {
+        await api.createRole({
+          key: key.trim().toLowerCase(),
+          name: name.trim(),
+          description: description.trim(),
+        })
+        push('success', t('access.roleCreated'), name.trim())
+        refresh()
+        onClose()
+      } catch (err) {
+        if (err instanceof ApiError) {
+          setError(errorText(err))
+          setFields(fieldText(err))
+        } else {
+          setError(t('access.roleSaveFailed'))
+        }
+      } finally {
+        setSaving(false)
+      }
+      return
+    }
+
+    if (!name.trim()) {
+      setFields({ name: t('drawer.nameRequired') })
+      return
+    }
+    setSaving(true)
+    setError('')
+    try {
+      const payload: UpdateRolePayload = { expectedVersion: role.version }
+      if (name.trim() !== role.name) payload.name = name.trim()
+      if (description.trim() !== role.description) payload.description = description.trim()
+      if (isDefault !== role.isDefault) payload.isDefault = isDefault
+      if (Object.keys(payload).length > 1) {
+        await api.updateRole(role.key, payload)
+        push('success', t('access.roleUpdated'), name.trim())
+      }
+      refresh()
+      onClose()
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(errorText(err))
+        setFields(fieldText(err))
+      } else {
+        setError(t('access.roleSaveFailed'))
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const savePermissions = async () => {
+    if (!role) return
+    setSaving(true)
+    setError('')
+    try {
+      await api.setRolePermissions(role.key, {
+        permissions: [...granted],
+        expectedVersion: role.version,
+      })
+      push('success', t('access.permissionsSaved'), role.name)
+      refresh()
+      onClose()
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(errorText(err))
+        setFields(fieldText(err))
+      } else {
+        setError(t('access.roleSaveFailed'))
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const canSave =
+    tab === 'details' ? (role ? detailsDirty : Boolean(key.trim() && name.trim())) : permissionsDirty
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      size="wide"
+      title={role ? t('access.editRole') : t('access.createRole')}
+      description={role ? role.description || role.key : undefined}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>
+            {t('common.cancel')}
+          </Button>
+          {tab === 'members' ? null : (
+            <Button
+              variant="primary"
+              loading={saving}
+              disabled={!canSave}
+              onClick={tab === 'permissions' ? savePermissions : saveDetails}
+            >
+              {role ? t('common.saveChanges') : t('access.createRole')}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <div className="dialog-stack">
+        {role ? (
+          <Tabs
+            value={tab}
+            onChange={(value) => setTab(value)}
+            label={t('access.editRole')}
+            items={[
+              { value: 'members', label: t('access.tabMembers') },
+              { value: 'details', label: t('access.tabDetails') },
+              { value: 'permissions', label: t('access.tabPermissions') },
+            ]}
+          />
+        ) : null}
+
+        {tab === 'members' && role ? (
+          <>
+            {/* Membership here is a property of the account, so adding someone
+                means changing their role — the same write the user drawer does,
+                from the side an operator is already looking at. */}
+            {canAssign ? (
+              <div className="search-box" ref={comboRef}>
+                <input
+                  className="search-input"
+                  placeholder={t('access.addMember')}
+                  value={memberSearch}
+                  onChange={(event) => {
+                    setMemberSearch(event.target.value)
+                    setComboOpen(true)
+                  }}
+                  onFocus={() => setComboOpen(true)}
+                  onBlur={() => window.setTimeout(() => setComboOpen(false), 150)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') setComboOpen(false)
+                  }}
+                  aria-label={t('access.addMember')}
+                />
+              </div>
+            ) : null}
+
+            {membersQuery.isPending ? (
+              <div className="panel-loading">
+                <Spinner />
+              </div>
+            ) : (membersQuery.data?.items ?? []).length === 0 ? (
+              <p className="field-hint">
+                {canAssign ? t('access.addMemberHint') : t('access.noMembers')}
+              </p>
+            ) : (
+              <>
+                <p className="list-label">
+                  {t('access.memberCount', { count: (membersQuery.data?.items ?? []).length })}
+                </p>
+                <div className="member-list-box">
+                  {(membersQuery.data?.items ?? []).map((member) => (
+                    <div className="member-list-row" key={member.id}>
+                      <div className="member-list-identity">
+                        <Avatar name={member.name} size={22} />
+                        <div className="member-list-text">
+                          <span className="member-list-name">{member.name}</span>
+                          <span className="member-list-meta">
+                            {member.email || `@${member.username}`}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+            
+            {comboOpen && comboAnchor && memberSearch.trim()
+              ? createPortal(
+                  <div
+                    className="combo-popover"
+                    style={{
+                      top: comboAnchor.bottom + 4,
+                      left: comboAnchor.left,
+                      width: comboAnchor.width,
+                    }}
+                    role="listbox"
+                  >
+                    {candidates.isPending ? (
+                      <p className="combo-empty">{t('access.searching')}</p>
+                    ) : suggestions.length === 0 ? (
+                      <p className="combo-empty">
+                        {matched.length > 0
+                          ? t('access.allMembers')
+                          : t('groups.noCandidates', { query: memberSearch.trim() })}
+                      </p>
+                    ) : (
+                      suggestions.map((candidate) => (
+                        <button
+                          key={candidate.id}
+                          type="button"
+                          role="option"
+                          className="access-pick"
+                          disabled={assignMutation.isPending}
+                          // Keep focus in the input so the bubble does not close
+                          // before the click lands.
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => {
+                            setComboOpen(false)
+                            assignMutation.mutate(candidate)
+                          }}
+                        >
+                          <Avatar name={candidate.name} size={22} />
+                          <span className="access-pick-name">{candidate.name}</span>
+                          <span className="cell-handle">@{candidate.username}</span>
+                          <PlusIcon size={13} />
+                        </button>
+                      ))
+                    )}
+                  </div>,
+                  document.body,
+                )
+              : null}
+
+          </>
+        ) : null}
+
+        {tab === 'details' ? (
+          <>
+            {!role ? (
+              <Field
+                label={t('access.roleKey')}
+                htmlFor="role-key"
+                hint={t('access.roleKeyHint')}
+                error={fields.key}
+              >
+                <Input
+                  id="role-key"
+                  value={key}
+                  invalid={Boolean(fields.key)}
+                  onChange={(event) => setKey(event.target.value)}
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                />
+              </Field>
+            ) : null}
+
+            <Field label={t('access.roleName')} htmlFor="role-name" error={fields.name}>
+              <Input
+                id="role-name"
+                value={role ? role.name : name}
+                invalid={Boolean(fields.name)}
+                disabled={lockedIdentity}
+                onChange={(event) => setName(event.target.value)}
+                autoComplete="off"
+              />
+            </Field>
+
+            <Field label={t('access.roleDesc')} htmlFor="role-desc" error={fields.description}>
+              <Input
+                id="role-desc"
+                value={role ? role.description : description}
+                invalid={Boolean(fields.description)}
+                disabled={lockedIdentity}
+                onChange={(event) => setDescription(event.target.value)}
+                autoComplete="off"
+              />
+            </Field>
+
+            {role && lockedIdentity ? (
+              <p className="field-hint">{t('access.builtinLocked')}</p>
+            ) : null}
+
+            {role ? (
+              <div className="detail-row" title={t('access.defaultHint')}>
+                <span>{t('access.defaultRole')}</span>
+                <Toggle
+                  checked={isDefault}
+                  onChange={setIsDefault}
+                  label={t('access.defaultRole')}
+                />
+              </div>
+            ) : (
+              <p className="field-hint">{t('access.rankAuto')}</p>
+            )}
+          </>
+        ) : null}
+
+        {tab === 'permissions' && role ? (
+          <>
+            <p className="field-hint">{t('access.permissionsHint')}</p>
+            {permissionGroups.map((group) => (
+              <div className="permission-group" key={group.category}>
+                <p className="permission-group-title">
+                  {t(`perm.category.${group.category}` as MessageKey)}
+                </p>
+                <div className="permission-list">
+                  {group.items.map((permission) => {
+                    const checked = granted.has(permission.key)
+                    return (
+                      <label className="permission-row" key={permission.key}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={saving}
+                          onChange={() =>
+                            setGranted((current) => {
+                              const next = new Set(current)
+                              if (next.has(permission.key)) next.delete(permission.key)
+                              else next.add(permission.key)
+                              return next
+                            })
+                          }
+                        />
+                        <span className="permission-text">
+                          <span className="permission-name">
+                            {permLabel(permission.key, permission.name)}
+                          </span>
+                          <span className="permission-desc">
+                            {permDescription(permission.key, permission.description)}
+                          </span>
+                        </span>
+                      </label>
+                    )
+                  })}
+                </div>
+              </div>
+            ))}
+          </>
+        ) : null}
+
+        {error ? (
+          <p className="field-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {fields.permissions ? <p className="field-error">{fields.permissions}</p> : null}
+      </div>
+    </Modal>
+  )
+}

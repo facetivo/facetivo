@@ -1,4 +1,4 @@
-import type { Locale } from '../i18n/locale'
+import type { Locale } from '../i18n/locales'
 
 const tags: Record<Locale, string> = { en: 'en-US', zh: 'zh-CN' }
 

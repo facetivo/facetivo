@@ -15,12 +15,17 @@ type API struct {
 	cfg       config.Config
 	users     *service.UserService
 	groups    *service.GroupService
+	roles     *service.RoleService
 	issuer    *auth.Issuer
 	startedAt time.Time
 }
 
-func New(cfg config.Config, users *service.UserService, groups *service.GroupService, issuer *auth.Issuer) *API {
-	return &API{cfg: cfg, users: users, groups: groups, issuer: issuer, startedAt: time.Now()}
+func New(cfg config.Config, users *service.UserService, groups *service.GroupService,
+	roles *service.RoleService, issuer *auth.Issuer) *API {
+	return &API{
+		cfg: cfg, users: users, groups: groups, roles: roles,
+		issuer: issuer, startedAt: time.Now(),
+	}
 }
 
 func (a *API) Router() http.Handler {
@@ -60,6 +65,13 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("POST /api/users/{userID}/password", a.requireAuth(a.handleResetPassword))
 
 	mux.Handle("GET /api/roles", a.requireAuth(a.handleListRoles))
+	mux.Handle("POST /api/roles", a.requireAuth(a.handleCreateRole))
+	mux.Handle("PATCH /api/roles/{roleKey}", a.requireAuth(a.handleUpdateRole))
+	mux.Handle("DELETE /api/roles/{roleKey}", a.requireAuth(a.handleDeleteRole))
+	mux.Handle("GET /api/roles/{roleKey}/permissions", a.requireAuth(a.handleListRolePermissions))
+	mux.Handle("PUT /api/roles/{roleKey}/permissions", a.requireAuth(a.handleSetRolePermissions))
+	mux.Handle("GET /api/roles/{roleKey}/members", a.requireAuth(a.handleListRoleMembers))
+	mux.Handle("GET /api/permissions", a.requireAuth(a.handleListPermissions))
 
 	mux.Handle("GET /api/groups", a.requireAuth(a.handleListGroups))
 	mux.Handle("POST /api/groups", a.requireAuth(a.handleCreateGroup))

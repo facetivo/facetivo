@@ -72,6 +72,11 @@ func (c Config) Validate() error {
 	if c.IsProduction() && c.JWTSecret == "dev-only-insecure-secret-change-me" {
 		return fmt.Errorf("APP_JWT_SECRET must be set in production")
 	}
+	// The seeded owner is the one account that cannot be recovered through the
+	// console, so a known password must never survive into production.
+	if c.IsProduction() && c.BootstrapPassword == "facetivo-admin" {
+		return fmt.Errorf("APP_BOOTSTRAP_PASSWORD must be set in production")
+	}
 	if len(c.Roles) == 0 {
 		return fmt.Errorf("APP_ROLES resolved to no roles (supported: %s)", strings.Join(SupportedRoles, ", "))
 	}

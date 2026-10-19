@@ -3,15 +3,11 @@ import type { ReactNode } from 'react'
 import { ApiError } from '../lib/api'
 import { formatDate, formatDateTime, relativeTime } from '../lib/format'
 import type { UserStatus } from '../types'
-import { isLocale } from './locale'
-import type { Locale } from './locale'
-import { en, zh } from './messages'
-import type { MessageKey, MessageParams } from './messages'
+import { catalogs, defaultLocale, isLocale } from './locales'
+import type { Locale, MessageKey, MessageParams } from './locales'
 
-const catalogs: Record<Locale, Record<MessageKey, string>> = { en, zh }
 const STORAGE_KEY = 'facetivo.locale'
 
-const roleKeys = ['owner', 'admin', 'member']
 
 // Stable API error codes → message keys. Anything unmapped falls back to the
 // server text, which stays English until the API localises itself.
@@ -46,6 +42,8 @@ const fieldKeys: Record<string, MessageKey> = {
   'This account no longer exists.': 'groups.memberGone',
 }
 
+// Falls back to the language tag prefix, so zh-CN/zh-TW both land on zh and any
+// future locale works without touching this function.
 function storedLocale(): Locale {
   try {
     const value = localStorage.getItem(STORAGE_KEY)
@@ -53,11 +51,11 @@ function storedLocale(): Locale {
   } catch {
     // Private mode: fall through to the browser preference.
   }
-  return (navigator.language ?? '').toLowerCase().startsWith('zh') ? 'zh' : 'en'
-}
-
-function isRoleKey(value: string): boolean {
-  return roleKeys.includes(value)
+  const tag = (navigator.language ?? '').toLowerCase()
+  const match = (Object.keys(catalogs) as Locale[]).find(
+    (candidate) => candidate !== defaultLocale && tag.startsWith(candidate),
+  )
+  return match ?? defaultLocale
 }
 
 function interpolate(template: string, params?: MessageParams): string {
@@ -74,8 +72,8 @@ export interface I18n {
   date: (value: string | null) => string
   dateTime: (value: string | null) => string
   relative: (value: string | null) => string
-  roleLabel: (key: string, fallback?: string) => string
-  roleDescription: (key: string, fallback: string) => string
+  permLabel: (key: string, fallback: string) => string
+  permDescription: (key: string, fallback: string) => string
   statusLabel: (status: UserStatus) => string
   errorText: (error: unknown) => string
   fieldText: (error: unknown) => Record<string, string>
@@ -96,7 +94,8 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   }, [locale])
 
   const t = useCallback(
-    (key: MessageKey, params?: MessageParams) => interpolate(catalogs[locale][key], params),
+    (key: MessageKey, params?: MessageParams) =>
+      interpolate(catalogs[locale].messages[key], params),
     [locale],
   )
 
@@ -111,19 +110,26 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     [locale, t],
   )
 
-  const roleLabel = useCallback(
-    (key: string, fallback?: string) =>
-      isRoleKey(key) ? t(`role.${key}` as MessageKey) : (fallback ?? key),
-    [t],
-  )
-
-  const roleDescription = useCallback(
-    (key: string, fallback: string) =>
-      isRoleKey(key) ? t(`role.${key}.description` as MessageKey) : fallback,
-    [t],
-  )
-
   const statusLabel = useCallback((status: UserStatus) => t(`status.${status}` as MessageKey), [t])
+
+  // Capability keys are `resource:action`; the catalog spells them
+  // `perm.resource.action`. Deriving the id here means a new capability only
+  // needs its two catalog entries, not a registration in a third place.
+  const permLabel = useCallback(
+    (key: string, fallback: string) => {
+      const id = `perm.${key.replace(':', '.')}` as MessageKey
+      return catalogs[locale].messages[id] ?? fallback
+    },
+    [locale],
+  )
+
+  const permDescription = useCallback(
+    (key: string, fallback: string) => {
+      const id = `perm.${key.replace(':', '.')}.desc` as MessageKey
+      return catalogs[locale].messages[id] ?? fallback
+    },
+    [locale],
+  )
 
   const errorText = useCallback(
     (error: unknown) => {
@@ -157,13 +163,24 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       date,
       dateTime,
       relative,
-      roleLabel,
-      roleDescription,
+      permLabel,
+      permDescription,
       statusLabel,
       errorText,
       fieldText,
     }),
-    [locale, t, date, dateTime, relative, roleLabel, roleDescription, statusLabel, errorText, fieldText],
+    [
+      locale,
+      t,
+      date,
+      dateTime,
+      relative,
+      permLabel,
+      permDescription,
+      statusLabel,
+      errorText,
+      fieldText,
+    ],
   )
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>

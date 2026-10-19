@@ -1,0 +1,158 @@
+import { useMemo, useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Button, EmptyState, IconButton, Modal, Spinner } from '../ui'
+import { PlusIcon, SearchIcon, TrashIcon } from '../icons'
+import { useI18n } from '../../i18n'
+import { api } from '../../lib/api'
+import { useAuth } from '../../state/auth'
+import { useRoles } from '../../state/roles'
+import { useToast } from '../../state/toast'
+import type { RoleInfo } from '../../types'
+import { RoleDialog } from './RoleDialog'
+
+export function RolesTab() {
+  const { t, errorText } = useI18n()
+  const { roles, isPending, name, description } = useRoles()
+  const { can } = useAuth()
+  const { push } = useToast()
+  const queryClient = useQueryClient()
+
+  const [search, setSearch] = useState('')
+  const [creating, setCreating] = useState(false)
+  const [editTarget, setEditTarget] = useState<RoleInfo | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<RoleInfo | null>(null)
+
+  const canManage = can('roles:update')
+
+  const deleteMutation = useMutation({
+    mutationFn: (target: RoleInfo) => api.deleteRole(target.key, target.version),
+    onSuccess: (_data, target) => {
+      push('success', t('access.roleDeleted'), target.name)
+      setDeleteTarget(null)
+      queryClient.invalidateQueries({ queryKey: ['roles'] })
+      queryClient.invalidateQueries({ queryKey: ['overview'] })
+    },
+    onError: (error) => {
+      push('error', t('access.roleSaveFailed'), errorText(error))
+    },
+  })
+
+  const filtered = useMemo(() => {
+    const all = roles
+    const query = search.trim().toLowerCase()
+    if (!query) return all
+    return all.filter(
+      (role) =>
+        role.key.includes(query) ||
+        role.name.toLowerCase().includes(query) ||
+        role.description.toLowerCase().includes(query),
+    )
+  }, [roles, search])
+
+  return (
+    <div className="access-tab">
+      <div className="access-toolbar">
+        <div className="search-box">
+          <SearchIcon size={15} className="search-icon" />
+          <input
+            className="search-input"
+            placeholder={t('access.searchRoles')}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            aria-label={t('access.searchRoles')}
+          />
+        </div>
+        <Button
+          variant="secondary"
+          icon={<PlusIcon size={13} />}
+          disabled={!canManage}
+          title={canManage ? undefined : t('access.ownersOnly')}
+          onClick={() => setCreating(true)}
+        >
+          {t('access.createRole')}
+        </Button>
+      </div>
+
+      {isPending ? (
+        <div className="panel-loading">
+          <Spinner />
+        </div>
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          title={search ? t('access.noResults') : t('access.rolesEmpty')}
+          description={search ? '' : t('access.roleRankHint')}
+        />
+      ) : (
+        <div className="access-list">
+          {filtered.map((role) => (
+            <div
+              className="access-row"
+              key={role.key}
+              onClick={() => canManage && setEditTarget(role)}
+            >
+              <button
+                type="button"
+                className="access-row-main"
+                disabled={!canManage}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setEditTarget(role)
+                }}
+              >
+                <span className="access-row-name">
+                  {name(role.key)}
+                  {role.isDefault ? (
+                    <span className="access-chip access-chip-accent">
+                      {t('access.defaultBadge')}
+                    </span>
+                  ) : null}
+                  {role.builtin ? <span className="access-chip">{t('access.systemRole')}</span> : null}
+                </span>
+                <span className="access-row-meta">
+                  {description(role.key) || role.key}
+                </span>
+              </button>
+              {canManage && !role.builtin ? (
+                <IconButton
+                  label={`${t('common.delete')} ${name(role.key)}`}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    setDeleteTarget(role)
+                  }}
+                >
+                  <TrashIcon size={14} />
+                </IconButton>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      )}
+
+      <RoleDialog open={creating} role={null} onClose={() => setCreating(false)} />
+      <RoleDialog open={Boolean(editTarget)} role={editTarget} onClose={() => setEditTarget(null)} />
+
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title={t('access.deleteRoleTitle')}
+        description={deleteTarget?.name}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              loading={deleteMutation.isPending}
+              onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget)}
+            >
+              {t('common.delete')}
+            </Button>
+          </>
+        }
+      >
+        <p className="modal-copy">{t('access.deleteRoleBody')}</p>
+      </Modal>
+    </div>
+  )
+}

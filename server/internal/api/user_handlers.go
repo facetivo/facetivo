@@ -101,7 +101,7 @@ func (a *API) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleListRoles(w http.ResponseWriter, r *http.Request) {
-	roles, err := a.users.Roles(r.Context())
+	roles, err := a.roles.List(r.Context(), httpx.Locale(r))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

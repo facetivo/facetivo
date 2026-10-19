@@ -94,11 +94,19 @@ func (s *UserService) Create(ctx context.Context, actor *domain.User, in CreateU
 	}
 
 	if in.Role == "" {
-		in.Role = domain.RoleMember
+		// A new account gets the default role, so onboarding does not require an
+		// admin to hand out a role first.
+		if fallback, err := s.store.DefaultRole(ctx); err == nil {
+			in.Role = domain.Role(fallback.Key)
+		} else {
+			in.Role = domain.RoleMember
+		}
 	}
-	if !in.Role.Valid() {
+	grantedRank, roleExists := s.roleRank(ctx, in.Role)
+	switch {
+	case !roleExists:
 		fields["role"] = "Unknown role."
-	} else if in.Role.Rank() >= actor.Role.Rank() && actor.Role != domain.RoleOwner {
+	case grantedRank <= actor.RankOf() && actor.RankOf() > domain.RoleOwner.Rank():
 		fields["role"] = "You cannot grant a role at or above your own."
 	}
 
@@ -120,6 +128,7 @@ func (s *UserService) Create(ctx context.Context, actor *domain.User, in CreateU
 
 	user, err := s.store.Create(ctx, store.CreateParams{
 		Username: username, Email: email, Name: name, PasswordHash: hash, Role: in.Role, Status: in.Status,
+		MustChangePassword: true,
 	})
 	if errors.Is(err, store.ErrUsernameTaken) {
 		return nil, httpx.ValidationError(map[string]string{"username": "This username is taken."})
@@ -148,8 +157,15 @@ func (s *UserService) Update(ctx context.Context, actor *domain.User, id string,
 	if err != nil {
 		return nil, err
 	}
-	if err := s.assertCanManage(actor, target); err != nil {
+	if err := s.assertCanManage(ctx, actor, target, domain.PermUsersUpdate); err != nil {
 		return nil, err
+	}
+	// Editing a name and flipping someone's access are different powers, so a
+	// status change asks for its own grant on top of the edit one.
+	if in.Status != nil && *in.Status != target.Status {
+		if err := requireCapability(ctx, s.store, actor, domain.PermUsersSuspend); err != nil {
+			return nil, err
+		}
 	}
 	if actor.ID == target.ID && in.Role != nil && *in.Role != target.Role {
 		return nil, httpx.NewError(http.StatusForbidden, "self_role_change", "You cannot change your own role.")
@@ -183,8 +199,14 @@ func (s *UserService) Update(ctx context.Context, actor *domain.User, id string,
 			in.Name = &name
 		}
 	}
-	if in.Role != nil && !in.Role.Valid() {
-		fields["role"] = "Unknown role."
+	var grantedRank int
+	if in.Role != nil {
+		rank, exists := s.roleRank(ctx, *in.Role)
+		if !exists {
+			fields["role"] = "Unknown role."
+		} else {
+			grantedRank = rank
+		}
 	}
 	if in.Status != nil && !in.Status.Valid() {
 		fields["status"] = "Unknown status."
@@ -193,7 +215,7 @@ func (s *UserService) Update(ctx context.Context, actor *domain.User, id string,
 		return nil, httpx.ValidationError(fields)
 	}
 
-	if in.Role != nil && in.Role.Rank() >= actor.Role.Rank() && actor.Role != domain.RoleOwner {
+	if in.Role != nil && grantedRank <= actor.RankOf() && actor.RankOf() > domain.RoleOwner.Rank() {
 		return nil, httpx.NewError(http.StatusForbidden, "role_escalation", "You cannot grant a role at or above your own.")
 	}
 	losesOwnership := in.Role != nil && *in.Role != domain.RoleOwner && target.Role == domain.RoleOwner
@@ -239,7 +261,7 @@ func (s *UserService) Delete(ctx context.Context, actor *domain.User, id string,
 	if actor.ID == target.ID {
 		return httpx.NewError(http.StatusForbidden, "self_delete", "You cannot delete your own account.")
 	}
-	if err := s.assertCanManage(actor, target); err != nil {
+	if err := s.assertCanManage(ctx, actor, target, domain.PermUsersDelete); err != nil {
 		return err
 	}
 	if err := s.assertNotLastOwner(ctx, target); err != nil {
@@ -280,17 +302,22 @@ func (s *UserService) ChangePassword(ctx context.Context, actor *domain.User, cu
 	if err != nil {
 		return err
 	}
-	if !auth.VerifyPassword(account.PasswordHash, current) {
-		return httpx.ValidationError(map[string]string{"currentPassword": "Current password is incorrect."})
+	// A password that was issued rather than chosen is proven by the session: the
+	// account is mid-onboarding, and asking for the password it was just given
+	// adds nothing. Everyone else still has to confirm the current one.
+	if !account.MustChangePassword {
+		if !auth.VerifyPassword(account.PasswordHash, current) {
+			return httpx.ValidationError(map[string]string{"currentPassword": "Current password is incorrect."})
+		}
 	}
-	if current == next {
+	if auth.VerifyPassword(account.PasswordHash, next) {
 		return httpx.ValidationError(map[string]string{"newPassword": "Choose a different password."})
 	}
 	hash, err := auth.HashPassword(next)
 	if err != nil {
 		return httpx.ValidationError(map[string]string{"newPassword": err.Error()})
 	}
-	if err := s.store.UpdatePassword(ctx, actor.ID, hash); err != nil {
+	if err := s.store.UpdatePassword(ctx, actor.ID, hash, false); err != nil {
 		return err
 	}
 	httpx.Logger(ctx).Info("password changed", "user_id", actor.ID)
@@ -306,14 +333,14 @@ func (s *UserService) ResetPassword(ctx context.Context, actor *domain.User, id 
 	if err != nil {
 		return err
 	}
-	if err := s.assertCanManage(actor, target); err != nil {
+	if err := s.assertCanManage(ctx, actor, target, domain.PermUsersUpdate); err != nil {
 		return err
 	}
 	hash, err := auth.HashPassword(in.Password)
 	if err != nil {
 		return httpx.ValidationError(map[string]string{"password": err.Error()})
 	}
-	if err := s.store.UpdatePassword(ctx, id, hash); err != nil {
+	if err := s.store.UpdatePassword(ctx, id, hash, true); err != nil {
 		return err
 	}
 	httpx.Logger(ctx).Info("password reset by admin", "actor_id", actor.ID, "user_id", id)
@@ -365,6 +392,7 @@ func (s *UserService) Bootstrap(ctx context.Context, username, email, password, 
 	user, err := s.store.Create(ctx, store.CreateParams{
 		Username: username, Email: email, Name: name, PasswordHash: hash,
 		Role: domain.RoleOwner, Status: domain.StatusActive,
+		MustChangePassword: true,
 	})
 	if errors.Is(err, store.ErrUsernameTaken) || errors.Is(err, store.ErrEmailTaken) {
 		// Another instance won the race and created the same owner.
@@ -394,17 +422,31 @@ func validateHandle(handle string) string {
 	return ""
 }
 
-func (s *UserService) assertCanManage(actor, target *domain.User) error {
-	if actor.Role != domain.RoleOwner && actor.Role != domain.RoleAdmin {
-		return httpx.ErrForbidden
+func (s *UserService) assertCanManage(ctx context.Context, actor, target *domain.User, permission string) error {
+	if err := requireCapability(ctx, s.store, actor, permission); err != nil {
+		return err
 	}
-	if target.Role.Rank() > actor.Role.Rank() {
+	// Smaller rank sits higher: a target with a smaller number outranks the actor.
+	if target.RankOf() < actor.RankOf() {
 		return httpx.NewError(http.StatusForbidden, "insufficient_rank", "You cannot manage a user with a higher role.")
 	}
-	if target.Role.Rank() == actor.Role.Rank() && actor.Role != domain.RoleOwner {
+	if target.RankOf() == actor.RankOf() && actor.RankOf() > domain.RoleOwner.Rank() {
 		return httpx.NewError(http.StatusForbidden, "insufficient_rank", "You cannot manage a peer with the same role.")
 	}
 	return nil
+}
+
+// roleRank resolves a role key against the table. It exists so granting a role
+// validates against the same rows the permission checks read.
+func (s *UserService) roleRank(ctx context.Context, role domain.Role) (int, bool) {
+	if role == "" {
+		return 0, false
+	}
+	info, err := s.store.GetRole(ctx, string(role))
+	if err != nil {
+		return 0, false
+	}
+	return info.Rank, true
 }
 
 func (s *UserService) assertNotLastOwner(ctx context.Context, target *domain.User) error {

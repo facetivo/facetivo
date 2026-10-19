@@ -27,9 +27,9 @@ import type { CreateUserPayload, UpdateUserPayload, User } from '../types'
 const PAGE_SIZE = 20
 
 export function UsersPage() {
-  const { user: actor, applyUser } = useAuth()
+  const { user: actor, applyUser, can } = useAuth()
   const { push } = useToast()
-  const { t, date, relative, roleLabel, errorText } = useI18n()
+  const { t, date, relative, errorText } = useI18n()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -217,7 +217,7 @@ export function UsersPage() {
                     setPage(1)
                   }}
                 >
-                  {roleLabel(role.key, role.name)}
+                  {role.name}
                 </button>
               ))}
             </div>
@@ -244,7 +244,12 @@ export function UsersPage() {
           </div>
 
           <div className="toolbar-actions">
-            <Button variant="primary" icon={<PlusIcon size={15} />} onClick={() => setCreating(true)}>
+            <Button
+              variant="primary"
+              icon={<PlusIcon size={15} />}
+              disabled={!can('users:create')}
+              onClick={() => setCreating(true)}
+            >
               {t('users.add')}
             </Button>
           </div>

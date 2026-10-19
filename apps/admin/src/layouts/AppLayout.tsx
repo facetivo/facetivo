@@ -1,20 +1,20 @@
 import { useCallback, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { cn, Avatar, IconButton, Menu } from '../components/ui'
+import { cn, Avatar, IconButton, Menu, RoleBadge } from '../components/ui'
 import {
+  AccessIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
-  GroupsIcon,
   LogOutIcon,
   MoonIcon,
   OverviewIcon,
-  RolesIcon,
   BrandMark,
   SunIcon,
   UsersIcon,
 } from '../components/icons'
 import { useI18n } from '../i18n'
+import { catalogs, locales } from '../i18n/locales'
 import { useTheme } from '../lib/theme'
 import { api } from '../lib/api'
 import { useAuth } from '../state/auth'
@@ -22,8 +22,7 @@ import { useAuth } from '../state/auth'
 const navigation = [
   { to: '/overview', key: 'nav.overview', icon: <OverviewIcon size={16} /> },
   { to: '/users', key: 'nav.users', icon: <UsersIcon size={16} /> },
-  { to: '/groups', key: 'nav.groups', icon: <GroupsIcon size={16} /> },
-  { to: '/roles', key: 'nav.roles', icon: <RolesIcon size={16} /> },
+  { to: '/access', key: 'nav.access', icon: <AccessIcon size={16} /> },
 ] as const
 
 const STORAGE_KEY = 'facetivo.sidebar-collapsed'
@@ -31,7 +30,7 @@ const STORAGE_KEY = 'facetivo.sidebar-collapsed'
 export function AppLayout() {
   const { user, logout } = useAuth()
   const { theme, toggle } = useTheme()
-  const { t, locale, setLocale, roleLabel } = useI18n()
+  const { t, locale, setLocale } = useI18n()
   const location = useLocation()
   const navigate = useNavigate()
   const health = useQuery({ queryKey: ['health'], queryFn: api.health, staleTime: 60_000 })
@@ -68,6 +67,7 @@ export function AppLayout() {
 
   const active = navigation.find((item) => location.pathname.startsWith(item.to))
   const title = t(active?.key ?? 'nav.overview')
+  const nextLocale = locales[(locales.indexOf(locale) + 1) % locales.length]
 
   const signOut = async () => {
     await logout()
@@ -139,15 +139,15 @@ export function AppLayout() {
               <span className={cn('env-dot', health.isError && 'env-dot-down')} />
               {health.data ? health.data.env : t('app.connecting')}
             </span>
-            <span className="badge badge-role-member">{roleLabel(user.role)}</span>
+            <RoleBadge role={user.role} />
             <button
               type="button"
               className="locale-switch"
               aria-label={t('layout.language')}
               title={t('layout.language')}
-              onClick={() => setLocale(locale === 'en' ? 'zh' : 'en')}
+              onClick={() => setLocale(nextLocale)}
             >
-              {locale === 'en' ? '中文' : 'EN'}
+              {catalogs[nextLocale].name}
             </button>
             <IconButton
               label={theme === 'dark' ? t('layout.themeLight') : t('layout.themeDark')}
