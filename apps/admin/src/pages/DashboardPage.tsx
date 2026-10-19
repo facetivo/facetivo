@@ -2,43 +2,45 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { Avatar, Button, Card, EmptyState, RoleBadge, Spinner, StatusBadge } from '../components/ui'
 import { ArrowUpRightIcon, PlusIcon } from '../components/icons'
+import { useI18n } from '../i18n'
 import { api } from '../lib/api'
-import { formatDate, relativeTime } from '../lib/format'
-
-function uptime(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ${minutes % 60}m`
-  return `${Math.floor(hours / 24)}d ${hours % 24}h`
-}
+import type { MessageKey } from '../i18n/messages'
 
 export function DashboardPage() {
   const navigate = useNavigate()
+  const { t, date, relative } = useI18n()
   const overview = useQuery({ queryKey: ['overview'], queryFn: api.overview })
   const health = useQuery({ queryKey: ['health'], queryFn: api.health, refetchInterval: 30_000 })
 
   const data = overview.data
   const total = data?.totalUsers ?? 0
 
-  const kpis: { label: string; value: number | undefined; tone?: string }[] = [
-    { label: 'Accounts', value: data?.totalUsers },
-    { label: 'Active', value: data?.activeUsers, tone: 'active' },
-    { label: 'Invited', value: data?.invitedUsers, tone: 'invited' },
-    { label: 'Suspended', value: data?.suspendedUsers, tone: 'suspended' },
-    { label: 'New 7d', value: data?.newUsers7d },
-    { label: 'Signed in 7d', value: data?.signedIn7d, tone: 'active' },
-    { label: 'Never signed in', value: data?.neverSignedIn, tone: 'muted' },
-    { label: 'Groups', value: data?.groupCount },
+  const uptime = (seconds: number) => {
+    if (seconds < 60) return t('time.seconds', { n: seconds })
+    const minutes = Math.floor(seconds / 60)
+    if (minutes < 60) return t('time.minutes', { n: minutes })
+    const hours = Math.floor(minutes / 60)
+    if (hours < 24) return t('time.hours', { h: hours, m: minutes % 60 })
+    return t('time.days', { d: Math.floor(hours / 24), h: hours % 24 })
+  }
+
+  const kpis: { key: MessageKey; value: number | undefined; tone?: string }[] = [
+    { key: 'dashboard.accounts', value: data?.totalUsers },
+    { key: 'dashboard.active', value: data?.activeUsers, tone: 'active' },
+    { key: 'dashboard.invited', value: data?.invitedUsers, tone: 'invited' },
+    { key: 'dashboard.suspended', value: data?.suspendedUsers, tone: 'suspended' },
+    { key: 'dashboard.new7d', value: data?.newUsers7d },
+    { key: 'dashboard.signedIn7d', value: data?.signedIn7d, tone: 'active' },
+    { key: 'dashboard.neverSignedIn', value: data?.neverSignedIn, tone: 'muted' },
+    { key: 'nav.groups', value: data?.groupCount },
   ]
 
   return (
     <>
       <div className="kpi-strip">
         {kpis.map((kpi) => (
-          <div className={`kpi${kpi.tone ? ` kpi-${kpi.tone}` : ''}`} key={kpi.label}>
-            <span className="kpi-label">{kpi.label}</span>
+          <div className={`kpi${kpi.tone ? ` kpi-${kpi.tone}` : ''}`} key={kpi.key}>
+            <span className="kpi-label">{t(kpi.key)}</span>
             <span className="kpi-value">
               {overview.isPending ? <span className="skeleton-bar skeleton-stat" /> : (kpi.value ?? 0)}
             </span>
@@ -50,9 +52,9 @@ export function DashboardPage() {
         <div className="snapshot">
           <section>
             <div className="panel-header">
-              <h2 className="panel-title">Role distribution</h2>
+              <h2 className="panel-title">{t('dashboard.roleDistribution')}</h2>
               <Link className="link-quiet" to="/roles">
-                Roles <ArrowUpRightIcon size={12} />
+                {t('nav.roles')} <ArrowUpRightIcon size={12} />
               </Link>
             </div>
 
@@ -86,28 +88,28 @@ export function DashboardPage() {
 
           <section className="snapshot-side">
             <div className="panel-header">
-              <h2 className="panel-title">Runtime</h2>
+              <h2 className="panel-title">{t('dashboard.runtime')}</h2>
               <span className={`status status-${health.isError ? 'suspended' : 'active'}`}>
                 <span className="status-dot" />
-                {health.isError ? 'Unreachable' : 'Healthy'}
+                {health.isError ? t('dashboard.unreachable') : t('dashboard.healthy')}
               </span>
             </div>
 
             <dl className="meta-list">
               <div>
-                <dt>Version</dt>
+                <dt>{t('dashboard.version')}</dt>
                 <dd>{health.data?.version ?? '—'}</dd>
               </div>
               <div>
-                <dt>Environment</dt>
+                <dt>{t('dashboard.environment')}</dt>
                 <dd>{health.data?.env ?? '—'}</dd>
               </div>
               <div>
-                <dt>Uptime</dt>
+                <dt>{t('dashboard.uptime')}</dt>
                 <dd>{health.data ? uptime(health.data.uptimeSeconds) : '—'}</dd>
               </div>
               <div>
-                <dt>Database</dt>
+                <dt>{t('dashboard.database')}</dt>
                 <dd>PostgreSQL</dd>
               </div>
             </dl>
@@ -118,12 +120,12 @@ export function DashboardPage() {
       <Card className="panel panel-flush">
         <div className="panel-bar">
           <div>
-            <h2 className="panel-title">Recent accounts</h2>
-            <p className="panel-subtitle">Newest first, capped at ten rows.</p>
+            <h2 className="panel-title">{t('dashboard.recentAccounts')}</h2>
+            <p className="panel-subtitle">{t('dashboard.recentAccountsHint')}</p>
           </div>
           <div className="panel-bar-actions">
             <Link className="link-quiet" to="/users">
-              All accounts <ArrowUpRightIcon size={12} />
+              {t('dashboard.allAccounts')} <ArrowUpRightIcon size={12} />
             </Link>
             <Button
               size="sm"
@@ -131,7 +133,7 @@ export function DashboardPage() {
               icon={<PlusIcon size={13} />}
               onClick={() => navigate('/users?new=1')}
             >
-              Add user
+              {t('users.add')}
             </Button>
           </div>
         </div>
@@ -145,13 +147,13 @@ export function DashboardPage() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>User</th>
-                  <th>Username</th>
-                  <th>Email</th>
-                  <th>Role</th>
-                  <th>Status</th>
-                  <th>Joined</th>
-                  <th>Last sign-in</th>
+                  <th>{t('users.colUser')}</th>
+                  <th>{t('users.colUsername')}</th>
+                  <th>{t('users.colEmail')}</th>
+                  <th>{t('users.colRole')}</th>
+                  <th>{t('users.colStatus')}</th>
+                  <th>{t('users.colJoined')}</th>
+                  <th>{t('users.colLastSignIn')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -171,8 +173,8 @@ export function DashboardPage() {
                     <td>
                       <StatusBadge status={row.status} />
                     </td>
-                    <td className="cell-muted">{formatDate(row.createdAt)}</td>
-                    <td className="cell-muted">{relativeTime(row.lastLoginAt)}</td>
+                    <td className="cell-muted">{date(row.createdAt)}</td>
+                    <td className="cell-muted">{relative(row.lastLoginAt)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -180,8 +182,8 @@ export function DashboardPage() {
           </div>
         ) : (
           <EmptyState
-            title="No accounts yet"
-            description="Create the first account to start building your team."
+            title={t('users.emptyTitle')}
+            description={t('users.emptyDescription')}
             action={
               <Button
                 size="sm"
@@ -189,7 +191,7 @@ export function DashboardPage() {
                 icon={<PlusIcon size={14} />}
                 onClick={() => navigate('/users?new=1')}
               >
-                Add user
+                {t('users.add')}
               </Button>
             }
           />

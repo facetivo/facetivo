@@ -46,7 +46,8 @@ server/
 apps/admin/src/
   pages/                     Login / Overview / Users / Groups / Roles
   components/                ui.tsx, UserDrawer, icons
-  layouts/AppLayout.tsx      sidebar, topbar, theme switch
+  layouts/AppLayout.tsx      sidebar, topbar, theme and language switches
+  i18n/                      message catalogs (en, zh), locale resolution, useI18n
   state/  lib/               session + toast, api client, formatting, theme
   styles.css                 design tokens and all styles (light/dark)
 ```
@@ -67,6 +68,7 @@ apps/admin/src/
 | Config | Every field carries an `env` tag; `-envfile` overrides the default `./.env`; environment always beats the file; missing required keys are reported together | A container only has env, a laptop only has a file, both work. Policy (cross-field rules, role whitelist) stays in `Validate()` |
 | Migrations | One SQL baseline, embedded with `go:embed`, applied in lexical order inside a transaction, ledger in `schema_migrations`. The run holds a PostgreSQL advisory lock and only the admin role runs it | No migration tool; deployment is a single binary, and two processes starting together serialize instead of colliding |
 | Errors | `{"error":{code,message,fields}}` | The console maps `fields` straight onto form inputs |
+| i18n | Flat typed catalogs; `en` defines the key set and `zh` is typed against it. The locale comes from `localStorage`, then the browser, and drives `Intl` date and relative-time formatting | A missing translation fails `tsc` instead of putting a raw key on screen. Two locales do not justify a framework |
 
 There is no CORS layer: the console talks to `/api` through the Vite proxy in development and through the same origin in production, and the session cookie is `SameSite=Lax` anyway.
 
@@ -103,6 +105,8 @@ Everything except `health` and `login` needs a session. `/api/auth/*` and `/api/
 Visual tokens follow the Click UI naming used by the LibreChat admin panel (`--cui-color-*`, `--cui-radii-sm`, `--z-*`). The sidebar collapses to 56px and expands to 252px (`⌘B`); the topbar is 61px and carries the page title. Pages stack full width in one column.
 
 This is a data-heavy screen, so density wins: one KPI strip instead of four cards, 36px table rows, 12px header text, `16px 20px` content padding with 12px gaps. Horizontal space is spent on columns, never on taller rows. Light and dark themes follow the system and can be toggled; no UI framework.
+
+The topbar carries a language switch between English and 中文. The choice is remembered per browser and applies immediately, including dates and relative times.
 
 ## Commands
 

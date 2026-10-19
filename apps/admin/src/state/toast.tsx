@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { useI18n } from '../i18n'
 
 type Tone = 'success' | 'error' | 'info'
 
@@ -19,6 +20,7 @@ const ToastContext = createContext<ToastContextValue | null>(null)
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([])
   const nextId = useRef(1)
+  const { t } = useI18n()
 
   const dismiss = useCallback((id: number) => {
     setToasts((current) => current.filter((toast) => toast.id !== id))
@@ -46,7 +48,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               <p className="toast-title">{toast.title}</p>
               {toast.description ? <p className="toast-description">{toast.description}</p> : null}
             </div>
-            <button className="toast-close" onClick={() => dismiss(toast.id)} aria-label="Dismiss">
+            <button className="toast-close" onClick={() => dismiss(toast.id)} aria-label={t('toast.dismiss')}>
               ×
             </button>
           </div>

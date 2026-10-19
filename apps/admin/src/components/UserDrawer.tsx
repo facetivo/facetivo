@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
+import { useI18n } from '../i18n'
 import { ApiError } from '../lib/api'
-import { formatDate, formatDateTime } from '../lib/format'
 import { AlertIcon, KeyIcon, TrashIcon } from './icons'
 import { Avatar, Button, Drawer, Field, Input, Select, StatusBadge } from './ui'
 import type { CreateUserPayload, RoleInfo, RoleKey, UpdateUserPayload, User, UserStatus } from '../types'
@@ -36,6 +36,7 @@ export function UserDrawer({
   onDelete,
   onResetPassword,
 }: UserDrawerProps) {
+  const { t, date, dateTime, roleLabel, errorText, fieldText } = useI18n()
   const [name, setName] = useState('')
   const [username, setUsername] = useState('')
   const [email, setEmail] = useState('')
@@ -65,14 +66,14 @@ export function UserDrawer({
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const nextFields: Record<string, string> = {}
-    if (!name.trim()) nextFields.name = 'Name is required.'
+    if (!name.trim()) nextFields.name = t('drawer.nameRequired')
     const handle = username.trim().toLowerCase()
-    if (!handle) nextFields.username = 'Username is required.'
+    if (!handle) nextFields.username = t('drawer.usernameRequired')
     else if (!handlePattern.test(handle)) {
-      nextFields.username = 'Use 3-32 characters: lowercase letters, digits, dot, dash or underscore.'
+      nextFields.username = t('drawer.usernameInvalid')
     }
-    if (email.trim() && !emailPattern.test(email.trim())) nextFields.email = 'Enter a valid email address.'
-    if (mode === 'create' && password.length < 8) nextFields.password = 'Use at least 8 characters.'
+    if (email.trim() && !emailPattern.test(email.trim())) nextFields.email = t('drawer.emailInvalid')
+    if (mode === 'create' && password.length < 8) nextFields.password = t('users.passwordTooShort')
     if (Object.keys(nextFields).length > 0) {
       setFields(nextFields)
       return
@@ -103,10 +104,10 @@ export function UserDrawer({
       }
     } catch (err) {
       if (err instanceof ApiError) {
-        setError(err.message)
-        setFields(err.fields)
+        setError(errorText(err))
+        setFields(fieldText(err))
       } else {
-        setError('Something went wrong. Please retry.')
+        setError(t('drawer.genericError'))
       }
     } finally {
       setSaving(false)
@@ -117,9 +118,9 @@ export function UserDrawer({
     <Drawer
       open={open}
       onClose={onClose}
-      title={mode === 'create' ? 'New account' : 'Account details'}
+      title={mode === 'create' ? t('drawer.newTitle') : t('drawer.editTitle')}
       description={
-        mode === 'create' ? 'Create a platform account and assign its access level.' : `@${user?.username}`
+        mode === 'create' ? t('drawer.newDescription') : `@${user?.username}`
       }
       footer={
         <>
@@ -131,17 +132,17 @@ export function UserDrawer({
               onClick={() => onDelete(user)}
               disabled={saving || isSelf}
             >
-              Delete
+              {t('common.delete')}
             </Button>
           ) : (
             <span />
           )}
           <div className="footer-actions">
             <Button variant="ghost" onClick={onClose} disabled={saving}>
-              Cancel
+              {t('common.cancel')}
             </Button>
             <Button variant="primary" type="submit" form="user-form" loading={saving}>
-              {mode === 'create' ? 'Create account' : 'Save changes'}
+              {mode === 'create' ? t('drawer.create') : t('common.saveChanges')}
             </Button>
           </div>
         </>
@@ -157,7 +158,7 @@ export function UserDrawer({
               <span className="dot-sep" aria-hidden="true" />
               <span className="cell-muted">@{user.username}</span>
               <span className="dot-sep" aria-hidden="true" />
-              <span className="cell-muted">Joined {formatDate(user.createdAt)}</span>
+              <span className="cell-muted">{t('drawer.joined', { date: date(user.createdAt) })}</span>
             </div>
           </div>
         </div>
@@ -172,8 +173,8 @@ export function UserDrawer({
 
       <form id="user-form" onSubmit={submit} noValidate className="form-stack">
         <div className="form-section">
-          <p className="form-section-title">Profile</p>
-          <Field label="Full name" htmlFor="user-name" error={fields.name}>
+          <p className="form-section-title">{t('drawer.profile')}</p>
+          <Field label={t('drawer.fullName')} htmlFor="user-name" error={fields.name}>
             <Input
               id="user-name"
               value={name}
@@ -184,9 +185,9 @@ export function UserDrawer({
             />
           </Field>
           <Field
-            label="Username"
+            label={t('drawer.username')}
             htmlFor="user-username"
-            hint="Used to sign in. Lowercase letters, digits, dot, dash or underscore."
+            hint={t('drawer.usernameHint')}
             error={fields.username}
           >
             <Input
@@ -200,7 +201,7 @@ export function UserDrawer({
               spellCheck={false}
             />
           </Field>
-          <Field label="Email (optional)" htmlFor="user-email" error={fields.email}>
+          <Field label={t('drawer.email')} htmlFor="user-email" error={fields.email}>
             <Input
               id="user-email"
               type="email"
@@ -213,9 +214,9 @@ export function UserDrawer({
           </Field>
           {mode === 'create' ? (
             <Field
-              label="Initial password"
+              label={t('drawer.initialPassword')}
               htmlFor="user-password"
-              hint="At least 8 characters. Share it over a secure channel."
+              hint={t('drawer.initialPasswordHint')}
               error={fields.password}
             >
               <Input
@@ -232,9 +233,9 @@ export function UserDrawer({
         </div>
 
         <div className="form-section">
-          <p className="form-section-title">Access</p>
+          <p className="form-section-title">{t('drawer.access')}</p>
           <div className="form-row">
-            <Field label="Role" htmlFor="user-role" error={fields.role}>
+            <Field label={t('drawer.role')} htmlFor="user-role" error={fields.role}>
               <Select
                 id="user-role"
                 value={role}
@@ -242,54 +243,54 @@ export function UserDrawer({
               >
                 {roles.map((item) => (
                   <option key={item.key} value={item.key} disabled={item.key === 'owner' && !canGrantOwner}>
-                    {item.name}
+                    {roleLabel(item.key, item.name)}
                   </option>
                 ))}
               </Select>
             </Field>
-            <Field label="Status" htmlFor="user-status" error={fields.status}>
+            <Field label={t('drawer.status')} htmlFor="user-status" error={fields.status}>
               <Select
                 id="user-status"
                 value={status}
                 onChange={(event) => setStatus(event.target.value as UserStatus)}
               >
-                <option value="active">Active</option>
-                <option value="invited">Invited</option>
-                <option value="suspended">Suspended</option>
+                <option value="active">{t('status.active')}</option>
+                <option value="invited">{t('status.invited')}</option>
+                <option value="suspended">{t('status.suspended')}</option>
               </Select>
             </Field>
           </div>
           <p className="field-hint">
             {role === 'owner'
-              ? 'Owners can change roles, manage every account, and cannot be removed by admins.'
+              ? t('drawer.roleOwnerHint')
               : role === 'admin'
-                ? 'Admins manage accounts below their own role. They cannot grant owner.'
-                : 'Members can sign in to the console but cannot manage accounts.'}
+                ? t('drawer.roleAdminHint')
+                : t('drawer.roleMemberHint')}
           </p>
         </div>
 
         {mode === 'edit' && user ? (
           <div className="form-section">
-            <p className="form-section-title">Security</p>
+            <p className="form-section-title">{t('drawer.security')}</p>
             <div className="detail-row">
               <span>
-                <KeyIcon size={14} /> Password
+                <KeyIcon size={14} /> {t('drawer.password')}
               </span>
               <Button size="sm" variant="secondary" onClick={() => onResetPassword(user)}>
-                Set new password
+                {t('users.setPassword')}
               </Button>
             </div>
             <dl className="meta-list meta-list-compact">
               <div>
-                <dt>Last sign-in</dt>
-                <dd>{formatDateTime(user.lastLoginAt)}</dd>
+                <dt>{t('drawer.lastSignIn')}</dt>
+                <dd>{dateTime(user.lastLoginAt)}</dd>
               </div>
               <div>
-                <dt>Created</dt>
-                <dd>{formatDateTime(user.createdAt)}</dd>
+                <dt>{t('users.colCreated')}</dt>
+                <dd>{dateTime(user.createdAt)}</dd>
               </div>
               <div>
-                <dt>Record version</dt>
+                <dt>{t('drawer.recordVersion')}</dt>
                 <dd>v{user.version}</dd>
               </div>
             </dl>

@@ -1,8 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { Card, EmptyState, RoleBadge, Spinner } from '../components/ui'
+import { useI18n } from '../i18n'
 import { api } from '../lib/api'
 
 export function RolesPage() {
+  const { t, roleDescription } = useI18n()
   const rolesQuery = useQuery({ queryKey: ['roles'], queryFn: api.roles })
 
   return (
@@ -10,8 +12,8 @@ export function RolesPage() {
       <div className="table-card">
         <div className="panel-bar">
           <div>
-            <h2 className="panel-title">Built-in roles</h2>
-            <p className="panel-subtitle">Seeded on first migration; read-only for now.</p>
+            <h2 className="panel-title">{t('roles.builtinTitle')}</h2>
+            <p className="panel-subtitle">{t('roles.builtinSubtitle')}</p>
           </div>
         </div>
 
@@ -20,17 +22,20 @@ export function RolesPage() {
             <Spinner />
           </div>
         ) : rolesQuery.isError ? (
-          <EmptyState title="Roles unavailable" description="The API did not return the role list." />
+          <EmptyState
+            title={t('roles.unavailable')}
+            description={t('roles.unavailableDescription')}
+          />
         ) : (
           <div className="table-scroll">
             <table className="table table-roles">
               <thead>
                 <tr>
-                  <th>Role</th>
-                  <th>Description</th>
-                  <th className="cell-number">Rank</th>
-                  <th className="cell-number">Members</th>
-                  <th>Type</th>
+                  <th>{t('roles.colRole')}</th>
+                  <th>{t('roles.colDescription')}</th>
+                  <th className="cell-number">{t('roles.colRank')}</th>
+                  <th className="cell-number">{t('roles.colMembers')}</th>
+                  <th>{t('roles.colType')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -39,10 +44,12 @@ export function RolesPage() {
                     <td>
                       <RoleBadge role={role.key} />
                     </td>
-                    <td className="cell-muted">{role.description}</td>
+                    <td className="cell-muted">{roleDescription(role.key, role.description)}</td>
                     <td className="cell-number">{role.rank}</td>
                     <td className="cell-number">{role.memberCount}</td>
-                    <td className="cell-muted">{role.builtin ? 'Built-in' : 'Custom'}</td>
+                    <td className="cell-muted">
+                      {role.builtin ? t('common.builtin') : t('common.custom')}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -52,38 +59,33 @@ export function RolesPage() {
       </div>
 
       <Card className="panel panel-note">
-        <h2 className="panel-title">How access resolves</h2>
+        <h2 className="panel-title">{t('roles.howAccessResolves')}</h2>
         <ol className="note-list">
           <li>
             <span className="note-index">1</span>
             <div>
-              <p className="note-heading">Authenticate</p>
-              <p className="note-copy">A signed session cookie identifies the caller on every request.</p>
+              <p className="note-heading">{t('roles.step1Title')}</p>
+              <p className="note-copy">{t('roles.step1Copy')}</p>
             </div>
           </li>
           <li>
             <span className="note-index">2</span>
             <div>
-              <p className="note-heading">Compare rank</p>
-              <p className="note-copy">
-                Account changes require a strictly higher role rank. Owners sit above admins, admins above
-                members.
-              </p>
+              <p className="note-heading">{t('roles.step2Title')}</p>
+              <p className="note-copy">{t('roles.step2Copy')}</p>
             </div>
           </li>
           <li>
             <span className="note-index">3</span>
             <div>
-              <p className="note-heading">Protect invariants</p>
-              <p className="note-copy">
-                The last owner cannot be demoted, suspended, or deleted — and nobody can delete themselves.
-              </p>
+              <p className="note-heading">{t('roles.step3Title')}</p>
+              <p className="note-copy">{t('roles.step3Copy')}</p>
             </div>
           </li>
         </ol>
         <p className="note-footnote">
-          Extension point: add a <code>permissions</code> table and replace rank checks with capability
-          grants.
+          {t('roles.footnotePrefix')} <code>{t('roles.footnoteCode')}</code>{' '}
+          {t('roles.footnoteSuffix')}
         </p>
       </Card>
     </>

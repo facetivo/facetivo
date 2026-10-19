@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import type { FormEvent } from 'react'
 import { ApiError } from '../lib/api'
+import { useI18n } from '../i18n'
 import { useAuth } from '../state/auth'
 import { useTheme } from '../lib/theme'
 import { Button, Field, IconButton, Input } from '../components/ui'
@@ -10,6 +11,7 @@ import { AlertIcon, BrandMark, MoonIcon, SunIcon } from '../components/icons'
 export function LoginPage() {
   const { user, ready, login } = useAuth()
   const { theme, toggle } = useTheme()
+  const { t, errorText, fieldText } = useI18n()
   const navigate = useNavigate()
   const location = useLocation()
   const [identifier, setIdentifier] = useState('')
@@ -34,10 +36,10 @@ export function LoginPage() {
       navigate(from, { replace: true })
     } catch (err) {
       if (err instanceof ApiError) {
-        setError(err.message)
-        setFields(err.fields)
+        setError(errorText(err))
+        setFields(fieldText(err))
       } else {
-        setError('Unable to reach the API. Is the server running on :8080?')
+        setError(t('error.unreachable'))
       }
     } finally {
       setSubmitting(false)
@@ -53,13 +55,13 @@ export function LoginPage() {
           </span>
           <span className="auth-brand-text">
             <span className="auth-brand-name">Facetivo</span>
-            <span className="brand-sub">Admin Panel</span>
+            <span className="brand-sub">{t('auth.brandSub')}</span>
           </span>
         </div>
 
         <header>
-          <h1 className="auth-title">Sign in</h1>
-          <p className="auth-subtitle">Use your platform account to open the console.</p>
+          <h1 className="auth-title">{t('auth.signIn')}</h1>
+          <p className="auth-subtitle">{t('auth.subtitle')}</p>
         </header>
 
         {error ? (
@@ -70,7 +72,7 @@ export function LoginPage() {
         ) : null}
 
         <form className="auth-form" onSubmit={onSubmit} noValidate>
-          <Field label="Username or email" htmlFor="identifier" error={fields.identifier}>
+          <Field label={t('auth.identifier')} htmlFor="identifier" error={fields.identifier}>
             <Input
               id="identifier"
               type="text"
@@ -78,7 +80,7 @@ export function LoginPage() {
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
-              placeholder="ada  or  ada@company.com"
+              placeholder={t('auth.identifierPlaceholder')}
               value={identifier}
               invalid={Boolean(fields.identifier)}
               onChange={(event) => setIdentifier(event.target.value)}
@@ -86,7 +88,7 @@ export function LoginPage() {
             />
           </Field>
 
-          <Field label="Password" htmlFor="password" error={fields.password}>
+          <Field label={t('auth.password')} htmlFor="password" error={fields.password}>
             <Input
               id="password"
               type="password"
@@ -100,20 +102,20 @@ export function LoginPage() {
           </Field>
 
           <Button type="submit" variant="primary" loading={submitting} className="btn-block">
-            Continue
+            {t('auth.continue')}
           </Button>
         </form>
 
         {import.meta.env.DEV ? (
           <p className="auth-hint">
-            First run seeds an owner: <code>admin</code> / <code>facetivo-admin</code>
+            {t('auth.seedHint')} <code>admin</code> / <code>facetivo-admin</code>
           </p>
         ) : null}
       </div>
 
       <IconButton
         className="auth-theme"
-        label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+        label={theme === 'dark' ? t('layout.themeLight') : t('layout.themeDark')}
         onClick={toggle}
       >
         {theme === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
