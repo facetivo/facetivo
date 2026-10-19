@@ -272,7 +272,19 @@ export interface MenuItem {
   onSelect: () => void
 }
 
-export function Menu({ label, items }: { label: string; items: MenuItem[] }) {
+export function Menu({
+  label,
+  items,
+  trigger,
+  header,
+  panelWidth = 184,
+}: {
+  label: string
+  items: MenuItem[]
+  trigger?: ReactNode
+  header?: ReactNode
+  panelWidth?: number
+}) {
   const [open, setOpen] = useState(false)
   const [position, setPosition] = useState({ top: 0, left: 0 })
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -287,9 +299,10 @@ export function Menu({ label, items }: { label: string; items: MenuItem[] }) {
     const place = () => {
       const rect = buttonRef.current?.getBoundingClientRect()
       if (!rect) return
+      const width = menuRef.current?.offsetWidth ?? panelWidth
       setPosition({
         top: Math.min(rect.bottom + 4, window.innerHeight - 150),
-        left: Math.max(8, rect.right - 184),
+        left: Math.max(8, rect.right - width),
       })
     }
     place()
@@ -319,18 +332,20 @@ export function Menu({ label, items }: { label: string; items: MenuItem[] }) {
     <>
       <button
         ref={buttonRef}
-        className="icon-btn"
+        className={cn(trigger ? 'menu-trigger' : 'icon-btn')}
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}
         onClick={() => setOpen((value) => !value)}
       >
-        <span className="menu-dots" aria-hidden="true">
-          <span />
-          <span />
-          <span />
-        </span>
+        {trigger ?? (
+          <span className="menu-dots" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </span>
+        )}
       </button>
       {open
         ? createPortal(
@@ -341,6 +356,7 @@ export function Menu({ label, items }: { label: string; items: MenuItem[] }) {
               id={menuId}
               style={{ top: position.top, left: position.left }}
             >
+              {header ? <div className="menu-panel-header">{header}</div> : null}
               {items.map((item) => (
                 <button
                   key={item.label}
