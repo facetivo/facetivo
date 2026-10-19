@@ -1,0 +1,116 @@
+package api
+
+import (
+	"net/http"
+
+	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/httpx"
+	"github.com/facetivo/facetivo/server/internal/service"
+	"github.com/facetivo/facetivo/server/internal/store"
+)
+
+type groupListResponse struct {
+	Items    []domain.Group `json:"items"`
+	Total    int            `json:"total"`
+	Page     int            `json:"page"`
+	PageSize int            `json:"pageSize"`
+}
+
+type addMemberRequest struct {
+	UserID string `json:"userId"`
+}
+
+func (a *API) handleListGroups(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	result, err := a.groups.List(r.Context(), store.GroupListParams{
+		Query:    query.Get("q"),
+		Page:     intQuery(query.Get("page"), 1),
+		PageSize: intQuery(query.Get("pageSize"), 20),
+	})
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, groupListResponse{
+		Items: result.Items, Total: result.Total, Page: result.Page, PageSize: result.PageSize,
+	})
+}
+
+func (a *API) handleGetGroup(w http.ResponseWriter, r *http.Request) {
+	group, err := a.groups.Get(r.Context(), r.PathValue("groupID"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"group": group})
+}
+
+func (a *API) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
+	var body service.CreateGroupInput
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	group, err := a.groups.Create(r.Context(), actorFrom(r.Context()), body)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusCreated, map[string]any{"group": group})
+}
+
+func (a *API) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
+	var body service.UpdateGroupInput
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	group, err := a.groups.Update(r.Context(), actorFrom(r.Context()), r.PathValue("groupID"), body)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"group": group})
+}
+
+func (a *API) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
+	version := int64(intQuery(r.URL.Query().Get("version"), 0))
+	if err := a.groups.Delete(r.Context(), actorFrom(r.Context()), r.PathValue("groupID"), version); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.NoContent(w)
+}
+
+func (a *API) handleListGroupMembers(w http.ResponseWriter, r *http.Request) {
+	members, err := a.groups.Members(r.Context(), r.PathValue("groupID"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"items": members})
+}
+
+func (a *API) handleAddGroupMember(w http.ResponseWriter, r *http.Request) {
+	var body addMemberRequest
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	err := a.groups.AddMember(r.Context(), actorFrom(r.Context()), r.PathValue("groupID"), body.UserID)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.NoContent(w)
+}
+
+func (a *API) handleRemoveGroupMember(w http.ResponseWriter, r *http.Request) {
+	err := a.groups.RemoveMember(r.Context(), actorFrom(r.Context()),
+		r.PathValue("groupID"), r.PathValue("userID"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.NoContent(w)
+}

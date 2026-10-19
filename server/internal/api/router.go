@@ -1,0 +1,79 @@
+package api
+
+import (
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/facetivo/facetivo/server/internal/auth"
+	"github.com/facetivo/facetivo/server/internal/config"
+	"github.com/facetivo/facetivo/server/internal/httpx"
+	"github.com/facetivo/facetivo/server/internal/service"
+)
+
+type API struct {
+	cfg       config.Config
+	users     *service.UserService
+	groups    *service.GroupService
+	issuer    *auth.Issuer
+	startedAt time.Time
+}
+
+func New(cfg config.Config, users *service.UserService, groups *service.GroupService, issuer *auth.Issuer) *API {
+	return &API{cfg: cfg, users: users, groups: groups, issuer: issuer, startedAt: time.Now()}
+}
+
+func (a *API) Router() http.Handler {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /api/health", a.handleHealth)
+
+	mux.HandleFunc("POST /api/auth/login", a.handleLogin)
+	mux.HandleFunc("POST /api/auth/logout", a.handleLogout)
+	mux.Handle("GET /api/auth/me", a.requireAuth(a.handleMe))
+	mux.Handle("PATCH /api/auth/me", a.requireAuth(a.handleUpdateProfile))
+	mux.Handle("POST /api/auth/me/password", a.requireAuth(a.handleChangePassword))
+
+	if a.cfg.HasRole(config.RoleAdmin) {
+		a.mountAdmin(mux)
+	}
+
+	mux.HandleFunc("/", a.handleNoRoute)
+
+	var h http.Handler = mux
+	h = httpx.SecurityHeaders(h)
+	h = httpx.Recoverer(h)
+	h = httpx.RequestLogger(slog.Default())(h)
+	return httpx.RequestID(h)
+}
+
+// mountAdmin is the management plane. A workbench-only process never calls this,
+// so the admin routes do not exist there rather than being merely guarded.
+func (a *API) mountAdmin(mux *http.ServeMux) {
+	mux.Handle("GET /api/overview", a.requireAuth(a.handleOverview))
+
+	mux.Handle("GET /api/users", a.requireAuth(a.handleListUsers))
+	mux.Handle("POST /api/users", a.requireAuth(a.handleCreateUser))
+	mux.Handle("GET /api/users/{userID}", a.requireAuth(a.handleGetUser))
+	mux.Handle("PATCH /api/users/{userID}", a.requireAuth(a.handleUpdateUser))
+	mux.Handle("DELETE /api/users/{userID}", a.requireAuth(a.handleDeleteUser))
+	mux.Handle("POST /api/users/{userID}/password", a.requireAuth(a.handleResetPassword))
+
+	mux.Handle("GET /api/roles", a.requireAuth(a.handleListRoles))
+
+	mux.Handle("GET /api/groups", a.requireAuth(a.handleListGroups))
+	mux.Handle("POST /api/groups", a.requireAuth(a.handleCreateGroup))
+	mux.Handle("GET /api/groups/{groupID}", a.requireAuth(a.handleGetGroup))
+	mux.Handle("PATCH /api/groups/{groupID}", a.requireAuth(a.handleUpdateGroup))
+	mux.Handle("DELETE /api/groups/{groupID}", a.requireAuth(a.handleDeleteGroup))
+	mux.Handle("GET /api/groups/{groupID}/members", a.requireAuth(a.handleListGroupMembers))
+	mux.Handle("POST /api/groups/{groupID}/members", a.requireAuth(a.handleAddGroupMember))
+	mux.Handle("DELETE /api/groups/{groupID}/members/{userID}", a.requireAuth(a.handleRemoveGroupMember))
+}
+
+// handleNoRoute answers every unmatched path. A request that uses the wrong
+// method on a known path lands here too: the mux gives the catch-all precedence
+// over its own 405, which keeps one error envelope for every miss.
+func (a *API) handleNoRoute(w http.ResponseWriter, r *http.Request) {
+	httpx.Fail(w, r, httpx.NewError(http.StatusNotFound, "not_found", "No route matches this request."))
+}

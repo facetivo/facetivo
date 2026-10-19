@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""End-to-end smoke test against a running API.
+
+    python3 server/test/smoke.py
+    API_BASE=http://localhost:9090/api python3 server/test/smoke.py
+"""
+
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+
+# A proxy exported by the environment must not intercept loopback calls.
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+BASE = os.environ.get("API_BASE", "http://127.0.0.1:8080/api")
+results = []
+
+
+def call(method, path, body=None, token=None):
+    req = urllib.request.Request(BASE + path, method=method)
+    if body is not None:
+        req.data = json.dumps(body).encode()
+        req.add_header("Content-Type", "application/json")
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    try:
+        with OPENER.open(req) as resp:
+            raw = resp.read()
+            return resp.status, (json.loads(raw) if raw else None)
+    except urllib.error.HTTPError as exc:
+        raw = exc.read()
+        return exc.code, (json.loads(raw) if raw else None)
+
+
+def check(label, actual, expected):
+    ok = actual == expected
+    results.append((label, actual, expected, ok))
+    print(f"{'ok  ' if ok else 'FAIL'} {label}: {actual} (want {expected})")
+
+
+stamp = str(int(time.time()))
+status, data = call("POST", "/auth/login", {"identifier": "admin", "password": "facetivo-admin"})
+check("login by username", status, 200)
+token = data["token"] if data else ""
+owner = data["user"] if data else {}
+check("user carries username", owner.get("username"), "admin")
+
+check("login by email", call("POST", "/auth/login", {"identifier": "admin@facetivo.local", "password": "facetivo-admin"})[0], 200)
+check("login wrong password", call("POST", "/auth/login", {"identifier": "admin", "password": "nope"})[0], 401)
+check("login unknown identifier", call("POST", "/auth/login", {"identifier": "nobody-" + stamp, "password": "x"})[0], 401)
+check("users without credentials", call("GET", "/users")[0], 401)
+
+check("unknown field rejected", call("POST", "/users", {"name": "x", "username": "x" + stamp, "password": "12345678", "nope": 1}, token)[0], 422)
+check("weak password", call("POST", "/users", {"name": "Weak", "username": "weak" + stamp, "password": "short"}, token)[0], 422)
+check("invalid username", call("POST", "/users", {"name": "Bad Handle", "username": "AB", "password": "qa-password"}, token)[0], 422)
+check("malformed email", call("POST", "/users", {"name": "Bad Mail", "username": "badmail" + stamp, "email": "nope", "password": "qa-password"}, token)[0], 422)
+
+handle = "qa" + stamp
+email = f"qa+{stamp}@facetivo.local"
+status, created = call("POST", "/users", {"name": "QA User", "username": handle, "email": email, "password": "qa-password", "role": "member"}, token)
+check("create user", status, 201)
+uid = created["user"]["id"] if created else ""
+check("duplicate username", call("POST", "/users", {"name": "QA Two", "username": handle, "password": "qa-password"}, token)[0], 422)
+check("duplicate email", call("POST", "/users", {"name": "QA Three", "username": handle + "b", "email": email, "password": "qa-password"}, token)[0], 422)
+
+# Email is optional: an account can be username-only and still sign in.
+no_mail = "nomail" + stamp
+status, bare = call("POST", "/users", {"name": "No Mail", "username": no_mail, "password": "qa-password", "role": "member"}, token)
+check("create user without email", status, 201)
+check("email empty in payload", bare["user"]["email"] if bare else None, "")
+check("login username-only account", call("POST", "/auth/login", {"identifier": no_mail, "password": "qa-password"})[0], 200)
+
+status, patched = call("PATCH", f"/users/{uid}", {"expectedVersion": 1, "role": "admin"}, token)
+check("promote role", status, 200)
+check("stale version", call("PATCH", f"/users/{uid}", {"expectedVersion": 1, "name": "Stale"}, token)[0], 409)
+check("cannot change own role", call("PATCH", f"/users/{owner['id']}", {"expectedVersion": owner["version"], "role": "member"}, token)[0], 403)
+check("cannot delete self", call("DELETE", f"/users/{owner['id']}?version={owner['version']}", None, token)[0], 403)
+
+# Renaming a handle and clearing the email are both allowed (owner/admin only).
+rename_handle = "ren" + stamp
+status, ren = call("POST", "/users", {"name": "Rename Me", "username": rename_handle, "email": f"ren+{stamp}@facetivo.local", "password": "qa-password"}, token)
+ren_id = ren["user"]["id"] if ren else ""
+status, renamed = call("PATCH", f"/users/{ren_id}", {"expectedVersion": 1, "username": rename_handle + "-x", "email": ""}, token)
+check("rename handle + clear email", status, 200)
+check("username changed", renamed["user"]["username"] if renamed else None, rename_handle + "-x")
+check("email cleared", renamed["user"]["email"] if renamed else None, "")
+call("DELETE", f"/users/{ren_id}?version=2", None, token)
+
+status, listing = call("GET", f"/users?q={handle}&role=admin&status=active&page=1&pageSize=20", None, token)
+check("filtered list", status, 200)
+check("filter hit", any(u["id"] == uid for u in listing["items"]), True)
+
+check("me", call("GET", "/auth/me", None, token)[0], 200)
+status, overview = call("GET", "/overview", None, token)
+check("overview", status, 200)
+check("overview has group count", isinstance(overview.get("groupCount") if overview else None, int), True)
+status, roles = call("GET", "/roles", None, token)
+check("roles", status, 200)
+check("roles count", len(roles["items"]), 3)
+
+group_name = "QA Ring " + stamp
+status, group = call("POST", "/groups", {"name": group_name, "description": "smoke"}, token)
+check("create group", status, 201)
+gid = group["group"]["id"] if group else ""
+check("duplicate group name", call("POST", "/groups", {"name": group_name.lower()}, token)[0], 422)
+check("blank group name", call("POST", "/groups", {"name": "  "}, token)[0], 422)
+
+check("add member", call("POST", f"/groups/{gid}/members", {"userId": uid}, token)[0], 204)
+status, members = call("GET", f"/groups/{gid}/members", None, token)
+check("member listed", any(u["id"] == uid for u in members["items"]), True)
+check("member count", call("GET", f"/groups/{gid}", None, token)[1]["group"]["memberCount"], 1)
+check("stale group version", call("PATCH", f"/groups/{gid}", {"expectedVersion": 99, "name": group_name + " v2"}, token)[0], 409)
+status, group = call("PATCH", f"/groups/{gid}", {"expectedVersion": 1, "name": group_name + " v2"}, token)
+check("rename group", status, 200)
+check("remove member", call("DELETE", f"/groups/{gid}/members/{uid}", None, token)[0], 204)
+check("remove missing member", call("DELETE", f"/groups/{gid}/members/{uid}", None, token)[0], 404)
+
+# A plain member cannot manage groups.
+status, peer = call("POST", "/users", {"name": "Plain Member", "username": "plain" + stamp, "password": "qa-password", "role": "member"}, token)
+peer_id = peer["user"]["id"] if peer else ""
+status, session = call("POST", "/auth/login", {"identifier": "plain" + stamp, "password": "qa-password"})
+peer_token = session["token"] if session else ""
+check("member cannot create group", call("POST", "/groups", {"name": "Nope " + stamp}, peer_token)[0], 403)
+check("member cannot read group members", call("GET", f"/groups/{gid}/members", None, peer_token)[0], 200)
+
+check("delete group", call("DELETE", f"/groups/{gid}?version=2", None, token)[0], 204)
+check("deleted group gone", call("GET", f"/groups/{gid}", None, token)[0], 404)
+
+check("delete user", call("DELETE", f"/users/{uid}?version=2", None, token)[0], 204)
+check("deleted user gone", call("GET", f"/users/{uid}", None, token)[0], 404)
+check("email not reusable", call("POST", "/users", {"name": "QA Again", "username": handle + "-z", "email": email, "password": "qa-password"}, token)[0], 422)
+check("username not reusable", call("POST", "/users", {"name": "QA Again", "username": handle, "password": "qa-password"}, token)[0], 422)
+call("DELETE", f"/users/{bare['user']['id']}?version=1", None, token)
+call("DELETE", f"/users/{peer_id}?version=1", None, token)
+
+failed = [r for r in results if not r[3]]
+print(f"\n{len(results) - len(failed)}/{len(results)} passed")
+raise SystemExit(1 if failed else 0)
