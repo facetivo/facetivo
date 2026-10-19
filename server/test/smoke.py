@@ -98,7 +98,28 @@ check("overview", status, 200)
 check("overview has group count", isinstance(overview.get("groupCount") if overview else None, int), True)
 status, roles = call("GET", "/roles", None, token)
 check("roles", status, 200)
-check("roles count", len(roles["items"]), 3)
+# Operators may add their own roles, so only the built-ins are guaranteed.
+builtin = {r["key"] for r in roles["items"] if r["builtin"]}
+check("built-in roles present", {"owner", "admin", "member"} <= builtin, True)
+check("exactly one default role", sum(1 for r in roles["items"] if r["isDefault"]), 1)
+
+status, created_role = call("POST", "/roles", {"key": "smoke_" + stamp, "name": "Smoke", "description": ""}, token)
+check("create role", status, 201)
+role_rank = created_role["role"]["rank"] if status == 201 else 0
+check("new role sits below its creator", role_rank < 100, True)
+
+status, updated_role = call(
+    "PATCH", "/roles/smoke_" + stamp,
+    {"name": "Smoke 2", "expectedVersion": created_role["role"]["version"] if status == 201 else 0},
+    token,
+)
+check("update role", status, 200)
+status, _ = call("PATCH", "/roles/smoke_" + stamp, {"name": "stale", "expectedVersion": 1}, token)
+check("stale role update", status, 409)
+status, _ = call("DELETE", "/roles/member?version=1", None, token)
+check("built-in role is undeletable", status, 403)
+status, _ = call("DELETE", f"/roles/smoke_{stamp}?version={updated_role['role']['version']}", None, token)
+check("delete custom role", status, 204)
 
 group_name = "QA Ring " + stamp
 status, group = call("POST", "/groups", {"name": group_name, "description": "smoke"}, token)

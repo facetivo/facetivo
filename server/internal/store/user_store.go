@@ -27,7 +27,12 @@ type Store struct {
 
 func New(db *sql.DB) *Store { return &Store{db: db} }
 
-const userColumns = `id, username, email, name, password_hash, role_key, status, last_login_at, version, created_at, updated_at`
+// userColumns always carries the rank of the account's role, so permission
+// checks read the table rather than a hardcoded switch.
+const userColumns = `users.id, users.username, users.email, users.name, users.password_hash,
+	users.role_key, users.status, users.must_change_password, users.last_login_at, users.version,
+	users.created_at, users.updated_at,
+	(SELECT r.rank FROM roles r WHERE r.key = users.role_key)`
 
 type CreateParams struct {
 	Username     string
@@ -36,6 +41,8 @@ type CreateParams struct {
 	PasswordHash string
 	Role         domain.Role
 	Status       domain.Status
+	// MustChangePassword marks a password that was issued, not chosen.
+	MustChangePassword bool
 }
 
 func (s *Store) Create(ctx context.Context, p CreateParams) (*domain.User, error) {
@@ -56,10 +63,11 @@ func (s *Store) Create(ctx context.Context, p CreateParams) (*domain.User, error
 	}
 
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO users (id, username, email, name, password_hash, role_key, status, version, created_at, updated_at)
-		VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10)`,
+		INSERT INTO users (id, username, email, name, password_hash, role_key, status,
+			must_change_password, version, created_at, updated_at)
+		VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, $11)`,
 		account.ID, account.Username, account.Email, account.Name, account.PasswordHash,
-		string(account.Role), string(account.Status), account.Version, now, now,
+		string(account.Role), string(account.Status), p.MustChangePassword, account.Version, now, now,
 	)
 	if err != nil {
 		switch uniqueViolationConstraint(err) {
@@ -229,11 +237,14 @@ func (s *Store) Update(ctx context.Context, p UpdateParams) (*domain.User, error
 	return &account.User, nil
 }
 
-func (s *Store) UpdatePassword(ctx context.Context, id, hash string) error {
+// UpdatePassword writes a hash and says whether the owner still has to pick a new
+// one: an admin reset re-arms the flag, choosing your own password clears it.
+func (s *Store) UpdatePassword(ctx context.Context, id, hash string, mustChange bool) error {
 	result, err := s.db.ExecContext(ctx,
-		`UPDATE users SET password_hash = $1, version = version + 1, updated_at = $2
-		 WHERE id = $3 AND deleted_at IS NULL`,
-		hash, time.Now().UTC(), id)
+		`UPDATE users SET password_hash = $1, must_change_password = $2,
+			version = version + 1, updated_at = $3
+		 WHERE id = $4 AND deleted_at IS NULL`,
+		hash, mustChange, time.Now().UTC(), id)
 	if err != nil {
 		return fmt.Errorf("update password: %w", err)
 	}
@@ -280,10 +291,10 @@ func (s *Store) SoftDelete(ctx context.Context, id string, expectedVersion int64
 }
 
 func (s *Store) ListRoles(ctx context.Context) ([]domain.RoleInfo, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT r.key, r.name, r.description, r.rank, r.builtin,
-		       (SELECT COUNT(1) FROM users u WHERE u.role_key = r.key AND u.deleted_at IS NULL)
-		FROM roles r ORDER BY r.rank DESC`)
+	// Rank *is* the order: smaller sits higher, built-ins occupy 1..3, and every
+	// role created later is appended. No separate "built-ins first" rule needed.
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+roleColumns+` FROM roles r ORDER BY r.rank ASC, r.key ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("list roles: %w", err)
 	}
@@ -291,12 +302,11 @@ func (s *Store) ListRoles(ctx context.Context) ([]domain.RoleInfo, error) {
 
 	roles := make([]domain.RoleInfo, 0, 4)
 	for rows.Next() {
-		var role domain.RoleInfo
-		if err := rows.Scan(&role.Key, &role.Name, &role.Description, &role.Rank,
-			&role.Builtin, &role.MemberCount); err != nil {
+		role, err := scanRole(rows)
+		if err != nil {
 			return nil, err
 		}
-		roles = append(roles, role)
+		roles = append(roles, *role)
 	}
 	return roles, rows.Err()
 }
@@ -409,7 +419,8 @@ func scanAccount(row scanner) (*domain.Account, error) {
 		lastLogin sql.NullTime
 	)
 	err := row.Scan(&account.ID, &account.Username, &email, &account.Name, &account.PasswordHash,
-		&role, &status, &lastLogin, &account.Version, &account.CreatedAt, &account.UpdatedAt)
+		&role, &status, &account.MustChangePassword, &lastLogin, &account.Version,
+		&account.CreatedAt, &account.UpdatedAt, &account.RoleRank)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

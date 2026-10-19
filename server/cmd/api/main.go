@@ -56,6 +56,7 @@ func main() {
 	userStore := store.New(conn)
 	users := service.NewUserService(userStore)
 	groups := service.NewGroupService(userStore)
+	roles := service.NewRoleService(userStore)
 	issuer := auth.NewIssuer(cfg.JWTSecret, cfg.TokenTTL)
 
 	// Only the admin process owns the schema and the first account; a workbench
@@ -73,7 +74,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           api.New(cfg, users, groups, issuer).Router(),
+		Handler:           api.New(cfg, users, groups, roles, issuer).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,

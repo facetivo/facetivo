@@ -36,7 +36,7 @@ export function UserDrawer({
   onDelete,
   onResetPassword,
 }: UserDrawerProps) {
-  const { t, date, dateTime, roleLabel, errorText, fieldText } = useI18n()
+  const { t, date, dateTime, errorText, fieldText } = useI18n()
   const [name, setName] = useState('')
   const [username, setUsername] = useState('')
   const [email, setEmail] = useState('')
@@ -49,16 +49,19 @@ export function UserDrawer({
 
   useEffect(() => {
     if (!open) return
+    // A new account starts on whichever role is marked default, so the form and
+    // the server agree on what "no choice" means.
+    const fallback = roles.find((item) => item.isDefault)?.key ?? 'member'
     setName(user?.name ?? '')
     setUsername(user?.username ?? '')
     setEmail(user?.email ?? '')
     setPassword('')
-    setRole(user?.role ?? 'member')
+    setRole(user?.role ?? fallback)
     setStatus(user?.status ?? 'active')
     setFields({})
     setError(null)
     setSaving(false)
-  }, [open, user])
+  }, [open, user, roles])
 
   const canGrantOwner = actorRole === 'owner'
   const isSelf = mode === 'edit' && user?.id === actorId
@@ -243,7 +246,7 @@ export function UserDrawer({
               >
                 {roles.map((item) => (
                   <option key={item.key} value={item.key} disabled={item.key === 'owner' && !canGrantOwner}>
-                    {roleLabel(item.key, item.name)}
+                    {item.name}
                   </option>
                 ))}
               </Select>

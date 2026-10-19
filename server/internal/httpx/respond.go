@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 )
 
 // Error is the single error envelope the API speaks. `fields` carries
@@ -59,6 +60,24 @@ func Fail(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	body := map[string]any{"error": apiErr}
 	JSON(w, apiErr.Status, body)
+}
+
+// Locale is the primary language tag from Accept-Language, lowercased and
+// stripped of its quality value. Rows that carry translations use it to pick one;
+// everything else ignores it.
+func Locale(r *http.Request) string {
+	tag := r.Header.Get("Accept-Language")
+	if tag == "" {
+		return "en"
+	}
+	if i := strings.IndexAny(tag, ",;"); i >= 0 {
+		tag = tag[:i]
+	}
+	tag = strings.ToLower(strings.TrimSpace(tag))
+	if tag == "" {
+		return "en"
+	}
+	return tag
 }
 
 // DecodeJSON rejects unknown fields so client/server drift surfaces early.

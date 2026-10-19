@@ -1,0 +1,318 @@
+import { useEffect, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Avatar, Button, Field, Input, Modal, Spinner, Tabs } from '../ui'
+import { PlusIcon, TrashIcon } from '../icons'
+import { useI18n } from '../../i18n'
+import { ApiError, api } from '../../lib/api'
+import { useToast } from '../../state/toast'
+import type { Group, UpdateGroupPayload, User } from '../../types'
+
+type Tab = 'members' | 'details'
+
+export function GroupDialog({
+  open,
+  group,
+  onClose,
+}: {
+  open: boolean
+  group: Group | null
+  onClose: () => void
+}) {
+  const { t, errorText } = useI18n()
+  const { push } = useToast()
+  const queryClient = useQueryClient()
+
+  const [tab, setTab] = useState<Tab>('details')
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  const [addSearch, setAddSearch] = useState('')
+  const [debounced, setDebounced] = useState('')
+  const [pendingAdds, setPendingAdds] = useState<User[]>([])
+  const [pendingRemoves, setPendingRemoves] = useState<Set<string>>(new Set())
+
+  useEffect(() => {
+    if (!open) return
+    // Clicking a group is a question about who is in it, so members opens first;
+    // a new group has no members yet and starts on the fields instead.
+    setTab(group ? 'members' : 'details')
+    setName(group?.name ?? '')
+    setDescription(group?.description ?? '')
+    setError('')
+    setAddSearch('')
+    setDebounced('')
+    setPendingAdds([])
+    setPendingRemoves(new Set())
+    setSaving(false)
+  }, [open, group])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(addSearch.trim()), 240)
+    return () => window.clearTimeout(timer)
+  }, [addSearch])
+
+  const membersQuery = useQuery({
+    queryKey: ['group-members', group?.id],
+    queryFn: () => api.groupMembers(group!.id),
+    enabled: open && Boolean(group),
+  })
+
+  const candidates = useQuery({
+    queryKey: ['users', { q: debounced, pageSize: 8 }],
+    queryFn: () => api.listUsers({ q: debounced || undefined, pageSize: 8 }),
+    enabled: open && debounced.length > 0,
+  })
+
+  const members = membersQuery.data?.items ?? []
+  const takenIds = new Set([
+    ...members.map((member) => member.id),
+    ...pendingAdds.map((user) => user.id),
+  ])
+  const suggestions = (candidates.data?.items ?? []).filter((user) => !takenIds.has(user.id))
+
+  const detailsDirty =
+    name.trim() !== (group?.name ?? '') || description.trim() !== (group?.description ?? '')
+  const membersDirty = pendingAdds.length > 0 || pendingRemoves.size > 0
+  const canSave = name.trim().length > 0 && (!group || detailsDirty || membersDirty)
+
+  const save = async () => {
+    if (!name.trim()) {
+      setError(t('access.nameRequired'))
+      setTab('details')
+      return
+    }
+    setError('')
+    setSaving(true)
+    try {
+      if (!group) {
+        const created = await api.createGroup({
+          name: name.trim(),
+          description: description.trim(),
+        })
+        push('success', t('access.groupCreated'), created.group.name)
+      } else {
+        if (detailsDirty) {
+          const payload: UpdateGroupPayload = { expectedVersion: group.version }
+          if (name.trim() !== group.name) payload.name = name.trim()
+          if (description.trim() !== group.description) payload.description = description.trim()
+          await api.updateGroup(group.id, payload)
+        }
+        await Promise.all([
+          ...pendingAdds.map((user) => api.addGroupMember(group.id, user.id)),
+          ...[...pendingRemoves].map((userId) => api.removeGroupMember(group.id, userId)),
+        ])
+        push('success', t('access.groupUpdated'), name.trim())
+      }
+      queryClient.invalidateQueries({ queryKey: ['groups'] })
+      queryClient.invalidateQueries({ queryKey: ['group-members'] })
+      queryClient.invalidateQueries({ queryKey: ['overview'] })
+      onClose()
+    } catch (err) {
+      setError(err instanceof ApiError ? errorText(err) : t('access.saveFailed'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      size="wide"
+      title={group ? t('access.editGroup') : t('access.createGroup')}
+      description={group ? group.name : undefined}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>
+            {t('common.cancel')}
+          </Button>
+          <Button variant="primary" loading={saving} disabled={!canSave} onClick={save}>
+            {group ? t('common.saveChanges') : t('groups.create')}
+          </Button>
+        </>
+      }
+    >
+      <div className="dialog-stack">
+        {group ? (
+          <Tabs
+            value={tab}
+            onChange={(value) => setTab(value)}
+            label={t('access.editGroup')}
+            items={[
+              { value: 'members', label: t('access.tabMembers') },
+              { value: 'details', label: t('access.tabDetails') },
+            ]}
+          />
+        ) : null}
+
+        {tab === 'details' ? (
+          <>
+            <Field label={t('access.groupName')} htmlFor="access-group-name" error={error || undefined}>
+              <Input
+                id="access-group-name"
+                value={name}
+                placeholder={t('access.groupNamePlaceholder')}
+                invalid={Boolean(error)}
+                onChange={(event) => setName(event.target.value)}
+                autoComplete="off"
+              />
+            </Field>
+            <Field label={t('access.groupDesc')} htmlFor="access-group-desc">
+              <Input
+                id="access-group-desc"
+                value={description}
+                placeholder={t('access.groupDescPlaceholder')}
+                onChange={(event) => setDescription(event.target.value)}
+                autoComplete="off"
+              />
+            </Field>
+          </>
+        ) : null}
+
+        {tab === 'members' && group ? (
+          <>
+            <div className="search-box">
+              <input
+                className="search-input"
+                placeholder={t('access.addMember')}
+                value={addSearch}
+                onChange={(event) => setAddSearch(event.target.value)}
+                aria-label={t('access.addMember')}
+              />
+            </div>
+
+            {debounced ? (
+              <div className="access-list">
+                {candidates.isPending ? (
+                  <p className="field-hint">{t('access.searching')}</p>
+                ) : suggestions.length === 0 ? (
+                  <p className="field-hint">{t('groups.noCandidates', { query: debounced })}</p>
+                ) : (
+                  suggestions.map((user) => (
+                    <button
+                      key={user.id}
+                      type="button"
+                      className="access-pick"
+                      onClick={() => {
+                        setPendingAdds((current) => [...current, user])
+                        setAddSearch('')
+                        setDebounced('')
+                      }}
+                    >
+                      <Avatar name={user.name} size={22} />
+                      <span className="access-pick-name">{user.name}</span>
+                      <span className="cell-handle">@{user.username}</span>
+                      <PlusIcon size={13} />
+                    </button>
+                  ))
+                )}
+              </div>
+            ) : null}
+
+            {pendingAdds.length > 0 ? (
+              <div>
+                <p className="field-hint">
+                  {t('access.pendingAdditions', { count: pendingAdds.length })}
+                </p>
+                <div className="member-list-box">
+                  {pendingAdds.map((user) => (
+                    <div className="member-list-row" key={user.id}>
+                      <div className="member-list-identity">
+                        <Avatar name={user.name} size={22} />
+                        <div className="member-list-text">
+                          <span className="member-list-name">{user.name}</span>
+                          <span className="member-list-meta">@{user.username}</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={`${t('common.cancel')} ${user.name}`}
+                        onClick={() =>
+                          setPendingAdds((current) => current.filter((item) => item.id !== user.id))
+                        }
+                      >
+                        <TrashIcon size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {membersQuery.isPending ? (
+              <div className="panel-loading">
+                <Spinner />
+              </div>
+            ) : members.length === 0 ? (
+              <p className="field-hint">{t('access.noMembers')}</p>
+            ) : (
+              <div>
+                <p className="field-hint">
+                  {members.length === 1
+                    ? t('access.memberCountOne', { count: members.length })
+                    : t('access.memberCount', { count: members.length })}
+                </p>
+                <div className="member-list-box">
+                  {members.map((member) => {
+                    const staged = pendingRemoves.has(member.id)
+                    return (
+                      <div
+                        className={`member-list-row${staged ? ' member-list-row-staged' : ''}`}
+                        key={member.id}
+                      >
+                        <div className="member-list-identity">
+                          <Avatar name={member.name} size={22} />
+                          <div className="member-list-text">
+                            <span className="member-list-name">{member.name}</span>
+                            <span className="member-list-meta">
+                              {member.email || `@${member.username}`}
+                            </span>
+                          </div>
+                        </div>
+                        {!staged ? (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            aria-label={t('access.removeMember', { name: member.name })}
+                            onClick={() =>
+                              setPendingRemoves((current) => new Set(current).add(member.id))
+                            }
+                          >
+                            <TrashIcon size={14} />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="link-quiet"
+                            onClick={() =>
+                              setPendingRemoves((current) => {
+                                const next = new Set(current)
+                                next.delete(member.id)
+                                return next
+                              })
+                            }
+                          >
+                            {t('common.cancel')}
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {pendingRemoves.size > 0 ? (
+              <p className="field-hint">
+                {t('access.pendingRemovals', { count: pendingRemoves.size })}
+              </p>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+    </Modal>
+  )
+}

@@ -50,6 +50,7 @@ func (a *API) handleLogin(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
+	a.attachPermissions(r, user)
 
 	token, expiresAt, err := a.issuer.Issue(user.ID, string(user.Role))
 	if err != nil {
@@ -74,7 +75,20 @@ func (a *API) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
-	httpx.JSON(w, http.StatusOK, map[string]any{"user": actorFrom(r.Context())})
+	user := actorFrom(r.Context())
+	a.attachPermissions(r, user)
+	httpx.JSON(w, http.StatusOK, map[string]any{"user": user})
+}
+
+// attachPermissions fills the capability list the console enables buttons from.
+// A lookup failure is not fatal: the session still works, the console just shows
+// fewer actions than the account actually has.
+func (a *API) attachPermissions(r *http.Request, user *domain.User) {
+	permissions, err := a.roles.PermissionsFor(r.Context(), string(user.Role))
+	if err != nil {
+		return
+	}
+	user.Permissions = permissions
 }
 
 type updateProfileRequest struct {

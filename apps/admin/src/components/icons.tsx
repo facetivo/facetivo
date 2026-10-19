@@ -39,6 +39,15 @@ export const UsersIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const AccessIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="8.6" cy="12" r="3.4" />
+    <path d="M12 12h9" />
+    <path d="M18 12v3" />
+    <path d="M15.2 12v2.2" />
+  </Svg>
+)
+
 export const RolesIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="M12 3l7 3v5.2c0 4.3-2.9 7.6-7 9.8-4.1-2.2-7-5.5-7-9.8V6l7-3z" />

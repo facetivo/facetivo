@@ -24,7 +24,7 @@ npm install
 npm run dev
 ```
 
-Default owner is `admin` / `facetivo-admin`, created only when the user table is empty. The login field accepts either username or email.
+The seeded owner is `admin` with the password from `APP_BOOTSTRAP_PASSWORD` — `facetivo-admin` in development, which the process refuses to boot with once `APP_ENV=production`. The login field accepts either username or email.
 
 `make dev` runs both sides. Extra flags: `-envfile <path>` points at a dotenv file other than `./.env`; `APP_ROLES=admin|workbench` limits which plane a process serves.
 

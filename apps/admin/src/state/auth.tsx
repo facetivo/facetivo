@@ -10,6 +10,7 @@ interface AuthContextValue {
   logout: () => Promise<void>
   refresh: () => Promise<void>
   applyUser: (user: User) => void
+  can: (permission: string) => boolean
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
@@ -60,9 +61,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const applyUser = useCallback((next: User) => setUser(next), [])
 
+  // The console enables an action only when the API says the account has it.
+  // Nothing infers permission from a role key or a rank.
+  const can = useCallback(
+    (permission: string) => user?.permissions?.includes(permission) ?? false,
+    [user],
+  )
+
   const value = useMemo(
-    () => ({ user, ready, login, logout, refresh, applyUser }),
-    [user, ready, login, logout, refresh, applyUser],
+    () => ({ user, ready, login, logout, refresh, applyUser, can }),
+    [user, ready, login, logout, refresh, applyUser, can],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

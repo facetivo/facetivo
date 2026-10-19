@@ -8,6 +8,7 @@ import type {
 } from 'react'
 import { avatarTone, initials } from '../lib/format'
 import { useI18n } from '../i18n'
+import { useRoles } from '../state/roles'
 import { AlertIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon } from './icons'
 import type { RoleKey, UserStatus } from '../types'
 
@@ -130,8 +131,8 @@ export function Avatar({
 }
 
 export function RoleBadge({ role }: { role: RoleKey }) {
-  const { roleLabel } = useI18n()
-  return <span className={`badge badge-role-${role}`}>{roleLabel(role)}</span>
+  const { name } = useRoles()
+  return <span className={`badge badge-role-${role}`}>{name(role)}</span>
 }
 
 export function StatusBadge({ status }: { status: UserStatus }) {
@@ -438,6 +439,35 @@ export function Pagination({
           <ChevronRightIcon size={15} />
         </button>
       </div>
+    </div>
+  )
+}
+
+export function Tabs<T extends string>({
+  value,
+  onChange,
+  items,
+  label,
+}: {
+  value: T
+  onChange: (next: T) => void
+  items: { value: T; label: string }[]
+  label: string
+}) {
+  return (
+    <div className="tabs" role="tablist" aria-label={label}>
+      {items.map((item) => (
+        <button
+          key={item.value}
+          type="button"
+          role="tab"
+          aria-selected={value === item.value}
+          className={cn('tab', value === item.value && 'tab-active')}
+          onClick={() => onChange(item.value)}
+        >
+          {item.label}
+        </button>
+      ))}
     </div>
   )
 }

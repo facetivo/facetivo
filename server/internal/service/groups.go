@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"net/http"
 	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -46,7 +45,7 @@ func (s *GroupService) Get(ctx context.Context, id string) (*domain.Group, error
 }
 
 func (s *GroupService) Create(ctx context.Context, actor *domain.User, in CreateGroupInput) (*domain.Group, error) {
-	if err := assertCanManageGroups(actor); err != nil {
+	if err := s.assertCanManageGroups(ctx, actor, domain.PermGroupsCreate); err != nil {
 		return nil, err
 	}
 	name, fields := validateGroupName(in.Name)
@@ -70,7 +69,7 @@ func (s *GroupService) Create(ctx context.Context, actor *domain.User, in Create
 }
 
 func (s *GroupService) Update(ctx context.Context, actor *domain.User, id string, in UpdateGroupInput) (*domain.Group, error) {
-	if err := assertCanManageGroups(actor); err != nil {
+	if err := s.assertCanManageGroups(ctx, actor, domain.PermGroupsUpdate); err != nil {
 		return nil, err
 	}
 	if _, err := s.Get(ctx, id); err != nil {
@@ -122,7 +121,7 @@ func (s *GroupService) Update(ctx context.Context, actor *domain.User, id string
 }
 
 func (s *GroupService) Delete(ctx context.Context, actor *domain.User, id string, expectedVersion int64) error {
-	if err := assertCanManageGroups(actor); err != nil {
+	if err := s.assertCanManageGroups(ctx, actor, domain.PermGroupsDelete); err != nil {
 		return err
 	}
 	group, err := s.Get(ctx, id)
@@ -155,7 +154,7 @@ func (s *GroupService) Members(ctx context.Context, id string) ([]domain.User, e
 }
 
 func (s *GroupService) AddMember(ctx context.Context, actor *domain.User, groupID, userID string) error {
-	if err := assertCanManageGroups(actor); err != nil {
+	if err := s.assertCanManageGroups(ctx, actor, domain.PermGroupsMembers); err != nil {
 		return err
 	}
 	if _, err := s.Get(ctx, groupID); err != nil {
@@ -178,7 +177,7 @@ func (s *GroupService) AddMember(ctx context.Context, actor *domain.User, groupI
 }
 
 func (s *GroupService) RemoveMember(ctx context.Context, actor *domain.User, groupID, userID string) error {
-	if err := assertCanManageGroups(actor); err != nil {
+	if err := s.assertCanManageGroups(ctx, actor, domain.PermGroupsMembers); err != nil {
 		return err
 	}
 	if err := s.store.RemoveGroupMember(ctx, groupID, userID); err != nil {
@@ -191,11 +190,8 @@ func (s *GroupService) RemoveMember(ctx context.Context, actor *domain.User, gro
 	return nil
 }
 
-func assertCanManageGroups(actor *domain.User) error {
-	if actor.Role.Rank() < domain.RoleAdmin.Rank() {
-		return httpx.NewError(http.StatusForbidden, "insufficient_role", "Only owners and admins can manage groups.")
-	}
-	return nil
+func (s *GroupService) assertCanManageGroups(ctx context.Context, actor *domain.User, permission string) error {
+	return requireCapability(ctx, s.store, actor, permission)
 }
 
 func validateGroupName(raw string) (string, map[string]string) {

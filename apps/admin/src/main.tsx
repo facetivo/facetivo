@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App } from './App'
 import { I18nProvider } from './i18n'
 import { AuthProvider } from './state/auth'
+import { RolesProvider } from './state/roles'
 import { ToastProvider } from './state/toast'
 import './styles.css'
 
@@ -25,7 +26,9 @@ createRoot(document.getElementById('root')!).render(
         <I18nProvider>
           <ToastProvider>
             <AuthProvider>
-              <App />
+              <RolesProvider>
+                <App />
+              </RolesProvider>
             </AuthProvider>
           </ToastProvider>
         </I18nProvider>

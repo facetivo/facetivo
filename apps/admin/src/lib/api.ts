@@ -1,13 +1,16 @@
 import type {
   CreateGroupPayload,
+  CreateRolePayload,
   CreateUserPayload,
   Group,
   GroupListQuery,
   HealthInfo,
   Overview,
   Paginated,
+  Permission,
   RoleInfo,
   UpdateGroupPayload,
+  UpdateRolePayload,
   UpdateUserPayload,
   User,
   UserListQuery,
@@ -43,10 +46,26 @@ function toQuery(params: Record<string, unknown>): string {
   return encoded ? `?${encoded}` : ''
 }
 
+const LOCALE_KEY = 'facetivo.locale'
+
+// The server localises rows that carry translations, so every request says which
+// language it wants. Reading localStorage here keeps the client stateless: the
+// header cannot drift from the active locale.
+function acceptLanguage(): string {
+  try {
+    return localStorage.getItem(LOCALE_KEY) ?? 'en'
+  } catch {
+    return 'en'
+  }
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
+  }
+  if (!headers.has('Accept-Language')) {
+    headers.set('Accept-Language', acceptLanguage())
   }
 
   const response = await fetch(`/api${path}`, {
@@ -90,11 +109,41 @@ export const api = {
 
   me: () => request<{ user: User }>('/auth/me'),
 
+  // While an account still carries an issued password the server accepts a new
+  // one without the current value; otherwise it must be supplied.
+  changePassword: (payload: { currentPassword?: string; newPassword: string }) =>
+    request<void>('/auth/me/password', { method: 'POST', body: JSON.stringify(payload) }),
+
   health: () => request<HealthInfo>('/health'),
 
   overview: () => request<Overview>('/overview'),
 
   roles: () => request<{ items: RoleInfo[] }>('/roles'),
+
+  createRole: (payload: CreateRolePayload) =>
+    request<{ role: RoleInfo }>('/roles', { method: 'POST', body: JSON.stringify(payload) }),
+
+  updateRole: (key: string, payload: UpdateRolePayload) =>
+    request<{ role: RoleInfo }>(`/roles/${key}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteRole: (key: string, version: number) =>
+    request<void>(`/roles/${key}${toQuery({ version })}`, { method: 'DELETE' }),
+
+  permissions: () => request<{ items: Permission[] }>('/permissions'),
+
+  rolePermissions: (key: string) => request<{ items: string[] }>(`/roles/${key}/permissions`),
+
+  setRolePermissions: (key: string, payload: { permissions: string[]; expectedVersion: number }) =>
+    request<{ role: RoleInfo }>(`/roles/${key}/permissions`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  roleMembers: (key: string) =>
+    request<Paginated<User>>(`/roles/${key}/members${toQuery({ pageSize: 100 })}`),
 
   listUsers: (query: UserListQuery) =>
     request<Paginated<User>>(`/users${toQuery({ ...query })}`),
