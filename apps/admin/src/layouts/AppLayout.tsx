@@ -14,23 +14,24 @@ import {
   SunIcon,
   UsersIcon,
 } from '../components/icons'
-import { roleLabel } from '../lib/format'
+import { useI18n } from '../i18n'
 import { useTheme } from '../lib/theme'
 import { api } from '../lib/api'
 import { useAuth } from '../state/auth'
 
 const navigation = [
-  { to: '/overview', label: 'Overview', icon: <OverviewIcon size={16} /> },
-  { to: '/users', label: 'Users', icon: <UsersIcon size={16} /> },
-  { to: '/groups', label: 'Groups', icon: <GroupsIcon size={16} /> },
-  { to: '/roles', label: 'Roles', icon: <RolesIcon size={16} /> },
-]
+  { to: '/overview', key: 'nav.overview', icon: <OverviewIcon size={16} /> },
+  { to: '/users', key: 'nav.users', icon: <UsersIcon size={16} /> },
+  { to: '/groups', key: 'nav.groups', icon: <GroupsIcon size={16} /> },
+  { to: '/roles', key: 'nav.roles', icon: <RolesIcon size={16} /> },
+] as const
 
 const STORAGE_KEY = 'facetivo.sidebar-collapsed'
 
 export function AppLayout() {
   const { user, logout } = useAuth()
   const { theme, toggle } = useTheme()
+  const { t, locale, setLocale, roleLabel } = useI18n()
   const location = useLocation()
   const navigate = useNavigate()
   const health = useQuery({ queryKey: ['health'], queryFn: api.health, staleTime: 60_000 })
@@ -66,7 +67,7 @@ export function AppLayout() {
   if (!user) return null
 
   const active = navigation.find((item) => location.pathname.startsWith(item.to))
-  const title = active?.label ?? 'Overview'
+  const title = t(active?.key ?? 'nav.overview')
 
   const signOut = async () => {
     await logout()
@@ -77,7 +78,7 @@ export function AppLayout() {
     <div className="app-shell">
       <aside
         className={cn('sidebar', collapsed && 'sidebar-collapsed', mobileNavOpen && 'sidebar-open')}
-        aria-label="Admin panel"
+        aria-label={t('app.panel')}
       >
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">
@@ -88,19 +89,22 @@ export function AppLayout() {
           </span>
         </div>
 
-        <nav className="nav" aria-label="Primary">
-          {navigation.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              title={collapsed ? item.label : undefined}
-              aria-label={collapsed ? item.label : undefined}
-              className={({ isActive }) => cn('nav-item', isActive && 'nav-item-active')}
-            >
-              {item.icon}
-              <span className="nav-label">{item.label}</span>
-            </NavLink>
-          ))}
+        <nav className="nav" aria-label={t('app.primaryNav')}>
+          {navigation.map((item) => {
+            const label = t(item.key)
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                title={collapsed ? label : undefined}
+                aria-label={collapsed ? label : undefined}
+                className={({ isActive }) => cn('nav-item', isActive && 'nav-item-active')}
+              >
+                {item.icon}
+                <span className="nav-label">{label}</span>
+              </NavLink>
+            )
+          })}
         </nav>
 
         <div className="sidebar-footer">
@@ -121,8 +125,8 @@ export function AppLayout() {
           type="button"
           className="sidebar-collapse"
           onClick={toggleSidebar}
-          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          title={`${collapsed ? 'Expand' : 'Collapse'} sidebar (⌘B)`}
+          aria-label={collapsed ? t('layout.expandSidebar') : t('layout.collapseSidebar')}
+          title={collapsed ? t('layout.expandSidebarHint') : t('layout.collapseSidebarHint')}
         >
           {collapsed ? <ArrowRightIcon size={15} /> : <ArrowLeftIcon size={15} />}
         </button>
@@ -135,7 +139,7 @@ export function AppLayout() {
           <div className="topbar-left">
             <button
               className="mobile-nav-toggle"
-              aria-label="Toggle navigation"
+              aria-label={t('app.toggleNav')}
               onClick={() => setMobileNavOpen((value) => !value)}
             >
               <span />
@@ -145,20 +149,27 @@ export function AppLayout() {
             <h1 className="topbar-title">{title}</h1>
           </div>
           <div className="topbar-right">
-            <span className="env-pill" title="API status">
+            <span className="env-pill" title={t('app.apiStatus')}>
               <span className={cn('env-dot', health.isError && 'env-dot-down')} />
-              {health.data ? health.data.env : 'connecting'}
+              {health.data ? health.data.env : t('app.connecting')}
             </span>
-            <span className="badge badge-role-member" title={roleLabel[user.role]}>
-              {roleLabel[user.role]}
-            </span>
+            <span className="badge badge-role-member">{roleLabel(user.role)}</span>
+            <button
+              type="button"
+              className="locale-switch"
+              aria-label={t('layout.language')}
+              title={t('layout.language')}
+              onClick={() => setLocale(locale === 'en' ? 'zh' : 'en')}
+            >
+              {locale === 'en' ? '中文' : 'EN'}
+            </button>
             <IconButton
-              label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              label={theme === 'dark' ? t('layout.themeLight') : t('layout.themeDark')}
               onClick={toggle}
             >
               {theme === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
             </IconButton>
-            <IconButton label="Sign out" onClick={signOut}>
+            <IconButton label={t('layout.signOut')} onClick={signOut}>
               <LogOutIcon size={16} />
             </IconButton>
           </div>

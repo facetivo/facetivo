@@ -6,7 +6,8 @@ import type {
   ReactNode,
   SelectHTMLAttributes,
 } from 'react'
-import { avatarTone, initials, roleLabel, statusLabel } from '../lib/format'
+import { avatarTone, initials } from '../lib/format'
+import { useI18n } from '../i18n'
 import { AlertIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon } from './icons'
 import type { RoleKey, UserStatus } from '../types'
 
@@ -129,14 +130,16 @@ export function Avatar({
 }
 
 export function RoleBadge({ role }: { role: RoleKey }) {
-  return <span className={`badge badge-role-${role}`}>{roleLabel[role] ?? role}</span>
+  const { roleLabel } = useI18n()
+  return <span className={`badge badge-role-${role}`}>{roleLabel(role)}</span>
 }
 
 export function StatusBadge({ status }: { status: UserStatus }) {
+  const { statusLabel } = useI18n()
   return (
     <span className={`status status-${status}`}>
       <span className="status-dot" aria-hidden="true" />
-      {statusLabel[status] ?? status}
+      {statusLabel(status)}
     </span>
   )
 }
@@ -204,6 +207,7 @@ export function Modal({
   footer,
   size = 'default',
 }: OverlayProps & { size?: 'default' | 'wide' }) {
+  const { t } = useI18n()
   useDismiss(open, onClose)
   if (!open) return null
   return (
@@ -220,7 +224,7 @@ export function Modal({
             <h2 className="modal-title">{title}</h2>
             {description ? <p className="modal-description">{description}</p> : null}
           </div>
-          <IconButton label="Close" onClick={onClose}>
+          <IconButton label={t('common.close')} onClick={onClose}>
             <CloseIcon size={15} />
           </IconButton>
         </header>
@@ -232,6 +236,7 @@ export function Modal({
 }
 
 export function Drawer({ open, onClose, title, description, children, footer }: OverlayProps) {
+  const { t } = useI18n()
   useDismiss(open, onClose)
   if (!open) return null
   return (
@@ -248,7 +253,7 @@ export function Drawer({ open, onClose, title, description, children, footer }: 
             <h2 className="drawer-title">{title}</h2>
             {description ? <p className="drawer-description">{description}</p> : null}
           </div>
-          <IconButton label="Close" onClick={onClose}>
+          <IconButton label={t('common.close')} onClick={onClose}>
             <CloseIcon size={15} />
           </IconButton>
         </header>
@@ -391,16 +396,15 @@ export function Pagination({
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const from = total === 0 ? 0 : (page - 1) * pageSize + 1
   const to = Math.min(total, page * pageSize)
+  const { t } = useI18n()
 
   return (
     <div className="pagination">
-      <p className="pagination-label">
-        {from}–{to} of {total}
-      </p>
+      <p className="pagination-label">{t('pagination.label', { from, to, total })}</p>
       <div className="pagination-controls">
         <button
           className="icon-btn"
-          aria-label="Previous page"
+          aria-label={t('pagination.previous')}
           disabled={page <= 1}
           onClick={() => onPageChange(page - 1)}
         >
@@ -411,7 +415,7 @@ export function Pagination({
         </span>
         <button
           className="icon-btn"
-          aria-label="Next page"
+          aria-label={t('pagination.next')}
           disabled={page >= pageCount}
           onClick={() => onPageChange(page + 1)}
         >

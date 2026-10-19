@@ -16,8 +16,8 @@ import {
   cn,
 } from '../components/ui'
 import { PlusIcon, SearchIcon, TrashIcon, UsersIcon } from '../components/icons'
+import { useI18n } from '../i18n'
 import { ApiError, api } from '../lib/api'
-import { formatDate } from '../lib/format'
 import { useAuth } from '../state/auth'
 import { useToast } from '../state/toast'
 import type { CreateGroupPayload, Group, UpdateGroupPayload, User } from '../types'
@@ -27,6 +27,7 @@ const PAGE_SIZE = 20
 export function GroupsPage() {
   const { user: actor } = useAuth()
   const { push } = useToast()
+  const { t, date, errorText } = useI18n()
   const queryClient = useQueryClient()
 
   const [search, setSearch] = useState('')
@@ -63,7 +64,7 @@ export function GroupsPage() {
   const createMutation = useMutation({
     mutationFn: (payload: CreateGroupPayload) => api.createGroup(payload),
     onSuccess: (result) => {
-      push('success', 'Group created', result.group.name)
+      push('success', t('groups.createdToast'), result.group.name)
       setCreating(false)
       invalidate()
     },
@@ -73,13 +74,13 @@ export function GroupsPage() {
     mutationFn: ({ id, payload }: { id: string; payload: UpdateGroupPayload }) =>
       api.updateGroup(id, payload),
     onSuccess: (result) => {
-      push('success', 'Group updated', result.group.name)
+      push('success', t('groups.updatedToast'), result.group.name)
       setEditing(null)
       invalidate()
     },
     onError: (error) => {
       if (error instanceof ApiError && error.status === 409) {
-        push('error', 'This group changed elsewhere', 'Reload the row and try again.')
+        push('error', t('groups.conflictToast'), t('groups.conflictDescription'))
         invalidate()
       }
     },
@@ -88,12 +89,12 @@ export function GroupsPage() {
   const deleteMutation = useMutation({
     mutationFn: (target: Group) => api.deleteGroup(target.id, target.version),
     onSuccess: () => {
-      push('success', 'Group deleted', 'Membership rows were removed; the accounts stay.')
+      push('success', t('groups.deletedToast'), t('groups.deletedDescription'))
       setDeleteTarget(null)
       invalidate()
     },
     onError: (error) => {
-      push('error', 'Could not delete group', error instanceof ApiError ? error.message : 'Please retry.')
+      push('error', t('groups.deleteFailed'), errorText(error))
     },
   })
 
@@ -109,10 +110,10 @@ export function GroupsPage() {
               <SearchIcon size={15} className="search-icon" />
               <input
                 className="search-input"
-                placeholder="Search group name or description"
+                placeholder={t('groups.searchPlaceholder')}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                aria-label="Search groups"
+                aria-label={t('groups.searchLabel')}
               />
             </div>
           </div>
@@ -123,9 +124,9 @@ export function GroupsPage() {
               icon={<PlusIcon size={15} />}
               onClick={() => setCreating(true)}
               disabled={!canManage}
-              title={canManage ? undefined : 'Only owners and admins can create groups'}
+              title={canManage ? undefined : t('groups.disabledHint')}
             >
-              New group
+              {t('groups.new')}
             </Button>
           </div>
         </div>
@@ -135,11 +136,11 @@ export function GroupsPage() {
             <table className="table table-groups">
               <thead>
                 <tr>
-                  <th>Group</th>
-                  <th>Description</th>
-                  <th className="cell-number">Members</th>
-                  <th>Created</th>
-                  <th aria-label="Actions" />
+                  <th>{t('groups.colGroup')}</th>
+                  <th>{t('common.description')}</th>
+                  <th className="cell-number">{t('common.members')}</th>
+                  <th>{t('users.colCreated')}</th>
+                  <th aria-label={t('common.actions')} />
                 </tr>
               </thead>
               <tbody>
@@ -153,11 +154,13 @@ export function GroupsPage() {
                   <tr>
                     <td colSpan={5} className="table-state">
                       <EmptyState
-                        title={debouncedSearch ? 'No matching groups' : 'No groups yet'}
+                        title={
+                          debouncedSearch ? t('groups.emptyFilteredTitle') : t('groups.emptyTitle')
+                        }
                         description={
                           debouncedSearch
-                            ? 'Try a different search term.'
-                            : 'Group accounts so a later grants layer can target them at once.'
+                            ? t('groups.emptyFilteredDescription')
+                            : t('groups.emptyDescription')
                         }
                         action={
                           debouncedSearch ? undefined : (
@@ -167,7 +170,7 @@ export function GroupsPage() {
                               disabled={!canManage}
                               onClick={() => setCreating(true)}
                             >
-                              New group
+                              {t('groups.new')}
                             </Button>
                           )
                         }
@@ -189,23 +192,23 @@ export function GroupsPage() {
                         {row.description || '—'}
                       </td>
                       <td className="cell-number">{row.memberCount}</td>
-                      <td className="cell-muted">{formatDate(row.createdAt)}</td>
+                      <td className="cell-muted">{date(row.createdAt)}</td>
                       <td className="cell-actions" onClick={(event) => event.stopPropagation()}>
                         <Menu
-                          label={`Actions for ${row.name}`}
+                          label={t('groups.actionsFor', { name: row.name })}
                           items={[
                             {
-                              label: 'Manage members',
+                              label: t('groups.manageMembers'),
                               icon: <UsersIcon size={14} />,
                               onSelect: () => setMembersTarget(row),
                             },
                             {
-                              label: 'Edit group',
+                              label: t('groups.edit'),
                               disabled: !canManage,
                               onSelect: () => setEditing(row),
                             },
                             {
-                              label: 'Delete group',
+                              label: t('groups.delete'),
                               icon: <TrashIcon size={14} />,
                               tone: 'danger',
                               disabled: !canManage,
@@ -255,27 +258,24 @@ export function GroupsPage() {
       <Modal
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
-        title="Delete this group?"
+        title={t('groups.deleteTitle')}
         description={deleteTarget?.name}
         footer={
           <>
             <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
-              Cancel
+              {t('common.cancel')}
             </Button>
             <Button
               variant="danger"
               loading={deleteMutation.isPending}
               onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget)}
             >
-              Delete group
+              {t('groups.delete')}
             </Button>
           </>
         }
       >
-        <p className="modal-copy">
-          The group and its membership rows are removed. The accounts themselves are untouched, and
-          nothing they can do today depends on this group yet.
-        </p>
+        <p className="modal-copy">{t('groups.deleteBody')}</p>
       </Modal>
     </>
   )
@@ -296,6 +296,7 @@ function GroupFormModal({
   onClose: () => void
   onSubmit: (name: string, description: string) => Promise<void>
 }) {
+  const { t, fieldText } = useI18n()
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [localError, setLocalError] = useState<string | null>(null)
@@ -309,7 +310,7 @@ function GroupFormModal({
 
   const submit = async () => {
     if (!name.trim()) {
-      setLocalError('Name is required.')
+      setLocalError(t('groups.nameRequired'))
       return
     }
     setLocalError(null)
@@ -320,45 +321,51 @@ function GroupFormModal({
     }
   }
 
+  const serverFields = fieldText(error)
+
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title={group ? 'Edit group' : 'New group'}
-      description={group ? `Version ${group.version}` : 'Groups carry no role; they only bundle accounts.'}
+      title={group ? t('groups.edit') : t('groups.new')}
+      description={
+        group
+          ? t('groups.formEditDescription', { version: group.version })
+          : t('groups.formNewDescription')
+      }
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={pending}>
-            Cancel
+            {t('common.cancel')}
           </Button>
           <Button variant="primary" loading={pending} onClick={submit}>
-            {group ? 'Save changes' : 'Create group'}
+            {group ? t('common.saveChanges') : t('groups.create')}
           </Button>
         </>
       }
     >
       <div className="form-stack">
-        <Field label="Name" htmlFor="group-name" error={localError ?? error?.fields.name}>
+        <Field label={t('groups.name')} htmlFor="group-name" error={localError ?? serverFields.name}>
           <Input
             id="group-name"
             value={name}
-            placeholder="Platform Core"
-            invalid={Boolean(localError ?? error?.fields.name)}
+            placeholder={t('groups.namePlaceholder')}
+            invalid={Boolean(localError ?? serverFields.name)}
             onChange={(event) => setName(event.target.value)}
             autoComplete="off"
           />
         </Field>
         <Field
-          label="Description"
+          label={t('common.description')}
           htmlFor="group-description"
-          hint="Optional. Says who the group is for."
-          error={error?.fields.description}
+          hint={t('groups.descriptionHint')}
+          error={serverFields.description}
         >
           <Input
             id="group-description"
             value={description}
-            placeholder="Owners and admins on call"
-            invalid={Boolean(error?.fields.description)}
+            placeholder={t('groups.descriptionPlaceholder')}
+            invalid={Boolean(serverFields.description)}
             onChange={(event) => setDescription(event.target.value)}
             autoComplete="off"
           />
@@ -378,6 +385,7 @@ function MembersModal({
   onClose: () => void
 }) {
   const { push } = useToast()
+  const { t, errorText } = useI18n()
   const queryClient = useQueryClient()
   const [addSearch, setAddSearch] = useState('')
   const [debounced, setDebounced] = useState('')
@@ -418,7 +426,7 @@ function MembersModal({
       setDebounced('')
     },
     onError: (error) => {
-      push('error', 'Could not add member', error instanceof ApiError ? error.message : 'Please retry.')
+      push('error', t('groups.addFailed'), errorText(error))
     },
   })
 
@@ -426,7 +434,7 @@ function MembersModal({
     mutationFn: (userId: string) => api.removeGroupMember(group!.id, userId),
     onSuccess: () => refresh(),
     onError: (error) => {
-      push('error', 'Could not remove member', error instanceof ApiError ? error.message : 'Please retry.')
+      push('error', t('groups.removeFailed'), errorText(error))
     },
   })
 
@@ -439,8 +447,14 @@ function MembersModal({
       open={Boolean(group)}
       onClose={onClose}
       size="wide"
-      title={group?.name ?? 'Members'}
-      description={group ? `${members.length} member${members.length === 1 ? '' : 's'}` : undefined}
+      title={group?.name ?? t('groups.members')}
+      description={
+        group
+          ? t(members.length === 1 ? 'groups.memberCountOne' : 'groups.memberCountOther', {
+              count: members.length,
+            })
+          : undefined
+      }
     >
       <div className="member-panel">
         {canManage ? (
@@ -449,19 +463,19 @@ function MembersModal({
               <SearchIcon size={15} className="search-icon" />
               <input
                 className="search-input"
-                placeholder="Add by name, username or email"
+                placeholder={t('groups.addPlaceholder')}
                 value={addSearch}
                 onChange={(event) => setAddSearch(event.target.value)}
-                aria-label="Search accounts to add"
+                aria-label={t('groups.addLabel')}
               />
             </div>
 
             {debounced ? (
               <div className="member-results">
                 {candidates.isPending ? (
-                  <p className="field-hint">Searching…</p>
+                  <p className="field-hint">{t('groups.searching')}</p>
                 ) : suggestions.length === 0 ? (
-                  <p className="field-hint">No accounts left to add for “{debounced}”.</p>
+                  <p className="field-hint">{t('groups.noCandidates', { query: debounced })}</p>
                 ) : (
                   suggestions.map((user) => (
                     <button
@@ -487,9 +501,9 @@ function MembersModal({
           <TableSkeleton rows={4} columns={3} />
         ) : members.length === 0 ? (
           <EmptyState
-            title="No members"
+            title={t('groups.noMembers')}
             description={
-              canManage ? 'Search above to add accounts to this group.' : 'This group is empty.'
+              canManage ? t('groups.noMembersCanManage') : t('groups.noMembersReadOnly')
             }
           />
         ) : (
@@ -521,6 +535,7 @@ function MemberRow({
   removing: boolean
   onRemove: () => void
 }) {
+  const { t } = useI18n()
   return (
     <li className="member-row">
       <Avatar name={member.name} size={26} />
@@ -529,7 +544,11 @@ function MemberRow({
       <RoleBadge role={member.role} />
       <StatusBadge status={member.status} />
       {canManage ? (
-        <IconButton label={`Remove ${member.name}`} onClick={onRemove} disabled={removing}>
+        <IconButton
+          label={t('groups.removeMember', { name: member.name })}
+          onClick={onRemove}
+          disabled={removing}
+        >
           <TrashIcon size={14} />
         </IconButton>
       ) : (

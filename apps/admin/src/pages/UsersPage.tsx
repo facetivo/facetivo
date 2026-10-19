@@ -18,8 +18,8 @@ import {
   cn,
 } from '../components/ui'
 import { ChevronDownIcon, KeyIcon, PlusIcon, SearchIcon, TrashIcon } from '../components/icons'
+import { useI18n } from '../i18n'
 import { ApiError, api } from '../lib/api'
-import { formatDate, relativeTime } from '../lib/format'
 import { useAuth } from '../state/auth'
 import { useToast } from '../state/toast'
 import type { CreateUserPayload, UpdateUserPayload, User } from '../types'
@@ -29,6 +29,7 @@ const PAGE_SIZE = 20
 export function UsersPage() {
   const { user: actor, applyUser } = useAuth()
   const { push } = useToast()
+  const { t, date, relative, roleLabel, errorText } = useI18n()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -109,7 +110,7 @@ export function UsersPage() {
   const createMutation = useMutation({
     mutationFn: api.createUser,
     onSuccess: (result) => {
-      push('success', 'Account created', `@${result.user.username}`)
+      push('success', t('users.createdToast'), `@${result.user.username}`)
       invalidate()
       closeDrawer()
     },
@@ -119,14 +120,14 @@ export function UsersPage() {
     mutationFn: ({ id, payload }: { id: string; payload: UpdateUserPayload }) =>
       api.updateUser(id, payload),
     onSuccess: (result) => {
-      push('success', 'Changes saved', `@${result.user.username}`)
+      push('success', t('users.savedToast'), `@${result.user.username}`)
       if (actor && result.user.id === actor.id) applyUser(result.user)
       invalidate()
       closeDrawer()
     },
     onError: (error, variables) => {
       if (error instanceof ApiError && error.status === 409) {
-        push('error', 'This account changed elsewhere', 'Reload the details and try again.')
+        push('error', t('users.conflictToast'), t('users.conflictDescription'))
         queryClient.invalidateQueries({ queryKey: ['user', variables.id] })
         invalidate()
       }
@@ -136,13 +137,13 @@ export function UsersPage() {
   const deleteMutation = useMutation({
     mutationFn: (target: User) => api.deleteUser(target.id, target.version),
     onSuccess: () => {
-      push('success', 'Account deleted', 'Access revoked immediately; record retained for audit.')
+      push('success', t('users.deletedToast'), t('users.deletedDescription'))
       setDeleteTarget(null)
       if (editing) closeDrawer()
       invalidate()
     },
     onError: (error) => {
-      push('error', 'Could not delete account', error instanceof ApiError ? error.message : 'Please retry.')
+      push('error', t('users.deleteFailed'), errorText(error))
     },
   })
 
@@ -188,14 +189,14 @@ export function UsersPage() {
               <SearchIcon size={15} className="search-icon" />
               <input
                 className="search-input"
-                placeholder="Search name, username or email"
+                placeholder={t('users.searchPlaceholder')}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                aria-label="Search users"
+                aria-label={t('users.searchLabel')}
               />
             </div>
 
-            <div className="segmented" role="group" aria-label="Filter by role">
+            <div className="segmented" role="group" aria-label={t('users.filterByRole')}>
               <button
                 type="button"
                 aria-pressed={roleFilter === 'all'}
@@ -204,7 +205,7 @@ export function UsersPage() {
                   setPage(1)
                 }}
               >
-                All
+                {t('common.all')}
               </button>
               {(rolesQuery.data?.items ?? []).map((role) => (
                 <button
@@ -216,173 +217,175 @@ export function UsersPage() {
                     setPage(1)
                   }}
                 >
-                  {role.name}
+                  {roleLabel(role.key, role.name)}
                 </button>
               ))}
             </div>
 
             <Select
-              aria-label="Filter by status"
+              aria-label={t('users.filterByStatus')}
               value={statusFilter}
               onChange={(event) => {
                 setStatusFilter(event.target.value)
                 setPage(1)
               }}
             >
-              <option value="all">All statuses</option>
-              <option value="active">Active</option>
-              <option value="invited">Invited</option>
-              <option value="suspended">Suspended</option>
+              <option value="all">{t('users.allStatuses')}</option>
+              <option value="active">{t('status.active')}</option>
+              <option value="invited">{t('status.invited')}</option>
+              <option value="suspended">{t('status.suspended')}</option>
             </Select>
 
             {filtersActive ? (
               <button className="link-quiet" onClick={clearFilters}>
-                Clear
+                {t('common.clear')}
               </button>
             ) : null}
           </div>
 
           <div className="toolbar-actions">
             <Button variant="primary" icon={<PlusIcon size={15} />} onClick={() => setCreating(true)}>
-              Add user
+              {t('users.add')}
             </Button>
           </div>
         </div>
 
         <div className="table-card">
           <div className="table-scroll">
-          <table className="table table-users">
-            <thead>
-              <tr>
-                <th>
-                  <SortButton
-                    label="User"
-                    column="name"
-                    sort={sort}
-                    order={order}
-                    onSort={toggleSort}
-                  />
-                </th>
-                <th>
-                  <SortButton
-                    label="Username"
-                    column="username"
-                    sort={sort}
-                    order={order}
-                    onSort={toggleSort}
-                  />
-                </th>
-                <th>Email</th>
-                <th>Role</th>
-                <th>Status</th>
-                <th>
-                  <SortButton
-                    label="Last sign-in"
-                    column="last_login_at"
-                    sort={sort}
-                    order={order}
-                    onSort={toggleSort}
-                  />
-                </th>
-                <th>
-                  <SortButton
-                    label="Created"
-                    column="created_at"
-                    sort={sort}
-                    order={order}
-                    onSort={toggleSort}
-                  />
-                </th>
-                <th aria-label="Actions" />
-              </tr>
-            </thead>
-            <tbody>
-              {usersQuery.isPending ? (
+            <table className="table table-users">
+              <thead>
                 <tr>
-                  <td colSpan={8} className="table-state">
-                    <TableSkeleton rows={6} columns={5} />
-                  </td>
-                </tr>
-              ) : rows.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="table-state">
-                    <EmptyState
-                      title={filtersActive ? 'No matching accounts' : 'No accounts yet'}
-                      description={
-                        filtersActive
-                          ? 'Try a different search term or clear the filters.'
-                          : 'Create the first account to start building your team.'
-                      }
-                      action={
-                        filtersActive ? (
-                          <button className="link-quiet" onClick={clearFilters}>
-                            Clear filters
-                          </button>
-                        ) : (
-                          <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
-                            Add user
-                          </Button>
-                        )
-                      }
+                  <th>
+                    <SortButton
+                      label={t('users.colUser')}
+                      column="name"
+                      sort={sort}
+                      order={order}
+                      onSort={toggleSort}
                     />
-                  </td>
+                  </th>
+                  <th>
+                    <SortButton
+                      label={t('users.colUsername')}
+                      column="username"
+                      sort={sort}
+                      order={order}
+                      onSort={toggleSort}
+                    />
+                  </th>
+                  <th>{t('users.colEmail')}</th>
+                  <th>{t('users.colRole')}</th>
+                  <th>{t('users.colStatus')}</th>
+                  <th>
+                    <SortButton
+                      label={t('users.colLastSignIn')}
+                      column="last_login_at"
+                      sort={sort}
+                      order={order}
+                      onSort={toggleSort}
+                    />
+                  </th>
+                  <th>
+                    <SortButton
+                      label={t('users.colCreated')}
+                      column="created_at"
+                      sort={sort}
+                      order={order}
+                      onSort={toggleSort}
+                    />
+                  </th>
+                  <th aria-label={t('common.actions')} />
                 </tr>
-              ) : (
-                rows.map((row) => {
-                  const isSelf = row.id === actor?.id
-                  return (
-                    <tr
-                      key={row.id}
-                      className="row-clickable"
-                      onClick={() => navigate(`/users/${row.id}`)}
-                    >
-                      <td>
-                        <span className="cell-user">
-                          <Avatar name={row.name} size={26} />
-                          <span className="cell-name">{row.name}</span>
-                          {isSelf ? <span className="self-chip">You</span> : null}
-                        </span>
-                      </td>
-                      <td className="cell-handle">@{row.username}</td>
-                      <td className="cell-muted">{row.email || '—'}</td>
-                      <td>
-                        <RoleBadge role={row.role} />
-                      </td>
-                      <td>
-                        <StatusBadge status={row.status} />
-                      </td>
-                      <td className="cell-muted">{relativeTime(row.lastLoginAt)}</td>
-                      <td className="cell-muted">{formatDate(row.createdAt)}</td>
-                      <td className="cell-actions" onClick={(event) => event.stopPropagation()}>
-                        <Menu
-                          label={`Actions for ${row.name}`}
-                          items={[
-                            {
-                              label: 'Edit account',
-                              onSelect: () => navigate(`/users/${row.id}`),
-                            },
-                            {
-                              label: 'Set new password',
-                              icon: <KeyIcon size={14} />,
-                              onSelect: () => setResetTarget(row),
-                            },
-                            {
-                              label: 'Delete account',
-                              icon: <TrashIcon size={14} />,
-                              tone: 'danger',
-                              disabled: isSelf,
-                              onSelect: () => setDeleteTarget(row),
-                            },
-                          ]}
-                        />
-                      </td>
-                    </tr>
-                  )
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {usersQuery.isPending ? (
+                  <tr>
+                    <td colSpan={8} className="table-state">
+                      <TableSkeleton rows={6} columns={5} />
+                    </td>
+                  </tr>
+                ) : rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="table-state">
+                      <EmptyState
+                        title={
+                          filtersActive ? t('users.emptyFilteredTitle') : t('users.emptyTitle')
+                        }
+                        description={
+                          filtersActive
+                            ? t('users.emptyFilteredDescription')
+                            : t('users.emptyDescription')
+                        }
+                        action={
+                          filtersActive ? (
+                            <button className="link-quiet" onClick={clearFilters}>
+                              {t('common.clearFilters')}
+                            </button>
+                          ) : (
+                            <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
+                              {t('users.add')}
+                            </Button>
+                          )
+                        }
+                      />
+                    </td>
+                  </tr>
+                ) : (
+                  rows.map((row) => {
+                    const isSelf = row.id === actor?.id
+                    return (
+                      <tr
+                        key={row.id}
+                        className="row-clickable"
+                        onClick={() => navigate(`/users/${row.id}`)}
+                      >
+                        <td>
+                          <span className="cell-user">
+                            <Avatar name={row.name} size={26} />
+                            <span className="cell-name">{row.name}</span>
+                            {isSelf ? <span className="self-chip">{t('users.you')}</span> : null}
+                          </span>
+                        </td>
+                        <td className="cell-handle">@{row.username}</td>
+                        <td className="cell-muted">{row.email || '—'}</td>
+                        <td>
+                          <RoleBadge role={row.role} />
+                        </td>
+                        <td>
+                          <StatusBadge status={row.status} />
+                        </td>
+                        <td className="cell-muted">{relative(row.lastLoginAt)}</td>
+                        <td className="cell-muted">{date(row.createdAt)}</td>
+                        <td className="cell-actions" onClick={(event) => event.stopPropagation()}>
+                          <Menu
+                            label={t('users.actionsFor', { name: row.name })}
+                            items={[
+                              {
+                                label: t('users.editAccount'),
+                                onSelect: () => navigate(`/users/${row.id}`),
+                              },
+                              {
+                                label: t('users.setPassword'),
+                                icon: <KeyIcon size={14} />,
+                                onSelect: () => setResetTarget(row),
+                              },
+                              {
+                                label: t('users.deleteAccount'),
+                                icon: <TrashIcon size={14} />,
+                                tone: 'danger',
+                                disabled: isSelf,
+                                onSelect: () => setDeleteTarget(row),
+                              },
+                            ]}
+                          />
+                        </td>
+                      </tr>
+                    )
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
 
         {total > 0 ? (
@@ -407,26 +410,25 @@ export function UsersPage() {
       <Modal
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
-        title="Delete this account?"
+        title={t('users.deleteTitle')}
         description={deleteTarget ? `@${deleteTarget.username}` : undefined}
         footer={
           <>
             <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
-              Cancel
+              {t('common.cancel')}
             </Button>
             <Button
               variant="danger"
               loading={deleteMutation.isPending}
               onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget)}
             >
-              Delete account
+              {t('users.deleteAccount')}
             </Button>
           </>
         }
       >
         <p className="modal-copy">
-          {deleteTarget?.name} will lose access immediately. The record stays in the database for audit
-          purposes, and neither the username nor the email can be reused.
+          {t('users.deleteBody', { name: deleteTarget?.name ?? '' })}
         </p>
       </Modal>
 
@@ -437,7 +439,11 @@ export function UsersPage() {
         onSubmit={async (password) => {
           if (!resetTarget) return
           await resetMutation.mutateAsync({ id: resetTarget.id, password })
-          push('success', 'Password updated', `Share the new password with @${resetTarget.username}.`)
+          push(
+            'success',
+            t('users.passwordUpdatedToast'),
+            t('users.passwordUpdatedDescription', { username: resetTarget.username }),
+          )
           setResetTarget(null)
         }}
       />
@@ -478,6 +484,7 @@ function ResetPasswordModal({
   onClose: () => void
   onSubmit: (password: string) => Promise<void>
 }) {
+  const { t, errorText, fieldText } = useI18n()
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
 
@@ -496,13 +503,18 @@ function ResetPasswordModal({
 
   const submit = async () => {
     if (password.length < 8) {
-      setError('Use at least 8 characters.')
+      setError(t('users.passwordTooShort'))
       return
     }
     try {
       await onSubmit(password)
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not update the password.')
+      if (err instanceof ApiError) {
+        const fields = fieldText(err)
+        setError(fields.password ?? fields.newPassword ?? errorText(err))
+      } else {
+        setError(t('users.passwordFailed'))
+      }
     }
   }
 
@@ -510,20 +522,25 @@ function ResetPasswordModal({
     <Modal
       open={Boolean(target)}
       onClose={onClose}
-      title="Set a new password"
+      title={t('users.resetTitle')}
       description={target ? `@${target.username}` : undefined}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            {t('common.cancel')}
           </Button>
           <Button variant="primary" loading={pending} onClick={submit}>
-            Update password
+            {t('users.updatePassword')}
           </Button>
         </>
       }
     >
-      <Field label="New password" htmlFor="reset-password" hint="At least 8 characters." error={error ?? undefined}>
+      <Field
+        label={t('users.newPassword')}
+        htmlFor="reset-password"
+        hint={t('users.passwordHint')}
+        error={error ?? undefined}
+      >
         <div className="input-with-action">
           <Input
             id="reset-password"
@@ -534,7 +551,7 @@ function ResetPasswordModal({
             invalid={Boolean(error)}
           />
           <Button size="sm" variant="secondary" onClick={generate} type="button">
-            Generate
+            {t('common.generate')}
           </Button>
         </div>
       </Field>

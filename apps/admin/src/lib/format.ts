@@ -1,47 +1,70 @@
-import type { RoleKey, UserStatus } from '../types'
+import type { Locale } from '../i18n/locale'
 
-const dateFormatter = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  year: 'numeric',
-})
+const tags: Record<Locale, string> = { en: 'en-US', zh: 'zh-CN' }
 
-const dateTimeFormatter = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  year: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit',
-})
+// Formatters are locale-scoped and comparatively expensive to build, so each
+// one is created once per locale and reused for the life of the tab.
+const dateFormatters = new Map<Locale, Intl.DateTimeFormat>()
+const dateTimeFormatters = new Map<Locale, Intl.DateTimeFormat>()
+const relativeFormatters = new Map<Locale, Intl.RelativeTimeFormat>()
 
-export function formatDate(value: string | null): string {
-  if (!value) return '—'
-  return dateFormatter.format(new Date(value))
+function cached<T>(store: Map<Locale, T>, locale: Locale, build: (tag: string) => T): T {
+  const existing = store.get(locale)
+  if (existing) return existing
+  const created = build(tags[locale])
+  store.set(locale, created)
+  return created
 }
 
-export function formatDateTime(value: string | null): string {
+export function formatDate(value: string | null, locale: Locale): string {
   if (!value) return '—'
-  return dateTimeFormatter.format(new Date(value))
+  const formatter = cached(
+    dateFormatters,
+    locale,
+    (tag) => new Intl.DateTimeFormat(tag, { month: 'short', day: 'numeric', year: 'numeric' }),
+  )
+  return formatter.format(new Date(value))
 }
 
-export function relativeTime(value: string | null): string {
-  if (!value) return 'Never'
-  const target = new Date(value).getTime()
-  const seconds = Math.round((target - Date.now()) / 1000)
-  const units: [Intl.RelativeTimeFormatUnit, number][] = [
-    ['year', 60 * 60 * 24 * 365],
-    ['month', 60 * 60 * 24 * 30],
-    ['day', 60 * 60 * 24],
-    ['hour', 60 * 60],
-    ['minute', 60],
-  ]
-  const formatter = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
+export function formatDateTime(value: string | null, locale: Locale): string {
+  if (!value) return '—'
+  const formatter = cached(
+    dateTimeFormatters,
+    locale,
+    (tag) =>
+      new Intl.DateTimeFormat(tag, {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      }),
+  )
+  return formatter.format(new Date(value))
+}
+
+const units: [Intl.RelativeTimeFormatUnit, number][] = [
+  ['year', 60 * 60 * 24 * 365],
+  ['month', 60 * 60 * 24 * 30],
+  ['day', 60 * 60 * 24],
+  ['hour', 60 * 60],
+  ['minute', 60],
+]
+
+/** Returns null when the timestamp is under a minute old; the caller owns that wording. */
+export function relativeTime(value: string, locale: Locale): string | null {
+  const seconds = Math.round((new Date(value).getTime() - Date.now()) / 1000)
+  const formatter = cached(
+    relativeFormatters,
+    locale,
+    (tag) => new Intl.RelativeTimeFormat(tag, { numeric: 'auto' }),
+  )
   for (const [unit, size] of units) {
     if (Math.abs(seconds) >= size) {
       return formatter.format(Math.round(seconds / size), unit)
     }
   }
-  return 'Just now'
+  return null
 }
 
 export function initials(name: string): string {
@@ -49,18 +72,6 @@ export function initials(name: string): string {
   if (parts.length === 0) return '?'
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
-}
-
-export const roleLabel: Record<RoleKey, string> = {
-  owner: 'Owner',
-  admin: 'Admin',
-  member: 'Member',
-}
-
-export const statusLabel: Record<UserStatus, string> = {
-  active: 'Active',
-  invited: 'Invited',
-  suspended: 'Suspended',
 }
 
 // Deterministic palette slot (1-5) so an account keeps the same avatar across sessions.
