@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { cn, Avatar, IconButton } from '../components/ui'
+import { cn, Avatar, IconButton, Menu } from '../components/ui'
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -107,20 +107,6 @@ export function AppLayout() {
           })}
         </nav>
 
-        <div className="sidebar-footer">
-          <div
-            className="user-card"
-            title={collapsed ? user.name : undefined}
-            aria-label={collapsed ? user.name : undefined}
-          >
-            <Avatar name={user.name} size={30} plain />
-            <div className="user-card-text">
-              <p className="user-card-name">{user.name}</p>
-              <p className="user-card-role">{user.email || `@${user.username}`}</p>
-            </div>
-          </div>
-        </div>
-
         <button
           type="button"
           className="sidebar-collapse"
@@ -169,9 +155,23 @@ export function AppLayout() {
             >
               {theme === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
             </IconButton>
-            <IconButton label={t('layout.signOut')} onClick={signOut}>
-              <LogOutIcon size={16} />
-            </IconButton>
+            <Menu
+              label={t('layout.accountMenu')}
+              trigger={<Avatar name={user.name} size={26} plain />}
+              header={
+                <>
+                  <p className="menu-panel-header-name">{user.name}</p>
+                  <p className="menu-panel-header-meta">{user.email || `@${user.username}`}</p>
+                </>
+              }
+              items={[
+                {
+                  label: t('layout.signOut'),
+                  icon: <LogOutIcon size={14} />,
+                  onSelect: signOut,
+                },
+              ]}
+            />
           </div>
         </header>
 
