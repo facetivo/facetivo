@@ -1,0 +1,446 @@
+import { useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import type {
+  ButtonHTMLAttributes,
+  InputHTMLAttributes,
+  ReactNode,
+  SelectHTMLAttributes,
+} from 'react'
+import { avatarTone, initials, roleLabel, statusLabel } from '../lib/format'
+import { AlertIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon } from './icons'
+import type { RoleKey, UserStatus } from '../types'
+
+export function cn(...values: Array<string | false | null | undefined>): string {
+  return values.filter(Boolean).join(' ')
+}
+
+type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger'
+
+interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: ButtonVariant
+  size?: 'sm' | 'md'
+  loading?: boolean
+  icon?: ReactNode
+}
+
+export function Button({
+  variant = 'secondary',
+  size = 'md',
+  loading = false,
+  icon,
+  className,
+  children,
+  disabled,
+  ...rest
+}: ButtonProps) {
+  return (
+    <button
+      className={cn('btn', `btn-${variant}`, size === 'sm' && 'btn-sm', className)}
+      disabled={disabled || loading}
+      {...rest}
+    >
+      {loading ? <span className="spinner" aria-hidden="true" /> : icon}
+      {children}
+    </button>
+  )
+}
+
+export function IconButton({
+  label,
+  className,
+  children,
+  ...rest
+}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+  return (
+    <button className={cn('icon-btn', className)} aria-label={label} title={label} {...rest}>
+      {children}
+    </button>
+  )
+}
+
+interface FieldProps {
+  label: string
+  htmlFor?: string
+  hint?: string
+  error?: string
+  children: ReactNode
+}
+
+export function Field({ label, htmlFor, hint, error, children }: FieldProps) {
+  return (
+    <div className="field">
+      <label className="field-label" htmlFor={htmlFor}>
+        {label}
+      </label>
+      {children}
+      {error ? (
+        <p className="field-error">
+          <AlertIcon size={13} />
+          {error}
+        </p>
+      ) : hint ? (
+        <p className="field-hint">{hint}</p>
+      ) : null}
+    </div>
+  )
+}
+
+interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
+  invalid?: boolean
+}
+
+export function Input({ invalid, className, ...rest }: InputProps) {
+  return <input className={cn('input', invalid && 'input-invalid', className)} {...rest} />
+}
+
+interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
+  invalid?: boolean
+}
+
+export function Select({ invalid, className, children, ...rest }: SelectProps) {
+  return (
+    <div className={cn('select-wrap', invalid && 'input-invalid')}>
+      <select className={cn('select', className)} {...rest}>
+        {children}
+      </select>
+      <ChevronDownIcon size={14} className="select-caret" />
+    </div>
+  )
+}
+
+export function Avatar({
+  name,
+  size = 30,
+  plain = false,
+}: {
+  name: string
+  size?: number
+  plain?: boolean
+}) {
+  return (
+    <span
+      className={cn('avatar', plain ? 'avatar-plain' : `avatar-${avatarTone(name)}`)}
+      style={{ width: size, height: size, fontSize: Math.round(size * 0.36) }}
+      aria-hidden="true"
+    >
+      {initials(name)}
+    </span>
+  )
+}
+
+export function RoleBadge({ role }: { role: RoleKey }) {
+  return <span className={`badge badge-role-${role}`}>{roleLabel[role] ?? role}</span>
+}
+
+export function StatusBadge({ status }: { status: UserStatus }) {
+  return (
+    <span className={`status status-${status}`}>
+      <span className="status-dot" aria-hidden="true" />
+      {statusLabel[status] ?? status}
+    </span>
+  )
+}
+
+export function Card({ className, children }: { className?: string; children: ReactNode }) {
+  return <section className={cn('card', className)}>{children}</section>
+}
+
+export function Spinner({ size = 16 }: { size?: number }) {
+  return <span className="spinner" style={{ width: size, height: size }} aria-hidden="true" />
+}
+
+export function EmptyState({
+  title,
+  description,
+  action,
+}: {
+  title: string
+  description: string
+  action?: ReactNode
+}) {
+  return (
+    <div className="empty-state">
+      <div className="empty-mark" aria-hidden="true">
+        <AlertIcon size={18} />
+      </div>
+      <p className="empty-title">{title}</p>
+      <p className="empty-description">{description}</p>
+      {action}
+    </div>
+  )
+}
+
+function useDismiss(open: boolean, onClose: () => void) {
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    document.addEventListener('keydown', onKey)
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.body.style.overflow = previous
+    }
+  }, [open, onClose])
+}
+
+interface OverlayProps {
+  open: boolean
+  onClose: () => void
+  title: string
+  description?: string
+  children: ReactNode
+  footer?: ReactNode
+}
+
+export function Modal({
+  open,
+  onClose,
+  title,
+  description,
+  children,
+  footer,
+  size = 'default',
+}: OverlayProps & { size?: 'default' | 'wide' }) {
+  useDismiss(open, onClose)
+  if (!open) return null
+  return (
+    <div className="overlay" role="presentation" onMouseDown={onClose}>
+      <div
+        className={cn('modal', size === 'wide' && 'modal-wide')}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <header className="modal-header">
+          <div>
+            <h2 className="modal-title">{title}</h2>
+            {description ? <p className="modal-description">{description}</p> : null}
+          </div>
+          <IconButton label="Close" onClick={onClose}>
+            <CloseIcon size={15} />
+          </IconButton>
+        </header>
+        <div className="modal-body">{children}</div>
+        {footer ? <footer className="modal-footer">{footer}</footer> : null}
+      </div>
+    </div>
+  )
+}
+
+export function Drawer({ open, onClose, title, description, children, footer }: OverlayProps) {
+  useDismiss(open, onClose)
+  if (!open) return null
+  return (
+    <div className="overlay overlay-side" role="presentation" onMouseDown={onClose}>
+      <aside
+        className="drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <header className="drawer-header">
+          <div>
+            <h2 className="drawer-title">{title}</h2>
+            {description ? <p className="drawer-description">{description}</p> : null}
+          </div>
+          <IconButton label="Close" onClick={onClose}>
+            <CloseIcon size={15} />
+          </IconButton>
+        </header>
+        <div className="drawer-body">{children}</div>
+        {footer ? <footer className="drawer-footer">{footer}</footer> : null}
+      </aside>
+    </div>
+  )
+}
+
+export interface MenuItem {
+  label: string
+  icon?: ReactNode
+  tone?: 'default' | 'danger'
+  disabled?: boolean
+  onSelect: () => void
+}
+
+export function Menu({ label, items }: { label: string; items: MenuItem[] }) {
+  const [open, setOpen] = useState(false)
+  const [position, setPosition] = useState({ top: 0, left: 0 })
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const menuId = useId()
+
+  // The panel is portaled to <body>: table cells clip overflow, which would
+  // otherwise cut the menu off at the row boundary.
+  useEffect(() => {
+    if (!open) return
+
+    const place = () => {
+      const rect = buttonRef.current?.getBoundingClientRect()
+      if (!rect) return
+      setPosition({
+        top: Math.min(rect.bottom + 4, window.innerHeight - 150),
+        left: Math.max(8, rect.right - 184),
+      })
+    }
+    place()
+
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node
+      if (buttonRef.current?.contains(target) || menuRef.current?.contains(target)) return
+      setOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKey)
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+    }
+  }, [open])
+
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        className="icon-btn"
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={menuId}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="menu-dots" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+        </span>
+      </button>
+      {open
+        ? createPortal(
+            <div
+              ref={menuRef}
+              className="menu-panel menu-panel-floating"
+              role="menu"
+              id={menuId}
+              style={{ top: position.top, left: position.left }}
+            >
+              {items.map((item) => (
+                <button
+                  key={item.label}
+                  role="menuitem"
+                  className={cn('menu-item', item.tone === 'danger' && 'menu-item-danger')}
+                  disabled={item.disabled}
+                  onClick={() => {
+                    setOpen(false)
+                    item.onSelect()
+                  }}
+                >
+                  {item.icon}
+                  {item.label}
+                </button>
+              ))}
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
+  )
+}
+
+export function TableSkeleton({ rows = 8, columns = 6 }: { rows?: number; columns?: number }) {
+  return (
+    <div className="skeleton-table" aria-hidden="true">
+      {Array.from({ length: rows }).map((_, rowIndex) => (
+        <div className="skeleton-row" key={rowIndex}>
+          {Array.from({ length: columns }).map((__, columnIndex) => (
+            <span
+              key={columnIndex}
+              className="skeleton-bar"
+              style={{ width: columnIndex === 0 ? '18%' : `${8 + ((rowIndex + columnIndex) % 4) * 3}%` }}
+            />
+          ))}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export function Pagination({
+  page,
+  pageSize,
+  total,
+  onPageChange,
+}: {
+  page: number
+  pageSize: number
+  total: number
+  onPageChange: (page: number) => void
+}) {
+  const pageCount = Math.max(1, Math.ceil(total / pageSize))
+  const from = total === 0 ? 0 : (page - 1) * pageSize + 1
+  const to = Math.min(total, page * pageSize)
+
+  return (
+    <div className="pagination">
+      <p className="pagination-label">
+        {from}–{to} of {total}
+      </p>
+      <div className="pagination-controls">
+        <button
+          className="icon-btn"
+          aria-label="Previous page"
+          disabled={page <= 1}
+          onClick={() => onPageChange(page - 1)}
+        >
+          <ChevronLeftIcon size={15} />
+        </button>
+        <span className="pagination-page">
+          {page} / {pageCount}
+        </span>
+        <button
+          className="icon-btn"
+          aria-label="Next page"
+          disabled={page >= pageCount}
+          onClick={() => onPageChange(page + 1)}
+        >
+          <ChevronRightIcon size={15} />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+export function Toggle({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean
+  onChange: (value: boolean) => void
+  label: string
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      className={cn('toggle', checked && 'toggle-on')}
+      onClick={() => onChange(!checked)}
+    >
+      <span className="toggle-thumb">{checked ? <CheckIcon size={10} /> : null}</span>
+    </button>
+  )
+}

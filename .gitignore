@@ -1,0 +1,14 @@
+# Node
+node_modules/
+apps/admin/dist/
+
+# Go build output
+bin/
+
+# Local configuration and secrets
+.env
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/

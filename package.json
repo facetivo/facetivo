@@ -1,0 +1,11 @@
+{
+  "name": "facetivo",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Facetivo platform — Go API + React admin console",
+  "scripts": {
+    "dev": "npm --prefix apps/admin run dev",
+    "build": "npm --prefix apps/admin run build",
+    "typecheck": "npm --prefix apps/admin run typecheck"
+  }
+}

@@ -1,0 +1,39 @@
+SHELL := /bin/bash
+COMPOSE ?= docker compose
+
+.PHONY: help db api admin dev build lint fmt clean
+
+help:
+	@echo "make db      start PostgreSQL via docker compose"
+	@echo "make api     run the Go API on :8080"
+	@echo "make admin   run the admin console dev server on :5173"
+	@echo "make dev     run both (Ctrl-C stops the pair)"
+	@echo "make build   compile server binary and admin console bundle"
+	@echo "make fmt     gofmt + prettier-free formatting check (tsc)"
+	@echo "make lint    go vet + TypeScript typecheck"
+
+db:
+	$(COMPOSE) up -d db
+
+api:
+	cd server && go run ./cmd/api
+
+admin:
+	cd apps/admin && npm run dev
+
+dev:
+	@trap 'kill 0' INT TERM; \
+	( cd server && go run ./cmd/api ) & \
+	( cd apps/admin && npm run dev ) & \
+	wait
+
+build:
+	cd server && go build -o ../bin/facetivo-api ./cmd/api
+	cd apps/admin && npm run build
+
+lint:
+	cd server && go vet ./...
+	cd apps/admin && npx tsc --noEmit
+
+fmt:
+	cd server && gofmt -l -w .
