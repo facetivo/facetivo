@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import type { FormEvent } from 'react'
+import type { SyntheticEvent } from 'react'
 import { ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
@@ -26,7 +26,7 @@ export function LoginPage() {
     if (ready && user) navigate(from, { replace: true })
   }, [ready, user, from, navigate])
 
-  const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const onSubmit = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
     setError(null)
     setFields({})

@@ -12,14 +12,14 @@ import (
 )
 
 type API struct {
-	cfg       config.Config
-	users     *service.UserService
-	groups    *service.GroupService
-	roles     *service.RoleService
+	cfg           config.Config
+	users         *service.UserService
+	groups        *service.GroupService
+	roles         *service.RoleService
 	providers     *service.ProviderService
 	conversations *service.ConversationService
-	issuer    *auth.Issuer
-	startedAt time.Time
+	issuer        *auth.Issuer
+	startedAt     time.Time
 }
 
 func New(cfg config.Config, users *service.UserService, groups *service.GroupService,
@@ -92,8 +92,10 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("DELETE /api/conversations/{conversationID}", a.requireAuth(a.handleDeleteConversation))
 	mux.Handle("GET /api/conversations/{conversationID}/messages", a.requireAuth(a.handleListMessages))
 	mux.Handle("POST /api/conversations/{conversationID}/messages", a.requireAuth(a.handleSendMessage))
+	mux.Handle("POST /api/conversations/{conversationID}/skip", a.requireAuth(a.handleSkipQuestion))
 	mux.Handle("POST /api/conversations/{conversationID}/cancel",
 		a.requireAuth(a.handleCancelConversation))
+	mux.Handle("PUT /api/messages/{messageID}/feedback", a.requireAuth(a.handleRateMessage))
 
 	mux.Handle("GET /api/groups", a.requireAuth(a.handleListGroups))
 	mux.Handle("POST /api/groups", a.requireAuth(a.handleCreateGroup))
