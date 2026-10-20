@@ -221,14 +221,22 @@ export interface Conversation {
 
 export type MessageRole = 'user' | 'assistant'
 
+// `seq` is the conversation's offset: a thread reads 1, 2, 3 in the order it
+// happened. `streaming` is a reply still arriving, `partial` one that was cut short.
+export type MessageStatus = 'streaming' | 'complete' | 'partial'
+
 export interface ChatMessage {
   id: string
   conversationId: string
   role: MessageRole
+  seq: number
   content: string
+  status: MessageStatus
+  errorCode?: string
   modelId: string
   reasoningEffort: ReasoningEffort
   contextWindow: number
+  version: number
   createdAt: string
 }
 

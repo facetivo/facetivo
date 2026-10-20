@@ -114,10 +114,36 @@ func (a *API) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 			return nil
 		})
 	if err != nil {
-		send("error", map[string]string{"message": upstreamText(err)})
+		code := service.ErrorCode(err)
+		send("error", map[string]any{
+			"code":      code,
+			"message":   upstreamText(err),
+			"retryable": retryable(code),
+		})
 		return
 	}
 	send("done", message)
+}
+
+// handleCancelConversation records a stop against the reply being written. The
+// response is empty: the acknowledgement is the stream ending, not this call.
+func (a *API) handleCancelConversation(w http.ResponseWriter, r *http.Request) {
+	if err := a.conversations.Cancel(r.Context(), actorFrom(r.Context()),
+		r.PathValue("conversationID")); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.NoContent(w)
+}
+
+// retryable says whether resending may work, not whether to retry automatically.
+func retryable(code string) bool {
+	switch code {
+	case "upstream_unavailable", "upstream_rate_limited", "internal":
+		return true
+	default:
+		return false
+	}
 }
 
 // upstreamText keeps stream errors readable: the console shows this string

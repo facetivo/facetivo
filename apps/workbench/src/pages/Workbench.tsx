@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Avatar, Button, IconButton, Menu, Spinner } from '@console/components/ui'
+import { Avatar, IconButton, Menu, Spinner } from '@console/components/ui'
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -11,6 +12,8 @@ import {
   MinimizeIcon,
   PanelRightIcon,
   PlusIcon,
+  SendIcon,
+  StopIcon,
   TrashIcon,
   WorkbenchIcon,
 } from '@console/components/icons'
@@ -46,10 +49,12 @@ export function WorkbenchPage() {
   const [titleDraft, setTitleDraft] = useState('')
   const [streaming, setStreaming] = useState('')
   const [sending, setSending] = useState(false)
+  const [stopping, setStopping] = useState(false)
   const [navCollapsed, setNavCollapsed] = useState(false)
   const [artifactsOpen, setArtifactsOpen] = useState(false)
   const [artifactsExpanded, setArtifactsExpanded] = useState(false)
   const [artifactsWidth, setArtifactsWidth] = useState(480)
+  const [composerHeight, setComposerHeight] = useState<number | null>(null)
   // A new chat is a blank page that owns no row yet: the model is picked before the
   // first message and only then does the conversation exist, the way LibreChat's
   // `/c/new` behaves.
@@ -59,6 +64,8 @@ export function WorkbenchPage() {
   const [pickerOpen, setPickerOpen] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
+  const composerBoxRef = useRef<HTMLDivElement>(null)
+  const abortRef = useRef<AbortController | null>(null)
   const shellRef = useRef<HTMLDivElement>(null)
   const navRef = useRef<HTMLDivElement>(null)
 
@@ -94,11 +101,32 @@ export function WorkbenchPage() {
     window.addEventListener('pointerup', onUp)
   }
 
+  // Dragging the grip up grows the composer. Below 96px the text has nowhere to go;
+  // past 60% of the window the transcript disappears, which is not a chat layout.
+  const resizeComposer = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    const startY = event.clientY
+    const startHeight = composerBoxRef.current?.offsetHeight ?? 0
+    const tallest = Math.round(window.innerHeight * 0.6)
+
+    const onMove = (move: PointerEvent) => {
+      setComposerHeight(Math.min(tallest, Math.max(96, startHeight + startY - move.clientY)))
+    }
+    const onUp = () => {
+      document.body.style.userSelect = ''
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+
+    document.body.style.userSelect = 'none'
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
   const conversations = useQuery({
     queryKey: ['conversations'],
     queryFn: () => api.listConversations(),
   })
-
   const providers = useQuery({
     queryKey: ['providers'],
     queryFn: () => api.listProviders({ pageSize: 100 }),
@@ -284,22 +312,57 @@ export function WorkbenchPage() {
     setDraft('')
     setStreaming('')
     setSending(true)
+    let conversationId: string | null = null
+    const controller = new AbortController()
+    abortRef.current = controller
     try {
-      const conversationId = await conversationForSend()
-      await streamReply(conversationId, content, (event) => {
-        if (event.event === 'delta') setStreaming((currentText) => currentText + event.text)
-        if (event.event === 'error') push('error', t('workbench.thinking'), event.message)
-        if (event.event === 'done') {
-          setStreaming('')
-          queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
-          queryClient.invalidateQueries({ queryKey: ['conversations'] })
-        }
-      })
+      conversationId = await conversationForSend()
+      await streamReply(
+        conversationId,
+        content,
+          (event) => {
+          if (event.event === 'delta') setStreaming((currentText) => currentText + event.text)
+          if (event.event === 'error' && event.code !== 'user_cancelled') {
+            push('error', t('workbench.thinking'), event.message)
+          }
+          if (event.event === 'done') {
+            setStreaming('')
+            queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
+            queryClient.invalidateQueries({ queryKey: ['conversations'] })
+          }
+        },
+        controller.signal,
+      )
     } catch (err) {
-      push('error', t('workbench.thinking'), errorText(err))
+      // A stop is not a failure: the server already stored what it had, so the
+      // transcript is what the reader should see next.
+      if (!controller.signal.aborted) {
+        push('error', t('workbench.thinking'), errorText(err))
+      }
     } finally {
+      abortRef.current = null
       setSending(false)
+      setStopping(false)
       setStreaming('')
+      // Aborting leaves the local text unverified; an interrupted turn is stored as
+      // `partial`, and only a refetch shows what that turned out to be.
+      if (conversationId) {
+        queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
+        queryClient.invalidateQueries({ queryKey: ['conversations'] })
+      }
+    }
+  }
+
+  // The stop is a request, not a closed socket: the writer notices it within half a
+  // second and ends the stream itself, which is what makes it work across processes.
+  // Aborting stays as the fallback for when the request cannot land.
+  const stop = async () => {
+    if (!activeId || stopping) return
+    setStopping(true)
+    try {
+      await api.cancelConversation(activeId)
+    } catch {
+      abortRef.current?.abort()
     }
   }
 
@@ -307,34 +370,68 @@ export function WorkbenchPage() {
   const transcript = messages.data?.items ?? []
   const composerReady = Boolean(current?.model)
 
+  // The composer, not the textarea, is the resizable box: the text is borderless and
+  // grows inside it. The grip sits on the box's top edge because the bottom-right
+  // corner belongs to the send control.
   const composer = (
-    <div className="wb-composer">
-      <textarea
-        ref={composerRef}
-        className="wb-composer-input"
-        rows={2}
-        value={draft}
-        placeholder={t('workbench.placeholder')}
-        onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.shiftKey) {
-            event.preventDefault()
-            void send()
-          }
-        }}
+    <>
+      <div
+        className="wb-composer-handle"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label={t('workbench.resizeComposer')}
+        onPointerDown={resizeComposer}
       />
-      <div className="wb-composer-actions">
-        {composerReady ? null : <span className="wb-hint">{t('workbench.noModels')}</span>}
-        <Button
-          variant="primary"
-          loading={sending}
-          disabled={!draft.trim() || !composerReady}
-          onClick={() => void send()}
-        >
-          {t('workbench.send')}
-        </Button>
+      <div
+        className="wb-composer"
+        ref={composerBoxRef}
+        style={composerHeight ? { height: composerHeight } : undefined}
+      >
+        <textarea
+          ref={composerRef}
+          className="wb-composer-input"
+          rows={2}
+          value={draft}
+          placeholder={t('workbench.placeholder')}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey) {
+              event.preventDefault()
+              void send()
+            }
+          }}
+        />
+        <div className="wb-composer-bar">
+          {/* Context for the next turn — files, instructions, skills, knowledge. The
+              slot exists so the bar is laid out once, not twice; nothing fills it yet. */}
+          <div className="wb-composer-context" />
+          <div className="wb-composer-actions">
+            {composerReady ? null : <span className="wb-hint">{t('workbench.noModels')}</span>}
+            <ModelPicker
+              open={pickerOpen}
+              onOpenChange={setPickerOpen}
+              placement="above"
+              choices={choices}
+              current={current}
+              fallbackLabel={active?.modelId ?? null}
+              contextWindow={currentContext}
+              effort={currentEffort}
+              onPick={applyChoice}
+            />
+            <button
+              type="button"
+              className={`wb-send${sending ? ' wb-send-stop' : ''}`}
+              aria-label={sending ? t('workbench.stop') : t('workbench.send')}
+              title={sending ? t('workbench.stop') : t('workbench.send')}
+              disabled={sending ? stopping : !draft.trim() || !composerReady}
+              onClick={() => void (sending ? stop() : send())}
+            >
+              {sending ? <StopIcon size={16} /> : <SendIcon size={16} />}
+            </button>
+          </div>
+        </div>
       </div>
-    </div>
+    </>
   )
 
   return (
@@ -476,16 +573,6 @@ export function WorkbenchPage() {
             <span className="wb-header-title">{t('workbench.new')}</span>
           )}
           <div className="wb-header-spacer" />
-          <ModelPicker
-            open={pickerOpen}
-            onOpenChange={setPickerOpen}
-            choices={choices}
-            current={current}
-            fallbackLabel={active?.modelId ?? null}
-            contextWindow={currentContext}
-            effort={currentEffort}
-            onPick={applyChoice}
-          />
           {activeId ? (
             <IconButton
               label={
@@ -522,7 +609,12 @@ export function WorkbenchPage() {
                     >
                       <div className="wb-turn">
                         {message.role === 'user' ? null : (
-                          <span className="wb-turn-meta">{message.modelId}</span>
+                          <span className="wb-turn-meta">
+                            {message.modelId}
+                            {message.status === 'partial'
+                              ? ` · ${t('workbench.stopped')}`
+                              : ''}
+                          </span>
                         )}
                         <div className="wb-bubble">{message.content}</div>
                       </div>
@@ -619,6 +711,7 @@ export function WorkbenchPage() {
 function ModelPicker({
   open,
   onOpenChange,
+  placement = 'below',
   choices,
   current,
   fallbackLabel,
@@ -628,6 +721,8 @@ function ModelPicker({
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** `above` when the trigger sits at the bottom of the window, as in the composer. */
+  placement?: 'below' | 'above'
   choices: ModelChoice[]
   current: ModelChoice | null
   fallbackLabel: string | null
@@ -641,6 +736,46 @@ function ModelPicker({
     ? `${current?.providerName ?? ''} · ${model.displayName || model.id}`
     : (fallbackLabel ?? t('workbench.noModels'))
 
+  // The panel is portalled to <body> and positioned from the trigger: the composer
+  // clips its own overflow (that is what keeps the text inside the rounded box), so a
+  // panel rendered in place would be cut off at the composer's edge.
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const [anchor, setAnchor] = useState<{ top?: number; bottom?: number; right: number } | null>(
+    null,
+  )
+
+  useEffect(() => {
+    if (!open) {
+      setAnchor(null)
+      return
+    }
+    const place = () => {
+      const trigger = triggerRef.current
+      if (!trigger) return
+      const rect = trigger.getBoundingClientRect()
+      const right = Math.max(8, window.innerWidth - rect.right)
+      // Anchored to the button itself: the panel is above the composer in z and is
+      // allowed to overlap the text, so clearing the box in y would only push it away.
+      if (placement === 'above') {
+        setAnchor({ bottom: window.innerHeight - rect.top + 6, right })
+      } else {
+        setAnchor({ top: rect.bottom + 6, right })
+      }
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onOpenChange(false)
+    }
+    place()
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [open, placement, onOpenChange])
+
   const pickTier = (context: number, nextEffort: ReasoningEffort) => {
     if (!current) return
     onPick(current, context, nextEffort)
@@ -649,6 +784,7 @@ function ModelPicker({
   return (
     <div className="wb-picker">
       <button
+        ref={triggerRef}
         type="button"
         className="wb-picker-trigger"
         aria-haspopup="dialog"
@@ -660,10 +796,16 @@ function ModelPicker({
         <ChevronDownIcon size={14} />
       </button>
 
-      {open ? (
-        <>
-          <div className="wb-popover-scrim" onClick={() => onOpenChange(false)} />
-          <div className="wb-popover" role="dialog" aria-label={t('workbench.model')}>
+      {open && anchor
+        ? createPortal(
+            <>
+              <div className="wb-popover-scrim" onClick={() => onOpenChange(false)} />
+              <div
+                className="wb-popover"
+                style={{ top: anchor.top, bottom: anchor.bottom, right: anchor.right }}
+                role="dialog"
+                aria-label={t('workbench.model')}
+              >
             <div className="wb-popover-group">
               {choices.map((choice) => {
                 const selected =
@@ -730,9 +872,11 @@ function ModelPicker({
                 ) : null}
               </div>
             ) : null}
-          </div>
-        </>
-      ) : null}
+              </div>
+            </>,
+            document.body,
+          )
+        : null}
     </div>
   )
 }
