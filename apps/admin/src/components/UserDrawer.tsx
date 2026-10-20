@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { SyntheticEvent } from 'react'
 import { useI18n } from '@console/i18n'
 import { ApiError } from '@console/lib/api'
 import { AlertIcon, KeyIcon, TrashIcon } from '@console/components/icons'
@@ -66,7 +66,7 @@ export function UserDrawer({
   const canGrantOwner = actorRole === 'owner'
   const isSelf = mode === 'edit' && user?.id === actorId
 
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
+  const submit = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
     const nextFields: Record<string, string> = {}
     if (!name.trim()) nextFields.name = t('drawer.nameRequired')

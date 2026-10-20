@@ -8,6 +8,7 @@ import type {
   HealthInfo,
   Overview,
   Paginated,
+  PendingQuestion,
   ChatMessage,
   Conversation,
   CreateConversationPayload,
@@ -205,7 +206,16 @@ export const api = {
     request<void>(`/conversations/${id}${toQuery({ version })}`, { method: 'DELETE' }),
 
   listMessages: (id: string) =>
-    request<{ items: ChatMessage[] }>(`/conversations/${id}/messages`),
+    request<{ items: ChatMessage[]; pending: PendingQuestion | null }>(
+      `/conversations/${id}/messages`,
+    ),
+
+  // 1 up, -1 down, 0 withdrawn. The response is empty: the page already drew the choice.
+  rateMessage: (id: string, rating: number) =>
+    request<void>(`/messages/${id}/feedback`, {
+      method: 'PUT',
+      body: JSON.stringify({ rating }),
+    }),
 
   testProvider: (id: string) =>
     request<ProbeResult>(`/providers/${id}/test`, { method: 'POST' }),

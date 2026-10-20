@@ -50,6 +50,9 @@
   --theme-large-surface-radius: 1.5rem;
   --theme-space-normal: 0.75rem;
   --theme-space-compact: 0.375rem;
+  /* Side gutters for the conversation column: one value for a phone, one for anything wider. */
+  --wb-gutter: 1rem;
+  --wb-gutter-wide: 1.5rem;
   --theme-motion-normal: 200ms;
   --theme-motion-fast: 150ms;
   --theme-button-height: 2.5rem;
@@ -67,6 +70,9 @@
 
   --text-primary: var(--gray-800);
   --text-secondary: var(--gray-600);
+  /* Text that has arrived but not settled: paler than ink, so the newest block reads as
+     still arriving and darkens into place. */
+  --stream-tint: var(--gray-400);
   --text-secondary-alt: var(--gray-500);
   --text-tertiary: var(--gray-500);
   --text-muted: 105 110 121;
@@ -108,6 +114,7 @@
 [data-theme='dark'] {
   --text-primary: var(--gray-100);
   --text-secondary: var(--gray-300);
+  --stream-tint: var(--gray-500);
   --text-secondary-alt: var(--gray-400);
   --text-tertiary: var(--gray-400);
   --text-muted: 179 182 189;
@@ -187,6 +194,29 @@ body {
 
 .wb-shell-collapsed .wb-sidebar {
   width: var(--nav-width-collapsed);
+}
+
+
+/* A phone has no room for a column beside the thread: the panel becomes a drawer that lies
+   over it, and only the rail stays in the flow. Without this the message column is whatever
+   is left of 360px, which on a 420px window is 60px — one letter per line. */
+@media (max-width: 767px) {
+  .wb-sidebar {
+    position: fixed;
+    z-index: 40;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(var(--nav-width-expanded), calc(100vw - 3.25rem));
+    box-shadow: 0 12px 32px -12px rgb(0 0 0 / 0.35);
+  }
+
+  /* Shut, it is the rail and nothing else — still in the flow, as on a desktop. */
+  .wb-shell-collapsed .wb-sidebar {
+    position: static;
+    width: var(--nav-width-collapsed);
+    box-shadow: none;
+  }
 }
 
 /* flex h-full shrink-0 flex-col gap-2 border-r px-2 py-2 */
@@ -437,7 +467,16 @@ body {
   flex-direction: column;
   gap: var(--theme-space-normal);
   margin: 0 auto;
-  padding: var(--theme-space-normal) var(--theme-space-compact);
+  /* A gutter wide enough to read against on a phone, where the message column is the whole
+     window: six pixels of padding is text touching the edge. */
+  padding: var(--theme-space-normal) var(--wb-gutter);
+}
+
+@media (min-width: 640px) {
+  .wb-thread {
+    padding-left: var(--wb-gutter-wide);
+    padding-right: var(--wb-gutter-wide);
+  }
 }
 
 @media (min-width: 1280px) {
@@ -504,20 +543,178 @@ body {
   background: none;
 }
 
-.wb-turn-meta {
-  padding-bottom: 2px;
+/* Sent, not yet acknowledged: the bubble is there so the reader knows their message landed,
+   and dimmed so it does not claim the server has it. */
+.wb-bubble[data-sending] {
+  opacity: 0.65;
+}
+
+/* The row under a reply: what to do about it, what it cost, and when it happened. It only
+   exists once the reply has stopped moving — a rating for a sentence still being written is
+   a rating of nothing. */
+.wb-msg-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin-top: 0.25rem;
   color: rgb(var(--text-tertiary));
+}
+
+.wb-msg-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+  /* The row is quieter than the text until it is wanted. */
+  opacity: 0.55;
+  transition: opacity var(--theme-motion-fast) ease;
+}
+
+.wb-msg:hover .wb-msg-tools,
+.wb-msg-actions:focus-within .wb-msg-tools {
+  opacity: 1;
+}
+
+.wb-msg-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.wb-msg-action:hover {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--text-primary));
+}
+
+/* A rating already given stays visible: an opinion the page forgets is one it asked for
+   twice. */
+.wb-msg-action[data-active] {
+  color: rgb(var(--text-primary));
+}
+
+/* The time is the one fact in this row nobody reads twice, so it waits for the row to be
+   pointed at — its space is kept either way, so nothing shifts when it appears. */
+.wb-msg-time {
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transition: opacity var(--theme-motion-fast) ease;
+}
+
+.wb-msg-actions:hover .wb-msg-time,
+.wb-msg-actions:focus-within .wb-msg-time {
+  opacity: 1;
+}
+
+/* A token count is a fact you sometimes want in full and mostly want out of the way: the
+   pill carries the rounded total, the breakdown is one hover away. */
+.wb-usage {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  height: 1.5rem;
+  padding: 0 0.5rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 999px;
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.wb-usage:hover,
+.wb-usage[aria-expanded='true'] {
+  border-color: rgb(var(--border-heavy));
+  color: rgb(var(--text-primary));
+}
+
+/* Portalled to <body>: the transcript scrolls, and a popover inside it would be clipped by
+   the box it is trying to escape. */
+.wb-usage-anchor {
+  position: fixed;
+  z-index: 60;
+  transform: translateY(-100%);
+}
+
+.wb-usage-pop {
+  width: 21rem;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+  background: rgb(var(--surface-primary));
+  box-shadow: 0 16px 32px -12px rgb(0 0 0 / 0.35), 0 2px 8px -4px rgb(0 0 0 / 0.2);
+  color: rgb(var(--text-secondary));
   font-size: var(--font-size-xs);
 }
 
-.wb-caret {
-  display: inline-block;
-  width: 2px;
-  height: 1em;
-  margin-left: 1px;
-  background: rgb(var(--text-primary));
-  vertical-align: text-bottom;
-  animation: wb-blink 1s steps(2, start) infinite;
+.wb-usage-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+}
+
+.wb-usage-pop-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: rgb(var(--text-primary));
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+}
+
+.wb-usage-pop-total {
+  color: rgb(var(--text-primary));
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-usage-pop-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0.5rem 0 0;
+}
+
+.wb-usage-pop-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.wb-usage-pop-row dt {
+  flex-shrink: 0;
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-usage-pop-row dd {
+  margin: 0;
+  overflow: hidden;
+  color: rgb(var(--text-primary));
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-msg-fact {
+  overflow: hidden;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @keyframes wb-blink {
@@ -531,7 +728,7 @@ body {
   position: relative;
   z-index: 10;
   width: 100%;
-  padding: 0 var(--theme-space-compact) var(--theme-space-normal);
+  padding: 0 var(--wb-gutter) var(--theme-space-normal);
   background: rgb(var(--surface-canvas));
 }
 
@@ -983,4 +1180,611 @@ body {
   margin: 0;
   font-size: var(--font-size-xl, 1.25rem);
   font-weight: 600;
+}
+
+/* A tool result is a record, not a turn: a disclosure row that stays out of the way
+   until someone wants to see what came back. */
+.wb-msg-tool {
+  margin: 0 auto;
+  width: 100%;
+}
+
+.wb-tool {
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+  background: rgb(var(--surface-secondary));
+  overflow: hidden;
+}
+
+.wb-tool-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.625rem;
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+
+.wb-tool-head::-webkit-details-marker {
+  display: none;
+}
+
+.wb-tool-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: rgb(var(--border-heavy));
+}
+
+.wb-tool[open] .wb-tool-dot {
+  background: rgb(var(--surface-submit));
+}
+
+.wb-tool-body {
+  margin: 0;
+  padding: 0.5rem 0.625rem;
+  border-top: 1px solid rgb(var(--border-light));
+  color: rgb(var(--text-primary));
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Markdown: what a model writes, laid out the way it meant it. The bubble's pre-wrap is
+   for a person's own text, which has no structure of its own — so it is switched off here
+   and the blocks are spaced instead. */
+.wb-markdown {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.wb-markdown > :first-child {
+  margin-top: 0;
+}
+
+.wb-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.wb-markdown p,
+.wb-markdown ul,
+.wb-markdown ol,
+.wb-markdown table,
+.wb-markdown blockquote,
+.wb-markdown .wb-code {
+  margin: 0 0 0.75rem;
+}
+
+.wb-markdown h1,
+.wb-markdown h2,
+.wb-markdown h3,
+.wb-markdown h4 {
+  margin: 1.25rem 0 0.5rem;
+  line-height: 1.3;
+  font-weight: 600;
+}
+
+.wb-markdown h1 {
+  font-size: 1.375rem;
+}
+
+.wb-markdown h2 {
+  font-size: 1.175rem;
+}
+
+.wb-markdown h3 {
+  font-size: 1.025rem;
+}
+
+.wb-markdown h4 {
+  font-size: 1rem;
+}
+
+.wb-markdown ul,
+.wb-markdown ol {
+  padding-left: 1.375rem;
+}
+
+.wb-markdown li {
+  margin: 0.25rem 0;
+}
+
+.wb-markdown li > p {
+  margin: 0;
+}
+
+/* A task list item carries its own checkbox, so the bullet would be a second marker. */
+.wb-markdown li:has(> input[type='checkbox']) {
+  list-style: none;
+}
+
+.wb-markdown li > input[type='checkbox'] {
+  margin: 0 0.4rem 0 -1.1rem;
+  vertical-align: middle;
+}
+
+.wb-markdown blockquote {
+  padding-left: 0.875rem;
+  border-left: 3px solid rgb(var(--border-heavy));
+  color: rgb(var(--text-secondary));
+}
+
+.wb-markdown hr {
+  margin: 1.25rem 0;
+  border: 0;
+  border-top: 1px solid rgb(var(--border-light));
+}
+
+.wb-markdown a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.wb-code-inline {
+  padding: 0.075rem 0.3rem;
+  border-radius: 0.28rem;
+  background: rgb(var(--surface-secondary));
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.875em;
+}
+
+/* The marks GFM does not have, and the ones raw HTML brings in. Line-height zero on sub and
+   sup keeps a paragraph from growing a line taller for one chemical formula. */
+.wb-markdown sub,
+.wb-markdown sup {
+  font-size: 0.72em;
+  line-height: 0;
+}
+
+.wb-markdown mark {
+  padding: 0 0.15em;
+  border-radius: 0.2em;
+  background: rgb(250 204 21 / 0.35);
+  color: inherit;
+}
+
+.wb-markdown kbd {
+  padding: 0.05em 0.3em;
+  border: 1px solid rgb(var(--border-heavy));
+  border-bottom-width: 2px;
+  border-radius: 0.25em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85em;
+}
+
+/* A table is the one block that can be wider than the column: it scrolls rather than
+   pushing the conversation sideways. */
+.wb-table-wrap {
+  overflow-x: auto;
+}
+
+.wb-markdown table {
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+}
+
+.wb-markdown th,
+.wb-markdown td {
+  padding: 0.375rem 0.75rem;
+  border: 1px solid rgb(var(--border-light));
+  text-align: left;
+  vertical-align: top;
+}
+
+.wb-markdown th {
+  background: rgb(var(--surface-secondary));
+  font-weight: 600;
+}
+
+/* Streaming, after assistant-ui's streaming-text: what just arrived is lighter and settles
+   into ink rather than snapping in. The unit is the block, not the word — a word cannot be
+   wrapped in markdown without cutting a `**bold` or a fence in half — so the block still
+   being written is the one that is pale.
+ *
+ * `transition` sits on the settled rule, not the streaming one, so the 700ms fade happens
+ * when the tint is removed: when the block stops being the last one, and when the reply ends. */
+.wb-markdown > * {
+  transition: color 700ms ease-out;
+}
+
+.wb-markdown[data-streaming] > :last-child {
+  color: rgb(var(--stream-tint));
+}
+
+/* A block that appears while the reply is streaming fades up instead of popping. React keeps
+   the nodes it already made, so this plays once per block, not once per delta. */
+.wb-markdown[data-streaming] > * {
+  animation: wb-settle 420ms ease-out both;
+}
+
+@keyframes wb-settle {
+  from {
+    opacity: 0.45;
+    translate: 0 2px;
+  }
+
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+/* The caret belongs at the end of the last thing written, wherever markdown ended it:
+   inside the last block, on its last line. */
+.wb-markdown[data-streaming] > :last-child::after {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  background: rgb(var(--text-secondary));
+  vertical-align: text-bottom;
+  animation: wb-blink 1s steps(1) infinite;
+}
+
+/* A fenced block is a small control, not a paragraph: what language it is, how to take
+   it, and how to see all of it. */
+.wb-code {
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+  background: rgb(var(--surface-secondary));
+  overflow: hidden;
+}
+
+.wb-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.25rem 0.375rem 0.25rem 0.625rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+}
+
+.wb-code-lang {
+  min-width: 0;
+  overflow: hidden;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-code-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.125rem;
+}
+
+.wb-code-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.4rem;
+  border: 0;
+  border-radius: 0.3rem;
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.wb-code-btn:hover {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--text-primary));
+}
+
+/* The body is a scroll box in both directions: a long listing scrolls inside it rather
+   than growing the message, and a wide line scrolls sideways rather than wrapping into
+   something that is no longer the code. `contain` keeps a wheel inside the block from
+   carrying on into the transcript once it reaches the end. */
+.wb-code-body {
+  margin: 0;
+  max-height: 18rem;
+  padding: 0.625rem 0.75rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--border-heavy)) transparent;
+  color: rgb(var(--text-primary));
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--font-size-xs);
+  line-height: 1.55;
+}
+
+.wb-code-body::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.wb-code-body::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background: rgb(var(--border-heavy));
+}
+
+.wb-code-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Opened: the whole listing, at whatever height it is. */
+.wb-code[data-open] .wb-code-body {
+  max-height: none;
+}
+
+/* Option list: rows in a bordered group, no heading — the question is the assistant's
+   message above it. A committed answer collapses to the chosen rows (data-state=receipt),
+   so a decision already made never shows a live control again. */
+/* A decision is a small thing: a panel docked to the bottom-right of the thread, over
+   the composer's right edge, rather than a full-width band across the page. */
+.wb-option-band {
+  display: flex;
+  width: 100%;
+  max-width: var(--thread-max-width);
+  justify-content: flex-end;
+  margin: 0 auto;
+  padding: 0 var(--wb-gutter);
+}
+
+@media (min-width: 1280px) {
+  .wb-option-band {
+    max-width: 56rem;
+  }
+}
+
+.wb-option-list {
+  width: min(22rem, 100%);
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+  background: rgb(var(--surface-primary));
+  box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.08), 0 4px 6px -4px rgb(0 0 0 / 0.08);
+  overflow: hidden;
+}
+
+.wb-option-list[data-state='receipt'] {
+  box-shadow: none;
+}
+
+.wb-option-row {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 0.625rem;
+  padding: 0.75rem 1rem;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--text-primary));
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--theme-motion-fast) ease;
+}
+
+/* Rows are separated from each other, and from whatever follows them, exactly once. */
+.wb-option-row + .wb-option-row {
+  border-top: 1px solid rgb(var(--border-light));
+}
+
+.wb-option-row:hover:not(:disabled) {
+  background: rgb(var(--surface-hover));
+}
+
+.wb-option-row[data-selected] {
+  background: rgb(var(--surface-secondary));
+}
+
+.wb-option-row:disabled {
+  cursor: default;
+}
+
+.wb-option-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wb-option-label {
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+}
+
+.wb-option-desc {
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+}
+
+/* The checkbox of a multiple selection: a small square, ticked when chosen. */
+.wb-option-box {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  margin-top: 1px;
+  border: 1px solid rgb(var(--border-heavy));
+  border-radius: 0.25rem;
+  background: transparent;
+}
+
+.wb-option-box[data-checked] {
+  border-color: rgb(var(--surface-submit));
+  background: rgb(var(--surface-submit));
+  box-shadow: inset 0 0 0 3px rgb(var(--surface-primary));
+}
+
+.wb-option-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 1rem;
+  border-top: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-secondary));
+}
+
+.wb-option-count {
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+}
+
+.wb-option-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+/* Skipping is the second way out, so it reads quieter than confirming: text, not a chip. */
+.wb-option-skip {
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.wb-option-skip:hover:not(:disabled) {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--text-primary));
+}
+
+.wb-option-skip:disabled {
+  color: rgb(var(--text-disabled));
+  cursor: not-allowed;
+}
+
+.wb-option-confirm {
+  padding: 0.25rem 0.75rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: rgb(var(--surface-submit));
+  color: rgb(var(--text-inverted));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.wb-option-confirm:disabled {
+  background: rgb(var(--surface-secondary-alt));
+  color: rgb(var(--text-disabled));
+  cursor: not-allowed;
+}
+
+/* A pending commit: the rows stay put but stop taking input. */
+.wb-option-list[data-state='pending'] .wb-option-row {
+  opacity: 0.6;
+}
+
+.wb-option-list[data-state='receipt'] .wb-option-row {
+  color: rgb(var(--text-secondary));
+}
+
+/* Collapsing the panel is the third way out, and the only local one: the turn stays
+   parked, so what is left behind is a way back in. */
+.wb-option-band[data-collapsed] {
+  padding-bottom: 0.25rem;
+}
+
+.wb-option-reopen {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 999px;
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+  box-shadow: 0 4px 6px -4px rgb(0 0 0 / 0.1);
+}
+
+.wb-option-reopen:hover {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--text-primary));
+}
+
+/* The question and the control that folds it away share the first row. */
+.wb-option-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.25rem;
+  padding-right: 0.375rem;
+}
+
+.wb-option-hide {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin-top: 0.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  cursor: pointer;
+}
+
+.wb-option-hide:hover {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--text-primary));
+}
+
+/* The question sits at the top of the list: it is what the rows answer. */
+.wb-option-head {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  padding: 0.75rem 1rem 0.5rem;
+  color: rgb(var(--text-primary));
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+}
+
+.wb-option-top .wb-option-head {
+  padding-right: 0.25rem;
+}
+
+/* An answer of their own gets its own row: the field is a field, not something with a
+   button wedged beside it. Committing is the footer's job. */
+.wb-option-write {
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid rgb(var(--border-light));
+}
+
+.wb-option-input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 2rem;
+  padding: 0 0.5rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.375rem;
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-primary));
+  font: inherit;
+  font-size: var(--font-size-sm);
+}
+
+.wb-option-input:focus {
+  border-color: rgb(var(--border-heavy));
+  outline: none;
+}
+
+.wb-option-input:disabled {
+  color: rgb(var(--text-disabled));
 }

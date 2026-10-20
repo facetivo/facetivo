@@ -7,6 +7,7 @@ import {
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  ChevronUpIcon,
   LogOutIcon,
   MaximizeIcon,
   MinimizeIcon,
@@ -19,10 +20,18 @@ import {
 } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { api } from '@console/lib/api'
-import { streamReply } from '../stream'
+import { skipQuestion, streamReply, type StreamEvent } from '../stream'
+import Markdown from '../components/Markdown'
+import MessageActions from '../components/MessageActions'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
-import type { Conversation, ProviderModel, ReasoningEffort } from '@console/types'
+import type {
+  ChatMessage,
+  Conversation,
+  PendingQuestion,
+  ProviderModel,
+  ReasoningEffort,
+} from '@console/types'
 
 // The panel drags like LibreChat's resizable column (25rem of content, at most 70%
 // of the split). Its expand control is the fullscreen one from the artifacts header:
@@ -38,6 +47,34 @@ interface ModelChoice {
 
 const choiceKey = (providerId: string, modelId: string) => `${providerId}::${modelId}`
 
+// A message the user has sent but the server has not echoed back yet. Its id is not a uuid on
+// purpose: nothing may confuse it for a row that exists.
+let optimisticCount = 0
+
+function optimisticUser(
+  conversationId: string,
+  content: string,
+  choice: ModelChoice | null,
+): ChatMessage {
+  optimisticCount += 1
+  return {
+    id: `pending-${optimisticCount}`,
+    conversationId,
+    role: 'user',
+    seq: Number.MAX_SAFE_INTEGER,
+    content,
+    status: 'complete',
+    provider: choice?.providerName ?? '',
+    modelId: choice?.model?.id ?? '',
+    reasoningEffort: choice?.model?.reasoningEfforts[0] ?? '',
+    contextWindow: 0,
+    usage: { promptTokens: 0, completionTokens: 0, cachedTokens: 0, cacheWriteTokens: 0 },
+    feedback: 0,
+    version: 0,
+    createdAt: new Date().toISOString(),
+  }
+}
+
 export function WorkbenchPage() {
   const { t, errorText } = useI18n()
   const { can, user, logout } = useAuth()
@@ -50,7 +87,9 @@ export function WorkbenchPage() {
   const [streaming, setStreaming] = useState('')
   const [sending, setSending] = useState(false)
   const [stopping, setStopping] = useState(false)
-  const [navCollapsed, setNavCollapsed] = useState(false)
+  // A phone starts with the drawer shut: the thread is the page, and a 360px panel beside it
+  // would leave a column narrower than a message.
+  const [navCollapsed, setNavCollapsed] = useState(() => window.innerWidth < 768)
   const [artifactsOpen, setArtifactsOpen] = useState(false)
   const [artifactsExpanded, setArtifactsExpanded] = useState(false)
   const [artifactsWidth, setArtifactsWidth] = useState(480)
@@ -62,10 +101,23 @@ export function WorkbenchPage() {
   const [draftContext, setDraftContext] = useState(0)
   const [draftEffort, setDraftEffort] = useState<ReasoningEffort>('')
   const [pickerOpen, setPickerOpen] = useState(false)
+  // The user's own message, shown the moment they send it rather than when the reply starts.
+  // A greyed-in bubble that is still "sending" is the difference between "it went" and a
+  // screen that sits on "Thinking…" for however long the model takes to say its first word.
+  const [pendingUser, setPendingUser] = useState<ChatMessage | null>(null)
+  const pendingUserRef = useRef<ChatMessage | null>(null)
+  // Closing the question panel is local to the reader: the turn stays parked on the
+  // server, so hiding the panel only changes what this page draws. It is remembered by
+  // question id, which reopens the panel by itself when a different question arrives.
+  const [hiddenQuestion, setHiddenQuestion] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const composerBoxRef = useRef<HTMLDivElement>(null)
   const abortRef = useRef<AbortController | null>(null)
+  // Whether the input method is mid-composition. A ref, not state: it is read in a key
+  // handler and never belongs in a render.
+  const composingRef = useRef(false)
+  const compositionEndedAt = useRef(0)
   const shellRef = useRef<HTMLDivElement>(null)
   const navRef = useRef<HTMLDivElement>(null)
 
@@ -302,37 +354,29 @@ export function WorkbenchPage() {
     return result.conversation.id
   }
 
-  const send = async () => {
-    const content = draft.trim()
-    if (!content || sending) return
-    if (!activeId && !current?.model) {
-      push('error', t('workbench.noModels'), t('workbench.noModels'))
-      return
-    }
-    setDraft('')
+  // Every way a turn can run — a message, an answer, a skip — streams the same way and
+  // ends the same way. Only the call that starts the run differs, so the reader's side
+  // of it (deltas, parked, failures, refetch on either) lives here once.
+  const drive = async (
+    conversationId: string,
+    run: (onEvent: (event: StreamEvent) => void, signal: AbortSignal) => Promise<void>,
+  ) => {
     setStreaming('')
     setSending(true)
-    let conversationId: string | null = null
     const controller = new AbortController()
     abortRef.current = controller
     try {
-      conversationId = await conversationForSend()
-      await streamReply(
-        conversationId,
-        content,
-          (event) => {
-          if (event.event === 'delta') setStreaming((currentText) => currentText + event.text)
-          if (event.event === 'error' && event.code !== 'user_cancelled') {
-            push('error', t('workbench.thinking'), event.message)
-          }
-          if (event.event === 'done') {
-            setStreaming('')
-            queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
-            queryClient.invalidateQueries({ queryKey: ['conversations'] })
-          }
-        },
-        controller.signal,
-      )
+      await run((event) => {
+        if (event.event === 'delta') setStreaming((text) => text + event.text)
+        if (event.event === 'error' && event.code !== 'user_cancelled') {
+          push('error', t('workbench.thinking'), event.message)
+        }
+        if (event.event === 'awaiting' || event.event === 'done') {
+          setStreaming('')
+          queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
+          queryClient.invalidateQueries({ queryKey: ['conversations'] })
+        }
+      }, controller.signal)
     } catch (err) {
       // A stop is not a failure: the server already stored what it had, so the
       // transcript is what the reader should see next.
@@ -346,11 +390,93 @@ export function WorkbenchPage() {
       setStreaming('')
       // Aborting leaves the local text unverified; an interrupted turn is stored as
       // `partial`, and only a refetch shows what that turned out to be.
-      if (conversationId) {
-        queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
-        queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      }
+      const shown = pendingUserRef.current
+      await queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
+      queryClient.invalidateQueries({ queryKey: ['conversations'] })
+      // The stored transcript is the truth now. Only the optimistic message this turn put
+      // there is dropped — a second send may already have put its own in place.
+      setPendingUser((current) => (current && current === shown ? null : current))
+      if (pendingUserRef.current === shown) pendingUserRef.current = null
     }
+  }
+
+  // Answering a question answers it: the panel must go the moment the reader commits, not when
+  // the run that follows finishes. Waiting means the question sits under the reply that is
+  // already answering it, which reads as the answer arriving before the question.
+  const clearQuestion = (conversationId: string) => {
+    queryClient.setQueryData<{ items: ChatMessage[]; pending: PendingQuestion | null }>(
+      ['conversation', conversationId],
+      (current) => (current ? { ...current, pending: null } : current),
+    )
+  }
+
+  const send = async (override?: string) => {
+    const content = (override ?? draft).trim()
+    if (!content || sending) return
+    if (!activeId && !current?.model) {
+      push('error', t('workbench.noModels'), t('workbench.noModels'))
+      return
+    }
+    // Answering a question is not a new user turn: that message becomes the question's result,
+    // and a second bubble would say it twice.
+    const answering = Boolean(messages.data?.pending)
+    setDraft('')
+    let conversationId: string
+    try {
+      conversationId = await conversationForSend()
+    } catch (err) {
+      // Nothing was sent, so the text goes back where it was: retyping a message because a
+      // request failed is the reader paying for something that is not their fault.
+      setDraft(content)
+      push('error', t('workbench.thinking'), errorText(err))
+      return
+    }
+    clearQuestion(conversationId)
+    if (!answering) {
+      const optimistic = optimisticUser(conversationId, content, current)
+      pendingUserRef.current = optimistic
+      setPendingUser(optimistic)
+    }
+    await drive(conversationId, (onEvent, signal) =>
+      streamReply(conversationId, content, onEvent, signal),
+    )
+  }
+
+  // Skipping is an answer with nothing in it: the model keeps going without the value it
+  // asked for, which is the whole point of offering it next to Confirm.
+  const skip = async () => {
+    if (!activeId || sending) return
+    const conversationId = activeId
+    clearQuestion(conversationId)
+    await drive(conversationId, (onEvent, signal) =>
+      skipQuestion(conversationId, onEvent, signal),
+    )
+  }
+
+  // A rating is one click and nothing else happens, so it lands in the cache first and is
+  // corrected by the refetch: waiting on a round trip would make the button feel broken.
+  const rate = (messageID: string, rating: number) => {
+    if (!activeId) return
+    const conversationId = activeId
+    queryClient.setQueryData<{ items: ChatMessage[]; pending: PendingQuestion | null }>(
+      ['conversation', conversationId],
+      (current) =>
+        current
+          ? {
+              ...current,
+              items: current.items.map((item) =>
+                item.id === messageID ? { ...item, feedback: rating } : item,
+              ),
+            }
+          : current,
+    )
+    api.rateMessage(messageID, rating).then(
+      () => queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] }),
+      (err) => {
+        push('error', t('workbench.rateUp'), errorText(err))
+        queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
+      },
+    )
   }
 
   // The stop is a request, not a closed socket: the writer notices it within half a
@@ -367,7 +493,26 @@ export function WorkbenchPage() {
   }
 
   const items = conversations.data?.items ?? []
-  const transcript = messages.data?.items ?? []
+  // A step that only asked for a tool leaves an empty assistant row; the tool result that
+  // follows is what a reader wants to see, so the empty turn is not drawn.
+  const transcript = (messages.data?.items ?? []).filter(
+    (message) => message.role !== 'assistant' || message.content.trim() !== '',
+  )
+  // The reader's own message goes in before the server has echoed it. Waiting for the reply
+  // to start before showing what was asked spends the whole turn looking at "Thinking…".
+  //
+  // Unless the transcript already has it: a new conversation's first fetch can land after the
+  // row was stored, and then both copies would be on screen.
+  //
+  // And only in the conversation it belongs to: switching threads mid-answer must not carry
+  // the message into another one.
+  const shown = (() => {
+    if (!pendingUser || pendingUser.conversationId !== activeId) return transcript
+    const lastUser = [...transcript].reverse().find((message) => message.role === 'user')
+    if (lastUser?.content === pendingUser.content) return transcript
+    return [...transcript, pendingUser]
+  })()
+  const pending = messages.data?.pending ?? null
   const composerReady = Boolean(current?.model)
 
   // The composer, not the textarea, is the resizable box: the text is borderless and
@@ -394,11 +539,26 @@ export function WorkbenchPage() {
           value={draft}
           placeholder={t('workbench.placeholder')}
           onChange={(event) => setDraft(event.target.value)}
+          // Enter that is finishing a composition belongs to the input method, not to the
+          // form: it picks a candidate. Sending on it would turn "你好" into "nihao" sent.
+          onCompositionStart={() => {
+            composingRef.current = true
+          }}
+          onCompositionEnd={() => {
+            composingRef.current = false
+            compositionEndedAt.current = Date.now()
+          }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) {
-              event.preventDefault()
-              void send()
-            }
+            if (event.key !== 'Enter' || event.shiftKey) return
+            // While composing, both the ref and the event say so. After it, Safari delivers
+            // the committing Enter as a plain keydown with the composition already ended —
+            // there is no `isComposing` to read and `keyCode === 229` is deprecated, so the
+            // only honest signal left is "an Enter this soon after compositionend is the one
+            // that committed it". Fifty milliseconds is far below a second press.
+            if (composingRef.current || event.nativeEvent.isComposing) return
+            if (Date.now() - compositionEndedAt.current < 50) return
+            event.preventDefault()
+            void send()
           }}
         />
         <div className="wb-composer-bar">
@@ -529,6 +689,9 @@ export function WorkbenchPage() {
                       // paint the header empty for one frame.
                       setTitleDraft(item.title)
                       setActiveId(item.id)
+                      // On a phone the panel is a drawer over the thread: choosing a
+                      // conversation means being done with it.
+                      if (window.innerWidth < 768) setNavCollapsed(true)
                     }}
                   >
                     <span className="wb-nav-row-title">{item.title}</span>
@@ -597,37 +760,59 @@ export function WorkbenchPage() {
                   <div className="wb-blank">
                     <Spinner />
                   </div>
-                ) : transcript.length === 0 && !streaming ? (
+                ) : shown.length === 0 && !streaming ? (
                   <p className="wb-hint">{t('workbench.placeholder')}</p>
                 ) : (
-                  transcript.map((message) => (
-                    <article
-                      key={message.id}
-                      className={`wb-msg ${
-                        message.role === 'user' ? 'wb-msg-user' : 'wb-msg-agent'
-                      }`}
-                    >
-                      <div className="wb-turn">
-                        {message.role === 'user' ? null : (
-                          <span className="wb-turn-meta">
-                            {message.modelId}
-                            {message.status === 'partial'
-                              ? ` · ${t('workbench.stopped')}`
-                              : ''}
-                          </span>
-                        )}
-                        <div className="wb-bubble">{message.content}</div>
-                      </div>
-                    </article>
-                  ))
+                  shown.map((message) =>
+                    message.role === 'tool' ? (
+                      <article key={message.id} className="wb-msg wb-msg-tool">
+                        <details className="wb-tool">
+                          <summary className="wb-tool-head">
+                            <span className="wb-tool-dot" aria-hidden="true" />
+                            {t('workbench.toolResult')}
+                          </summary>
+                          <pre className="wb-tool-body">{message.content}</pre>
+                        </details>
+                      </article>
+                    ) : (
+                      <article
+                        key={message.id}
+                        className={`wb-msg ${
+                          message.role === 'user' ? 'wb-msg-user' : 'wb-msg-agent'
+                        }`}
+                      >
+                        <div className="wb-turn">
+                          {message.role === 'user' ? (
+                            <div
+                              className="wb-bubble"
+                              data-sending={message.id === pendingUser?.id || undefined}
+                            >
+                              {message.content}
+                            </div>
+                          ) : (
+                            <>
+                              <div className="wb-bubble">
+                                <Markdown text={message.content} />
+                              </div>
+                              <MessageActions
+                                message={message}
+                                onRate={(rating) => rate(message.id, rating)}
+                              />
+                            </>
+                          )}
+                        </div>
+                      </article>
+                    ),
+                  )
                 )}
                 {streaming ? (
                   <article className="wb-msg wb-msg-agent">
                     <div className="wb-turn">
-                      <span className="wb-turn-meta">{current?.model?.id}</span>
+                      {/* No model line while it is being written: the model moves to the row
+                          under the reply once it settles, and a label that jumps from above
+                          the text to below it reads as two different things. */}
                       <div className="wb-bubble">
-                        {streaming}
-                        <span className="wb-caret" />
+                        <Markdown text={streaming} streaming />
                       </div>
                     </div>
                   </article>
@@ -636,6 +821,55 @@ export function WorkbenchPage() {
                 ) : null}
               </div>
             </div>
+
+            {pending ? (
+              hiddenQuestion === pending.id ? (
+                <div className="wb-option-band" data-collapsed="true">
+                  <button
+                    type="button"
+                    className="wb-option-reopen"
+                    onClick={() => setHiddenQuestion(null)}
+                    title={t('workbench.expandQuestion')}
+                  >
+                    <ChevronUpIcon size={15} />
+                    <span>{t('workbench.expandQuestion')}</span>
+                  </button>
+                </div>
+              ) : pending.options && pending.options.length > 0 ? (
+                <div className="wb-option-band">
+                  <OptionList
+                    question={pending.question}
+                    options={pending.options}
+                    multiple={pending.multiple ?? false}
+                    pending={sending}
+                    onConfirm={(answer) => void send(answer)}
+                    onSkip={() => void skip()}
+                    onHide={() => setHiddenQuestion(pending.id)}
+                  />
+                </div>
+              ) : (
+                <div className="wb-option-band">
+                  <div className="wb-option-list" data-state="open">
+                    <div className="wb-option-top">
+                      <p className="wb-option-head">{pending.question}</p>
+                    </div>
+                    <div className="wb-option-footer">
+                      <span className="wb-option-count">{t('workbench.answerInComposer')}</span>
+                      <div className="wb-option-actions">
+                        <button
+                          type="button"
+                          className="wb-option-skip"
+                          disabled={sending}
+                          onClick={() => void skip()}
+                        >
+                          {t('workbench.skip')}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )
+            ) : null}
 
             <div className="wb-composer-band">{composer}</div>
           </>
@@ -702,6 +936,159 @@ export function WorkbenchPage() {
           </aside>
         </>
       ) : null}
+    </div>
+  )
+}
+
+// An option list is rows, not chips, and it carries no heading: the question is the
+// assistant's message. One pick commits on the spot; several gather checks and commit on
+// confirm. Three ways out of it: confirm hands the model a value, skip hands it nothing,
+// and hiding the panel is a local act that leaves the turn parked on the server.
+function OptionList({
+  question,
+  options,
+  multiple,
+  pending,
+  onConfirm,
+  onSkip,
+  onHide,
+}: {
+  question: string
+  options: { label: string; description?: string }[]
+  multiple: boolean
+  pending: boolean
+  onConfirm: (answer: string) => void
+  onSkip: () => void
+  onHide: () => void
+}) {
+  const { t } = useI18n()
+  const [checked, setChecked] = useState<string[]>([])
+  const [ownAnswer, setOwnAnswer] = useState('')
+  const [chosen, setChosen] = useState<string[] | null>(null)
+  const [skipped, setSkipped] = useState(false)
+
+  const settled = chosen !== null || skipped
+  const state = settled ? 'receipt' : pending ? 'pending' : 'open'
+  // A written answer matches no row, so the receipt is the chosen options plus that answer.
+  const written = chosen?.filter((label) => !options.some((option) => option.label === label)) ?? []
+  const rows = chosen
+    ? options.filter((option) => chosen.includes(option.label))
+    : options
+
+  const commit = (labels: string[]) => {
+    setChosen(labels)
+    onConfirm(labels.join(', '))
+  }
+
+  const confirmable = multiple ? checked.length > 0 : ownAnswer.trim() !== ''
+
+  return (
+    <div className="wb-option-list" data-state={state} role="group" aria-label={question}>
+      <div className="wb-option-top">
+        <p className="wb-option-head">{question}</p>
+        <button
+          type="button"
+          className="wb-option-hide"
+          title={t('workbench.collapseQuestion')}
+          aria-label={t('workbench.collapseQuestion')}
+          onClick={onHide}
+        >
+          <ChevronDownIcon size={15} />
+        </button>
+      </div>
+      {skipped ? (
+        <div className="wb-option-row" data-selected>
+          <span className="wb-option-text">
+            <span className="wb-option-label">{t('workbench.skipped')}</span>
+          </span>
+        </div>
+      ) : null}
+      {rows.map((option) => {
+        const selected = chosen !== null || checked.includes(option.label)
+        return (
+          <button
+            key={option.label}
+            type="button"
+            className="wb-option-row"
+            data-selected={selected || undefined}
+            disabled={pending || settled}
+            onClick={() => {
+              if (!multiple) {
+                commit([option.label])
+                return
+              }
+              setChecked((current) =>
+                current.includes(option.label)
+                  ? current.filter((label) => label !== option.label)
+                  : [...current, option.label],
+              )
+            }}
+          >
+            {multiple ? (
+              <span
+                className="wb-option-box"
+                data-checked={checked.includes(option.label) || undefined}
+                aria-hidden="true"
+              />
+            ) : null}
+            <span className="wb-option-text">
+              <span className="wb-option-label">{option.label}</span>
+              {option.description ? (
+                <span className="wb-option-desc">{option.description}</span>
+              ) : null}
+            </span>
+            {chosen ? <CheckIcon size={14} /> : null}
+          </button>
+        )
+      })}
+      {settled ? null : (
+        <div className="wb-option-write">
+          <input
+            className="wb-option-input"
+            value={ownAnswer}
+            placeholder={t('workbench.answerOwn')}
+            aria-label={t('workbench.answerOwn')}
+            disabled={pending}
+            onChange={(event) => setOwnAnswer(event.target.value)}
+          />
+        </div>
+      )}
+      {chosen !== null && written.length > 0 ? (
+        <div className="wb-option-row" data-selected>
+          <span className="wb-option-text">
+            <span className="wb-option-label">{written.join(', ')}</span>
+          </span>
+          <CheckIcon size={14} />
+        </div>
+      ) : null}
+      {settled ? null : (
+        <div className="wb-option-footer">
+          <span className="wb-option-count">
+            {multiple ? t('workbench.selectedOf', { count: checked.length, total: options.length }) : ''}
+          </span>
+          <div className="wb-option-actions">
+            <button
+              type="button"
+              className="wb-option-skip"
+              disabled={pending}
+              onClick={() => {
+                setSkipped(true)
+                onSkip()
+              }}
+            >
+              {t('workbench.skip')}
+            </button>
+            <button
+              type="button"
+              className="wb-option-confirm"
+              disabled={pending || !confirmable}
+              onClick={() => commit(multiple ? checked : [ownAnswer.trim()])}
+            >
+              {t('workbench.confirm')}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

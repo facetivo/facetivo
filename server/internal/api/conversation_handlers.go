@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/httpx"
 	"github.com/facetivo/facetivo/server/internal/service"
 )
@@ -66,12 +67,20 @@ func (a *API) handleDeleteConversation(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleListMessages(w http.ResponseWriter, r *http.Request) {
-	items, err := a.conversations.Messages(r.Context(), actorFrom(r.Context()), r.PathValue("conversationID"))
+	conversationID := r.PathValue("conversationID")
+	items, err := a.conversations.Messages(r.Context(), actorFrom(r.Context()), conversationID)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+	// The transcript alone cannot say the turn is parked: the question lives on the tool
+	// call, so it travels beside the messages.
+	pending, err := a.conversations.PendingQuestion(r.Context(), actorFrom(r.Context()), conversationID)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"items": items, "pending": pending})
 }
 
 // handleSendMessage is the one streaming endpoint. Deltas go out as they arrive so
@@ -86,6 +95,25 @@ func (a *API) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	a.streamTurn(w, r, func(emit func(string) error) (*domain.Message, error) {
+		return a.conversations.Send(r.Context(), actorFrom(r.Context()),
+			r.PathValue("conversationID"), body.Content, emit)
+	})
+}
+
+// handleSkipQuestion resumes a parked turn with nothing. Skipping is a kind of answer —
+// an empty one — so it streams the same way and the model keeps talking from there.
+func (a *API) handleSkipQuestion(w http.ResponseWriter, r *http.Request) {
+	a.streamTurn(w, r, func(emit func(string) error) (*domain.Message, error) {
+		return a.conversations.Skip(r.Context(), actorFrom(r.Context()),
+			r.PathValue("conversationID"), emit)
+	})
+}
+
+// streamTurn owns the shape of every streaming turn: same headers, same four events,
+// same treatment of a parked run. Only which step starts it differs.
+func (a *API) streamTurn(w http.ResponseWriter, r *http.Request,
+	run func(emit func(string) error) (*domain.Message, error)) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		httpx.Fail(w, r, httpx.NewError(http.StatusInternalServerError, "stream_unsupported",
@@ -108,11 +136,15 @@ func (a *API) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 	}
 
-	message, err := a.conversations.Send(r.Context(), actorFrom(r.Context()),
-		r.PathValue("conversationID"), body.Content, func(delta string) error {
-			send("delta", map[string]string{"text": delta})
-			return nil
-		})
+	message, err := run(func(delta string) error {
+		send("delta", map[string]string{"text": delta})
+		return nil
+	})
+	if errors.Is(err, service.ErrAwaitingInput) {
+		// The turn is not over; it is parked on a question. The next message is the answer.
+		send("awaiting", message)
+		return
+	}
 	if err != nil {
 		code := service.ErrorCode(err)
 		send("error", map[string]any{
@@ -130,6 +162,24 @@ func (a *API) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 func (a *API) handleCancelConversation(w http.ResponseWriter, r *http.Request) {
 	if err := a.conversations.Cancel(r.Context(), actorFrom(r.Context()),
 		r.PathValue("conversationID")); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.NoContent(w)
+}
+
+// handleRateMessage records what the reader thinks of one reply. The response is empty: the
+// page already drew the choice, and a rating has nothing to say back.
+func (a *API) handleRateMessage(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Rating int `json:"rating"`
+	}
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	if err := a.conversations.RateMessage(r.Context(), actorFrom(r.Context()),
+		r.PathValue("messageID"), body.Rating); err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}

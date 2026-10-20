@@ -3,6 +3,8 @@ import type { ChatMessage } from '@console/types'
 export type StreamEvent =
   | { event: 'delta'; text: string }
   | { event: 'done'; message: ChatMessage }
+  // The turn is parked on a question, not finished: the next message is the answer.
+  | { event: 'awaiting'; message: ChatMessage | null }
   | { event: 'error'; message: string; code: string }
 
 // One SSE frame is a pair of lines; the server never sends data without an event.
@@ -10,16 +12,16 @@ export type StreamEvent =
 // `signal` is how the reader stops a reply. Aborting closes the request body, which is
 // also how the server learns to keep what it already wrote — there is no separate
 // cancel call, and no terminal event will arrive after an abort.
-export async function streamReply(
-  conversationId: string,
-  content: string,
+async function post(
+  path: string,
+  body: unknown,
   onEvent: (event: StreamEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const response = await fetch(`/api/conversations/${conversationId}/messages`, {
+  const response = await fetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content }),
+    body: JSON.stringify(body),
     credentials: 'include',
     signal,
   })
@@ -47,8 +49,28 @@ export async function streamReply(
       const payload = JSON.parse(data)
       if (name === 'delta') onEvent({ event: 'delta', text: payload.text })
       else if (name === 'done') onEvent({ event: 'done', message: payload })
+      else if (name === 'awaiting') onEvent({ event: 'awaiting', message: payload })
       else if (name === 'error')
         onEvent({ event: 'error', message: payload.message, code: payload.code ?? 'internal' })
     }
   }
+}
+
+export function streamReply(
+  conversationId: string,
+  content: string,
+  onEvent: (event: StreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  return post(`/api/conversations/${conversationId}/messages`, { content }, onEvent, signal)
+}
+
+// Skipping is an answer with nothing in it: the parked turn resumes either way, so the
+// two calls differ only in what they hand the waiting tool.
+export function skipQuestion(
+  conversationId: string,
+  onEvent: (event: StreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  return post(`/api/conversations/${conversationId}/skip`, {}, onEvent, signal)
 }

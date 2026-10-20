@@ -219,7 +219,7 @@ export interface Conversation {
   updatedAt: string
 }
 
-export type MessageRole = 'user' | 'assistant'
+export type MessageRole = 'user' | 'assistant' | 'tool'
 
 // `seq` is the conversation's offset: a thread reads 1, 2, 3 in the order it
 // happened. `streaming` is a reply still arriving, `partial` one that was cut short.
@@ -230,14 +230,37 @@ export interface ChatMessage {
   conversationId: string
   role: MessageRole
   seq: number
+  toolCallId?: string
   content: string
   status: MessageStatus
   errorCode?: string
   modelId: string
+  /** Who answered, copied at write time: the same model can be served by two providers. */
+  provider: string
   reasoningEffort: ReasoningEffort
   contextWindow: number
+  /** What this reply cost, as the endpoint reported it. Cached is part of the input. */
+  usage: MessageUsage
+  /** 1, -1, or 0 for nothing said. Withdrawing a rating is the absence of one. */
+  feedback: number
   version: number
   createdAt: string
+}
+
+export interface MessageUsage {
+  promptTokens: number
+  completionTokens: number
+  cachedTokens: number
+  cacheWriteTokens: number
+}
+
+/** A turn parked on a question: the tool asked, the answer is the next message. */
+export interface PendingQuestion {
+  /** The parked tool call. Stable while the question is open, so the client can key on it. */
+  id: string
+  question: string
+  options?: { label: string; description?: string }[]
+  multiple?: boolean
 }
 
 export interface CreateConversationPayload {

@@ -100,6 +100,12 @@ export const ChevronDownIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const ChevronUpIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M6 14.5l6-6 6 6" />
+  </Svg>
+)
+
 export const ChevronLeftIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="M14.5 6l-6 6 6 6" />
@@ -236,6 +242,35 @@ export const SendIcon = (props: IconProps) => (
 export const StopIcon = (props: IconProps) => (
   <Svg stroke="none" {...props}>
     <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
+  </Svg>
+)
+
+export const CopyIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <rect x="9" y="9" width="12" height="12" rx="2" />
+    <path d="M5 15V5a2 2 0 0 1 2-2h10" />
+  </Svg>
+)
+
+export const ThumbUpIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M7 21V10l4.5-8a2 2 0 0 1 3.5 1.7L14 10h5.3a2 2 0 0 1 2 2.4l-1.6 7A2 2 0 0 1 17.7 21H7Z" />
+    <path d="M7 10H3v11h4" />
+  </Svg>
+)
+
+export const ThumbDownIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M17 3v11l-4.5 8a2 2 0 0 1-3.5-1.7L10 14H4.7a2 2 0 0 1-2-2.4l1.6-7A2 2 0 0 1 6.3 3H17Z" />
+    <path d="M17 14h4V3h-4" />
+  </Svg>
+)
+
+export const DatabaseIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <ellipse cx="12" cy="5" rx="9" ry="3" />
+    <path d="M3 5v14a9 3 0 0 0 18 0V5" />
+    <path d="M3 12a9 3 0 0 0 18 0" />
   </Svg>
 )
 
