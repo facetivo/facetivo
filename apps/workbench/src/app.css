@@ -991,6 +991,14 @@ body {
   cursor: not-allowed;
 }
 
+/* Only two labels in this frame can grow with a language: this one and the section title.
+   Both truncate rather than wrap — a wrapped label makes the bar two lines tall. */
+.wb-section-title span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .wb-picker-label {
   min-width: 0;
   overflow: hidden;

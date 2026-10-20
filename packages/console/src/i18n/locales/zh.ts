@@ -191,8 +191,9 @@ export const zh: Record<MessageKey, string> = {
   'layout.signOut': '退出登录',
   'layout.accountMenu': '账号菜单',
   'layout.language': '语言',
-  'layout.themeLight': '切换到浅色主题',
-  'layout.themeDark': '切换到深色主题',
+  'layout.appearance': '外观',
+  'layout.themeLight': '浅色',
+  'layout.themeDark': '深色',
 
   'auth.brandSub': '管理后台',
 

@@ -195,8 +195,9 @@ export const en = {
   'layout.signOut': 'Sign out',
   'layout.accountMenu': 'Account menu',
   'layout.language': 'Language',
-  'layout.themeLight': 'Switch to light theme',
-  'layout.themeDark': 'Switch to dark theme',
+  'layout.appearance': 'Appearance',
+  'layout.themeLight': 'Light',
+  'layout.themeDark': 'Dark',
 
   'auth.brandSub': 'Admin Panel',
 
