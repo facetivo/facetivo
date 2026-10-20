@@ -1,0 +1,91 @@
+// Package datasource opens connections to databases the platform does not own.
+//
+// It exists for one distinction: an engine is a dialect, a driver is a wire
+// protocol. StarRocks and Doris speak MySQL, so they are opened with the MySQL
+// driver — but they are not MySQL, and the difference shows up in what you may
+// ask them: which catalog tables exist, which functions are legal, what they
+// answer when asked their version. Everything that differs lives in the registry
+// below, once, instead of being duplicated per engine — and instead of leaking
+// into callers, which would otherwise have to know that "starrocks" means
+// "open this with the mysql driver".
+package datasource
+
+import "github.com/facetivo/facetivo/server/internal/domain"
+
+// Engine is what an operator picks and what the platform reasons about. It is
+// stored on the row, never derived from the host or the port.
+type Engine string
+
+const (
+	MySQL      Engine = "mysql"
+	StarRocks  Engine = "starrocks"
+	Doris      Engine = "doris"
+	PostgreSQL Engine = "postgresql"
+	ClickHouse Engine = "clickhouse"
+)
+
+// Driver names as registered with database/sql. PostgreSQL reuses pgx, which
+// the platform already depends on for its own storage.
+const (
+	driverMySQL      = "mysql"
+	driverPostgreSQL = "pgx"
+	driverClickHouse = "clickhouse"
+)
+
+type spec struct {
+	driver      string
+	defaultPort int
+
+	// versionQuery is how the engine identifies itself. It is dialect knowledge
+	// in its smallest form: the same question put to a MySQL and to a StarRocks
+	// endpoint, and two different answers come back.
+	versionQuery string
+}
+
+// StarRocks and Doris both listen for the MySQL protocol on their FE query port,
+// not on 3306 — and both lie about their version when asked the MySQL way:
+// StarRocks answers "8.0.33" and Doris "5.7.99", the client versions they
+// emulate. A probe that reports 8.0.33 for a StarRocks frontend is worse than
+// no probe, because the one thing it exists to prove is that this is not MySQL.
+// Each asks its own way instead: StarRocks keeps the real version in
+// current_version(), Doris in the version_comment session variable.
+var registry = map[Engine]spec{
+	MySQL:      {driver: driverMySQL, defaultPort: 3306, versionQuery: `SELECT VERSION()`},
+	StarRocks:  {driver: driverMySQL, defaultPort: 9030, versionQuery: `SELECT current_version()`},
+	Doris:      {driver: driverMySQL, defaultPort: 9030, versionQuery: `SELECT @@version_comment`},
+	PostgreSQL: {driver: driverPostgreSQL, defaultPort: 5432, versionQuery: `SELECT version()`},
+	ClickHouse: {driver: driverClickHouse, defaultPort: 9000, versionQuery: `SELECT version()`},
+}
+
+// order is display order in the console: the MySQL family together, then the
+// engines that are their own protocol.
+var order = []Engine{MySQL, StarRocks, Doris, PostgreSQL, ClickHouse}
+
+func (e Engine) spec() (spec, bool) {
+	s, ok := registry[e]
+	return s, ok
+}
+
+func (e Engine) Valid() bool {
+	_, ok := registry[e]
+	return ok
+}
+
+// DefaultPort is 0 for an unknown engine, which the caller treats as "ask".
+func DefaultPort(e Engine) int {
+	return registry[e].defaultPort
+}
+
+// Engines lists what the platform can open, in display order.
+func Engines() []domain.Dialect {
+	items := make([]domain.Dialect, 0, len(order))
+	for _, engine := range order {
+		s := registry[engine]
+		items = append(items, domain.Dialect{
+			Key:         string(engine),
+			Driver:      s.driver,
+			DefaultPort: s.defaultPort,
+		})
+	}
+	return items
+}

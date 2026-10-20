@@ -116,6 +116,11 @@ const (
 
 	PermConversationsCreate = "ai:conversations:create"
 	PermConversationsDelete = "ai:conversations:delete"
+
+	PermDataSourcesCreate = "data:datasources:create"
+	PermDataSourcesUpdate = "data:datasources:update"
+	PermDataSourcesDelete = "data:datasources:delete"
+	PermDataSourcesTest   = "data:datasources:test"
 )
 
 type Overview struct {

@@ -205,6 +205,82 @@ export interface ProbeResult {
   error?: string
 }
 
+/**
+ * A data source is a connection the server opens on someone's behalf. `engine`
+ * is the dialect, not the driver: StarRocks and Doris are opened with the MySQL
+ * driver but are not MySQL, and what differs between them lives server-side.
+ */
+export interface DataSource {
+  id: string
+  slug: string
+  name: string
+  engine: string
+  host: string
+  port: number
+  database: string
+  username: string
+  params: Record<string, string>
+  enabled: boolean
+  version: number
+  passwordHint: string
+  hasPassword: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+/** One engine the server can open. `driver` is what actually talks to it. */
+export interface Dialect {
+  key: string
+  driver: string
+  defaultPort: number
+}
+
+export interface DataSourceProbe {
+  ok: boolean
+  latencyMs: number
+  /** What the engine said when asked its version; empty when it never answered. */
+  server: string
+  error?: string
+}
+
+export interface CreateDataSourcePayload {
+  slug: string
+  name: string
+  engine: string
+  host: string
+  port: number
+  database: string
+  username: string
+  password: string
+  params?: Record<string, string>
+  enabled: boolean
+}
+
+export interface UpdateDataSourcePayload {
+  slug?: string
+  name?: string
+  engine?: string
+  host?: string
+  port?: number
+  database?: string
+  username?: string
+  password?: string
+  params?: Record<string, string>
+  enabled?: boolean
+  expectedVersion: number
+}
+
+export interface TestDataSourcePayload {
+  engine: string
+  host: string
+  port: number
+  database: string
+  username: string
+  password?: string
+  params?: Record<string, string>
+  dataSourceId?: string
+}
+
 export interface Conversation {
   id: string
   title: string

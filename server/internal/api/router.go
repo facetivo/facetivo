@@ -17,6 +17,7 @@ type API struct {
 	groups        *service.GroupService
 	roles         *service.RoleService
 	providers     *service.ProviderService
+	datasources   *service.DataSourceService
 	conversations *service.ConversationService
 	issuer        *auth.Issuer
 	startedAt     time.Time
@@ -24,9 +25,11 @@ type API struct {
 
 func New(cfg config.Config, users *service.UserService, groups *service.GroupService,
 	roles *service.RoleService, providers *service.ProviderService,
-	conversations *service.ConversationService, issuer *auth.Issuer) *API {
+	datasources *service.DataSourceService, conversations *service.ConversationService,
+	issuer *auth.Issuer) *API {
 	return &API{
-		cfg: cfg, users: users, groups: groups, roles: roles, providers: providers, conversations: conversations,
+		cfg: cfg, users: users, groups: groups, roles: roles, providers: providers,
+		datasources: datasources, conversations: conversations,
 		issuer: issuer, startedAt: time.Now(),
 	}
 }
@@ -84,6 +87,15 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("POST /api/providers/{providerID}/models", a.requireAuth(a.handleDiscoverProviderModels))
 	mux.Handle("POST /api/providers/{providerID}/test", a.requireAuth(a.handleTestProvider))
 	mux.Handle("POST /api/providers/discover", a.requireAuth(a.handleDiscoverDraft))
+
+	mux.Handle("GET /api/datasources", a.requireAuth(a.handleListDataSources))
+	mux.Handle("POST /api/datasources", a.requireAuth(a.handleCreateDataSource))
+	mux.Handle("GET /api/datasources/dialects", a.requireAuth(a.handleListDialects))
+	mux.Handle("POST /api/datasources/test", a.requireAuth(a.handleTestDataSourceDraft))
+	mux.Handle("GET /api/datasources/{dataSourceID}", a.requireAuth(a.handleGetDataSource))
+	mux.Handle("PATCH /api/datasources/{dataSourceID}", a.requireAuth(a.handleUpdateDataSource))
+	mux.Handle("DELETE /api/datasources/{dataSourceID}", a.requireAuth(a.handleDeleteDataSource))
+	mux.Handle("POST /api/datasources/{dataSourceID}/test", a.requireAuth(a.handleTestDataSource))
 
 	mux.Handle("GET /api/conversations", a.requireAuth(a.handleListConversations))
 	mux.Handle("POST /api/conversations", a.requireAuth(a.handleCreateConversation))

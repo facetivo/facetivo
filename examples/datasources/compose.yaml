@@ -1,0 +1,102 @@
+# Five engines, one dialect each, for testing what the platform can connect to.
+#
+# Every host port is deliberately far from the default: a developer machine
+# usually has its own PostgreSQL on 5432, and this file must be safe to start
+# next to it. The container ports are the real ones, so the rows registered by
+# verify.py read like any other connection.
+#
+#   docker compose up -d                     # postgres, mysql, clickhouse
+#   docker compose --profile olap up -d      # ... plus starrocks and doris
+#
+# StarRocks and Doris each start both a frontend and a backend in one container
+# and want a few gigabytes; that is why they sit behind a profile rather than
+# running on every laptop that clones this repository.
+name: facetivo-datasources
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: facetivo
+      POSTGRES_PASSWORD: facetivo
+      POSTGRES_DB: analytics
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8"
+    ports:
+      - "${POSTGRES_HOST_PORT:-55432}:5432"
+    volumes:
+      - ./seed/postgres.sql:/docker-entrypoint-initdb.d/01-seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U facetivo -d analytics"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: facetivo
+      MYSQL_DATABASE: analytics
+    ports:
+      - "${MYSQL_HOST_PORT:-53306}:3306"
+    volumes:
+      - ./seed/mysql.sql:/docker-entrypoint-initdb.d/01-seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    environment:
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: facetivo
+      CLICKHOUSE_DB: analytics
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports:
+      - "${CLICKHOUSE_HTTP_HOST_PORT:-58123}:8123"
+      - "${CLICKHOUSE_NATIVE_HOST_PORT:-59000}:9000"
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    volumes:
+      - ./seed/clickhouse.sql:/docker-entrypoint-initdb.d/01-seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping | grep -q Ok"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+
+  # The MySQL family. Both answer on 9030 with the MySQL protocol and report a
+  # MySQL-looking version string, which is exactly why the engine column exists:
+  # the driver cannot tell them apart, the registry must.
+  starrocks:
+    image: starrocks/allin1-ubuntu:3.5.21
+    profiles: ["olap"]
+    ports:
+      - "${STARROCKS_HOST_PORT:-59030}:9030"
+      - "${STARROCKS_HTTP_HOST_PORT:-58030}:8030"
+      - "${STARROCKS_BE_HTTP_HOST_PORT:-58040}:8040"
+    mem_limit: 4g
+    healthcheck:
+      test: ["CMD-SHELL", "mysql -h127.0.0.1 -P9030 -uroot -e 'select 1' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+
+  doris:
+    image: apache/doris:all-in-one-4.1.3
+    profiles: ["olap"]
+    ports:
+      - "${DORIS_HOST_PORT:-59031}:9030"
+      - "${DORIS_HTTP_HOST_PORT:-58031}:8030"
+      - "${DORIS_BE_HTTP_HOST_PORT:-58041}:8040"
+    mem_limit: 4g
+    healthcheck:
+      test: ["CMD-SHELL", "mysql -h127.0.0.1 -P9030 -uroot -e 'select 1' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
