@@ -111,7 +111,7 @@ export function RoleDialog({
     setGranted(new Set(rolePermissionsQuery.data.items))
   }, [rolePermissionsQuery.data])
 
-  const canAssign = can('users:update')
+  const canAssign = can('platform:users:update')
   const memberIds = new Set((membersQuery.data?.items ?? []).map((member) => member.id))
   const matched = candidates.data?.items ?? []
   const suggestions = matched.filter(
@@ -137,6 +137,7 @@ export function RoleDialog({
   })
 
   const lockedIdentity = Boolean(role?.builtin)
+  const lockedPermissions = role?.key === 'owner'
   const detailsDirty =
     Boolean(role) &&
     (name.trim() !== role!.name ||
@@ -258,7 +259,11 @@ export function RoleDialog({
   }
 
   const canSave =
-    tab === 'details' ? (role ? detailsDirty : Boolean(key.trim() && name.trim())) : permissionsDirty
+    tab === 'details'
+      ? role
+        ? detailsDirty
+        : Boolean(key.trim() && name.trim())
+      : permissionsDirty && !lockedPermissions
 
   return (
     <Modal
@@ -469,7 +474,9 @@ export function RoleDialog({
 
         {tab === 'permissions' && role ? (
           <>
-            <p className="field-hint">{t('access.permissionsHint')}</p>
+            <p className="field-hint">
+              {lockedPermissions ? t('access.ownerPermissionsLocked') : t('access.permissionsHint')}
+            </p>
             {permissionGroups.map((group) => (
               <div className="permission-group" key={group.category}>
                 <p className="permission-group-title">
@@ -483,7 +490,7 @@ export function RoleDialog({
                         <input
                           type="checkbox"
                           checked={checked}
-                          disabled={saving}
+                          disabled={saving || lockedPermissions}
                           onChange={() =>
                             setGranted((current) => {
                               const next = new Set(current)

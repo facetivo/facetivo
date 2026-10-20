@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 type Role string
 
@@ -22,19 +25,19 @@ const (
 // Username is the login handle; Email is optional contact metadata and is the
 // empty string when unset.
 type User struct {
-	ID          string     `json:"id"`
-	Username    string     `json:"username"`
-	Email       string     `json:"email"`
-	Name        string     `json:"name"`
-	Role        Role       `json:"role"`
-	RoleRank    int        `json:"roleRank"`
-	Status      Status     `json:"status"`
+	ID       string `json:"id"`
+	Username string `json:"username"`
+	Email    string `json:"email"`
+	Name     string `json:"name"`
+	Role     Role   `json:"role"`
+	RoleRank int    `json:"roleRank"`
+	Status   Status `json:"status"`
 	// MustChangePassword is true while the account still carries a password that
 	// was issued to it rather than chosen by it.
 	MustChangePassword bool `json:"mustChangePassword"`
 	// Permissions is filled for the signed-in account only, so the console can
 	// enable exactly the actions the API will accept.
-	Permissions []string `json:"permissions,omitempty"`
+	Permissions []string   `json:"permissions,omitempty"`
 	LastLoginAt *time.Time `json:"lastLoginAt"`
 	CreatedAt   time.Time  `json:"createdAt"`
 	UpdatedAt   time.Time  `json:"updatedAt"`
@@ -92,24 +95,24 @@ type Permission struct {
 // Capabilities are resource:action, not one switch per area: being allowed to
 // create an account is a different grant from being allowed to delete one.
 const (
-	PermUsersCreate  = "users:create"
-	PermUsersUpdate  = "users:update"
-	PermUsersSuspend = "users:suspend"
-	PermUsersDelete  = "users:delete"
+	PermUsersCreate  = "platform:users:create"
+	PermUsersUpdate  = "platform:users:update"
+	PermUsersSuspend = "platform:users:suspend"
+	PermUsersDelete  = "platform:users:delete"
 
-	PermGroupsCreate  = "groups:create"
-	PermGroupsUpdate  = "groups:update"
-	PermGroupsDelete  = "groups:delete"
-	PermGroupsMembers = "groups:members"
+	PermGroupsCreate  = "platform:groups:create"
+	PermGroupsUpdate  = "platform:groups:update"
+	PermGroupsDelete  = "platform:groups:delete"
+	PermGroupsMembers = "platform:groups:members"
 
-	PermRolesCreate      = "roles:create"
-	PermRolesUpdate      = "roles:update"
-	PermRolesDelete      = "roles:delete"
-	PermRolesPermissions = "roles:permissions"
+	PermRolesCreate      = "platform:roles:create"
+	PermRolesUpdate      = "platform:roles:update"
+	PermRolesDelete      = "platform:roles:delete"
+	PermRolesPermissions = "platform:roles:permissions"
 
-	PermProvidersCreate = "providers:create"
-	PermProvidersUpdate = "providers:update"
-	PermProvidersDelete = "providers:delete"
+	PermProvidersCreate = "ai:providers:create"
+	PermProvidersUpdate = "ai:providers:update"
+	PermProvidersDelete = "ai:providers:delete"
 )
 
 type Overview struct {
@@ -123,6 +126,57 @@ type Overview struct {
 	GroupCount     int        `json:"groupCount"`
 	RoleBreakdown  []RoleInfo `json:"roleBreakdown"`
 	RecentUsers    []User     `json:"recentUsers"`
+}
+
+// adminDeniedDomains is the inverse of an allowlist: an admin may do everything
+// except change the permission system itself. New domains are theirs by default,
+// so shipping a feature does not mean shipping it locked until someone edits a
+// role. Anything sensitive enough to withhold goes here instead.
+var adminDeniedDomains = []string{"platform:roles:"}
+
+// DefaultGrant is what a role holds when nobody has overridden it. Every role
+// answers, built-in or not: a team's own role defaults to nothing, an admin
+// defaults to everything but the permission system itself, an owner to
+// everything.
+func DefaultGrant(role Role, permission string) bool {
+	switch role {
+	case RoleOwner:
+		return true
+	case RoleAdmin:
+		for _, domain := range adminDeniedDomains {
+			if strings.HasPrefix(permission, domain) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// IsBuiltin reports whether the platform defines this role's defaults. Owner is
+// the one role whose set cannot be overridden.
+func IsBuiltin(role Role) bool {
+	switch role {
+	case RoleOwner, RoleAdmin, RoleMember:
+		return true
+	}
+	return false
+}
+
+// EffectivePermissions resolves defaults against overrides. This is the only
+// place that decides what a role actually holds.
+func EffectivePermissions(role Role, all []string, overrides map[string]bool) []string {
+	held := make([]string, 0, len(all))
+	for _, permission := range all {
+		granted, overridden := overrides[permission]
+		if !overridden {
+			granted = DefaultGrant(role, permission)
+		}
+		if granted {
+			held = append(held, permission)
+		}
+	}
+	return held
 }
 
 // Rank is a position, not a score: smaller means higher authority. Built-ins

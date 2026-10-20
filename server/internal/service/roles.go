@@ -74,7 +74,19 @@ func localizeRole(role *domain.RoleInfo, locale string) {
 // PermissionsFor is what the signed-in account may do; the API attaches it to the
 // session so the console stops guessing from a rank number.
 func (s *RoleService) PermissionsFor(ctx context.Context, roleKey string) ([]string, error) {
-	return s.store.RolePermissions(ctx, roleKey)
+	all, err := s.store.ListPermissions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	overrides, err := s.store.RolePermissionOverrides(ctx, roleKey)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(all))
+	for _, permission := range all {
+		keys = append(keys, permission.Key)
+	}
+	return domain.EffectivePermissions(domain.Role(roleKey), keys, overrides), nil
 }
 
 func (s *RoleService) Permissions(ctx context.Context) ([]domain.Permission, error) {
@@ -82,13 +94,26 @@ func (s *RoleService) Permissions(ctx context.Context) ([]domain.Permission, err
 }
 
 func (s *RoleService) RolePermissions(ctx context.Context, key string) ([]string, error) {
-	if _, err := s.store.GetRole(ctx, key); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, httpx.ErrNotFound
-		}
+	role, err := s.store.GetRole(ctx, key)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, httpx.ErrNotFound
+	}
+	if err != nil {
 		return nil, err
 	}
-	return s.store.RolePermissions(ctx, key)
+	all, err := s.store.ListPermissions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	overrides, err := s.store.RolePermissionOverrides(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(all))
+	for _, permission := range all {
+		keys = append(keys, permission.Key)
+	}
+	return domain.EffectivePermissions(domain.Role(role.Key), keys, overrides), nil
 }
 
 type SetPermissionsInput struct {
@@ -125,10 +150,16 @@ func (s *RoleService) SetPermissions(ctx context.Context, actor *domain.User, lo
 		granted = append(granted, trimmed)
 	}
 
+	// Owner is the fixed point the rest of the model refers to; letting it move
+	// would make "everything" mean nothing.
+	if domain.Role(key) == domain.RoleOwner {
+		return nil, httpx.NewError(http.StatusForbidden, "role_owner_fixed",
+			"The owner role always holds every permission.")
+	}
 	if string(actor.Role) == key {
 		if _, keeps := seen[domain.PermRolesPermissions]; !keeps {
 			return nil, httpx.ValidationError(map[string]string{
-				"permissions": "Your own role must keep manage_roles, or nobody can change roles again.",
+				"permissions": "Your own role must keep roles:permissions, or nobody can change roles again.",
 			})
 		}
 	}
@@ -136,7 +167,21 @@ func (s *RoleService) SetPermissions(ctx context.Context, actor *domain.User, lo
 		in.ExpectedVersion = current.Version
 	}
 
-	role, err := s.store.SetRolePermissions(ctx, key, granted, in.ExpectedVersion)
+	// Store the delta, not the set: entries equal to the default are dropped, so a
+	// capability added later still reaches this role.
+	all, err := s.store.ListPermissions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	overrides := make(map[string]bool, len(all))
+	for _, permission := range all {
+		_, picked := seen[permission.Key]
+		if picked != domain.DefaultGrant(domain.Role(key), permission.Key) {
+			overrides[permission.Key] = picked
+		}
+	}
+
+	role, err := s.store.SetRolePermissionOverrides(ctx, key, overrides, in.ExpectedVersion)
 	switch {
 	case errors.Is(err, store.ErrConflict):
 		return nil, httpx.ErrConflict

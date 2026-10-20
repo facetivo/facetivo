@@ -22,7 +22,7 @@ export function RolesTab() {
   const [editTarget, setEditTarget] = useState<RoleInfo | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<RoleInfo | null>(null)
 
-  const canManage = can('roles:update')
+  const canManage = can('platform:roles:update')
 
   const deleteMutation = useMutation({
     mutationFn: (target: RoleInfo) => api.deleteRole(target.key, target.version),

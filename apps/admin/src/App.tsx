@@ -4,6 +4,7 @@ import { AccessPage } from './pages/AccessPage'
 import { ChangePasswordPage } from './pages/ChangePasswordPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { LoginPage } from './pages/LoginPage'
+import { ProvidersPage } from './pages/ProvidersPage'
 import { UsersPage } from './pages/UsersPage'
 import { useAuth } from './state/auth'
 import { Spinner } from './components/ui'
@@ -39,6 +40,7 @@ export function App() {
         <Route path="/users" element={<UsersPage />} />
         <Route path="/users/:userId" element={<UsersPage />} />
         <Route path="/access" element={<AccessPage />} />
+        <Route path="/providers" element={<ProvidersPage />} />
         <Route path="/groups" element={<Navigate to="/access" replace />} />
         <Route path="/roles" element={<Navigate to="/access" replace />} />
       </Route>

@@ -17,6 +17,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/auth"
 	"github.com/facetivo/facetivo/server/internal/config"
 	"github.com/facetivo/facetivo/server/internal/db"
+	"github.com/facetivo/facetivo/server/internal/secret"
 	"github.com/facetivo/facetivo/server/internal/service"
 	"github.com/facetivo/facetivo/server/internal/store"
 )
@@ -59,6 +60,16 @@ func main() {
 	roles := service.NewRoleService(userStore)
 	issuer := auth.NewIssuer(cfg.JWTSecret, cfg.TokenTTL)
 
+	// Built even when no provider exists: a wrong APP_ENCRYPTION_KEY must fail at
+	// boot, not the first time someone saves a key and finds it unreadable.
+	cipher, err := secret.NewCipher(cfg.EncryptionKey)
+	if err != nil {
+		logger.Error("invalid APP_ENCRYPTION_KEY", "error", err,
+			"hint", "generate one with: openssl rand -base64 32")
+		os.Exit(1)
+	}
+	providers := service.NewProviderService(userStore, cipher)
+
 	// Only the admin process owns the schema and the first account; a workbench
 	// process joins an existing database.
 	if cfg.HasRole(config.RoleAdmin) {
@@ -74,7 +85,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           api.New(cfg, users, groups, roles, issuer).Router(),
+		Handler:           api.New(cfg, users, groups, roles, providers, issuer).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
