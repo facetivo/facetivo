@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate, useParams } from 'react-router-dom'
 import { Avatar, IconButton, Menu, Spinner } from '@console/components/ui'
 import {
   CheckIcon,
@@ -19,9 +20,11 @@ import {
   WorkbenchIcon,
 } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import { api } from '@console/lib/api'
+import { ApiError, api } from '@console/lib/api'
 import { skipQuestion, streamReply, type StreamEvent } from '../stream'
+import ContextRing from '../components/ContextRing'
 import Markdown from '../components/Markdown'
+import Thinking from '../components/Thinking'
 import MessageActions from '../components/MessageActions'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
@@ -46,6 +49,7 @@ interface ModelChoice {
 }
 
 const choiceKey = (providerId: string, modelId: string) => `${providerId}::${modelId}`
+
 
 // A message the user has sent but the server has not echoed back yet. Its id is not a uuid on
 // purpose: nothing may confuse it for a row that exists.
@@ -81,10 +85,19 @@ export function WorkbenchPage() {
   const { push } = useToast()
   const queryClient = useQueryClient()
 
-  const [activeId, setActiveId] = useState<string | null>(null)
+  // The conversation in the address is the conversation on screen. Nothing keeps a second
+  // copy of that fact: reload, Back and a pasted link all land on the same thread because the
+  // URL is the only place the choice is written down.
+  const { conversationId: routedId } = useParams()
+  const navigate = useNavigate()
+  const activeId = routedId ?? null
+  const setActiveId = (id: string | null) => navigate(id ? `/c/${id}` : '/')
   const [draft, setDraft] = useState('')
   const [titleDraft, setTitleDraft] = useState('')
   const [streaming, setStreaming] = useState('')
+  // The model's working-out, kept apart from the answer: it is not what it said.
+  const [reasoning, setReasoning] = useState('')
+  const [reasoningSeconds, setReasoningSeconds] = useState(0)
   const [sending, setSending] = useState(false)
   const [stopping, setStopping] = useState(false)
   // A phone starts with the drawer shut: the thread is the page, and a 360px panel beside it
@@ -175,10 +188,15 @@ export function WorkbenchPage() {
     window.addEventListener('pointerup', onUp)
   }
 
-  const conversations = useQuery({
+  // The history is read a page at a time: a reader with two hundred threads should not wait
+  // for all of them to paint a sidebar they will scroll four screens of.
+  const conversations = useInfiniteQuery({
     queryKey: ['conversations'],
-    queryFn: () => api.listConversations(),
+    queryFn: ({ pageParam }) => api.listConversations({ cursor: pageParam || undefined }),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.nextCursor || undefined,
   })
+  const threads = conversations.data?.pages.flatMap((page) => page.items) ?? []
   const providers = useQuery({
     queryKey: ['providers'],
     queryFn: () => api.listProviders({ pageSize: 100 }),
@@ -190,10 +208,29 @@ export function WorkbenchPage() {
     enabled: Boolean(activeId),
   })
 
-  const active = useMemo(
-    () => conversations.data?.items.find((item) => item.id === activeId) ?? null,
-    [conversations.data, activeId],
+  // A stale link is not an error page: it is a conversation that used to exist. Only a 404
+  // sends the reader back — a network hiccup is the reader's problem to retry, not a reason to
+  // throw away where they were.
+  useEffect(() => {
+    if (!activeId || !messages.isError) return
+    const failure = messages.error
+    if (!(failure instanceof ApiError) || failure.status !== 404) return
+    push('error', t('workbench.thinking'), errorText(failure))
+    navigate('/', { replace: true })
+  }, [activeId, messages.isError, messages.error, navigate, push, t, errorText])
+
+  const listed = useMemo(
+    () => threads.find((item) => item.id === activeId) ?? null,
+    [threads, activeId],
   )
+  // A link can point at a thread the first page does not carry: the list is paged, so the
+  // header would otherwise have no title to show for a conversation that clearly exists.
+  const linked = useQuery({
+    queryKey: ['conversation-meta', activeId],
+    queryFn: () => api.getConversation(activeId!),
+    enabled: Boolean(activeId) && !listed && !conversations.isPending,
+  })
+  const active = listed ?? linked.data?.conversation ?? null
 
   // Only what the console would offer in a picker: enabled providers, enabled models.
   const choices = useMemo(() => {
@@ -226,7 +263,9 @@ export function WorkbenchPage() {
   // the reader was already working with instead of asking again.
   useEffect(() => {
     if (activeId || draftModel || choices.length === 0) return
-    const last = conversations.data?.items[0]
+    // The first page starts with the thread touched most recently — that is the one whose
+    // model a new chat should inherit.
+    const last = threads[0]
     const inherited = last
       ? choices.find(
           (choice) => choice.providerId === last.providerId && choice.model.id === last.modelId,
@@ -362,17 +401,23 @@ export function WorkbenchPage() {
     run: (onEvent: (event: StreamEvent) => void, signal: AbortSignal) => Promise<void>,
   ) => {
     setStreaming('')
+    setReasoning('')
+    setReasoningSeconds(0)
     setSending(true)
     const controller = new AbortController()
     abortRef.current = controller
     try {
       await run((event) => {
         if (event.event === 'delta') setStreaming((text) => text + event.text)
+        if (event.event === 'reasoning') setReasoning((text) => text + event.text)
         if (event.event === 'error' && event.code !== 'user_cancelled') {
           push('error', t('workbench.thinking'), event.message)
         }
         if (event.event === 'awaiting' || event.event === 'done') {
           setStreaming('')
+          // The row that is about to arrive carries the same notes; keeping both for a frame
+          // would flash two blocks where there is one.
+          setReasoning('')
           queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
           queryClient.invalidateQueries({ queryKey: ['conversations'] })
         }
@@ -388,6 +433,7 @@ export function WorkbenchPage() {
       setSending(false)
       setStopping(false)
       setStreaming('')
+      setReasoning('')
       // Aborting leaves the local text unverified; an interrupted turn is stored as
       // `partial`, and only a refetch shows what that turned out to be.
       const shown = pendingUserRef.current
@@ -399,6 +445,17 @@ export function WorkbenchPage() {
       if (pendingUserRef.current === shown) pendingUserRef.current = null
     }
   }
+
+  // The badge counts while the model is working and nothing else is happening. There is no
+  // field for "seconds so far" — the row only settles with a duration once it is done — so
+  // the number is the reader's side of it.
+  const thinkingActive = sending && streaming === '' && reasoning !== ''
+
+  useEffect(() => {
+    if (!thinkingActive) return
+    const id = setInterval(() => setReasoningSeconds((value) => value + 1), 1000)
+    return () => clearInterval(id)
+  }, [thinkingActive])
 
   // Answering a question answers it: the panel must go the moment the reader commits, not when
   // the run that follows finishes. Waiting means the question sits under the reply that is
@@ -492,16 +549,38 @@ export function WorkbenchPage() {
     }
   }
 
-  const items = conversations.data?.items ?? []
-  // A call and its answer are rows of the transcript, not sentences: drawn as text they are a
-  // paragraph of JSON with no subject. This page has no rows for them yet, so it draws neither.
-  // A step that only asked for a tool also leaves an empty assistant row behind, and that is not
-  // something to read either.
-  const transcript = (messages.data?.items ?? []).filter((message) => {
-    const role = message.role as string
-    if (role === 'tool_call' || role === 'tool_result') return false
-    return role !== 'assistant' || message.content.trim() !== ''
-  })
+  const items = threads
+  // A step that only asked for a tool leaves an empty assistant row; the tool result that
+  // follows is what a reader wants to see, so the empty turn is not drawn.
+  const transcript = (messages.data?.items ?? []).filter(
+    (message) => message.role !== 'assistant' || message.content.trim() !== '',
+  )
+  // The reader's own message goes in before the server has echoed it. Waiting for the reply
+  // to start before showing what was asked spends the whole turn looking at "Thinking…".
+  //
+  // Unless the transcript already has it: a new conversation's first fetch can land after the
+  // row was stored, and then both copies would be on screen.
+  //
+  // And only in the conversation it belongs to: switching threads mid-answer must not carry
+  // the message into another one.
+  const shown = (() => {
+    if (!pendingUser || pendingUser.conversationId !== activeId) return transcript
+    const lastUser = [...transcript].reverse().find((message) => message.role === 'user')
+    if (lastUser?.content === pendingUser.content) return transcript
+    return [...transcript, pendingUser]
+  })()
+  // A turn is the message sent plus everything said back to it. Grouping here is what lets
+  // the gap inside a turn be smaller than the gap between turns — the only thing that makes
+  // the transcript read as question/answer rather than as a list of rows.
+  const pairs: ChatMessage[][] = []
+  for (const message of shown) {
+    if (message.role === 'user' || pairs.length === 0) pairs.push([])
+    pairs[pairs.length - 1].push(message)
+  }
+  // The newest reply keeps its actions on screen; older ones reveal them on hover.
+  const latestReply = [...transcript].reverse().find((message) => message.role === 'assistant')?.id
+
+  const pending = messages.data?.pending ?? null
   const composerReady = Boolean(current?.model)
 
   // The composer, not the textarea, is the resizable box: the text is borderless and
@@ -556,6 +635,7 @@ export function WorkbenchPage() {
           <div className="wb-composer-context" />
           <div className="wb-composer-actions">
             {composerReady ? null : <span className="wb-hint">{t('workbench.noModels')}</span>}
+            <ContextRing context={messages.data?.context} />
             <ModelPicker
               open={pickerOpen}
               onOpenChange={setPickerOpen}
@@ -657,7 +737,16 @@ export function WorkbenchPage() {
               <ChevronDownIcon size={12} />
             </button>
           </div>
-          <div className="wb-panel-scroll">
+          <div
+            className="wb-panel-scroll"
+            onScroll={(event) => {
+              const node = event.currentTarget
+              const nearBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 240
+              if (nearBottom && conversations.hasNextPage && !conversations.isFetchingNextPage) {
+                void conversations.fetchNextPage()
+              }
+            }}
+          >
             {conversations.isPending ? (
               <div className="wb-blank">
                 <Spinner />
@@ -665,7 +754,8 @@ export function WorkbenchPage() {
             ) : items.length === 0 ? (
               <p className="wb-nav-empty">{t('workbench.emptyDescription')}</p>
             ) : (
-              items.map((item) => (
+              <>
+                {items.map((item) => (
                 <div
                   key={item.id}
                   className={`wb-nav-row${item.id === activeId ? ' wb-nav-row-active' : ''}`}
@@ -695,7 +785,15 @@ export function WorkbenchPage() {
                     </IconButton>
                   ) : null}
                 </div>
-              ))
+                ))}
+                {/* A line of the next page as the reader reaches it, rather than a button:
+                    the list is a history, and histories are scrolled. */}
+                {conversations.hasNextPage ? (
+                  <p className="wb-nav-more">
+                    {conversations.isFetchingNextPage ? <Spinner /> : null}
+                  </p>
+                ) : null}
+              </>
             )}
           </div>
         </div>
@@ -752,62 +850,74 @@ export function WorkbenchPage() {
                 ) : shown.length === 0 && !streaming ? (
                   <p className="wb-hint">{t('workbench.placeholder')}</p>
                 ) : (
-                  shown.map((message) =>
-                    message.role === 'tool' ? (
-                      <article key={message.id} className="wb-msg wb-msg-tool">
-                        <details className="wb-tool">
-                          <summary className="wb-tool-head">
-                            <span className="wb-tool-dot" aria-hidden="true" />
-                            {t('workbench.toolResult')}
-                          </summary>
-                          <pre className="wb-tool-body">{message.content}</pre>
-                        </details>
-                      </article>
-                    ) : (
-                      <article
-                        key={message.id}
-                        className={`wb-msg ${
-                          message.role === 'user' ? 'wb-msg-user' : 'wb-msg-agent'
-                        }`}
-                      >
-                        <div className="wb-turn">
-                          {message.role === 'user' ? (
-                            <div
-                              className="wb-bubble"
-                              data-sending={message.id === pendingUser?.id || undefined}
-                            >
-                              {message.content}
+                  pairs.map((pair, index) => (
+                    <div className="wb-pair" key={pair[0].id}>
+                      {pair.map((message) =>
+                        message.role === 'tool' ? (
+                          <article key={message.id} className="wb-msg wb-msg-tool">
+                            <details className="wb-tool">
+                              <summary className="wb-tool-head">
+                                <span className="wb-tool-dot" aria-hidden="true" />
+                                {t('workbench.toolResult')}
+                              </summary>
+                              <pre className="wb-tool-body">{message.content}</pre>
+                            </details>
+                          </article>
+                        ) : (
+                          <article
+                            key={message.id}
+                            className={`wb-msg ${
+                              message.role === 'user' ? 'wb-msg-user' : 'wb-msg-agent'
+                            }`}
+                          >
+                            <div className="wb-turn">
+                              {message.role === 'user' ? (
+                                <div
+                                  className="wb-bubble"
+                                  data-sending={message.id === pendingUser?.id || undefined}
+                                >
+                                  {message.content}
+                                </div>
+                              ) : (
+                                <>
+                                  <Thinking text={message.reasoning ?? ''} active={false} />
+                                  <div className="wb-bubble">
+                                    <Markdown text={message.content} />
+                                  </div>
+                                  <MessageActions
+                                    message={message}
+                                    latest={message.id === latestReply}
+                                    onRate={(rating) => rate(message.id, rating)}
+                                  />
+                                </>
+                              )}
                             </div>
-                          ) : (
-                            <>
+                          </article>
+                        ),
+                      )}
+                      {/* The reply still arriving is the other half of its own turn, so it
+                          sits inside the pair rather than below the whole transcript. */}
+                      {index === pairs.length - 1 && (sending || streaming || reasoning) ? (
+                        <article className="wb-msg wb-msg-agent">
+                          <div className="wb-turn">
+                            <Thinking
+                              text={reasoning}
+                              active={thinkingActive}
+                              elapsed={reasoningSeconds}
+                            />
+                            {streaming ? (
                               <div className="wb-bubble">
-                                <Markdown text={message.content} />
+                                <Markdown text={streaming} streaming />
                               </div>
-                              <MessageActions
-                                message={message}
-                                onRate={(rating) => rate(message.id, rating)}
-                              />
-                            </>
-                          )}
-                        </div>
-                      </article>
-                    ),
-                  )
-                )}
-                {streaming ? (
-                  <article className="wb-msg wb-msg-agent">
-                    <div className="wb-turn">
-                      {/* No model line while it is being written: the model moves to the row
-                          under the reply once it settles, and a label that jumps from above
-                          the text to below it reads as two different things. */}
-                      <div className="wb-bubble">
-                        <Markdown text={streaming} streaming />
-                      </div>
+                            ) : reasoning ? null : (
+                              <p className="wb-hint">{t('workbench.thinking')}</p>
+                            )}
+                          </div>
+                        </article>
+                      ) : null}
                     </div>
-                  </article>
-                ) : sending ? (
-                  <p className="wb-hint">{t('workbench.thinking')}</p>
-                ) : null}
+                  ))
+                )}
               </div>
             </div>
 
@@ -1108,9 +1218,22 @@ function ModelPicker({
 }) {
   const { t } = useI18n()
   const model = current?.model ?? null
+  // The trigger names the model, not the endpoint: which provider serves it is a fact about
+  // the row in the list, not something to read every time the box is looked at.
   const label = model
-    ? `${current?.providerName ?? ''} · ${model.displayName || model.id}`
+    ? model.displayName || model.id
     : (fallbackLabel ?? t('workbench.noModels'))
+
+  // One group per provider, in the order the models were offered: a flat list of twelve names
+  // from three endpoints is a list you have to read, a grouped one is a list you scan.
+  // Keyed by id, labelled by name: two endpoints can be called the same thing, and a group
+  // that merges them would be a group you cannot tell apart.
+  const groups: { id: string; name: string; items: ModelChoice[] }[] = []
+  for (const choice of choices) {
+    const last = groups.at(-1)
+    if (last?.id === choice.providerId) last.items.push(choice)
+    else groups.push({ id: choice.providerId, name: choice.providerName, items: [choice] })
+  }
 
   // The panel is portalled to <body> and positioned from the trigger: the composer
   // clips its own overflow (that is what keeps the text inside the rounded box), so a
@@ -1182,35 +1305,41 @@ function ModelPicker({
                 role="dialog"
                 aria-label={t('workbench.model')}
               >
-            <div className="wb-popover-group">
-              {choices.map((choice) => {
-                const selected =
-                  current?.providerId === choice.providerId && current?.model?.id === choice.model.id
-                return (
-                  <button
-                    key={choiceKey(choice.providerId, choice.model.id)}
-                    type="button"
-                    className={`wb-popover-row${selected ? ' wb-popover-row-active' : ''}`}
-                    onClick={() => {
-                      onPick(
-                        choice,
-                        choice.model.contextWindows.at(-1)?.value ?? 0,
-                        choice.model.reasoningEfforts[0] ?? '',
-                      )
-                      onOpenChange(false)
-                    }}
-                  >
-                    <span className="wb-popover-row-text">
-                      <span className="wb-popover-row-title">
-                        {choice.model.displayName || choice.model.id}
+            {groups.map((group) => (
+              <div className="wb-popover-group" key={group.id}>
+                <div className="wb-popover-group-label">{group.name}</div>
+                {group.items.map((choice) => {
+                  const selected =
+                    current?.providerId === choice.providerId &&
+                    current?.model?.id === choice.model.id
+                  return (
+                    <button
+                      key={choiceKey(choice.providerId, choice.model.id)}
+                      type="button"
+                      className={`wb-popover-row${selected ? ' wb-popover-row-active' : ''}`}
+                      onClick={() => {
+                        onPick(
+                          choice,
+                          choice.model.contextWindows.at(-1)?.value ?? 0,
+                          choice.model.reasoningEfforts[0] ?? '',
+                        )
+                        onOpenChange(false)
+                      }}
+                    >
+                      <span className="wb-popover-row-text">
+                        <span className="wb-popover-row-title">
+                          {choice.model.displayName || choice.model.id}
+                        </span>
+                        <span className="wb-popover-row-meta">
+                          {choice.model.contextWindows.at(-1)?.label ?? ''}
+                        </span>
                       </span>
-                      <span className="wb-popover-row-meta">{choice.providerName}</span>
-                    </span>
-                    {selected ? <CheckIcon size={14} /> : null}
-                  </button>
-                )
-              })}
-            </div>
+                      {selected ? <CheckIcon size={14} /> : null}
+                    </button>
+                  )
+                })}
+              </div>
+            ))}
 
             {model && (model.contextWindows.length > 0 || model.reasoningEfforts.length > 0) ? (
               <div className="wb-popover-fields">

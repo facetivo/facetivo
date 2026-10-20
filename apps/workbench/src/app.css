@@ -73,6 +73,13 @@
   /* Text that has arrived but not settled: paler than ink, so the newest block reads as
      still arriving and darkens into place. */
   --stream-tint: var(--gray-400);
+  /* Syntax colours, named by role so a code block reads the same anywhere it appears.
+     Light uses the palette's dark end; the dark theme needs the light end of the same hues. */
+  --code-keyword: var(--blue-600);
+  --code-string: var(--green-700);
+  --code-number: var(--amber-700);
+  --code-comment: var(--gray-400);
+  --code-title: var(--gray-800);
   --text-secondary-alt: var(--gray-500);
   --text-tertiary: var(--gray-500);
   --text-muted: 105 110 121;
@@ -115,6 +122,11 @@
   --text-primary: var(--gray-100);
   --text-secondary: var(--gray-300);
   --stream-tint: var(--gray-500);
+  --code-keyword: var(--blue-400);
+  --code-string: 134 239 172;
+  --code-number: var(--amber-500);
+  --code-comment: var(--gray-500);
+  --code-title: var(--gray-100);
   --text-secondary-alt: var(--gray-400);
   --text-tertiary: var(--gray-400);
   --text-muted: 179 182 189;
@@ -335,6 +347,9 @@ body {
 .wb-nav-row {
   display: flex;
   width: 100%;
+  /* A list in a flex column shrinks its rows to fit instead of overflowing: without this the
+     scroll box never scrolls and every row is squeezed to the height of the column. */
+  flex-shrink: 0;
   align-items: center;
   gap: 0.5rem;
   overflow: hidden;
@@ -381,6 +396,15 @@ body {
   font-size: var(--font-size-xs);
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* The next page is on its way: one spinner where the rows will appear, no button to press. */
+.wb-nav-more {
+  display: flex;
+  height: 2rem;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
 }
 
 .wb-nav-empty {
@@ -465,7 +489,7 @@ body {
   max-width: var(--thread-max-width);
   min-width: 0;
   flex-direction: column;
-  gap: var(--theme-space-normal);
+  gap: 2rem;
   margin: 0 auto;
   /* A gutter wide enough to read against on a phone, where the message column is the whole
      window: six pixels of padding is text touching the edge. */
@@ -485,6 +509,16 @@ body {
   }
 }
 
+/* A turn is the message sent and the reply under it, and the transcript is a list of those.
+   The gap inside a pair is smaller than the gap between pairs, which is what makes the
+   grouping read without a rule drawn between them. */
+.wb-pair {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
 .wb-msg {
   display: flex;
   width: 100%;
@@ -499,18 +533,12 @@ body {
   align-items: flex-start;
 }
 
-/* The user turn: ml-auto w-fit max-w-[90%] sm:max-w-[85%]. */
+/* The user turn: ml-auto w-fit max-w-[85%]. */
 .wb-turn {
   display: flex;
   min-width: 0;
-  max-width: 90%;
+  max-width: 85%;
   flex-direction: column;
-}
-
-@media (min-width: 640px) {
-  .wb-turn {
-    max-width: 85%;
-  }
 }
 
 .wb-msg-user .wb-turn {
@@ -527,8 +555,7 @@ body {
   width: fit-content;
   max-width: 100%;
   border-radius: var(--theme-surface-radius);
-  border-bottom-right-radius: var(--theme-control-radius);
-  padding: 0.625rem var(--theme-space-normal);
+  padding: 0.5rem 0.875rem;
   background: rgb(var(--surface-user-message));
   font-size: var(--markdown-font-size);
   line-height: 1.5;
@@ -558,15 +585,32 @@ body {
   gap: 0.375rem;
   margin-top: 0.25rem;
   color: rgb(var(--text-tertiary));
+  /* The whole row goes quiet together — the buttons, the pill, the time. Fading only the
+     buttons leaves a token count floating under a reply nobody is pointing at. */
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--theme-motion-fast) ease;
+}
+
+.wb-msg-actions[data-latest],
+.wb-msg:hover .wb-msg-actions,
+.wb-msg:focus-within .wb-msg-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* A touch screen has no hover to reveal anything with, so the row is simply always there. */
+@media (hover: none) {
+  .wb-msg-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 .wb-msg-tools {
   display: flex;
   align-items: center;
-  gap: 0.125rem;
-  /* The row is quieter than the text until it is wanted. */
-  opacity: 0.55;
-  transition: opacity var(--theme-motion-fast) ease;
+  gap: 0.25rem;
 }
 
 .wb-msg:hover .wb-msg-tools,
@@ -599,14 +643,17 @@ body {
   color: rgb(var(--text-primary));
 }
 
+.wb-msg-action[data-copied] {
+  color: rgb(var(--surface-submit));
+}
+
 /* The time is the one fact in this row nobody reads twice, so it waits for the row to be
    pointed at — its space is kept either way, so nothing shifts when it appears. */
+/* No visibility rule of its own: the row is what fades, and the time rides with it. */
 .wb-msg-time {
   color: rgb(var(--text-tertiary));
   font-size: var(--font-size-xs);
   font-variant-numeric: tabular-nums;
-  opacity: 0;
-  transition: opacity var(--theme-motion-fast) ease;
 }
 
 .wb-msg-actions:hover .wb-msg-time,
@@ -643,11 +690,18 @@ body {
 .wb-usage-anchor {
   position: fixed;
   z-index: 60;
+  /* Placed by its own height, so it sits above the pill it belongs to. */
   transform: translateY(-100%);
 }
 
+/* No room above: the panel hangs below the pill instead of off the top of the window. */
+.wb-usage-anchor[data-below] {
+  transform: none;
+}
+
 .wb-usage-pop {
-  width: 21rem;
+  /* A phone narrower than the panel gets a panel as wide as the phone. */
+  width: min(21rem, calc(100vw - 1rem));
   padding: 0.75rem 0.875rem;
   border: 1px solid rgb(var(--border-light));
   border-radius: var(--theme-control-radius);
@@ -974,6 +1028,15 @@ body {
   gap: 1px;
   overflow-y: auto;
   padding: 0.25rem;
+}
+
+/* Group heading in the model list: which endpoint the rows under it come from. */
+.wb-popover-group-label {
+  padding: 0.35rem 0.5rem 0.2rem;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
 }
 
 .wb-popover-row {
@@ -1383,6 +1446,240 @@ body {
   font-weight: 600;
 }
 
+/* The window gauge: two rings, one of them drawn only as far as the window is full. It sits
+   in the composer bar because that is where the next request is being composed. */
+.wb-ring {
+  display: flex;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.wb-ring-track {
+  stroke: rgb(var(--border-heavy));
+}
+
+/* One colour per kind of prompt text, shared by the ring's arcs, the bar's segments and the
+   swatches beside the rows — the same three names in all three places. */
+.wb-ring-fill[data-kind='system'],
+.wb-ring-pop-bar > span[data-kind='system'],
+.wb-ring-pop-swatch[data-kind='system'] {
+  stroke: rgb(var(--blue-600));
+  background: rgb(var(--blue-600));
+}
+
+.wb-ring-fill[data-kind='tools'],
+.wb-ring-pop-bar > span[data-kind='tools'],
+.wb-ring-pop-swatch[data-kind='tools'] {
+  stroke: rgb(var(--amber-500));
+  background: rgb(var(--amber-500));
+}
+
+.wb-ring-fill[data-kind='conversation'],
+.wb-ring-pop-bar > span[data-kind='conversation'],
+.wb-ring-pop-swatch[data-kind='conversation'] {
+  stroke: rgb(var(--surface-submit));
+  background: rgb(var(--surface-submit));
+}
+
+/* How full it is survives as a colour on the number: quiet, amber past two thirds, red when
+   the next turn is the one that will not fit. */
+.wb-ring-pop-head [data-tone='warning'] {
+  color: rgb(var(--amber-500));
+}
+
+.wb-ring-pop-head [data-tone='critical'] {
+  color: rgb(var(--red-600));
+}
+
+/* The bar under the summary, stacked by part: each colour is a kind of prompt text, and the
+   swatch beside each row is the same colour, so the bar is a legend you can read in place. */
+.wb-ring-pop-bar {
+  display: flex;
+  overflow: hidden;
+  height: 0.25rem;
+  margin-bottom: 0.55rem;
+  border-radius: 9999px;
+  background: rgb(var(--border-light));
+}
+
+.wb-ring-pop-bar > span {
+  display: block;
+  height: 100%;
+  /* A part that is one token wide is still a part: a sliver too small to see reads as
+     "nothing here", which is a different claim from "a little". */
+  min-width: 2px;
+  transition: width var(--theme-motion-normal) ease;
+}
+
+.wb-ring-pop-swatch {
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  margin-right: 0.4rem;
+  border-radius: 9999px;
+  vertical-align: baseline;
+}
+
+.wb-ring-pop {
+  position: fixed;
+  z-index: 70;
+  width: min(17rem, calc(100vw - 1rem));
+  padding: 0.7rem 0.8rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+  background: rgb(var(--surface-primary));
+  box-shadow: 0 16px 32px -12px rgb(0 0 0 / 0.35), 0 2px 8px -4px rgb(0 0 0 / 0.2);
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-xs);
+}
+
+.wb-ring-pop-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-bottom: 0.5rem;
+  margin-bottom: 0.45rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+  color: rgb(var(--text-primary));
+  font-weight: 500;
+}
+
+.wb-ring-pop-count {
+  font-variant-numeric: tabular-nums;
+  color: rgb(var(--text-tertiary));
+  font-weight: 400;
+}
+
+.wb-ring-pop-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0;
+}
+
+.wb-ring-pop-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.wb-ring-pop-row dt {
+  display: flex;
+  align-items: center;
+  color: rgb(var(--text-secondary));
+}
+
+.wb-ring-pop-row dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The working-out, above the answer. It is a row with a dot and a label while it is running,
+   and a shut drawer afterwards — the reader can open it, but the answer is what they came for. */
+.wb-think {
+  display: flex;
+  max-width: 100%;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-bottom: 0.5rem;
+}
+
+.wb-think-head {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.wb-think-head:hover {
+  color: rgb(var(--text-secondary));
+}
+
+.wb-think-head svg {
+  transition: transform var(--theme-motion-fast) ease;
+}
+
+.wb-think[data-open] .wb-think-head svg {
+  transform: rotate(180deg);
+}
+
+/* The dot is the only thing that says "still going": it pulses while the model works and
+   goes still once the notes are history. */
+.wb-think-dot {
+  width: 0.4rem;
+  height: 0.4rem;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: rgb(var(--text-tertiary));
+}
+
+.wb-think[data-open] .wb-think-dot {
+  animation: wb-think-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes wb-think-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* The label fades in on change, keyed on the string itself: the same trick assistant-ui's
+   indicator uses, and the reason it re-animates when "Thinking" becomes "Reasoning". */
+.wb-think-label {
+  animation: wb-think-in 320ms ease-out both;
+}
+
+@keyframes wb-think-in {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+  }
+
+  to {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+
+.wb-think-elapsed {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+
+.wb-think-body {
+  max-height: 16rem;
+  overflow-y: auto;
+  padding: 0.6rem 0.75rem;
+  border-left: 2px solid rgb(var(--border-heavy));
+  color: rgb(var(--text-secondary));
+  font-size: 0.875rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Streaming, after assistant-ui's streaming-text: what just arrived is lighter and settles
    into ink rather than snapping in. The unit is the block, not the word — a word cannot be
    wrapped in markdown without cutting a `**bold` or a fence in half — so the block still
@@ -1498,6 +1795,72 @@ body {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--font-size-xs);
   line-height: 1.55;
+}
+
+/* Syntax highlighting: highlight.js walks the code and tags tokens, this says what the tags
+   look like. Only roles, never languages — a diff and a Go file should agree on what a string
+   looks like. */
+.wb-code-body .hljs-keyword,
+.wb-code-body .hljs-built_in,
+.wb-code-body .hljs-type,
+.wb-code-body .hljs-literal,
+.wb-code-body .hljs-selector-tag {
+  color: rgb(var(--code-keyword));
+}
+
+.wb-code-body .hljs-string,
+.wb-code-body .hljs-regexp,
+.wb-code-body .hljs-symbol,
+.wb-code-body .hljs-template-tag {
+  color: rgb(var(--code-string));
+}
+
+.wb-code-body .hljs-number,
+.wb-code-body .hljs-variable,
+.wb-code-body .hljs-attr,
+.wb-code-body .hljs-attribute,
+.wb-code-body .hljs-params {
+  color: rgb(var(--code-number));
+}
+
+.wb-code-body .hljs-comment,
+.wb-code-body .hljs-quote {
+  color: rgb(var(--code-comment));
+  font-style: italic;
+}
+
+.wb-code-body .hljs-title,
+.wb-code-body .hljs-section,
+.wb-code-body .hljs-strong {
+  color: rgb(var(--code-title));
+  font-weight: 600;
+}
+
+.wb-code-body .hljs-meta,
+.wb-code-body .hljs-doctag,
+.wb-code-body .hljs-punctuation {
+  color: rgb(var(--code-comment));
+}
+
+.wb-code-body .hljs-emphasis {
+  font-style: italic;
+}
+
+/* A diff is read line by line, so each line is a block with its own tint. No horizontal
+   padding: the `+` or `-` is the first character of the line, and padding on it would push
+   the compared lines out of line with each other and with the rest of the block. */
+.wb-diff-line {
+  display: block;
+}
+
+.wb-diff-line[data-kind='add'] {
+  color: rgb(var(--code-string));
+  background: rgb(4 120 87 / 0.12);
+}
+
+.wb-diff-line[data-kind='del'] {
+  color: rgb(var(--red-600));
+  background: rgb(220 38 38 / 0.1);
 }
 
 .wb-code-body::-webkit-scrollbar {

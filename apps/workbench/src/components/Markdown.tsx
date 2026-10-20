@@ -1,5 +1,6 @@
 import { isValidElement, memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
+import rehypeHighlight from 'rehype-highlight'
 import rehypeKatex from 'rehype-katex'
 import rehypeRaw from 'rehype-raw'
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
@@ -107,7 +108,16 @@ function languageOf(node: ReactNode): string {
 // Its body is a scroll box, not a fold: a long listing is read by scrolling it, and the
 // conversation it sits in keeps its shape either way. "Show all" is for the case where a
 // person wants the whole thing on screen to copy by hand, not the default.
-function CodeBlock({ code, language }: { code: string; language: string }) {
+function CodeBlock({
+  code,
+  language,
+  children,
+}: {
+  code: string
+  language: string
+  /** The highlighted tree, when the fence named a language rehype-highlight knows. */
+  children?: ReactNode
+}) {
   const { t } = useI18n()
   const [copied, setCopied] = useState(false)
   const [open, setOpen] = useState(false)
@@ -159,7 +169,20 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
         </div>
       </div>
       <pre className="wb-code-body" ref={bodyRef}>
-        <code>{code.replace(/\n$/, '')}</code>
+        {language === 'diff'
+          ? // A diff is read by the line, and a line has to be a block to hold its tint. Built
+            // here rather than left to the highlighter: its spans plus the newlines between
+            // them are two blank lines' worth of `<pre>` in a row.
+            lines.map((line, index) => (
+              <span
+                key={index}
+                className="wb-diff-line"
+                data-kind={line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : undefined}
+              >
+                {line}
+              </span>
+            ))
+          : (children ?? code.replace(/\n$/, ''))}
       </pre>
     </div>
   )
@@ -177,7 +200,9 @@ function Markdown({ text, streaming = false }: { text: string; streaming?: boole
       // A fenced block replaces the `<pre>` rather than wrapping it: the frame, the header
       // and the fold are the block, and a `<pre>` inside a `<pre>` is not a thing.
       pre: ({ children }) => (
-        <CodeBlock code={textOf(children)} language={languageOf(children)} />
+        <CodeBlock code={textOf(children)} language={languageOf(children)}>
+          {children}
+        </CodeBlock>
       ),
       code: ({ className, children }) => (
         <code className={className ?? 'wb-code-inline'}>{children}</code>
@@ -207,7 +232,14 @@ function Markdown({ text, streaming = false }: { text: string; streaming?: boole
         // KaTeX runs last on purpose: it turns `<span class="math">` into its own tree, and
         // that tree is built from the formula rather than from the page. Sanitizing after it
         // would strip the MathML it emits.
-        rehypePlugins={[rehypeRaw, [rehypeSanitize, sanitizeSchema], rehypeKatex]}
+        // Highlighting runs last for the same reason KaTeX does: it writes spans with its own
+        // class names, which a sanitizer in front of it would strip back to plain text.
+        rehypePlugins={[
+          rehypeRaw,
+          [rehypeSanitize, sanitizeSchema],
+          rehypeKatex,
+          [rehypeHighlight, { detect: false }],
+        ]}
         components={components}
       >
         {text}

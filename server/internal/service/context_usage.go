@@ -1,0 +1,76 @@
+package service
+
+import (
+	"context"
+
+	"github.com/facetivo/facetivo/server/internal/agent"
+	"github.com/facetivo/facetivo/server/internal/domain"
+)
+
+// ContextUsage is how full the conversation's window is, and what fills it.
+//
+// The total is measured: an endpoint reports what the last request actually cost, and that is
+// the only number here that is not an estimate. The split is apportioned across the parts by
+// their share of the characters — there is no tokenizer in this process, and inventing one
+// would make three numbers look as exact as the one they came from.
+type ContextUsage struct {
+	Window       int `json:"window"`
+	Used         int `json:"used"`
+	System       int `json:"system"`
+	Tools        int `json:"tools"`
+	Conversation int `json:"conversation"`
+	// Measured is false until a reply has reported its own usage. Nothing is shown before
+	// then: a ring drawn from a guess is a number pretending to be a measurement.
+	Measured bool `json:"measured"`
+}
+
+// ContextUsage reads the state of one conversation's window. It rebuilds the same three parts
+// the next request would carry, so the ring answers "how full is this thread" rather than
+// "what did the last call cost".
+func (s *ConversationService) ContextUsage(ctx context.Context, actor *domain.User,
+	id string) (*ContextUsage, error) {
+	conversation, err := s.Get(ctx, actor, id)
+	if err != nil {
+		return nil, err
+	}
+	items, err := s.store.Messages(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+
+	usage := &ContextUsage{Window: conversation.ContextWindow}
+	for index := len(items) - 1; index >= 0; index-- {
+		if items[index].Role != domain.RoleAssistant {
+			continue
+		}
+		if items[index].Usage.PromptTokens > 0 {
+			usage.Used = items[index].Usage.PromptTokens
+			usage.Measured = true
+			break
+		}
+	}
+	if !usage.Measured {
+		return usage, nil
+	}
+
+	// The same two parts the request carries, built the same way a run builds them.
+	systemChars := len([]rune(agent.Prompt(conversation.SystemPrompt, s.tools.Catalogue(nil))))
+	toolsChars := 0
+	for _, spec := range s.tools.Specs(nil) {
+		toolsChars += len([]rune(spec.Name)) + len([]rune(spec.Description)) +
+			len([]rune(string(spec.Parameters)))
+	}
+	conversationChars := 0
+	for _, item := range items {
+		conversationChars += len([]rune(item.Content)) + len([]rune(item.Reasoning))
+	}
+
+	total := systemChars + toolsChars + conversationChars
+	if total == 0 {
+		return usage, nil
+	}
+	usage.System = usage.Used * systemChars / total
+	usage.Tools = usage.Used * toolsChars / total
+	usage.Conversation = usage.Used - usage.System - usage.Tools
+	return usage, nil
+}

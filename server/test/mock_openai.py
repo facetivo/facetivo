@@ -86,6 +86,17 @@ Inline, in every shape a model writes them: <span>a span</span> and<br>a break a
 
 MARKDOWN_REPLY += MATH_REPLY
 
+DIFF_REPLY = """
+A diff, where the colour is the content:
+
+```diff
+- if (err != null) { throw err }
++ if (err) throw err;
+```
+"""
+
+MARKDOWN_REPLY += DIFF_REPLY
+
 # One tool call, split the way a real provider splits it: the name lands once, the
 # arguments stream in pieces that only mean anything concatenated.
 ASK_FRAGMENTS = [
