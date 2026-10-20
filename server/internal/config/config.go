@@ -35,6 +35,11 @@ type Config struct {
 	SessionName  string        `env:"APP_SESSION_COOKIE" envDefault:"facetivo_session"`
 	CookieSecure bool          `env:"APP_COOKIE_SECURE" envDefault:"false"`
 
+	// EncryptionKey seals provider credentials at rest. It is required and
+	// deliberately not derived from JWTSecret: rotating a signing key must not
+	// make every stored credential unreadable.
+	EncryptionKey string `env:"APP_ENCRYPTION_KEY,required"`
+
 	BootstrapUsername string `env:"APP_BOOTSTRAP_USERNAME" envDefault:"admin"`
 	BootstrapEmail    string `env:"APP_BOOTSTRAP_EMAIL" envDefault:"admin@facetivo.local"`
 	BootstrapPassword string `env:"APP_BOOTSTRAP_PASSWORD" envDefault:"facetivo-admin"`

@@ -48,6 +48,16 @@ export const AccessIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const ProviderIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <rect x="3" y="3" width="7" height="6" rx="1.5" />
+    <rect x="14" y="15" width="7" height="6" rx="1.5" />
+    <rect x="3" y="15" width="7" height="6" rx="1.5" />
+    <path d="M10 6h4a3 3 0 0 1 3 3v6" />
+    <path d="M10 18h4" />
+  </Svg>
+)
+
 export const RolesIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="M12 3l7 3v5.2c0 4.3-2.9 7.6-7 9.8-4.1-2.2-7-5.5-7-9.8V6l7-3z" />

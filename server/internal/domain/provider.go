@@ -1,0 +1,91 @@
+package domain
+
+import "time"
+
+// ReasoningEffort is the OpenAI-style hint a reasoning model accepts.
+type ReasoningEffort string
+
+const (
+	ReasoningLow    ReasoningEffort = "low"
+	ReasoningMedium ReasoningEffort = "medium"
+	ReasoningHigh   ReasoningEffort = "high"
+	// Frontier models go beyond high; Astra reaches max and cannot turn reasoning
+	// off at all, which is expressed by not listing "" for that model.
+	ReasoningXHigh ReasoningEffort = "xhigh"
+	ReasoningMax   ReasoningEffort = "max"
+)
+
+func (r ReasoningEffort) Valid() bool {
+	switch r {
+	case "", ReasoningLow, ReasoningMedium, ReasoningHigh, ReasoningXHigh, ReasoningMax:
+		return true
+	}
+	return false
+}
+
+// PresetOption is one tier a model can be offered at.
+type PresetOption struct {
+	Label string `json:"label"`
+	Value int    `json:"value"`
+}
+
+// ProviderModel is one model an endpoint serves, as the platform wants to use it.
+// The list is curated rather than mirrored: an upstream may expose two hundred
+// models and the platform wants twelve, each with the numbers nobody publishes in
+// the model list itself.
+type ProviderModel struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"displayName"`
+
+	// ContextWindows is the set of budgets this model can run at. A caller picks
+	// one per request — nobody always wants the largest — and compaction reads the
+	// largest as the ceiling.
+	ContextWindows []PresetOption `json:"contextWindows"`
+
+	// MaxOutputTokens bounds a single completion.
+	MaxOutputTokens int `json:"maxOutputTokens"`
+
+	// ReasoningEfforts is the set of efforts this model accepts. Empty means the
+	// model has no reasoning mode.
+	ReasoningEfforts []ReasoningEffort `json:"reasoningEfforts"`
+
+	Tools   bool `json:"tools"`
+	Vision  bool `json:"vision"`
+	Enabled bool `json:"enabled"`
+}
+
+// Provider is one OpenAI-compatible endpoint. Everything else — the vendor, the
+// deployment, whether it lives behind a gateway — is data in these fields.
+type Provider struct {
+	ID      string          `json:"id"`
+	Slug    string          `json:"slug"`
+	Name    string          `json:"name"`
+	BaseURL string          `json:"baseUrl"`
+	Enabled bool            `json:"enabled"`
+	Version int64           `json:"version"`
+	Models  []ProviderModel `json:"models"`
+
+	// CredentialHint is the masked preview; the key itself never leaves the server.
+	CredentialHint string `json:"credentialHint"`
+	HasCredential  bool   `json:"hasCredential"`
+
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// RemoteModel is what the endpoint itself reports, used by discovery.
+type RemoteModel struct {
+	ID      string `json:"id"`
+	OwnedBy string `json:"ownedBy,omitempty"`
+}
+
+// ProbeResult is what a connectivity test reports back. A reachable endpoint is
+// not enough: the key, the base path and the model id all have to be right, and
+// only a real completion proves all three at once.
+type ProbeResult struct {
+	OK        bool   `json:"ok"`
+	Model     string `json:"model"`
+	Reply     string `json:"reply"`
+	LatencyMS int64  `json:"latencyMs"`
+	Error     string `json:"error,omitempty"`
+}

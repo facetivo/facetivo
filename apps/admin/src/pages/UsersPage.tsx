@@ -247,7 +247,7 @@ export function UsersPage() {
             <Button
               variant="primary"
               icon={<PlusIcon size={15} />}
-              disabled={!can('users:create')}
+              disabled={!can('platform:users:create')}
               onClick={() => setCreating(true)}
             >
               {t('users.add')}

@@ -140,3 +140,67 @@ export interface HealthInfo {
   time: string
   uptimeSeconds: number
 }
+
+export type ReasoningEffort = '' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
+export interface PresetOption {
+  label: string
+  value: number
+}
+
+export interface ProviderModel {
+  id: string
+  displayName: string
+  contextWindows: PresetOption[]
+  maxOutputTokens: number
+  reasoningEfforts: ReasoningEffort[]
+  tools: boolean
+  vision: boolean
+  enabled: boolean
+}
+
+export interface Provider {
+  id: string
+  slug: string
+  name: string
+  baseUrl: string
+  enabled: boolean
+  version: number
+  models: ProviderModel[]
+  credentialHint: string
+  hasCredential: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface RemoteModel {
+  id: string
+  ownedBy?: string
+}
+
+export interface CreateProviderPayload {
+  slug: string
+  name: string
+  baseUrl: string
+  apiKey: string
+  models: ProviderModel[]
+  enabled: boolean
+}
+
+export interface UpdateProviderPayload {
+  slug?: string
+  name?: string
+  baseUrl?: string
+  apiKey?: string
+  models?: ProviderModel[]
+  enabled?: boolean
+  expectedVersion: number
+}
+
+export interface ProbeResult {
+  ok: boolean
+  model: string
+  reply: string
+  latencyMs: number
+  error?: string
+}

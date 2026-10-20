@@ -9,21 +9,48 @@ import {
   LogOutIcon,
   MoonIcon,
   OverviewIcon,
+  ProviderIcon,
   BrandMark,
   SunIcon,
   UsersIcon,
 } from '../components/icons'
+import type { ReactNode } from 'react'
 import { useI18n } from '../i18n'
+import type { MessageKey } from '../i18n/locales'
 import { catalogs, locales } from '../i18n/locales'
 import { useTheme } from '../lib/theme'
 import { api } from '../lib/api'
 import { useAuth } from '../state/auth'
 
-const navigation = [
-  { to: '/overview', key: 'nav.overview', icon: <OverviewIcon size={16} /> },
-  { to: '/users', key: 'nav.users', icon: <UsersIcon size={16} /> },
-  { to: '/access', key: 'nav.access', icon: <AccessIcon size={16} /> },
-] as const
+// Grouped by domain, matching the permission prefixes: what the console shows and
+// what the API authorizes use the same words.
+interface NavEntry {
+  to: string
+  key: MessageKey
+  icon: ReactNode
+}
+
+const navigation: { label: MessageKey | null; items: NavEntry[] }[] = [
+  {
+    label: null,
+    items: [{ to: '/overview', key: 'nav.overview', icon: <OverviewIcon size={16} /> }],
+  },
+  {
+    label: 'nav.platform',
+    items: [
+      { to: '/users', key: 'nav.users', icon: <UsersIcon size={16} /> },
+      { to: '/access', key: 'nav.access', icon: <AccessIcon size={16} /> },
+    ],
+  },
+  {
+    label: 'nav.ai',
+    items: [
+      { to: '/providers', key: 'nav.providers', icon: <ProviderIcon size={16} /> },
+    ],
+  },
+]
+
+const navItems = navigation.flatMap((group) => group.items)
 
 const STORAGE_KEY = 'facetivo.sidebar-collapsed'
 
@@ -65,7 +92,7 @@ export function AppLayout() {
 
   if (!user) return null
 
-  const active = navigation.find((item) => location.pathname.startsWith(item.to))
+  const active = navItems.find((item) => location.pathname.startsWith(item.to))
   const title = t(active?.key ?? 'nav.overview')
   const nextLocale = locales[(locales.indexOf(locale) + 1) % locales.length]
 
@@ -89,22 +116,26 @@ export function AppLayout() {
           </span>
         </div>
 
-        <nav className="nav" aria-label={t('app.primaryNav')}>
-          {navigation.map((item) => {
-            const label = t(item.key)
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                title={collapsed ? label : undefined}
-                aria-label={collapsed ? label : undefined}
-                className={({ isActive }) => cn('nav-item', isActive && 'nav-item-active')}
-              >
-                {item.icon}
-                <span className="nav-label">{label}</span>
-              </NavLink>
-            )
-          })}
+        <nav className="nav" aria-label={t('nav.overview')}>
+          {navigation.map((group) => (
+            <div className="nav-group" key={group.label ?? 'root'}>
+              {group.label ? <span className="nav-group-label">{t(group.label)}</span> : null}
+              {group.items.map((item) => {
+                const isActive = location.pathname.startsWith(item.to)
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    className={cn('nav-item', isActive && 'nav-item-active')}
+                    title={collapsed ? t(item.key) : undefined}
+                  >
+                    <span className="nav-icon">{item.icon}</span>
+                    {collapsed ? null : <span className="nav-label">{t(item.key)}</span>}
+                  </NavLink>
+                )
+              })}
+            </div>
+          ))}
         </nav>
 
         <button

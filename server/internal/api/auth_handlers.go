@@ -81,8 +81,8 @@ func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 }
 
 // attachPermissions fills the capability list the console enables buttons from.
-// A lookup failure is not fatal: the session still works, the console just shows
-// fewer actions than the account actually has.
+// The service already resolved defaults against overrides; a lookup failure is not
+// fatal, the console just shows fewer actions than the account actually has.
 func (a *API) attachPermissions(r *http.Request, user *domain.User) {
 	permissions, err := a.roles.PermissionsFor(r.Context(), string(user.Role))
 	if err != nil {

@@ -68,7 +68,7 @@ export function GroupsTab({ onCreate }: { onCreate: () => void }) {
         <Button
           variant="secondary"
           icon={<PlusIcon size={13} />}
-          disabled={!can('groups:create')}
+          disabled={!can('platform:groups:create')}
           onClick={onCreate}
         >
           {t('access.createGroup')}

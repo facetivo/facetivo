@@ -29,43 +29,34 @@ func (s *Store) ListPermissions(ctx context.Context) ([]domain.Permission, error
 	return items, rows.Err()
 }
 
-func (s *Store) RolePermissions(ctx context.Context, roleKey string) ([]string, error) {
+// RolePermissionOverrides returns only the rows that differ from the platform
+// default. Callers resolve the rest from domain.DefaultGrant.
+func (s *Store) RolePermissionOverrides(ctx context.Context, roleKey string) (map[string]bool, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT permission_key FROM role_permissions WHERE role_key = $1 ORDER BY permission_key`, roleKey)
+		`SELECT permission_key, granted FROM role_permissions WHERE role_key = $1`, roleKey)
 	if err != nil {
-		return nil, fmt.Errorf("list role permissions: %w", err)
+		return nil, fmt.Errorf("read role permission overrides: %w", err)
 	}
 	defer rows.Close()
 
-	keys := make([]string, 0, 4)
+	overrides := make(map[string]bool, 8)
 	for rows.Next() {
-		var key string
-		if err := rows.Scan(&key); err != nil {
+		var (
+			key     string
+			granted bool
+		)
+		if err := rows.Scan(&key, &granted); err != nil {
 			return nil, err
 		}
-		keys = append(keys, key)
+		overrides[key] = granted
 	}
-	return keys, rows.Err()
+	return overrides, rows.Err()
 }
 
-// HasCapability answers the only question the authorization layer asks.
-func (s *Store) HasCapability(ctx context.Context, roleKey, permission string) (bool, error) {
-	var exists bool
-	err := s.db.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM role_permissions
-			WHERE role_key = $1 AND permission_key = $2
-		)`, roleKey, permission).Scan(&exists)
-	if err != nil {
-		return false, fmt.Errorf("check capability: %w", err)
-	}
-	return exists, nil
-}
-
-// SetRolePermissions replaces the whole grant set for a role. It is a set, not a
-// list of toggles, so the caller sends the desired end state; the role's version
-// guards it the same way it guards a rename.
-func (s *Store) SetRolePermissions(ctx context.Context, roleKey string, permissions []string, expectedVersion int64) (*domain.RoleInfo, error) {
+// SetRolePermissionOverrides replaces the override set. The caller has already
+// dropped every entry that matches the role's default, which is what keeps a
+// built-in role picking up new capabilities automatically.
+func (s *Store) SetRolePermissionOverrides(ctx context.Context, roleKey string, overrides map[string]bool, expectedVersion int64) (*domain.RoleInfo, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("begin permission update: %w", err)
@@ -92,14 +83,14 @@ func (s *Store) SetRolePermissions(ctx context.Context, roleKey string, permissi
 	if _, err := tx.ExecContext(ctx, `DELETE FROM role_permissions WHERE role_key = $1`, roleKey); err != nil {
 		return nil, fmt.Errorf("clear role permissions: %w", err)
 	}
-	for _, permission := range permissions {
+	for permission, granted := range overrides {
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO role_permissions (role_key, permission_key) VALUES ($1, $2)`,
-			roleKey, permission); err != nil {
+			`INSERT INTO role_permissions (role_key, permission_key, granted) VALUES ($1, $2, $3)`,
+			roleKey, permission, granted); err != nil {
 			if isForeignKeyViolation(err) {
 				return nil, fmt.Errorf("unknown permission %q: %w", permission, ErrNotFound)
 			}
-			return nil, fmt.Errorf("grant permission: %w", err)
+			return nil, fmt.Errorf("store permission override: %w", err)
 		}
 	}
 

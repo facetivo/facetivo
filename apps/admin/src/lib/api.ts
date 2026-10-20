@@ -1,5 +1,6 @@
 import type {
   CreateGroupPayload,
+  CreateProviderPayload,
   CreateRolePayload,
   CreateUserPayload,
   Group,
@@ -7,9 +8,13 @@ import type {
   HealthInfo,
   Overview,
   Paginated,
+  ProbeResult,
+  Provider,
+  RemoteModel,
   Permission,
   RoleInfo,
   UpdateGroupPayload,
+  UpdateProviderPayload,
   UpdateRolePayload,
   UpdateUserPayload,
   User,
@@ -144,6 +149,36 @@ export const api = {
 
   roleMembers: (key: string) =>
     request<Paginated<User>>(`/roles/${key}/members${toQuery({ pageSize: 100 })}`),
+
+  listProviders: (query: { q?: string; page?: number; pageSize?: number }) =>
+    request<Paginated<Provider>>(`/providers${toQuery({ ...query })}`),
+
+  createProvider: (payload: CreateProviderPayload) =>
+    request<{ provider: Provider }>('/providers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateProvider: (id: string, payload: UpdateProviderPayload) =>
+    request<{ provider: Provider }>(`/providers/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteProvider: (id: string, version: number) =>
+    request<void>(`/providers/${id}${toQuery({ version })}`, { method: 'DELETE' }),
+
+  discoverProviderModels: (id: string) =>
+    request<{ items: RemoteModel[] }>(`/providers/${id}/models`, { method: 'POST' }),
+
+  discoverDraft: (payload: { baseUrl: string; apiKey?: string; providerId?: string }) =>
+    request<{ items: RemoteModel[] }>('/providers/discover', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  testProvider: (id: string) =>
+    request<ProbeResult>(`/providers/${id}/test`, { method: 'POST' }),
 
   listUsers: (query: UserListQuery) =>
     request<Paginated<User>>(`/users${toQuery({ ...query })}`),
