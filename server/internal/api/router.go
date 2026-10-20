@@ -92,6 +92,8 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("DELETE /api/conversations/{conversationID}", a.requireAuth(a.handleDeleteConversation))
 	mux.Handle("GET /api/conversations/{conversationID}/messages", a.requireAuth(a.handleListMessages))
 	mux.Handle("POST /api/conversations/{conversationID}/messages", a.requireAuth(a.handleSendMessage))
+	mux.Handle("POST /api/conversations/{conversationID}/cancel",
+		a.requireAuth(a.handleCancelConversation))
 
 	mux.Handle("GET /api/groups", a.requireAuth(a.handleListGroups))
 	mux.Handle("POST /api/groups", a.requireAuth(a.handleCreateGroup))

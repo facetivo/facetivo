@@ -71,6 +71,30 @@ func main() {
 	providers := service.NewProviderService(userStore, cipher)
 	conversations := service.NewConversationService(userStore, providers)
 
+	// A stream that dies leaves its reply half-written: the row was reserved when the
+	// turn opened, and the text lands in chunks. Compaction is the writer's job, so a
+	// writer that is gone is nobody's job — hence a sweep. Every process runs it; the
+	// version check keeps two of them from compacting the same reply.
+	go func() {
+		sweep := time.NewTicker(30 * time.Second)
+		defer sweep.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-sweep.C:
+				count, err := conversations.SweepStaleReplies(ctx, 2*time.Minute)
+				if err != nil {
+					logger.Error("sweep interrupted replies", "error", err)
+					continue
+				}
+				if count > 0 {
+					logger.Info("compacted interrupted replies", "count", count)
+				}
+			}
+		}
+	}()
+
 	// Only the admin process owns the schema and the first account; a workbench
 	// process joins an existing database.
 	if cfg.HasRole(config.RoleAdmin) {

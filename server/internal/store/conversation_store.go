@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -125,11 +126,17 @@ func (s *Store) TouchConversation(ctx context.Context, id string) error {
 	return err
 }
 
+const messageColumns = `id, conversation_id, role, seq, content, status, error_code,
+	model_id, reasoning_effort, context_window, version, created_at`
+
 func (s *Store) Messages(ctx context.Context, conversationID string) ([]domain.Message, error) {
+	// A `streaming` row is a reply still being written; its text is in message_chunks
+	// and its writer is the only reader that wants it. Everyone else sees the turn
+	// once it is compacted.
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, conversation_id, role, content, model_id, reasoning_effort,
-			context_window, created_at
-		FROM messages WHERE conversation_id = $1 ORDER BY created_at, id`, conversationID)
+		SELECT `+messageColumns+`
+		FROM messages WHERE conversation_id = $1 AND status <> 'streaming'
+		ORDER BY seq`, conversationID)
 	if err != nil {
 		return nil, fmt.Errorf("list messages: %w", err)
 	}
@@ -137,36 +144,256 @@ func (s *Store) Messages(ctx context.Context, conversationID string) ([]domain.M
 
 	items := make([]domain.Message, 0, 32)
 	for rows.Next() {
-		var item domain.Message
-		var role string
-		if err := rows.Scan(&item.ID, &item.ConversationID, &role, &item.Content,
-			&item.ModelID, &item.ReasoningEffort, &item.ContextWindow, &item.CreatedAt); err != nil {
-			return nil, fmt.Errorf("scan message: %w", err)
+		item, err := scanMessage(rows)
+		if err != nil {
+			return nil, err
 		}
-		item.Role = domain.MessageRole(role)
-		item.CreatedAt = item.CreatedAt.UTC()
-		items = append(items, item)
+		items = append(items, *item)
 	}
 	return items, rows.Err()
 }
 
-func (s *Store) AppendMessage(ctx context.Context, in domain.Message) (*domain.Message, error) {
-	if in.ID == "" {
-		in.ID = newID()
-	}
-	if in.CreatedAt.IsZero() {
-		in.CreatedAt = time.Now().UTC().Truncate(time.Second)
-	}
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO messages (id, conversation_id, role, content, model_id,
-			reasoning_effort, context_window, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		in.ID, in.ConversationID, string(in.Role), in.Content, in.ModelID,
-		string(in.ReasoningEffort), in.ContextWindow, in.CreatedAt)
+func (s *Store) GetMessage(ctx context.Context, id string) (*domain.Message, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT `+messageColumns+` FROM messages WHERE id = $1`, id)
+	return scanMessage(row)
+}
+
+// BeginTurn opens one exchange in a single transaction: it hands out the next two
+// offsets, stores what the user said, and reserves the assistant row the reply will
+// be written into. The reservation is what gives the stream a stable message id from
+// its first byte, and what makes an interrupted turn visible to the sweeper.
+func (s *Store) BeginTurn(ctx context.Context, user domain.Message) (*domain.Message, *domain.Message, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("append message: %w", err)
+		return nil, nil, fmt.Errorf("begin turn: %w", err)
 	}
-	return &in, nil
+	defer tx.Rollback()
+
+	var next int64
+	err = tx.QueryRowContext(ctx, `
+		UPDATE conversations
+		SET next_message_seq = next_message_seq + 2, updated_at = now()
+		WHERE id = $1
+		RETURNING next_message_seq`, user.ConversationID).Scan(&next)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("allocate message seq: %w", err)
+	}
+
+	now := time.Now().UTC()
+	user.ID = newID()
+	user.Seq = next - 1
+	user.Status = domain.MessageComplete
+	user.Version = 1
+	user.CreatedAt = now
+
+	assistant := domain.Message{
+		ID:              newID(),
+		ConversationID:  user.ConversationID,
+		Role:            domain.RoleAssistant,
+		Seq:             next,
+		Status:          domain.MessageStreaming,
+		ModelID:         user.ModelID,
+		ReasoningEffort: user.ReasoningEffort,
+		ContextWindow:   user.ContextWindow,
+		Version:         1,
+		CreatedAt:       now,
+	}
+
+	for _, item := range []*domain.Message{&user, &assistant} {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO messages (id, conversation_id, role, seq, content, status,
+				model_id, reasoning_effort, context_window, version, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+			item.ID, item.ConversationID, string(item.Role), item.Seq, item.Content,
+			string(item.Status), item.ModelID, string(item.ReasoningEffort),
+			item.ContextWindow, item.Version, item.CreatedAt); err != nil {
+			return nil, nil, fmt.Errorf("store turn: %w", err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, nil, fmt.Errorf("commit turn: %w", err)
+	}
+	return &user, &assistant, nil
+}
+
+// AppendPart stores one flush of a reply. The primary key (message_id, ordinal) is the
+// concurrency guard: a second writer numbering from the same offset collides instead of
+// interleaving its text into somebody else's reply.
+func (s *Store) AppendChunk(ctx context.Context, messageID string, seq int, content string) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO message_chunks (message_id, seq, content) VALUES ($1, $2, $3)`,
+		messageID, seq, content)
+	if isUniqueViolation(err) {
+		return fmt.Errorf("%w: chunk %d of message %s is already written", ErrConflict, seq, messageID)
+	}
+	if err != nil {
+		return fmt.Errorf("append chunk: %w", err)
+	}
+	return nil
+}
+
+// Chunks joins what a reply has received so far, in order. Only the sweeper needs it:
+// a writer compacts from the text it already holds.
+func (s *Store) Chunks(ctx context.Context, messageID string) (string, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT content FROM message_chunks WHERE message_id = $1 ORDER BY seq`, messageID)
+	if err != nil {
+		return "", fmt.Errorf("read chunks: %w", err)
+	}
+	defer rows.Close()
+
+	var text strings.Builder
+	for rows.Next() {
+		var part string
+		if err := rows.Scan(&part); err != nil {
+			return "", fmt.Errorf("scan chunk: %w", err)
+		}
+		text.WriteString(part)
+	}
+	return text.String(), rows.Err()
+}
+
+// CompactMessage writes the finished text into the row and drops the chunks. The
+// version check is what makes the compaction safe to race: a writer that lost the
+// reply to another writer, or a sweeper that woke up while the stream was still
+// alive, gets ErrConflict and leaves the row alone.
+func (s *Store) CompactMessage(ctx context.Context, id, content, errorCode string,
+	status domain.MessageStatus, expectedVersion int64) (*domain.Message, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin compaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	result, err := tx.ExecContext(ctx, `
+		UPDATE messages
+		SET content = $2, status = $3, error_code = $4, version = version + 1
+		WHERE id = $1 AND version = $5 AND status = 'streaming'`,
+		id, content, string(status), errorCode, expectedVersion)
+	if err != nil {
+		return nil, fmt.Errorf("compact message: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if affected == 0 {
+		return nil, ErrConflict
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM message_chunks WHERE message_id = $1`, id); err != nil {
+		return nil, fmt.Errorf("drop chunks: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit compaction: %w", err)
+	}
+	return s.GetMessage(ctx, id)
+}
+
+// RequestCancel marks whatever is being written in a conversation for stopping. It is
+// conversation-scoped because the browser has no id for a reply that has not started
+// yet; a finished turn is a no-op, not an error.
+func (s *Store) RequestCancel(ctx context.Context, conversationID string) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE messages SET cancel_requested_at = now()
+		WHERE conversation_id = $1 AND status = 'streaming' AND cancel_requested_at IS NULL`,
+		conversationID)
+	if err != nil {
+		return fmt.Errorf("request cancel: %w", err)
+	}
+	return nil
+}
+
+// CancelRequested is what the writer polls. It is a primary-key lookup, so asking
+// every half second costs nothing.
+func (s *Store) CancelRequested(ctx context.Context, id string) (bool, error) {
+	var requested bool
+	err := s.db.QueryRowContext(ctx,
+		`SELECT cancel_requested_at IS NOT NULL FROM messages WHERE id = $1`, id).Scan(&requested)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("read cancel request: %w", err)
+	}
+	return requested, nil
+}
+
+// DeleteStreamingMessage drops a reply nobody wrote anything into. Its chunks go with
+// it through the foreign key. The offset it consumed stays consumed: an offset is a
+// position in the log, not a count of rows.
+func (s *Store) DeleteStreamingMessage(ctx context.Context, id string, expectedVersion int64) error {
+	result, err := s.db.ExecContext(ctx,
+		`DELETE FROM messages WHERE id = $1 AND version = $2 AND status = 'streaming'`,
+		id, expectedVersion)
+	if err != nil {
+		return fmt.Errorf("delete streaming message: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrConflict
+	}
+	return nil
+}
+
+// StaleStreamingMessages lists replies whose writer is gone. Staleness is measured
+// from the last flush, not from when the turn opened: a long generation keeps writing
+// chunks, so it never looks abandoned however long it runs.
+func (s *Store) StaleStreamingMessages(ctx context.Context, olderThan time.Duration) ([]domain.Message, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT `+messageColumns+`
+		FROM messages m
+		WHERE m.status = 'streaming'
+		  AND coalesce(
+		        (SELECT max(c.created_at) FROM message_chunks c WHERE c.message_id = m.id),
+		        m.created_at
+		      ) < now() - make_interval(secs => $1)
+		ORDER BY m.seq
+		LIMIT 50`, olderThan.Seconds())
+	if err != nil {
+		return nil, fmt.Errorf("list streaming messages: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]domain.Message, 0, 8)
+	for rows.Next() {
+		item, err := scanMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, *item)
+	}
+	return items, rows.Err()
+}
+
+func scanMessage(row scanner) (*domain.Message, error) {
+	var (
+		item   domain.Message
+		role   string
+		status string
+		effort string
+	)
+	err := row.Scan(&item.ID, &item.ConversationID, &role, &item.Seq, &item.Content,
+		&status, &item.ErrorCode, &item.ModelID, &effort, &item.ContextWindow,
+		&item.Version, &item.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("scan message: %w", err)
+	}
+	item.Role = domain.MessageRole(role)
+	item.Status = domain.MessageStatus(status)
+	item.ReasoningEffort = domain.ReasoningEffort(effort)
+	item.CreatedAt = item.CreatedAt.UTC()
+	return &item, nil
 }
 
 func scanConversation(row scanner) (*domain.Conversation, error) {
