@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { Tabs } from '../components/ui'
+import { Tabs } from '@console/components/ui'
 import { GroupsTab } from '../components/access/GroupsTab'
 import { RolesTab } from '../components/access/RolesTab'
 import { GroupDialog } from '../components/access/GroupDialog'
-import { useI18n } from '../i18n'
+import { useI18n } from '@console/i18n'
 
 type Tab = 'roles' | 'groups'
 

@@ -113,6 +113,9 @@ const (
 	PermProvidersCreate = "ai:providers:create"
 	PermProvidersUpdate = "ai:providers:update"
 	PermProvidersDelete = "ai:providers:delete"
+
+	PermConversationsCreate = "ai:conversations:create"
+	PermConversationsDelete = "ai:conversations:delete"
 )
 
 type Overview struct {

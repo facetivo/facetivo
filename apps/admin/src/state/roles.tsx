@@ -1,10 +1,10 @@
 import { createContext, useContext, useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { useI18n } from '../i18n'
-import { api } from '../lib/api'
-import { useAuth } from './auth'
-import type { RoleInfo } from '../types'
+import { useI18n } from '@console/i18n'
+import { api } from '@console/lib/api'
+import { useAuth } from '@console/state/auth'
+import type { RoleInfo } from '@console/types'
 
 interface RolesContextValue {
   roles: RoleInfo[]

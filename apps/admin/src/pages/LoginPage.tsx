@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import type { FormEvent } from 'react'
-import { ApiError } from '../lib/api'
-import { useI18n } from '../i18n'
-import { useAuth } from '../state/auth'
+import { ApiError } from '@console/lib/api'
+import { useI18n } from '@console/i18n'
+import { useAuth } from '@console/state/auth'
 import { useTheme } from '../lib/theme'
-import { Button, Field, IconButton, Input } from '../components/ui'
-import { AlertIcon, BrandMark, MoonIcon, SunIcon } from '../components/icons'
+import { Button, Field, IconButton, Input } from '@console/components/ui'
+import { AlertIcon, BrandMark, MoonIcon, SunIcon } from '@console/components/icons'
 
 export function LoginPage() {
   const { user, ready, login } = useAuth()

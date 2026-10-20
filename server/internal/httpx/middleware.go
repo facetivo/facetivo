@@ -65,6 +65,15 @@ func (w *statusWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// Flush forwards to the underlying writer. Without it the wrapper hides
+// http.Flusher, and every streaming handler behind the logger would fail the type
+// assertion and bail out with "cannot stream".
+func (w *statusWriter) Flush() {
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
 // RequestLogger binds a request id and method/path to every log line and emits
 // one completion record with status and latency.
 func RequestLogger(base *slog.Logger) func(http.Handler) http.Handler {

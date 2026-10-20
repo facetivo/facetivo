@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { cn, Avatar, IconButton, Menu, RoleBadge } from '../components/ui'
+import { cn, Avatar, IconButton, Menu } from '@console/components/ui'
+import { RoleBadge } from '../components/RoleBadge'
 import {
   AccessIcon,
   ArrowLeftIcon,
@@ -13,14 +14,14 @@ import {
   BrandMark,
   SunIcon,
   UsersIcon,
-} from '../components/icons'
+} from '@console/components/icons'
 import type { ReactNode } from 'react'
-import { useI18n } from '../i18n'
-import type { MessageKey } from '../i18n/locales'
-import { catalogs, locales } from '../i18n/locales'
+import { useI18n } from '@console/i18n'
+import type { MessageKey } from '@console/i18n/locales'
+import { catalogs, locales } from '@console/i18n/locales'
 import { useTheme } from '../lib/theme'
-import { api } from '../lib/api'
-import { useAuth } from '../state/auth'
+import { api } from '@console/lib/api'
+import { useAuth } from '@console/state/auth'
 
 // Grouped by domain, matching the permission prefixes: what the console shows and
 // what the API authorizes use the same words.

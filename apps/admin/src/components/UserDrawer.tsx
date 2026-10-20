@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { useI18n } from '../i18n'
-import { ApiError } from '../lib/api'
-import { AlertIcon, KeyIcon, TrashIcon } from './icons'
-import { Avatar, Button, Drawer, Field, Input, Select, StatusBadge } from './ui'
-import type { CreateUserPayload, RoleInfo, RoleKey, UpdateUserPayload, User, UserStatus } from '../types'
+import { useI18n } from '@console/i18n'
+import { ApiError } from '@console/lib/api'
+import { AlertIcon, KeyIcon, TrashIcon } from '@console/components/icons'
+import { Avatar, Button, Drawer, Field, Input, Select, StatusBadge } from '@console/components/ui'
+import type { CreateUserPayload, RoleInfo, RoleKey, UpdateUserPayload, User, UserStatus } from '@console/types'
 
 interface UserDrawerProps {
   open: boolean

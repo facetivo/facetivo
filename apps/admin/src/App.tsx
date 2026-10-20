@@ -6,8 +6,8 @@ import { DashboardPage } from './pages/DashboardPage'
 import { LoginPage } from './pages/LoginPage'
 import { ProvidersPage } from './pages/ProvidersPage'
 import { UsersPage } from './pages/UsersPage'
-import { useAuth } from './state/auth'
-import { Spinner } from './components/ui'
+import { useAuth } from '@console/state/auth'
+import { Spinner } from '@console/components/ui'
 
 function RequireAuth() {
   const { user, ready } = useAuth()
