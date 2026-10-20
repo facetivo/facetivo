@@ -9,6 +9,9 @@ bin/
 # Local configuration and secrets
 .env
 
+# Workspace scratch: session notes, not source
+.workbuddy/
+
 # Editors and OS
 .DS_Store
 .idea/

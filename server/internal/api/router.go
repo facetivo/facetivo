@@ -17,6 +17,7 @@ type API struct {
 	groups        *service.GroupService
 	roles         *service.RoleService
 	providers     *service.ProviderService
+	datasources   *service.DataSourceService
 	conversations *service.ConversationService
 	memories      *service.MemoryService
 	notes         *service.NoteService
@@ -26,11 +27,11 @@ type API struct {
 
 func New(cfg config.Config, users *service.UserService, groups *service.GroupService,
 	roles *service.RoleService, providers *service.ProviderService,
-	conversations *service.ConversationService, memories *service.MemoryService,
-	notes *service.NoteService, issuer *auth.Issuer) *API {
+	datasources *service.DataSourceService, conversations *service.ConversationService,
+	memories *service.MemoryService, notes *service.NoteService, issuer *auth.Issuer) *API {
 	return &API{
 		cfg: cfg, users: users, groups: groups, roles: roles, providers: providers,
-		conversations: conversations, memories: memories, notes: notes,
+		datasources: datasources, conversations: conversations, memories: memories, notes: notes,
 		issuer: issuer, startedAt: time.Now(),
 	}
 }
@@ -98,6 +99,17 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/conversations/{conversationID}/notes", a.requireAuth(a.handleListNotes))
 	mux.Handle("POST /api/conversations/{conversationID}/notes", a.requireAuth(a.handleCreateNote))
 	mux.Handle("DELETE /api/conversations/{conversationID}/notes/{noteID}", a.requireAuth(a.handleDeleteNote))
+
+	// A database this platform can reach but does not own. The connection is opened server-side
+	// and never in the browser, which is why testing one is an endpoint of its own.
+	mux.Handle("GET /api/datasources", a.requireAuth(a.handleListDataSources))
+	mux.Handle("POST /api/datasources", a.requireAuth(a.handleCreateDataSource))
+	mux.Handle("GET /api/datasources/dialects", a.requireAuth(a.handleListDialects))
+	mux.Handle("POST /api/datasources/test", a.requireAuth(a.handleTestDataSourceDraft))
+	mux.Handle("GET /api/datasources/{dataSourceID}", a.requireAuth(a.handleGetDataSource))
+	mux.Handle("PATCH /api/datasources/{dataSourceID}", a.requireAuth(a.handleUpdateDataSource))
+	mux.Handle("DELETE /api/datasources/{dataSourceID}", a.requireAuth(a.handleDeleteDataSource))
+	mux.Handle("POST /api/datasources/{dataSourceID}/test", a.requireAuth(a.handleTestDataSource))
 
 	mux.Handle("GET /api/conversations", a.requireAuth(a.handleListConversations))
 	mux.Handle("POST /api/conversations", a.requireAuth(a.handleCreateConversation))

@@ -1,0 +1,204 @@
+import { useEffect, useState } from 'react'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Button, EmptyState, IconButton, Modal, Spinner } from '@console/components/ui'
+import { PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
+import { useI18n } from '@console/i18n'
+import type { MessageKey } from '@console/i18n/locales'
+import { api } from '@console/lib/api'
+import { useAuth } from '@console/state/auth'
+import { useToast } from '@console/state/toast'
+import type { DataSource } from '@console/types'
+import { DataSourceDialog } from '../components/datasource/DataSourceDialog'
+
+export function DataSourcesPage() {
+  const { t, errorText } = useI18n()
+  const { can } = useAuth()
+  const { push } = useToast()
+  const queryClient = useQueryClient()
+
+  const [search, setSearch] = useState('')
+  const [debounced, setDebounced] = useState('')
+  const [creating, setCreating] = useState(false)
+  const [editTarget, setEditTarget] = useState<DataSource | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<DataSource | null>(null)
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(search.trim()), 280)
+    return () => window.clearTimeout(timer)
+  }, [search])
+
+  const listQuery = useQuery({
+    queryKey: ['datasources', { debounced }],
+    queryFn: () => api.listDataSources({ q: debounced || undefined, pageSize: 100 }),
+    placeholderData: keepPreviousData,
+  })
+
+  // The engine list is server-side knowledge: a dialect added there shows up
+  // here without a console change.
+  const dialectQuery = useQuery({
+    queryKey: ['dialects'],
+    queryFn: api.dialects,
+    staleTime: 5 * 60_000,
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: (target: DataSource) => api.deleteDataSource(target.id, target.version),
+    onSuccess: (_data, target) => {
+      push('success', t('datasources.deleted'), target.name)
+      setDeleteTarget(null)
+      queryClient.invalidateQueries({ queryKey: ['datasources'] })
+    },
+    onError: (err) => push('error', t('datasources.saveFailed'), errorText(err)),
+  })
+
+  const sources = listQuery.data?.items ?? []
+  const dialects = dialectQuery.data?.items ?? []
+
+  const closeDialog = () => {
+    setCreating(false)
+    setEditTarget(null)
+  }
+
+  return (
+    <>
+      <div className="section">
+        <div className="toolbar">
+          <div className="toolbar-filters">
+            <div className="search-box">
+              <SearchIcon size={15} className="search-icon" />
+              <input
+                className="search-input"
+                placeholder={t('datasources.searchPlaceholder')}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                aria-label={t('datasources.searchLabel')}
+              />
+            </div>
+          </div>
+          <div className="toolbar-actions">
+            <Button
+              variant="primary"
+              icon={<PlusIcon size={15} />}
+              disabled={!can('data:datasources:create')}
+              onClick={() => setCreating(true)}
+            >
+              {t('datasources.new')}
+            </Button>
+          </div>
+        </div>
+
+        {listQuery.isPending ? (
+          <div className="panel-loading">
+            <Spinner />
+          </div>
+        ) : sources.length === 0 ? (
+          <EmptyState
+            title={debounced ? t('datasources.emptyFilteredTitle') : t('datasources.emptyTitle')}
+            description={
+              debounced
+                ? t('datasources.emptyFilteredDescription')
+                : t('datasources.emptyDescription')
+            }
+            action={
+              debounced || !can('data:datasources:create') ? undefined : (
+                <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
+                  {t('datasources.new')}
+                </Button>
+              )
+            }
+          />
+        ) : (
+          <div className="access-list">
+            {sources.map((source) => (
+              <div
+                className="access-row"
+                key={source.id}
+                onClick={() => can('data:datasources:update') && setEditTarget(source)}
+              >
+                <button
+                  type="button"
+                  className="access-row-main"
+                  disabled={!can('data:datasources:update')}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    setEditTarget(source)
+                  }}
+                >
+                  <span className="access-row-name">
+                    {source.name}
+                    <span className="access-chip">{source.slug}</span>
+                    <span className="access-chip">
+                      {t(`dialect.${source.engine}` as MessageKey)}
+                    </span>
+                    {source.enabled ? null : (
+                      <span className="access-chip">{t('datasources.disabled')}</span>
+                    )}
+                  </span>
+                  <span className="access-row-meta">
+                    {t('datasources.location', {
+                      host: source.host,
+                      port: source.port,
+                      database: source.database,
+                    })}
+                  </span>
+                </button>
+                <span className="access-row-meta" title={t('datasource.username')}>
+                  {source.username}
+                </span>
+                {can('data:datasources:delete') ? (
+                  <IconButton
+                    label={`${t('common.delete')} ${source.name}`}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      setDeleteTarget(source)
+                    }}
+                  >
+                    <TrashIcon size={14} />
+                  </IconButton>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <DataSourceDialog
+        open={creating || Boolean(editTarget)}
+        source={editTarget}
+        dialects={dialects}
+        onClose={closeDialog}
+        onSaved={() => {
+          queryClient.invalidateQueries({ queryKey: ['datasources'] })
+          closeDialog()
+        }}
+        onDelete={(target) => {
+          closeDialog()
+          setDeleteTarget(target)
+        }}
+      />
+
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title={t('datasources.deleteTitle')}
+        description={deleteTarget?.name}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              loading={deleteMutation.isPending}
+              onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget)}
+            >
+              {t('common.delete')}
+            </Button>
+          </>
+        }
+      >
+        <p className="modal-copy">{t('datasources.deleteBody')}</p>
+      </Modal>
+    </>
+  )
+}
