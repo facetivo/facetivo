@@ -69,6 +69,7 @@ func main() {
 		os.Exit(1)
 	}
 	providers := service.NewProviderService(userStore, cipher)
+	conversations := service.NewConversationService(userStore, providers)
 
 	// Only the admin process owns the schema and the first account; a workbench
 	// process joins an existing database.
@@ -85,7 +86,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           api.New(cfg, users, groups, roles, providers, issuer).Router(),
+		Handler:           api.New(cfg, users, groups, roles, providers, conversations, issuer).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,

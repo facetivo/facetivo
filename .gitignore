@@ -1,6 +1,7 @@
 # Node
 node_modules/
 apps/admin/dist/
+apps/workbench/dist/
 
 # Go build output
 bin/

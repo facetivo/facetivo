@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Avatar, Button, Field, Input, Modal, Spinner, Tabs } from '../ui'
-import { PlusIcon, TrashIcon } from '../icons'
-import { useI18n } from '../../i18n'
-import { ApiError, api } from '../../lib/api'
-import { useToast } from '../../state/toast'
-import type { Group, UpdateGroupPayload, User } from '../../types'
+import { Avatar, Button, Field, Input, Modal, Spinner, Tabs } from '@console/components/ui'
+import { PlusIcon, TrashIcon } from '@console/components/icons'
+import { useI18n } from '@console/i18n'
+import { ApiError, api } from '@console/lib/api'
+import { useToast } from '@console/state/toast'
+import type { Group, UpdateGroupPayload, User } from '@console/types'
 
 type Tab = 'members' | 'details'
 

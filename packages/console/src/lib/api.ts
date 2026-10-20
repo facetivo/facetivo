@@ -8,6 +8,9 @@ import type {
   HealthInfo,
   Overview,
   Paginated,
+  ChatMessage,
+  Conversation,
+  CreateConversationPayload,
   ProbeResult,
   Provider,
   RemoteModel,
@@ -176,6 +179,27 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  listConversations: () =>
+    request<{ items: Conversation[] }>('/conversations'),
+
+  createConversation: (payload: CreateConversationPayload) =>
+    request<{ conversation: Conversation }>('/conversations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateConversation: (id: string, payload: Partial<CreateConversationPayload> & { expectedVersion?: number }) =>
+    request<{ conversation: Conversation }>(`/conversations/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteConversation: (id: string, version: number) =>
+    request<void>(`/conversations/${id}${toQuery({ version })}`, { method: 'DELETE' }),
+
+  listMessages: (id: string) =>
+    request<{ items: ChatMessage[] }>(`/conversations/${id}/messages`),
 
   testProvider: (id: string) =>
     request<ProbeResult>(`/providers/${id}/test`, { method: 'POST' }),

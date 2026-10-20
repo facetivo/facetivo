@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { FormEvent } from 'react'
-import { ApiError, api } from '../lib/api'
-import { useAuth } from '../state/auth'
-import { useI18n } from '../i18n'
-import { Button, Field, Input } from '../components/ui'
-import { AlertIcon, BrandMark } from '../components/icons'
+import { ApiError, api } from '@console/lib/api'
+import { useAuth } from '@console/state/auth'
+import { useI18n } from '@console/i18n'
+import { Button, Field, Input } from '@console/components/ui'
+import { AlertIcon, BrandMark } from '@console/components/icons'
 
 /**
  * Shown once, right after a sign-in with an issued password. There is no way past

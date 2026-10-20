@@ -3,11 +3,11 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App } from './App'
-import { I18nProvider } from './i18n'
-import { AuthProvider } from './state/auth'
+import { I18nProvider } from '@console/i18n'
+import { AuthProvider } from '@console/state/auth'
 import { RolesProvider } from './state/roles'
-import { ToastProvider } from './state/toast'
-import './styles.css'
+import { ToastProvider } from '@console/state/toast'
+import '@console/styles.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {

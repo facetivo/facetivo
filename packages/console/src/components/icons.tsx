@@ -48,6 +48,13 @@ export const AccessIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const WorkbenchIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M4 5.5h16v9a2 2 0 0 1-2 2H9l-4 3v-3H6a2 2 0 0 1-2-2z" />
+    <path d="M8 9h8M8 12h5" />
+  </Svg>
+)
+
 export const ProviderIcon = (props: IconProps) => (
   <Svg {...props}>
     <rect x="3" y="3" width="7" height="6" rx="1.5" />
@@ -200,5 +207,30 @@ export const RefreshIcon = (props: IconProps) => (
     <path d="M4 4.5V9h4.5" />
     <path d="M4 12.5a8 8 0 0 0 13.7 4.7L20 15" />
     <path d="M20 19.5V15h-4.5" />
+  </Svg>
+)
+
+export const PanelRightIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <path d="M15 3v18" />
+  </Svg>
+)
+
+export const MaximizeIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <polyline points="15 3 21 3 21 9" />
+    <polyline points="9 21 3 21 3 15" />
+    <line x1="21" y1="3" x2="14" y2="10" />
+    <line x1="3" y1="21" x2="10" y2="14" />
+  </Svg>
+)
+
+export const MinimizeIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <polyline points="4 14 10 14 10 20" />
+    <polyline points="20 10 14 10 14 4" />
+    <line x1="14" y1="10" x2="21" y2="3" />
+    <line x1="3" y1="21" x2="10" y2="14" />
   </Svg>
 )

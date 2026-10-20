@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
-import { Avatar, Button, Card, EmptyState, RoleBadge, Spinner, StatusBadge } from '../components/ui'
-import { ArrowUpRightIcon, PlusIcon } from '../components/icons'
-import { useI18n } from '../i18n'
-import { api } from '../lib/api'
-import type { MessageKey } from '../i18n/locales'
+import { Avatar, Button, Card, EmptyState, Spinner, StatusBadge } from '@console/components/ui'
+import { RoleBadge } from '../components/RoleBadge'
+import { ArrowUpRightIcon, PlusIcon } from '@console/components/icons'
+import { useI18n } from '@console/i18n'
+import { api } from '@console/lib/api'
+import type { MessageKey } from '@console/i18n/locales'
 
 export function DashboardPage() {
   const navigate = useNavigate()

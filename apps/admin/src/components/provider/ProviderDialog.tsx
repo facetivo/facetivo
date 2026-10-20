@@ -1,19 +1,19 @@
 import { useEffect, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { Button, Field, Input, Modal, Select, Tabs, Toggle, cn } from '../ui'
-import { PlusIcon, TrashIcon } from '../icons'
-import { useI18n } from '../../i18n'
-import type { MessageKey } from '../../i18n/locales'
-import { ApiError, api } from '../../lib/api'
-import { useAuth } from '../../state/auth'
-import { useToast } from '../../state/toast'
+import { Button, Field, Input, Modal, Select, Tabs, Toggle, cn } from '@console/components/ui'
+import { PlusIcon, TrashIcon } from '@console/components/icons'
+import { useI18n } from '@console/i18n'
+import type { MessageKey } from '@console/i18n/locales'
+import { ApiError, api } from '@console/lib/api'
+import { useAuth } from '@console/state/auth'
+import { useToast } from '@console/state/toast'
 import type {
   ProbeResult,
   Provider,
   ProviderModel,
   ReasoningEffort,
   UpdateProviderPayload,
-} from '../../types'
+} from '@console/types'
 
 type Tab = 'connection' | 'models'
 

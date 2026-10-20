@@ -204,3 +204,39 @@ export interface ProbeResult {
   latencyMs: number
   error?: string
 }
+
+export interface Conversation {
+  id: string
+  title: string
+  providerId: string
+  modelId: string
+  contextWindow: number
+  reasoningEffort: ReasoningEffort
+  systemPrompt: string
+  createdBy: string
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+
+export type MessageRole = 'user' | 'assistant'
+
+export interface ChatMessage {
+  id: string
+  conversationId: string
+  role: MessageRole
+  content: string
+  modelId: string
+  reasoningEffort: ReasoningEffort
+  contextWindow: number
+  createdAt: string
+}
+
+export interface CreateConversationPayload {
+  title?: string
+  providerId: string
+  modelId: string
+  contextWindow: number
+  reasoningEffort: ReasoningEffort
+  systemPrompt?: string
+}

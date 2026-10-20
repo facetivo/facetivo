@@ -8,9 +8,8 @@ import type {
 } from 'react'
 import { avatarTone, initials } from '../lib/format'
 import { useI18n } from '../i18n'
-import { useRoles } from '../state/roles'
 import { AlertIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon } from './icons'
-import type { RoleKey, UserStatus } from '../types'
+import type { UserStatus } from '../types'
 
 export function cn(...values: Array<string | false | null | undefined>): string {
   return values.filter(Boolean).join(' ')
@@ -128,11 +127,6 @@ export function Avatar({
       {initials(name)}
     </span>
   )
-}
-
-export function RoleBadge({ role }: { role: RoleKey }) {
-  const { name } = useRoles()
-  return <span className={`badge badge-role-${role}`}>{name(role)}</span>
 }
 
 export function StatusBadge({ status }: { status: UserStatus }) {

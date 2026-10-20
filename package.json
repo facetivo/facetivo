@@ -2,10 +2,15 @@
   "name": "facetivo",
   "private": true,
   "version": "0.1.0",
-  "description": "Facetivo platform — Go API + React admin console",
+  "description": "Facetivo platform — Go API, admin console and workbench",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
     "dev": "npm --prefix apps/admin run dev",
-    "build": "npm --prefix apps/admin run build",
-    "typecheck": "npm --prefix apps/admin run typecheck"
+    "dev:workbench": "npm --prefix apps/workbench run dev",
+    "build": "npm --prefix apps/admin run build && npm --prefix apps/workbench run build",
+    "typecheck": "npm --prefix apps/admin run typecheck && npm --prefix apps/workbench run typecheck"
   }
 }

@@ -1,0 +1,889 @@
+/* Tokens and layout copied from LibreChat:
+ *   packages/client/src/theme/defaults.css  — the primitive scale and every semantic role
+ *   packages/client/tailwind.preset.cjs     — the radius scale (rounded-theme-*)
+ *   client/src/components/UnifiedSidebar/constants.ts — sidebar widths
+ *   client/src/components/Chat/Header.tsx   — header height
+ *   client/src/components/Chat/Messages/ui/MessageRow.tsx — column and user-bubble metrics
+ *   client/src/components/Chat/Input/ChatForm.tsx — composer metrics
+ * Upstream expresses them as Tailwind utilities; this app has no Tailwind, so each
+ * utility is written here as a rule and keeps its upstream value.
+ */
+
+:root {
+  --white: 255 255 255;
+  --black: 0 0 0;
+  --gray-20: 236 236 241;
+  --gray-50: 247 247 248;
+  --gray-100: 236 236 236;
+  --gray-200: 227 227 227;
+  --gray-300: 205 205 205;
+  --gray-400: 153 150 150;
+  --gray-500: 89 89 89;
+  --gray-600: 66 66 66;
+  --gray-650: 57 57 57;
+  --gray-700: 47 47 47;
+  --gray-800: 33 33 33;
+  --gray-850: 23 23 23;
+  --gray-875: 18 18 18;
+  --gray-900: 13 13 13;
+  --green-700: 4 120 87;
+  --green-800: 6 95 70;
+  --red-300: 252 165 165;
+  --red-400: 248 113 113;
+  --red-600: 220 38 38;
+  --red-700: 185 28 28;
+  --amber-500: 245 158 11;
+  --amber-700: 180 83 9;
+  --blue-400: 96 165 250;
+  --blue-600: 37 99 235;
+
+  /* Every size is in rem so one root font-size scales the whole interface. */
+  --font-size-xs: 0.75rem;
+  --font-size-sm: 0.875rem;
+  --font-size-base: 1rem;
+  --markdown-font-size: 1rem;
+  --ui-scale: 1;
+
+  /* rounded-theme-control / rounded-theme-surface / rounded-theme-surface-lg */
+  --theme-control-radius: 0.75rem;
+  --theme-surface-radius: 1rem;
+  --theme-large-surface-radius: 1.5rem;
+  --theme-space-normal: 0.75rem;
+  --theme-space-compact: 0.375rem;
+  --theme-motion-normal: 200ms;
+  --theme-motion-fast: 150ms;
+  --theme-button-height: 2.5rem;
+  --theme-field-height: 2.5rem;
+  --theme-auth-field-height: 2.75rem;
+  --theme-auth-button-height: 3rem;
+  --theme-auth-control-radius: 1rem;
+  --theme-auth-action-radius: 0.5rem;
+
+  --header-height: 3.25rem;
+  --nav-width-expanded: 360px;
+  --nav-width-collapsed: 52px;
+  --thread-max-width: 48rem; /* md:max-w-3xl */
+  --artifacts-width: 320px;
+
+  --text-primary: var(--gray-800);
+  --text-secondary: var(--gray-600);
+  --text-secondary-alt: var(--gray-500);
+  --text-tertiary: var(--gray-500);
+  --text-muted: 105 110 121;
+  --text-disabled: var(--gray-400);
+  --text-warning: var(--amber-700);
+  --text-destructive: var(--red-600);
+  --link: var(--blue-600);
+  --border-light: var(--gray-200);
+  --border-medium: var(--gray-300);
+  --border-heavy: var(--gray-400);
+  --focus-control: var(--gray-800);
+  --surface-active: var(--gray-100);
+  --surface-active-alt: var(--gray-200);
+  --surface-hover: var(--gray-200);
+  --surface-primary: var(--white);
+  --surface-primary-alt: var(--gray-50);
+  --surface-secondary: var(--gray-50);
+  --surface-tertiary: var(--gray-100);
+  --surface-dialog: var(--white);
+  --surface-popover: var(--surface-primary);
+  --surface-canvas: var(--surface-primary-alt);
+  --surface-chat: var(--white);
+  --surface-composer: var(--surface-chat);
+  --surface-user-message: var(--surface-tertiary);
+  --surface-nav-hover: var(--surface-active-alt);
+  --surface-nav-selected: var(--surface-active-alt);
+  --surface-sidebar: var(--surface-primary-alt);
+  --surface-submit: var(--green-700);
+  --surface-submit-hover: var(--green-800);
+  --status-error: var(--red-700);
+  --status-error-subtle: 254 242 242;
+  --status-error-border: var(--red-300);
+  --button-primary: var(--gray-850);
+  --button-primary-hover: var(--gray-700);
+  --text-inverted: var(--white);
+}
+
+[data-theme='dark'] {
+  --text-primary: var(--gray-100);
+  --text-secondary: var(--gray-300);
+  --text-secondary-alt: var(--gray-400);
+  --text-tertiary: var(--gray-400);
+  --text-muted: 179 182 189;
+  --text-warning: var(--amber-500);
+  --text-destructive: var(--red-400);
+  --link: var(--blue-400);
+  --border-light: var(--gray-800);
+  --border-medium: var(--gray-650);
+  --border-heavy: var(--gray-500);
+  --focus-control: var(--gray-100);
+  --surface-active: var(--gray-500);
+  --surface-active-alt: var(--gray-700);
+  --surface-hover: var(--gray-650);
+  --surface-primary: var(--gray-900);
+  --surface-primary-alt: var(--gray-850);
+  --surface-secondary: var(--gray-800);
+  --surface-tertiary: var(--gray-700);
+  --surface-dialog: var(--gray-875);
+  --surface-popover: var(--surface-secondary);
+  --surface-canvas: var(--surface-primary-alt);
+  --surface-chat: var(--gray-700);
+  --surface-composer: var(--surface-chat);
+  --surface-user-message: var(--surface-tertiary);
+  --surface-nav-hover: var(--surface-active-alt);
+  --surface-nav-selected: var(--surface-active-alt);
+  --surface-sidebar: var(--surface-primary-alt);
+  --surface-submit: var(--green-700);
+  --surface-submit-hover: var(--green-800);
+  --status-error: var(--red-700);
+  --status-error-subtle: 69 10 10;
+  --status-error-border: var(--red-300);
+  --button-primary: var(--gray-850);
+  --button-primary-hover: var(--gray-700);
+  --text-inverted: var(--white);
+}
+
+html {
+  font-size: calc(100% * var(--ui-scale));
+}
+
+body {
+  margin: 0;
+  background: rgb(var(--surface-canvas));
+  color: rgb(var(--text-primary));
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: var(--font-size-base);
+}
+
+.boot {
+  height: 100%;
+}
+
+/* Presentation: relative flex w-full grow overflow-hidden on the canvas. */
+.wb-shell {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: rgb(var(--surface-canvas));
+}
+
+/* Sidebar: the rail and the panel are two columns.
+ *   Sidebar.tsx        — flex h-full w-full overflow-hidden
+ *   ExpandedPanel.tsx  — the 52px icon rail, always present
+ *   Sidebar.tsx <nav>  — the panel beside it, hidden when collapsed
+ * 360px expanded and 52px collapsed come from UnifiedSidebar/constants.ts. */
+.wb-sidebar {
+  display: flex;
+  width: var(--nav-width-expanded);
+  min-height: 0;
+  flex-shrink: 0;
+  overflow: hidden;
+  transition: width var(--theme-motion-normal) ease;
+}
+
+.wb-shell-collapsed .wb-sidebar {
+  width: var(--nav-width-collapsed);
+}
+
+/* flex h-full shrink-0 flex-col gap-2 border-r px-2 py-2 */
+.wb-rail {
+  display: flex;
+  width: var(--nav-width-collapsed);
+  height: 100%;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  border-right: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-sidebar));
+}
+
+/* A rail control is 36px square on a 12px corner. */
+.wb-rail-btn {
+  display: flex;
+  width: 2.25rem;
+  height: 2.25rem;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: rgb(var(--text-primary));
+  cursor: pointer;
+  transition: background-color var(--theme-motion-fast, 150ms) ease;
+}
+
+.wb-rail-btn:hover {
+  background: rgb(var(--surface-nav-hover));
+}
+
+.wb-rail-btn[aria-pressed='true'] {
+  background: rgb(var(--surface-nav-selected));
+}
+
+.wb-rail-btn:disabled {
+  color: rgb(var(--text-disabled, var(--text-tertiary)));
+  cursor: not-allowed;
+}
+
+/* The rule between the create action and the panel links: `mx-2 border-b`. */
+.wb-rail-divider {
+  margin: 0 0.5rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+}
+
+.wb-rail-links {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 0.25rem;
+  overflow-y: auto;
+}
+
+.wb-rail-bottom {
+  margin-top: auto;
+}
+
+/* The panel: border-r bg-surface-sidebar, min-h-0 flex-1 overflow-hidden. */
+.wb-panel {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+  border-right: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-sidebar));
+  padding: 0.5rem 0 0.75rem;
+}
+
+.wb-shell-collapsed .wb-panel {
+  display: none;
+}
+
+/* ChatsHeader: flex h-8 items-center pr-1, its button px-1 py-2 text-xs font-medium. */
+.wb-section-head {
+  display: flex;
+  height: 2rem;
+  align-items: center;
+  padding-right: 0.25rem;
+  padding-left: 0.5rem;
+}
+
+.wb-section-title {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.5rem 0.25rem;
+  border: 0;
+  background: none;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.wb-panel-scroll {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 0 0.5rem;
+}
+
+/* ConvoLink: flex w-full grow items-center gap-2 rounded-lg px-2, selected fills. */
+.wb-nav-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.5rem;
+  overflow: hidden;
+  border-radius: 0.5rem;
+  padding: 0 0.5rem;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.wb-nav-row:hover {
+  background: rgb(var(--surface-nav-hover));
+}
+
+.wb-nav-row-active {
+  background: rgb(var(--surface-nav-selected));
+}
+
+.wb-nav-row-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--theme-space-compact) 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-nav-row-title {
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wb-nav-row-meta {
+  overflow: hidden;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wb-nav-empty {
+  padding: var(--theme-space-normal);
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-sm);
+}
+
+/* main: flex h-full flex-col overflow-y-auto */
+.wb-main {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+/* The header is a layout row of its own, so the thread scrolls beneath it rather
+ * than under a floating band. */
+.wb-header {
+  display: flex;
+  height: var(--header-height);
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.5rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-canvas));
+}
+
+/* The title is its own input: it reads as a heading until it takes focus, which is
+ * where the field's edge appears. Escape restores the stored title. */
+.wb-title {
+  min-width: 0;
+  flex: 1;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: var(--theme-control-radius);
+  background: transparent;
+  color: rgb(var(--text-primary));
+  font: inherit;
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.wb-title:hover {
+  border-color: rgb(var(--border-light));
+}
+
+.wb-title:focus {
+  border-color: rgb(var(--border-medium));
+  background: rgb(var(--surface-primary));
+  outline: none;
+}
+
+.wb-header-title {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 0.5rem;
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-header-spacer {
+  flex: 1;
+}
+
+/* The message column: h-full overflow-y-auto. */
+.wb-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+}
+
+.wb-thread {
+  display: flex;
+  width: 100%;
+  max-width: var(--thread-max-width);
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--theme-space-normal);
+  margin: 0 auto;
+  padding: var(--theme-space-normal) var(--theme-space-compact);
+}
+
+@media (min-width: 1280px) {
+  .wb-thread {
+    max-width: 56rem; /* xl:max-w-4xl */
+  }
+}
+
+.wb-msg {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+
+.wb-msg-user {
+  justify-content: flex-end;
+}
+
+.wb-msg-agent {
+  align-items: flex-start;
+}
+
+/* The user turn: ml-auto w-fit max-w-[90%] sm:max-w-[85%]. */
+.wb-turn {
+  display: flex;
+  min-width: 0;
+  max-width: 90%;
+  flex-direction: column;
+}
+
+@media (min-width: 640px) {
+  .wb-turn {
+    max-width: 85%;
+  }
+}
+
+.wb-msg-user .wb-turn {
+  margin-left: auto;
+  align-items: flex-end;
+}
+
+.wb-msg-agent .wb-turn {
+  flex: 1;
+}
+
+/* rounded-theme-surface with rounded-br-theme-control, px-theme-normal py-2.5. */
+.wb-bubble {
+  width: fit-content;
+  max-width: 100%;
+  border-radius: var(--theme-surface-radius);
+  border-bottom-right-radius: var(--theme-control-radius);
+  padding: 0.625rem var(--theme-space-normal);
+  background: rgb(var(--surface-user-message));
+  font-size: var(--markdown-font-size);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wb-msg-agent .wb-bubble {
+  width: 100%;
+  border-radius: 0;
+  padding: 0;
+  background: none;
+}
+
+.wb-turn-meta {
+  padding-bottom: 2px;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+}
+
+.wb-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 1px;
+  background: rgb(var(--text-primary));
+  vertical-align: text-bottom;
+  animation: wb-blink 1s steps(2, start) infinite;
+}
+
+@keyframes wb-blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+/* The composer band: bg-surface-canvas relative z-10 w-full. */
+.wb-composer-band {
+  position: relative;
+  z-index: 10;
+  width: 100%;
+  padding: 0 var(--theme-space-compact) var(--theme-space-normal);
+  background: rgb(var(--surface-canvas));
+}
+
+/* md:max-w-3xl xl:max-w-4xl, rounded-theme-surface-lg, on the composer surface. */
+.wb-composer {
+  display: flex;
+  width: 100%;
+  max-width: var(--thread-max-width);
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--theme-space-compact);
+  margin: 0 auto;
+  padding: var(--theme-space-normal);
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-large-surface-radius);
+  background: rgb(var(--surface-composer));
+}
+
+@media (min-width: 1280px) {
+  .wb-composer {
+    max-width: 56rem;
+  }
+}
+
+.wb-composer-input {
+  width: 100%;
+  min-height: 1.5rem;
+  max-height: 12rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: rgb(var(--text-primary));
+  font: inherit;
+  font-size: var(--markdown-font-size);
+  line-height: 1.5;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.wb-composer-input:focus {
+  outline: none;
+}
+
+.wb-composer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--theme-space-compact);
+}
+
+.wb-hint {
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-sm);
+}
+
+/* A new chat is the composer on an empty page, not a form in a dialog. */
+.wb-landing {
+  display: flex;
+  min-height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--theme-space-normal);
+  padding: var(--theme-space-normal);
+  box-sizing: border-box;
+}
+
+.wb-landing-title {
+  margin: 0;
+  color: rgb(var(--text-primary));
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+
+.wb-landing .wb-composer-band {
+  width: 100%;
+  padding-bottom: 0;
+}
+
+/* Model picker: a header dropdown whose panel also holds the tier fields. */
+.wb-picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.wb-picker-trigger {
+  display: flex;
+  max-width: 16rem;
+  height: 2rem;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+
+.wb-picker-trigger:hover,
+.wb-picker-trigger[aria-expanded='true'] {
+  background: rgb(var(--surface-nav-hover));
+  color: rgb(var(--text-primary));
+}
+
+.wb-picker-trigger:disabled {
+  color: rgb(var(--text-disabled));
+  cursor: not-allowed;
+}
+
+.wb-picker-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The panel is a popover: the scrim takes the click that closes it. */
+.wb-popover-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+}
+
+.wb-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 31;
+  display: flex;
+  width: var(--theme-list-max-width, 20rem);
+  max-height: var(--theme-list-max-height, 24rem);
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-menu-panel-radius, 0.75rem);
+  background: rgb(var(--surface-popover));
+  box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+}
+
+.wb-popover-group {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 1px;
+  overflow-y: auto;
+  padding: 0.25rem;
+}
+
+.wb-popover-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.375rem 0.5rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-popover-row:hover {
+  background: rgb(var(--surface-nav-hover));
+}
+
+.wb-popover-row-active {
+  background: rgb(var(--surface-nav-selected));
+}
+
+.wb-popover-row-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.wb-popover-row-title {
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wb-popover-row-meta {
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+}
+
+.wb-popover-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  border-top: 1px solid rgb(var(--border-light));
+}
+
+.wb-popover-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-sm);
+}
+
+.wb-popover-field select {
+  min-width: 6rem;
+  height: 2rem;
+  padding: 0 0.375rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.5rem;
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-primary));
+  font: inherit;
+  font-size: var(--font-size-sm);
+}
+
+.wb-blank {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding: var(--theme-space-normal);
+}
+
+/* Artifacts rail: the side panel's slot, only painted when something needs it. */
+/* The artifacts column is resizable: a 6px grip draws the divider the panel used
+ * to border itself with, and reads as a drag target on hover. */
+.wb-resize {
+  position: relative;
+  width: 6px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  outline: none;
+}
+
+.wb-resize::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: rgb(var(--border-light));
+  transition: background-color var(--theme-motion-fast) ease, width var(--theme-motion-fast) ease;
+}
+
+.wb-resize:hover::after,
+.wb-resize:focus-visible::after {
+  width: 2px;
+  background: rgb(var(--border-medium));
+}
+
+/* Expanded, the panel is the chat column: the thread steps aside instead of being
+ * squeezed to a sliver, which is what a share-of-the-split could never avoid. */
+.wb-artifacts-expanded .wb-main {
+  display: none;
+}
+
+.wb-artifacts-expanded .wb-resize {
+  display: none;
+}
+
+.wb-artifacts-expanded .wb-artifacts {
+  width: auto;
+  flex: 1;
+}
+
+.wb-artifacts {
+  display: flex;
+  width: var(--artifacts-width);
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  flex-shrink: 0;
+  overflow: hidden;
+  background: rgb(var(--surface-primary));
+}
+
+/* Header: h-[3.25rem] gap-2 border-b border-border-light bg-surface-primary-alt p-2 */
+.wb-artifacts-head {
+  display: flex;
+  height: var(--header-height);
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-primary-alt));
+}
+
+.wb-artifacts-title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-size: var(--font-size-base);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wb-artifacts-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.wb-artifacts-body {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--theme-space-normal);
+}
+
+/* Login: the auth page's own shape tokens. */
+.login-shell {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  background: rgb(var(--surface-canvas));
+}
+
+.login-card {
+  display: flex;
+  width: 370px;
+  max-width: calc(100vw - 2rem);
+  flex-direction: column;
+  gap: var(--theme-space-normal);
+  padding: 1.5rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-surface-radius);
+  background: rgb(var(--surface-primary));
+}
+
+.login-card .input {
+  height: var(--theme-auth-field-height);
+  border-radius: var(--theme-auth-control-radius);
+}
+
+.login-card .btn {
+  height: var(--theme-auth-button-height);
+  border-radius: var(--theme-auth-action-radius);
+}
+
+.login-title {
+  margin: 0;
+  font-size: var(--font-size-xl, 1.25rem);
+  font-weight: 600;
+}

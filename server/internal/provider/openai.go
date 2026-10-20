@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -170,4 +171,99 @@ func (c Client) Chat(ctx context.Context, model, prompt string, maxTokens int) (
 		return "", &UpstreamError{Status: resp.StatusCode, Body: "no choices in response"}
 	}
 	return decoded.Choices[0].Message.Content, nil
+}
+
+// ChatMessage is one turn sent upstream.
+type ChatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// ChatOptions carries the tier the conversation was started at.
+type ChatOptions struct {
+	MaxTokens       int
+	ReasoningEffort string
+}
+
+// Stream sends a completion and reports each content delta as it arrives. The
+// caller decides what to do with them — the workbench forwards them to the browser
+// and accumulates the same text for storage.
+func (c Client) Stream(ctx context.Context, model string, messages []ChatMessage, opts ChatOptions, emit func(string) error) (string, error) {
+	url := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/") + "/chat/completions"
+
+	payload := map[string]any{
+		"model":    model,
+		"messages": messages,
+		"stream":   true,
+	}
+	if opts.MaxTokens > 0 {
+		payload["max_tokens"] = opts.MaxTokens
+	}
+	if opts.ReasoningEffort != "" {
+		payload["reasoning_effort"] = opts.ReasoningEffort
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return "", fmt.Errorf("build request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	if key := strings.TrimSpace(c.APIKey); key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+
+	client := &http.Client{Timeout: 0}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("call %s: %w", req.URL.Host, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return "", &UpstreamError{Status: resp.StatusCode, Body: truncate(raw, 400)}
+	}
+
+	var (
+		acc     strings.Builder
+		scanner = bufio.NewScanner(resp.Body)
+	)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "" || data == "[DONE]" {
+			continue
+		}
+		var chunk struct {
+			Choices []struct {
+				Delta struct {
+					Content string `json:"content"`
+				} `json:"delta"`
+			} `json:"choices"`
+		}
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			continue
+		}
+		if len(chunk.Choices) == 0 || chunk.Choices[0].Delta.Content == "" {
+			continue
+		}
+		delta := chunk.Choices[0].Delta.Content
+		acc.WriteString(delta)
+		if err := emit(delta); err != nil {
+			return acc.String(), err
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return acc.String(), fmt.Errorf("read stream: %w", err)
+	}
+	return acc.String(), nil
 }

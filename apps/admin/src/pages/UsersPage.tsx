@@ -11,18 +11,18 @@ import {
   Menu,
   Modal,
   Pagination,
-  RoleBadge,
   Select,
   StatusBadge,
   TableSkeleton,
   cn,
-} from '../components/ui'
-import { ChevronDownIcon, KeyIcon, PlusIcon, SearchIcon, TrashIcon } from '../components/icons'
-import { useI18n } from '../i18n'
-import { ApiError, api } from '../lib/api'
-import { useAuth } from '../state/auth'
-import { useToast } from '../state/toast'
-import type { CreateUserPayload, UpdateUserPayload, User } from '../types'
+} from '@console/components/ui'
+import { RoleBadge } from '../components/RoleBadge'
+import { ChevronDownIcon, KeyIcon, PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
+import { useI18n } from '@console/i18n'
+import { ApiError, api } from '@console/lib/api'
+import { useAuth } from '@console/state/auth'
+import { useToast } from '@console/state/toast'
+import type { CreateUserPayload, UpdateUserPayload, User } from '@console/types'
 
 const PAGE_SIZE = 20
 

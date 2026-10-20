@@ -16,15 +16,17 @@ type API struct {
 	users     *service.UserService
 	groups    *service.GroupService
 	roles     *service.RoleService
-	providers *service.ProviderService
+	providers     *service.ProviderService
+	conversations *service.ConversationService
 	issuer    *auth.Issuer
 	startedAt time.Time
 }
 
 func New(cfg config.Config, users *service.UserService, groups *service.GroupService,
-	roles *service.RoleService, providers *service.ProviderService, issuer *auth.Issuer) *API {
+	roles *service.RoleService, providers *service.ProviderService,
+	conversations *service.ConversationService, issuer *auth.Issuer) *API {
 	return &API{
-		cfg: cfg, users: users, groups: groups, roles: roles, providers: providers,
+		cfg: cfg, users: users, groups: groups, roles: roles, providers: providers, conversations: conversations,
 		issuer: issuer, startedAt: time.Now(),
 	}
 }
@@ -82,6 +84,14 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("POST /api/providers/{providerID}/models", a.requireAuth(a.handleDiscoverProviderModels))
 	mux.Handle("POST /api/providers/{providerID}/test", a.requireAuth(a.handleTestProvider))
 	mux.Handle("POST /api/providers/discover", a.requireAuth(a.handleDiscoverDraft))
+
+	mux.Handle("GET /api/conversations", a.requireAuth(a.handleListConversations))
+	mux.Handle("POST /api/conversations", a.requireAuth(a.handleCreateConversation))
+	mux.Handle("GET /api/conversations/{conversationID}", a.requireAuth(a.handleGetConversation))
+	mux.Handle("PATCH /api/conversations/{conversationID}", a.requireAuth(a.handleUpdateConversation))
+	mux.Handle("DELETE /api/conversations/{conversationID}", a.requireAuth(a.handleDeleteConversation))
+	mux.Handle("GET /api/conversations/{conversationID}/messages", a.requireAuth(a.handleListMessages))
+	mux.Handle("POST /api/conversations/{conversationID}/messages", a.requireAuth(a.handleSendMessage))
 
 	mux.Handle("GET /api/groups", a.requireAuth(a.handleListGroups))
 	mux.Handle("POST /api/groups", a.requireAuth(a.handleCreateGroup))
