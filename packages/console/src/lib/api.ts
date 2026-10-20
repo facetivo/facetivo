@@ -9,6 +9,7 @@ import type {
   Overview,
   Paginated,
   PendingQuestion,
+  ChatContext,
   ChatMessage,
   Conversation,
   CreateConversationPayload,
@@ -181,8 +182,15 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  listConversations: () =>
-    request<{ items: Conversation[] }>('/conversations'),
+  listConversations: (params?: { cursor?: string; limit?: number }) =>
+    request<{ items: Conversation[]; nextCursor: string }>(
+      `/conversations${toQuery({ cursor: params?.cursor, limit: params?.limit })}`,
+    ),
+
+  // One conversation on its own. The list is paged, so a link can point at a thread the
+  // first page does not carry.
+  getConversation: (id: string) =>
+    request<{ conversation: Conversation }>(`/conversations/${id}`),
 
   // A stop is a request against the conversation, not against the socket: the writer
   // may be in another process, and the browser has no id for a reply that has not
@@ -206,7 +214,7 @@ export const api = {
     request<void>(`/conversations/${id}${toQuery({ version })}`, { method: 'DELETE' }),
 
   listMessages: (id: string) =>
-    request<{ items: ChatMessage[]; pending: PendingQuestion | null }>(
+    request<{ items: ChatMessage[]; pending: PendingQuestion | null; context: ChatContext }>(
       `/conversations/${id}/messages`,
     ),
 

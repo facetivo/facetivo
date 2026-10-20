@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   CheckIcon,
@@ -93,8 +93,13 @@ const CLOSE_DELAY = 150
 // to do by accident — crossing a reply must not fling a panel open over the text.
 function UsagePill({ message }: { message: ChatMessage }) {
   const { t } = useI18n()
-  const [anchor, setAnchor] = useState<{ left: number; top: number } | null>(null)
+  // Where the panel goes, before it has been measured: `top` is above the pill with the
+  // panel's own height subtracted, `bottom` is where it goes if there is no room above.
+  const [anchor, setAnchor] = useState<
+    { left: number; top: number; bottom: number; below: boolean } | null
+  >(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
   const openTimer = useRef<number | null>(null)
   const closeTimer = useRef<number | null>(null)
 
@@ -113,7 +118,9 @@ function UsagePill({ message }: { message: ChatMessage }) {
       const rect = triggerRef.current?.getBoundingClientRect()
       // Clear of the pill rather than flush against it: a panel touching the thing it
       // describes reads as one block and crowds the reply above it.
-      if (rect) setAnchor({ left: rect.left, top: rect.top - 10 })
+      if (rect) {
+        setAnchor({ left: rect.left, top: rect.top - 10, bottom: rect.bottom + 10, below: false })
+      }
     }, OPEN_DELAY)
   }
 
@@ -125,6 +132,30 @@ function UsagePill({ message }: { message: ChatMessage }) {
       setAnchor(null)
     }, CLOSE_DELAY)
   }
+
+  // The panel is wider and taller than the gap it opens into: on a phone the pill sits near
+  // the right edge, and a panel laid out from there leaves the window. Measured before paint
+  // and moved back inside — above the pill when there is room, below it when there is not.
+  useLayoutEffect(() => {
+    const node = panelRef.current
+    if (!anchor || !node) return
+    const margin = 8
+    const box = node.getBoundingClientRect()
+    let { left, top, below } = anchor
+    let changed = false
+
+    const overflowRight = box.right - (window.innerWidth - margin)
+    if (overflowRight > 0) {
+      left = Math.max(margin, left - overflowRight)
+      changed = true
+    }
+    if (!below && box.top < margin) {
+      below = true
+      top = anchor.bottom
+      changed = true
+    }
+    if (changed) setAnchor({ ...anchor, left, top, below })
+  }, [anchor])
 
   useEffect(() => {
     if (!anchor) return
@@ -166,7 +197,9 @@ function UsagePill({ message }: { message: ChatMessage }) {
       {anchor
         ? createPortal(
             <div
+              ref={panelRef}
               className="wb-usage-anchor"
+              data-below={anchor.below || undefined}
               style={{ left: anchor.left, top: anchor.top }}
               onMouseEnter={() => cancel(closeTimer)}
               onMouseLeave={scheduleClose}
@@ -189,9 +222,12 @@ function UsagePill({ message }: { message: ChatMessage }) {
 export default function MessageActions({
   message,
   onRate,
+  latest,
 }: {
   message: ChatMessage
   onRate: (rating: number) => void
+  /** The newest reply keeps its row on screen; the ones above it are hover-only. */
+  latest?: boolean
 }) {
   const { t, locale } = useI18n()
   const [copied, setCopied] = useState(false)
@@ -213,11 +249,12 @@ export default function MessageActions({
   )
 
   return (
-    <div className="wb-msg-actions">
+    <div className="wb-msg-actions" data-latest={latest || undefined}>
       <div className="wb-msg-tools">
         <button
           type="button"
           className="wb-msg-action"
+          data-copied={copied || undefined}
           title={copied ? t('workbench.copied') : t('workbench.copyMessage')}
           aria-label={t('workbench.copyMessage')}
           onClick={() => void copy()}

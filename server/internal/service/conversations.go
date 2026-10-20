@@ -54,8 +54,31 @@ type UpdateConversationInput struct {
 	ExpectedVersion int64                   `json:"expectedVersion"`
 }
 
-func (s *ConversationService) List(ctx context.Context, actor *domain.User) ([]domain.Conversation, error) {
-	return s.store.ListConversations(ctx, actor.ID)
+// A page of the history, and where the next one starts. The cursor is the last id on this
+// page: asking for "after this" cannot skip or repeat a row when something is touched
+// underneath the reader.
+const (
+	defaultPageSize = 30
+	maxPageSize     = 100
+)
+
+func (s *ConversationService) List(ctx context.Context, actor *domain.User, cursor string,
+	limit int) ([]domain.Conversation, string, error) {
+	if limit <= 0 {
+		limit = defaultPageSize
+	}
+	if limit > maxPageSize {
+		limit = maxPageSize
+	}
+	items, err := s.store.ListConversations(ctx, actor.ID, cursor, limit)
+	if err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(items) == limit {
+		next = items[len(items)-1].ID
+	}
+	return items, next, nil
 }
 
 func (s *ConversationService) Get(ctx context.Context, actor *domain.User, id string) (*domain.Conversation, error) {
@@ -113,6 +136,7 @@ func (s *ConversationService) Update(ctx context.Context, actor *domain.User, id
 	if err != nil {
 		return nil, err
 	}
+	id = current.ID
 
 	next := store.ConversationWrite{
 		Title: current.Title, ProviderID: current.Provider,
@@ -169,6 +193,7 @@ func (s *ConversationService) Delete(ctx context.Context, actor *domain.User, id
 	if err != nil {
 		return err
 	}
+	id = current.ID
 	if expectedVersion == 0 {
 		expectedVersion = current.Version
 	}
@@ -185,9 +210,11 @@ func (s *ConversationService) Delete(ctx context.Context, actor *domain.User, id
 }
 
 func (s *ConversationService) Messages(ctx context.Context, actor *domain.User, id string) ([]domain.Message, error) {
-	if _, err := s.Get(ctx, actor, id); err != nil {
+	conversation, err := s.Get(ctx, actor, id)
+	if err != nil {
 		return nil, err
 	}
+	id = conversation.ID
 	items, err := s.store.Messages(ctx, id)
 	if err != nil {
 		return nil, err
@@ -280,10 +307,11 @@ func (s *ConversationService) PendingQuestion(ctx context.Context, actor *domain
 // writer can live in another process — or, once reads become polling, there may be no
 // connection at all — so the request travels through the row rather than this handler.
 func (s *ConversationService) Cancel(ctx context.Context, actor *domain.User, conversationID string) error {
-	if _, err := s.Get(ctx, actor, conversationID); err != nil {
+	conversation, err := s.Get(ctx, actor, conversationID)
+	if err != nil {
 		return err
 	}
-	return s.store.RequestCancel(ctx, conversationID)
+	return s.store.RequestCancel(ctx, conversation.ID)
 }
 
 // Send runs one turn. Each step reserves its own reply row and streams into it; whatever
@@ -294,11 +322,12 @@ func (s *ConversationService) Cancel(ctx context.Context, actor *domain.User, co
 // What the user typed is stored before the upstream call, so a failed provider still leaves
 // their question in the transcript.
 func (s *ConversationService) Send(ctx context.Context, actor *domain.User, id, text string,
-	emit func(string) error) (*domain.Message, error) {
+	emit func(provider.Delta) error) (*domain.Message, error) {
 	conversation, err := s.Get(ctx, actor, id)
 	if err != nil {
 		return nil, err
 	}
+	id = conversation.ID
 
 	content := strings.TrimSpace(text)
 	if content == "" {
@@ -367,7 +396,7 @@ func (s *ConversationService) newRuntime(conversationID string) ToolRuntime {
 // and the ones that resume a parked one: from here on they are the same thing.
 func (s *ConversationService) runSteps(ctx context.Context, conversation *domain.Conversation,
 	client provider.Client, options provider.ChatOptions, rt ToolRuntime,
-	assistant *domain.Message, emit func(string) error) (*domain.Message, error) {
+	assistant *domain.Message, emit func(provider.Delta) error) (*domain.Message, error) {
 	id := conversation.ID
 	var (
 		err  error
@@ -417,11 +446,12 @@ func (s *ConversationService) runSteps(ctx context.Context, conversation *domain
 // Skip answers a parked question with nothing. The model resumes and has to carry on
 // without the answer, which is different from handing it the decision.
 func (s *ConversationService) Skip(ctx context.Context, actor *domain.User, id string,
-	emit func(string) error) (*domain.Message, error) {
+	emit func(provider.Delta) error) (*domain.Message, error) {
 	conversation, err := s.Get(ctx, actor, id)
 	if err != nil {
 		return nil, err
 	}
+	id = conversation.ID
 	pending, err := s.store.PendingQuestion(ctx, id)
 	if err != nil {
 		return nil, err
@@ -459,7 +489,7 @@ func (s *ConversationService) Skip(ctx context.Context, actor *domain.User, id s
 func (s *ConversationService) streamStep(ctx context.Context, client provider.Client,
 	conversation *domain.Conversation, system string, history []domain.Message,
 	assistant *domain.Message, options provider.ChatOptions,
-	emit func(string) error) (*domain.Message, provider.StreamResult, error) {
+	emit func(provider.Delta) error) (*domain.Message, provider.StreamResult, error) {
 	messages := make([]provider.ChatMessage, 0, len(history)+1)
 	messages = append(messages, provider.ChatMessage{Role: "system", Content: system})
 	// The calls an earlier step asked for travel on the assistant turn that asked for them.
@@ -544,8 +574,14 @@ func (s *ConversationService) streamStep(ctx context.Context, client provider.Cl
 	}
 
 	result, streamErr := client.Stream(streamCtx, conversation.ModelID, messages, options,
-		func(delta string) error {
-			pending.WriteString(delta)
+		func(delta provider.Delta) error {
+			// The working-out is not stored per piece: it lands on the row in one go when the
+			// step compacts, so there is nothing to flush here and nothing to lose on a
+			// disconnect beyond what the reader already saw.
+			if delta.Reasoning != "" {
+				return emit(delta)
+			}
+			pending.WriteString(delta.Text)
 			if pending.Len() < chunkFlushBytes && time.Since(lastFlush) < chunkFlushInterval {
 				return nil
 			}
@@ -553,7 +589,7 @@ func (s *ConversationService) streamStep(ctx context.Context, client provider.Cl
 			if err != nil {
 				return err
 			}
-			return emit(stored)
+			return emit(provider.Delta{Text: stored})
 		})
 
 	// The tail is stored before the compaction that needs it; telling the client is best
@@ -561,7 +597,7 @@ func (s *ConversationService) streamStep(ctx context.Context, client provider.Cl
 	if tail, err := persist(); err != nil {
 		chunkErr = err
 	} else if tail != "" {
-		_ = emit(tail)
+		_ = emit(provider.Delta{Text: tail})
 	}
 
 	stopCtx, cancelStop := writeCtx()

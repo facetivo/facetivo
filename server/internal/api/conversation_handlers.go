@@ -5,19 +5,24 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/httpx"
+	"github.com/facetivo/facetivo/server/internal/provider"
 	"github.com/facetivo/facetivo/server/internal/service"
 )
 
 func (a *API) handleListConversations(w http.ResponseWriter, r *http.Request) {
-	items, err := a.conversations.List(r.Context(), actorFrom(r.Context()))
+	query := r.URL.Query()
+	limit, _ := strconv.Atoi(query.Get("limit"))
+	items, next, err := a.conversations.List(r.Context(), actorFrom(r.Context()),
+		query.Get("cursor"), limit)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+	httpx.JSON(w, http.StatusOK, map[string]any{"items": items, "nextCursor": next})
 }
 
 func (a *API) handleCreateConversation(w http.ResponseWriter, r *http.Request) {
@@ -80,7 +85,16 @@ func (a *API) handleListMessages(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"items": items, "pending": pending})
+	// How full the window is travels with the transcript: the ring above the composer would
+	// otherwise need a second request that has to be kept in step with this one.
+	context, err := a.conversations.ContextUsage(r.Context(), actorFrom(r.Context()), conversationID)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{
+		"items": items, "pending": pending, "context": context,
+	})
 }
 
 // handleSendMessage is the one streaming endpoint. Deltas go out as they arrive so
@@ -95,7 +109,7 @@ func (a *API) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.streamTurn(w, r, func(emit func(string) error) (*domain.Message, error) {
+	a.streamTurn(w, r, func(emit func(provider.Delta) error) (*domain.Message, error) {
 		return a.conversations.Send(r.Context(), actorFrom(r.Context()),
 			r.PathValue("conversationID"), body.Content, emit)
 	})
@@ -104,7 +118,7 @@ func (a *API) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 // handleSkipQuestion resumes a parked turn with nothing. Skipping is a kind of answer —
 // an empty one — so it streams the same way and the model keeps talking from there.
 func (a *API) handleSkipQuestion(w http.ResponseWriter, r *http.Request) {
-	a.streamTurn(w, r, func(emit func(string) error) (*domain.Message, error) {
+	a.streamTurn(w, r, func(emit func(provider.Delta) error) (*domain.Message, error) {
 		return a.conversations.Skip(r.Context(), actorFrom(r.Context()),
 			r.PathValue("conversationID"), emit)
 	})
@@ -113,7 +127,7 @@ func (a *API) handleSkipQuestion(w http.ResponseWriter, r *http.Request) {
 // streamTurn owns the shape of every streaming turn: same headers, same four events,
 // same treatment of a parked run. Only which step starts it differs.
 func (a *API) streamTurn(w http.ResponseWriter, r *http.Request,
-	run func(emit func(string) error) (*domain.Message, error)) {
+	run func(emit func(provider.Delta) error) (*domain.Message, error)) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		httpx.Fail(w, r, httpx.NewError(http.StatusInternalServerError, "stream_unsupported",
@@ -136,8 +150,14 @@ func (a *API) streamTurn(w http.ResponseWriter, r *http.Request,
 		flusher.Flush()
 	}
 
-	message, err := run(func(delta string) error {
-		send("delta", map[string]string{"text": delta})
+	message, err := run(func(delta provider.Delta) error {
+		// The working-out gets its own event name: a client that only knows `delta` must not
+		// append it to the answer, because it is not what the model said.
+		if delta.Reasoning != "" {
+			send("reasoning", map[string]string{"text": delta.Reasoning})
+			return nil
+		}
+		send("delta", map[string]string{"text": delta.Text})
 		return nil
 	})
 	if errors.Is(err, service.ErrAwaitingInput) {

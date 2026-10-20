@@ -225,6 +225,21 @@ export type MessageRole = 'user' | 'assistant' | 'tool'
 // happened. `streaming` is a reply still arriving, `partial` one that was cut short.
 export type MessageStatus = 'streaming' | 'complete' | 'partial'
 
+/**
+ * How full the conversation's window is. `used` is what the endpoint reported for the last
+ * request; the three parts are that number apportioned by character share, because nothing in
+ * this process counts tokens.
+ */
+export interface ChatContext {
+  window: number
+  used: number
+  system: number
+  tools: number
+  conversation: number
+  /** False until a reply has reported usage — nothing is drawn before then. */
+  measured: boolean
+}
+
 export interface ChatMessage {
   id: string
   conversationId: string
@@ -239,6 +254,8 @@ export interface ChatMessage {
   provider: string
   reasoningEffort: ReasoningEffort
   contextWindow: number
+  /** The working-out a thinking model kept on its own channel. Absent when it did not think. */
+  reasoning?: string
   /** What this reply cost, as the endpoint reported it. Cached is part of the input. */
   usage: MessageUsage
   /** 1, -1, or 0 for nothing said. Withdrawing a rating is the absence of one. */
