@@ -226,6 +226,19 @@ export const MaximizeIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const SendIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M22 2 11 13" />
+    <path d="M22 2l-7 20-4-9-9-4Z" />
+  </Svg>
+)
+
+export const StopIcon = (props: IconProps) => (
+  <Svg stroke="none" {...props}>
+    <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
+  </Svg>
+)
+
 export const MinimizeIcon = (props: IconProps) => (
   <Svg {...props}>
     <polyline points="4 14 10 14 10 20" />

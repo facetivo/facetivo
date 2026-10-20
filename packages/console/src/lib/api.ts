@@ -183,6 +183,12 @@ export const api = {
   listConversations: () =>
     request<{ items: Conversation[] }>('/conversations'),
 
+  // A stop is a request against the conversation, not against the socket: the writer
+  // may be in another process, and the browser has no id for a reply that has not
+  // started yet. The stream itself ends once the writer notices.
+  cancelConversation: (id: string) =>
+    request<void>(`/conversations/${id}/cancel`, { method: 'POST' }),
+
   createConversation: (payload: CreateConversationPayload) =>
     request<{ conversation: Conversation }>('/conversations', {
       method: 'POST',

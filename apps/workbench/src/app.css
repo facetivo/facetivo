@@ -84,6 +84,7 @@
   --surface-primary: var(--white);
   --surface-primary-alt: var(--gray-50);
   --surface-secondary: var(--gray-50);
+  --surface-secondary-alt: var(--gray-200);
   --surface-tertiary: var(--gray-100);
   --surface-dialog: var(--white);
   --surface-popover: var(--surface-primary);
@@ -123,6 +124,7 @@
   --surface-primary: var(--gray-900);
   --surface-primary-alt: var(--gray-850);
   --surface-secondary: var(--gray-800);
+  --surface-secondary-alt: var(--gray-800);
   --surface-tertiary: var(--gray-700);
   --surface-dialog: var(--gray-875);
   --surface-popover: var(--surface-secondary);
@@ -533,7 +535,9 @@ body {
   background: rgb(var(--surface-canvas));
 }
 
-/* md:max-w-3xl xl:max-w-4xl, rounded-theme-surface-lg, on the composer surface. */
+/* md:max-w-3xl xl:max-w-4xl, rounded-theme-surface-lg, on the composer surface.
+ * The box holds two rows: the text, then the tool bar. It — not the textarea — is
+ * what gets resized, so the text stays borderless and can simply fill it. */
 .wb-composer {
   display: flex;
   width: 100%;
@@ -542,10 +546,11 @@ body {
   flex-direction: column;
   gap: var(--theme-space-compact);
   margin: 0 auto;
-  padding: var(--theme-space-normal);
+  padding: var(--theme-space-normal) var(--theme-space-normal) 0.5rem;
   border: 1px solid rgb(var(--border-light));
   border-radius: var(--theme-large-surface-radius);
   background: rgb(var(--surface-composer));
+  overflow: hidden;
 }
 
 @media (min-width: 1280px) {
@@ -554,10 +559,43 @@ body {
   }
 }
 
+/* The grip sits on the box's top edge, above the text. */
+.wb-composer-handle {
+  width: 100%;
+  max-width: var(--thread-max-width);
+  height: 10px;
+  flex-shrink: 0;
+  margin: 0 auto -4px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+@media (min-width: 1280px) {
+  .wb-composer-handle {
+    max-width: 56rem;
+  }
+}
+
+.wb-composer-handle::after {
+  content: '';
+  display: block;
+  width: 2.5rem;
+  height: 3px;
+  margin: 3px auto 0;
+  border-radius: 9999px;
+  background: rgb(var(--border-medium));
+  opacity: 0.55;
+  transition: opacity var(--theme-motion-fast) ease;
+}
+
+.wb-composer-handle:hover::after {
+  opacity: 1;
+}
+
 .wb-composer-input {
   width: 100%;
-  min-height: 1.5rem;
-  max-height: 12rem;
+  min-height: 2.5rem;
+  flex: 1;
   padding: 0;
   border: 0;
   background: none;
@@ -565,7 +603,8 @@ body {
   font: inherit;
   font-size: var(--markdown-font-size);
   line-height: 1.5;
-  resize: vertical;
+  resize: none;
+  overflow-y: auto;
   box-sizing: border-box;
 }
 
@@ -573,11 +612,69 @@ body {
   outline: none;
 }
 
+/* Tool row: context on the left, the conversation's own controls on the right. */
+.wb-composer-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.wb-composer-context {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 0.25rem;
+}
+
 .wb-composer-actions {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: flex-end;
   gap: var(--theme-space-compact);
+}
+
+/* One control, two meanings: the plane sends, the square stops. */
+.wb-send {
+  display: flex;
+  width: 2rem;
+  height: 2rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  background: rgb(var(--surface-submit));
+  color: rgb(var(--text-inverted));
+  cursor: pointer;
+  transition: background-color var(--theme-motion-fast) ease;
+}
+
+.wb-send:hover {
+  background: rgb(var(--surface-submit-hover));
+}
+
+.wb-send-stop,
+.wb-send-stop:disabled {
+  border-color: rgb(var(--border-medium));
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-primary));
+}
+
+.wb-send-stop:hover {
+  background: rgb(var(--surface-hover));
+}
+
+.wb-send:disabled:not(.wb-send-stop) {
+  background: rgb(var(--surface-secondary-alt));
+  color: rgb(var(--text-disabled));
+  cursor: not-allowed;
+}
+
+.wb-send-stop:disabled {
+  cursor: progress;
 }
 
 .wb-hint {
@@ -657,10 +754,10 @@ body {
   z-index: 30;
 }
 
+/* Portalled to <body> and fixed: the composer clips its own overflow, and a panel
+ * drawn inside it would be cut off at the box's edge. */
 .wb-popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
+  position: fixed;
   z-index: 31;
   display: flex;
   width: var(--theme-list-max-width, 20rem);

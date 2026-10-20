@@ -1,20 +1,23 @@
-# 流式对话协议 v1
+# Chat stream protocol v1
 
-工作台发一条消息、服务端流式回复这一段的线上契约。服务端实现在
-`server/internal/api/conversation_handlers.go`（`handleSendMessage`），
-客户端实现在 `apps/workbench/src/stream.ts`。
+The contract for one workbench turn: the browser posts a message, the server streams
+the reply back. Server side lives in `server/internal/api/conversation_handlers.go`
+(`handleSendMessage`); client side in `apps/workbench/src/stream.ts`.
 
-## 1. 原则
+## 1. Principles
 
-1. **服务端是唯一写入方**。浏览器不存消息，只把事件渲染出来；`done` 到达后
-   用服务端返回的整条消息替换本地拼出来的文本。
-2. **一次请求只有一条终态**。要么 `done`，要么 `error`，不会两个都来，也不会
-   终态之后再来事件。
-3. **线上能看到的，库里就有**。任何已经发给浏览器的文本，在连接断掉之后都必须
-   能从 `GET /api/conversations/{id}/messages` 读回来，否则刷新页面就是一次数据丢失。
-4. **事件名即语义**。`data` 里不再重复 `type` 字段，避免两处定义漂移。
+1. **The server is the only writer.** The browser stores no messages; it renders
+   events, and replaces its own concatenation with the stored message when `done`
+   arrives.
+2. **One terminal event per request.** Either `done` or `error` — never both, and
+   never anything after it.
+3. **What the wire showed, the database holds.** Any text already sent to the browser
+   must be readable from `GET /api/conversations/{id}/messages` after the connection
+   drops, or a page refresh is silent data loss.
+4. **The event name is the semantics.** No `type` field inside `data`; two
+   definitions of the same thing drift.
 
-## 2. 传输层
+## 2. Transport
 
 ```
 POST /api/conversations/{conversationId}/messages
@@ -24,7 +27,7 @@ Accept: text/event-stream
 {"content": "hello", "clientMessageId": "9f1c…"}
 ```
 
-响应：
+Response:
 
 ```
 HTTP/1.1 200 OK
@@ -35,41 +38,47 @@ X-Accel-Buffering: no
 X-Stream-Protocol: 1
 ```
 
-- 用 POST + SSE 而不是 `EventSource`：`EventSource` 发不了 body，也设不了
-  `Accept-Language`。浏览器侧用 `fetch` + `response.body.getReader()`。
-- `X-Accel-Buffering: no` 关掉 nginx 的响应缓冲，否则 delta 会被攒成整包。
-- 响应头一旦发出，**任何失败都只能用 `error` 事件表达**；HTTP 状态码只用于
-  流还没开始就失败的情况（见 §9）。
-- 响应不压缩。`Content-Encoding` 缺失是刻意的：压缩缓冲同样会吃掉分块。
+- POST + SSE rather than `EventSource`: `EventSource` cannot send a body, and cannot
+  set `Accept-Language`. The browser uses `fetch` + `response.body.getReader()`.
+- `X-Accel-Buffering: no` disables nginx's response buffering; without it deltas are
+  collected into one delivery.
+- Once the headers are out, **every failure must be an `error` event**. HTTP status
+  codes are only for a stream that never started (§9).
+- The response is not compressed. The missing `Content-Encoding` is deliberate:
+  compression buffers would swallow the framing.
 
-## 3. 分帧
+## 3. Framing
 
-W3C SSE 的子集：
+A subset of W3C SSE:
 
 ```
 event: <name>\n
-data: <单行 JSON>\n
+data: <single-line JSON>\n
 \n
 ```
 
-- `data` 恒为**一行** JSON。多行 `data:` 拼接不使用，客户端不必实现。
-- `id:` 字段 v1 不发，但客户端必须容忍（解析时忽略未知字段）。
-- 注释帧 `: ping` 用于心跳，**不是事件**，客户端必须跳过所有 `:` 开头的行。
-- 15 秒没有事件就发一次 `: ping`。多数反向代理的空闲超时是 60 秒，留出余量。
+- `data` is always **one line** of JSON. Multi-line `data:` joining is not used and
+  clients need not implement it.
+- `id:` is not sent in v1, but clients must tolerate it (ignore unknown fields).
+- A comment frame `: ping` is the heartbeat and **is not an event**; clients must skip
+  every line starting with `:`.
+- Send `: ping` after 15 seconds without an event. Most reverse proxies idle out at
+  60 seconds, which leaves margin.
 
-## 4. 事件
+## 4. Events
 
-| event | data | 次数 | 说明 |
+| event | data | count | meaning |
 | --- | --- | --- | --- |
-| `message.start` | `{messageId, conversationId, role, modelId, reasoningEffort, contextWindow, createdAt}` | 1 | 第一条。`messageId` 是这条回复的最终主键，客户端从这里拿到占位消息的身份 |
-| `delta` | `{text}` | 0..n | 正文增量。`text` 非空，客户端直接拼接 |
-| `usage` | `{promptTokens, completionTokens, totalTokens}` | 0..1 | 上游给了才发，位置在最后一个 `delta` 之后、终态之前 |
-| `done` | `{…message}` | 1 | 终态。`message` 是落库后的整条 assistant 消息（结构同 `GET /messages` 的 item） |
-| `error` | `{code, message, retryable}` | 1 | 终态。`message` 是给人看的文案，`code` 见表 §8 |
+| `message.start` | `{messageId, conversationId, role, modelId, reasoningEffort, contextWindow, createdAt}` | 1 | First frame. `messageId` is the reply's final primary key; the client takes the placeholder's identity from here |
+| `delta` | `{text}` | 0..n | Text increment. `text` is non-empty; the client appends it |
+| `usage` | `{promptTokens, completionTokens, totalTokens}` | 0..1 | Only when the upstream reports it; after the last `delta`, before the terminal |
+| `done` | `{…message}` | 1 | Terminal. `message` is the stored assistant row (same shape as an item from `GET /messages`) |
+| `error` | `{code, message, retryable}` | 1 | Terminal. `message` is for humans, `code` is from §8 |
 
-`reasoning`（推理过程增量）留到 v1.1，届时是新事件名，不复用 `delta`。
+`reasoning` (thinking increments) waits for v1.1 and will be its own event name, not a
+variant of `delta`.
 
-## 5. 时序与不变量
+## 5. Ordering and invariants
 
 ```
 message.start
@@ -78,86 +87,148 @@ message.start
   └─ done | error
 ```
 
-- `message.start` 必为第一帧，且只出现一次。
-- 终态（`done` / `error`）必为最后一帧，且只出现一次。
-- 所有 `delta.text` 顺序拼起来 == `done.message.content`，**除非**回复被中断
-  （§7），此时 `done.message.partial` 为 `true`。
-- `delta` 只在 `message.start` 之后、终态之前出现。
-- 空回复也算成功：`delta` 零次 + `done` 一次，`message.content` 为空串。
+- `message.start` is the first frame, exactly once.
+- The terminal (`done` / `error`) is the last frame, exactly once.
+- The concatenation of `delta.text` equals `done.message.content`, **unless** the
+  reply was interrupted (§7); then `done.message.status` is `partial`.
+- `delta` only appears after `message.start` and before the terminal.
+- An empty reply is still a success: zero `delta`, one `done`, `message.content` is
+  the empty string.
 
-## 6. 落库语义
+## 6. Persistence
 
-这是协议里最容易出错、也最必须写死的一段。
+This is the part that is easiest to get wrong and most needs to be pinned down.
 
-| 阶段 | 库里的状态 |
+`messages.seq` is the **conversation's offset**, like a broker offset: a thread's
+turns are numbered 1, 2, 3 and reads are always `ORDER BY seq`. Two rows created
+within the same second therefore do not sort by uuid.
+
+| Stage | What the database holds |
 | --- | --- |
-| 收到请求、上游调用之前 | user 消息已落库（含 `clientMessageId`）。上游失败也要留下用户说的话 |
-| `message.start` 之后、终态之前 | assistant 行尚未提交。此刻刷新页面看不到它 |
-| `done` | assistant 行按累积文本落库，`message` 原样回给客户端 |
-| 已有输出后出错 | assistant 行按**已收到的部分**落库，`status = 'partial'`，`error_code` 记下原因；此时发 `error` 而不是 `done` |
-| 一个 delta 都没有就出错 | 不落 assistant 行，只发 `error` |
+| Request received, before the upstream call | One transaction: allocate two offsets, insert the user row, insert an assistant placeholder with `status = 'streaming'` and empty content. The placeholder's id is the `messageId` of `message.start` |
+| While streaming | Every 250ms or 2KB, the text received so far becomes one `message_chunks(message_id, seq)` row. A dropped connection loses at most one flush window |
+| `done` | Compaction: one UPDATE writes the text and `status = 'complete'`, and the same transaction deletes that message's chunks. `done` carries this row |
+| Error after output | Same compaction, but `status = 'partial'` and `error_code` records why; `error` is sent instead of `done` |
+| Error before any delta | The placeholder is deleted (chunks cascade), and only `error` is sent |
+| The writing process dies | The row stays `streaming` and its chunks stay behind. A sweeper runs every 30 seconds over rows whose last flush is older than 2 minutes: with chunks it assembles them into `partial` (`error_code = 'stream_aborted'`), without chunks it deletes the row |
 
-因此 `messages` 表是唯一事实来源：断流之后客户端重新拉一次
-`GET /messages`，看到的和刚才流出去的内容一致。落库发生在 `message.start`
-之后，所以 `messageId` 在流开始时就确定、且等于最终的库内主键。
+Readers never see `streaming` rows: `GET /messages` filters them out, so another tab
+never shows a reply whose text does not exist yet.
 
-## 7. 中断与取消
+**The database is the authority, and the wire follows it.** A `delta` is emitted only
+after the flush that stored it, and carries exactly the text that flush wrote — the
+browser can never show a character the database does not already hold. The visible
+consequence: `delta` granularity is the flush window (250ms / 2KB), not the provider's
+token rate, so one event may carry several upstream tokens. A reader landing on the
+transcript between two flushes sees the same prefix the browser has.
 
-- 客户端要停止生成，直接 `AbortController.abort()` 掉这次 fetch。
-- 服务端从 `r.Context().Done()` 感知，取消上游请求，把已收到的部分按
-  `status = 'partial'` 落库，然后关流。**中断不会有终态事件**——连接已经断了，
-  发也没人收。
-- 因为中断不落终态，客户端在 abort 之后必须自己 refetch `GET /messages`，
-  不能假设本地拼的文本就是库里的内容。
+**Why compaction can be asynchronous**: on the normal path the text is still in the
+writer's memory, so one UPDATE is enough — no need to read the chunks back. The only
+case that needs assembling is a writer that is gone, and nobody is waiting on that
+result, so the sweeper does it on its own clock.
 
-## 8. 错误码
+**Concurrency**: `messages.version` is the optimistic lock. Compaction is
+`UPDATE … WHERE id = $1 AND version = $2 AND status = 'streaming'`; losing it means
+somebody else finished the turn, and the writer reads that row instead of overwriting
+it. The chunk primary key `(message_id, seq)` is the second gate: a second writer
+numbering from the same offset collides immediately instead of interleaving its text
+into the same reply.
 
-`error.code` 是稳定枚举，文案可以改，code 不能：
+## 7. Interruption and cancellation
 
-| code | 含义 | retryable |
+There are two different endings, and they are recorded differently.
+
+**The reader stops the reply.** The browser calls
+
+```
+POST /api/conversations/{conversationId}/cancel   → 204
+```
+
+which sets `messages.cancel_requested_at` on whatever is being written in that
+conversation. The writer polls that column every 500ms — including while the model has
+not produced a token yet, when no flush would ever look — and cancels its upstream call
+when it sees it. A closed socket is *not* the signal: a proxy can keep one alive, and
+once reads become polling there is no connection to close at all.
+
+The stream then ends on its own terms: with text already delivered, `done` carries the
+row with `status = 'partial'` and `error_code = 'user_cancelled'` — a stop is not a
+failure, so it is not an `error` event. With nothing delivered, the placeholder is
+dropped and an `error` with code `user_cancelled` is sent, which the client shows as
+nothing at all.
+
+**The client vanishes.** The request context is cancelled with the connection, so **the
+writes that finish a turn must use a context of their own** (`context.WithoutCancel`
+plus a timeout). Otherwise "write down the text that already arrived" is itself the
+thing that fails when the client leaves — which is exactly when it matters. The reply
+is compacted as `status = 'partial'` with `error_code = 'stream_aborted'`, and no
+terminal event is sent, because nobody is left to receive one.
+
+The distinction matters when reading history: `user_cancelled` means a person asked,
+`stream_aborted` means the writer disappeared.
+
+- The browser may still abort the fetch as a fallback when the cancel request cannot
+  land; that path degrades to `stream_aborted`.
+- After either ending the client must refetch `GET /messages`; its local text is not
+  proof of what was stored.
+
+## 8. Error codes
+
+`error.code` is a stable enum. Wording may change; codes may not.
+
+| code | meaning | retryable |
 | --- | --- | --- |
-| `upstream_unavailable` | 连不上上游（DNS/连接被拒/超时） | true |
-| `upstream_auth` | 上游 401/403，凭证失效 | false |
-| `upstream_rate_limited` | 上游 429 | true |
-| `upstream_rejected` | 上游 4xx/5xx 其它 | false |
-| `stream_aborted` | 客户端断开 | — |
-| `internal` | 本地故障（落库失败等） | true |
+| `upstream_unavailable` | Cannot reach the upstream (DNS, refused, timeout) | true |
+| `upstream_auth` | Upstream 401/403, credential rejected | false |
+| `upstream_rate_limited` | Upstream 429 | true |
+| `upstream_rejected` | Any other upstream 4xx/5xx | false |
+| `user_cancelled` | A reader pressed stop | — |
+| `stream_aborted` | The client disconnected, or the writer died | — |
+| `internal` | Local failure (for example a write) | true |
 
-`retryable` 只表示"重发**可能**成功"，不代表自动重试；是否重试由 UI 决定。
+`retryable` means "resending *may* work", not "retrying automatically"; the UI decides.
 
-## 9. 流开始之前就失败
+## 9. Failure before the stream starts
 
-这些走普通 HTTP JSON 错误（`{"error": {"code", "message", "fields"?}}`），
-响应体不是 SSE：
+These are ordinary HTTP JSON errors (`{"error": {"code", "message", "fields"?}}`), not
+SSE:
 
-| 情况 | 状态码 | code |
+| Case | Status | code |
 | --- | --- | --- |
-| 会话不存在或不属于当前用户 | 404 | `not_found` |
-| `content` 为空 | 422 | `validation_failed` |
-| 没有 `ai:conversations:*` 相关权限 | 403 | `forbidden` |
-| 上游凭证在调用前就知道无效 | 422 | `validation_failed` |
+| Conversation missing or not the caller's | 404 | `not_found` |
+| Empty `content` | 422 | `validation_failed` |
+| Missing the relevant `ai:conversations:*` capability | 403 | `forbidden` |
+| Upstream credential known to be invalid before the call | 422 | `validation_failed` |
 
-客户端必须先 `if (!response.ok)` 读 JSON 错误，再判断
-`response.headers.get('content-type')` 是不是 `text/event-stream`。
+The client must check `response.ok` and read the JSON first, then check that
+`response.headers.get('content-type')` is `text/event-stream`.
 
-## 10. 幂等
+## 10. Idempotency
 
-请求体的 `clientMessageId`（浏览器生成的 UUID）是幂等键：
+`clientMessageId` (a UUID the browser generates) in the request body is the
+idempotency key:
 
-- 同一个 `(conversationId, clientMessageId)` 重复提交，不追加第二条 user 消息，
-  直接按第一次的结果重放。
-- 数据库唯一索引 `(conversation_id, client_message_id)` 兜底并发。
-- 用途：网络抖动导致的重发、用户连点、浏览器重试。
+- Repeating the same `(conversationId, clientMessageId)` does not append a second user
+  message; the first result is replayed instead.
+- A unique index on `(conversation_id, client_message_id)` backstops concurrent
+  submissions.
+- Purpose: resends after a flaky network, double clicks, browser retries.
 
-## 11. 断线重连
+## 11. Reconnecting
 
-v1 **不续传**。理由：assistant 文本只在终态落库，要做 mid-stream 续传就得把
-每段 delta 也写进库或者放进一个可回放的缓冲，那是第二份事实来源，收益配不上
-复杂度。断线后客户端一律 refetch 全量 transcript。
+The data plane can already resume: every piece of a reply is in `message_chunks`, and
+`(message_id, seq)` is a replayable position —
+`GET /conversations/{id}/messages/{messageId}/chunks?after=` returns the tail.
 
-`id:` 字段留给 v1.1 的 `Last-Event-ID` 续传，届时事件需要带单调递增序号。
+The v1 **client still refetches the whole transcript** rather than resuming a stream
+across connections: after a reconnect, reading the database's actual state is easier
+to keep consistent than holding half a stream in the browser. Once `id:` sequencing
+lands, "attach to the reply that was cut off" becomes an explicit capability.
 
-## 12. 客户端状态机
+Note the semantic edge: the sweeper finalises a reply after 2 minutes of silence. A
+stream that really stopped that long reconnects to a finalised `partial`, not to a
+draft that can still be appended to.
+
+## 12. Client state machine
 
 ```
 idle ──send──▶ pending ──message.start──▶ streaming ──done──▶ settled
@@ -165,17 +236,19 @@ idle ──send──▶ pending ──message.start──▶ streaming ──do
                   └──────── error ───────────┴──▶ failed
 ```
 
-- `pending`：请求已发出，还没收到第一帧。此时输入框禁用，但**不要**渲染空回复气泡。
-- `streaming`：收到 `message.start` 后立刻插入占位消息（用 `messageId`），
-  后续 `delta` 追加到它。
-- `settled`：用 `done.message` 整条替换占位消息，然后 invalidate 会话列表。
-- `failed`：保留已渲染的文本（服务端可能已经落库为 partial），显示 `error.message`，
-  并在后台 refetch transcript 对齐。
-- 用户 abort：进入 `failed` 的分支，但不再显示错误提示，同样 refetch。
+- `pending`: the request is out, no frame yet. Disable the composer, but do **not**
+  render an empty reply bubble.
+- `streaming`: on `message.start`, insert the placeholder (keyed by `messageId`) and
+  append `delta` text to it.
+- `settled`: replace the placeholder with `done.message`, then invalidate the
+  conversation list.
+- `failed`: keep the rendered text (the server may have stored it as `partial`), show
+  `error.message`, and refetch the transcript in the background.
+- User abort: takes the `failed` branch without the error toast, and refetches too.
 
-## 13. 线上示例
+## 13. Wire examples
 
-成功：
+Success:
 
 ```
 event: message.start
@@ -191,10 +264,10 @@ event: usage
 data: {"promptTokens":18,"completionTokens":7,"totalTokens":25}
 
 event: done
-data: {"id":"4a1e…","conversationId":"99e2…","role":"assistant","content":"Hello from the mock endpoint.","modelId":"mock-large","reasoningEffort":"high","contextWindow":131072,"createdAt":"2026-10-20T05:20:07Z"}
+data: {"id":"4a1e…","conversationId":"99e2…","role":"assistant","seq":2,"content":"Hello from the mock endpoint.","status":"complete","modelId":"mock-large","reasoningEffort":"high","contextWindow":131072,"version":2,"createdAt":"2026-10-20T05:20:07Z"}
 ```
 
-连不上上游：
+Upstream unreachable:
 
 ```
 event: message.start
@@ -204,32 +277,42 @@ event: error
 data: {"code":"upstream_unavailable","message":"dial tcp 127.0.0.1:9911: connect: connection refused","retryable":true}
 ```
 
-## 14. 与当前实现的差异
+## 14. Progress
 
-现在线上跑的是三事件版本（`delta` / `done` / `error`），要变成上面的协议需要：
+**Landed**
 
-- 服务端
-  - `openai.go`：把上游 `usage` 从 chunk 里带出来（当前丢弃）；
-    上游的 `error` chunk（`choices: []` + `error` 字段）现在被 `continue` 吞掉了，
-    要映射成 §8 的 code。
-  - `conversations.go`：`Send` 拆成 `Begin`（落 user 消息、分配 assistant id、
-    发 `message.start`）+ `Finish`（落 assistant 行）；把 `emit func(string)`
-    换成 `emit(event, payload)`。
-  - 心跳：一个 15s ticker，在等上游首个 token 时也要发。
-  - `messages` 表加 `status`（`complete` / `partial`）、`error_code`、
-    `client_message_id`（+ 唯一索引）。
-- 客户端
-  - `stream.ts`：解析改成"按帧回调事件"，跳过 `:` 注释；`onEvent` 换成
-    `onStart` / `onDelta` / `onUsage` / `onDone` / `onError`。
-  - `Workbench.tsx`：按 §12 的状态机渲染，abort 后 refetch。
-- 测试
-  - mock 上游补 usage 和 error chunk 两种响应；`server/test/smoke.py` 增加
-    "中途断开后 transcript 与流一致"的用例。
+- Message model: `messages` gained `seq` / `status` / `error_code` / `version`, plus
+  `message_chunks` and `conversations.next_message_seq`
+  (migration `20261020084700_message_seq_and_chunks.sql`).
+- Streaming writes: `Send` became `BeginTurn` (allocate offsets, insert the user row
+  and the assistant placeholder in one transaction) → a chunk every 250ms/2KB →
+  `CompactMessage` writes the text and drops the chunks.
+- Interrupted turns: the finishing writes run on `context.WithoutCancel`, so a client
+  that disconnects still gets its text stored; a vanished process is handled by the
+  sweeper every 30 seconds.
+- Concurrency: `messages.version` optimistic lock plus the `(message_id, seq)`
+  primary key.
+- Reads: `GET /messages` orders by `seq` and filters out `streaming` placeholders.
 
-## 15. v1 非目标
+**Still to do**
 
-- 工具调用 / function calling 的流式结构
-- 一条用户消息产生多条候选回复（`n > 1`）与分支
-- artifacts 的增量推送
-- mid-stream 续传（§11）
-- 多实例下的 stream 定位（broker / sticky）
+- Event layer: `message.start` (the `messageId` now genuinely exists), `usage`, the
+  15-second heartbeat, and turning `emit func(string)` into `emit(event, payload)`.
+- Cancelling by message id: the endpoint is conversation-scoped today because the
+  browser has no id for a reply that has not started; `message.start` makes the id
+  available and the scope narrower.
+- `openai.go`: the upstream `usage` and error chunks are still discarded; they need
+  mapping onto §8's codes.
+- `client_message_id` and its unique index (idempotency, §10).
+- Client: the §12 state machine (separating `pending` from `streaming`), refetch after
+  abort, and the §11 resume surface.
+- Tests: mock upstream gains `usage` and error chunks; `server/test/smoke.py` gains a
+  "transcript matches the stream after a mid-stream disconnect" case.
+
+## 15. Non-goals for v1
+
+- Streaming structures for tool calls / function calling
+- More than one candidate reply per user message (`n > 1`) and branching
+- Incremental artifact pushes
+- Mid-stream resume in the client (§11)
+- Locating a stream across instances (broker / sticky sessions)
