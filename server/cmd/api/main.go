@@ -16,6 +16,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/api"
 	"github.com/facetivo/facetivo/server/internal/auth"
 	"github.com/facetivo/facetivo/server/internal/config"
+	"github.com/facetivo/facetivo/server/internal/datasource"
 	"github.com/facetivo/facetivo/server/internal/db"
 	"github.com/facetivo/facetivo/server/internal/secret"
 	"github.com/facetivo/facetivo/server/internal/service"
@@ -71,6 +72,14 @@ func main() {
 	providers := service.NewProviderService(userStore, cipher)
 	conversations := service.NewConversationService(userStore, providers)
 
+	// One pool for every data source the platform talks to. Connections are
+	// opened server-side and reused while the row is unchanged; the sweep keeps a
+	// data source nobody touches from holding a socket open on someone else's
+	// database.
+	sourcePool := datasource.NewPool(5*time.Minute, 4)
+	defer sourcePool.Close()
+	datasources := service.NewDataSourceService(userStore, cipher, sourcePool)
+
 	// A stream that dies leaves its reply half-written: the row was reserved when the
 	// turn opened, and the text lands in chunks. Compaction is the writer's job, so a
 	// writer that is gone is nobody's job — hence a sweep. Every process runs it; the
@@ -86,10 +95,11 @@ func main() {
 				count, err := conversations.SweepStaleReplies(ctx, 2*time.Minute)
 				if err != nil {
 					logger.Error("sweep interrupted replies", "error", err)
-					continue
-				}
-				if count > 0 {
+				} else if count > 0 {
 					logger.Info("compacted interrupted replies", "count", count)
+				}
+				if closed := sourcePool.Sweep(); closed > 0 {
+					logger.Info("closed idle data source connections", "count", closed)
 				}
 			}
 		}
@@ -110,7 +120,7 @@ func main() {
 
 	server := &http.Server{
 		Addr: cfg.Addr,
-		Handler: api.New(cfg, users, groups, roles, providers, conversations,
+		Handler: api.New(cfg, users, groups, roles, providers, datasources, conversations,
 			service.NewMemoryService(userStore), service.NewNoteService(userStore),
 			issuer).Router(),
 		ReadHeaderTimeout: 10 * time.Second,

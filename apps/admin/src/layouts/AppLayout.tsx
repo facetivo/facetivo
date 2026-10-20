@@ -12,6 +12,7 @@ import {
   OverviewIcon,
   ProviderIcon,
   BrandMark,
+  DatabaseIcon,
   SunIcon,
   UsersIcon,
 } from '@console/components/icons'
@@ -47,6 +48,12 @@ const navigation: { label: MessageKey | null; items: NavEntry[] }[] = [
     label: 'nav.ai',
     items: [
       { to: '/providers', key: 'nav.providers', icon: <ProviderIcon size={16} /> },
+    ],
+  },
+  {
+    label: 'nav.data',
+    items: [
+      { to: '/datasources', key: 'nav.datasources', icon: <DatabaseIcon size={16} /> },
     ],
   },
 ]

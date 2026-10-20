@@ -171,6 +171,66 @@ check("username not reusable", call("POST", "/users", {"name": "QA Again", "user
 call("DELETE", f"/users/{bare['user']['id']}?version=1", None, token)
 call("DELETE", f"/users/{peer_id}?version=1", None, token)
 
+# Data sources: the connection is opened server-side, so the only thing the test
+# needs is a database the API itself can reach — the one it already uses.
+status, dialects = call("GET", "/datasources/dialects", None, token)
+check("dialects", status, 200)
+by_key = {d["key"]: d for d in dialects["items"]} if dialects else {}
+check("mysql family shares the mysql driver",
+      [by_key[k]["driver"] for k in ("mysql", "starrocks", "doris") if k in by_key],
+      ["mysql", "mysql", "mysql"])
+check("starrocks default port", by_key.get("starrocks", {}).get("defaultPort"), 9030)
+check("clickhouse default port", by_key.get("clickhouse", {}).get("defaultPort"), 9000)
+
+source = {
+    "slug": "smoke-pg-" + stamp,
+    "name": "Smoke Postgres",
+    "engine": "postgresql",
+    "host": "127.0.0.1",
+    "port": 5432,
+    "database": "facetivo",
+    "username": "facetivo",
+    "password": "facetivo",
+}
+status, made = call("POST", "/datasources", source, token)
+check("create data source", status, 201)
+sid = made["dataSource"]["id"] if made else ""
+check("password never returned", "password" in (made or {}).get("dataSource", {}), False)
+check("password hint returned", bool(made and made["dataSource"]["passwordHint"]), True)
+check("duplicate data source slug", call("POST", "/datasources", source, token)[0], 422)
+check("unknown engine", call("POST", "/datasources", {**source, "slug": "smoke-or-" + stamp, "engine": "oracle"}, token)[0], 422)
+check("host as url", call("POST", "/datasources", {**source, "slug": "smoke-url-" + stamp, "host": "https://db.internal"}, token)[0], 422)
+
+status, probe = call("POST", f"/datasources/{sid}/test", None, token)
+check("test stored connection", status, 200)
+check("stored connection reachable", probe.get("ok") if probe else None, True)
+check("engine reported its version", bool(probe and probe.get("server")), True)
+
+# Nothing is listening on 9030 here, so a StarRocks probe is expected to fail —
+# and a failure is still a 200: the caller asked a question and got an answer.
+status, failing = call("POST", "/datasources/test",
+                       {"engine": "starrocks", "host": "127.0.0.1", "database": "app", "username": "root"}, token)
+check("draft probe answers", status, 200)
+check("draft probe reports failure", failing.get("ok") if failing else None, False)
+check("draft probe keeps the driver's words", "connection refused" in (failing or {}).get("error", ""), True)
+
+check("stale data source version", call("PATCH", f"/datasources/{sid}", {"expectedVersion": 99, "name": "Stale"}, token)[0], 409)
+status, moved = call("PATCH", f"/datasources/{sid}", {"expectedVersion": 1, "engine": "postgresql", "port": 0}, token)
+check("update data source", status, 200)
+check("omitted port falls back to the engine default", moved["dataSource"]["port"] if moved else None, 5432)
+check("list data sources", call("GET", "/datasources?q=smoke-pg", None, token)[0], 200)
+check("delete data source", call("DELETE", f"/datasources/{sid}?version=2", None, token)[0], 204)
+check("deleted data source gone", call("GET", f"/datasources/{sid}", None, token)[0], 404)
+
+# Connections are a management-plane concern; a member has no business opening one.
+member = "srcdata" + stamp
+status, plain = call("POST", "/users", {"name": "Source Member", "username": member, "password": "qa-password", "role": "member"}, token)
+status, plain_session = call("POST", "/auth/login", {"identifier": member, "password": "qa-password"})
+plain_token = plain_session["token"] if plain_session else ""
+check("member cannot create data source", call("POST", "/datasources", {**source, "slug": "smoke-m-" + stamp}, plain_token)[0], 403)
+check("member cannot test a data source", call("POST", "/datasources/test", {"engine": "mysql", "host": "127.0.0.1", "database": "app", "username": "root"}, plain_token)[0], 403)
+call("DELETE", f"/users/{plain['user']['id']}?version=1", None, token)
+
 failed = [r for r in results if not r[3]]
 print(f"\n{len(results) - len(failed)}/{len(results)} passed")
 raise SystemExit(1 if failed else 0)

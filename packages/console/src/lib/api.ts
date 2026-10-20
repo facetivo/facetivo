@@ -1,8 +1,12 @@
 import type {
+  CreateDataSourcePayload,
   CreateGroupPayload,
   CreateProviderPayload,
   CreateRolePayload,
   CreateUserPayload,
+  DataSource,
+  DataSourceProbe,
+  Dialect,
   Group,
   GroupListQuery,
   HealthInfo,
@@ -20,6 +24,8 @@ import type {
   RemoteModel,
   Permission,
   RoleInfo,
+  TestDataSourcePayload,
+  UpdateDataSourcePayload,
   UpdateGroupPayload,
   UpdateProviderPayload,
   UpdateRolePayload,
@@ -180,6 +186,41 @@ export const api = {
 
   discoverDraft: (payload: { baseUrl: string; apiKey?: string; providerId?: string }) =>
     request<{ items: RemoteModel[] }>('/providers/discover', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // A database the platform can reach but does not own: listed and edited here, and probed
+  // through the server, which is the only side that ever opens a socket to it.
+  listDataSources: (query: { q?: string; page?: number; pageSize?: number }) =>
+    request<Paginated<DataSource>>(`/datasources${toQuery({ ...query })}`),
+
+  // What the server can open. The console draws its engine picker from this, so
+  // a dialect added server-side shows up without a console change.
+  dialects: () => request<{ items: Dialect[] }>('/datasources/dialects'),
+
+  createDataSource: (payload: CreateDataSourcePayload) =>
+    request<{ dataSource: DataSource }>('/datasources', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateDataSource: (id: string, payload: UpdateDataSourcePayload) =>
+    request<{ dataSource: DataSource }>(`/datasources/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteDataSource: (id: string, version: number) =>
+    request<void>(`/datasources/${id}${toQuery({ version })}`, { method: 'DELETE' }),
+
+  testDataSource: (id: string) =>
+    request<DataSourceProbe>(`/datasources/${id}/test`, { method: 'POST' }),
+
+  // Probes a connection that is not saved yet, so a form can be checked first.
+  // An empty password with a dataSourceId reuses the stored one.
+  testDataSourceDraft: (payload: TestDataSourcePayload) =>
+    request<DataSourceProbe>('/datasources/test', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
