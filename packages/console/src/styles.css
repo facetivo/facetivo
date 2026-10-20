@@ -1966,6 +1966,58 @@ select:focus-visible {
   cursor: not-allowed;
 }
 
+/* A setting inside the menu: a label, then the options as one segmented control — one
+   inset track, one raised chip for the current value. Separate bordered buttons read as
+   three little commands instead of one choice. */
+.menu-select {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.5rem 0.6rem;
+}
+
+.menu-select-label {
+  color: var(--cui-color-text-muted);
+  font-size: 0.75rem;
+}
+
+.menu-select-options {
+  display: flex;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 0.5rem;
+  background: var(--cui-color-background-muted);
+  box-shadow: inset 0 0 0 1px var(--cui-color-stroke-default);
+}
+
+/* `1 0 auto`: an option grows to share the track but never shrinks below its own label, so
+   the panel widens instead of the text turning into "Syst…". */
+.menu-select-option {
+  flex: 1 0 auto;
+  height: 1.6rem;
+  padding: 0 0.45rem;
+  border: 0;
+  border-radius: 0.4rem;
+  background: transparent;
+  color: var(--cui-color-text-muted);
+  font: inherit;
+  font-size: 0.75rem;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.menu-select-option:hover {
+  color: var(--cui-color-text-default);
+}
+
+.menu-select-option[aria-pressed='true'] {
+  background: var(--cui-color-background-panel);
+  color: var(--cui-color-text-default);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.14);
+}
+
 .menu-item-danger {
   color: var(--cui-color-accent-danger);
 }

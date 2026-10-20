@@ -259,6 +259,14 @@ export function Drawer({ open, onClose, title, description, children, footer }: 
   )
 }
 
+/** A labelled set of options inside a menu: a setting, not a command. */
+export interface MenuSelect {
+  label: string
+  value: string
+  options: { value: string; label: string }[]
+  onChange: (value: string) => void
+}
+
 export interface MenuItem {
   label: string
   icon?: ReactNode
@@ -270,12 +278,14 @@ export interface MenuItem {
 export function Menu({
   label,
   items,
+  selects = [],
   trigger,
   header,
   panelWidth = 184,
 }: {
   label: string
   items: MenuItem[]
+  selects?: MenuSelect[]
   trigger?: ReactNode
   header?: ReactNode
   panelWidth?: number
@@ -291,12 +301,17 @@ export function Menu({
   useEffect(() => {
     if (!open) return
 
+    // Placed from the panel's own height, not from a guess: a menu that grows (a setting
+    // row, a longer label) has to open upward when the room below it has run out, which is
+    // the normal case for a trigger at the bottom of the window.
     const place = () => {
       const rect = buttonRef.current?.getBoundingClientRect()
       if (!rect) return
       const width = menuRef.current?.offsetWidth ?? panelWidth
+      const height = menuRef.current?.offsetHeight ?? 160
+      const below = rect.bottom + 4 + height <= window.innerHeight - 8
       setPosition({
-        top: Math.min(rect.bottom + 4, window.innerHeight - 150),
+        top: below ? rect.bottom + 4 : Math.max(8, rect.top - 4 - height),
         left: Math.max(8, rect.right - width),
       })
     }
@@ -352,6 +367,24 @@ export function Menu({
               style={{ top: position.top, left: position.left }}
             >
               {header ? <div className="menu-panel-header">{header}</div> : null}
+              {selects.map((select) => (
+                <div className="menu-select" key={select.label}>
+                  <span className="menu-select-label">{select.label}</span>
+                  <div className="menu-select-options" role="group" aria-label={select.label}>
+                    {select.options.map((option) => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        className="menu-select-option"
+                        aria-pressed={option.value === select.value}
+                        onClick={() => select.onChange(option.value)}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
               {items.map((item) => (
                 <button
                   key={item.label}

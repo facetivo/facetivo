@@ -28,6 +28,7 @@ import Thinking from '../components/Thinking'
 import MessageActions from '../components/MessageActions'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
+import { useTheme, type ThemeChoice } from '@console/state/theme'
 import type {
   ChatMessage,
   Conversation,
@@ -80,8 +81,9 @@ function optimisticUser(
 }
 
 export function WorkbenchPage() {
-  const { t, errorText } = useI18n()
+  const { t, errorText, locale, setLocale } = useI18n()
   const { can, user, logout } = useAuth()
+  const { choice: themeChoice, setChoice: setThemeChoice } = useTheme()
   const { push } = useToast()
   const queryClient = useQueryClient()
 
@@ -706,6 +708,7 @@ export function WorkbenchPage() {
             {user ? (
               <Menu
                 label={t('layout.accountMenu')}
+                panelWidth={232}
                 trigger={<Avatar name={user.name} size={28} plain />}
                 header={
                   <>
@@ -713,6 +716,26 @@ export function WorkbenchPage() {
                     <p className="menu-panel-header-meta">{user.email || `@${user.username}`}</p>
                   </>
                 }
+                selects={[
+                  {
+                    label: t('layout.language'),
+                    value: locale,
+                    options: [
+                      { value: 'zh', label: '中文' },
+                      { value: 'en', label: 'English' },
+                    ],
+                    onChange: (value) => setLocale(value as typeof locale),
+                  },
+                  {
+                    label: t('layout.appearance'),
+                    value: themeChoice,
+                    options: [
+                      { value: 'light', label: t('layout.themeLight') },
+                      { value: 'dark', label: t('layout.themeDark') },
+                    ],
+                    onChange: (value) => setThemeChoice(value as ThemeChoice),
+                  },
+                ]}
                 items={[
                   {
                     label: t('layout.signOut'),
