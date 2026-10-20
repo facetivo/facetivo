@@ -173,28 +173,125 @@ func (c Client) Chat(ctx context.Context, model, prompt string, maxTokens int) (
 	return decoded.Choices[0].Message.Content, nil
 }
 
-// ChatMessage is one turn sent upstream.
+// ChatMessage is one turn sent upstream. A tool result names the call it answers; an
+// assistant turn may carry the calls it asked for and no text at all.
+//
+// It is not what goes on the wire — see encodeMessages — because the wire spells a call
+// as an object around a function and an endpoint rejects anything else.
 type ChatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string
+	Content    string
+	Reasoning  string
+	ToolCalls  []domain.ToolCall
+	ToolCallID string
 }
 
-// ChatOptions carries the tier the conversation was started at.
+// wireMessage is one entry of the `messages` array. `content` is omitted rather than sent
+// empty: an assistant turn that says nothing carries its calls instead, and an endpoint
+// reading `"content": ""` beside them calls the turn empty.
+type wireMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content,omitempty"`
+	// Reasoning is a pointer because its absence and its emptiness mean different things:
+	// a vendor in thinking mode accepts `"reasoning_content": ""` and refuses a turn that
+	// leaves the field out altogether, even when the model thought nothing.
+	Reasoning  *string        `json:"reasoning_content,omitempty"`
+	ToolCalls  []wireToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string         `json:"tool_call_id,omitempty"`
+}
+
+type wireToolCall struct {
+	ID       string           `json:"id"`
+	Type     string           `json:"type"`
+	Function wireFunctionCall `json:"function"`
+}
+
+type wireFunctionCall struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// encodeMessages turns our transcript into the shape an endpoint accepts.
+//
+// Two things it will not send, both of which are refused outright rather than ignored:
+// an assistant turn with neither text nor calls ("content or tool_calls must be set"),
+// and a call whose arguments are not a JSON object — a model that asked for a tool with
+// no arguments leaves the string empty, which is not JSON.
+//
+// echoReasoning is the third rule and the one with no way around it: a thinking model
+// asks to have its own working-out handed back on every assistant turn of a request that
+// carries tools, and refuses the turn that omits it even when it thought nothing. So the
+// field goes out empty rather than absent — see wireMessage.
+func encodeMessages(messages []ChatMessage, echoReasoning bool) []wireMessage {
+	encoded := make([]wireMessage, 0, len(messages))
+	for _, message := range messages {
+		assistant := message.Role == string(domain.RoleAssistant)
+		if assistant && message.Content == "" && len(message.ToolCalls) == 0 {
+			continue
+		}
+		item := wireMessage{
+			Role:       message.Role,
+			Content:    message.Content,
+			ToolCallID: message.ToolCallID,
+		}
+		if assistant && (echoReasoning || message.Reasoning != "") {
+			reasoning := message.Reasoning
+			item.Reasoning = &reasoning
+		}
+		for _, call := range message.ToolCalls {
+			// A call with no arguments leaves the string empty, and a model that wrote
+			// broken JSON leaves something worse. Neither is a JSON object, and the
+			// endpoint refuses the whole request over one of them — repairing the
+			// arguments loses less than losing the turn.
+			arguments := strings.TrimSpace(call.Arguments)
+			if arguments == "" || !json.Valid([]byte(arguments)) {
+				arguments = "{}"
+			}
+			item.ToolCalls = append(item.ToolCalls, wireToolCall{
+				ID:       call.ID,
+				Type:     "function",
+				Function: wireFunctionCall{Name: call.Name, Arguments: arguments},
+			})
+		}
+		encoded = append(encoded, item)
+	}
+	return encoded
+}
+
+// ChatOptions carries the tier the conversation was started at and the tools the model
+// is allowed to call.
 type ChatOptions struct {
 	MaxTokens       int
 	ReasoningEffort string
+	Tools           []domain.ToolSpec
+}
+
+// StreamResult is what one upstream call produced. Text and tool calls can both be
+// non-empty: a model may say something and then ask for a tool in the same step.
+//
+// Reasoning is the working-out a thinking model streams on a channel of its own. It is not
+// forwarded as text — it is not what the model said — but it is kept, because the vendor
+// requires it back on the assistant turn before it will continue a tool call.
+type StreamResult struct {
+	Text      string
+	Reasoning string
+	ToolCalls []domain.ToolCall
+	Usage     domain.Usage
 }
 
 // Stream sends a completion and reports each content delta as it arrives. The
 // caller decides what to do with them — the workbench forwards them to the browser
 // and accumulates the same text for storage.
-func (c Client) Stream(ctx context.Context, model string, messages []ChatMessage, opts ChatOptions, emit func(string) error) (string, error) {
+func (c Client) Stream(ctx context.Context, model string, messages []ChatMessage, opts ChatOptions, emit func(string) error) (StreamResult, error) {
 	url := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/") + "/chat/completions"
 
 	payload := map[string]any{
 		"model":    model,
-		"messages": messages,
+		"messages": encodeMessages(messages, len(opts.Tools) > 0),
 		"stream":   true,
+		// Without this a streaming endpoint reports no tokens at all: the usage object only
+		// rides along when it is asked for.
+		"stream_options": map[string]any{"include_usage": true},
 	}
 	if opts.MaxTokens > 0 {
 		payload["max_tokens"] = opts.MaxTokens
@@ -202,14 +299,29 @@ func (c Client) Stream(ctx context.Context, model string, messages []ChatMessage
 	if opts.ReasoningEffort != "" {
 		payload["reasoning_effort"] = opts.ReasoningEffort
 	}
+	if len(opts.Tools) > 0 {
+		tools := make([]map[string]any, 0, len(opts.Tools))
+		for _, tool := range opts.Tools {
+			tools = append(tools, map[string]any{
+				"type": "function",
+				"function": map[string]any{
+					"name":        tool.Name,
+					"description": tool.Description,
+					"parameters":  tool.Parameters,
+				},
+			})
+		}
+		payload["tools"] = tools
+		payload["tool_choice"] = "auto"
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return "", err
+		return StreamResult{}, err
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return "", fmt.Errorf("build request: %w", err)
+		return StreamResult{}, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
@@ -220,20 +332,47 @@ func (c Client) Stream(ctx context.Context, model string, messages []ChatMessage
 	client := &http.Client{Timeout: 0}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("call %s: %w", req.URL.Host, err)
+		return StreamResult{}, fmt.Errorf("call %s: %w", req.URL.Host, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return "", &UpstreamError{Status: resp.StatusCode, Body: truncate(raw, 400)}
+		return StreamResult{}, &UpstreamError{Status: resp.StatusCode, Body: truncate(raw, 400)}
 	}
 
 	var (
-		acc     strings.Builder
-		scanner = bufio.NewScanner(resp.Body)
+		scanning struct {
+			text      strings.Builder
+			reasoning strings.Builder
+			calls     map[int]*domain.ToolCall
+			ordered   []int
+			usage     domain.Usage
+		}
 	)
+	scanning.calls = map[int]*domain.ToolCall{}
+
+	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
+	collect := func() []domain.ToolCall {
+		if len(scanning.ordered) == 0 {
+			return nil
+		}
+		out := make([]domain.ToolCall, 0, len(scanning.ordered))
+		for _, index := range scanning.ordered {
+			out = append(out, *scanning.calls[index])
+		}
+		return out
+	}
+	finish := func(err error) (StreamResult, error) {
+		return StreamResult{
+			Text:      scanning.text.String(),
+			Reasoning: scanning.reasoning.String(),
+			ToolCalls: collect(),
+			Usage:     scanning.usage,
+		}, err
+	}
+
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line, "data:") {
@@ -246,24 +385,98 @@ func (c Client) Stream(ctx context.Context, model string, messages []ChatMessage
 		var chunk struct {
 			Choices []struct {
 				Delta struct {
-					Content string `json:"content"`
+					Content   string `json:"content"`
+					Reasoning string `json:"reasoning_content"`
+					// Some endpoints spell the same channel without the suffix.
+					ReasoningAlso string `json:"reasoning"`
+					ToolCalls     []struct {
+						Index    int    `json:"index"`
+						ID       string `json:"id"`
+						Function struct {
+							Name      string `json:"name"`
+							Arguments string `json:"arguments"`
+						} `json:"function"`
+					} `json:"tool_calls"`
 				} `json:"delta"`
 			} `json:"choices"`
+			// Usage arrives on a chunk of its own, with no choices in it — so it has to be
+			// read before the empty-choices check, not after.
+			Usage *struct {
+				PromptTokens     int `json:"prompt_tokens"`
+				CompletionTokens int `json:"completion_tokens"`
+				PromptDetails    struct {
+					CachedTokens     int `json:"cached_tokens"`
+					CacheWriteTokens int `json:"cache_write_tokens"`
+				} `json:"prompt_tokens_details"`
+				// DeepSeek reports the cache by hits rather than by details; Anthropic-style
+				// endpoints report what was written to the cache under a name of their own.
+				CacheHitTokens       int `json:"prompt_cache_hit_tokens"`
+				CacheCreationTokens  int `json:"cache_creation_input_tokens"`
+				CacheWriteTokensAlso int `json:"cache_write_tokens"`
+			} `json:"usage"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			continue
 		}
-		if len(chunk.Choices) == 0 || chunk.Choices[0].Delta.Content == "" {
+		if chunk.Usage != nil {
+			cached := chunk.Usage.PromptDetails.CachedTokens
+			if chunk.Usage.CacheHitTokens > cached {
+				cached = chunk.Usage.CacheHitTokens
+			}
+			written := chunk.Usage.PromptDetails.CacheWriteTokens
+			if chunk.Usage.CacheCreationTokens > written {
+				written = chunk.Usage.CacheCreationTokens
+			}
+			if chunk.Usage.CacheWriteTokensAlso > written {
+				written = chunk.Usage.CacheWriteTokensAlso
+			}
+			scanning.usage = domain.Usage{
+				PromptTokens:     chunk.Usage.PromptTokens,
+				CompletionTokens: chunk.Usage.CompletionTokens,
+				CachedTokens:     cached,
+				CacheWriteTokens: written,
+			}
+		}
+		if len(chunk.Choices) == 0 {
 			continue
 		}
-		delta := chunk.Choices[0].Delta.Content
-		acc.WriteString(delta)
-		if err := emit(delta); err != nil {
-			return acc.String(), err
+		delta := chunk.Choices[0].Delta
+
+		// Calls arrive as fragments keyed by index: the name lands once, the arguments
+		// stream in pieces that only mean anything concatenated.
+		for _, fragment := range delta.ToolCalls {
+			entry, ok := scanning.calls[fragment.Index]
+			if !ok {
+				entry = &domain.ToolCall{}
+				scanning.calls[fragment.Index] = entry
+				scanning.ordered = append(scanning.ordered, fragment.Index)
+			}
+			if fragment.ID != "" {
+				entry.ID = fragment.ID
+			}
+			if fragment.Function.Name != "" {
+				entry.Name = fragment.Function.Name
+			}
+			entry.Arguments += fragment.Function.Arguments
+		}
+
+		// The working-out is kept, not forwarded: it is not part of what the model said.
+		if delta.Reasoning != "" {
+			scanning.reasoning.WriteString(delta.Reasoning)
+		} else if delta.ReasoningAlso != "" {
+			scanning.reasoning.WriteString(delta.ReasoningAlso)
+		}
+
+		if delta.Content == "" {
+			continue
+		}
+		scanning.text.WriteString(delta.Content)
+		if err := emit(delta.Content); err != nil {
+			return finish(err)
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return acc.String(), fmt.Errorf("read stream: %w", err)
+		return finish(fmt.Errorf("read stream: %w", err))
 	}
-	return acc.String(), nil
+	return finish(nil)
 }

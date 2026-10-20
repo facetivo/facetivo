@@ -126,8 +126,9 @@ func (s *Store) TouchConversation(ctx context.Context, id string) error {
 	return err
 }
 
-const messageColumns = `id, conversation_id, role, seq, content, status, error_code,
-	model_id, reasoning_effort, context_window, version, created_at`
+const messageColumns = `id, conversation_id, role, seq, tool_call_id, content, reasoning, status,
+	error_code, provider, model_id, reasoning_effort, context_window, prompt_tokens,
+	completion_tokens, cached_tokens, cache_write_tokens, version, created_at`
 
 func (s *Store) Messages(ctx context.Context, conversationID string) ([]domain.Message, error) {
 	// A `streaming` row is a reply still being written; its text is in message_chunks
@@ -158,6 +159,68 @@ func (s *Store) GetMessage(ctx context.Context, id string) (*domain.Message, err
 	return scanMessage(row)
 }
 
+// MessageConversation is which thread a message belongs to — the only thing a rating needs
+// before it can ask whether this person is allowed to give one.
+func (s *Store) MessageConversation(ctx context.Context, messageID string) (string, error) {
+	var conversationID string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT conversation_id FROM messages WHERE id = $1`, messageID).Scan(&conversationID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("read message conversation: %w", err)
+	}
+	return conversationID, nil
+}
+
+// Feedback is what this reader said about the replies in a conversation. One query for the
+// thread rather than one per message: the transcript is read whole, so its opinions are too.
+func (s *Store) Feedback(ctx context.Context, conversationID, userID string) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT f.message_id, f.rating
+		FROM message_feedback f
+		JOIN messages m ON m.id = f.message_id
+		WHERE m.conversation_id = $1 AND f.user_id = $2`, conversationID, userID)
+	if err != nil {
+		return nil, fmt.Errorf("read feedback: %w", err)
+	}
+	defer rows.Close()
+
+	ratings := map[string]int{}
+	for rows.Next() {
+		var messageID string
+		var rating int
+		if err := rows.Scan(&messageID, &rating); err != nil {
+			return nil, fmt.Errorf("scan feedback: %w", err)
+		}
+		ratings[messageID] = rating
+	}
+	return ratings, rows.Err()
+}
+
+// SetFeedback records a rating, or withdraws it when rating is 0. Withdrawing deletes the
+// row rather than storing a third state: "no opinion" is the absence of one.
+func (s *Store) SetFeedback(ctx context.Context, messageID, userID string, rating int) error {
+	if rating == 0 {
+		_, err := s.db.ExecContext(ctx,
+			`DELETE FROM message_feedback WHERE message_id = $1 AND user_id = $2`, messageID, userID)
+		if err != nil {
+			return fmt.Errorf("withdraw feedback: %w", err)
+		}
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO message_feedback (message_id, user_id, rating)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (message_id, user_id) DO UPDATE SET rating = EXCLUDED.rating`,
+		messageID, userID, rating)
+	if err != nil {
+		return fmt.Errorf("record feedback: %w", err)
+	}
+	return nil
+}
+
 // BeginTurn opens one exchange in a single transaction: it hands out the next two
 // offsets, stores what the user said, and reserves the assistant row the reply will
 // be written into. The reservation is what gives the stream a stable message id from
@@ -170,11 +233,14 @@ func (s *Store) BeginTurn(ctx context.Context, user domain.Message) (*domain.Mes
 	defer tx.Rollback()
 
 	var next int64
+	var provider string
 	err = tx.QueryRowContext(ctx, `
 		UPDATE conversations
 		SET next_message_seq = next_message_seq + 2, updated_at = now()
 		WHERE id = $1
-		RETURNING next_message_seq`, user.ConversationID).Scan(&next)
+		RETURNING next_message_seq,
+		          COALESCE((SELECT name FROM providers WHERE id = conversations.provider_id), '')`,
+		user.ConversationID).Scan(&next, &provider)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, ErrNotFound
 	}
@@ -186,6 +252,7 @@ func (s *Store) BeginTurn(ctx context.Context, user domain.Message) (*domain.Mes
 	user.ID = newID()
 	user.Seq = next - 1
 	user.Status = domain.MessageComplete
+	user.Provider = provider
 	user.Version = 1
 	user.CreatedAt = now
 
@@ -195,6 +262,7 @@ func (s *Store) BeginTurn(ctx context.Context, user domain.Message) (*domain.Mes
 		Role:            domain.RoleAssistant,
 		Seq:             next,
 		Status:          domain.MessageStreaming,
+		Provider:        provider,
 		ModelID:         user.ModelID,
 		ReasoningEffort: user.ReasoningEffort,
 		ContextWindow:   user.ContextWindow,
@@ -204,11 +272,11 @@ func (s *Store) BeginTurn(ctx context.Context, user domain.Message) (*domain.Mes
 
 	for _, item := range []*domain.Message{&user, &assistant} {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO messages (id, conversation_id, role, seq, content, status,
+			INSERT INTO messages (id, conversation_id, role, seq, content, status, provider,
 				model_id, reasoning_effort, context_window, version, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
 			item.ID, item.ConversationID, string(item.Role), item.Seq, item.Content,
-			string(item.Status), item.ModelID, string(item.ReasoningEffort),
+			string(item.Status), item.Provider, item.ModelID, string(item.ReasoningEffort),
 			item.ContextWindow, item.Version, item.CreatedAt); err != nil {
 			return nil, nil, fmt.Errorf("store turn: %w", err)
 		}
@@ -257,12 +325,22 @@ func (s *Store) Chunks(ctx context.Context, messageID string) (string, error) {
 	return text.String(), rows.Err()
 }
 
+// Compact is what a finished reply turns into: what it said, what it thought on the way,
+// what it cost, and how the turn ended.
+type Compact struct {
+	Content   string
+	Reasoning string
+	Usage     domain.Usage
+	ErrorCode string
+	Status    domain.MessageStatus
+}
+
 // CompactMessage writes the finished text into the row and drops the chunks. The
 // version check is what makes the compaction safe to race: a writer that lost the
 // reply to another writer, or a sweeper that woke up while the stream was still
 // alive, gets ErrConflict and leaves the row alone.
-func (s *Store) CompactMessage(ctx context.Context, id, content, errorCode string,
-	status domain.MessageStatus, expectedVersion int64) (*domain.Message, error) {
+func (s *Store) CompactMessage(ctx context.Context, id string, in Compact,
+	expectedVersion int64) (*domain.Message, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("begin compaction: %w", err)
@@ -271,9 +349,13 @@ func (s *Store) CompactMessage(ctx context.Context, id, content, errorCode strin
 
 	result, err := tx.ExecContext(ctx, `
 		UPDATE messages
-		SET content = $2, status = $3, error_code = $4, version = version + 1
-		WHERE id = $1 AND version = $5 AND status = 'streaming'`,
-		id, content, string(status), errorCode, expectedVersion)
+		SET content = $2, reasoning = $3, status = $4, error_code = $5,
+			prompt_tokens = $6, completion_tokens = $7, cached_tokens = $8,
+			cache_write_tokens = $9, version = version + 1
+		WHERE id = $1 AND version = $10 AND status = 'streaming'`,
+		id, in.Content, in.Reasoning, string(in.Status), in.ErrorCode,
+		in.Usage.PromptTokens, in.Usage.CompletionTokens, in.Usage.CachedTokens,
+		in.Usage.CacheWriteTokens, expectedVersion)
 	if err != nil {
 		return nil, fmt.Errorf("compact message: %w", err)
 	}
@@ -292,6 +374,50 @@ func (s *Store) CompactMessage(ctx context.Context, id, content, errorCode strin
 		return nil, fmt.Errorf("commit compaction: %w", err)
 	}
 	return s.GetMessage(ctx, id)
+}
+
+// ReserveReply opens a reply row for one step of a run that is already in progress. Later
+// steps of the same turn reserve their own row, so each step's text keeps its own place in
+// the transcript instead of being appended to the first one.
+//
+// The model is read off the conversation in the same statement: every step records what
+// actually answered, so switching models mid-thread leaves each reply attributable to the
+// one that wrote it.
+func (s *Store) ReserveReply(ctx context.Context, conversationID string) (*domain.Message, error) {
+	reply := domain.Message{
+		ID:             newID(),
+		ConversationID: conversationID,
+		Role:           domain.RoleAssistant,
+		Status:         domain.MessageStreaming,
+		Version:        1,
+		CreatedAt:      time.Now().UTC(),
+	}
+
+	var effort string
+	err := s.db.QueryRowContext(ctx, `
+		UPDATE conversations SET next_message_seq = next_message_seq + 1
+		WHERE id = $1
+		RETURNING next_message_seq, model_id, reasoning_effort, context_window,
+		          COALESCE((SELECT name FROM providers WHERE id = conversations.provider_id), '')`,
+		conversationID).Scan(&reply.Seq, &reply.ModelID, &effort, &reply.ContextWindow,
+		&reply.Provider)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("allocate reply seq: %w", err)
+	}
+	reply.ReasoningEffort = domain.ReasoningEffort(effort)
+
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO messages (id, conversation_id, role, seq, content, status, provider,
+			model_id, reasoning_effort, context_window, version, created_at)
+		VALUES ($1, $2, 'assistant', $3, '', 'streaming', $4, $5, $6, $7, 1, $8)`,
+		reply.ID, reply.ConversationID, reply.Seq, reply.Provider, reply.ModelID, effort,
+		reply.ContextWindow, reply.CreatedAt); err != nil {
+		return nil, fmt.Errorf("reserve reply: %w", err)
+	}
+	return &reply, nil
 }
 
 // RequestCancel marks whatever is being written in a conversation for stopping. It is
@@ -380,9 +506,10 @@ func scanMessage(row scanner) (*domain.Message, error) {
 		status string
 		effort string
 	)
-	err := row.Scan(&item.ID, &item.ConversationID, &role, &item.Seq, &item.Content,
-		&status, &item.ErrorCode, &item.ModelID, &effort, &item.ContextWindow,
-		&item.Version, &item.CreatedAt)
+	err := row.Scan(&item.ID, &item.ConversationID, &role, &item.Seq, &item.ToolCallID,
+		&item.Content, &item.Reasoning, &status, &item.ErrorCode, &item.Provider, &item.ModelID,
+		&effort, &item.ContextWindow, &item.Usage.PromptTokens, &item.Usage.CompletionTokens,
+		&item.Usage.CachedTokens, &item.Usage.CacheWriteTokens, &item.Version, &item.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

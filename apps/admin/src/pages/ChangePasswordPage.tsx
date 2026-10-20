@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import type { FormEvent } from 'react'
+import type { SyntheticEvent } from 'react'
 import { ApiError, api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import { useI18n } from '@console/i18n'
@@ -28,7 +28,7 @@ export function ChangePasswordPage() {
     return null
   }
 
-  const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const onSubmit = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
     const local: Record<string, string> = {}
     if (next.length < 8) local.newPassword = t('users.passwordTooShort')

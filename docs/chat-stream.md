@@ -2,7 +2,8 @@
 
 The contract for one workbench turn: the browser posts a message, the server streams
 the reply back. Server side lives in `server/internal/api/conversation_handlers.go`
-(`handleSendMessage`); client side in `apps/workbench/src/stream.ts`.
+(`streamTurn`, which both entry points share); client side in
+`apps/workbench/src/stream.ts`.
 
 ## 1. Principles
 
@@ -35,7 +36,6 @@ Content-Type: text/event-stream
 Cache-Control: no-cache
 Connection: keep-alive
 X-Accel-Buffering: no
-X-Stream-Protocol: 1
 ```
 
 - POST + SSE rather than `EventSource`: `EventSource` cannot send a body, and cannot
@@ -59,41 +59,47 @@ data: <single-line JSON>\n
 
 - `data` is always **one line** of JSON. Multi-line `data:` joining is not used and
   clients need not implement it.
-- `id:` is not sent in v1, but clients must tolerate it (ignore unknown fields).
+- `id:` is not sent, but clients must tolerate it (ignore unknown fields).
 - A comment frame `: ping` is the heartbeat and **is not an event**; clients must skip
-  every line starting with `:`.
-- Send `: ping` after 15 seconds without an event. Most reverse proxies idle out at
-  60 seconds, which leaves margin.
+  every line starting with `:`. Nothing sends one yet — a long tool call is the case that
+  will need it, since a reverse proxy idles out around 60 seconds.
 
 ## 4. Events
 
+Sent today:
+
 | event | data | count | meaning |
 | --- | --- | --- | --- |
-| `message.start` | `{messageId, conversationId, role, modelId, reasoningEffort, contextWindow, createdAt}` | 1 | First frame. `messageId` is the reply's final primary key; the client takes the placeholder's identity from here |
 | `delta` | `{text}` | 0..n | Text increment. `text` is non-empty; the client appends it |
-| `usage` | `{promptTokens, completionTokens, totalTokens}` | 0..1 | Only when the upstream reports it; after the last `delta`, before the terminal |
+| `awaiting` | `{…message}` or `null` | 0..1 | **Not a failure and not an ending**: the run is parked on a question, and the next message resumes it. Terminal for this request, not for the turn |
 | `done` | `{…message}` | 1 | Terminal. `message` is the stored assistant row (same shape as an item from `GET /messages`) |
 | `error` | `{code, message, retryable}` | 1 | Terminal. `message` is for humans, `code` is from §8 |
 
-`reasoning` (thinking increments) waits for v1.1 and will be its own event name, not a
-variant of `delta`.
+A request ends with exactly one of `done`, `error`, `awaiting`.
+
+Designed, not sent yet — a client must not depend on these today:
+
+| event | data | count | meaning |
+| --- | --- | --- | --- |
+| `message.start` | `{messageId, conversationId, role, modelId, …}` | 1 | First frame, carrying the reply's final id. Today the id first appears in `done` |
+| `usage` | `{promptTokens, completionTokens, totalTokens}` | 0..1 | The turn's tokens. Today they are stored on the reply row instead, and read back with it |
+
+`reasoning` (thinking increments) would be its own event name, not a variant of `delta`.
 
 ## 5. Ordering and invariants
 
 ```
-message.start
-  ├─ delta*
-  ├─ usage?
-  └─ done | error
+delta*
+  └─ done | error | awaiting
 ```
 
-- `message.start` is the first frame, exactly once.
-- The terminal (`done` / `error`) is the last frame, exactly once.
+- The terminal — `done`, `error`, or `awaiting` — is the last frame, exactly once.
 - The concatenation of `delta.text` equals `done.message.content`, **unless** the
   reply was interrupted (§7); then `done.message.status` is `partial`.
-- `delta` only appears after `message.start` and before the terminal.
 - An empty reply is still a success: zero `delta`, one `done`, `message.content` is
   the empty string.
+- Until `message.start` exists, the client has no id for a reply until it ends: that is why
+  cancelling is conversation-scoped (§7).
 
 ## 6. Persistence
 
@@ -105,7 +111,7 @@ within the same second therefore do not sort by uuid.
 
 | Stage | What the database holds |
 | --- | --- |
-| Request received, before the upstream call | One transaction: allocate two offsets, insert the user row, insert an assistant placeholder with `status = 'streaming'` and empty content. The placeholder's id is the `messageId` of `message.start` |
+| Request received, before the upstream call | One transaction: allocate two offsets, insert the user row, insert an assistant placeholder with `status = 'streaming'` and empty content. That id is what `message.start` will carry |
 | While streaming | Every 250ms or 2KB, the text received so far becomes one `message_chunks(message_id, seq)` row. A dropped connection loses at most one flush window |
 | `done` | Compaction: one UPDATE writes the text and `status = 'complete'`, and the same transaction deletes that message's chunks. `done` carries this row |
 | Error after output | Same compaction, but `status = 'partial'` and `error_code` records why; `error` is sent instead of `done` |
@@ -171,6 +177,19 @@ The distinction matters when reading history: `user_cancelled` means a person as
 - After either ending the client must refetch `GET /messages`; its local text is not
   proof of what was stored.
 
+**The reader skips a parked question.** A turn suspended on `ask_user` is resumed by the
+same frames, from a different URL:
+
+```
+POST /api/conversations/{conversationId}/skip   → 200 text/event-stream
+```
+
+The body is empty and the response is §5's sequence unchanged: `delta*` then
+`done`. Skipping is an answer with nothing in it — the tool result becomes
+`{"skipped": true}` and the run continues — so it is not a cancellation and must not be
+reported as one. What differs from a message is only what the request carries; the events,
+the persistence and the concurrency gates are identical.
+
 ## 8. Error codes
 
 `error.code` is a stable enum. Wording may change; codes may not.
@@ -183,7 +202,14 @@ The distinction matters when reading history: `user_cancelled` means a person as
 | `upstream_rejected` | Any other upstream 4xx/5xx | false |
 | `user_cancelled` | A reader pressed stop | — |
 | `stream_aborted` | The client disconnected, or the writer died | — |
-| `internal` | Local failure (for example a write) | true |
+| `internal_error` | Local failure (for example a write) | true |
+| `validation_failed` | The request was refused before any upstream call | false |
+| `nothing_pending` | `skip` was called with no question parked | false |
+| `not_found` | The conversation is gone or not the caller's | false |
+
+A refusal decided by this server keeps its own code: an HTTP-level error travels into the
+stream unchanged rather than being relabelled as an upstream failure, because a client that
+reads `upstream_unavailable` would retry something that cannot succeed.
 
 `retryable` means "resending *may* work", not "retrying automatically"; the UI decides.
 
@@ -204,8 +230,8 @@ The client must check `response.ok` and read the JSON first, then check that
 
 ## 10. Idempotency
 
-`clientMessageId` (a UUID the browser generates) in the request body is the
-idempotency key:
+Not implemented. When it is, `clientMessageId` (a UUID the browser generates) in the request
+body is the idempotency key:
 
 - Repeating the same `(conversationId, clientMessageId)` does not append a second user
   message; the first result is replayed instead.
@@ -232,6 +258,7 @@ draft that can still be appended to.
 
 ```
 idle ──send──▶ pending ──message.start──▶ streaming ──done──▶ settled
+                (today: pending ──delta──▶ streaming, no start frame)
                   │                          │
                   └──────── error ───────────┴──▶ failed
 ```
@@ -248,66 +275,59 @@ idle ──send──▶ pending ──message.start──▶ streaming ──do
 
 ## 13. Wire examples
 
-Success:
+A reply:
 
 ```
-event: message.start
-data: {"messageId":"4a1e…","conversationId":"99e2…","role":"assistant","modelId":"mock-large","reasoningEffort":"high","contextWindow":131072,"createdAt":"2026-10-20T05:20:07Z"}
-
 event: delta
 data: {"text":"Hello"}
 
 event: delta
 data: {"text":" from the mock endpoint."}
 
-event: usage
-data: {"promptTokens":18,"completionTokens":7,"totalTokens":25}
-
 event: done
-data: {"id":"4a1e…","conversationId":"99e2…","role":"assistant","seq":2,"content":"Hello from the mock endpoint.","status":"complete","modelId":"mock-large","reasoningEffort":"high","contextWindow":131072,"version":2,"createdAt":"2026-10-20T05:20:07Z"}
+data: {"id":"4a1e…","conversationId":"99e2…","role":"assistant","seq":2,"content":"Hello from the mock endpoint.","status":"complete","provider":"Mock","modelId":"mock-large","reasoningEffort":"high","contextWindow":131072,"usage":{"promptTokens":1280,"completionTokens":42,"cachedTokens":896,"cacheWriteTokens":0},"feedback":0,"version":2,"createdAt":"2026-10-20T05:20:07Z"}
 ```
+
+A run that parks on a question — the request is over, the turn is not:
+
+```
+event: delta
+data: {"text":"Which one?"}
+
+event: awaiting
+data: {"id":"…","role":"assistant","seq":4,"content":"Which one?","status":"complete",…}
+```
+
+The next message to the same conversation resumes it; a skip does the same through
+`POST /conversations/{id}/skip`.
 
 Upstream unreachable:
 
 ```
-event: message.start
-data: {"messageId":"…","conversationId":"…","role":"assistant","modelId":"mock-large",…}
-
 event: error
 data: {"code":"upstream_unavailable","message":"dial tcp 127.0.0.1:9911: connect: connection refused","retryable":true}
 ```
 
-## 14. Progress
+## 14. Today
 
-**Landed**
+What a reply is: offsets handed out in one transaction (`BeginTurn`), text flushed to
+`message_chunks` every 250ms/2KB, then compacted into the row. `messages.version` is the
+optimistic lock and `(message_id, seq)` the second gate. `GET /messages` reads by `seq` and
+never shows a `streaming` placeholder.
 
-- Message model: `messages` gained `seq` / `status` / `error_code` / `version`, plus
-  `message_chunks` and `conversations.next_message_seq`
-  (migration `20261020084700_message_seq_and_chunks.sql`).
-- Streaming writes: `Send` became `BeginTurn` (allocate offsets, insert the user row
-  and the assistant placeholder in one transaction) → a chunk every 250ms/2KB →
-  `CompactMessage` writes the text and drops the chunks.
-- Interrupted turns: the finishing writes run on `context.WithoutCancel`, so a client
-  that disconnects still gets its text stored; a vanished process is handled by the
-  sweeper every 30 seconds.
-- Concurrency: `messages.version` optimistic lock plus the `(message_id, seq)`
-  primary key.
-- Reads: `GET /messages` orders by `seq` and filters out `streaming` placeholders.
+Interruption: the writes that finish a turn run on `context.WithoutCancel`, so a client that
+disconnects still gets its text stored; a writer that dies is finished by a sweeper every 30
+seconds. A stop travels through `messages.cancel_requested_at`, not through the socket.
 
-**Still to do**
+Two entry points, one shape: `handleSendMessage` and `handleSkipQuestion` both hand a run to
+`streamTurn`, so a resumed turn streams exactly like a new one and the client has one reader.
 
-- Event layer: `message.start` (the `messageId` now genuinely exists), `usage`, the
-  15-second heartbeat, and turning `emit func(string)` into `emit(event, payload)`.
-- Cancelling by message id: the endpoint is conversation-scoped today because the
-  browser has no id for a reply that has not started; `message.start` makes the id
-  available and the scope narrower.
-- `openai.go`: the upstream `usage` and error chunks are still discarded; they need
-  mapping onto §8's codes.
-- `client_message_id` and its unique index (idempotency, §10).
-- Client: the §12 state machine (separating `pending` from `streaming`), refetch after
-  abort, and the §11 resume surface.
-- Tests: mock upstream gains `usage` and error chunks; `server/test/smoke.py` gains a
-  "transcript matches the stream after a mid-stream disconnect" case.
+Usage is stored rather than streamed — the endpoint's `usage` chunk becomes columns on the
+reply row and the client reads them back with the message.
+
+Not yet: `message.start`, the `usage` event, the heartbeat, cancelling by message id,
+`client_message_id` (idempotency, §10), and the §12 client state machine separating `pending`
+from `streaming`.
 
 ## 15. Non-goals for v1
 

@@ -7,10 +7,12 @@ type MessageRole string
 const (
 	RoleUser      MessageRole = "user"
 	RoleAssistant MessageRole = "assistant"
+	// RoleTool is what a tool answered. Its ToolCallID names the call it answers.
+	RoleTool MessageRole = "tool"
 )
 
 func (r MessageRole) Valid() bool {
-	return r == RoleUser || r == RoleAssistant
+	return r == RoleUser || r == RoleAssistant || r == RoleTool
 }
 
 // Conversation is one workbench thread. It pins the model and the tier it runs
@@ -51,16 +53,43 @@ const (
 // order it happened, which is what keeps two turns created within the same second
 // from sorting by uuid.
 type Message struct {
-	ID             string          `json:"id"`
-	ConversationID string          `json:"conversationId"`
-	Role           MessageRole     `json:"role"`
-	Seq            int64           `json:"seq"`
-	Content        string          `json:"content"`
-	Status         MessageStatus   `json:"status"`
-	ErrorCode      string          `json:"errorCode,omitempty"`
-	ModelID        string          `json:"modelId"`
+	ID             string      `json:"id"`
+	ConversationID string      `json:"conversationId"`
+	Role           MessageRole `json:"role"`
+	Seq            int64       `json:"seq"`
+	ToolCallID     string      `json:"toolCallId,omitempty"`
+	Content        string      `json:"content"`
+	// Reasoning is the working-out some models keep on its own channel. It is part of the
+	// turn, not a separate answer: a vendor in thinking mode refuses to continue unless the
+	// assistant turns hand their own reasoning back, so it is stored next to the text.
+	Reasoning string        `json:"reasoning,omitempty"`
+	Status    MessageStatus `json:"status"`
+	ErrorCode string        `json:"errorCode,omitempty"`
+	// Provider is who answered, copied at write time: two providers can serve the same model
+	// name, and a thread can be moved between them.
+	Provider        string          `json:"provider"`
+	ModelID         string          `json:"modelId"`
 	ReasoningEffort ReasoningEffort `json:"reasoningEffort"`
-	ContextWindow  int             `json:"contextWindow"`
-	Version        int64           `json:"version"`
-	CreatedAt      time.Time       `json:"createdAt"`
+	ContextWindow   int             `json:"contextWindow"`
+	Usage           Usage           `json:"usage"`
+	// Feedback is what the reader said about this reply: 1, -1, or 0 for nothing said.
+	// Absence is the state, so a withdrawn rating is indistinguishable from one never given.
+	Feedback  int       `json:"feedback"`
+	Version   int64     `json:"version"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// Usage is what one step cost, as the endpoint reported it. It is recorded per message
+// rather than per conversation: after a model is switched mid-thread, "what did this reply
+// cost" is a question only the row itself can answer.
+//
+// CachedTokens is part of PromptTokens, not additional to it: it says how much of what was
+// sent was already known, which is the number that explains a cheap turn. CacheWriteTokens is
+// the other side of that — what was stored for later — and is zero on vendors that only
+// report reads.
+type Usage struct {
+	PromptTokens     int `json:"promptTokens"`
+	CompletionTokens int `json:"completionTokens"`
+	CachedTokens     int `json:"cachedTokens"`
+	CacheWriteTokens int `json:"cacheWriteTokens"`
 }
