@@ -6,8 +6,12 @@ import { App } from './App'
 import { I18nProvider } from '@console/i18n'
 import { AuthProvider } from '@console/state/auth'
 import { ToastProvider } from '@console/state/toast'
+import { applyTheme, storedThemeChoice, ThemeProvider } from '@console/state/theme'
 import '@console/styles.css'
 import './app.css'
+
+// Before the first paint, not in an effect: an effect would show one frame of the wrong theme.
+applyTheme(storedThemeChoice())
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 0, refetchOnWindowFocus: false } },
@@ -17,13 +21,15 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <I18nProvider>
-        <ToastProvider>
-          <AuthProvider>
-            <BrowserRouter>
-              <App />
-            </BrowserRouter>
-          </AuthProvider>
-        </ToastProvider>
+        <ThemeProvider>
+          <ToastProvider>
+            <AuthProvider>
+              <BrowserRouter>
+                <App />
+              </BrowserRouter>
+            </AuthProvider>
+          </ToastProvider>
+        </ThemeProvider>
       </I18nProvider>
     </QueryClientProvider>
   </StrictMode>,
