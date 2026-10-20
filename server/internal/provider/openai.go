@@ -279,10 +279,19 @@ type StreamResult struct {
 	Usage     domain.Usage
 }
 
-// Stream sends a completion and reports each content delta as it arrives. The
-// caller decides what to do with them — the workbench forwards them to the browser
-// and accumulates the same text for storage.
-func (c Client) Stream(ctx context.Context, model string, messages []ChatMessage, opts ChatOptions, emit func(string) error) (StreamResult, error) {
+// Delta is one piece of what a model produced, and which channel it came on. Text is what
+// the model said; Reasoning is the working-out it thinks with. They are not interchangeable
+// — only one of the two fields is ever set — but they arrive interleaved, so they travel
+// through the same callback.
+type Delta struct {
+	Text      string
+	Reasoning string
+}
+
+// Stream sends a completion and reports each delta as it arrives. The caller decides what
+// to do with them — the workbench forwards text to the browser and accumulates the same text
+// for storage, and shows the reasoning without storing it per piece.
+func (c Client) Stream(ctx context.Context, model string, messages []ChatMessage, opts ChatOptions, emit func(Delta) error) (StreamResult, error) {
 	url := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/") + "/chat/completions"
 
 	payload := map[string]any{
@@ -460,18 +469,20 @@ func (c Client) Stream(ctx context.Context, model string, messages []ChatMessage
 			entry.Arguments += fragment.Function.Arguments
 		}
 
-		// The working-out is kept, not forwarded: it is not part of what the model said.
-		if delta.Reasoning != "" {
-			scanning.reasoning.WriteString(delta.Reasoning)
-		} else if delta.ReasoningAlso != "" {
-			scanning.reasoning.WriteString(delta.ReasoningAlso)
+		// The working-out is accumulated for the row and also reported: a reader who wants to
+		// watch the model think can, and the transcript keeps it either way.
+		if piece := delta.Reasoning + delta.ReasoningAlso; piece != "" {
+			scanning.reasoning.WriteString(piece)
+			if err := emit(Delta{Reasoning: piece}); err != nil {
+				return finish(err)
+			}
 		}
 
 		if delta.Content == "" {
 			continue
 		}
 		scanning.text.WriteString(delta.Content)
-		if err := emit(delta.Content); err != nil {
+		if err := emit(Delta{Text: delta.Content}); err != nil {
 			return finish(err)
 		}
 	}

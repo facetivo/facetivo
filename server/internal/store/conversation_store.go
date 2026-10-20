@@ -25,10 +25,23 @@ type ConversationWrite struct {
 
 // ListConversations returns only the caller's threads: a workbench history is
 // personal, not a shared workspace.
-func (s *Store) ListConversations(ctx context.Context, userID string) ([]domain.Conversation, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+conversationColumns+` FROM conversations c
-		 WHERE c.created_by = $1 ORDER BY c.updated_at DESC LIMIT 200`, userID)
+//
+// A page is taken from a place in the order, not from an offset: `cursor` is the id of the
+// last row already shown, and the page after it is whatever sorts below it by (updated_at,
+// id). Offsets shift under a reader whenever a conversation is touched.
+func (s *Store) ListConversations(ctx context.Context, userID, cursor string,
+	limit int) ([]domain.Conversation, error) {
+	query := `SELECT ` + conversationColumns + ` FROM conversations c WHERE c.created_by = $1`
+	args := []any{userID}
+	if cursor != "" {
+		query += ` AND (c.updated_at, c.id) <
+			(SELECT updated_at, id FROM conversations WHERE id = $2)`
+		args = append(args, cursor)
+	}
+	args = append(args, limit)
+	query += fmt.Sprintf(` ORDER BY c.updated_at DESC, c.id DESC LIMIT $%d`, len(args))
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list conversations: %w", err)
 	}

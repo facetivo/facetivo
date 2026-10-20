@@ -2,6 +2,8 @@ import type { ChatMessage } from '@console/types'
 
 export type StreamEvent =
   | { event: 'delta'; text: string }
+  // The model's working-out, on a channel of its own: not part of the answer.
+  | { event: 'reasoning'; text: string }
   | { event: 'done'; message: ChatMessage }
   // The turn is parked on a question, not finished: the next message is the answer.
   | { event: 'awaiting'; message: ChatMessage | null }
@@ -48,6 +50,7 @@ async function post(
 
       const payload = JSON.parse(data)
       if (name === 'delta') onEvent({ event: 'delta', text: payload.text })
+      else if (name === 'reasoning') onEvent({ event: 'reasoning', text: payload.text })
       else if (name === 'done') onEvent({ event: 'done', message: payload })
       else if (name === 'awaiting') onEvent({ event: 'awaiting', message: payload })
       else if (name === 'error')

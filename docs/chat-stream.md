@@ -71,11 +71,18 @@ Sent today:
 | event | data | count | meaning |
 | --- | --- | --- | --- |
 | `delta` | `{text}` | 0..n | Text increment. `text` is non-empty; the client appends it |
+| `reasoning` | `{text}` | 0..n | The working-out a thinking model keeps on its own channel. Not part of the answer: a client that does not know this event must not append it to `delta` |
 | `awaiting` | `{…message}` or `null` | 0..1 | **Not a failure and not an ending**: the run is parked on a question, and the next message resumes it. Terminal for this request, not for the turn |
 | `done` | `{…message}` | 1 | Terminal. `message` is the stored assistant row (same shape as an item from `GET /messages`) |
 | `error` | `{code, message, retryable}` | 1 | Terminal. `message` is for humans, `code` is from §8 |
 
 A request ends with exactly one of `done`, `error`, `awaiting`.
+
+`reasoning` frames arrive before and between `delta` ones; they are shown as they come and
+stored once, on the reply row, when the step compacts — a reader who is watching sees the
+model think, and a reader who arrives later reads it back from `done.message.reasoning`.
+Nothing is chunked to disk for them, so a run killed mid-thought loses the notes and keeps
+the text.
 
 Designed, not sent yet — a client must not depend on these today:
 
@@ -84,7 +91,8 @@ Designed, not sent yet — a client must not depend on these today:
 | `message.start` | `{messageId, conversationId, role, modelId, …}` | 1 | First frame, carrying the reply's final id. Today the id first appears in `done` |
 | `usage` | `{promptTokens, completionTokens, totalTokens}` | 0..1 | The turn's tokens. Today they are stored on the reply row instead, and read back with it |
 
-`reasoning` (thinking increments) would be its own event name, not a variant of `delta`.
+`reasoning` used to be on this list. It is sent now, as its own event name — never as a
+variant of `delta`, because it is not what the model said.
 
 ## 5. Ordering and invariants
 
