@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -141,7 +142,7 @@ func (s *Store) TouchConversation(ctx context.Context, id string) error {
 
 const messageColumns = `id, conversation_id, role, seq, tool_call_id, content, status,
 	error_code, provider, model_id, reasoning_effort, context_window, prompt_tokens,
-	completion_tokens, cached_tokens, cache_write_tokens, version, created_at`
+	completion_tokens, cached_tokens, cache_write_tokens, version, replaces_through, created_at`
 
 func (s *Store) Messages(ctx context.Context, conversationID string) ([]domain.Message, error) {
 	// A `streaming` row is a reply still being written; its text is in message_chunks
@@ -559,7 +560,8 @@ func scanMessage(row scanner) (*domain.Message, error) {
 	err := row.Scan(&item.ID, &item.ConversationID, &role, &item.Seq, &item.ToolCallID,
 		&item.Content, &item.Reasoning, &status, &item.ErrorCode, &item.Provider, &item.ModelID,
 		&effort, &item.ContextWindow, &item.Usage.PromptTokens, &item.Usage.CompletionTokens,
-		&item.Usage.CachedTokens, &item.Usage.CacheWriteTokens, &item.Version, &item.CreatedAt)
+		&item.Usage.CachedTokens, &item.Usage.CacheWriteTokens, &item.Version,
+		&item.ReplacesThrough, &item.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -594,4 +596,199 @@ func scanConversation(row scanner) (*domain.Conversation, error) {
 	item.CreatedAt = item.CreatedAt.UTC()
 	item.UpdatedAt = item.UpdatedAt.UTC()
 	return &item, nil
+}
+
+// MessageHistory is the conversation as one request carries it: the newest summary, then
+// everything after the messages that summary stands in for.
+//
+// The summary is placed by hand rather than by its own seq, because a compaction can happen
+// between two steps of a turn and therefore be written after rows that belong *after* it. Its
+// position in a request is "first", and that is a fact about what it is, not about when the row
+// was created.
+func (s *Store) MessageHistory(ctx context.Context, conversationID string) ([]domain.Message, error) {
+	items, err := s.Messages(ctx, conversationID)
+	if err != nil {
+		return nil, err
+	}
+
+	newest := -1
+	for index, item := range items {
+		if item.ReplacesThrough > 0 {
+			newest = index
+		}
+	}
+	if newest < 0 {
+		return items, nil
+	}
+
+	summary := items[newest]
+	kept := make([]domain.Message, 0, len(items))
+	kept = append(kept, summary)
+	for _, item := range items {
+		// An older summary is subsumed by the newest one; the rows it replaced are behind the
+		// newest cut, so they are skipped by the seq test below.
+		if item.ReplacesThrough > 0 || item.Seq <= int64(summary.ReplacesThrough) {
+			continue
+		}
+		kept = append(kept, item)
+	}
+	return kept, nil
+}
+
+// Summarise writes a summary where the messages it stands in for end. It is a person's
+// message rather than the model's — an assistant message would read as something the model
+// said itself — and it carries the seq it replaces, which is what makes the request begin
+// there next turn.
+func (s *Store) Summarise(ctx context.Context, conversationID string, through int64,
+	content, provider, modelID string, usage domain.Usage) (*domain.Message, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin summary: %w", err)
+	}
+	defer tx.Rollback()
+
+	// `next_message_seq` holds the last seq handed out, not the next free one: a turn takes
+	// it and adds two. A summary therefore takes the one after it, which is why this adds
+	// rather than reuses.
+	var seq int64
+	err = tx.QueryRowContext(ctx, `
+		UPDATE conversations SET next_message_seq = next_message_seq + 1
+		WHERE id = $1 RETURNING next_message_seq`, conversationID).Scan(&seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("allocate summary seq: %w", err)
+	}
+
+	item := domain.Message{
+		ID:              newID(),
+		ConversationID:  conversationID,
+		Role:            domain.RoleUser,
+		Seq:             seq,
+		Content:         content,
+		Status:          domain.MessageComplete,
+		Provider:        provider,
+		ModelID:         modelID,
+		ReplacesThrough: int(through),
+		Usage:           usage,
+		Version:         1,
+		CreatedAt:       time.Now().UTC(),
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO messages (id, conversation_id, role, seq, content, status, provider, model_id,
+			reasoning_effort, context_window, prompt_tokens, completion_tokens, cached_tokens,
+			cache_write_tokens, version, replaces_through, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', 0, $9, $10, $11, $12, 1, $13, $14)`,
+		item.ID, item.ConversationID, string(item.Role), item.Seq, item.Content, string(item.Status),
+		item.Provider, item.ModelID, item.Usage.PromptTokens, item.Usage.CompletionTokens,
+		item.Usage.CachedTokens, item.Usage.CacheWriteTokens, item.ReplacesThrough,
+		item.CreatedAt); err != nil {
+		return nil, fmt.Errorf("write summary: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit summary: %w", err)
+	}
+	return &item, nil
+}
+
+// ResidentTools is which tools this conversation may still call, and the turn the residency
+// clock is on.
+//
+// A tool is resident for a window of turns after it was last read or called. Permanently
+// resident spends the window on tools nobody uses any more; forgetting it the moment it is used
+// buys the same schema again next turn. The window is the trade, and it is in turns rather than
+// seconds because what it costs is room in a request, not wall time.
+func (s *Store) ResidentTools(ctx context.Context, conversationID string, window int64) (map[string]bool, int64, error) {
+	var (
+		raw    []byte
+		latest int64
+	)
+	err := s.db.QueryRowContext(ctx, `
+		SELECT c.disclosed_tools,
+		       (SELECT COUNT(*) FROM messages
+		         WHERE conversation_id = c.id AND role = 'user')
+		FROM conversations c WHERE c.id = $1`, conversationID).Scan(&raw, &latest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, ErrNotFound
+	}
+	if err != nil {
+		return nil, 0, fmt.Errorf("read tool residency: %w", err)
+	}
+
+	seen := map[string]int64{}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &seen); err != nil {
+			return nil, 0, fmt.Errorf("decode tool residency: %w", err)
+		}
+	}
+
+	resident := make(map[string]bool, len(seen))
+	for name, turn := range seen {
+		if latest-turn <= window {
+			resident[name] = true
+		}
+	}
+	return resident, latest, nil
+}
+
+// TouchTool records that a tool was read or called on this turn, and forgets the entries that
+// have already fallen out of the window so the map does not grow with the conversation.
+func (s *Store) TouchTool(ctx context.Context, conversationID, name string, turn, window int64) error {
+	var raw []byte
+	err := s.db.QueryRowContext(ctx,
+		`SELECT disclosed_tools FROM conversations WHERE id = $1`, conversationID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read tool residency: %w", err)
+	}
+
+	seen := map[string]int64{}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &seen); err != nil {
+			return fmt.Errorf("decode tool residency: %w", err)
+		}
+	}
+	seen[name] = turn
+	for other, at := range seen {
+		if turn-at > window {
+			delete(seen, other)
+		}
+	}
+
+	encoded, err := json.Marshal(seen)
+	if err != nil {
+		return fmt.Errorf("encode tool residency: %w", err)
+	}
+	_, err = s.db.ExecContext(ctx,
+		`UPDATE conversations SET disclosed_tools = $2 WHERE id = $1`, conversationID, encoded)
+	if err != nil {
+		return fmt.Errorf("write tool residency: %w", err)
+	}
+	return nil
+}
+
+// PromptCalibration is the last measured request: what the endpoint said it cost, and how many
+// characters of conversation produced it. Their ratio is the only honest way to turn a window
+// measured in tokens into a budget measured in characters — three is right for English prose
+// and wrong by a factor of two for Chinese, and the difference is a compaction that never
+// fires.
+func (s *Store) PromptCalibration(ctx context.Context, conversationID string) (tokens, chars int, err error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT m.prompt_tokens,
+		       COALESCE((SELECT SUM(length(content)) FROM messages
+		                  WHERE conversation_id = m.conversation_id AND seq < m.seq), 0)
+		FROM messages m
+		WHERE m.conversation_id = $1 AND m.role = 'assistant' AND m.prompt_tokens > 0
+		ORDER BY m.seq DESC LIMIT 1`, conversationID)
+	switch err = row.Scan(&tokens, &chars); {
+	case errors.Is(err, sql.ErrNoRows):
+		return 0, 0, nil
+	case err != nil:
+		return 0, 0, fmt.Errorf("read prompt calibration: %w", err)
+	}
+	return tokens, chars, nil
 }

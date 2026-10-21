@@ -18,15 +18,19 @@ type API struct {
 	roles         *service.RoleService
 	providers     *service.ProviderService
 	conversations *service.ConversationService
+	memories      *service.MemoryService
+	notes         *service.NoteService
 	issuer        *auth.Issuer
 	startedAt     time.Time
 }
 
 func New(cfg config.Config, users *service.UserService, groups *service.GroupService,
 	roles *service.RoleService, providers *service.ProviderService,
-	conversations *service.ConversationService, issuer *auth.Issuer) *API {
+	conversations *service.ConversationService, memories *service.MemoryService,
+	notes *service.NoteService, issuer *auth.Issuer) *API {
 	return &API{
-		cfg: cfg, users: users, groups: groups, roles: roles, providers: providers, conversations: conversations,
+		cfg: cfg, users: users, groups: groups, roles: roles, providers: providers,
+		conversations: conversations, memories: memories, notes: notes,
 		issuer: issuer, startedAt: time.Now(),
 	}
 }
@@ -84,6 +88,16 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("POST /api/providers/{providerID}/models", a.requireAuth(a.handleDiscoverProviderModels))
 	mux.Handle("POST /api/providers/{providerID}/test", a.requireAuth(a.handleTestProvider))
 	mux.Handle("POST /api/providers/discover", a.requireAuth(a.handleDiscoverDraft))
+
+	// One person's notes, not a shared workspace: the owner is the caller, never a parameter.
+	mux.Handle("GET /api/memories", a.requireAuth(a.handleListMemories))
+	mux.Handle("POST /api/memories", a.requireAuth(a.handleCreateMemory))
+	mux.Handle("PATCH /api/memories/{memoryID}", a.requireAuth(a.handleUpdateMemory))
+	mux.Handle("DELETE /api/memories/{memoryID}", a.requireAuth(a.handleDeleteMemory))
+
+	mux.Handle("GET /api/conversations/{conversationID}/notes", a.requireAuth(a.handleListNotes))
+	mux.Handle("POST /api/conversations/{conversationID}/notes", a.requireAuth(a.handleCreateNote))
+	mux.Handle("DELETE /api/conversations/{conversationID}/notes/{noteID}", a.requireAuth(a.handleDeleteNote))
 
 	mux.Handle("GET /api/conversations", a.requireAuth(a.handleListConversations))
 	mux.Handle("POST /api/conversations", a.requireAuth(a.handleCreateConversation))

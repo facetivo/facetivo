@@ -72,11 +72,19 @@ Sent today:
 | --- | --- | --- | --- |
 | `delta` | `{text}` | 0..n | Text increment. `text` is non-empty; the client appends it |
 | `reasoning` | `{text}` | 0..n | The working-out a thinking model keeps on its own channel. Not part of the answer: a client that does not know this event must not append it to `delta` |
+| `compacting` | `{}` | 0..n | A compaction is about to spend a model call replacing the older part of the conversation. Sent before that call, not after: it is the only warning the reader gets that the pause has a reason |
+| `compacted` | `{…message}` or `null` | 0..n | The summary row, written; `null` if the attempt was abandoned. Same shape as an item from `GET /messages`, with `replacesThrough` and a `user` role. A client draws the seam from this row instead of refetching |
 | `awaiting` | `{…message}` or `null` | 0..1 | **Not a failure and not an ending**: the run is parked on a question, and the next message resumes it. Terminal for this request, not for the turn |
 | `done` | `{…message}` | 1 | Terminal. `message` is the stored assistant row (same shape as an item from `GET /messages`) |
 | `error` | `{code, message, retryable}` | 1 | Terminal. `message` is for humans, `code` is from §8 |
 
 A request ends with exactly one of `done`, `error`, `awaiting`.
+
+`compacting` and `compacted` are not part of the answer and not its boundaries: they can arrive
+before the first `delta` — that is the common case, since the check runs before every step — or
+between two of them, when a mid-turn compaction makes room for a later step. A client that
+ignores both loses nothing but the explanation for the wait; the summary still reaches it with
+the next read.
 
 `reasoning` frames arrive before and between `delta` ones; they are shown as they come and
 stored once, on the reply row, when the step compacts — a reader who is watching sees the
@@ -97,7 +105,8 @@ variant of `delta`, because it is not what the model said.
 ## 5. Ordering and invariants
 
 ```
-delta*
+(compacting? compacted?)*
+delta* (reasoning* delta* | compacting* compacted*)*
   └─ done | error | awaiting
 ```
 
@@ -106,6 +115,10 @@ delta*
   reply was interrupted (§7); then `done.message.status` is `partial`.
 - An empty reply is still a success: zero `delta`, one `done`, `message.content` is
   the empty string.
+- `compacting` and `compacted` always come in that order, and nothing is asked of the model
+  between them: the pair is the cost of the summary. `compacted` carries `null` when the
+  summary could not be written — the attempt is over either way, and a client that only clears
+  its own "working" state on a row would leave the label up for the rest of the turn.
 - Until `message.start` exists, the client has no id for a reply until it ends: that is why
   cancelling is conversation-scoped (§7).
 

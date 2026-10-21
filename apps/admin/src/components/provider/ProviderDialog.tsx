@@ -212,7 +212,7 @@ export function ProviderDialog({
     <Modal
       open={open}
       onClose={onClose}
-      size="wide"
+      size="lg"
       title={provider ? provider.name : t('providers.new')}
       description={provider ? provider.slug : undefined}
       footer={

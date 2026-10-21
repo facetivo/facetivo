@@ -1724,10 +1724,17 @@ select:focus-visible {
   }
 }
 
+/* One scale for every dialog. The width is the size; the height is how much of the window that
+   size is allowed to take — a dialog still shrinks to its content, and the ceiling only decides
+   when it starts scrolling instead of growing. Anything that needs more than `xl` is a
+   different surface (a drawer, a page), not a bigger dialog. */
 .modal {
+  /* The md size, so the two variables resolve even if a size is never named. */
+  --modal-width: 29rem;
+  --modal-max-height: 80vh;
   display: flex;
-  width: min(29rem, 100%);
-  max-height: calc(100vh - 2rem);
+  width: min(var(--modal-width), 100%);
+  max-height: min(var(--modal-max-height), calc(100vh - 2rem));
   flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--cui-color-stroke-default);
@@ -1737,8 +1744,24 @@ select:focus-visible {
   animation: modal-in 150ms ease-out;
 }
 
-.modal-wide {
-  width: min(46rem, 100%);
+.modal[data-size='sm'] {
+  --modal-width: 24rem;
+  --modal-max-height: 60vh;
+}
+
+.modal[data-size='md'] {
+  --modal-width: 29rem;
+  --modal-max-height: 80vh;
+}
+
+.modal[data-size='lg'] {
+  --modal-width: 46rem;
+  --modal-max-height: 88vh;
+}
+
+.modal[data-size='xl'] {
+  --modal-width: 60rem;
+  --modal-max-height: 92vh;
 }
 
 @keyframes modal-in {

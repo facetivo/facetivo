@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -24,14 +25,18 @@ type ConversationService struct {
 }
 
 func NewConversationService(s *store.Store, providers *ProviderService) *ConversationService {
-	// Asking and reading a schema are the two tools a run needs before it can do anything
-	// else, so they are offered from the start; everything else waits to be read. Right now
-	// nothing is deferred — the first tool that is will find the mechanism ready.
+	// Only the two tools a run needs to be a run are offered from the first step. Memory and
+	// notes are discovered like everything else: read once, then resident for a while — paying
+	// for six schemas on every step of every conversation is the cost this design exists to
+	// avoid, and a schema read once per session is not.
+	memory, notes := NewMemoryService(s), NewNoteService(s)
 	always := []string{"ask_user", "tool_schema"}
 	return &ConversationService{
 		store:     s,
 		providers: providers,
-		tools:     NewToolRegistry(always, agent.NewAskTool(), NewToolSchemaTool()),
+		tools: NewToolRegistry(always, agent.NewAskTool(), NewToolSchemaTool(),
+			NewMemorySearchTool(memory), NewMemoryPutTool(memory), NewMemoryForgetTool(memory),
+			NewNoteSearchTool(notes), NewNotePutTool(notes), NewNoteForgetTool(notes)),
 	}
 }
 
@@ -322,7 +327,7 @@ func (s *ConversationService) Cancel(ctx context.Context, actor *domain.User, co
 // What the user typed is stored before the upstream call, so a failed provider still leaves
 // their question in the transcript.
 func (s *ConversationService) Send(ctx context.Context, actor *domain.User, id, text string,
-	emit func(provider.Delta) error) (*domain.Message, error) {
+	emit func(Event) error) (*domain.Message, error) {
 	conversation, err := s.Get(ctx, actor, id)
 	if err != nil {
 		return nil, err
@@ -377,31 +382,68 @@ func (s *ConversationService) Send(ctx context.Context, actor *domain.User, id, 
 		ReasoningEffort: string(conversation.ReasoningEffort),
 	}
 
-	return s.runSteps(ctx, conversation, client, options, s.newRuntime(id), assistant, emit)
+	runtime, err := s.newRuntime(ctx, id, actor)
+	if err != nil {
+		return nil, err
+	}
+	return s.runSteps(ctx, conversation, client, options, runtime, assistant, emit)
 }
 
 // newRuntime is one run's own state: what it has read the arguments of, and where to read
 // them. Disclosure lives for the run rather than the conversation — a turn starts with the
 // prompt's catalogue and reads what it needs.
-func (s *ConversationService) newRuntime(conversationID string) ToolRuntime {
+func (s *ConversationService) newRuntime(ctx context.Context, conversationID string,
+	actor *domain.User) (ToolRuntime, error) {
+	// What this conversation may still call, and which turn the clock is on. Residency is the
+	// trade between two costs: a schema sent every step for a tool nobody calls, and a schema
+	// bought again every turn for one that is in use.
+	resident, turn, err := s.store.ResidentTools(ctx, conversationID, toolResidencyTurns)
+	if err != nil {
+		return ToolRuntime{}, err
+	}
 	return ToolRuntime{
 		Store:          s.store,
 		ConversationID: conversationID,
-		Disclosed:      map[string]bool{},
+		Actor:          actor,
+		Disclosed:      resident,
+		Turn:           turn,
 		Schemas:        s.tools.Schemas(),
-	}
+	}, nil
 }
+
+// Event is one thing a running turn reports to whoever is watching it.
+//
+// Text and reasoning are what the model said. A compaction is neither: it is a model call of
+// its own, made before the step it makes room for, and it is reported at both ends because
+// otherwise the pause it costs has nothing on screen to explain it and the summary appears
+// already written. The end is reported even when there is nothing to hand over — a failed
+// summary must still stop whatever the client put on screen for it.
+type Event struct {
+	Delta      provider.Delta
+	Compaction CompactionPhase
+	// Summary is the row, once one exists. Nil on a compaction that produced nothing.
+	Summary *domain.Message
+}
+
+type CompactionPhase int
+
+const (
+	CompactionNone CompactionPhase = iota
+	CompactionStarted
+	CompactionEnded
+)
 
 // runSteps drives the model calls of one turn. It is shared by the paths that start a turn
 // and the ones that resume a parked one: from here on they are the same thing.
 func (s *ConversationService) runSteps(ctx context.Context, conversation *domain.Conversation,
 	client provider.Client, options provider.ChatOptions, rt ToolRuntime,
-	assistant *domain.Message, emit func(provider.Delta) error) (*domain.Message, error) {
+	assistant *domain.Message, emit func(Event) error) (*domain.Message, error) {
 	id := conversation.ID
 	var (
 		err  error
 		last *domain.Message
 	)
+
 	for step := 0; step < callBudget; step++ {
 		if step > 0 {
 			assistant, err = s.store.ReserveReply(ctx, id)
@@ -410,7 +452,16 @@ func (s *ConversationService) runSteps(ctx context.Context, conversation *domain
 			}
 		}
 
-		history, err := s.store.Messages(ctx, id)
+		// Before every step, not only the first: a run grows between steps, and a step with
+		// three tool results can be the one that no longer fits. What gets summarised is still
+		// everything before the last thing the person said, so the work in hand stays whole.
+		//
+		// Best effort on purpose. A summary that could not be written leaves the conversation
+		// as long as it was — the request that follows may fail on its own terms, which is a
+		// failure the reader can see and retry. Losing the turn to housekeeping is worse.
+		_ = s.compact(ctx, conversation, client, emit)
+
+		history, err := s.store.MessageHistory(ctx, id)
 		if err != nil {
 			return last, err
 		}
@@ -446,7 +497,7 @@ func (s *ConversationService) runSteps(ctx context.Context, conversation *domain
 // Skip answers a parked question with nothing. The model resumes and has to carry on
 // without the answer, which is different from handing it the decision.
 func (s *ConversationService) Skip(ctx context.Context, actor *domain.User, id string,
-	emit func(provider.Delta) error) (*domain.Message, error) {
+	emit func(Event) error) (*domain.Message, error) {
 	conversation, err := s.Get(ctx, actor, id)
 	if err != nil {
 		return nil, err
@@ -480,7 +531,11 @@ func (s *ConversationService) Skip(ctx context.Context, actor *domain.User, id s
 	if err != nil {
 		return nil, err
 	}
-	return s.runSteps(ctx, conversation, client, options, s.newRuntime(id), assistant, emit)
+	runtime, err := s.newRuntime(ctx, id, actor)
+	if err != nil {
+		return nil, err
+	}
+	return s.runSteps(ctx, conversation, client, options, runtime, assistant, emit)
 }
 
 // streamStep streams one model step into the reply row it was given and compacts it. The
@@ -489,40 +544,12 @@ func (s *ConversationService) Skip(ctx context.Context, actor *domain.User, id s
 func (s *ConversationService) streamStep(ctx context.Context, client provider.Client,
 	conversation *domain.Conversation, system string, history []domain.Message,
 	assistant *domain.Message, options provider.ChatOptions,
-	emit func(provider.Delta) error) (*domain.Message, provider.StreamResult, error) {
-	messages := make([]provider.ChatMessage, 0, len(history)+1)
-	messages = append(messages, provider.ChatMessage{Role: "system", Content: system})
-	// The calls an earlier step asked for travel on the assistant turn that asked for them.
-	// Without them the transcript is a tool result answering a call that is not there, which
-	// providers refuse — and an assistant turn with no text is refused on its own.
+	emit func(Event) error) (*domain.Message, provider.StreamResult, error) {
 	calls, err := s.store.ToolCallsByMessage(ctx, conversation.ID)
 	if err != nil {
 		return nil, provider.StreamResult{}, err
 	}
-	for _, message := range history {
-		// The endpoint has three roles; this platform has five. A thought is not something a
-		// provider can be told apart from speech, and a call and its answer are one exchange — so
-		// reasoning is dropped on the way out (it is for the reader), a call becomes the assistant
-		// turn that asked for it, and its answer is the tool turn.
-		switch message.Role {
-		case domain.RoleReasoning:
-			continue
-		case domain.RoleToolCall:
-			continue
-		}
-		entry := provider.ChatMessage{Role: string(message.Role), Content: message.Content}
-		if message.Role == domain.RoleToolResult {
-			entry.Role = "tool"
-			entry.ToolCallID = message.ToolCallID
-		}
-		if message.Role == domain.RoleAssistant {
-			entry.ToolCalls = calls[message.ID]
-			// A thinking model will not continue a tool loop unless its own working-out
-			// comes back with the turn that made the call.
-			entry.Reasoning = message.Reasoning
-		}
-		messages = append(messages, entry)
-	}
+	messages := requestMessages(system, history, calls)
 
 	var (
 		pending   strings.Builder
@@ -590,7 +617,7 @@ func (s *ConversationService) streamStep(ctx context.Context, client provider.Cl
 			// step compacts, so there is nothing to flush here and nothing to lose on a
 			// disconnect beyond what the reader already saw.
 			if delta.Reasoning != "" {
-				return emit(delta)
+				return emit(Event{Delta: delta})
 			}
 			pending.WriteString(delta.Text)
 			if pending.Len() < chunkFlushBytes && time.Since(lastFlush) < chunkFlushInterval {
@@ -600,7 +627,7 @@ func (s *ConversationService) streamStep(ctx context.Context, client provider.Cl
 			if err != nil {
 				return err
 			}
-			return emit(provider.Delta{Text: stored})
+			return emit(Event{Delta: provider.Delta{Text: stored}})
 		})
 
 	// The tail is stored before the compaction that needs it; telling the client is best
@@ -608,7 +635,7 @@ func (s *ConversationService) streamStep(ctx context.Context, client provider.Cl
 	if tail, err := persist(); err != nil {
 		chunkErr = err
 	} else if tail != "" {
-		_ = emit(provider.Delta{Text: tail})
+		_ = emit(Event{Delta: provider.Delta{Text: tail}})
 	}
 
 	stopCtx, cancelStop := writeCtx()
@@ -685,6 +712,11 @@ func (s *ConversationService) runTool(ctx context.Context, rt ToolRuntime, conve
 		return s.finishTool(ctx, conversationID, recorded.ID,
 			`{"error":"arguments not read: call tool_schema with this name first"}`,
 			domain.ToolFailed, "tool_not_disclosed")
+	}
+
+	// A call refreshes residency: a tool in use stays, a tool left behind falls out.
+	if err := rt.Store.TouchTool(ctx, conversationID, call.Name, rt.Turn, toolResidencyTurns); err != nil {
+		slog.Warn("tool residency not refreshed", "tool", call.Name, "error", err)
 	}
 
 	value, err := tool.Invoke(withRuntime(ctx, rt), json.RawMessage(call.Arguments))
@@ -818,4 +850,52 @@ func maxOutputFor(item *domain.Provider, modelID string) int {
 		}
 	}
 	return 0
+}
+
+// requestMessages is one stored conversation as a request carries it. Shared with compaction,
+// because a summary written from a differently-shaped transcript is a summary of something
+// else: the calls an earlier step asked for travel on the assistant turn that asked for them,
+// and a tool result answering a call that is not there is refused by every provider.
+func requestMessages(system string, history []domain.Message,
+	calls map[string][]domain.ToolCall) []provider.ChatMessage {
+	messages := make([]provider.ChatMessage, 0, len(history)+1)
+	messages = append(messages, provider.ChatMessage{Role: "system", Content: system})
+	// Where the turn in hand starts: what a person last said, and everything after it.
+	at := turnInHand(history)
+	// Five kinds of message here, three at an endpoint. What was thought rides with the turn that
+	// used it; a call is not something to say, so it hangs on the assistant turn that asked for it.
+	working, asking := "", -1
+	for index, message := range history {
+		switch message.Role {
+		case domain.RoleReasoning:
+			if index >= at {
+				working += message.Content
+			}
+			continue
+		case domain.RoleToolCall:
+			var body struct {
+				Name      string `json:"name"`
+				Arguments string `json:"arguments"`
+			}
+			_ = json.Unmarshal([]byte(message.Content), &body)
+			if asking >= 0 && asking < len(messages) {
+				messages[asking].ToolCalls = append(messages[asking].ToolCalls,
+					domain.ToolCall{ID: message.ID, Name: body.Name, Arguments: body.Arguments})
+			}
+			continue
+		}
+		entry := provider.ChatMessage{Role: string(message.Role), Content: message.Content}
+		if message.Role == domain.RoleToolResult {
+			entry.Role = "tool"
+			entry.ToolCallID = message.ToolCallID
+		}
+		if message.Role == domain.RoleAssistant {
+			entry.ToolCalls = calls[message.ID]
+			entry.Reasoning = working
+			working = ""
+			asking = len(messages)
+		}
+		messages = append(messages, entry)
+	}
+	return messages
 }

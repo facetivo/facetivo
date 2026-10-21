@@ -12,19 +12,62 @@ What the model sees on a given step, and the arithmetic that decides whether it 
 | History | the conversation's messages, in `seq` order | yes |
 | Tool results | inside history, as `role = 'tool'` | yes |
 
-## The budget (not implemented)
+## The budget
 
-There is no budget check yet: history goes to the provider whole, and a conversation that
-outgrows the window fails there rather than here. What is decided, for when it exists:
+The budget comes from the conversation's `context_window`, not from the model's maximum — a
+thread pinned at 128K behaves like a 128K thread, not like one that happens to be usable up
+to 1M.
 
-- The budget comes from the conversation's `context_window`, not from the model's maximum —
-  a thread pinned at 128K should behave like a 128K thread, not like one that happens to be
-  usable up to 1M.
-- Remedies run cheapest first: drop stale tool results, then summarise older turns, then
-  refuse the step with a reason the caller can act on. Truncating a single message
-  mid-sentence is not on that list: half a sentence is worse than a summary.
-- Counting is an estimate and stays one. It exists to choose between those remedies; it is
-  not a billing figure — that comes from the provider's own usage report, per message.
+The trigger is **three quarters of the window**. The window is in tokens and this process does
+not count tokens, so the trigger is measured in characters — and the conversion is measured
+too, not assumed: the endpoint reports what the last request cost, and the characters that
+produced it give the ratio for this conversation, in this language, with these tools. Three
+characters per token is right for English prose and wrong by a factor of two for Chinese; the
+cost of getting it wrong is a compaction that never fires while the window fills.
+
+Before the first reply there is nothing to measure, so three is used until there is. A ratio
+outside one to six characters per token is not trusted — a flat-rate prompt or an estimated
+usage — and three is used instead.
+
+### What runs today: a summary
+
+When the budget is exceeded, the conversation is replaced by a summary of itself **before a
+step is sent** — the first step of a turn, or any step after it: a run grows between steps,
+and a step carrying three tool results can be the one that no longer fits.
+
+- everything before the last thing the person said is summarised — the turn in hand is never
+  part of what a compaction takes away;
+- it is refused when it would replace less than half of the conversation: a call that buys
+  nothing is money spent carrying the same conversation;
+- the summary is written as a message of the conversation with `replaces_through` set to the
+  seq it stands in for. A request is that summary followed by everything after the seq it
+  stands in for — the summary is placed first by what it is, not by when its row was created,
+  because a compaction inside a turn is written after rows that belong after it. **Nothing is
+  deleted**: what the thread said is a record, what a request carries is a decision about that
+  record, and the page still shows every message;
+- the cut is the last thing the person said, so the work the model is in the middle of stays
+  whole — **unless the turn itself no longer fits**, which a long run interleaving tool calls
+  can reach. Then the cut moves inside the turn: the newest exchanges are kept, chosen from the
+  end until what remains is under budget, and it never starts the kept part on a tool result
+  (that answers a call which is now inside the summary, and providers refuse it). The question
+  being answered survives in the summary rather than verbatim.
+
+The summary is written under an instruction that asks for state rather than narration: what
+was asked for, what was decided, every constraint anybody stated, the facts that were
+established, and where the work stands. It is preceded by a line that says what it is and what
+is gone, and points at the two places that can still reach the rest — `note_search` for this
+thread's notes, `memory_search` for what is remembered across threads. A summary that does not
+say it is one leaves its reader answering confidently from a reconstruction.
+
+A compaction is best effort. If the summary cannot be written the conversation is left as long
+as it was, and the request that follows fails on its own terms — a failure the reader can see
+and retry — rather than the turn being lost to housekeeping.
+
+### What does not run yet
+
+Dropping stale tool results, which is cheaper than a summary and comes first on the list. It
+matters for conversations that are long because of what tools returned, not because of what
+was said.
 
 ## The shape an endpoint accepts
 
@@ -65,11 +108,12 @@ permissive one.
 The request's `tools` carries only what the run has read — see `docs/tools.md` — so the
 catalogue is in the prompt and the schemas are on demand.
 
-No budget check and no summarisation: a long conversation is passed to the provider as-is
-and either works or fails there.
+The budget is enforced and the summary is written, both before the step that needs them. The
+turn's two moments go out on the stream (`compacting`, `compacted` — see
+`docs/chat-stream.md`), which is what lets the page draw the seam where the cut is: the line
+says it is working while the summary call runs, then stands there afterwards with the summary
+behind a hover.
 
 ## Open
 
 - Whether the estimate is one counter updated per step, or recomputed per step.
-- Whether a summary is stored as a message (visible in the transcript) or beside it
-  (invisible but used).

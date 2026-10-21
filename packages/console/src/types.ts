@@ -230,6 +230,25 @@ export type MessageStatus = 'streaming' | 'complete' | 'partial'
  * request; the three parts are that number apportioned by character share, because nothing in
  * this process counts tokens.
  */
+/** One thing the assistant was asked to remember, kept across threads. */
+export interface Memory {
+  id: string
+  ownerId: string
+  content: string
+  sourceConversationId?: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** A thread's own scratchpad row: searched, never sent with a request. */
+export interface Note {
+  id: string
+  conversationId: string
+  content: string
+  createdAt: string
+  updatedAt: string
+}
+
 export interface ChatContext {
   window: number
   used: number
@@ -260,6 +279,11 @@ export interface ChatMessage {
   usage: MessageUsage
   /** 1, -1, or 0 for nothing said. Withdrawing a rating is the absence of one. */
   feedback: number
+  /**
+   * Set on a summary the harness wrote: it stands in for every message up to this seq. Zero
+   * on anything a person or a model actually said.
+   */
+  replacesThrough?: number
   version: number
   createdAt: string
 }

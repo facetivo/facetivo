@@ -193,6 +193,12 @@ interface OverlayProps {
   footer?: ReactNode
 }
 
+// Dialog widths are a scale rather than a number per dialog: what a dialog says it is, not what
+// it measured. `sm` is a confirmation, `md` a form, `lg` something you read a while, `xl`
+// something you scan across. The height it may grow to comes with the size (see `.modal` in
+// styles.css); a dialog that needs more than `xl` is a different surface, not a bigger dialog.
+export type ModalSize = 'sm' | 'md' | 'lg' | 'xl'
+
 export function Modal({
   open,
   onClose,
@@ -200,15 +206,16 @@ export function Modal({
   description,
   children,
   footer,
-  size = 'default',
-}: OverlayProps & { size?: 'default' | 'wide' }) {
+  size = 'md',
+}: OverlayProps & { size?: ModalSize }) {
   const { t } = useI18n()
   useDismiss(open, onClose)
   if (!open) return null
   return (
     <div className="overlay" role="presentation" onMouseDown={onClose}>
       <div
-        className={cn('modal', size === 'wide' && 'modal-wide')}
+        className="modal"
+        data-size={size}
         role="dialog"
         aria-modal="true"
         aria-label={title}

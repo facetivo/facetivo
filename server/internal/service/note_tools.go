@@ -1,0 +1,100 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/facetivo/facetivo/server/internal/agent"
+)
+
+// The short-term counterpart of memory: what this thread needs to keep, written down so a
+// compaction can drop the messages it came from. Scoped by the run's own conversation, so
+// there is no argument in which a model could reach another thread's notes.
+type noteSearchIn struct {
+	Query string `json:"query" desc:"Text to look for, matched as a substring of what is written down."`
+	Limit int    `json:"limit,omitempty" desc:"How many notes to return, 10 by default, 50 at most."`
+}
+
+type notePutIn struct {
+	Content string `json:"content" desc:"The note, in one or two sentences, as it should read later."`
+}
+
+type noteForgetIn struct {
+	ID string `json:"id" desc:"The id of the note to remove, as note_search returned it."`
+}
+
+func NewNoteSearchTool(n *NoteService) agent.Tool {
+	return agent.Define("note_search", noteSearchPrompt, func(ctx context.Context, in noteSearchIn) (any, error) {
+		rt, ok := runtimeFrom(ctx)
+		if !ok {
+			return nil, errors.New("notes work inside a run")
+		}
+		limit := in.Limit
+		if limit <= 0 {
+			limit = 10
+		}
+		if limit > 50 {
+			limit = 50
+		}
+		items, err := n.List(ctx, rt.Actor, rt.ConversationID, in.Query)
+		if err != nil {
+			return nil, err
+		}
+		if len(items) == 0 {
+			return map[string]any{"notes": []any{}, "note": "Nothing written down here matches that."}, nil
+		}
+		shaped := make([]map[string]string, 0, len(items))
+		for _, item := range items {
+			shaped = append(shaped, map[string]string{"id": item.ID, "content": item.Content})
+		}
+		return map[string]any{"notes": shaped}, nil
+	})
+}
+
+func NewNotePutTool(n *NoteService) agent.Tool {
+	return agent.Define("note_put", notePutPrompt, func(ctx context.Context, in notePutIn) (any, error) {
+		rt, ok := runtimeFrom(ctx)
+		if !ok {
+			return nil, errors.New("notes work inside a run")
+		}
+		content := strings.TrimSpace(in.Content)
+		if content == "" {
+			return nil, errors.New("a note needs something written in it")
+		}
+		if len([]rune(content)) > maxMemoryRunes {
+			return nil, fmt.Errorf("keep it under %d characters", maxMemoryRunes)
+		}
+		item, err := n.Create(ctx, rt.Actor, rt.ConversationID, content)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"id": item.ID, "content": item.Content, "note": "Written down."}, nil
+	})
+}
+
+func NewNoteForgetTool(n *NoteService) agent.Tool {
+	return agent.Define("note_forget", noteForgetPrompt, func(ctx context.Context, in noteForgetIn) (any, error) {
+		rt, ok := runtimeFrom(ctx)
+		if !ok {
+			return nil, errors.New("notes work inside a run")
+		}
+		if err := n.Delete(ctx, rt.Actor, rt.ConversationID, strings.TrimSpace(in.ID)); err != nil {
+			return nil, err
+		}
+		return map[string]string{"note": "Removed."}, nil
+	})
+}
+
+const noteSearchPrompt = `Read back something you wrote down in this conversation. It is a substring match on the notes,
+not a search for ideas, and it only sees this thread — anything worth keeping across conversations is memory, not a
+note. Look here before asking the person to repeat something the conversation already established.`
+
+const notePutPrompt = `Write down what this conversation must not lose: a constraint that was stated, a decision that
+was made, a number or a name the work turns on. One or two sentences, standing on their own. These notes are not sent
+with every turn — they are searched when needed — so write them for a reader who is looking, not for one who is reading
+straight through.`
+
+const noteForgetPrompt = `Remove a note from this conversation by its id. Search for it first if you do not have the id,
+and say what you removed.`

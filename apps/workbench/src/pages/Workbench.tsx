@@ -22,7 +22,10 @@ import {
 import { useI18n } from '@console/i18n'
 import { ApiError, api } from '@console/lib/api'
 import { skipQuestion, streamReply, type StreamEvent } from '../stream'
+import CompactionSeam from '../components/CompactionSeam'
 import ContextRing from '../components/ContextRing'
+import MemoryMenu from '../components/MemoryMenu'
+import ScratchpadDialog from '../components/ScratchpadDialog'
 import Markdown from '../components/Markdown'
 import Thinking from '../components/Thinking'
 import MessageActions from '../components/MessageActions'
@@ -50,6 +53,37 @@ interface ModelChoice {
 }
 
 const choiceKey = (providerId: string, modelId: string) => `${providerId}::${modelId}`
+
+/**
+ * The transcript as a reader should see it.
+ *
+ * Two things a record and a reading disagree about. A summary is written when it is written —
+ * which, inside a turn, is after the rows it stands in for — so it is placed where its cut is
+ * rather than where its row is; and only the newest one is shown, because each compaction
+ * covers everything the one before it did. A step that only called a tool leaves an empty
+ * assistant row behind; the tool block below it is the readable half of the same event.
+ */
+const forDisplay = (messages: ChatMessage[]) => {
+  const summaries = messages.filter((message) => message.replacesThrough)
+  const newest = summaries.reduce<ChatMessage | null>(
+    (last, message) => (!last || message.seq > last.seq ? message : last),
+    null,
+  )
+  const kept = messages.filter((message) => {
+    if (message.replacesThrough) return message === newest
+    if (message.role === 'assistant' && !message.content.trim() && !message.reasoning?.trim()) {
+      return false
+    }
+    return true
+  })
+  if (!newest) return kept
+  // Placed by the seq it replaces, so the seam sits where the cut was made.
+  return [...kept].sort((a, b) => {
+    const position = (message: ChatMessage) =>
+      message.replacesThrough ? message.replacesThrough + 0.5 : message.seq
+    return position(a) - position(b)
+  })
+}
 
 
 // A message the user has sent but the server has not echoed back yet. Its id is not a uuid on
@@ -95,12 +129,17 @@ export function WorkbenchPage() {
   const activeId = routedId ?? null
   const setActiveId = (id: string | null) => navigate(id ? `/c/${id}` : '/')
   const [draft, setDraft] = useState('')
+  const [scratchOpen, setScratchOpen] = useState(false)
+  const [scratchScope, setScratchScope] = useState<'memory' | 'note'>('memory')
   const [titleDraft, setTitleDraft] = useState('')
   const [streaming, setStreaming] = useState('')
   // The model's working-out, kept apart from the answer: it is not what it said.
   const [reasoning, setReasoning] = useState('')
   const [reasoningSeconds, setReasoningSeconds] = useState(0)
   const [sending, setSending] = useState(false)
+  // A compaction is running: the turn is spending a model call on replacing its own older
+  // half, and nothing has been asked of the model yet.
+  const [compacting, setCompacting] = useState(false)
   const [stopping, setStopping] = useState(false)
   // A phone starts with the drawer shut: the thread is the page, and a 360px panel beside it
   // would leave a column narrower than a message.
@@ -405,6 +444,7 @@ export function WorkbenchPage() {
     setStreaming('')
     setReasoning('')
     setReasoningSeconds(0)
+    setCompacting(false)
     setSending(true)
     const controller = new AbortController()
     abortRef.current = controller
@@ -412,6 +452,23 @@ export function WorkbenchPage() {
       await run((event) => {
         if (event.event === 'delta') setStreaming((text) => text + event.text)
         if (event.event === 'reasoning') setReasoning((text) => text + event.text)
+        // The summary is put in the transcript the moment it is written rather than with the
+        // next refetch: a compaction that happens between two tool calls would otherwise show
+        // up after the answer it made room for.
+        if (event.event === 'compacting') setCompacting(true)
+        if (event.event === 'compacted') {
+          setCompacting(false)
+          // A compaction that gave up says so with a null summary: the label goes, and the
+          // conversation is left as long as it was.
+          const summary = event.message
+          if (summary) {
+            queryClient.setQueryData<{ items: ChatMessage[]; pending: PendingQuestion | null }>(
+              ['conversation', conversationId],
+              (current) =>
+                current ? { ...current, items: [...current.items, summary] } : current,
+            )
+          }
+        }
         if (event.event === 'error' && event.code !== 'user_cancelled') {
           push('error', t('workbench.thinking'), event.message)
         }
@@ -436,6 +493,7 @@ export function WorkbenchPage() {
       setStopping(false)
       setStreaming('')
       setReasoning('')
+      setCompacting(false)
       // Aborting leaves the local text unverified; an interrupted turn is stored as
       // `partial`, and only a refetch shows what that turned out to be.
       const shown = pendingUserRef.current
@@ -566,17 +624,20 @@ export function WorkbenchPage() {
   // And only in the conversation it belongs to: switching threads mid-answer must not carry
   // the message into another one.
   const shown = (() => {
-    if (!pendingUser || pendingUser.conversationId !== activeId) return transcript
+    if (!pendingUser || pendingUser.conversationId !== activeId) return forDisplay(transcript)
     const lastUser = [...transcript].reverse().find((message) => message.role === 'user')
-    if (lastUser?.content === pendingUser.content) return transcript
-    return [...transcript, pendingUser]
+    if (lastUser?.content === pendingUser.content) return forDisplay(transcript)
+    return [...forDisplay(transcript), pendingUser]
   })()
   // A turn is the message sent plus everything said back to it. Grouping here is what lets
   // the gap inside a turn be smaller than the gap between turns — the only thing that makes
   // the transcript read as question/answer rather than as a list of rows.
   const pairs: ChatMessage[][] = []
   for (const message of shown) {
-    if (message.role === 'user' || pairs.length === 0) pairs.push([])
+    // A summary closes the turn it stands behind rather than opening a new one: it belongs to
+    // the messages it replaced, not to the question that follows.
+    const startsTurn = message.role === 'user' && !message.replacesThrough
+    if (startsTurn || pairs.length === 0) pairs.push([])
     pairs[pairs.length - 1].push(message)
   }
   // The newest reply keeps its actions on screen; older ones reveal them on hover.
@@ -584,6 +645,22 @@ export function WorkbenchPage() {
 
   const pending = messages.data?.pending ?? null
   const composerReady = Boolean(current?.model)
+
+  // A textarea does not grow with its text on its own: past `rows` it scrolls, which leaves the
+  // line being typed below the fold and asks the reader to scroll a box they are already in.
+  // So the height is set from the content each time it changes, up to a ceiling — past that the
+  // box would eat the conversation.
+  useEffect(() => {
+    const node = composerRef.current
+    if (!node) return
+    node.style.height = 'auto'
+    const ceiling = Math.round(window.innerHeight * 0.4)
+    node.style.height = `${Math.min(node.scrollHeight, ceiling)}px`
+    // Measuring means resetting the height first, which also resets the scroll: past the ceiling
+    // the box would jump back to its first line on every keystroke, putting the one being typed
+    // out of sight. What is being written is at the end, so the view goes there.
+    if (node.scrollHeight > node.clientHeight) node.scrollTop = node.scrollHeight
+  }, [draft])
 
   // The composer, not the textarea, is the resizable box: the text is borderless and
   // grows inside it. The grip sits on the box's top edge because the bottom-right
@@ -632,9 +709,17 @@ export function WorkbenchPage() {
           }}
         />
         <div className="wb-composer-bar">
-          {/* Context for the next turn — files, instructions, skills, knowledge. The
-              slot exists so the bar is laid out once, not twice; nothing fills it yet. */}
-          <div className="wb-composer-context" />
+          {/* What the agent has been told to keep. The list opens upward: memory across
+              threads, and the notes of the thread in hand. */}
+          <div className="wb-composer-context">
+            <MemoryMenu
+              hasConversation={Boolean(activeId)}
+              onOpen={(scope) => {
+                setScratchScope(scope)
+                setScratchOpen(true)
+              }}
+            />
+          </div>
           <div className="wb-composer-actions">
             {composerReady ? null : <span className="wb-hint">{t('workbench.noModels')}</span>}
             <ContextRing context={messages.data?.context} />
@@ -875,8 +960,23 @@ export function WorkbenchPage() {
                 ) : (
                   pairs.map((pair, index) => (
                     <div className="wb-pair" key={pair[0].id}>
+                      {/* Where the cut is being made, drawn before the summary exists so the
+                          wait has a reason on screen. It sits above this turn because the cut
+                          is always before the last thing the person said. */}
+                      {index === pairs.length - 1 && compacting ? (
+                        <article className="wb-msg wb-msg-summary">
+                          <CompactionSeam running />
+                        </article>
+                      ) : null}
                       {pair.map((message) =>
-                        message.role === 'tool' ? (
+                        message.replacesThrough ? (
+                          // A summary is a message the harness wrote for the model, not
+                          // something the person said: it reads as a seam in the transcript,
+                          // and its first paragraph is addressed to a reader that is not here.
+                          <article key={message.id} className="wb-msg wb-msg-summary">
+                            <CompactionSeam content={message.content} />
+                          </article>
+                        ) : message.role === 'tool' ? (
                           <article key={message.id} className="wb-msg wb-msg-tool">
                             <details className="wb-tool">
                               <summary className="wb-tool-head">
@@ -920,7 +1020,8 @@ export function WorkbenchPage() {
                       )}
                       {/* The reply still arriving is the other half of its own turn, so it
                           sits inside the pair rather than below the whole transcript. */}
-                      {index === pairs.length - 1 && (sending || streaming || reasoning) ? (
+                      {index === pairs.length - 1 &&
+                      (streaming || reasoning || (sending && !compacting)) ? (
                         <article className="wb-msg wb-msg-agent">
                           <div className="wb-turn">
                             <Thinking
@@ -1004,6 +1105,13 @@ export function WorkbenchPage() {
           </div>
         )}
       </main>
+
+      <ScratchpadDialog
+        open={scratchOpen}
+        onClose={() => setScratchOpen(false)}
+        conversationId={activeId}
+        initialScope={scratchScope}
+      />
 
       {artifactsOpen ? (
         <>

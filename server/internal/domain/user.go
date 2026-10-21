@@ -116,6 +116,7 @@ const (
 
 	PermConversationsCreate = "ai:conversations:create"
 	PermConversationsDelete = "ai:conversations:delete"
+	PermMemoriesWrite       = "ai:memories:write"
 )
 
 type Overview struct {

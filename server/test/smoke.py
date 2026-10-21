@@ -41,13 +41,13 @@ def check(label, actual, expected):
 
 
 stamp = str(int(time.time()))
-status, data = call("POST", "/auth/login", {"identifier": "admin", "password": "facetivo-admin"})
+status, data = call("POST", "/auth/login", {"identifier": "admin", "password": "foobarbaz"})
 check("login by username", status, 200)
 token = data["token"] if data else ""
 owner = data["user"] if data else {}
 check("user carries username", owner.get("username"), "admin")
 
-check("login by email", call("POST", "/auth/login", {"identifier": "admin@facetivo.local", "password": "facetivo-admin"})[0], 200)
+check("login by email", call("POST", "/auth/login", {"identifier": "admin@facetivo.local", "password": "foobarbaz"})[0], 200)
 check("login wrong password", call("POST", "/auth/login", {"identifier": "admin", "password": "nope"})[0], 401)
 check("login unknown identifier", call("POST", "/auth/login", {"identifier": "nobody-" + stamp, "password": "x"})[0], 401)
 check("users without credentials", call("GET", "/users")[0], 401)
@@ -145,6 +145,21 @@ status, session = call("POST", "/auth/login", {"identifier": "plain" + stamp, "p
 peer_token = session["token"] if session else ""
 check("member cannot create group", call("POST", "/groups", {"name": "Nope " + stamp}, peer_token)[0], 403)
 check("member cannot read group members", call("GET", f"/groups/{gid}/members", None, peer_token)[0], 200)
+
+# Memory is a person's own list: reading it needs nothing but a session, writing it needs a
+# capability, and the match is a substring rather than anything cleverer.
+status, made = call("POST", "/memories", {"content": "Smoke: the warehouse is StarRocks " + stamp}, token)
+memory_id = made["memory"]["id"] if made else ""
+check("create memory", status, 201)
+check("list memories", call("GET", "/memories", None, token)[0], 200)
+status, found = call("GET", "/memories?query=StarRocks%20" + stamp, None, token)
+check("search memories by text", len(found["items"]) if found else -1, 1)
+check("search is case-insensitive", len(call("GET", "/memories?query=starrocks%20" + stamp, None, token)[1]["items"]), 1)
+check("search misses other text", len(call("GET", "/memories?query=nothing-here", None, token)[1]["items"]), 0)
+check("update memory", call("PATCH", f"/memories/{memory_id}", {"content": "Smoke: edited " + stamp}, token)[0], 200)
+check("member cannot write memory", call("POST", "/memories", {"content": "nope"}, peer_token)[0], 403)
+check("delete memory", call("DELETE", f"/memories/{memory_id}", None, token)[0], 204)
+check("deleted memory gone", call("GET", f"/memories?query={stamp}", None, token)[1]["items"], [])
 
 check("delete group", call("DELETE", f"/groups/{gid}?version=2", None, token)[0], 204)
 check("deleted group gone", call("GET", f"/groups/{gid}", None, token)[0], 404)
