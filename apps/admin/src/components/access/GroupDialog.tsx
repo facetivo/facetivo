@@ -120,7 +120,7 @@ export function GroupDialog({
     <Modal
       open={open}
       onClose={onClose}
-      size="wide"
+      size="lg"
       title={group ? t('access.editGroup') : t('access.createGroup')}
       description={group ? group.name : undefined}
       footer={

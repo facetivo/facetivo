@@ -264,6 +264,10 @@ type ChatOptions struct {
 	MaxTokens       int
 	ReasoningEffort string
 	Tools           []domain.ToolSpec
+	// EchoReasoning sends every assistant turn back with the working-out it came with, tools
+	// or no tools. A summarisation asks about a transcript that already contains thinking
+	// turns, and a vendor in thinking mode refuses a transcript it cannot account for.
+	EchoReasoning bool
 }
 
 // StreamResult is what one upstream call produced. Text and tool calls can both be
@@ -296,7 +300,7 @@ func (c Client) Stream(ctx context.Context, model string, messages []ChatMessage
 
 	payload := map[string]any{
 		"model":    model,
-		"messages": encodeMessages(messages, len(opts.Tools) > 0),
+		"messages": encodeMessages(messages, len(opts.Tools) > 0 || opts.EchoReasoning),
 		"stream":   true,
 		// Without this a streaming endpoint reports no tokens at all: the usage object only
 		// rides along when it is asked for.

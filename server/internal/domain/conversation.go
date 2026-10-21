@@ -64,8 +64,11 @@ type Message struct {
 	ConversationID string      `json:"conversationId"`
 	Role           MessageRole `json:"role"`
 	Seq            int64       `json:"seq"`
-	ToolCallID     string      `json:"toolCallId,omitempty"`
-	Content        string      `json:"content"`
+	// ReplacesThrough marks a summary: this message stands in for every message up to that
+	// seq, and a request begins at the newest one that carries it. Zero on an ordinary turn.
+	ReplacesThrough int    `json:"replacesThrough,omitempty"`
+	ToolCallID      string `json:"toolCallId,omitempty"`
+	Content         string `json:"content"`
 	// Reasoning is the working-out some models keep on its own channel. It is part of the
 	// turn, not a separate answer: a vendor in thinking mode refuses to continue unless the
 	// assistant turns hand their own reasoning back, so it is stored next to the text.
@@ -99,4 +102,25 @@ type Usage struct {
 	CompletionTokens int `json:"completionTokens"`
 	CachedTokens     int `json:"cachedTokens"`
 	CacheWriteTokens int `json:"cacheWriteTokens"`
+}
+
+// Memory is one thing the assistant was asked to remember, kept for its owner across threads.
+// It is a note rather than a document: matched as text, never embedded.
+type Memory struct {
+	ID                   string    `json:"id"`
+	OwnerID              string    `json:"ownerId"`
+	Content              string    `json:"content"`
+	SourceConversationID string    `json:"sourceConversationId,omitempty"`
+	CreatedAt            time.Time `json:"createdAt"`
+	UpdatedAt            time.Time `json:"updatedAt"`
+}
+
+// Note is a conversation's own scratchpad row: searched, never injected. It goes when the
+// thread goes, which is the whole difference between it and a memory.
+type Note struct {
+	ID             string    `json:"id"`
+	ConversationID string    `json:"conversationId"`
+	Content        string    `json:"content"`
+	CreatedAt      time.Time `json:"createdAt"`
+	UpdatedAt      time.Time `json:"updatedAt"`
 }

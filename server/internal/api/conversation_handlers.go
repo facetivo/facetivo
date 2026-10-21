@@ -9,7 +9,6 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/httpx"
-	"github.com/facetivo/facetivo/server/internal/provider"
 	"github.com/facetivo/facetivo/server/internal/service"
 )
 
@@ -109,7 +108,7 @@ func (a *API) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.streamTurn(w, r, func(emit func(provider.Delta) error) (*domain.Message, error) {
+	a.streamTurn(w, r, func(emit func(service.Event) error) (*domain.Message, error) {
 		return a.conversations.Send(r.Context(), actorFrom(r.Context()),
 			r.PathValue("conversationID"), body.Content, emit)
 	})
@@ -118,16 +117,16 @@ func (a *API) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 // handleSkipQuestion resumes a parked turn with nothing. Skipping is a kind of answer —
 // an empty one — so it streams the same way and the model keeps talking from there.
 func (a *API) handleSkipQuestion(w http.ResponseWriter, r *http.Request) {
-	a.streamTurn(w, r, func(emit func(provider.Delta) error) (*domain.Message, error) {
+	a.streamTurn(w, r, func(emit func(service.Event) error) (*domain.Message, error) {
 		return a.conversations.Skip(r.Context(), actorFrom(r.Context()),
 			r.PathValue("conversationID"), emit)
 	})
 }
 
-// streamTurn owns the shape of every streaming turn: same headers, same four events,
-// same treatment of a parked run. Only which step starts it differs.
+// streamTurn owns the shape of every streaming turn: same headers, same events, same
+// treatment of a parked run. Only which step starts it differs.
 func (a *API) streamTurn(w http.ResponseWriter, r *http.Request,
-	run func(emit func(provider.Delta) error) (*domain.Message, error)) {
+	run func(emit func(service.Event) error) (*domain.Message, error)) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		httpx.Fail(w, r, httpx.NewError(http.StatusInternalServerError, "stream_unsupported",
@@ -150,7 +149,20 @@ func (a *API) streamTurn(w http.ResponseWriter, r *http.Request,
 		flusher.Flush()
 	}
 
-	message, err := run(func(delta provider.Delta) error {
+	message, err := run(func(event service.Event) error {
+		// A compaction is named twice, once at each end: the first says the wait has a
+		// reason, the second hands over the summary so the seam can be drawn without waiting
+		// for the end of the turn — and says `null` when there is no summary, because the
+		// attempt is over either way.
+		switch event.Compaction {
+		case service.CompactionStarted:
+			send("compacting", struct{}{})
+			return nil
+		case service.CompactionEnded:
+			send("compacted", event.Summary)
+			return nil
+		}
+		delta := event.Delta
 		// The working-out gets its own event name: a client that only knows `delta` must not
 		// append it to the answer, because it is not what the model said.
 		if delta.Reasoning != "" {

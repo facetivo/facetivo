@@ -15,12 +15,141 @@ One registry, three sources. Nothing above the registry knows the difference.
 | `openapi` | derived from an imported spec | an internal service's operations |
 
 **The protocol is the harness's; the meaning is not.** A domain tool carries its own
-permission check. The dispatcher calls the domain's service and never becomes a second
+permission check — `memory_put`, `note_put` and their search/forget pairs go through the memory
+and note services, so an HTTP request and a model call are authorized by the same code. The dispatcher calls the domain's service and never becomes a second
 authorization path, and never re-implements a domain rule on the way through.
 
 An `openapi` source is an import, not a proxy: operations are chosen at import time, each
 bound to a name, a description and the credential it uses. What the spec does not say
 (descriptions, examples, which parameters are required) is not invented at call time.
+
+## When to call, as opposed to what it takes
+
+A schema says what a tool takes. It cannot say when the tool is the right move, and a model
+left to infer that either never reaches for it or reaches for it constantly. The prose that
+decides this lives in the system prompt, next to the catalogue, and only when the run actually
+has those tools:
+
+| Tool | Prompt says |
+| --- | --- |
+| `memory_put` | a fact true next week — a preference, a name, a standing constraint. Not the state of the work |
+| `note_put` | what this conversation must not lose, written while it can still be read back |
+| `memory_search` / `note_search` | how to find out what you were already told; both are text matches |
+
+The rule underneath: **a tool's description is for choosing between tools; the prompt is for
+knowing when a class of work applies at all.** Every tool added to the registry should come
+with an answer to "when", even if the answer is "the description already says it".
+
+## The contract
+
+```
+name         unique within the conversation's catalogue
+description  one sentence, written for a model choosing between tools
+parameters   JSON Schema over the arguments
+run(ctx, args) → result | error
+```
+
+`run` receives a context that carries the deadline and the caller's identity. It returns
+either a result or an error, and both are fed back to the model: a tool that fails is
+information, not a failed run.
+
+## Deferred catalogue
+
+Disclosure is two things, and only one of them is a schema.
+
+The **prompt** lists every tool with one sentence — a model cannot ask for what it does not
+know exists. The **request** carries the full schema only for the tools that are *resident*:
+the ones offered from the first step, and the ones this conversation has read the arguments of
+recently. Reading one is `tool_schema`.
+
+### Residency, not a flag
+
+Residency is a window, because both of the simple answers are wrong in opposite directions:
+
+| Policy | What it costs |
+| --- | --- |
+| always resident | every step of every conversation pays for schemas nobody is calling |
+| forget on use | the same schema is bought again on the next turn, forever |
+
+So a tool is resident for **eight turns after it was last read or called**, and every call
+refreshes that. A conversation that keeps using `note_put` keeps its schema; one that changed
+subject three turns ago stops carrying it. The clock is turns rather than seconds: what a
+resident tool costs is room in a request, and a request is one turn.
+
+The record is `conversations.disclosed_tools`, a map from a tool's name to the turn it was last
+touched; entries that have fallen out of the window are dropped when another is written, so it
+does not grow with the conversation.
+
+This matters most for the catalogues that are still to come — the analysis tools will be
+numbered in the dozens, and a permanent resident set is the difference between a window spent on
+work and a window spent on menus. `ask_user` and `tool_schema` are the only two that are
+resident by definition.
+
+## When to call, as opposed to what it takes
+
+A schema says what a tool takes. It cannot say when the tool is the right move, and a model
+left to infer that either never reaches for it or reaches for it constantly. The prose that
+decides this lives in the system prompt, next to the catalogue, and only when the run actually
+has those tools:
+
+| Tool | Prompt says |
+| --- | --- |
+| `memory_put` | a fact true next week — a preference, a name, a standing constraint. Not the state of the work |
+| `note_put` | what this conversation must not lose, written while it can still be read back |
+| `memory_search` / `note_search` | how to find out what you were already told; both are text matches |
+
+The rule underneath: **a tool's description is for choosing between tools; the prompt is for
+knowing when a class of work applies at all.** Every tool added to the registry should come
+with an answer to "when", even if the answer is "the description already says it".
+
+## The contract
+
+```
+name         unique within the conversation's catalogue
+description  one sentence, written for a model choosing between tools
+parameters   JSON Schema over the arguments
+run(ctx, args) → result | error
+```
+
+`run` receives a context that carries the deadline and the caller's identity. It returns
+either a result or an error, and both are fed back to the model: a tool that fails is
+information, not a failed run.
+
+## Deferred catalogue
+
+Disclosure is two things, and only one of them is a schema.
+
+The **prompt** lists every tool with one sentence — a model cannot ask for what it does not
+know exists. The **request** carries the full schema only for the tools that are ready to be
+called: the ones offered from the start, and the ones this conversation has already read the
+arguments of. Reading a schema is `tool_schema`.
+
+**What has been read belongs to the conversation, not to the run.** It is stored in
+`conversations.disclosed_tools` and loaded when a turn begins, because the alternative — a
+disclosure that dies with the run — is a lookup bought and thrown away every round: a model
+that read a schema on turn three would be asked to read it again on turn four, which is a turn
+spent paying for the same fact twice.
+
+A tool offered from the start (`ask_user`, `tool_schema`, and the memory and note tools) is
+ready by definition and never needs a read. The deferred set is for catalogues large enough
+that sending every schema on every step is the cost worth avoiding.
+
+## When to call, as opposed to what it takes
+
+A schema says what a tool takes. It cannot say when the tool is the right move, and a model
+left to infer that either never reaches for it or reaches for it constantly. The prose that
+decides this lives in the system prompt, next to the catalogue, and only when the run actually
+has those tools:
+
+| Tool | Prompt says |
+| --- | --- |
+| `memory_put` | a fact true next week — a preference, a name, a standing constraint. Not the state of the work |
+| `note_put` | what this conversation must not lose, written while it can still be read back |
+| `memory_search` / `note_search` | how to find out what you were already told; both are text matches |
+
+The rule underneath: **a tool's description is for choosing between tools; the prompt is for
+knowing when a class of work applies at all.** Every tool added to the registry should come
+with an answer to "when", even if the answer is "the description already says it".
 
 ## The contract
 

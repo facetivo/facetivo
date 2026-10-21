@@ -274,6 +274,15 @@ export const DatabaseIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const NotePenIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M16 12V6a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5" />
+    <path d="M8.5 8h5" />
+    <path d="M8.5 12h3" />
+    <path d="M17.5 21.4 18 19l4.4-4.4a1.6 1.6 0 0 0-2.3-2.3L15.7 16.7l-.5 2.4z" />
+  </Svg>
+)
+
 export const MinimizeIcon = (props: IconProps) => (
   <Svg {...props}>
     <polyline points="4 14 10 14 10 20" />

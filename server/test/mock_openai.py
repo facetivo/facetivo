@@ -23,7 +23,21 @@ import json
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-PIECES = ['Hello', ' from', ' the', ' mock', ' endpoint', '.']
+# What a summarisation is answered with. The instruction is recognised by its first line, and
+# the text is written to look like what a real one produces: decisions, constraints, open
+# questions — not a narration of who said what.
+SUMMARY_REPLY = """这次会话确定下来的：
+
+- 跨 AZ 的 VPC 流量报表，口径按字节统计，不做月度汇总，也不换算美元。
+- 数据源是 Athena 的 dwd_aws_vpc_flow_detail_df，只查最近七天。
+- 看板手动刷新，图表默认按天，不用按小时。
+- US East 和 SEA 分开看，两边的数字不合并。
+
+还没做：Top 10 的跨 AZ 流向，提了但还没列出来。
+"""
+
+# A stub's answer: short, neutral, and obviously not the point of the test it is part of.
+PIECES = ['Understood', ' — ', 'noted', '.']
 
 THINKING = False
 REASONING_PIECES = ['The user wants me to call a tool. ', 'I will pick the one that fits. ']
@@ -115,6 +129,36 @@ ASK_FRAGMENTS = [
     },
 ]
 
+def this_turn_wants_a_call(messages):
+    """Whether the next step of this turn is a call: the first step, or the one after a schema.
+
+    A deferred tool is two steps — read the schema, then call it — and the step after the call
+    is the answer. Anything else is the mock talking to itself.
+    """
+    results = this_turn_results(messages)
+    if results == 0:
+        return True
+    if results == 1:
+        last = next((m for m in reversed(messages) if m.get('role') == 'tool'), {})
+        return 'parameters' in (last.get('content') or '')
+    return False
+
+
+def this_turn_results(messages):
+    """How many tool results arrived since the last thing the person said.
+
+    A deferred tool takes two steps — read the schema, then call it — and the answer comes on
+    the third. Counting per turn is what keeps the mock from calling forever.
+    """
+    count = 0
+    for message in reversed(messages):
+        if message.get('role') == 'user':
+            break
+        if message.get('role') == 'tool':
+            count += 1
+    return count
+
+
 def transcript_problem(messages):
     """Why an endpoint would refuse this transcript, or None if it would not.
 
@@ -155,6 +199,8 @@ def transcript_problem(messages):
 
 
 class Handler(BaseHTTPRequestHandler):
+    # Set by --trace: print what each request actually carried.
+    trace = False
     delay = 0.12
 
     def _json(self, payload, status=200):
@@ -210,7 +256,19 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
                 self.wfile.flush()
                 time.sleep(self.delay)
-        if 'markdown' in last_user:
+        messages = body.get('messages') or []
+        if self.trace:
+            roles = [f"{m.get('role')}:{len(m.get('content') or '')}" for m in messages]
+            print(f'request: {len(messages)} messages -> {roles}', flush=True)
+        system = (messages[0].get('content') or '') if messages else ''
+        if 'Summarise the conversation' in system:
+            # A compaction: one answer, no tools, no reasoning — the text is the whole point.
+            for start in range(0, len(SUMMARY_REPLY), 60):
+                chunk = {'choices': [{'delta': {'content': SUMMARY_REPLY[start:start + 60]}}]}
+                self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
+                self.wfile.flush()
+                time.sleep(self.delay / 2)
+        elif 'markdown' in last_user:
             # A fence arrives in pieces like any other text, so the renderer has to cope
             # with an unclosed one for a while — which is what a live reply looks like.
             for start in range(0, len(MARKDOWN_REPLY), 40):
@@ -218,7 +276,28 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
                 self.wfile.flush()
                 time.sleep(self.delay / 2)
-        elif offers_tools and not has_tool_result and 'ask' in last_user:
+        elif (offers_tools and last_user.lower().startswith('remember')
+              and this_turn_wants_a_call(messages)):
+            # The deferred catalogue, played honestly: a tool whose schema is not in the request
+            # has to be read first, and one that is already resident is called directly. The
+            # mock reads the same `tools` array a model does.
+            offered = {tool.get('function', {}).get('name') for tool in (body.get('tools') or [])}
+            if 'memory_put' in offered:
+                note = last_user.split(' ', 2)[-1].strip() or 'Something worth keeping.'
+                call = {'name': 'memory_put', 'arguments': json.dumps({'content': note})}
+            else:
+                call = {'name': 'tool_schema', 'arguments': json.dumps({'name': 'memory_put'})}
+            fragment = {
+                'index': 0,
+                'id': 'call_mock_' + call['name'],
+                'type': 'function',
+                'function': call,
+            }
+            chunk = {'choices': [{'delta': {'tool_calls': [fragment]}}]}
+            self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
+            self.wfile.flush()
+            time.sleep(self.delay)
+        elif offers_tools and not has_tool_result and last_user.lower().startswith('ask'):
             for fragment in ASK_FRAGMENTS:
                 chunk = {'choices': [{'delta': {'tool_calls': [fragment]}}]}
                 self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
@@ -255,10 +334,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--port', type=int, default=9911)
     parser.add_argument('--delay', type=float, default=0.12)
+    parser.add_argument('--trace', action='store_true', help='print every request it receives')
     parser.add_argument('--thinking', action='store_true',
                         help='stream reasoning_content and require it back on a calling turn')
     args = parser.parse_args()
     Handler.delay = args.delay
+    Handler.trace = args.trace
     global THINKING
     THINKING = args.thinking
     print(f'mock upstream on http://127.0.0.1:{args.port}/v1 '

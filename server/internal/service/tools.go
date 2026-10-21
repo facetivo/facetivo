@@ -11,6 +11,14 @@ import (
 	"github.com/facetivo/facetivo/server/internal/store"
 )
 
+// toolResidencyTurns is how long a tool stays callable after it was last read or called.
+//
+// In turns rather than seconds: what a resident tool costs is room in a request, and a request
+// is one turn. Eight is a guess in the safe direction — long enough that a tool used twice in a
+// session is not read twice, short enough that a conversation which changed subject stops
+// paying for the catalogue it left behind.
+const toolResidencyTurns = 8
+
 // ToolRuntime is what a tool is allowed to touch: the conversation it is running in and the
 // store. It travels in the context because a tool's own signature is only (ctx, input) —
 // what it needs to know about this run is not part of its argument contract.
@@ -21,8 +29,14 @@ import (
 type ToolRuntime struct {
 	Store          *store.Store
 	ConversationID string
-	Disclosed      map[string]bool
-	Schemas        map[string]domain.ToolSpec
+	// Turn is the seq of the message this run is answering: the clock a tool's residency is
+	// measured against.
+	Turn int64
+	// Actor is who is running: a domain tool answers for itself — permissions, ownership —
+	// and that is the difference between a domain tool and a harness one.
+	Actor     *domain.User
+	Disclosed map[string]bool
+	Schemas   map[string]domain.ToolSpec
 }
 
 type runtimeKey struct{}
@@ -156,6 +170,12 @@ func NewToolSchemaTool() agent.Tool {
 				return nil, fmt.Errorf("no tool named %q", in.Name)
 			}
 			rt.Disclosed[in.Name] = true
+			// Residency starts here and is refreshed by every call: a tool read once and then
+			// used every turn should not fall out, and one never used again should.
+			if err := rt.Store.TouchTool(ctx, rt.ConversationID, in.Name, rt.Turn,
+				toolResidencyTurns); err != nil {
+				return nil, err
+			}
 			return map[string]any{
 				"name":        spec.Name,
 				"description": spec.Description,

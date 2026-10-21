@@ -6,6 +6,8 @@ import type {
   Group,
   GroupListQuery,
   HealthInfo,
+  Memory,
+  Note,
   Overview,
   Paginated,
   PendingQuestion,
@@ -181,6 +183,33 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  // Memory is the caller's own: nothing here takes an owner, because the owner is who asks.
+  listMemories: (query?: string) =>
+    request<{ items: Memory[] }>(`/memories${toQuery({ query })}`),
+
+  createMemory: (content: string) =>
+    request<{ memory: Memory }>('/memories', {
+      method: 'POST',
+      body: JSON.stringify({ content }),
+    }),
+
+  deleteMemory: (id: string) => request<void>(`/memories/${id}`, { method: 'DELETE' }),
+
+  // Notes belong to a thread: same shape as memory, different owner and lifetime.
+  listNotes: (conversationId: string, query?: string) =>
+    request<{ items: Note[] }>(
+      `/conversations/${conversationId}/notes${toQuery({ query })}`,
+    ),
+
+  createNote: (conversationId: string, content: string) =>
+    request<{ note: Note }>(`/conversations/${conversationId}/notes`, {
+      method: 'POST',
+      body: JSON.stringify({ content }),
+    }),
+
+  deleteNote: (conversationId: string, id: string) =>
+    request<void>(`/conversations/${conversationId}/notes/${id}`, { method: 'DELETE' }),
 
   listConversations: (params?: { cursor?: string; limit?: number }) =>
     request<{ items: Conversation[]; nextCursor: string }>(

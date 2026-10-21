@@ -269,7 +269,7 @@ export function RoleDialog({
     <Modal
       open={open}
       onClose={onClose}
-      size="wide"
+      size="lg"
       title={role ? t('access.editRole') : t('access.createRole')}
       description={role ? role.description || role.key : undefined}
       footer={

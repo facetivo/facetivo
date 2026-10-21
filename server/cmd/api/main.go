@@ -109,8 +109,10 @@ func main() {
 	}
 
 	server := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           api.New(cfg, users, groups, roles, providers, conversations, issuer).Router(),
+		Addr: cfg.Addr,
+		Handler: api.New(cfg, users, groups, roles, providers, conversations,
+			service.NewMemoryService(userStore), service.NewNoteService(userStore),
+			issuer).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
