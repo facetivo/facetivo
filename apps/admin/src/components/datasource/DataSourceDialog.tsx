@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { useMutation } from '@tanstack/react-query'
-import { Button, Field, Input, Modal, Select, Toggle } from '@console/components/ui'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Button, Field, Input, Modal, Select, Tabs, Toggle } from '@console/components/ui'
+import { CloseIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n/locales'
 import { ApiError, api } from '@console/lib/api'
@@ -9,6 +10,7 @@ import { useToast } from '@console/state/toast'
 import type {
   DataSource,
   DataSourceProbe,
+  DatasourceGrant,
   Dialect,
   UpdateDataSourcePayload,
 } from '@console/types'
@@ -31,6 +33,7 @@ export function DataSourceDialog({
   const { t, errorText, fieldText } = useI18n()
   const { can } = useAuth()
   const { push } = useToast()
+  const queryClient = useQueryClient()
 
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
@@ -42,6 +45,14 @@ export function DataSourceDialog({
   const [password, setPassword] = useState('')
   const [clearPassword, setClearPassword] = useState(false)
   const [enabled, setEnabled] = useState(true)
+  // Who may query: the switch, and the list that only means anything when it is on.
+  // Two questions, two tabs: where the connection points, and who may query through it. They
+  // are answered at different times by different people, and one column of both is a form
+  // nobody reads to the end.
+  const [tab, setTab] = useState<'connection' | 'access'>('connection')
+  const [restricted, setRestricted] = useState(false)
+  const [grants, setGrants] = useState<DatasourceGrant[]>([])
+  const [grantsTouched, setGrantsTouched] = useState(false)
   const [probe, setProbe] = useState<DataSourceProbe | null>(null)
   const [fields, setFields] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
@@ -61,6 +72,10 @@ export function DataSourceDialog({
     setPassword('')
     setClearPassword(false)
     setEnabled(source?.enabled ?? true)
+    setTab('connection')
+    setRestricted(source?.restricted ?? false)
+    setGrants([])
+    setGrantsTouched(false)
     setProbe(null)
     setFields({})
     setError('')
@@ -98,6 +113,55 @@ export function DataSourceDialog({
       setProbe({ ok: false, latencyMs: 0, server: '', error: errorText(err) }),
   })
 
+  // Who may query it, read only while the switch is on: an editor nobody opened is a request
+  // nobody needed.
+  const grantQuery = useQuery({
+    queryKey: ['datasource-grants', source?.id],
+    queryFn: () => api.dataSourceGrants(source!.id),
+    enabled: open && Boolean(source) && restricted,
+  })
+  useEffect(() => {
+    if (!grantQuery.data) return
+    setGrants(grantQuery.data.grants)
+    setGrantsTouched(false)
+  }, [grantQuery.data])
+
+  const peopleQuery = useQuery({
+    queryKey: ['users', 'grant-picker'],
+    queryFn: () => api.listUsers({ pageSize: 100 }),
+    enabled: open && restricted && Boolean(source),
+  })
+  const groupQuery = useQuery({
+    queryKey: ['groups', 'grant-picker'],
+    queryFn: () => api.listGroups({ pageSize: 100 }),
+    enabled: open && restricted && Boolean(source),
+  })
+
+  const granted = new Set(grants.map((grant) => `${grant.principalType}:${grant.principalId}`))
+  const addGrant = (value: string) => {
+    const [kind, id] = value.split(':')
+    if (!kind || !id) return
+    const name =
+      kind === 'user'
+        ? peopleQuery.data?.items.find((item) => item.id === id)?.name
+        : groupQuery.data?.items.find((item) => item.id === id)?.name
+    setGrants((current) =>
+      current.some((grant) => grant.principalType === kind && grant.principalId === id)
+        ? current
+        : [...current, { principalType: kind as 'user' | 'group', principalId: id, name }],
+    )
+    setGrantsTouched(true)
+  }
+  const removeGrant = (drop: DatasourceGrant) => {
+    setGrants((current) =>
+      current.filter(
+        (grant) =>
+          !(grant.principalType === drop.principalType && grant.principalId === drop.principalId),
+      ),
+    )
+    setGrantsTouched(true)
+  }
+
   const save = async () => {
     const next: Record<string, string> = {}
     if (!name.trim()) next.name = t('drawer.nameRequired')
@@ -108,6 +172,8 @@ export function DataSourceDialog({
     if (!source && !password.trim()) next.password = t('drawer.nameRequired')
     if (Object.keys(next).length > 0) {
       setFields(next)
+      // The fields that are wrong are on the other tab: say so where they are.
+      setTab('connection')
       return
     }
 
@@ -125,9 +191,20 @@ export function DataSourceDialog({
         if (database.trim() !== source.database) payload.database = database.trim()
         if (username.trim() !== source.username) payload.username = username.trim()
         if (enabled !== source.enabled) payload.enabled = enabled
+        if (restricted !== source.restricted) payload.restricted = restricted
         if (clearPassword) payload.password = ''
         else if (password.trim()) payload.password = password.trim()
         await api.updateDataSource(source.id, payload)
+        // After the connection, and only if the list changed: a failed patch must not leave a
+        // grant list behind that belongs to a switch nobody turned on.
+        if (grantsTouched) {
+          await api.setDataSourceGrants(source.id, grants)
+          // The list was read when this dialog opened, and this dialog does not unmount when it
+          // closes — without this, reopening it shows what was there before the save.
+          await queryClient.invalidateQueries({
+            queryKey: ['datasource-grants', source.id],
+          })
+        }
         push('success', t('datasources.updated'), name.trim())
       } else {
         await api.createDataSource({
@@ -140,6 +217,7 @@ export function DataSourceDialog({
           username: username.trim(),
           password: password.trim(),
           enabled,
+          restricted,
         })
         push('success', t('datasources.created'), name.trim())
       }
@@ -191,6 +269,18 @@ export function DataSourceDialog({
       }
     >
       <div className="dialog-stack">
+        <Tabs
+          value={tab}
+          onChange={setTab}
+          label={t('datasource.tabs')}
+          items={[
+            { value: 'connection', label: t('datasource.tabConnection') },
+            { value: 'access', label: t('datasource.tabAccess') },
+          ]}
+        />
+
+        {tab === 'connection' ? (
+          <>
         <div className="form-row">
           <Field label={t('datasource.name')} htmlFor="source-name" error={fields.name}>
             <Input
@@ -223,7 +313,6 @@ export function DataSourceDialog({
           <Field
             label={t('datasource.engine')}
             htmlFor="source-engine"
-            hint={selected ? t('datasource.engineHint', { driver: selected.driver }) : undefined}
             error={fields.engine}
           >
             <Select
@@ -239,12 +328,7 @@ export function DataSourceDialog({
               ))}
             </Select>
           </Field>
-          <Field
-            label={t('datasource.port')}
-            htmlFor="source-port"
-            hint={t('datasource.portHint')}
-            error={fields.port}
-          >
+          <Field label={t('datasource.port')} htmlFor="source-port" error={fields.port}>
             <Input
               id="source-port"
               value={port}
@@ -257,19 +341,18 @@ export function DataSourceDialog({
           </Field>
         </div>
 
-        <Field label={t('datasource.host')} htmlFor="source-host" error={fields.host}>
-          <Input
-            id="source-host"
-            value={host}
-            invalid={Boolean(fields.host)}
-            placeholder="starrocks-fe.internal"
-            onChange={(event) => setHost(event.target.value)}
-            autoComplete="off"
-            spellCheck={false}
-          />
-        </Field>
-
         <div className="form-row">
+          <Field label={t('datasource.host')} htmlFor="source-host" error={fields.host}>
+            <Input
+              id="source-host"
+              value={host}
+              invalid={Boolean(fields.host)}
+              placeholder="starrocks-fe.internal"
+              onChange={(event) => setHost(event.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </Field>
           <Field
             label={t('datasource.database')}
             htmlFor="source-database"
@@ -284,6 +367,9 @@ export function DataSourceDialog({
               spellCheck={false}
             />
           </Field>
+        </div>
+
+        <div className="form-row">
           <Field label={t('datasource.username')} htmlFor="source-user" error={fields.username}>
             <Input
               id="source-user"
@@ -294,45 +380,35 @@ export function DataSourceDialog({
               spellCheck={false}
             />
           </Field>
-        </div>
-
-        <Field
-          label={t('datasource.password')}
-          htmlFor="source-password"
-          hint={passwordHint}
-          error={fields.password}
-        >
-          <div className="input-with-action">
-            <Input
-              id="source-password"
-              type="password"
-              value={password}
-              invalid={Boolean(fields.password)}
-              placeholder={source?.hasPassword ? '••••••••' : ''}
-              onChange={(event) => setPassword(event.target.value)}
-              autoComplete="new-password"
-              spellCheck={false}
-            />
-            {source?.hasPassword ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                type="button"
-                onClick={() => setClearPassword((value) => !value)}
-              >
-                {clearPassword ? t('common.cancel') : t('provider.clear')}
-              </Button>
-            ) : null}
-          </div>
-        </Field>
-
-        <div className="detail-row">
-          <span>{t('datasources.enabled')}</span>
-          <Toggle
-            checked={enabled}
-            onChange={setEnabled}
-            label={t('datasources.enabled')}
-          />
+          <Field
+            label={t('datasource.password')}
+            htmlFor="source-password"
+            hint={passwordHint}
+            error={fields.password}
+          >
+            <div className="input-with-action">
+              <Input
+                id="source-password"
+                type="password"
+                value={password}
+                invalid={Boolean(fields.password)}
+                placeholder={source?.hasPassword ? '••••••••' : ''}
+                onChange={(event) => setPassword(event.target.value)}
+                autoComplete="new-password"
+                spellCheck={false}
+              />
+              {source?.hasPassword ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  type="button"
+                  onClick={() => setClearPassword((value) => !value)}
+                >
+                  {clearPassword ? t('common.cancel') : t('provider.clear')}
+                </Button>
+              ) : null}
+            </div>
+          </Field>
         </div>
 
         <div className="probe-row">
@@ -356,6 +432,99 @@ export function DataSourceDialog({
             )
           ) : null}
         </div>
+          </>
+        ) : (
+          <>
+        <div className="detail-row">
+          <span>{t('datasources.enabled')}</span>
+          <Toggle
+            checked={enabled}
+            onChange={setEnabled}
+            label={t('datasources.enabled')}
+          />
+        </div>
+
+        {/* The switch, and — once the connection exists — the names that give it meaning. One
+            line and one wrapped list, with no frame of their own: a dialog is already a frame. */}
+        <div className="detail-row">
+          <span>{t('datasource.restricted')}</span>
+          <Toggle
+            checked={restricted}
+            onChange={setRestricted}
+            label={t('datasource.restricted')}
+          />
+        </div>
+
+        {restricted ? (
+          <div className="detail-body">
+            <p className="grant-note">{t('datasource.restrictedHint')}</p>
+            {source ? (
+              <ul className="grant-list">
+                {grants.map((grant) => (
+                  <li key={`${grant.principalType}:${grant.principalId}`} className="grant-chip">
+                    <span className="grant-kind">
+                      {grant.principalType === 'group'
+                        ? t('datasource.grantsGroups')
+                        : t('datasource.grantsPeople')}
+                    </span>
+                    <span className="grant-name">{grant.name || grant.principalId}</span>
+                    <button
+                      type="button"
+                      className="grant-remove"
+                      aria-label={t('datasource.grantRemove', {
+                        name: grant.name || grant.principalId,
+                      })}
+                      disabled={!can('data:datasources:update')}
+                      onClick={() => removeGrant(grant)}
+                    >
+                      <CloseIcon size={11} />
+                    </button>
+                  </li>
+                ))}
+                <li className="grant-add">
+                  <Select
+                    value=""
+                    disabled={!can('data:datasources:update')}
+                    onChange={(event) => addGrant(event.target.value)}
+                  >
+                    <option value="">{t('datasource.grantAdd')}</option>
+                    {(peopleQuery.data?.items ?? []).some(
+                      (item) => !granted.has(`user:${item.id}`),
+                    ) ? (
+                      <optgroup label={t('datasource.grantsPeople')}>
+                        {(peopleQuery.data?.items ?? [])
+                          .filter((item) => !granted.has(`user:${item.id}`))
+                          .map((item) => (
+                            <option key={item.id} value={`user:${item.id}`}>
+                              {item.name} · {item.username}
+                            </option>
+                          ))}
+                      </optgroup>
+                    ) : null}
+                    {(groupQuery.data?.items ?? []).some(
+                      (item) => !granted.has(`group:${item.id}`),
+                    ) ? (
+                      <optgroup label={t('datasource.grantsGroups')}>
+                        {(groupQuery.data?.items ?? [])
+                          .filter((item) => !granted.has(`group:${item.id}`))
+                          .map((item) => (
+                            <option key={item.id} value={`group:${item.id}`}>
+                              {item.name}
+                            </option>
+                          ))}
+                      </optgroup>
+                    ) : null}
+                  </Select>
+                </li>
+              </ul>
+            ) : (
+              <p className="grant-note">{t('datasource.grantsAfterSave')}</p>
+            )}
+          </div>
+        ) : null}
+
+          </>
+        )}
 
         {error ? (
           <p className="field-error" role="alert">
