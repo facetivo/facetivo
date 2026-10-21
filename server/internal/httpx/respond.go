@@ -85,7 +85,7 @@ func DecodeJSON(r *http.Request, dst any) error {
 	decoder := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil {
-		return ValidationError(map[string]string{"body": "Malformed JSON payload."})
+		return ValidationError(map[string]string{"body": "Malformed JSON payload: " + err.Error()})
 	}
 	return nil
 }

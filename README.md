@@ -8,7 +8,7 @@ where a conversation happens, and the console, where the platform is administere
 ┌───────────────────┐         ┌──────────────────────────┐
 │ apps/workbench    │         │ apps/admin               │
 │ threads · tools   │         │ accounts · roles         │
-│ context · notes   │         │ providers · data sources │
+│ context · notes   │         │ providers · datasources │
 └───────────────────┘         └──────────────────────────┘
           │                                 │
           └─────────────────────────────────┘
@@ -62,8 +62,9 @@ apps/admin/src/            the console
 ## Where to read next
 
 `docs/` holds one file per part of the runtime — `run.md`, `context.md`, `tools.md`, `ask.md`,
-`memory.md`, `record.md`, `query.md`, `identity.md`, and the wire contract in `chat-stream.md`.
-Each says what its part owns, what it refuses to do, and what was traded away to get there.
+`memory.md`, `record.md`, `query.md`, `identity.md`, `datasets.md`, and the wire contract in
+`chat-stream.md`. Each says what its part owns, what it refuses to do, and what was traded away to
+get there.
 
 What is decided about the platform rather than about a run — identity, how authorization is
 expressed, what is locked, what is sealed — is written above the code that enforces it:

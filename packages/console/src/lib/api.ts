@@ -7,6 +7,11 @@ import type {
   CreateUserPayload,
   DataSource,
   DataSourceProbe,
+  Dataset,
+  DatasetColumn,
+  DatasetKind,
+  DatasetPreview,
+  DatasetPayload,
   DatasourceGrant,
   Dialect,
   Group,
@@ -243,6 +248,63 @@ export const api = {
 
   setDataSourceGrants: (id: string, grants: DatasourceGrant[]) =>
     request<{ grants: DatasourceGrant[] }>(`/datasources/${id}/grants`, {
+      method: 'PUT',
+      body: JSON.stringify({ grants }),
+    }),
+
+  // The semantic layer: what a table means rather than where it is. `suggest` asks the source
+  // what columns it has, so a form starts filled in rather than typed from memory.
+  listDatasets: (query: { q?: string; dataSourceId?: string; page?: number; pageSize?: number }) =>
+    request<Paginated<Dataset>>(`/datasets${toQuery({ ...query })}`),
+
+  dataset: (id: string) => request<{ dataset: Dataset }>(`/datasets/${id}`),
+
+  createDataset: (payload: DatasetPayload) =>
+    request<{ dataset: Dataset }>('/datasets', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateDataset: (id: string, payload: DatasetPayload & { expectedVersion: number }) =>
+    request<{ dataset: Dataset }>(`/datasets/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteDataset: (id: string, version: number) =>
+    request<void>(`/datasets/${id}${toQuery({ version })}`, { method: 'DELETE' }),
+
+  suggestDatasetColumns: (payload: {
+    dataSourceId: string
+    kind: DatasetKind
+    schema?: string
+    table?: string
+    statement?: string
+  }) =>
+    request<{ columns: DatasetColumn[] }>('/datasets/suggest', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Runs the dataset before it is saved: the table, or the query as a subquery. Reading the columns
+  // proves the SQL parses; this proves it returns what was meant.
+  previewDataset: (payload: {
+    dataSourceId: string
+    kind: DatasetKind
+    schema?: string
+    table?: string
+    statement?: string
+    limit?: number
+  }) =>
+    request<DatasetPreview>('/datasets/preview', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  datasetGrants: (id: string) => request<{ grants: DatasourceGrant[] }>(`/datasets/${id}/grants`),
+
+  setDatasetGrants: (id: string, grants: DatasourceGrant[]) =>
+    request<{ grants: DatasourceGrant[] }>(`/datasets/${id}/grants`, {
       method: 'PUT',
       body: JSON.stringify({ grants }),
     }),

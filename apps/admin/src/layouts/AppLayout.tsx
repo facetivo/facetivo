@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { cn, Avatar, IconButton, Menu } from '@console/components/ui'
 import { RoleBadge } from '../components/RoleBadge'
 import {
+  SchemaIcon,
   AccessIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -55,6 +56,7 @@ const navigation: { label: MessageKey | null; items: NavEntry[] }[] = [
     label: 'nav.data',
     items: [
       { to: '/datasources', key: 'nav.datasources', icon: <DatabaseIcon size={16} /> },
+      { to: '/datasets', key: 'nav.datasets', icon: <SchemaIcon size={16} /> },
     ],
   },
 ]

@@ -1,0 +1,111 @@
+package domain
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// DatasetKind is where a dataset's rows come from: a table somebody already has, or a query that
+// stands in for one.
+type DatasetKind string
+
+const (
+	DatasetPhysical DatasetKind = "physical"
+	DatasetVirtual  DatasetKind = "virtual"
+)
+
+// Dataset is one table, or one query, described well enough to be asked about.
+//
+// It is not a copy of the data and not a saved result: it is the meaning of a table — which of its
+// columns is a time, which may be grouped by, which may be summed, what the numbers are called.
+// The connection it belongs to is where the rows are.
+type Dataset struct {
+	ID           string      `json:"id"`
+	Slug         string      `json:"slug"`
+	Name         string      `json:"name"`
+	DataSourceID string      `json:"dataSourceId"`
+	Kind         DatasetKind `json:"kind"`
+	// Schema and Table are the physical source; Statement is the virtual one. Which pair is
+	// filled is decided by Kind, and the row's CHECK constraint says the same thing.
+	Schema      string `json:"schema"`
+	Table       string `json:"table"`
+	Statement   string `json:"statement"`
+	Description string `json:"description"`
+	Enabled     bool   `json:"enabled"`
+	// Restricted decides who may query this dataset, on top of who may reach the connection.
+	Restricted bool  `json:"restricted"`
+	Version    int64 `json:"version"`
+
+	// Joined in for a list, so a page can say which connection a dataset belongs to without a
+	// second request per row.
+	DataSourceSlug string `json:"dataSourceSlug"`
+	DataSourceName string `json:"dataSourceName"`
+	ColumnCount    int    `json:"columnCount"`
+	MeasureCount   int    `json:"measureCount"`
+
+	// Columns and Measures are filled by a read of one dataset, and empty in a listing: they are
+	// the detail, and a list of forty datasets carrying every column of each is a list nobody
+	// reads.
+	Columns  []DatasetColumn  `json:"columns"`
+	Measures []DatasetMeasure `json:"measures"`
+
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// DatasetColumn is one column's meaning.
+//
+// The flags are the semantic layer, and each answers a different question about a column:
+//
+//   - Temporal: is a point in time. The other three follow from it — a time is filtered by, shown
+//     raw and aggregated (min/max) without being told to — and what varies at query time is only
+//     the grain it is bucketed into.
+//   - Filterable: may a question carry a condition on it.
+//   - Dimension: may its own value appear in the result. Not "may I group by it" — every column may
+//     be grouped by — but whether that value is an answer, which an id or an amount is not.
+//   - Aggregatable: may a measure sum, count or average it.
+//
+// They are stored rather than inferred, because the type is the engine's opinion and these are the
+// platform's: a numeric `status_code` is not a quantity, and a `varchar` date is still a date.
+type DatasetColumn struct {
+	Name         string `json:"name"`
+	Type         string `json:"type"`
+	Expression   string `json:"expression"`
+	Temporal     bool   `json:"temporal"`
+	Filterable   bool   `json:"filterable"`
+	Dimension    bool   `json:"dimension"`
+	Aggregatable bool   `json:"aggregatable"`
+	// Format is how this column's values are written, as a bag of specs: a time's `kind` and
+	// `layout` or `unit` and `tz`, and whatever else a format needs later — a currency, a number
+	// pattern. One bag rather than a field per setting, and keys the platform does not know are
+	// kept as written.
+	//
+	// For a time it is what a filter has to be written in. The direction matters: a constant is
+	// rendered in the column's own representation, never the column cast into a time, because a
+	// cast in a predicate is an index nobody can use.
+	Format json.RawMessage `json:"format"`
+
+	Description string `json:"description"`
+	// Tags are free-form labels a reader or a model browses by: 'currency', 'pii', 'revenue'.
+	Tags     []string `json:"tags"`
+	Position int      `json:"position"`
+}
+
+// DatasetMeasure is an aggregation over the dataset's own columns — SUM(amount * fx_rate), not a
+// column. The name is what a question calls it; the expression is what the engine runs.
+type DatasetMeasure struct {
+	Name        string   `json:"name"`
+	Expression  string   `json:"expression"`
+	Description string   `json:"description"`
+	Tags        []string `json:"tags"`
+	Position    int      `json:"position"`
+}
+
+// DatasetSummary is one dataset as a run is told about it: what it is called and what may be asked
+// of it. Not the statement, not the connection's address.
+type DatasetSummary struct {
+	Slug     string      `json:"slug"`
+	Name     string      `json:"name"`
+	Kind     DatasetKind `json:"kind"`
+	Measures []string    `json:"measures"`
+}

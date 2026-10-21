@@ -36,7 +36,7 @@ person's configuration, the tool listing, one section per provider in registrati
 harness's closing section — and `Prompt` appends each section without reading it. A registry with
 no providers produces a prompt with no `## Memory` in it, which is the property the test asserts.
 
-What a section may **not** contain is an inventory. Which data sources exist, which memories are
+What a section may **not** contain is an inventory. Which datasources exist, which memories are
 stored, how many notes there are: that is data, it changes without a prompt being redeployed, and
 writing it into a description would make the description a snapshot of a database. A section says
 how to find out (`datasource_list`), never what the answer currently is.

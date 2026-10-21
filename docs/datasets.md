@@ -1,0 +1,95 @@
+# Datasets
+
+What a table means, rather than where it is.
+
+A **dataset** is one table or one query, described well enough to be asked about: its columns, what
+each of them can do, and the measures computed from them. It does not hold rows. The connection it
+belongs to does.
+
+## Columns
+
+A column is either a fact about the source or a value the dataset computes.
+
+| | Source column | Calculated column |
+| --- | --- | --- |
+| Comes from | the table, or the query's projection | an expression written here |
+| Name and type | the source's, and not editable | yours |
+| Evaluated | as stored | per row |
+
+The flags are what the dataset says about a column, and each answers a different question:
+
+- **Temporal** — is a point in time.
+- **Filterable** — may a question carry a condition on it.
+- **Dimension** — may its own value appear in the result. Not "may I group by it": every column may
+  be grouped by, and that is a query's decision. The question is whether the value is an answer,
+  which an id or an amount is not.
+- **Aggregatable** — may a measure sum, count or average it.
+
+They are stored rather than inferred, because the type is the engine's opinion and these are the
+platform's: a numeric `status_code` is not a quantity, and a `varchar` date is still a date.
+
+A time implies the other three, and the platform says so rather than asking: a point in time is
+filtered by, shown raw and aggregated (min, max) as a matter of course. What varies between queries
+is the grain it is bucketed into, and that is chosen per query.
+
+## Time stored in something that is not a time
+
+A column's type answers "is this a time" when it can. It cannot for the shapes that are common in
+warehouses and in data copied from an API: `varchar` holding `'2026-10-21'`, `bigint` holding an
+epoch, `int` holding `20261021`. There the flag is a **declaration**, and a declaration has to say
+how the value is stored. Three fields, because the question has three parts:
+
+| Field | Values | When |
+| --- | --- | --- |
+| `time_kind` | `layout`, `epoch` | only when the type does not say "time" |
+| `time_layout` | a Go layout, as written: `2006-01-02`, `20060102`, `2006-01-02 15:04:05` | `layout` |
+| `time_epoch_unit` | `s`, `ms`, `us`, `ns` | `epoch` |
+
+The layout is a **Go layout** rather than a vocabulary of tokens: `20060102` is written the way the
+value looks, so declaring a column needs no second language. The same field covers a string column
+and an integer one — `20060102` on a `varchar` is a string of that shape, on a `bigint` it is the
+number with those digits.
+
+**The direction of conversion is the whole point.** A filter on such a column is written in the
+column's own shape — `day >= '2026-09-01' AND day < '2026-10-01'`, `yyyymmdd BETWEEN 20260901 AND
+20260930` — never `cast(day as timestamp) > …`. A cast in a predicate is a function of the column,
+and a function of the column cannot use an index on it: on practically every engine that turns a
+range scan into a full scan. Comparing the column to a constant in its own representation keeps the
+predicate sargable.
+
+That only holds when the layout's fields run in time order, because the comparison is a string or
+number comparison:
+
+- `2006-01-02`, `20060102`, `2006-01` — the order of the text is the order of the dates.
+- `02/01/2006`, `03-2006`, `15:04:05 2006-01-02` — it is not: `'31/12/2026'` sorts after
+  `'01/01/2027'`, so **a range filter returns the wrong rows**. Not a slow query — a wrong answer:
+  `BETWEEN '01/01/2026' AND '31/12/2026'` compares the day part first and picks up every January
+  the table ever had. Ordering by the column is wrong for the same reason, and so is `min`/`max`.
+
+The platform **warns and accepts**. A layout whose fields are out of order says what breaks —
+wrong rows out of a range filter, and an index that cannot be used even if the comparison were
+right — and suggests doing the conversion once in a calculated column instead of in every
+predicate. It does not refuse the layout: the person may be answering a question the platform does
+not know about, and a rule that blocks a legitimate schema is worse than a warning nobody had to
+obey.
+
+Grouping by a grain is the one place an expression is unavoidable — `substr(day, 1, 7)` for a month
+of a `YYYY-MM-DD` string, `yyyymmdd / 100` for a month of an integer. That is accepted because it
+sits in `SELECT` and `GROUP BY`, where no index was going to help anyway. Putting it in `WHERE`
+would be the mistake this section exists to prevent.
+
+## Measures
+
+A measure aggregates: `SUM(amount * fx_rate)`, `COUNT(DISTINCT user_id)`. It is evaluated per group
+and its value is a number, so it has none of the four flags — a measure cannot be grouped by,
+filtered on as a dimension, or used as the column of another measure.
+
+The distinction in one line: a calculated column is a value per row and remains a column; a measure
+is a value per group and is an answer.
+
+## What it is not
+
+- Not a copy of the data, and not a cached result.
+- Not a place where read-only is enforced. That is the connection's account; see `query.md`.
+- Not a query builder. Nothing here turns a question into SQL yet — what exists is the description
+  such a builder would read.

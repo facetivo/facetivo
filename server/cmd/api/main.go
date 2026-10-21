@@ -104,6 +104,7 @@ func main() {
 	sourcePool := datasource.NewPool(5*time.Minute, 4)
 	defer sourcePool.Close()
 	datasources := service.NewDataSourceService(userStore, cipher, sourcePool)
+	datasets := service.NewDatasetService(userStore, datasources)
 
 	// The catalogue: the harness's own two tools, then whatever the domains offer. A domain that
 	// is not listed here simply does not exist to a run — which is the whole point of the
@@ -142,7 +143,7 @@ func main() {
 
 	server := &http.Server{
 		Addr: cfg.Addr,
-		Handler: api.New(cfg, users, groups, roles, providers, datasources, conversations,
+		Handler: api.New(cfg, users, groups, roles, providers, datasources, datasets, conversations,
 			service.NewMemoryService(userStore), service.NewNoteService(userStore),
 			signIn, session).Router(),
 		ReadHeaderTimeout: 10 * time.Second,

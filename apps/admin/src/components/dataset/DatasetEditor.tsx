@@ -1,0 +1,665 @@
+import { PlusIcon } from '@console/components/icons'
+import { Button, Field, IconButton, Input, Modal, Select, Tabs, Toggle } from '@console/components/ui'
+import { useI18n } from '@console/i18n'
+import { ApiError, api } from '@console/lib/api'
+import { useAuth } from '@console/state/auth'
+import { useToast } from '@console/state/toast'
+import type {
+  DataSource,
+  Dataset,
+  DatasetColumn,
+  DatasetKind,
+  DatasetMeasure,
+  DatasetPreview,
+  DatasourceGrant,
+} from '@console/types'
+import Editor from '@monaco-editor/react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useMemo, useState } from 'react'
+import { ColumnTable } from './ColumnTable'
+import { MeasureTable } from './MeasureTable'
+
+type Tab = 'source' | 'columns' | 'measures' | 'access'
+
+// A field that is wrong on another tab is a field nobody sees, so these decide where to look.
+const SOURCE_FIELDS = ['slug', 'name', 'dataSourceId', 'kind', 'table', 'schema', 'statement']
+
+// Monaco is a megabyte of editor. The dialog pulls it in when it is opened on a query, so the
+// console's first load does not carry it; `loader.config` runs inside that module, which is why
+// the editor is only rendered after this resolves.
+let editorReady: Promise<unknown> | null = null
+const loadEditor = () => (editorReady ??= import('../../lib/monaco'))
+
+/**
+ * One dataset: where it comes from, what its columns mean, what its measures are, who may ask.
+ *
+ * The columns are a table because that is what they are — one row per column, one column per fact,
+ * read down a column at a glance. What does not fit in a row (the query, which can be pages long)
+ * opens in a drawer instead of stretching the form around it.
+ */
+export function DatasetEditor({
+  open,
+  dataset,
+  sources,
+  onClose,
+  onSaved,
+  onDelete,
+}: {
+  open: boolean
+  dataset: Dataset | null
+  sources: DataSource[]
+  onClose: () => void
+  onSaved: () => void
+  onDelete: (dataset: Dataset) => void
+}) {
+  const { t, errorText, fieldText } = useI18n()
+  const { can } = useAuth()
+  // The page already decided the theme; reading it from the document avoids a second provider.
+  const dark = document.documentElement.dataset.theme === 'dark'
+  const { push } = useToast()
+  const queryClient = useQueryClient()
+
+  const [tab, setTab] = useState<Tab>('source')
+  const [name, setName] = useState('')
+  const [slug, setSlug] = useState('')
+  const [dataSourceId, setDataSourceId] = useState('')
+  const [kind, setKind] = useState<DatasetKind>('physical')
+  const [schema, setSchema] = useState('')
+  const [table, setTable] = useState('')
+  const [statement, setStatement] = useState('')
+  const [description, setDescription] = useState('')
+  const [enabled, setEnabled] = useState(true)
+  const [restricted, setRestricted] = useState(false)
+  // A column is either a fact about the source or a value this dataset computes. Only the second
+  // has a name and an expression of its own; the first has the name the table gave it, and letting
+  // somebody retype that is how a dataset stops matching its table.
+  const [columns, setColumns] = useState<(DatasetColumn & { derived?: boolean })[]>([])
+  const [measures, setMeasures] = useState<DatasetMeasure[]>([])
+  const [grants, setGrants] = useState<DatasourceGrant[]>([])
+  const [grantsTouched, setGrantsTouched] = useState(false)
+
+  const [fields, setFields] = useState<Record<string, string>>({})
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [reading, setReading] = useState(false)
+  const [editorLoaded, setEditorLoaded] = useState(false)
+  const [expanded, setExpanded] = useState<number | null>(null)
+  const [measureExpanded, setMeasureExpanded] = useState<number | null>(null)
+  const [preview, setPreview] = useState<DatasetPreview | null>(null)
+  const [previewOpen, setPreviewOpen] = useState(false)
+  const [previewing, setPreviewing] = useState(false)
+
+  // The list carries counts, not children: a row knows it has three columns and not what they
+  // mean. One read fills the form, cached for the life of the dialog — a refetch would rewrite
+  // the columns somebody is in the middle of editing.
+  const detailQuery = useQuery({
+    queryKey: ['dataset', dataset?.id],
+    queryFn: () => api.dataset(dataset!.id),
+    enabled: open && Boolean(dataset),
+    staleTime: Number.POSITIVE_INFINITY,
+  })
+
+  const userQuery = useQuery({
+    queryKey: ['users', 'grant-picker'],
+    queryFn: () => api.listUsers({ page: 1, pageSize: 100 }),
+    enabled: tab === 'access',
+  })
+  const groupQuery = useQuery({
+    queryKey: ['groups', 'grant-picker'],
+    queryFn: () => api.listGroups({ page: 1, pageSize: 100 }),
+    enabled: tab === 'access',
+  })
+
+  const grantQuery = useQuery({
+    queryKey: ['dataset-grants', dataset?.id],
+    queryFn: () => api.datasetGrants(dataset!.id),
+    enabled: Boolean(dataset) && restricted,
+  })
+
+  useEffect(() => {
+    if (!open) return
+    const full = detailQuery.data?.dataset ?? dataset
+    setName(full?.name ?? '')
+    setSlug(full?.slug ?? '')
+    setDataSourceId(full?.dataSourceId ?? sources[0]?.id ?? '')
+    setKind(full?.kind ?? 'physical')
+    setSchema(full?.schema ?? '')
+    setTable(full?.table ?? '')
+    setStatement(full?.statement ?? '')
+    setDescription(full?.description ?? '')
+    setEnabled(full?.enabled ?? true)
+    setRestricted(full?.restricted ?? false)
+    setColumns((full?.columns ?? []).map((column) => ({ ...column, derived: Boolean(column.expression) })))
+    setMeasures(full?.measures ?? [])
+    setGrants([])
+    setGrantsTouched(false)
+    setTab('source')
+    setExpanded(null)
+    setMeasureExpanded(null)
+    setFields({})
+    setError('')
+    setSaving(false)
+    // The connection list is read inside, not depended on: a refetch would otherwise reset the
+    // form somebody is halfway through filling in.
+  }, [open, dataset?.id, detailQuery.data])
+
+  useEffect(() => {
+    if (!open || kind !== 'virtual' || editorLoaded) return
+    void loadEditor().then(() => setEditorLoaded(true))
+  }, [open, kind, editorLoaded])
+
+  useEffect(() => {
+    if (!grantQuery.data) return
+    setGrants(grantQuery.data.grants)
+  }, [grantQuery.data])
+
+  const principals = useMemo(() => {
+    const users = (userQuery.data?.items ?? []).map((user) => ({
+      key: `user:${user.id}`,
+      label: user.name,
+    }))
+    const groups = (groupQuery.data?.items ?? []).map((group) => ({
+      key: `group:${group.id}`,
+      label: group.name,
+    }))
+    return [...users, ...groups]
+  }, [userQuery.data, groupQuery.data])
+
+  const canWrite = can('data:datasets:create')
+
+  const columnCount = columns.length
+
+  const updateColumn = (index: number, patch: Partial<DatasetColumn>) => {
+    setColumns((current) =>
+      current.map((column, at) => (at === index ? { ...column, ...patch } : column)),
+    )
+  }
+
+  const updateMeasure = (index: number, patch: Partial<DatasetMeasure>) => {
+    setMeasures((current) =>
+      current.map((measure, at) => (at === index ? { ...measure, ...patch } : measure)),
+    )
+  }
+
+  const runPreview = async () => {
+    setPreviewing(true)
+    setError('')
+    try {
+      const result = await api.previewDataset({
+        dataSourceId,
+        kind,
+        schema: kind === 'physical' ? schema : undefined,
+        table: kind === 'physical' ? table : undefined,
+        statement: kind === 'virtual' ? statement : undefined,
+      })
+      setPreview(result)
+      setPreviewOpen(true)
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setPreviewing(false)
+    }
+  }
+
+  const readColumns = async () => {
+    setReading(true)
+    setError('')
+    try {
+      const result = await api.suggestDatasetColumns({
+        dataSourceId,
+        kind,
+        schema: kind === 'physical' ? schema : undefined,
+        table: kind === 'physical' ? table : undefined,
+        statement: kind === 'virtual' ? statement : undefined,
+      })
+      // Reading the source says what the table has; it does not say what the dataset means, and it
+      // is not a rewrite: every column keeps its place, a calculated column is untouched (the
+      // source cannot describe it), a column the source no longer returns stays where it was, and
+      // only genuinely new columns are appended. The bin is the only thing that removes one.
+      setColumns((current) => {
+        const fresh = new Map(result.columns.map((column) => [column.name, column]))
+        const merged = current.map((column) => {
+          const read = fresh.get(column.name)
+          if (!read || column.derived) return column
+          return { ...column, type: read.type }
+        })
+        const added = result.columns
+          .filter((read) => !current.some((column) => column.name === read.name))
+          .map((read) => ({ ...read, derived: false }))
+        return [...merged, ...added]
+      })
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setReading(false)
+    }
+  }
+
+  // The chip is the picker: adding one puts an empty chip in the list with the choice inside it,
+  // instead of asking for a choice in one place and showing its result in another.
+  const addGrant = () => {
+    setGrants((current) => [...current, { principalType: 'user', principalId: '', name: '' }])
+  }
+
+  const pickGrant = (index: number, key: string) => {
+    if (!key) return
+    const [type, id] = key.split(':')
+    const name = principals.find((item) => item.key === key)?.label ?? id
+    setGrants((current) => {
+      const taken = current.some(
+        (grant, at) => at !== index && grant.principalId === id && grant.principalType === type,
+      )
+      if (taken) return current.filter((_, at) => at !== index)
+      return current.map((grant, at) =>
+        at === index ? { principalType: type as 'user' | 'group', principalId: id, name } : grant,
+      )
+    })
+    setGrantsTouched(true)
+  }
+
+  const save = async () => {
+    setSaving(true)
+    setFields({})
+    setError('')
+    const payload = {
+      slug,
+      name,
+      dataSourceId,
+      kind,
+      schema: kind === 'physical' ? schema : '',
+      table: kind === 'physical' ? table : '',
+      statement: kind === 'virtual' ? statement : '',
+      description,
+      enabled,
+      restricted,
+      columns: columns.map(({ derived, ...column }) => column),
+      measures,
+    }
+    try {
+      const saved = dataset
+        ? await api.updateDataset(dataset.id, { ...payload, expectedVersion: dataset.version })
+        : await api.createDataset(payload)
+      if (restricted && grantsTouched) {
+        await api.setDatasetGrants(
+          saved.dataset.id,
+          grants.filter((grant) => grant.principalId),
+        )
+      }
+      // The detail read is cached for the life of the dialog, so a save has to replace it by hand:
+      // without this, reopening shows the columns from before the edit — a removed column comes
+      // back, and the only way to see it gone would be to reload the page.
+      queryClient.setQueryData(['dataset', saved.dataset.id], saved)
+      push('success', dataset ? t('datasets.saved') : t('datasets.created'), saved.dataset.name)
+      onSaved()
+    } catch (err) {
+      if (err instanceof ApiError && Object.keys(err.fields).length > 0) {
+        setFields(fieldText(err))
+        const wrong = Object.keys(err.fields)
+        if (wrong.some((key) => SOURCE_FIELDS.includes(key))) setTab('source')
+        if (wrong.includes('columns')) setTab('columns')
+        if (wrong.includes('measures')) setTab('measures')
+        if (wrong.includes('grants')) setTab('access')
+      } else {
+        setError(errorText(err))
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <>
+      <Modal
+        open={open}
+        onClose={onClose}
+        size="lg"
+        title={dataset ? name || dataset.name : t('datasets.new')}
+        description={
+          dataset
+            ? `${dataset.dataSourceName} · ${columnCount || dataset.columnCount} ${t('datasets.columns')}`
+            : undefined
+        }
+        footer={
+          <>
+            <span className="modal-note">{t('datasets.saveNotice')}</span>
+            {dataset && can('data:datasets:delete') ? (
+              <Button variant="ghost" className="btn-danger-text" onClick={() => onDelete(dataset)}>
+                {t('common.delete')}
+              </Button>
+            ) : (
+              <span />
+            )}
+            <Button variant="ghost" onClick={onClose} disabled={saving}>
+              {t('common.cancel')}
+            </Button>
+            <Button variant="primary" loading={saving} disabled={!canWrite} onClick={() => save()}>
+              {dataset ? t('common.saveChanges') : t('datasets.new')}
+            </Button>
+          </>
+        }
+      >
+      <div className="dialog-stack">
+          <Tabs
+            value={tab}
+            onChange={setTab}
+            label={t('datasets.tabs')}
+            items={[
+              { value: 'source', label: t('datasets.tabSource') },
+              {
+                value: 'columns',
+                label: `${t('datasets.tabColumns')}${columnCount ? ` (${columnCount})` : ''}`,
+              },
+              {
+                value: 'measures',
+                label: `${t('datasets.tabMeasures')}${measures.length ? ` (${measures.length})` : ''}`,
+              },
+              { value: 'access', label: t('datasets.tabAccess') },
+            ]}
+          />
+
+          {tab === 'source' ? (
+            <div className="dataset-form">
+              <div className="form-row">
+                <Field label={t('datasets.name')} htmlFor="dataset-name" error={fields.name}>
+                  <Input
+                    id="dataset-name"
+                    value={name}
+                    invalid={Boolean(fields.name)}
+                    onChange={(event) => setName(event.target.value)}
+                    autoComplete="off"
+                  />
+                </Field>
+                <Field
+                  label={t('datasets.slug')}
+                  htmlFor="dataset-slug"
+                  hint={t('datasets.slugHint')}
+                  error={fields.slug}
+                >
+                  <Input
+                    id="dataset-slug"
+                    value={slug}
+                    invalid={Boolean(fields.slug)}
+                    onChange={(event) => setSlug(event.target.value)}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </Field>
+              </div>
+
+              <div className="form-row">
+                <Field
+                  label={t('datasets.dataSource')}
+                  htmlFor="dataset-source"
+                  error={fields.dataSourceId}
+                >
+                  <Select
+                    id="dataset-source"
+                    value={dataSourceId}
+                    invalid={Boolean(fields.dataSourceId)}
+                    onChange={(event) => setDataSourceId(event.target.value)}
+                  >
+                    {sources.map((source) => (
+                      <option key={source.id} value={source.id}>
+                        {source.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label={t('datasets.kind')} htmlFor="dataset-kind" error={fields.kind}>
+                  <Select
+                    id="dataset-kind"
+                    value={kind}
+                    onChange={(event) => setKind(event.target.value as DatasetKind)}
+                  >
+                    <option value="physical">{t('datasets.kindPhysical')}</option>
+                    <option value="virtual">{t('datasets.kindVirtual')}</option>
+                  </Select>
+                </Field>
+              </div>
+
+              {kind === 'physical' ? (
+                <div className="form-row">
+                  <Field label={t('datasets.schema')} htmlFor="dataset-schema">
+                    <Input
+                      id="dataset-schema"
+                      value={schema}
+                      placeholder="public"
+                      onChange={(event) => setSchema(event.target.value)}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  </Field>
+                  <Field label={t('datasets.table')} htmlFor="dataset-table" error={fields.table}>
+                    <Input
+                      id="dataset-table"
+                      value={table}
+                      invalid={Boolean(fields.table)}
+                      placeholder="orders"
+                      onChange={(event) => setTable(event.target.value)}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  </Field>
+                </div>
+              ) : (
+                <div className="dataset-fields">
+                  <span className="settings-label">{t('datasets.description')}</span>
+                  <textarea
+                    id="dataset-description"
+                    className="text-area"
+                    value={description}
+                    onChange={(event) => setDescription(event.target.value)}
+                    rows={2}
+                    spellCheck={false}
+                  />
+                  <span className="settings-label">{t('datasets.statement')}</span>
+                  <div className="sql-editor">
+                    {editorLoaded ? (
+                      <Editor
+                        height="150px"
+                        language="sql"
+                        theme={dark ? 'vs-dark' : 'light'}
+                        value={statement}
+                        onChange={(value) => setStatement(value ?? '')}
+                        options={{
+                          minimap: { enabled: false },
+                          lineNumbers: 'on',
+                          // Two digits are enough for a dataset query, and the default five leaves a
+                          // dead column between the number and the code.
+                          lineNumbersMinChars: 2,
+                          glyphMargin: false,
+                          folding: false,
+                          fontSize: 13,
+                          scrollBeyondLastLine: false,
+                          wordWrap: 'on',
+                          automaticLayout: true,
+                          // A 150px box does not need a lit current line, and the gutter variant
+                          // draws a bright block around the number that reads as a stray input.
+                          renderLineHighlight: 'none',
+                          overviewRulerLanes: 0,
+                          hideCursorInOverviewRuler: true,
+                          scrollbar: {
+                            verticalScrollbarSize: 8,
+                            horizontalScrollbarSize: 8,
+                            useShadows: false,
+                          },
+                        }}
+                      />
+                    ) : (
+                      <div className="sql-editor-loading" />
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <Button variant="primary" size="sm" loading={previewing} onClick={runPreview}>
+                  {previewing ? t('datasets.previewing') : t('datasets.previewRun')}
+                </Button>
+              </div>
+
+            </div>
+          ) : null}
+
+          {tab === 'columns' ? (
+            <ColumnTable
+              columns={columns}
+              expanded={expanded}
+              reading={reading}
+              onChange={updateColumn}
+              onExpand={setExpanded}
+              onRead={readColumns}
+              onAdd={() =>
+                setColumns((current) => [
+                  ...current,
+                  {
+                    name: '',
+                    type: '',
+                    expression: '',
+                    temporal: false,
+                    filterable: true,
+                    dimension: true,
+                    aggregatable: false,
+                    format: {},
+                    description: '',
+                    tags: [],
+                    position: current.length,
+                    derived: true,
+                  },
+                ])
+              }
+              onRemove={(index) =>
+                setColumns((current) => current.filter((_, at) => at !== index))
+              }
+            />
+          ) : null}
+
+          {tab === 'measures' ? (
+            <MeasureTable
+              measures={measures}
+              expanded={measureExpanded}
+              onChange={updateMeasure}
+              onExpand={setMeasureExpanded}
+              onAdd={() =>
+                setMeasures((current) => [
+                  ...current,
+                  { name: '', expression: '', description: '', tags: [], position: current.length },
+                ])
+              }
+              onRemove={(index) =>
+                setMeasures((current) => current.filter((_, at) => at !== index))
+              }
+            />
+          ) : null}
+
+          {tab === 'access' ? (
+            <div className="dataset-form">
+              <div className="settings-row">
+                <span className="settings-label">{t('datasets.access')}</span>
+                <span className="settings-control">
+                  <Toggle
+                    checked={restricted}
+                    onChange={(next) => {
+                      setRestricted(next)
+                      setGrantsTouched(true)
+                    }}
+                    label={t('datasets.access')}
+                  />
+                </span>
+              </div>
+              {restricted ? (
+                <div className="grant-chips">
+                  {grants.map((grant, index) => (
+                    <span
+                      key={`${grant.principalType}:${grant.principalId || `new-${index}`}`}
+                      className="access-chip"
+                    >
+                      {grant.principalId ? (
+                        grant.name || grant.principalId
+                      ) : (
+                        <select
+                          className="chip-select"
+                          value=""
+                          autoFocus
+                          aria-label={t('datasets.addPerson')}
+                          onChange={(event) => pickGrant(index, event.target.value)}
+                        >
+                          <option value="">{t('datasets.pickPerson')}</option>
+                          {principals.map((item) => (
+                            <option key={item.key} value={item.key}>
+                              {item.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <button
+                        type="button"
+                        className="chip-remove"
+                        aria-label={t('datasets.remove')}
+                        onClick={() => {
+                          setGrants((current) => current.filter((_, at) => at !== index))
+                          setGrantsTouched(true)
+                        }}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  <IconButton label={t('datasets.addPerson')} onClick={addGrant}>
+                    <PlusIcon size={14} />
+                  </IconButton>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {error ? <p className="form-error">{error}</p> : null}
+        </div>
+      </Modal>
+
+      <Modal
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        size="xl"
+        title={t('datasets.previewTitle')}
+        description={
+          preview ? `${preview.rowCount} ${t('datasets.previewRows')} · ${preview.elapsedMs}ms` : undefined
+        }
+        footer={
+          <Button variant="ghost" onClick={() => setPreviewOpen(false)}>
+            {t('common.close')}
+          </Button>
+        }
+      >
+        {preview ? (
+          <div className="table-card">
+            <div className="table-scroll">
+              <table className="table">
+                <thead>
+                  <tr>
+                    {preview.columns.map((column) => (
+                      <th key={column}>{column}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {preview.rows.map((row, index) => (
+                    <tr key={index}>
+                      {row.map((cell, at) => (
+                        <td key={at} className="mono">
+                          {cell === null || cell === undefined ? '—' : String(cell)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+        {preview?.truncated ? <p className="muted">{t('datasets.previewTruncated')}</p> : null}
+      </Modal>
+
+    </>
+  )
+}

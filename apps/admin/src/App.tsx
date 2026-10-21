@@ -4,6 +4,7 @@ import { AccessPage } from './pages/AccessPage'
 import { ChangePasswordPage } from './pages/ChangePasswordPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { DataSourcesPage } from './pages/DataSourcesPage'
+import { DatasetsPage } from './pages/DatasetsPage'
 import { LoginPage } from './pages/LoginPage'
 import { ProvidersPage } from './pages/ProvidersPage'
 import { UsersPage } from './pages/UsersPage'
@@ -47,6 +48,7 @@ export function App() {
         <Route path="/access" element={<AccessPage />} />
         <Route path="/providers" element={<ProvidersPage />} />
         <Route path="/datasources" element={<DataSourcesPage />} />
+        <Route path="/datasets" element={<DatasetsPage />} />
         <Route path="/groups" element={<Navigate to="/access" replace />} />
         <Route path="/roles" element={<Navigate to="/access" replace />} />
       </Route>
