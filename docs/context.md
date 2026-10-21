@@ -11,6 +11,31 @@ What the model sees on a given step, and the arithmetic that decides whether it 
 | Tool schemas | the request's `tools`: only what this run has read | when a schema is read |
 | History | the conversation's messages, in `seq` order | yes |
 | Tool results | inside history, as `role = 'tool'` | yes |
+| Working-out | `messages.reasoning`, from the turn in hand only | the boundary moves with each new question |
+
+### The working-out of earlier turns is not sent
+
+Reasoning is stored on the reply row and read back by the page, live and again when a thread is
+opened. The model is not that reader. It answers the last thing a person said, and everything
+thought before that is text it pays for on every turn and can do nothing with — in one real
+thread that was as many characters as every answer in it put together, and it is charged to the
+window the budget is measured against.
+
+So it goes out for the turn in hand and not for the turns before it, decided at the one place
+where requests are built (`requestMessages`), never by rewriting what is stored. The turn in hand
+keeps its own because a model midway through a tool loop is entitled to the reasoning behind the
+call it just made. The field itself is still sent, empty: a vendor in thinking mode objects to a
+transcript that leaves `reasoning_content` out, not to one that says nothing was thought.
+
+This is the first thing that happens to a transcript and it happens before anything is measured,
+because it is free and it is the one pass that makes the conversation easier to read as well as
+shorter.
+
+The summary call gets the strongest form of it: every turn without its working-out, including the
+one turn that would otherwise keep its own. A compaction is a handover of what was said and
+decided, and how it was arrived at is not part of a handover — a summary that keeps the reasoning
+hands on the wrong half. It is also the one call where nothing in the transcript is being
+continued, so there is no turn in hand to protect.
 
 ## The budget
 

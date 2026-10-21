@@ -258,7 +258,13 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(self.delay)
         messages = body.get('messages') or []
         if self.trace:
-            roles = [f"{m.get('role')}:{len(m.get('content') or '')}" for m in messages]
+            # `<role>:<content chars>/<working-out chars>`: the second number is what an
+            # earlier turn should no longer be paying for.
+            roles = [
+                f"{m.get('role')}:{len(m.get('content') or '')}"
+                f"/{len(m.get('reasoning_content') or '')}"
+                for m in messages
+            ]
             print(f'request: {len(messages)} messages -> {roles}', flush=True)
         system = (messages[0].get('content') or '') if messages else ''
         if 'Summarise the conversation' in system:

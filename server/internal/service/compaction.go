@@ -244,6 +244,23 @@ func answeredOnly(messages []provider.ChatMessage) []provider.ChatMessage {
 	return kept
 }
 
+// thoughtless is the same stretch of conversation with every turn's working-out taken out.
+//
+// A summary is a handover of what was said and decided, and how it was arrived at is not part of
+// a handover: a summary that keeps the reasoning hands on the wrong half. It is also the one call
+// where nothing in the transcript is being continued, so there is no turn in hand to protect —
+// which is exactly the case `requestMessages` leaves alone for the runs that do continue.
+//
+// The copy is not decoration: the slice shares its array with the history the run is still using.
+func thoughtless(history []domain.Message) []domain.Message {
+	out := make([]domain.Message, len(history))
+	copy(out, history)
+	for index := range out {
+		out[index].Reasoning = ""
+	}
+	return out
+}
+
 // tailCut is where a turn that does not fit has to be cut: the smallest prefix that leaves the
 // rest under the budget.
 //
