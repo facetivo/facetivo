@@ -69,6 +69,10 @@ type Message struct {
 	ReplacesThrough int    `json:"replacesThrough,omitempty"`
 	ToolCallID      string `json:"toolCallId,omitempty"`
 	Content         string `json:"content"`
+	// Call is what was invoked, on `role = 'tool'` rows: read from the call table when the
+	// transcript is served, never stored on the row. A result that does not say what produced it
+	// is a paragraph of JSON with no subject.
+	Call *ToolCallView `json:"call,omitempty"`
 	// Reasoning is the working-out some models keep on its own channel. It is part of the
 	// turn, not a separate answer: a vendor in thinking mode refuses to continue unless the
 	// assistant turns hand their own reasoning back, so it is stored next to the text.

@@ -85,120 +85,6 @@ numbered in the dozens, and a permanent resident set is the difference between a
 work and a window spent on menus. `ask_user` and `tool_schema` are the only two that are
 resident by definition.
 
-## When to call, as opposed to what it takes
-
-A schema says what a tool takes. It cannot say when the tool is the right move, and a model
-left to infer that either never reaches for it or reaches for it constantly. The prose that
-decides this lives in the system prompt, next to the catalogue, and only when the run actually
-has those tools:
-
-| Tool | Prompt says |
-| --- | --- |
-| `memory_put` | a fact true next week — a preference, a name, a standing constraint. Not the state of the work |
-| `note_put` | what this conversation must not lose, written while it can still be read back |
-| `memory_search` / `note_search` | how to find out what you were already told; both are text matches |
-
-The rule underneath: **a tool's description is for choosing between tools; the prompt is for
-knowing when a class of work applies at all.** Every tool added to the registry should come
-with an answer to "when", even if the answer is "the description already says it".
-
-## The contract
-
-```
-name         unique within the conversation's catalogue
-description  one sentence, written for a model choosing between tools
-parameters   JSON Schema over the arguments
-run(ctx, args) → result | error
-```
-
-`run` receives a context that carries the deadline and the caller's identity. It returns
-either a result or an error, and both are fed back to the model: a tool that fails is
-information, not a failed run.
-
-## Deferred catalogue
-
-Disclosure is two things, and only one of them is a schema.
-
-The **prompt** lists every tool with one sentence — a model cannot ask for what it does not
-know exists. The **request** carries the full schema only for the tools that are ready to be
-called: the ones offered from the start, and the ones this conversation has already read the
-arguments of. Reading a schema is `tool_schema`.
-
-**What has been read belongs to the conversation, not to the run.** It is stored in
-`conversations.disclosed_tools` and loaded when a turn begins, because the alternative — a
-disclosure that dies with the run — is a lookup bought and thrown away every round: a model
-that read a schema on turn three would be asked to read it again on turn four, which is a turn
-spent paying for the same fact twice.
-
-A tool offered from the start (`ask_user`, `tool_schema`, and the memory and note tools) is
-ready by definition and never needs a read. The deferred set is for catalogues large enough
-that sending every schema on every step is the cost worth avoiding.
-
-## When to call, as opposed to what it takes
-
-A schema says what a tool takes. It cannot say when the tool is the right move, and a model
-left to infer that either never reaches for it or reaches for it constantly. The prose that
-decides this lives in the system prompt, next to the catalogue, and only when the run actually
-has those tools:
-
-| Tool | Prompt says |
-| --- | --- |
-| `memory_put` | a fact true next week — a preference, a name, a standing constraint. Not the state of the work |
-| `note_put` | what this conversation must not lose, written while it can still be read back |
-| `memory_search` / `note_search` | how to find out what you were already told; both are text matches |
-
-The rule underneath: **a tool's description is for choosing between tools; the prompt is for
-knowing when a class of work applies at all.** Every tool added to the registry should come
-with an answer to "when", even if the answer is "the description already says it".
-
-## The contract
-
-```
-name         unique within the conversation's catalogue
-description  one sentence, written for a model choosing between tools
-parameters   JSON Schema over the arguments
-run(ctx, args) → result | error
-```
-
-`run` receives a context that carries the deadline and the caller's identity. It returns
-either a result or an error, and both are fed back to the model: a tool that fails is
-information, not a failed run.
-
-## Deferred catalogue
-
-Disclosure is two things, and only one of them is a schema.
-
-**The prompt is the catalogue.** Every step's instructions list the tools that exist — a
-name and one sentence each — and say how to learn more. A model cannot ask for what it does
-not know is there, so the list is in the prompt rather than inferred from the request.
-
-**The schema is how it learns the arguments.** `tool_schema` takes a name and returns the
-contract: the JSON Schema, the description, and the right to call it from the next step on.
-It is the disclosure mechanism, not the disclosure itself — a skill catalogue, a permission
-check, or a tool that explains itself in prose would all be others.
-
-```
-prompt:      ask_user, tool_schema are callable; dataset_ask exists, arguments unread
-step 1       call tool_schema("dataset_ask")  → contract, and it becomes callable
-step 2       call dataset_ask(...)            → the actual work
-```
-
-Thirty tools with full schemas, resent every step, is the whole context budget. Two lists in
-the prompt and one schema on demand is a catalogue. What it costs is a step per tool first
-used — which is the trade: a schema sent and unused is paid for on every step, a schema read
-is paid for once.
-
-Two tools are always offered: `ask_user` (a run that cannot ask is stuck) and `tool_schema`
-(asking for a tool's arguments is the door). Everything else — builtin or not — waits to be
-read. A call to a tool whose arguments were never read is refused with a result saying so,
-rather than run on guessed arguments.
-
-Right now nothing is deferred: the registry holds those two tools and no others, so the
-prompt's catalogue has a single "Ready to call" list and the mechanism is dormant. It is kept
-rather than removed because the first tool that is expensive to describe — a domain tool, an
-imported operation — will need it, and the shape it imposes on the loop is cheaper to keep
-than to add later.
-
 ## Dispatch
 
 ```
@@ -223,6 +109,34 @@ transcript starts being refused rather than merely long: an assistant turn with 
 no calls, a result whose call is not in the transcript, a call whose arguments are not JSON.
 `docs/context.md` has the table. The mock upstream enforces the same rules, because a stand-in
 that accepts anything hides exactly these bugs until a real vendor finds them.
+
+## How a call reads
+
+A tool says how a call to it should look, where it is declared, because that is where the
+knowledge is — the page cannot know that `memory_put` writes a memory, and a table of tools kept
+in the page would be that knowledge written down a second time by somebody who did not write the
+tool:
+
+```go
+agent.Define("memory_put", memoryPutPrompt, run,
+    agent.Appearance{Icon: "memory", Summary: []string{"content"}})
+```
+
+- `Icon` **names** a glyph rather than being one. The page maps names to pictures, so a tool can
+  name a picture without knowing what any of them look like, and a build with a different set
+  draws the same calls.
+- `Summary` is which of the call's own arguments a reader wants, in order, as paths into them
+  (`"filter.label"`, `"options.0.label"`). They are read out of the arguments the model actually
+  sent, whitespace collapsed and each cut to a chip's length. A path that is not there says
+  nothing rather than pointing at its absence.
+
+The appearance is optional and read the way an interface is: a tool that says nothing is drawn
+generically — its name and no glyph of its own — which is the right answer for a tool this
+process did not write.
+
+The values travel **with the result**, as `call` on a `tool` message, rather than in a catalogue
+the page has to join: which argument is worth a glance is the tool's answer, not the page's
+guess, and a result row is the one place that already knows what was called.
 
 ## Not this
 

@@ -50,7 +50,8 @@ func NewNoteSearchTool(n *NoteService) agent.Tool {
 			shaped = append(shaped, map[string]string{"id": item.ID, "content": item.Content})
 		}
 		return map[string]any{"notes": shaped}, nil
-	})
+	},
+		agent.Appearance{Icon: "note", Summary: []string{"query"}})
 }
 
 func NewNotePutTool(n *NoteService) agent.Tool {
@@ -71,7 +72,8 @@ func NewNotePutTool(n *NoteService) agent.Tool {
 			return nil, err
 		}
 		return map[string]string{"id": item.ID, "content": item.Content, "note": "Written down."}, nil
-	})
+	},
+		agent.Appearance{Icon: "note", Summary: []string{"content"}})
 }
 
 func NewNoteForgetTool(n *NoteService) agent.Tool {
@@ -84,7 +86,8 @@ func NewNoteForgetTool(n *NoteService) agent.Tool {
 			return nil, err
 		}
 		return map[string]string{"note": "Removed."}, nil
-	})
+	},
+		agent.Appearance{Icon: "note", Summary: []string{"id"}})
 }
 
 const noteSearchPrompt = `Read back something you wrote down in this conversation. It is a substring match on the notes,

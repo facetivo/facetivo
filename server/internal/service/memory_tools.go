@@ -57,7 +57,8 @@ func NewMemorySearchTool(m *MemoryService) agent.Tool {
 			shaped = append(shaped, map[string]string{"id": item.ID, "content": item.Content})
 		}
 		return map[string]any{"memories": shaped}, nil
-	})
+	},
+		agent.Appearance{Icon: "memory", Summary: []string{"query"}})
 }
 
 func NewMemoryPutTool(m *MemoryService) agent.Tool {
@@ -78,7 +79,8 @@ func NewMemoryPutTool(m *MemoryService) agent.Tool {
 			return nil, err
 		}
 		return map[string]string{"id": memory.ID, "content": memory.Content, "note": "Stored."}, nil
-	})
+	},
+		agent.Appearance{Icon: "memory", Summary: []string{"content"}})
 }
 
 func NewMemoryForgetTool(m *MemoryService) agent.Tool {
@@ -93,7 +95,8 @@ func NewMemoryForgetTool(m *MemoryService) agent.Tool {
 			return nil, err
 		}
 		return map[string]string{"note": "Removed."}, nil
-	})
+	},
+		agent.Appearance{Icon: "memory", Summary: []string{"id"}})
 }
 
 const memorySearchPrompt = `Look through what you have been asked to remember, by text. It is a substring match, not a

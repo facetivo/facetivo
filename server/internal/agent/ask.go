@@ -60,7 +60,10 @@ func NewAskTool() Tool {
 				return nil, fmt.Errorf("a question that takes several answers needs some to pick from")
 			}
 			return Await{Question: question, Options: options, Multiple: in.Multiple}, nil
-		})
+		},
+		// A question is the one call whose subject is the question itself, and it is the whole of
+		// what a reader glancing at the row needs to know.
+		Appearance{Icon: "question", Summary: []string{"question"}})
 }
 
 // readOptions refuses the answers that would not be answerable. Two that read the same are

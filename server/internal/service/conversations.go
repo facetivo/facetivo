@@ -233,7 +233,42 @@ func (s *ConversationService) Messages(ctx context.Context, actor *domain.User, 
 	for index := range items {
 		items[index].Feedback = ratings[items[index].ID]
 	}
+	// A tool result without its call is a block of JSON with no subject, and the call is the only
+	// place that knows which tool ran and what it was asked. Read here rather than in the page:
+	// which argument is worth a glance is the tool's own answer, not the page's guess.
+	if err := s.attachCalls(ctx, id, items); err != nil {
+		return nil, err
+	}
 	return items, nil
+}
+
+// attachCalls puts the invocation behind each tool result beside it.
+func (s *ConversationService) attachCalls(ctx context.Context, conversationID string,
+	items []domain.Message) error {
+	calls, err := s.store.ToolCallsByMessage(ctx, conversationID)
+	if err != nil {
+		return err
+	}
+	// Keyed by the call rather than by the message that made it: a result row carries the call's
+	// id and nothing else, and the assistant row it belongs to may be several rows up.
+	byID := map[string]domain.ToolCall{}
+	for _, made := range calls {
+		for _, call := range made {
+			byID[call.ID] = call
+		}
+	}
+	for index := range items {
+		if items[index].Role != domain.RoleToolResult && items[index].Role != domain.RoleToolCall {
+			continue
+		}
+		call, ok := byID[items[index].ToolCallID]
+		if !ok {
+			continue
+		}
+		view := s.tools.Describe(call.Name, call.Arguments)
+		items[index].Call = &view
+	}
+	return nil
 }
 
 // RateMessage records what the reader thinks of a reply: 1 up, -1 down, 0 withdrawn.
