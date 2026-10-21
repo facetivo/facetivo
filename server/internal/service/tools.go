@@ -146,6 +146,22 @@ func (r *ToolRegistry) Get(name string) (agent.Tool, bool) {
 	return tool, ok
 }
 
+// Describe is how a call to this tool reads: its glyph, and the arguments its author named as
+// worth a reader's eye, read out of what the model actually sent. A tool nothing knows about
+// answers with the zero value, which is the right answer for a call made before its tool was
+// registered — or by a version of this process that has since been replaced.
+func (r *ToolRegistry) Describe(name, arguments string) domain.ToolCallView {
+	view := domain.ToolCallView{Name: name, Arguments: arguments}
+	tool, ok := r.tools[name]
+	if !ok {
+		return view
+	}
+	looks := agent.ToolAppearance(tool)
+	view.Icon = looks.Icon
+	view.Summary = looks.Describe(arguments)
+	return view
+}
+
 // toolSchemaIn is the disclosure tool's contract: one name, and the whole contract comes
 // back. It carries no `enum`, because the set of names is the registry's and would be stale
 // in a schema generated once at startup.
@@ -181,5 +197,8 @@ func NewToolSchemaTool() agent.Tool {
 				"description": spec.Description,
 				"parameters":  json.RawMessage(spec.Parameters),
 			}, nil
-		})
+		},
+		// Reading a contract is a lookup by name, and the name is what makes the row mean
+		// something: which tool this run went and read about.
+		agent.Appearance{Icon: "schema", Summary: []string{"name"}})
 }

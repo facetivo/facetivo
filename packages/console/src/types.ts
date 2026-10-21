@@ -266,6 +266,12 @@ export interface ChatMessage {
   seq: number
   toolCallId?: string
   content: string
+  /**
+   * What produced this result, on a `tool` row: the tool's name, the glyph its author named for
+   * it, and the arguments that author said were worth a reader's eye — already read out of the
+   * raw arguments on the server, so the page does not have to know which field to look in.
+   */
+  call?: ToolCallView
   status: MessageStatus
   errorCode?: string
   modelId: string
@@ -286,6 +292,15 @@ export interface ChatMessage {
   replacesThrough?: number
   version: number
   createdAt: string
+}
+
+/** The invocation behind a tool result, as the tool's author said it should read. */
+export interface ToolCallView {
+  name: string
+  /** A glyph's name, not a glyph: which picture that is stays the page's business. */
+  icon?: string
+  summary?: string[]
+  arguments: string
 }
 
 export interface MessageUsage {

@@ -283,6 +283,40 @@ export const NotePenIcon = (props: IconProps) => (
   </Svg>
 )
 
+// A question mark in a speech bubble: the glyph a tool that stops to ask names for itself.
+export const QuestionIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M20.5 12.2a7.5 7.5 0 0 1-10.8 6.7L4 20.2l1.4-5.1A7.5 7.5 0 1 1 20.5 12.2z" />
+    <path d="M9.9 9.4a2.2 2.2 0 1 1 2.8 2.4c-.5.2-.8.7-.8 1.2v.4" />
+    <path d="M12 16.6h.01" />
+  </Svg>
+)
+
+// Braces: reading a contract is looking something up in a shape. Nothing between them — at the
+// size a row draws this, two more strokes read as a face rather than as a schema.
+export const SchemaIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M9 4.5c-2 0-2.6.9-2.6 2.6v2.3c0 1.3-.7 2.1-2.1 2.6 1.4.5 2.1 1.3 2.1 2.6v2.3c0 1.7.6 2.6 2.6 2.6" />
+    <path d="M15 4.5c2 0 2.6.9 2.6 2.6v2.3c0 1.3.7 2.1 2.1 2.6-1.4.5-2.1 1.3-2.1 2.6v2.3c0 1.7-.6 2.6-2.6 2.6" />
+  </Svg>
+)
+
+// A bookmarked page: something kept for later, which is what a memory is.
+export const MemoryIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M6.5 3.5h11a1 1 0 0 1 1 1v16l-6.5-3.6-6.5 3.6v-16a1 1 0 0 1 1-1z" />
+  </Svg>
+)
+
+// What a tool that says nothing about itself is drawn with: a call was made, and that is all the
+// page knows.
+export const ToolIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M14.7 6.3a4 4 0 0 1 5.4 5.2l-8.5 8.5a2.4 2.4 0 0 1-3.4-3.4l8.5-8.5a4 4 0 0 1-2-1.8z" />
+    <path d="M6.6 4.5 4.5 6.6l2.6 2.6 2.1-2.1z" />
+  </Svg>
+)
+
 export const MinimizeIcon = (props: IconProps) => (
   <Svg {...props}>
     <polyline points="4 14 10 14 10 20" />

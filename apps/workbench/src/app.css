@@ -1255,58 +1255,168 @@ body {
   font-weight: 600;
 }
 
-/* A tool result is a record, not a turn: a disclosure row that stays out of the way
-   until someone wants to see what came back. */
+/* A tool call is a line in the conversation rather than a boxed record: a chevron, the tool's
+   own glyph, its name, and the arguments its author said were worth a glance. The payload is one
+   click away — it is a paragraph of JSON, and the answer it fed is directly below it. */
 .wb-msg-tool {
   margin: 0 auto;
   width: 100%;
 }
 
-.wb-tool {
+.wb-call {
+  width: 100%;
+}
+
+.wb-call-head {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--theme-motion-fast) ease;
+}
+
+.wb-call-head:hover {
+  color: rgb(var(--text-primary));
+}
+
+.wb-call-chevron {
+  flex-shrink: 0;
+  opacity: 0.6;
+  transition: transform 200ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.wb-call[data-open] .wb-call-chevron {
+  transform: rotate(90deg);
+}
+
+.wb-call-glyph {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+.wb-call-name {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* What the call was about, in the tool's own words: one line, cut rather than wrapped, because a
+   chip that grows to three lines has stopped being a chip.
+ *
+ * Centred by the box rather than by the line: at this size the mono font's ascender and descender
+ * are not symmetric, and a line box centres the type rather than the ink — which reads as the
+ * text sitting high in its own chip, and as the row drifting upwards as it goes right. */
+.wb-call-chip {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  overflow: hidden;
+  padding: 0.2rem 0.4rem;
+  border-radius: 0.35rem;
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-secondary));
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.7rem;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The tick is the whole status: a call that got a result is in the transcript because it
+   finished, so there is nothing to say beyond "done". It follows the line rather than the row's
+   right edge — a mark pinned 500px away from the words it belongs to reads as floating, which is
+   what a row this wide makes of a layout that was drawn for one 24rem wide. */
+.wb-call-state {
+  display: flex;
+  width: 1rem;
+  flex-shrink: 0;
+  justify-content: flex-end;
+  color: rgb(var(--green-700));
+}
+
+/* Indented to the name rather than to the chevron: the panel is that call's payload, and a block
+   whose left edge lands between two columns reads as belonging to neither. */
+.wb-call-panel {
+  margin: 0.2rem 0 0.45rem 2.4rem;
+  padding: 0.55rem 0.7rem;
   border: 1px solid rgb(var(--border-light));
   border-radius: var(--theme-control-radius);
   background: rgb(var(--surface-secondary));
-  overflow: hidden;
 }
 
-.wb-tool-head {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.375rem 0.625rem;
-  color: rgb(var(--text-secondary));
-  font-size: var(--font-size-xs);
-  cursor: pointer;
-  user-select: none;
-  list-style: none;
+.wb-call-label {
+  margin: 0 0 0.2rem;
+  color: rgb(var(--text-tertiary));
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.68rem;
 }
 
-.wb-tool-head::-webkit-details-marker {
-  display: none;
-}
-
-.wb-tool-dot {
-  width: 6px;
-  height: 6px;
-  flex-shrink: 0;
-  border-radius: 9999px;
-  background: rgb(var(--border-heavy));
-}
-
-.wb-tool[open] .wb-tool-dot {
-  background: rgb(var(--surface-submit));
-}
-
-.wb-tool-body {
+.wb-call-pre {
+  max-height: 14rem;
   margin: 0;
-  padding: 0.5rem 0.625rem;
-  border-top: 1px solid rgb(var(--border-light));
+  overflow: auto;
   color: rgb(var(--text-primary));
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--font-size-xs);
-  line-height: 1.5;
+  line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.wb-call-rule {
+  height: 1px;
+  margin: 0.5rem 0;
+  background: rgb(var(--border-light));
+}
+
+/* Several calls from one step, folded into a line that counts them. The rail is the timeline:
+   the steps are one operation, and the rule is what says so without a border around each. */
+.wb-steps {
+  width: 100%;
+}
+
+.wb-steps-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+  transition: color var(--theme-motion-fast) ease;
+}
+
+.wb-steps-head:hover {
+  color: rgb(var(--text-primary));
+}
+
+.wb-steps-chevron {
+  flex-shrink: 0;
+  opacity: 0.6;
+  transition: transform 200ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.wb-steps[data-open] .wb-steps-chevron {
+  transform: rotate(90deg);
+}
+
+.wb-steps-body {
+  display: flex;
+  flex-direction: column;
+  margin: 0.15rem 0 0.1rem 0.4rem;
+  padding-left: 0.85rem;
+  border-left: 1px solid rgb(var(--border-light));
 }
 
 /* Markdown: what a model writes, laid out the way it meant it. The bubble's pre-wrap is

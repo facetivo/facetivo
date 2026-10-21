@@ -23,6 +23,8 @@ import { useI18n } from '@console/i18n'
 import { ApiError, api } from '@console/lib/api'
 import { skipQuestion, streamReply, type StreamEvent } from '../stream'
 import CompactionSeam from '../components/CompactionSeam'
+import ToolCall from '../components/ToolCall'
+import ToolTimeline from '../components/ToolTimeline'
 import ContextRing from '../components/ContextRing'
 import MemoryMenu from '../components/MemoryMenu'
 import ScratchpadDialog from '../components/ScratchpadDialog'
@@ -86,10 +88,28 @@ const forDisplay = (messages: ChatMessage[]) => {
 }
 
 
+/**
+ * A turn as the pieces it is drawn in: a message, or the run of tool results one step left
+ * behind. Consecutive results become one piece because they are one step's work — a model that
+ * reached for two tools at once did one thing, and drawing it as two rows says it did two.
+ */
+const segmentsOf = (pair: ChatMessage[]): (ChatMessage | ChatMessage[])[] => {
+  const pieces: (ChatMessage | ChatMessage[])[] = []
+  for (const message of pair) {
+    const last = pieces[pieces.length - 1]
+    if (message.role !== 'tool') {
+      pieces.push(message)
+      continue
+    }
+    if (Array.isArray(last)) last.push(message)
+    else pieces.push([message])
+  }
+  return pieces
+}
+
 // A message the user has sent but the server has not echoed back yet. Its id is not a uuid on
 // purpose: nothing may confuse it for a row that exists.
 let optimisticCount = 0
-
 function optimisticUser(
   conversationId: string,
   content: string,
@@ -968,49 +988,50 @@ export function WorkbenchPage() {
                           <CompactionSeam running />
                         </article>
                       ) : null}
-                      {pair.map((message) =>
-                        message.replacesThrough ? (
+                      {segmentsOf(pair).map((segment) =>
+                        Array.isArray(segment) ? (
+                          // The tools of one step, in the order they were called. One call is a
+                          // row; several are a line that counts them, because three rows is a
+                          // paragraph of machinery between a question and its answer.
+                          <article key={segment[0].id} className="wb-msg wb-msg-tool">
+                            {segment.length > 1 ? (
+                              <ToolTimeline messages={segment} pendingCallId={pending?.id} />
+                            ) : (
+                              <ToolCall message={segment[0]} pendingCallId={pending?.id} />
+                            )}
+                          </article>
+                        ) : segment.replacesThrough ? (
                           // A summary is a message the harness wrote for the model, not
                           // something the person said: it reads as a seam in the transcript,
                           // and its first paragraph is addressed to a reader that is not here.
-                          <article key={message.id} className="wb-msg wb-msg-summary">
-                            <CompactionSeam content={message.content} />
-                          </article>
-                        ) : message.role === 'tool' ? (
-                          <article key={message.id} className="wb-msg wb-msg-tool">
-                            <details className="wb-tool">
-                              <summary className="wb-tool-head">
-                                <span className="wb-tool-dot" aria-hidden="true" />
-                                {t('workbench.toolResult')}
-                              </summary>
-                              <pre className="wb-tool-body">{message.content}</pre>
-                            </details>
+                          <article key={segment.id} className="wb-msg wb-msg-summary">
+                            <CompactionSeam content={segment.content} />
                           </article>
                         ) : (
                           <article
-                            key={message.id}
+                            key={segment.id}
                             className={`wb-msg ${
-                              message.role === 'user' ? 'wb-msg-user' : 'wb-msg-agent'
+                              segment.role === 'user' ? 'wb-msg-user' : 'wb-msg-agent'
                             }`}
                           >
                             <div className="wb-turn">
-                              {message.role === 'user' ? (
+                              {segment.role === 'user' ? (
                                 <div
                                   className="wb-bubble"
-                                  data-sending={message.id === pendingUser?.id || undefined}
+                                  data-sending={segment.id === pendingUser?.id || undefined}
                                 >
-                                  {message.content}
+                                  {segment.content}
                                 </div>
                               ) : (
                                 <>
-                                  <Thinking text={message.reasoning ?? ''} active={false} />
+                                  <Thinking text={segment.reasoning ?? ''} active={false} />
                                   <div className="wb-bubble">
-                                    <Markdown text={message.content} />
+                                    <Markdown text={segment.content} />
                                   </div>
                                   <MessageActions
-                                    message={message}
-                                    latest={message.id === latestReply}
-                                    onRate={(rating) => rate(message.id, rating)}
+                                    message={segment}
+                                    latest={segment.id === latestReply}
+                                    onRate={(rating) => rate(segment.id, rating)}
                                   />
                                 </>
                               )}
