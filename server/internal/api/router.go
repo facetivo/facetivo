@@ -18,6 +18,7 @@ type API struct {
 	roles         *service.RoleService
 	providers     *service.ProviderService
 	datasources   *service.DataSourceService
+	datasets      *service.DatasetService
 	conversations *service.ConversationService
 	memories      *service.MemoryService
 	notes         *service.NoteService
@@ -28,12 +29,14 @@ type API struct {
 
 func New(cfg config.Config, users *service.UserService, groups *service.GroupService,
 	roles *service.RoleService, providers *service.ProviderService,
-	datasources *service.DataSourceService, conversations *service.ConversationService,
+	datasources *service.DataSourceService, datasets *service.DatasetService,
+	conversations *service.ConversationService,
 	memories *service.MemoryService, notes *service.NoteService,
 	signIn *service.SignIn, session *auth.Session) *API {
 	return &API{
 		cfg: cfg, users: users, groups: groups, roles: roles, providers: providers,
-		datasources: datasources, conversations: conversations, memories: memories, notes: notes,
+		datasources: datasources, datasets: datasets, conversations: conversations,
+		memories: memories, notes: notes,
 		signIn: signIn, session: session, startedAt: time.Now(),
 	}
 }
@@ -124,6 +127,17 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("POST /api/datasources/{dataSourceID}/test", a.requireAuth(a.handleTestDataSource))
 	mux.Handle("GET /api/datasources/{dataSourceID}/grants", a.requireAuth(a.handleListDataSourceGrants))
 	mux.Handle("PUT /api/datasources/{dataSourceID}/grants", a.requireAuth(a.handleSetDataSourceGrants))
+
+	// What a table means, rather than where it is: the semantic layer a question is asked through.
+	mux.Handle("GET /api/datasets", a.requireAuth(a.handleListDatasets))
+	mux.Handle("POST /api/datasets", a.requireAuth(a.handleCreateDataset))
+	mux.Handle("POST /api/datasets/suggest", a.requireAuth(a.handleSuggestDataset))
+	mux.Handle("POST /api/datasets/preview", a.requireAuth(a.handlePreviewDataset))
+	mux.Handle("GET /api/datasets/{datasetID}", a.requireAuth(a.handleGetDataset))
+	mux.Handle("PATCH /api/datasets/{datasetID}", a.requireAuth(a.handleUpdateDataset))
+	mux.Handle("DELETE /api/datasets/{datasetID}", a.requireAuth(a.handleDeleteDataset))
+	mux.Handle("GET /api/datasets/{datasetID}/grants", a.requireAuth(a.handleListDatasetGrants))
+	mux.Handle("PUT /api/datasets/{datasetID}/grants", a.requireAuth(a.handleSetDatasetGrants))
 
 	mux.Handle("GET /api/conversations", a.requireAuth(a.handleListConversations))
 	mux.Handle("POST /api/conversations", a.requireAuth(a.handleCreateConversation))

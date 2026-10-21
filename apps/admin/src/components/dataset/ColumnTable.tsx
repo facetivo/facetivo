@@ -1,0 +1,423 @@
+import { ChevronRightIcon, PlusIcon, TrashIcon } from '@console/components/icons'
+import { Button, Field, IconButton, Input, Select } from '@console/components/ui'
+import { useI18n } from '@console/i18n'
+import type { DatasetColumn } from '@console/types'
+
+const FLAGS = [
+  { key: 'temporal', label: 'datasets.flagTemporal' },
+  { key: 'filterable', label: 'datasets.flagFilterable' },
+  { key: 'dimension', label: 'datasets.flagDimension' },
+  { key: 'aggregatable', label: 'datasets.flagAggregatable' },
+] as const
+
+// The type answers "is this a time" when it can. The flag is only a question for the types that do
+// not carry it — a varchar of '2026-10-21' or an int of 20261021.
+const isTemporalType = (type: string) => /date|time/i.test(type)
+
+// A layout whose fields run out of time order cannot be compared as stored: '31/12/2026' sorts
+// after '01/01/2027', so a range filter returns the wrong rows.
+const FIELD_ORDER: { rank: number; tokens: string[] }[] = [
+  { rank: 0, tokens: ['2006', '06'] },
+  { rank: 1, tokens: ['01'] },
+  { rank: 2, tokens: ['02'] },
+  { rank: 3, tokens: ['15', '03'] },
+  { rank: 4, tokens: ['04'] },
+  { rank: 5, tokens: ['05'] },
+]
+
+const inTimeOrder = (layout: string) => {
+  const found = FIELD_ORDER.map((field) => {
+    const at = Math.min(
+      ...field.tokens.map((token) => {
+        const index = layout.indexOf(token)
+        return index < 0 ? Number.POSITIVE_INFINITY : index
+      }),
+    )
+    return { rank: field.rank, at }
+  }).filter((field) => Number.isFinite(field.at))
+
+  const order = found.sort((left, right) => left.at - right.at).map((field) => field.rank)
+  return order.every((rank, index) => index === 0 || order[index - 1] <= rank)
+}
+
+// An offset is two numbers — hours with a sign, minutes — stored as one string: +08:00.
+const hoursOf = (tz: unknown) => {
+  const text = typeof tz === 'string' ? tz.replace(/^[+-]/, '') : ''
+  if (!text) return ''
+  const [hours = ''] = text.split(':')
+  return `${typeof tz === 'string' && tz.startsWith('-') ? '-' : '+'}${hours}`
+}
+
+const minutesOf = (tz: unknown) => {
+  const text = typeof tz === 'string' ? tz.replace(/^[+-]/, '') : ''
+  const parts = text.split(':')
+  return parts.length > 1 ? parts[1] : ''
+}
+
+const setOffset = (
+  index: number,
+  hours: string,
+  minutes: string,
+  format: Record<string, unknown> | undefined,
+  onChange: (index: number, patch: Partial<DatasetColumn>) => void,
+) => {
+  const digits = hours.replace(/[^0-9]/g, '').slice(0, 2)
+  const mins = minutes.replace(/[^0-9]/g, '').slice(0, 2)
+  if (!digits && !mins) {
+    onChange(index, { format: { ...format, tz: '' } })
+    return
+  }
+  const sign = hours.trim().startsWith('-') ? '-' : '+'
+  onChange(index, {
+    format: { ...format, tz: `${sign}${digits.padStart(2, '0')}:${mins.padStart(2, '0')}` },
+  })
+}
+
+type Row = DatasetColumn & { derived?: boolean }
+
+/**
+ * A dataset's columns.
+ *
+ * The row is the summary — name, type, four flags — and a row opens to show what the summary cannot
+ * say: the expression it is computed by, the tags a reader browses by, the description, and how it
+ * stores a time. Inline rather than behind a second window, because the detail is about the row it
+ * sits under.
+ */
+export function ColumnTable({
+  columns,
+  expanded,
+  reading,
+  onChange,
+  onExpand,
+  onRead,
+  onAdd,
+  onRemove,
+}: {
+  columns: Row[]
+  expanded: number | null
+  reading: boolean
+  onChange: (index: number, patch: Partial<DatasetColumn>) => void
+  onExpand: (index: number | null) => void
+  onRead: () => void
+  onAdd: () => void
+  onRemove: (index: number) => void
+}) {
+  const { t } = useI18n()
+
+  return (
+    <>
+      <div className="dataset-toolbar">
+        <span className="muted">{columns.length === 0 ? t('datasets.readHint') : null}</span>
+        <span className="dataset-toolbar-actions">
+          <Button variant="ghost" size="sm" loading={reading} onClick={onRead}>
+            {reading ? t('datasets.readingColumns') : t('datasets.readColumns')}
+          </Button>
+        </span>
+      </div>
+
+      <div className="table-card dataset-grid">
+        <div className="table-scroll">
+          <table className="table table-columns">
+            <thead>
+              <tr>
+                <th>{t('datasets.name')}</th>
+                <th>{t('datasets.columnType')}</th>
+                {FLAGS.map((flag) => (
+                  <th key={flag.key} className="col-flag">
+                    {t(flag.label)}
+                  </th>
+                ))}
+                <th className="col-action" />
+              </tr>
+            </thead>
+            <tbody>
+              {columns.map((column, index) => {
+                const impliedTime = isTemporalType(column.type)
+                return [
+                  <tr key={`${column.name}-${index}`} data-open={expanded === index}>
+                    <td>
+                      <div className="cell-row">
+                        <button
+                          type="button"
+                          className="row-expand"
+                          aria-expanded={expanded === index}
+                          aria-label={t('datasets.columnProperties')}
+                          onClick={() => onExpand(expanded === index ? null : index)}
+                        >
+                          <ChevronRightIcon size={13} />
+                        </button>
+                        {column.derived ? (
+                          <input
+                            className="cell-input"
+                            autoFocus={!column.name && index === columns.length - 1}
+                            value={column.name}
+                            placeholder="column"
+                            onChange={(event) => onChange(index, { name: event.target.value })}
+                            spellCheck={false}
+                          />
+                        ) : (
+                          <span className="cell-static">{column.name}</span>
+                        )}
+                      </div>
+                    </td>
+                    <td>
+                      <div className="cell-row">
+                        {column.derived ? (
+                          <input
+                            className="cell-input mono"
+                            value={column.type}
+                            placeholder="text"
+                            onChange={(event) => onChange(index, { type: event.target.value })}
+                            spellCheck={false}
+                          />
+                        ) : (
+                          <span className="cell-static mono">{column.type}</span>
+                        )}
+                      </div>
+                    </td>
+                    {FLAGS.map((flag) => {
+                      const isTime = flag.key === 'temporal'
+                      const locked = isTime ? impliedTime : column.temporal
+                      const on = isTime
+                        ? column.temporal || impliedTime
+                        : column[flag.key] || column.temporal
+                      return (
+                        <td key={flag.key} className="col-flag">
+                          <input
+                            type="checkbox"
+                            className="flag-box"
+                            checked={on}
+                            disabled={locked}
+                            aria-label={t(flag.label)}
+                            title={
+                              isTime && impliedTime
+                                ? t('datasets.temporalByType')
+                                : column.temporal && !isTime
+                                  ? t('datasets.temporalImplies')
+                                  : undefined
+                            }
+                            onChange={() =>
+                              onChange(
+                                index,
+                                isTime
+                                  ? column.temporal
+                                    ? { temporal: false, format: {} }
+                                    : {
+                                        temporal: true,
+                                        filterable: true,
+                                        dimension: true,
+                                        aggregatable: true,
+                                      }
+                                  : { [flag.key]: !column[flag.key] },
+                              )
+                            }
+                          />
+                        </td>
+                      )
+                    })}
+                    <td className="col-action">
+                      <IconButton
+                        label={t('datasets.remove')}
+                        onClick={() => onRemove(index)}
+                      >
+                        <TrashIcon size={13} />
+                      </IconButton>
+                    </td>
+                  </tr>,
+
+                  expanded === index ? (
+                    <tr key={`${column.name}-${index}-detail`} className="row-detail">
+                      <td colSpan={FLAGS.length + 3}>
+                        <div className="row-detail-grid">
+                          <Field label={t('datasets.tags')} htmlFor={`tags-${index}`}>
+                            <Input
+                              id={`tags-${index}`}
+                              value={(column.tags ?? []).join(', ')}
+                              placeholder="currency, pii"
+                              onChange={(event) =>
+                                onChange(index, {
+                                  tags: event.target.value
+                                    .split(',')
+                                    .map((tag) => tag.trim())
+                                    .filter(Boolean),
+                                })
+                              }
+                              spellCheck={false}
+                            />
+                          </Field>
+
+                          <div className="span-2">
+                            <Field
+                              label={t('datasets.columnDescription')}
+                              htmlFor={`description-${index}`}
+                            >
+                              <textarea
+                                id={`description-${index}`}
+                                className="text-area"
+                                rows={2}
+                                value={column.description}
+                                onChange={(event) =>
+                                  onChange(index, { description: event.target.value })
+                                }
+                                spellCheck={false}
+                              />
+                            </Field>
+                          </div>
+
+                          {column.temporal && !impliedTime ? (
+                            <>
+                              {/* Three fields on one line, not one per half-row: the two that hold
+                                  a few characters get a quarter each, the layout gets the rest. */}
+                              <div className="time-fields">
+                                <Field
+                                  label={t('datasets.timeEncoding')}
+                                  htmlFor={`kind-${index}`}
+                                >
+                                  <Select
+                                    id={`kind-${index}`}
+                                    value={String(column.format?.kind ?? 'layout')}
+                                    onChange={(event) =>
+                                      onChange(index, {
+                                        format: { ...column.format, kind: event.target.value },
+                                      })
+                                    }
+                                  >
+                                    <option value="layout">{t('datasets.timeKindLayout')}</option>
+                                    <option value="epoch">{t('datasets.timeKindEpoch')}</option>
+                                  </Select>
+                                </Field>
+
+                                <Field label={t('datasets.timeZone')} htmlFor={`tz-${index}`}>
+                                  <span className="input-affix">
+                                    <span className="affix">UTC</span>
+                                    <input
+                                      id={`tz-${index}`}
+                                      className="offset-part"
+                                      value={hoursOf(column.format?.tz)}
+                                      placeholder="+08"
+                                      onChange={(event) =>
+                                        setOffset(
+                                          index,
+                                          event.target.value,
+                                          minutesOf(column.format?.tz),
+                                          column.format,
+                                          onChange,
+                                        )
+                                      }
+                                      spellCheck={false}
+                                    />
+                                    <span className="affix">:</span>
+                                    <input
+                                      className="offset-part offset-part-minutes"
+                                      value={minutesOf(column.format?.tz)}
+                                      placeholder="00"
+                                      inputMode="numeric"
+                                      onChange={(event) =>
+                                        setOffset(
+                                          index,
+                                          hoursOf(column.format?.tz),
+                                          event.target.value,
+                                          column.format,
+                                          onChange,
+                                        )
+                                      }
+                                      spellCheck={false}
+                                    />
+                                  </span>
+                                </Field>
+
+                                {column.format?.kind === 'epoch' ? (
+                                  <Field
+                                    label={t('datasets.timeEpochUnit')}
+                                    htmlFor={`unit-${index}`}
+                                  >
+                                    <Select
+                                      id={`unit-${index}`}
+                                      value={String(column.format?.unit ?? 's')}
+                                      onChange={(event) =>
+                                        onChange(index, {
+                                          format: { ...column.format, unit: event.target.value },
+                                        })
+                                      }
+                                    >
+                                      {['s', 'ms', 'us', 'ns'].map((unit) => (
+                                        <option key={unit} value={unit}>
+                                          {unit}
+                                        </option>
+                                      ))}
+                                    </Select>
+                                  </Field>
+                                ) : (
+                                  <Field
+                                    label={t('datasets.timeLayout')}
+                                    htmlFor={`layout-${index}`}
+                                  >
+                                    <Input
+                                      id={`layout-${index}`}
+                                      className="mono"
+                                      value={String(column.format?.layout ?? '')}
+                                      placeholder="2006-01-02 15:04:05"
+                                      onChange={(event) =>
+                                        onChange(index, {
+                                          format: { ...column.format, layout: event.target.value },
+                                        })
+                                      }
+                                      spellCheck={false}
+                                    />
+                                  </Field>
+                                )}
+                              </div>
+
+                              {String(column.format?.layout ?? '') &&
+                              column.format?.kind !== 'epoch' &&
+                              !inTimeOrder(String(column.format?.layout)) ? (
+                                <p className="form-warning">{t('datasets.timeOrderWarning')}</p>
+                              ) : null}
+
+                          {/* Last, and only on a calculated column: a source column is the table's
+                              own, and an expression on it would be a different column wearing its
+                              name. Kept at the end so the fields above sit in the same place on
+                              every kind of row. */}
+                          {column.derived ? (
+                            <div className="span-2">
+                              <Field
+                                label={t('datasets.columnExpression')}
+                                htmlFor={`expression-${index}`}
+                              >
+                                <Input
+                                  id={`expression-${index}`}
+                                  className="mono"
+                                  value={column.expression}
+                                  placeholder="amount * fx_rate"
+                                  onChange={(event) =>
+                                    onChange(index, { expression: event.target.value })
+                                  }
+                                  spellCheck={false}
+                                />
+                              </Field>
+                            </div>
+                          ) : null}
+                            </>
+                          ) : null}
+                        </div>
+                      </td>
+                    </tr>
+                  ) : null,
+                ]
+              })}
+
+              <tr>
+                <td colSpan={FLAGS.length + 3} className="table-add-cell">
+                  <button type="button" className="table-add" onClick={onAdd}>
+                    <PlusIcon size={13} />
+                    {t('datasets.addCalculated')}
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </>
+  )
+}

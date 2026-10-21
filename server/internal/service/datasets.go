@@ -1,0 +1,547 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/facetivo/facetivo/server/internal/datasource"
+	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/httpx"
+	"github.com/facetivo/facetivo/server/internal/store"
+)
+
+// A column is a name the engine will accept back inside an expression, so the shape is checked
+// here rather than left to whichever dialect is on the other end.
+var datasetNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
+
+// DatasetService is the semantic layer: what a table means, in terms a question can use.
+//
+// It owns no data. Every row it describes lives in a database the platform does not own, reached
+// through a connection it does own — which is why a dataset is scoped to a data source and why
+// describing one requires the capability to query it.
+type DatasetService struct {
+	store       *store.Store
+	datasources *DataSourceService
+}
+
+func NewDatasetService(s *store.Store, sources *DataSourceService) *DatasetService {
+	return &DatasetService{store: s, datasources: sources}
+}
+
+// DatasetInput is the whole of a dataset as a page edits it. The children travel with it because
+// a column's meaning and the column are one decision: saving the name without the flags would be
+// saving half a sentence.
+type DatasetInput struct {
+	Slug         string                  `json:"slug"`
+	Name         string                  `json:"name"`
+	DataSourceID string                  `json:"dataSourceId"`
+	Kind         domain.DatasetKind      `json:"kind"`
+	Schema       string                  `json:"schema"`
+	Table        string                  `json:"table"`
+	Statement    string                  `json:"statement"`
+	Description  string                  `json:"description"`
+	Enabled      *bool                   `json:"enabled"`
+	Restricted   bool                    `json:"restricted"`
+	Columns      []domain.DatasetColumn  `json:"columns"`
+	Measures     []domain.DatasetMeasure `json:"measures"`
+}
+
+type UpdateDatasetInput struct {
+	DatasetInput
+	ExpectedVersion int64 `json:"expectedVersion"`
+}
+
+// SuggestDatasetInput asks what to prefill: a table to describe, or a statement to ask about.
+type SuggestDatasetInput struct {
+	DataSourceID string             `json:"dataSourceId"`
+	Kind         domain.DatasetKind `json:"kind"`
+	Schema       string             `json:"schema"`
+	Table        string             `json:"table"`
+	Statement    string             `json:"statement"`
+}
+
+func (s *DatasetService) List(ctx context.Context,
+	p store.DatasetListParams) (store.DatasetListResult, error) {
+	return s.store.ListDatasets(ctx, p)
+}
+
+func (s *DatasetService) Get(ctx context.Context, id string) (*domain.Dataset, error) {
+	item, err := s.store.GetDataset(ctx, id)
+	if err != nil {
+		return nil, translateDataset(err)
+	}
+	return item, nil
+}
+
+func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
+	in DatasetInput) (*domain.Dataset, error) {
+	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsCreate); err != nil {
+		return nil, err
+	}
+	write, err := s.resolve(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	item, err := s.store.CreateDataset(ctx, write)
+	if err != nil {
+		return nil, translateDataset(err)
+	}
+	return item, nil
+}
+
+func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id string,
+	in UpdateDatasetInput) (*domain.Dataset, error) {
+	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsUpdate); err != nil {
+		return nil, err
+	}
+	if _, err := s.store.GetDataset(ctx, id); err != nil {
+		return nil, translateDataset(err)
+	}
+	write, err := s.resolve(ctx, in.DatasetInput)
+	if err != nil {
+		return nil, err
+	}
+	item, err := s.store.UpdateDataset(ctx, id, write, in.ExpectedVersion)
+	if err != nil {
+		return nil, translateDataset(err)
+	}
+	return item, nil
+}
+
+func (s *DatasetService) Delete(ctx context.Context, actor *domain.User, id string,
+	expectedVersion int64) error {
+	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsDelete); err != nil {
+		return err
+	}
+	if err := s.store.DeleteDataset(ctx, id, expectedVersion); err != nil {
+		return translateDataset(err)
+	}
+	return nil
+}
+
+// Suggest is what a page fills the form with: the columns the source actually has, each with the
+// meaning its type suggests. The suggestion is a starting point and nothing more — the flags are
+// stored, so a numeric `status_code` can be told it is not a quantity.
+func (s *DatasetService) Suggest(ctx context.Context, actor *domain.User,
+	in SuggestDatasetInput) ([]domain.DatasetColumn, error) {
+	item, err := s.store.GetDataSource(ctx, in.DataSourceID)
+	if err != nil {
+		return nil, err
+	}
+
+	var columns []datasource.Column
+	switch in.Kind {
+	case domain.DatasetVirtual:
+		if strings.TrimSpace(in.Statement) == "" {
+			return nil, httpx.ValidationError(map[string]string{
+				"statement": "A virtual dataset is a query: write it first.",
+			})
+		}
+		columns, err = s.datasources.StatementColumns(ctx, actor, item.Slug, in.Statement)
+	case domain.DatasetPhysical:
+		table := strings.TrimSpace(in.Table)
+		if table == "" {
+			return nil, httpx.ValidationError(map[string]string{
+				"table": "A physical dataset is a table: name it first.",
+			})
+		}
+		if schema := strings.TrimSpace(in.Schema); schema != "" {
+			table = schema + "." + table
+		}
+		columns, err = s.datasources.TableColumns(ctx, actor, item.Slug, table)
+	default:
+		return nil, httpx.ValidationError(map[string]string{
+			"kind": "A dataset is either a table or a query.",
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	suggested := make([]domain.DatasetColumn, 0, len(columns))
+	for position, column := range columns {
+		temporal, dimension, aggregatable := meaningOf(column.Type)
+		suggested = append(suggested, domain.DatasetColumn{
+			Name:     column.Name,
+			Type:     column.Type,
+			Temporal: temporal,
+			// A time is filtered, shown raw and aggregated without being told to; what varies at
+			// query time is only the grain.
+			Filterable:   temporal || dimension || aggregatable,
+			Dimension:    dimension,
+			Aggregatable: aggregatable,
+			Position:     position,
+		})
+	}
+	return suggested, nil
+}
+
+// PreviewInput asks what a dataset would return, before it exists: a table, or a query.
+type PreviewInput struct {
+	DataSourceID string             `json:"dataSourceId"`
+	Kind         domain.DatasetKind `json:"kind"`
+	Schema       string             `json:"schema"`
+	Table        string             `json:"table"`
+	Statement    string             `json:"statement"`
+	Limit        int                `json:"limit"`
+}
+
+// previewRow is what one look at a dataset may return: the first rows, and nothing kept.
+const previewRows = 20
+
+// Preview runs the dataset as the platform would — the table, or the query wrapped as a subquery —
+// and hands back the first rows. It exists so a virtual dataset can be seen before it is saved:
+// reading the columns proves the SQL parses, not that it returns what somebody meant.
+func (s *DatasetService) Preview(ctx context.Context, actor *domain.User,
+	in PreviewInput) (*domain.QueryResult, error) {
+	item, err := s.store.GetDataSource(ctx, in.DataSourceID)
+	if err != nil {
+		return nil, translateDataset(err)
+	}
+	limit := in.Limit
+	if limit <= 0 || limit > 200 {
+		limit = previewRows
+	}
+
+	var statement string
+	switch in.Kind {
+	case domain.DatasetPhysical:
+		table := strings.TrimSpace(in.Table)
+		if schema := strings.TrimSpace(in.Schema); schema != "" {
+			table = schema + "." + table
+		}
+		if !previewTablePattern.MatchString(table) {
+			return nil, httpx.ValidationError(map[string]string{
+				"table": "That is not a table name this platform will read.",
+			})
+		}
+		statement = fmt.Sprintf("SELECT * FROM %s LIMIT %d", table, limit)
+	case domain.DatasetVirtual:
+		inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(in.Statement), ";"))
+		if inner == "" {
+			return nil, httpx.ValidationError(map[string]string{
+				"statement": "There is nothing to preview yet.",
+			})
+		}
+		statement = fmt.Sprintf("SELECT * FROM (%s) AS dataset_preview LIMIT %d", inner, limit)
+	default:
+		return nil, httpx.ValidationError(map[string]string{
+			"kind": "A dataset is either a table or a query.",
+		})
+	}
+	result, err := s.datasources.Query(ctx, actor, "", sourceUser, item.Slug, statement)
+	if err != nil {
+		// The engine's words, not ours: "relation \"nowhere\" does not exist" is the answer somebody
+		// editing a query needs, and it is the same refusal the query itself would get.
+		return nil, httpx.NewError(http.StatusBadRequest, "preview_failed", err.Error())
+	}
+	return result, nil
+}
+
+// Grants is who may query one dataset, on top of who may reach its connection.
+func (s *DatasetService) Grants(ctx context.Context, actor *domain.User,
+	id string) ([]domain.DatasourceGrant, error) {
+	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsUpdate); err != nil {
+		return nil, err
+	}
+	if _, err := s.store.GetDataset(ctx, id); err != nil {
+		return nil, translateDataset(err)
+	}
+	return s.store.DatasetGrants(ctx, id)
+}
+
+// SetGrants writes the whole list. Same shape as the connection's, for the same reason: a page
+// showing four names and a request that says "these four" is one decision.
+func (s *DatasetService) SetGrants(ctx context.Context, actor *domain.User, id string,
+	grants []domain.DatasourceGrant) ([]domain.DatasourceGrant, error) {
+	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsUpdate); err != nil {
+		return nil, err
+	}
+	item, err := s.store.GetDataset(ctx, id)
+	if err != nil {
+		return nil, translateDataset(err)
+	}
+
+	users, groups := make([]string, 0, len(grants)), make([]string, 0, len(grants))
+	for _, grant := range grants {
+		if strings.TrimSpace(grant.PrincipalID) == "" {
+			return nil, httpx.ValidationError(map[string]string{
+				"grants": "Every grant needs somebody to grant it to.",
+			})
+		}
+		switch grant.PrincipalType {
+		case domain.PrincipalUser:
+			users = append(users, grant.PrincipalID)
+		case domain.PrincipalGroup:
+			groups = append(groups, grant.PrincipalID)
+		default:
+			return nil, httpx.ValidationError(map[string]string{
+				"grants": "A grant goes to a person or to a group.",
+			})
+		}
+	}
+	found, err := s.store.PrincipalsExist(ctx, users, groups)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, httpx.ValidationError(map[string]string{
+			"grants": "One of those accounts or groups does not exist.",
+		})
+	}
+
+	if err := s.store.ReplaceDatasetGrants(ctx, item.ID, actor.ID, grants); err != nil {
+		return nil, err
+	}
+	return s.store.DatasetGrants(ctx, item.ID)
+}
+
+// resolve checks one dataset's whole state and turns it into what the store writes.
+func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (store.DatasetWrite, error) {
+	fields := map[string]string{}
+	slug := strings.TrimSpace(in.Slug)
+	if !dataSourceSlugPattern.MatchString(slug) {
+		fields["slug"] = "Two to forty characters: lowercase letters, digits and dashes."
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		fields["name"] = "Give it a name somebody would say out loud."
+	}
+	if strings.TrimSpace(in.DataSourceID) == "" {
+		fields["dataSourceId"] = "Pick the connection this dataset lives in."
+	} else if _, err := s.store.GetDataSource(ctx, in.DataSourceID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fields["dataSourceId"] = "That connection does not exist."
+		} else {
+			return store.DatasetWrite{}, err
+		}
+	}
+
+	write := store.DatasetWrite{
+		Slug:         slug,
+		Name:         name,
+		DataSourceID: in.DataSourceID,
+		Kind:         in.Kind,
+		Schema:       strings.TrimSpace(in.Schema),
+		Table:        strings.TrimSpace(in.Table),
+		Statement:    strings.TrimSpace(in.Statement),
+		Description:  strings.TrimSpace(in.Description),
+		Enabled:      in.Enabled == nil || *in.Enabled,
+		Restricted:   in.Restricted,
+	}
+
+	switch in.Kind {
+	case domain.DatasetPhysical:
+		if write.Table == "" {
+			fields["table"] = "A physical dataset is a table: name it."
+		}
+		write.Statement = ""
+	case domain.DatasetVirtual:
+		if write.Statement == "" {
+			fields["statement"] = "A virtual dataset is a query: write it."
+		}
+		write.Table, write.Schema = "", ""
+	default:
+		fields["kind"] = "A dataset is either a table or a query."
+	}
+
+	if len(in.Columns) == 0 {
+		fields["columns"] = "A dataset with no columns has nothing to ask about."
+	}
+	seen := make(map[string]bool, len(in.Columns))
+	columns := make([]domain.DatasetColumn, 0, len(in.Columns))
+	for position, column := range in.Columns {
+		column.Name = strings.TrimSpace(column.Name)
+		switch {
+		case !datasetNamePattern.MatchString(column.Name):
+			fields["columns"] = fmt.Sprintf("%q is not a column name.", column.Name)
+			continue
+		case seen[strings.ToLower(column.Name)]:
+			fields["columns"] = fmt.Sprintf("Two columns are both called %q.", column.Name)
+			continue
+		}
+		seen[strings.ToLower(column.Name)] = true
+		// The type decides when it can: a `timestamp` is a time whatever a form says, and the flag
+		// is only an opinion for the types that do not carry it — a varchar of "2026-10-21" or an
+		// int of 20261021 is a date because somebody said so.
+		// The format bag is checked for the keys the platform understands and left alone otherwise:
+		// a spec it does not know is somebody's later idea, not an error.
+		format, formatErr := readFormat(column.Format)
+		switch {
+		case formatErr != nil:
+			fields["columns"] = fmt.Sprintf("%q: the format is not a JSON object.", column.Name)
+		case isTemporalType(column.Type):
+			// The type is the encoding; nothing else needs saying.
+			column.Temporal, column.Format = true, []byte("{}")
+		case !column.Temporal:
+			column.Format = []byte("{}")
+		default:
+			if message := checkTimeFormat(column, format); message != "" {
+				fields["columns"] = message
+			}
+		}
+		// A time carries the other three with it. Saying so here rather than trusting every caller
+		// to say it keeps the row readable: a temporal column with "aggregatable: false" is a
+		// contradiction somebody would later have to reason about.
+		if column.Temporal {
+			column.Filterable, column.Dimension, column.Aggregatable = true, true, true
+		}
+		column.Type = strings.TrimSpace(column.Type)
+		column.Expression = strings.TrimSpace(column.Expression)
+		column.Description = strings.TrimSpace(column.Description)
+		column.Position = position
+		columns = append(columns, column)
+	}
+
+	measures := make([]domain.DatasetMeasure, 0, len(in.Measures))
+	seenMeasure := make(map[string]bool, len(in.Measures))
+	for position, measure := range in.Measures {
+		measure.Name = strings.TrimSpace(measure.Name)
+		measure.Expression = strings.TrimSpace(measure.Expression)
+		switch {
+		case !datasetNamePattern.MatchString(measure.Name):
+			fields["measures"] = fmt.Sprintf("%q is not a measure name.", measure.Name)
+			continue
+		case seenMeasure[strings.ToLower(measure.Name)]:
+			fields["measures"] = fmt.Sprintf("Two measures are both called %q.", measure.Name)
+			continue
+		case measure.Expression == "":
+			fields["measures"] = fmt.Sprintf("Measure %q has no expression.", measure.Name)
+			continue
+		}
+		seenMeasure[strings.ToLower(measure.Name)] = true
+		measure.Description = strings.TrimSpace(measure.Description)
+		measure.Position = position
+		measures = append(measures, measure)
+	}
+
+	if len(fields) > 0 {
+		return store.DatasetWrite{}, httpx.ValidationError(fields)
+	}
+	write.Columns, write.Measures = columns, measures
+	return write, nil
+}
+
+// translateDataset is the one place store errors become answers: a slug somebody already took is
+// a field to fix, a version that moved is a reload, and a row that is gone is a 404.
+func translateDataset(err error) error {
+	switch {
+	case errors.Is(err, store.ErrDatasetSlugTaken):
+		return httpx.ValidationError(map[string]string{"slug": "This slug is already in use."})
+	case errors.Is(err, store.ErrConflict):
+		return httpx.ErrConflict
+	case errors.Is(err, store.ErrNotFound):
+		return httpx.ErrNotFound
+	default:
+		return err
+	}
+}
+
+// How a time is stored in a column whose type does not say. A layout is a Go layout — written the
+// way the value looks, so `20060102` needs no vocabulary to read — and an epoch needs its unit.
+const (
+	timeKindLayout = "layout"
+	timeKindEpoch  = "epoch"
+)
+
+// A preview reads a table by name, so the name is checked the same way the schema statements check
+// theirs: letters, digits, underscores, dollars and a single dot.
+var previewTablePattern = regexp.MustCompile(`^[A-Za-z0-9_$]+(\.[A-Za-z0-9_$]+)?$`)
+
+var (
+	epochUnits = map[string]bool{"s": true, "ms": true, "us": true, "ns": true}
+	// Any of these makes a layout a layout rather than a piece of text: they are Go's reference
+	// values, and one of them being present is what says "this describes a time".
+	layoutParts = []string{"2006", "06", "01", "02", "15", "03", "04", "05", "Jan", "January",
+		"Mon", "Monday", "PM", "pm", "Z07", "-0700", ".000", ".999"}
+)
+
+// hasLayoutPart says whether a string is a layout at all. Deliberately not a full parser: whether
+// the fields run in time order is the editor's to warn about — out of order, a range filter returns
+// the wrong rows, which is a correctness question and not one this check can settle — and the
+// person may have a reason the platform does not know.
+func hasLayoutPart(layout string) bool {
+	for _, part := range layoutParts {
+		if strings.Contains(layout, part) {
+			return true
+		}
+	}
+	return false
+}
+
+// isTemporalType is the engine's own answer: the word for the type names a point in time. The flag
+// on a column is only worth asking about where this returns false.
+func isTemporalType(columnType string) bool {
+	kind := strings.ToLower(columnType)
+	return strings.Contains(kind, "date") || strings.Contains(kind, "time")
+}
+
+// readFormat is the bag, or an error when it is not an object at all.
+func readFormat(raw json.RawMessage) (map[string]any, error) {
+	format := map[string]any{}
+	if len(raw) == 0 {
+		return format, nil
+	}
+	if err := json.Unmarshal(raw, &format); err != nil {
+		return nil, err
+	}
+	return format, nil
+}
+
+// checkTimeFormat is what a declared time has to say: how it is stored, and in which zone it is
+// meant. The zone is optional — a warehouse often stores UTC and means UTC — but a layout or a
+// unit is not, because that is the shape every filter on the column has to be written in.
+func checkTimeFormat(column domain.DatasetColumn, format map[string]any) string {
+	kind, _ := format["kind"].(string)
+	switch kind {
+	case timeKindLayout:
+		layout, _ := format["layout"].(string)
+		if !hasLayoutPart(layout) {
+			return fmt.Sprintf(
+				"%q is a time stored as %q: write the layout it is stored in, for instance 2006-01-02.",
+				column.Name, column.Type)
+		}
+	case timeKindEpoch:
+		unit, _ := format["unit"].(string)
+		if !epochUnits[unit] {
+			return fmt.Sprintf(
+				"%q is an epoch: say whether it counts seconds, milliseconds, microseconds or nanoseconds.",
+				column.Name)
+		}
+	default:
+		return fmt.Sprintf(
+			"%q is a time stored as %q: say whether it is a layout or an epoch.",
+			column.Name, column.Type)
+	}
+	return ""
+}
+
+// meaningOf is what a type suggests, before anybody says otherwise. Deliberately one-sided:
+// a numeric column is offered as a quantity and not as a dimension, because an amount in a result
+// is rarely the answer, and the flag is editable — the stored answer always wins.
+//
+// A time suggests all three: a point in time is filtered by, shown raw and aggregated (min, max)
+// as a matter of course. The grain it is bucketed into is a query-time decision, not a property.
+func meaningOf(columnType string) (temporal, dimension, aggregatable bool) {
+	kind := strings.ToLower(columnType)
+	switch {
+	case isTemporalType(kind):
+		return true, true, true
+	case strings.Contains(kind, "json") || strings.Contains(kind, "blob") ||
+		strings.Contains(kind, "binary") || strings.Contains(kind, "array") ||
+		strings.Contains(kind, "map") || strings.Contains(kind, "geometry"):
+		return false, false, false
+	case strings.Contains(kind, "int") || strings.Contains(kind, "serial") ||
+		strings.Contains(kind, "numeric") || strings.Contains(kind, "decimal") ||
+		strings.Contains(kind, "double") || strings.Contains(kind, "float") ||
+		strings.Contains(kind, "real") || strings.Contains(kind, "money"):
+		return false, false, true
+	default:
+		return false, true, false
+	}
+}

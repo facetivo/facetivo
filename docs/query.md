@@ -35,7 +35,7 @@ Three callers share it, and that is the point of describing it as one thing:
 
 ## What it needs
 
-- A **data source**: `datasources` holds where it points and the sealed password, `internal/datasource`
+- A **datasource**: `datasources` holds where it points and the sealed password, `internal/datasource`
   holds the driver, the dialect and the pool.
 - **An account that may only read.** `GRANT SELECT` and nothing else. Read-only is the database's
   own privilege system, and a statement it refuses comes back as its refusal.

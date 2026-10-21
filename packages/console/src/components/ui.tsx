@@ -8,7 +8,7 @@ import type {
 } from 'react'
 import { avatarTone, initials } from '../lib/format'
 import { useI18n } from '../i18n'
-import { AlertIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon } from './icons'
+import { AlertIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon } from './icons'
 import type { UserStatus } from '../types'
 
 export function cn(...values: Array<string | false | null | undefined>): string {
@@ -523,8 +523,6 @@ export function Toggle({
       aria-label={label}
       className={cn('toggle', checked && 'toggle-on')}
       onClick={() => onChange(!checked)}
-    >
-      <span className="toggle-thumb">{checked ? <CheckIcon size={10} /> : null}</span>
-    </button>
+    />
   )
 }

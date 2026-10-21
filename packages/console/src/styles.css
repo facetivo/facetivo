@@ -1826,6 +1826,13 @@ select:focus-visible {
   border-top: 1px solid var(--cui-color-stroke-default);
 }
 
+/* A quiet note about what saving does, at the far end from the buttons that do it. */
+.modal-note {
+  margin-right: auto;
+  color: var(--cui-color-text-muted);
+  font-size: var(--settings-fs-help);
+}
+
 /* A dialog is one centred panel with its actions trailing; only the side
    drawer splits destructive from confirm. */
 .modal-footer {
@@ -2365,7 +2372,6 @@ select:focus-visible {
   margin-top: 1.5rem;
 }
 
-
 .auth-theme {
   position: fixed;
   left: 1rem;
@@ -2540,7 +2546,6 @@ select:focus-visible {
   color: var(--cui-color-text-muted);
 }
 
-
 .access-pick {
   display: flex;
   align-items: center;
@@ -2572,13 +2577,36 @@ select:focus-visible {
 }
 
 .access-chip {
+  display: inline-flex;
   flex: none;
-  padding: 0.125rem 0.5rem;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1875rem 0.5rem;
   border-radius: 9999px;
   background: var(--cui-color-background-secondary);
   color: var(--cui-color-text-default);
-  font-size: 0.625rem;
+  font-size: 0.75rem;
   font-weight: 500;
+}
+
+/* The chip is the picker: an empty one carries the choice itself, so adding somebody and saying
+   who they are happen in one place instead of a control here and its result there. */
+.chip-select {
+  max-width: 11rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* The platform draws a square ring around a focused select; inside a pill it reads as a box that
+   landed on the wrong element. */
+.chip-select:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: 2px;
+  border-radius: 9999px;
 }
 
 .access-chip-accent {
@@ -2983,41 +3011,52 @@ select:focus-visible {
   color: var(--cui-color-text-muted);
 }
 
+/* Drawn, not taken from the platform: a browser draws `role="switch"` as a checkbox with a tick,
+   and a tick inside a 16px thumb reads as a checkbox pretending to be a switch. */
 .toggle {
+  position: relative;
   display: inline-flex;
   flex: none;
-  align-items: center;
-  width: 2.25rem;
-  height: 1.25rem;
-  padding: 3px;
-  border: 1px solid var(--cui-color-stroke-default);
+  width: 2.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 0;
   border-radius: 9999px;
-  background: var(--cui-color-background-secondary);
+  background: var(--cui-color-stroke-default);
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease;
+  transition: background-color 160ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.toggle-thumb {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 0.875rem;
-  height: 0.875rem;
+/* The thumb is 18px in a 24px track, three pixels in from each edge: written as one position and
+   one size rather than as padding minus border, so it cannot come out larger than the space it
+   has (which is what made the old one overflow its own track). */
+.toggle::after {
+  content: '';
+  position: absolute;
+  top: 0.1875rem;
+  left: 0.1875rem;
+  width: 1.125rem;
+  height: 1.125rem;
   border-radius: 9999px;
   background: var(--cui-color-background-default);
-  color: transparent;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
-  transition: transform 150ms ease;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2), 0 0 0 0.5px rgb(0 0 0 / 0.05);
+  transition: transform 160ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.toggle:hover {
+  background: var(--cui-color-text-muted);
 }
 
 .toggle-on {
-  border-color: var(--cui-color-accent);
   background: var(--cui-color-accent);
 }
 
-.toggle-on .toggle-thumb {
+.toggle-on:hover {
+  background: var(--cui-color-accent);
+}
+
+.toggle-on::after {
   transform: translateX(1rem);
-  color: var(--cui-color-accent);
 }
 
 @media (max-width: 1180px) {
@@ -3106,4 +3145,717 @@ select:focus-visible {
   .form-row {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* A dataset's columns: a name, a type and an expression on one line, and what the column means
+   underneath. Four toggles per column is a row nobody can read; four words are, and they are the
+   semantic layer. */
+.dataset-columns {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dataset-column {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: 0.5rem;
+  background: var(--cui-color-background-panel);
+}
+
+.dataset-column-line {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.dataset-column-line > .input {
+  min-width: 0;
+  flex: 1;
+}
+
+.dataset-column-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.875rem;
+}
+
+.dataset-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--settings-fs-help);
+  color: var(--cui-color-text-secondary);
+  cursor: pointer;
+}
+
+.dataset-flag input {
+  accent-color: var(--cui-color-brand);
+}
+
+.dataset-statement {
+  width: 100%;
+  min-height: 22rem;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: 0.5rem;
+  background: var(--cui-color-background-panel);
+  color: var(--cui-color-text-default);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.grant-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+/* The plus sits at the end of the list it adds to, at the height of the chips beside it, drawn
+   as an outline so an empty slot reads as a slot rather than as a faint glyph. */
+.grant-chips > .icon-btn {
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 1px dashed var(--cui-color-stroke-strong, var(--cui-color-stroke-default));
+  border-radius: 9999px;
+  color: var(--cui-color-text-secondary);
+}
+
+.grant-chips > .icon-btn:hover:not(:disabled) {
+  border-style: solid;
+}
+
+.chip-remove {
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.dataset-column-line > select {
+  min-width: 0;
+  flex: 1;
+}
+
+/* A dataset's columns are a grid: one row per column, one column per fact, so a reader can run
+   their eye down "is this groupable" instead of opening forty cards. The inputs are borderless —
+   the row is the control, not each cell. */
+.table-columns {
+  table-layout: auto;
+}
+
+.table-columns td {
+  padding: 0 0.25rem;
+}
+
+.table-columns td:first-child,
+.table-columns th:first-child {
+  padding-left: 0.75rem;
+}
+
+.cell-input {
+  width: 100%;
+  min-width: 6rem;
+  padding: 0.25rem 0.375rem;
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: var(--cui-color-text-default);
+  font: inherit;
+}
+
+.cell-input.mono {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+}
+
+.cell-input:hover {
+  border-color: var(--cui-color-stroke-default);
+}
+
+.cell-input:focus {
+  outline: none;
+  border-color: var(--cui-color-brand);
+  background: var(--cui-color-background-panel);
+}
+
+.col-flag {
+  width: 4rem;
+  text-align: center;
+}
+
+.col-flag input {
+  accent-color: var(--cui-color-brand);
+}
+
+.col-action {
+  width: 5rem;
+  text-align: right;
+}
+
+/* Two controls at the end of a row — the rule about it, and removing it — need room for both. */
+.row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.125rem;
+}
+
+.table-empty {
+  padding: 1.25rem 0.75rem !important;
+  color: var(--cui-color-text-muted);
+  text-align: center;
+}
+
+.dataset-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.dataset-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: none;
+}
+
+/* The query is a preview in the form and a page in the drawer: one line here so the row stays a
+   row, and the whole statement where there is room for it. */
+.sql-preview {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--cui-color-text-secondary);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.sql-preview code {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 0.8125rem;
+}
+
+.sql-preview:hover code {
+  color: var(--cui-color-text-default);
+}
+
+.settings-trailing {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.sql-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sql-row .sql-preview {
+  min-width: 0;
+  flex: 1;
+}
+
+/* A source column is a fact: its name and type are the table's, not the dataset's. Rendered as
+   text so it reads that way, and the only cells that take typing are the ones computed here. */
+.cell-static {
+  display: inline-block;
+  padding: 0.25rem 0.375rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--cui-color-text-default);
+}
+
+.cell-static.mono {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+  color: var(--cui-color-text-secondary);
+}
+
+/* A fixed grid: the flags are the columns a reader scans down, so their widths must not depend on
+   how long a column's name happens to be. The expression column takes whatever is left. */
+.table-columns {
+  /* A floor width, so a narrow window scrolls the grid instead of squeezing eight columns into
+     three hundred pixels. The card's `.table-scroll` does the scrolling. */
+  min-width: 42rem;
+  table-layout: fixed;
+}
+
+.table-columns th:nth-child(1),
+.table-columns td:nth-child(1) {
+  width: 9rem;
+}
+
+/* The type is what the engine calls the column, and it is short: timestamptz, varchar, int8. */
+.table-columns th:nth-child(2),
+.table-columns td:nth-child(2) {
+  width: 9rem;
+}
+
+.table-columns td {
+  height: 2.5rem;
+}
+
+.table-columns th.col-flag,
+.table-columns td.col-flag {
+  width: 4.5rem;
+  text-align: center;
+}
+
+/* The flags are checkboxes in a centred column: one question per column, scanned downwards. */
+.flag-box {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--cui-color-brand);
+}
+
+.flag-box:disabled {
+  cursor: default;
+  opacity: 0.38;
+}
+
+.cell-row .cell-input {
+
+  color: var(--cui-color-text-default);
+  border-color: var(--cui-color-stroke-strong, var(--cui-color-stroke-default));
+}
+
+/* A warning, not a refusal: the platform says what is lost and lets the person decide. */
+.form-warning {
+  margin: 0;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--cui-color-warning, #d97706);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--cui-color-warning, #d97706) 8%, transparent);
+  color: var(--cui-color-text-default);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+/* A cell that holds a value and a rule about it: the input takes the room, the rule keeps its own
+   width, and neither one paints over the next column. */
+.cell-row {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.cell-row .cell-input {
+  min-width: 0;
+  flex: 1;
+}
+
+/* A page heading that sits in a toolbar: the row is the page's header, and the actions are the
+   same height as it. */
+.page-heading {
+  min-width: 0;
+}
+
+.page-heading-title {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  color: var(--cui-color-title-default);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.page-heading .muted {
+  margin: 0.125rem 0 0;
+  font-size: 0.8125rem;
+}
+
+.dataset-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+/* A row whose label sits beside its control, a gap apart: `max-content` rather than the 240px
+   column of a full settings page, because in a dialog a short label that reserves 240px pushes
+   its switch to the opposite edge. */
+.settings-row {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
+  grid-template-areas: 'label control trailing';
+  column-gap: var(--settings-col-gap);
+  row-gap: 0.375rem;
+  align-items: center;
+}
+
+.settings-row > .settings-label {
+  grid-area: label;
+  font-size: var(--settings-fs-label);
+  color: var(--cui-color-text-secondary);
+}
+
+.settings-row > .settings-control {
+  grid-area: control;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.settings-row > .settings-trailing {
+  grid-area: trailing;
+}
+
+@media (max-width: 640px) {
+  .settings-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'label trailing' 'control control';
+    row-gap: 0.5rem;
+  }
+}
+
+/* A grid wider than its card has to look scrollable: a thin bar is the only cue a trackpad-less
+   reader gets before they try to drag the page. */
+.table-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--cui-color-stroke-strong, var(--cui-color-stroke-default)) transparent;
+}
+
+.table-scroll::-webkit-scrollbar {
+  height: 8px;
+}
+
+.table-scroll::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: var(--cui-color-stroke-strong, var(--cui-color-stroke-default));
+}
+
+/* The way back is the way in: a page sits under its section, so the section is the link and the
+   page is the last crumb. */
+.breadcrumb {
+  display: flex;
+  align-items: baseline;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.breadcrumb-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--cui-color-text-muted);
+  font-size: 0.9375rem;
+  cursor: pointer;
+}
+
+.breadcrumb-link:hover {
+  color: var(--cui-color-text-default);
+  text-decoration: underline;
+}
+
+.breadcrumb-sep {
+  color: var(--cui-color-text-muted);
+  font-size: 0.9375rem;
+}
+
+/* Adding a column happens where the next column would be: a row at the bottom of the grid, in the
+   same rhythm as the rows above it. */
+.table-add-cell {
+  padding: 0 !important;
+  border-bottom: 0 !important;
+}
+
+.table-add {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  background: transparent;
+  color: var(--cui-color-text-muted);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.table-add:hover {
+  background: var(--cui-color-background-hover);
+  color: var(--cui-color-text-default);
+}
+
+.cell-format {
+  display: block;
+  width: 100%;
+  padding: 0.25rem 0.375rem;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: var(--cui-color-text-secondary);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 0.75rem;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cell-format:hover {
+  border-color: var(--cui-color-stroke-default);
+  color: var(--cui-color-text-default);
+}
+
+.cell-format[data-warn] {
+  color: var(--cui-color-warning, #b45309);
+}
+
+.format-json {
+  display: block;
+  padding: 0.375rem 0.5rem;
+  border-radius: 0.375rem;
+  background: var(--cui-color-background-muted);
+  color: var(--cui-color-text-secondary);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 0.75rem;
+  word-break: break-all;
+}
+
+/* An offset is a sign and a clock, so the two are two controls rather than one free-text field
+   waiting to be typed wrong. */
+.offset-input {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.offset-input > select {
+  width: 4rem;
+  flex: none;
+}
+
+/* A short word beside a layout: the kind does not need half the row. */
+.form-row.ratio-1-2 {
+  grid-template-columns: 1fr 2fr;
+}
+
+.form-row.ratio-1-3 {
+  grid-template-columns: 1fr 3fr;
+}
+
+/* The prefix is inside the field: it is part of what the value means (a UTC offset), not a label
+   standing next to it, and a reader never types it. */
+.input-affix {
+  display: flex;
+  width: 100%;
+  height: 2rem;
+  align-items: center;
+  padding: 0 0.75rem;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: var(--cui-radii-sm);
+  background: var(--cui-color-background-default);
+  transition: border-color 150ms ease;
+}
+
+.input-affix:focus-within {
+  border-color: var(--cui-color-brand);
+}
+
+.input-affix .affix {
+  margin-right: 0.125rem;
+  color: var(--cui-color-text-muted);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 0.8125rem;
+  user-select: none;
+}
+
+.input-affix input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--cui-color-text-default);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 0.875rem;
+  outline: none;
+}
+
+/* Hours and minutes are two numbers, so they are two fields: the sign lives with the hours, and
+   nothing is typed as punctuation. */
+.input-affix .offset-part {
+  width: 2.75rem;
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--cui-color-text-default);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 0.875rem;
+  /* Right-aligned, so the digits sit against the colon and the caret does not jump about as they
+     are typed. */
+  text-align: right;
+  outline: none;
+}
+
+.input-affix .offset-part-minutes {
+  width: 2rem;
+  text-align: left;
+}
+
+/* Multi-line fields share the input's skin, and grow downwards. */
+.text-area {
+  width: 100%;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: var(--cui-radii-sm);
+  background: var(--cui-color-background-default);
+  color: var(--cui-color-text-default);
+  font-family: inherit;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.text-area:focus {
+  outline: none;
+  border-color: var(--cui-color-brand);
+}
+
+/* A switch with its state written next to it: a bare pill on its own says neither on nor off. */
+.settings-trailing .switch-state {
+  margin-right: 0.5rem;
+  color: var(--cui-color-text-secondary);
+  font-size: 0.8125rem;
+}
+
+.settings-trailing .switch-state.is-off {
+  color: var(--cui-color-text-muted);
+}
+
+/* The query editor sits in the form like any other field, with a border of its own so it reads as
+   a code surface rather than a text box. */
+.sql-editor {
+  overflow: hidden;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: var(--cui-radii-sm);
+}
+
+/* The editor arrives as its own chunk; the box holds its height so the dialog does not jump when
+   it lands. */
+.sql-editor-loading {
+  height: 150px;
+  background: var(--cui-color-background-secondary);
+}
+
+/* A row opens into its details: two columns, so the fields line up with the row above instead of
+   running the whole width of the table. */
+.row-expand {
+  display: inline-flex;
+  width: 1.25rem;
+  height: 1.25rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: var(--cui-color-text-muted);
+  cursor: pointer;
+  transition: transform 120ms ease, color 120ms ease;
+}
+
+.row-expand:hover {
+  color: var(--cui-color-text-default);
+}
+
+.row-expand[aria-expanded='true'] {
+  transform: rotate(90deg);
+  color: var(--cui-color-text-default);
+}
+
+.row-detail > td {
+  padding: 0.75rem 0.75rem 1rem;
+  background: var(--cui-color-background-muted);
+  white-space: normal;
+}
+
+.row-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.625rem 1.25rem;
+}
+
+.row-detail-grid > .form-warning {
+  grid-column: 1 / -1;
+}
+
+/* The source tab is a stack of labelled fields, not a two-column form: the query and its preview
+   need the width, and a label column would take a quarter of it. */
+.dataset-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.dataset-fields .settings-label {
+  padding: 0;
+  font-size: 0.8125rem;
+}
+
+/* A label belongs to the control under it: the gap inside a pair stays small, and the space above
+   a pair separates it from the field before. */
+.dataset-fields > .settings-label:not(:first-child) {
+  margin-top: 0.375rem;
+}
+
+/* A locked flag still has to read as ON: at 38% opacity a ticked box looks empty, which is the
+   opposite of what it means. Muted accent, full opacity. */
+.flag-box:disabled {
+  opacity: 1;
+  accent-color: var(--cui-color-text-muted);
+}
+
+/* The note about a source column is about the whole row, not about the left column. */
+.row-detail-grid > .muted,
+.row-detail-grid > .form-warning {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.row-detail-grid > .span-2 {
+  grid-column: 1 / -1;
+}
+
+/* Three fields on one line: the encoding and the offset hold a handful of characters each, so
+   they take a quarter apiece and the layout takes half. */
+.row-detail-grid > .time-fields {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 1rem;
+}
+
+.time-fields > .field {
+  flex: 1 1 0;
+}
+
+.time-fields > .field:nth-child(3) {
+  flex-grow: 2;
 }

@@ -27,6 +27,7 @@ const (
 	// `schema` for a look at the shape rather than at the data — one of these is not a question
 	// about rows, and a history that mixes them is harder to read.
 	sourceSchema = "schema"
+	sourceUser   = "user"
 )
 
 // Query runs one statement against one data source, and records that it happened.
@@ -63,6 +64,58 @@ func (s *DataSourceService) Schema(ctx context.Context, actor *domain.User, conv
 	}
 	return s.execute(ctx, actor, conversationID, sourceSchema, item, db, statement,
 		datasource.Limits{MaxRows: 20000, Timeout: queryTimeout})
+}
+
+// TableColumns lists the columns of one table, for a dataset being described. It is the same
+// dialect statement `datasource_schema` runs, read for names and types rather than for a model.
+func (s *DataSourceService) TableColumns(ctx context.Context, actor *domain.User, slug,
+	table string) ([]datasource.Column, error) {
+	item, db, err := s.connect(ctx, actor, slug)
+	if err != nil {
+		return nil, err
+	}
+	statement, err := datasource.SchemaStatement(datasource.Engine(item.Engine), table)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.execute(ctx, actor, "", sourceSchema, item, db, statement,
+		datasource.Limits{MaxRows: 20000, Timeout: queryTimeout})
+	if err != nil {
+		return nil, err
+	}
+	columns := make([]datasource.Column, 0, len(result.Rows))
+	for _, row := range result.Rows {
+		if len(row) < 2 {
+			continue
+		}
+		columns = append(columns, datasource.Column{
+			Name: text(row[0]),
+			Type: text(row[1]),
+		})
+	}
+	return columns, nil
+}
+
+// StatementColumns asks a statement what it returns, without reading it: a virtual dataset has no
+// catalogue entry to look up, so the only honest answer comes from the query itself.
+func (s *DataSourceService) StatementColumns(ctx context.Context, actor *domain.User, slug,
+	statement string) ([]datasource.Column, error) {
+	_, db, err := s.connect(ctx, actor, slug)
+	if err != nil {
+		return nil, err
+	}
+	return datasource.Describe(ctx, db, statement, queryTimeout)
+}
+
+// text reads a value the driver handed back as a string, without inventing one for a NULL.
+func text(value any) string {
+	if value == nil {
+		return ""
+	}
+	if typed, ok := value.(string); ok {
+		return typed
+	}
+	return fmt.Sprint(value)
 }
 
 // connect resolves what the caller named and opens it: the two checks every query makes, and the

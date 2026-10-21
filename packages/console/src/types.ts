@@ -234,7 +234,7 @@ export interface ProbeResult {
 }
 
 /**
- * A data source is a connection the server opens on someone's behalf. `engine`
+ * A datasource is a connection the server opens on someone's behalf. `engine`
  * is the dialect, not the driver: StarRocks and Doris are opened with the MySQL
  * driver but are not MySQL, and what differs between them lives server-side.
  */
@@ -449,4 +449,83 @@ export interface CreateConversationPayload {
   contextWindow: number
   reasoningEffort: ReasoningEffort
   systemPrompt?: string
+}
+
+/** A dataset is what a table means: typed columns, and the measures computed from them. */
+export type DatasetKind = 'physical' | 'virtual'
+
+export interface DatasetColumn {
+  name: string
+  type: string
+  /** A value derived from the other columns; empty for a plain one. */
+  expression: string
+  temporal: boolean
+  filterable: boolean
+  /** May its own value appear in the result — a dimension. Not "may I group by it". */
+  dimension: boolean
+  /**
+   * How the column's values are written, as a bag of specs — a time's `kind` and `layout` or
+   * `unit` and `tz`, and whatever else a format grows later. Empty for a plain column.
+   */
+  format: Record<string, unknown>
+  aggregatable: boolean
+  description: string
+  /** Free-form labels: 'currency', 'pii', 'revenue'. */
+  tags?: string[]
+  position: number
+}
+
+export interface DatasetMeasure {
+  name: string
+  expression: string
+  description: string
+  tags?: string[]
+  position: number
+}
+
+export interface Dataset {
+  id: string
+  slug: string
+  name: string
+  dataSourceId: string
+  kind: DatasetKind
+  schema: string
+  table: string
+  statement: string
+  description: string
+  enabled: boolean
+  restricted: boolean
+  version: number
+  dataSourceSlug: string
+  dataSourceName: string
+  columnCount: number
+  measureCount: number
+  columns: DatasetColumn[]
+  measures: DatasetMeasure[]
+  createdAt: string
+  updatedAt: string
+}
+
+/** What a dataset returns when it is looked at: columns, the first rows, and whether more existed. */
+export interface DatasetPreview {
+  columns: string[]
+  rows: unknown[][]
+  rowCount: number
+  truncated: boolean
+  elapsedMs: number
+}
+
+export interface DatasetPayload {
+  slug: string
+  name: string
+  dataSourceId: string
+  kind: DatasetKind
+  schema?: string
+  table?: string
+  statement?: string
+  description?: string
+  enabled?: boolean
+  restricted?: boolean
+  columns: DatasetColumn[]
+  measures: DatasetMeasure[]
 }

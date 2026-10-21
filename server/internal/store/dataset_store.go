@@ -1,0 +1,381 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/facetivo/facetivo/server/internal/domain"
+)
+
+var ErrDatasetSlugTaken = errors.New("dataset slug already in use")
+
+const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_name, d.table_name,
+	d.statement, d.description, d.enabled, d.restricted, d.version, d.created_at, d.updated_at,
+	s.slug, s.name,
+	(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
+	(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)`
+
+type DatasetListParams struct {
+	Query        string
+	DataSourceID string
+	Page         int
+	PageSize     int
+}
+
+type DatasetListResult struct {
+	Items    []domain.Dataset
+	Total    int
+	Page     int
+	PageSize int
+}
+
+// DatasetWrite is the whole desired state of one dataset, children included. The service resolves
+// every optional field first, so the store never has to guess what "absent" meant.
+type DatasetWrite struct {
+	Slug         string
+	Name         string
+	DataSourceID string
+	Kind         domain.DatasetKind
+	Schema       string
+	Table        string
+	Statement    string
+	Description  string
+	Enabled      bool
+	Restricted   bool
+
+	Columns  []domain.DatasetColumn
+	Measures []domain.DatasetMeasure
+}
+
+func (s *Store) ListDatasets(ctx context.Context, p DatasetListParams) (DatasetListResult, error) {
+	var (
+		where []string
+		args  []any
+	)
+	if q := strings.TrimSpace(p.Query); q != "" {
+		// The wildcards in what somebody typed are escaped, so a search for "50%" looks for the
+		// characters rather than for everything after a 50.
+		escaped := strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(q)
+		like := "%" + strings.ToLower(escaped) + "%"
+		where = append(where, `(lower(d.name) LIKE ? ESCAPE '\' OR lower(d.slug) LIKE ? ESCAPE '\'
+			OR lower(d.table_name) LIKE ? ESCAPE '\')`)
+		args = append(args, like, like, like)
+	}
+	if id := strings.TrimSpace(p.DataSourceID); id != "" {
+		where = append(where, `d.datasource_id = ?`)
+		args = append(args, id)
+	}
+	clause := ""
+	if len(where) > 0 {
+		clause = "WHERE " + strings.Join(where, " AND ")
+	}
+
+	var total int
+	if err := s.db.QueryRowContext(ctx, parametrize(
+		`SELECT COUNT(1) FROM datasets d `+clause), args...).Scan(&total); err != nil {
+		return DatasetListResult{}, fmt.Errorf("count datasets: %w", err)
+	}
+
+	page, pageSize := clampPage(p.Page, p.PageSize)
+	rows, err := s.db.QueryContext(ctx, parametrize(
+		`SELECT `+datasetColumns+` FROM datasets d JOIN datasources s ON s.id = d.datasource_id `+
+			clause+` ORDER BY lower(s.name), lower(d.name) LIMIT ? OFFSET ?`),
+		append(args, pageSize, (page-1)*pageSize)...)
+	if err != nil {
+		return DatasetListResult{}, fmt.Errorf("list datasets: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]domain.Dataset, 0, pageSize)
+	for rows.Next() {
+		item, err := scanDataset(rows)
+		if err != nil {
+			return DatasetListResult{}, err
+		}
+		items = append(items, *item)
+	}
+	if err := rows.Err(); err != nil {
+		return DatasetListResult{}, err
+	}
+	return DatasetListResult{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// GetDataset reads one dataset with its columns and measures. The children come from two more
+// queries rather than a join because they are two shapes, and a joined cross product would need
+// de-duplicating by hand.
+func (s *Store) GetDataset(ctx context.Context, id string) (*domain.Dataset, error) {
+	row := s.db.QueryRowContext(ctx,
+		`SELECT `+datasetColumns+` FROM datasets d JOIN datasources s ON s.id = d.datasource_id
+		 WHERE d.id = $1`, id)
+	item, err := scanDataset(row)
+	if err != nil {
+		return nil, err
+	}
+	if item.Columns, err = s.datasetColumns(ctx, id); err != nil {
+		return nil, err
+	}
+	if item.Measures, err = s.datasetMeasures(ctx, id); err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+
+func (s *Store) datasetColumns(ctx context.Context, id string) ([]domain.DatasetColumn, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT name, type, expression, is_temporal, is_filterable, is_dimension, is_aggregatable,
+			format, description, tags, position
+		FROM dataset_columns WHERE dataset_id = $1 ORDER BY position, name`, id)
+	if err != nil {
+		return nil, fmt.Errorf("list dataset columns: %w", err)
+	}
+	defer rows.Close()
+
+	columns := make([]domain.DatasetColumn, 0, 16)
+	for rows.Next() {
+		var (
+			column domain.DatasetColumn
+			format []byte
+			tags   []byte
+		)
+		if err := rows.Scan(&column.Name, &column.Type, &column.Expression, &column.Temporal,
+			&column.Filterable, &column.Dimension, &column.Aggregatable, &format,
+			&column.Description, &tags, &column.Position); err != nil {
+			return nil, fmt.Errorf("scan dataset column: %w", err)
+		}
+		column.Format = format
+		column.Tags = decodeTags(tags)
+		if len(column.Format) == 0 {
+			column.Format = []byte("{}")
+		}
+		columns = append(columns, column)
+	}
+	return columns, rows.Err()
+}
+
+func (s *Store) datasetMeasures(ctx context.Context, id string) ([]domain.DatasetMeasure, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT name, expression, description, tags, position
+		FROM dataset_measures WHERE dataset_id = $1 ORDER BY position, name`, id)
+	if err != nil {
+		return nil, fmt.Errorf("list dataset measures: %w", err)
+	}
+	defer rows.Close()
+
+	measures := make([]domain.DatasetMeasure, 0, 8)
+	for rows.Next() {
+		var measure domain.DatasetMeasure
+		var tags []byte
+		if err := rows.Scan(&measure.Name, &measure.Expression, &measure.Description,
+			&tags, &measure.Position); err != nil {
+			return nil, fmt.Errorf("scan dataset measure: %w", err)
+		}
+		measure.Tags = decodeTags(tags)
+		measures = append(measures, measure)
+	}
+	return measures, rows.Err()
+}
+
+func (s *Store) CreateDataset(ctx context.Context, in DatasetWrite) (*domain.Dataset, error) {
+	now := time.Now().UTC().Truncate(time.Second)
+	id := newID()
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin dataset create: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO datasets (id, slug, name, datasource_id, kind, schema_name, table_name,
+			statement, description, enabled, restricted, version, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 1, $12, $12)`,
+		id, strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
+		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
+		strings.TrimSpace(in.Description), in.Enabled, in.Restricted, now); err != nil {
+		if uniqueViolationConstraint(err) == "datasets_slug_uniq" {
+			return nil, ErrDatasetSlugTaken
+		}
+		return nil, fmt.Errorf("create dataset: %w", err)
+	}
+	if err := writeDatasetChildren(ctx, tx, id, in); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit dataset create: %w", err)
+	}
+	return s.GetDataset(ctx, id)
+}
+
+func (s *Store) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
+	expectedVersion int64) (*domain.Dataset, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin dataset update: %w", err)
+	}
+	defer tx.Rollback()
+
+	result, err := tx.ExecContext(ctx, `
+		UPDATE datasets SET
+			slug         = $1,
+			name         = $2,
+			datasource_id = $3,
+			kind         = $4,
+			schema_name  = $5,
+			table_name   = $6,
+			statement    = $7,
+			description  = $8,
+			enabled      = $9,
+			restricted   = $10,
+			version      = version + 1,
+			updated_at   = $11
+		WHERE id = $12 AND version = $13`,
+		strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
+		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
+		strings.TrimSpace(in.Description), in.Enabled, in.Restricted, time.Now().UTC(), id,
+		expectedVersion)
+	if err != nil {
+		if uniqueViolationConstraint(err) == "datasets_slug_uniq" {
+			return nil, ErrDatasetSlugTaken
+		}
+		return nil, fmt.Errorf("update dataset: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if affected == 0 {
+		current, err := s.GetDataset(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: current version is %d", ErrConflict, current.Version)
+	}
+
+	// The children are replaced rather than diffed: a column is identified by its name, and a name
+	// that changed is a different column — diffing would quietly carry the old meaning across.
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM dataset_columns WHERE dataset_id = $1`, id); err != nil {
+		return nil, fmt.Errorf("clear dataset columns: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM dataset_measures WHERE dataset_id = $1`, id); err != nil {
+		return nil, fmt.Errorf("clear dataset measures: %w", err)
+	}
+	if err := writeDatasetChildren(ctx, tx, id, in); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit dataset update: %w", err)
+	}
+	return s.GetDataset(ctx, id)
+}
+
+// formatOf is the bag as jsonb, and an empty bag when a column has none — the column is NOT NULL,
+// so "no format" is an empty object rather than a null.
+func formatOf(column domain.DatasetColumn) []byte {
+	if len(column.Format) == 0 {
+		return []byte("{}")
+	}
+	return column.Format
+}
+
+// tagsOf is the list as jsonb, and an empty list when a column carries none.
+func tagsOf(tags []string) []byte {
+	if len(tags) == 0 {
+		return []byte("[]")
+	}
+	encoded, err := json.Marshal(tags)
+	if err != nil {
+		return []byte("[]")
+	}
+	return encoded
+}
+
+func decodeTags(raw []byte) []string {
+	tags := []string{}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &tags)
+	}
+	return tags
+}
+
+func writeDatasetChildren(ctx context.Context, tx *sql.Tx, id string, in DatasetWrite) error {
+	for position, column := range in.Columns {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO dataset_columns (dataset_id, name, type, expression, is_temporal,
+				is_filterable, is_dimension, is_aggregatable, format, description, tags, position)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+			id, column.Name, column.Type, column.Expression, column.Temporal, column.Filterable,
+			column.Dimension, column.Aggregatable, formatOf(column), column.Description,
+			tagsOf(column.Tags), position); err != nil {
+			return fmt.Errorf("write dataset column %s: %w", column.Name, err)
+		}
+	}
+	for position, measure := range in.Measures {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO dataset_measures (dataset_id, name, expression, description, tags, position)
+			VALUES ($1, $2, $3, $4, $5, $6)`,
+			id, measure.Name, measure.Expression, measure.Description, tagsOf(measure.Tags),
+			position); err != nil {
+			return fmt.Errorf("write dataset measure %s: %w", measure.Name, err)
+		}
+	}
+	return nil
+}
+
+func (s *Store) DeleteDataset(ctx context.Context, id string, expectedVersion int64) error {
+	result, err := s.db.ExecContext(ctx,
+		`DELETE FROM datasets WHERE id = $1 AND version = $2`, id, expectedVersion)
+	if err != nil {
+		return fmt.Errorf("delete dataset: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		if _, err := s.GetDataset(ctx, id); err != nil {
+			return err
+		}
+		return ErrConflict
+	}
+	return nil
+}
+
+// DatasetsBySlug is how a run finds a dataset by the name it was told about.
+func (s *Store) DatasetBySlug(ctx context.Context, slug string) (*domain.Dataset, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id FROM datasets WHERE lower(slug) = lower($1)`, strings.TrimSpace(slug)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find dataset: %w", err)
+	}
+	return s.GetDataset(ctx, id)
+}
+
+func scanDataset(row scanner) (*domain.Dataset, error) {
+	var item domain.Dataset
+	err := row.Scan(&item.ID, &item.Slug, &item.Name, &item.DataSourceID, &item.Kind,
+		&item.Schema, &item.Table, &item.Statement, &item.Description, &item.Enabled,
+		&item.Restricted, &item.Version, &item.CreatedAt, &item.UpdatedAt, &item.DataSourceSlug,
+		&item.DataSourceName, &item.ColumnCount, &item.MeasureCount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("scan dataset: %w", err)
+	}
+	item.CreatedAt = item.CreatedAt.UTC()
+	item.UpdatedAt = item.UpdatedAt.UTC()
+	item.Columns = []domain.DatasetColumn{}
+	item.Measures = []domain.DatasetMeasure{}
+	return &item, nil
+}
