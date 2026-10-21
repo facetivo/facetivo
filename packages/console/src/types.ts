@@ -221,11 +221,28 @@ export interface DataSource {
   username: string
   params: Record<string, string>
   enabled: boolean
+  /**
+   * On, and only the principals granted to this connection may query through it. The capability
+   * decides what a person may do at all; this decides which connections they may do it on.
+   */
+  restricted: boolean
   version: number
   passwordHint: string
   hasPassword: boolean
   createdAt: string
   updatedAt: string
+}
+
+/**
+ * One decision about one connection, to a person or to a group. A role is never a principal: a
+ * role already decides capabilities, so a role grant would be a second way of writing down what
+ * `role_permissions` says once.
+ */
+export interface DatasourceGrant {
+  principalType: 'user' | 'group'
+  principalId: string
+  /** Filled by the server so a page draws names rather than uuids. */
+  name?: string
 }
 
 /** One engine the server can open. `driver` is what actually talks to it. */
@@ -254,6 +271,7 @@ export interface CreateDataSourcePayload {
   password: string
   params?: Record<string, string>
   enabled: boolean
+  restricted?: boolean
 }
 
 export interface UpdateDataSourcePayload {
@@ -267,6 +285,7 @@ export interface UpdateDataSourcePayload {
   password?: string
   params?: Record<string, string>
   enabled?: boolean
+  restricted?: boolean
   expectedVersion: number
 }
 

@@ -133,6 +133,9 @@ export function DataSourcesPage() {
                     {source.enabled ? null : (
                       <span className="access-chip">{t('datasources.disabled')}</span>
                     )}
+                    {source.restricted ? (
+                      <span className="access-chip">{t('datasources.restricted')}</span>
+                    ) : null}
                   </span>
                   <span className="access-row-meta">
                     {t('datasources.location', {

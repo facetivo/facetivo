@@ -6,6 +6,7 @@ import type {
   CreateUserPayload,
   DataSource,
   DataSourceProbe,
+  DatasourceGrant,
   Dialect,
   Group,
   GroupListQuery,
@@ -216,6 +217,17 @@ export const api = {
 
   testDataSource: (id: string) =>
     request<DataSourceProbe>(`/datasources/${id}/test`, { method: 'POST' }),
+
+  // Who may query through this connection. PUT is the whole list: a page showing four names and
+  // a request saying "these four" is one decision, not four.
+  dataSourceGrants: (id: string) =>
+    request<{ grants: DatasourceGrant[] }>(`/datasources/${id}/grants`),
+
+  setDataSourceGrants: (id: string, grants: DatasourceGrant[]) =>
+    request<{ grants: DatasourceGrant[] }>(`/datasources/${id}/grants`, {
+      method: 'PUT',
+      body: JSON.stringify({ grants }),
+    }),
 
   // Probes a connection that is not saved yet, so a form can be checked first.
   // An empty password with a dataSourceId reuses the stored one.
