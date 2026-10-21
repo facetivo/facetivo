@@ -101,3 +101,24 @@ straight through.`
 
 const noteForgetPrompt = `Remove a note from this conversation by its id. Search for it first if you do not have the id,
 and say what you removed.`
+
+// noteInstructions is the notes domain's own section: what a note is for, what it is not, and how
+// to start using the tools. Appended by the harness, written here.
+const noteInstructions = `## Notes
+
+` + "`note_put`" + ` writes down what this conversation must not lose: a constraint that was stated, a number
+or a name the work turns on, where the work stands. Write it while the work is small enough to be read
+back, not after older messages have been summarised away — notes are not sent with every turn, they
+are searched when needed.
+
+` + "`note_search`" + ` reads them back and ` + "`note_forget`" + ` removes one by id. The search is a text match, and it
+sees this thread only: anything worth keeping across conversations is memory (` + "`memory_put`" + `), not a
+note. All three are disclosed before they are called — ` + "`tool_schema`" + ` with the tool's name, once.`
+
+// NoteTools is the notes domain as a provider: the same three shapes as memory, belonging to a
+// thread instead of to a person.
+func NoteTools(n *NoteService) agent.Provider {
+	return toolProvider{name: "notes", instructions: noteInstructions, tools: []agent.Tool{
+		NewNoteSearchTool(n), NewNotePutTool(n), NewNoteForgetTool(n),
+	}}
+}

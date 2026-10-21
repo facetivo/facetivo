@@ -19,6 +19,22 @@ type Tool interface {
 	Invoke(ctx context.Context, args json.RawMessage) (any, error)
 }
 
+// Provider is a domain that offers tools. It is how a capability gets into the catalogue: the
+// harness asks what a domain contributes instead of listing its tools by name, and nothing above
+// this interface knows that memory, notes and data are different things.
+//
+// A provider contributes tools, not privileges: what is offered before anything has been read is
+// decided by the harness, and there is no parameter here in which a domain could ask for it.
+type Provider interface {
+	// Name is what the provider is, for a log line and for the error a duplicate tool produces.
+	Name() string
+	Tools() []Tool
+	// Instructions is what a model has to be told in order to use these tools well, in the
+	// provider's own words. The harness appends it to the prompt and does not read it: which
+	// domain needs a section, and what that section says, is the domain's business.
+	Instructions() string
+}
+
 // ToolAppearance is what a tool says about how a call to it reads. The zero Appearance is a
 // complete answer: no glyph of its own, and nothing to say about its arguments.
 func ToolAppearance(tool Tool) Appearance {

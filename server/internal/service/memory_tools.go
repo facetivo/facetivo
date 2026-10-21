@@ -10,8 +10,7 @@ import (
 )
 
 // Memory is the part of a conversation that outlives it. These tools are what a model uses to
-// read and write it, and they are offered from the first step: a model that has to be told to
-// look things up will not look them up.
+// read and write it.
 //
 // They are domain tools, not harness ones: every call goes through the service, so the write
 // permission is checked by the same code an HTTP request would hit, and a role without it gets
@@ -110,3 +109,29 @@ what you inferred.`
 
 const memoryForgetPrompt = `Remove a note from memory by its id. Search for it first if you do not have the id, and say
 what you removed.`
+
+// memoryInstructions is what a model has to be told to use these well. A description says what a
+// tool does; what a model gets wrong is when. This text lives here because this file is the only
+// place that knows what a memory is — the harness appends it without reading it.
+const memoryInstructions = `## Memory
+
+` + "`memory_put`" + ` keeps something that will still be true next week: a preference, a name, a standing
+constraint, a decision that outlives this task. Write one when the person states one, in their words,
+as a sentence that stands on its own — not the state of the work in hand, and not what you inferred
+from it.
+
+` + "`memory_search`" + ` is how you find out what you were already told, and ` + "`memory_forget`" + ` removes one by id.
+The search is a text match: one word that would appear in the note, not a sentence describing it.
+
+These are not this conversation's notes (` + "`note_put`" + `): a note is what this thread must not lose, a
+memory is what outlives it. All three are disclosed before they are called — ` + "`tool_schema`" + ` with the
+tool's name, once — after which they stay callable for several turns.`
+
+// MemoryTools is the memory domain as a provider. Everything about how these tools are written
+// stays here: the registry knows they exist, the prompt names them, and who may call them is the
+// memory service's own permission check.
+func MemoryTools(m *MemoryService) agent.Provider {
+	return toolProvider{name: "memory", instructions: memoryInstructions, tools: []agent.Tool{
+		NewMemorySearchTool(m), NewMemoryPutTool(m), NewMemoryForgetTool(m),
+	}}
+}

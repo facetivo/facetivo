@@ -10,6 +10,19 @@ type ToolSpec struct {
 	Parameters  json.RawMessage `json:"parameters"`
 }
 
+// ToolDisclosure is one tool's place in a conversation: the turn it was first disclosed, and the
+// turn it was last read or called.
+//
+// The two numbers answer different questions, which is why there are two. The window — how long a
+// tool stays callable — is measured from the last. The order of the tools in a request is decided
+// by the first, because that order is a cache prefix: a tool that has been around longest should
+// keep its position, and a tool disclosed just now should be appended rather than inserted, so the
+// bytes before it stay the bytes they were.
+type ToolDisclosure struct {
+	First int64 `json:"first"`
+	Last  int64 `json:"last"`
+}
+
 // ToolCall is one invocation the model asked for. Arguments stay raw: a provider sends
 // them as a JSON string, and re-encoding them here would only lose what the model wrote.
 type ToolCall struct {

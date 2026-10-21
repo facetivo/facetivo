@@ -27,8 +27,11 @@ this one.
 
 ## Tools
 
-Three, offered from the first step rather than behind `tool_schema`: they are small, and a
-model that has to spend a turn discovering memory will not use it.
+Three, and they are **deferred** like every other domain tool: named in the prompt with one
+sentence each, made callable by reading their arguments once with `tool_schema`, resident for
+eight turns after the last read or call. A model cannot use a tool it has not heard of, so the
+name is always in the prompt; the arguments are the part worth not paying for until the
+conversation turns to remembering.
 
 | Tool | Arguments | Does |
 | --- | --- | --- |
@@ -36,8 +39,10 @@ model that has to spend a turn discovering memory will not use it.
 | `memory_put` | `content` | keeps a note, stamped with the conversation it came from |
 | `memory_forget` | `id` | removes one note by id |
 
-The prompts carry the part a schema cannot: write a note that stands on its own, keep only
-what the person said and not what was inferred, search by a word rather than by a sentence.
+The section of the prompt that says *when* to reach for these comes with the tools, from this
+domain — `docs/tools.md` explains why the harness does not write it. It carries the part a schema
+cannot: write a note that stands on its own, keep only what the person said and not what was
+inferred, search by a word rather than by a sentence.
 
 Tools read the owner from the run's context. A model cannot ask for someone else's memory,
 because there is no argument in which to ask.
