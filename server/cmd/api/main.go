@@ -120,6 +120,7 @@ func main() {
 	agents := service.NewAgentService(userStore, providers, toolset)
 	documents := service.NewDocumentService(userStore)
 
+
 	// A stream that dies leaves its reply half-written: the row was reserved when the
 	// turn opened, and the text lands in chunks. Compaction is the writer's job, so a
 	// writer that is gone is nobody's job — hence a sweep. Every process runs it; the
