@@ -9,6 +9,7 @@ import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 # A proxy exported by the environment must not intercept loopback calls.
@@ -182,15 +183,23 @@ check("mysql family shares the mysql driver",
 check("starrocks default port", by_key.get("starrocks", {}).get("defaultPort"), 9030)
 check("clickhouse default port", by_key.get("clickhouse", {}).get("defaultPort"), 9000)
 
+# The one database this test can count on being reachable is the platform's own, and the API is
+# already connected to it — so the probe points there, at whatever address this environment keeps
+# it. Hard-coding one is how a passing test becomes an environment: here the port is 5434, for
+# instance, because 5432 belongs to somebody's tunnel.
+DB = urllib.parse.urlsplit(
+    os.environ.get("APP_DATABASE_URL", "postgres://facetivo:facetivo@127.0.0.1:5432/facetivo")
+)
+
 source = {
     "slug": "smoke-pg-" + stamp,
     "name": "Smoke Postgres",
     "engine": "postgresql",
-    "host": "127.0.0.1",
-    "port": 5432,
-    "database": "facetivo",
-    "username": "facetivo",
-    "password": "facetivo",
+    "host": DB.hostname or "127.0.0.1",
+    "port": DB.port or 5432,
+    "database": (DB.path or "/facetivo").lstrip("/"),
+    "username": DB.username or "facetivo",
+    "password": DB.password or "facetivo",
 }
 status, made = call("POST", "/datasources", source, token)
 check("create data source", status, 201)
@@ -206,10 +215,13 @@ check("test stored connection", status, 200)
 check("stored connection reachable", probe.get("ok") if probe else None, True)
 check("engine reported its version", bool(probe and probe.get("server")), True)
 
-# Nothing is listening on 9030 here, so a StarRocks probe is expected to fail —
-# and a failure is still a 200: the caller asked a question and got an answer.
+# A StarRocks probe is expected to fail here, and a failure is still a 200: the caller asked a
+# question and got an answer. The port is one nothing listens on rather than the engine's own —
+# 9030 is where a local StarRocks would be, and a machine that has one would answer this with
+# "unknown database" instead of the refusal the case is about.
 status, failing = call("POST", "/datasources/test",
-                       {"engine": "starrocks", "host": "127.0.0.1", "database": "app", "username": "root"}, token)
+                       {"engine": "starrocks", "host": "127.0.0.1", "port": 59999,
+                        "database": "app", "username": "root"}, token)
 check("draft probe answers", status, 200)
 check("draft probe reports failure", failing.get("ok") if failing else None, False)
 check("draft probe keeps the driver's words", "connection refused" in (failing or {}).get("error", ""), True)
