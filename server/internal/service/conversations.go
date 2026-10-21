@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -24,20 +25,12 @@ type ConversationService struct {
 	tools     *ToolRegistry
 }
 
-func NewConversationService(s *store.Store, providers *ProviderService) *ConversationService {
-	// Only the two tools a run needs to be a run are offered from the first step. Memory and
-	// notes are discovered like everything else: read once, then resident for a while — paying
-	// for six schemas on every step of every conversation is the cost this design exists to
-	// avoid, and a schema read once per session is not.
-	memory, notes := NewMemoryService(s), NewNoteService(s)
-	always := []string{"ask_user", "tool_schema"}
-	return &ConversationService{
-		store:     s,
-		providers: providers,
-		tools: NewToolRegistry(always, agent.NewAskTool(), NewToolSchemaTool(),
-			NewMemorySearchTool(memory), NewMemoryPutTool(memory), NewMemoryForgetTool(memory),
-			NewNoteSearchTool(notes), NewNotePutTool(notes), NewNoteForgetTool(notes)),
-	}
+func NewConversationService(s *store.Store, providers *ProviderService,
+	tools *ToolRegistry) *ConversationService {
+	// The catalogue arrives rather than being assembled here: a run knows what a tool is for and
+	// how to offer it, and nothing about which domains exist. Adding a domain is a provider
+	// registered at the composition root, not an edit to this constructor.
+	return &ConversationService{store: s, providers: providers, tools: tools}
 }
 
 type CreateConversationInput struct {
@@ -501,10 +494,11 @@ func (s *ConversationService) runSteps(ctx context.Context, conversation *domain
 			return last, err
 		}
 
-		// Both the prompt and the request are rebuilt every step, because disclosure changes
-		// what is in them: a schema read on step one is a schema sent from step two.
+		// Both are rebuilt every step, and only one of them can change: the request's tools follow
+		// what this run has read, while the prompt is the same text on every step — which is what
+		// makes it a prefix a provider can keep.
 		options.Tools = s.tools.Specs(rt.Disclosed)
-		system := agent.Prompt(conversation.SystemPrompt, s.tools.Catalogue(rt.Disclosed))
+		system := agent.Prompt(conversation.SystemPrompt, s.tools.Catalogue(), s.tools.Instructions())
 
 		compacted, result, streamErr := s.streamStep(ctx, client, conversation, system, history, assistant, options, emit)
 		if compacted != nil {
@@ -741,15 +735,29 @@ func (s *ConversationService) runTool(ctx context.Context, rt ToolRuntime, conve
 	}
 
 	// A tool whose arguments were never read is not callable. The model should not be able to
-	// get here — it is only offered what is visible — but a name it made up is answered
-	// rather than run, which is also the moment to tell it how to proceed.
+	// get here — it is only offered what is visible — but a name it made up is answered rather
+	// than run, and this answer is the whole of what teaches it: the request's tools are the
+	// statement of what is callable, and the refusal says how to change that.
 	if !s.tools.Visible(call.Name, rt.Disclosed) {
-		return s.finishTool(ctx, conversationID, recorded.ID,
-			`{"error":"arguments not read: call tool_schema with this name first"}`,
+		refusal, _ := json.Marshal(map[string]string{
+			"error": fmt.Sprintf("arguments not read: %q is not in this request yet. Read them once "+
+				"with tool_schema (name %q) and call again — it stays callable for several turns "+
+				"after the last read or call.", call.Name, call.Name),
+		})
+		return s.finishTool(ctx, conversationID, recorded.ID, string(refusal),
 			domain.ToolFailed, "tool_not_disclosed")
 	}
 
-	// A call refreshes residency: a tool in use stays, a tool left behind falls out.
+	// A call refreshes residency: a tool in use stays, a tool left behind falls out. The run's own
+	// map moves with the row, because both are read back in the same step — the prompt's callable
+	// line from one and the request's tools from the other — and two states that disagree produce
+	// a prompt and a request that disagree.
+	seat := rt.Disclosed[call.Name]
+	if seat.First == 0 {
+		seat.First = rt.Turn
+	}
+	seat.Last = rt.Turn
+	rt.Disclosed[call.Name] = seat
 	if err := rt.Store.TouchTool(ctx, conversationID, call.Name, rt.Turn, toolResidencyTurns); err != nil {
 		slog.Warn("tool residency not refreshed", "tool", call.Name, "error", err)
 	}

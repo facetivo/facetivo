@@ -700,7 +700,10 @@ func (s *Store) Summarise(ctx context.Context, conversationID string, through in
 // resident spends the window on tools nobody uses any more; forgetting it the moment it is used
 // buys the same schema again next turn. The window is the trade, and it is in turns rather than
 // seconds because what it costs is room in a request, not wall time.
-func (s *Store) ResidentTools(ctx context.Context, conversationID string, window int64) (map[string]bool, int64, error) {
+//
+// The answer keeps both numbers per tool rather than a yes/no: the caller has to order the
+// request's tools, and the order that survives a cache is the order they were first disclosed in.
+func (s *Store) ResidentTools(ctx context.Context, conversationID string, window int64) (map[string]domain.ToolDisclosure, int64, error) {
 	var (
 		raw    []byte
 		latest int64
@@ -717,17 +720,15 @@ func (s *Store) ResidentTools(ctx context.Context, conversationID string, window
 		return nil, 0, fmt.Errorf("read tool residency: %w", err)
 	}
 
-	seen := map[string]int64{}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &seen); err != nil {
-			return nil, 0, fmt.Errorf("decode tool residency: %w", err)
-		}
+	seen, err := decodeDisclosures(raw)
+	if err != nil {
+		return nil, 0, err
 	}
 
-	resident := make(map[string]bool, len(seen))
-	for name, turn := range seen {
-		if latest-turn <= window {
-			resident[name] = true
+	resident := make(map[string]domain.ToolDisclosure, len(seen))
+	for name, seat := range seen {
+		if latest-seat.Last <= window {
+			resident[name] = seat
 		}
 	}
 	return resident, latest, nil
@@ -735,6 +736,9 @@ func (s *Store) ResidentTools(ctx context.Context, conversationID string, window
 
 // TouchTool records that a tool was read or called on this turn, and forgets the entries that
 // have already fallen out of the window so the map does not grow with the conversation.
+//
+// The first disclosure is written once and never moved: it is the tool's position in every
+// request from then on, and a position that changes is a cache thrown away.
 func (s *Store) TouchTool(ctx context.Context, conversationID, name string, turn, window int64) error {
 	var raw []byte
 	err := s.db.QueryRowContext(ctx,
@@ -746,15 +750,21 @@ func (s *Store) TouchTool(ctx context.Context, conversationID, name string, turn
 		return fmt.Errorf("read tool residency: %w", err)
 	}
 
-	seen := map[string]int64{}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &seen); err != nil {
-			return fmt.Errorf("decode tool residency: %w", err)
-		}
+	seen, err := decodeDisclosures(raw)
+	if err != nil {
+		return err
 	}
-	seen[name] = turn
+	seat, _ := seen[name]
+	// Zero rather than "absent", for the same reason the run's own map does it that way: an entry
+	// that exists without a turn is not a disclosure, and reading it as one would give the tool a
+	// position the run does not know about.
+	if seat.First == 0 {
+		seat.First = turn
+	}
+	seat.Last = turn
+	seen[name] = seat
 	for other, at := range seen {
-		if turn-at > window {
+		if turn-at.Last > window {
 			delete(seen, other)
 		}
 	}
@@ -769,6 +779,34 @@ func (s *Store) TouchTool(ctx context.Context, conversationID, name string, turn
 		return fmt.Errorf("write tool residency: %w", err)
 	}
 	return nil
+}
+
+// decodeDisclosures reads the residency blob, in either shape it has been written in: a turn per
+// tool, which is what the first version stored, or the pair of turns it stores now. An old row
+// read as a number is a tool disclosed and last touched on that turn, which is exactly what it
+// meant — so an upgrade does not fail a run that was in progress.
+func decodeDisclosures(raw []byte) (map[string]domain.ToolDisclosure, error) {
+	seen := map[string]domain.ToolDisclosure{}
+	if len(raw) == 0 {
+		return seen, nil
+	}
+	var seats map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &seats); err != nil {
+		return nil, fmt.Errorf("decode tool residency: %w", err)
+	}
+	for name, value := range seats {
+		var single int64
+		if err := json.Unmarshal(value, &single); err == nil {
+			seen[name] = domain.ToolDisclosure{First: single, Last: single}
+			continue
+		}
+		var pair domain.ToolDisclosure
+		if err := json.Unmarshal(value, &pair); err != nil {
+			return nil, fmt.Errorf("decode tool residency for %s: %w", name, err)
+		}
+		seen[name] = pair
+	}
+	return seen, nil
 }
 
 // PromptCalibration is the last measured request: what the endpoint said it cost, and how many

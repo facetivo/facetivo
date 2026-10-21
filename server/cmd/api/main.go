@@ -70,15 +70,25 @@ func main() {
 		os.Exit(1)
 	}
 	providers := service.NewProviderService(userStore, cipher)
-	conversations := service.NewConversationService(userStore, providers)
 
 	// One pool for every data source the platform talks to. Connections are
 	// opened server-side and reused while the row is unchanged; the sweep keeps a
 	// data source nobody touches from holding a socket open on someone else's
-	// database.
+	// database. Built before the conversations, because a run reaches data through
+	// this and the tool it reaches with is registered with the conversation service.
 	sourcePool := datasource.NewPool(5*time.Minute, 4)
 	defer sourcePool.Close()
 	datasources := service.NewDataSourceService(userStore, cipher, sourcePool)
+
+	// The catalogue: the harness's own two tools, then whatever the domains offer. A domain that
+	// is not listed here simply does not exist to a run — which is the whole point of the
+	// boundary: this line is the inventory, and no tool reaches the model by being named in the
+	// prompt instead.
+	memory, notes := service.NewMemoryService(userStore), service.NewNoteService(userStore)
+	toolset := service.NewToolRegistry(service.HarnessTools(),
+		service.MemoryTools(memory), service.NoteTools(notes), service.DataSourceTools(datasources))
+
+	conversations := service.NewConversationService(userStore, providers, toolset)
 
 	// A stream that dies leaves its reply half-written: the row was reserved when the
 	// turn opened, and the text lands in chunks. Compaction is the writer's job, so a

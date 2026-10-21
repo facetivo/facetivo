@@ -42,6 +42,11 @@ PIECES = ['Understood', ' — ', 'noted', '.']
 THINKING = False
 REASONING_PIECES = ['The user wants me to call a tool. ', 'I will pick the one that fits. ']
 
+# The slug the data tools are called with when nothing better is known. A run that has read
+# `datasource_list` uses what it was told; this is only for a turn that asks for data without
+# having looked, which a real model does too.
+FALLBACK_DATA_SOURCE = 'smoke-pg'
+
 # What a model actually writes: a table, a fence long enough to fold, a short one, a list,
 # inline code and a link. Asked for by putting "markdown" in the message, so the rendering
 # can be looked at without a real model in the loop.
@@ -159,6 +164,26 @@ def this_turn_results(messages):
     return count
 
 
+def data_source_slug(messages):
+    """The slug to call a data tool with: the first one `datasource_list` reported.
+
+    A model does not invent a slug, it reads the list — and the list is the only place the
+    answer exists, so a mock that hard-codes one is testing the hard-coded string rather than
+    the tool. Reading the transcript is also the honest version of "the earlier turn told me".
+    """
+    for message in reversed(messages):
+        if message.get('role') != 'tool':
+            continue
+        try:
+            result = json.loads(message.get('content') or '{}')
+        except json.JSONDecodeError:
+            continue
+        reached = result.get('dataSources') or []
+        if reached:
+            return reached[0].get('slug') or FALLBACK_DATA_SOURCE
+    return FALLBACK_DATA_SOURCE
+
+
 def transcript_problem(messages):
     """Why an endpoint would refuse this transcript, or None if it would not.
 
@@ -202,6 +227,9 @@ class Handler(BaseHTTPRequestHandler):
     # Set by --trace: print what each request actually carried.
     trace = False
     delay = 0.12
+    # The system prompt of the previous request, so the trace can say whether this one kept it.
+    last_system = None
+    last_system_len = 0
 
     def _json(self, payload, status=200):
         body = json.dumps(payload).encode()
@@ -257,6 +285,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.flush()
                 time.sleep(self.delay)
         messages = body.get('messages') or []
+        system = (messages[0].get('content') or '') if messages else ''
         if self.trace:
             # `<role>:<content chars>/<working-out chars>`: the second number is what an
             # earlier turn should no longer be paying for.
@@ -266,7 +295,14 @@ class Handler(BaseHTTPRequestHandler):
                 for m in messages
             ]
             print(f'request: {len(messages)} messages -> {roles}', flush=True)
-        system = (messages[0].get('content') or '') if messages else ''
+            # The system prompt is a cache prefix: it should be byte-identical on every step of a
+            # conversation. `same`/`changed` is the whole assertion, and the tools line is what is
+            # allowed to move — it must only ever grow at the end.
+            state = 'same' if system == Handler.last_system else f'changed from {Handler.last_system_len}'
+            print(f'  system: {state}', flush=True)
+            Handler.last_system, Handler.last_system_len = system, len(system)
+            offered = [tool.get('function', {}).get('name') for tool in (body.get('tools') or [])]
+            print(f'  tools: {offered}', flush=True)
         if 'Summarise the conversation' in system:
             # A compaction: one answer, no tools, no reasoning — the text is the whole point.
             for start in range(0, len(SUMMARY_REPLY), 60):
@@ -293,6 +329,66 @@ class Handler(BaseHTTPRequestHandler):
                 call = {'name': 'memory_put', 'arguments': json.dumps({'content': note})}
             else:
                 call = {'name': 'tool_schema', 'arguments': json.dumps({'name': 'memory_put'})}
+            fragment = {
+                'index': 0,
+                'id': 'call_mock_' + call['name'],
+                'type': 'function',
+                'function': call,
+            }
+            chunk = {'choices': [{'delta': {'tool_calls': [fragment]}}]}
+            self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
+            self.wfile.flush()
+            time.sleep(self.delay)
+        elif (offers_tools and last_user.lower().startswith('db ')
+              and this_turn_wants_a_call(messages)):
+            # A statement somebody typed after "db": the model would write its own, and this is
+            # the one place it has to be a real tool call rather than a sentence about data.
+            sql = last_user[3:].strip() or 'select 1 as n'
+            offered = {tool.get('function', {}).get('name') for tool in (body.get('tools') or [])}
+            if 'datasource_query' in offered:
+                call = {'name': 'datasource_query',
+                        'arguments': json.dumps({'datasource': data_source_slug(messages),
+                                                 'sql': sql})}
+            else:
+                call = {'name': 'tool_schema', 'arguments': json.dumps({'name': 'datasource_query'})}
+            fragment = {
+                'index': 0,
+                'id': 'call_mock_' + call['name'],
+                'type': 'function',
+                'function': call,
+            }
+            chunk = {'choices': [{'delta': {'tool_calls': [fragment]}}]}
+            self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
+            self.wfile.flush()
+            time.sleep(self.delay)
+        elif (offers_tools and last_user.lower().startswith('sources')
+              and this_turn_wants_a_call(messages)):
+            # "sources" is what a run does first: find out what it may reach.
+            offered = {tool.get('function', {}).get('name') for tool in (body.get('tools') or [])}
+            call = ({'name': 'datasource_list', 'arguments': '{}'} if 'datasource_list' in offered
+                    else {'name': 'tool_schema', 'arguments': json.dumps({'name': 'datasource_list'})})
+            fragment = {
+                'index': 0,
+                'id': 'call_mock_' + call['name'],
+                'type': 'function',
+                'function': call,
+            }
+            chunk = {'choices': [{'delta': {'tool_calls': [fragment]}}]}
+            self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
+            self.wfile.flush()
+            time.sleep(self.delay)
+        elif (offers_tools and last_user.lower().startswith('schema')
+              and this_turn_wants_a_call(messages)):
+            # "schema" lists the tables, "schema <table>" describes one. The arguments are
+            # deferred like every domain tool's, so the first step of a turn is the read.
+            table = last_user[6:].strip()
+            offered = {tool.get('function', {}).get('name') for tool in (body.get('tools') or [])}
+            if 'datasource_schema' in offered:
+                call = {'name': 'datasource_schema',
+                        'arguments': json.dumps({'datasource': data_source_slug(messages),
+                                                 'table': table})}
+            else:
+                call = {'name': 'tool_schema', 'arguments': json.dumps({'name': 'datasource_schema'})}
             fragment = {
                 'index': 0,
                 'id': 'call_mock_' + call['name'],
@@ -337,17 +433,20 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    global THINKING, FALLBACK_DATA_SOURCE
     parser = argparse.ArgumentParser()
     parser.add_argument('--port', type=int, default=9911)
     parser.add_argument('--delay', type=float, default=0.12)
     parser.add_argument('--trace', action='store_true', help='print every request it receives')
     parser.add_argument('--thinking', action='store_true',
                         help='stream reasoning_content and require it back on a calling turn')
+    parser.add_argument('--datasource', default=FALLBACK_DATA_SOURCE,
+                        help='slug used when the conversation never called datasource_list')
     args = parser.parse_args()
     Handler.delay = args.delay
     Handler.trace = args.trace
-    global THINKING
     THINKING = args.thinking
+    FALLBACK_DATA_SOURCE = args.datasource
     print(f'mock upstream on http://127.0.0.1:{args.port}/v1 '
           f'(delay {args.delay}s, thinking {THINKING})', flush=True)
     ThreadingHTTPServer(('127.0.0.1', args.port), Handler).serve_forever()

@@ -14,6 +14,39 @@ One registry, three sources. Nothing above the registry knows the difference.
 | `domain` | a platform domain, permission check included | `dataset_ask`, `workbench_put` |
 | `openapi` | derived from an imported spec | an internal service's operations |
 
+**A domain contributes; the harness offers.** `agent.Provider` is the boundary, and it has three
+methods:
+
+```go
+type Provider interface {
+    Name() string
+    Tools() []Tool      // names, descriptions, schemas, and the domain's own permission checks
+    Instructions() string // what the prompt should say about them, or ""
+}
+```
+
+The registry is built from the harness's own two tools plus whatever providers the composition
+root registers. Nothing above that interface knows memory from notes from data — not the registry,
+not `agent`, not the prompt builder.
+
+`Instructions()` exists because *when to call* is knowledge the domain has and the harness does
+not: `memory_put` and `datasource_query` need completely different advice, and the only honest
+place to write that advice down is beside the tool. So the prompt is assembled from parts — the
+person's configuration, the tool listing, one section per provider in registration order, then the
+harness's closing section — and `Prompt` appends each section without reading it. A registry with
+no providers produces a prompt with no `## Memory` in it, which is the property the test asserts.
+
+What a section may **not** contain is an inventory. Which data sources exist, which memories are
+stored, how many notes there are: that is data, it changes without a prompt being redeployed, and
+writing it into a description would make the description a snapshot of a database. A section says
+how to find out (`datasource_list`), never what the answer currently is.
+
+A provider cannot ask to be offered from the first step, because the parameter it would ask in
+does not exist: `NewToolRegistry(harness []agent.Tool, providers ...agent.Provider)` gives that
+treatment to its first argument only. Adding a domain is a constructor beside its tools and one
+line in `main.go`; forgetting the line means the domain does not exist to a run, which is the
+point — no tool reaches the model by being named in the prompt.
+
 **The protocol is the harness's; the meaning is not.** A domain tool carries its own
 permission check — `memory_put`, `note_put` and their search/forget pairs go through the memory
 and note services, so an HTTP request and a model call are authorized by the same code. The dispatcher calls the domain's service and never becomes a second
@@ -26,19 +59,24 @@ bound to a name, a description and the credential it uses. What the spec does no
 ## When to call, as opposed to what it takes
 
 A schema says what a tool takes. It cannot say when the tool is the right move, and a model
-left to infer that either never reaches for it or reaches for it constantly. The prose that
-decides this lives in the system prompt, next to the catalogue, and only when the run actually
-has those tools:
+left to infer that either never reaches for it or reaches for it constantly. That prose belongs
+in the system prompt, next to the catalogue, and only when the run actually has those tools:
 
 | Tool | Prompt says |
 | --- | --- |
 | `memory_put` | a fact true next week — a preference, a name, a standing constraint. Not the state of the work |
 | `note_put` | what this conversation must not lose, written while it can still be read back |
 | `memory_search` / `note_search` | how to find out what you were already told; both are text matches |
+| `datasource_schema` / `datasource_query` | read the shape before the numbers; `truncated: true` is not a small table |
+
+The prose itself is not written here and not written by the harness: each row above belongs to the
+provider that owns the tool, which is why `Provider.Instructions()` exists. This file records the
+*rule*, not the wording.
 
 The rule underneath: **a tool's description is for choosing between tools; the prompt is for
-knowing when a class of work applies at all.** Every tool added to the registry should come
-with an answer to "when", even if the answer is "the description already says it".
+knowing when a class of work applies at all.** Every tool added to the registry should come with
+an answer to "when", even if the answer is "the description already says it" and the section is
+consequently empty.
 
 ## The contract
 
@@ -76,14 +114,56 @@ refreshes that. A conversation that keeps using `note_put` keeps its schema; one
 subject three turns ago stops carrying it. The clock is turns rather than seconds: what a
 resident tool costs is room in a request, and a request is one turn.
 
-The record is `conversations.disclosed_tools`, a map from a tool's name to the turn it was last
-touched; entries that have fallen out of the window are dropped when another is written, so it
-does not grow with the conversation.
+The record is `conversations.disclosed_tools`, a map from a tool's name to two turns: the one it
+was first disclosed on and the one it was last touched. The window is measured from the second;
+entries that have fallen out of it are dropped when another is written, so the map does not grow
+with the conversation.
 
-This matters most for the catalogues that are still to come — the analysis tools will be
+This matters most for the catalogues that are still growing — the analysis tools will be
 numbered in the dozens, and a permanent resident set is the difference between a window spent on
 work and a window spent on menus. `ask_user` and `tool_schema` are the only two that are
 resident by definition.
+
+### What is offered from the first step
+
+`ask_user` and `tool_schema`, and nothing else: a run that cannot ask a question or read a schema
+is not a run. Every other tool is named by the prompt and made callable by reading its arguments
+once — after which it is resident for eight turns, so the reading is paid at the start of a
+conversation rather than at every use.
+
+## Where disclosure sits, and why the prompt does not carry it
+
+A provider caches the prefix of a request: everything up to the first changed byte is reused, and
+everything after it is computed and paid for again. The request is serialised `system → tools →
+messages`, so **anything that moves anywhere in `system` or `tools` invalidates the whole
+transcript behind it**, and where inside that prefix the change sits only decides how many static
+bytes are lost with it.
+
+That leaves exactly one useful answer for the prompt: it must not change. So it is assembled from
+what the person configured, the full catalogue (one line per tool, fixed order), one section per
+domain, and the harness's closing section — and **no statement about what is callable**, because
+that statement would be rewritten on every disclosure, and the rewrite would cost the transcript.
+
+The `tools` array is what says it instead. A model is handed its callable functions; a tool that is
+in the array is callable and a tool that is not has to be read first. Repeating that in prose is a
+second place for the same fact, and the one that drags the cache down with it.
+
+Two things follow, and a third is a price:
+
+- The catalogue is not split into "callable" and "not callable yet" lists, and nothing else in the
+  prompt depends on disclosure. The same conversation sends the same bytes on every step — the
+  prompt is a constant, which is a property a test can hold on to.
+- The array is ordered by **first disclosure, oldest first**, not alphabetically: a tool somebody
+  just read is appended, so the schemas already there keep their positions. An alphabetical array
+  would insert it in the middle and rewrite everything after it.
+- A disclosure still costs one re-prefill, because the schema has to be in `tools` before the model
+  can make the call. That cannot be avoided while schemas are deferred; what can be avoided is
+  paying for it twice, and paying for it in the middle of the prompt.
+
+Since the prompt cannot say which tools are callable, the refusal has to teach: a call to a tool
+whose arguments were never read comes back as an error naming the tool and saying to read it once
+with `tool_schema` and call again. The static wording of `## Tools` says the same thing in advance,
+so the refusal is a reminder rather than a surprise.
 
 ## Dispatch
 
@@ -151,15 +231,26 @@ guess, and a result row is the one place that already knows what was called.
 
 ## Today
 
-The protocol exists end to end for `builtin`: two tools (`ask_user`, `tool_schema`), schemas
-derived from each tool's Go input struct rather than hand-written, `tool_calls` reassembled
-from stream fragments, dispatch, a recorded row per call, and the result re-entering the
-transcript as a `tool` message. A turn runs up to eight steps.
+The protocol exists end to end: schemas derived from each tool's Go input struct rather than
+hand-written, `tool_calls` reassembled from stream fragments, dispatch, a recorded row per call,
+and the result re-entering the transcript as a `tool` message. A turn runs up to eight steps.
 
-The deferred catalogue is what that shape was for and it exists: the prompt carries the list,
-`tool_schema` carries the arguments, and the request carries only what this run has read. It
-has no member today — both tools are always on — which means the two-loop path (read, then
-call) is exercised by tests rather than by ordinary use until a domain tool lands.
+`builtin` and `domain` are the two sources that exist. The harness brings `ask_user` and
+`tool_schema`; three providers bring the rest:
+
+| Provider | Tools |
+| --- | --- |
+| `memory` | `memory_put`, `memory_search`, `memory_forget` |
+| `notes` | `note_put`, `note_search`, `note_forget` |
+| `datasources` | `datasource_list`, `datasource_schema`, `datasource_query` |
+
+A name claimed twice is refused where it is claimed: the registry panics at registration rather
+than letting the later provider win, because a collision means two domains wrote the same verb.
+
+The deferred catalogue therefore has members and is used the way it was designed: `memory_*`,
+`note_*` and `datasource_*` are named by the prompt, made callable by one `tool_schema` read,
+and stay resident for eight turns — a conversation doing data work keeps the data schemas and
+drops the note ones. Only the harness's two are offered with arguments from the first step.
 
 A tool's schema coming from its argument type is the property worth keeping: the decoder
 refuses unknown fields, so what the model is told and what the tool accepts are the same
@@ -171,13 +262,11 @@ beside its text so it can be handed back. DeepSeek in thinking mode refuses to c
 without that, and refuses a transcript that omits the field even when the model thought
 nothing — see `docs/context.md`.
 
-Missing: `domain` and `openapi` sources, the two-level catalogue, result truncation, and any
-UI that shows a call rather than only the text around it.
+Missing: the `openapi` source, result truncation at the dispatch boundary (data results cap their
+own rows, which is a different thing and lives in `docs/query.md`).
 
 ## Open
 
-- Deferred catalogue: does opening one tool's schema evict another, or accumulate until a
-  budget forces eviction?
 - `openapi` tools: bind one resource per imported operation at import time, or map
   operations to resources when a call arrives?
 - Where the argument-schema subset is enforced — at registration, so a bad tool never
