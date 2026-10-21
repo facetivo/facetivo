@@ -130,7 +130,13 @@ func (s *Store) UpdateGroup(ctx context.Context, id string, name, description *s
 }
 
 func (s *Store) DeleteGroup(ctx context.Context, id string, expectedVersion int64) error {
-	// Membership rows go with the group through ON DELETE CASCADE; accounts stay.
+	// Membership rows go with the group through ON DELETE CASCADE; accounts stay. A grant is a
+	// row about a principal, and a principal that no longer exists is a grant that matches
+	// nobody — it is removed here rather than left to be drawn as a nameless entry.
+	if _, err := s.db.ExecContext(ctx,
+		`DELETE FROM datasource_grants WHERE principal_type = 'group' AND principal_id = $1`, id); err != nil {
+		return fmt.Errorf("drop the group's data source grants: %w", err)
+	}
 	result, err := s.db.ExecContext(ctx, `DELETE FROM groups WHERE id = $1 AND version = $2`, id, expectedVersion)
 	if err != nil {
 		return fmt.Errorf("delete group: %w", err)

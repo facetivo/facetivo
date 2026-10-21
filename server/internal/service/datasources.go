@@ -44,6 +44,8 @@ type CreateDataSourceInput struct {
 	Password string            `json:"password"`
 	Params   map[string]string `json:"params"`
 	Enabled  *bool             `json:"enabled"`
+	// Restricted asks for a grant before anyone may query through this connection.
+	Restricted bool `json:"restricted"`
 }
 
 // UpdateDataSourceInput keeps "absent" and "set to empty" apart. password is
@@ -59,6 +61,9 @@ type UpdateDataSourceInput struct {
 	Password *string            `json:"password"`
 	Params   *map[string]string `json:"params"`
 	Enabled  *bool              `json:"enabled"`
+	// Restricted is a pointer like the rest: absent means "leave the switch as it is", which is
+	// not the same as "turn it off".
+	Restricted *bool `json:"restricted"`
 
 	ExpectedVersion int64 `json:"expectedVersion"`
 }
@@ -112,6 +117,9 @@ func (s *DataSourceService) Create(ctx context.Context, actor *domain.User, in C
 		Database: strings.TrimSpace(in.Database),
 		Username: strings.TrimSpace(in.Username),
 		Params:   in.Params,
+		// Off by default: a connection is open to anyone holding the capability until somebody
+		// says otherwise, which is what every connection was before grants existed.
+		Restricted: in.Restricted,
 	}
 	fields := map[string]string{}
 	s.validate(fields, &next)
@@ -158,6 +166,7 @@ func (s *DataSourceService) Update(ctx context.Context, actor *domain.User, id s
 		Slug: current.Slug, Name: current.Name, Engine: current.Engine,
 		Host: current.Host, Port: current.Port, Database: current.Database,
 		Username: current.Username, Params: current.Params, Enabled: current.Enabled,
+		Restricted: current.Restricted,
 	}
 	if in.Slug != nil {
 		next.Slug = strings.TrimSpace(*in.Slug)
@@ -185,6 +194,9 @@ func (s *DataSourceService) Update(ctx context.Context, actor *domain.User, id s
 	}
 	if in.Enabled != nil {
 		next.Enabled = *in.Enabled
+	}
+	if in.Restricted != nil {
+		next.Restricted = *in.Restricted
 	}
 
 	fields := map[string]string{}
@@ -273,6 +285,72 @@ func (s *DataSourceService) Test(ctx context.Context, actor *domain.User, id str
 	}
 	probe := s.pool.Probe(ctx, item.ID, configOf(item, password))
 	return &probe, nil
+}
+
+// Grants is who may query through one connection. Reading them takes the same capability as
+// changing them: the list is the management view of a decision, and a person who may not make
+// the decision has no use for the list.
+func (s *DataSourceService) Grants(ctx context.Context, actor *domain.User,
+	id string) ([]domain.DatasourceGrant, error) {
+	if err := requireCapability(ctx, s.store, actor, domain.PermDataSourcesUpdate); err != nil {
+		return nil, err
+	}
+	item, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.DatasourceGrants(ctx, item.ID)
+}
+
+// SetGrants replaces the list, and nothing else: a page showing four names and a request saying
+// "these four" is one decision, and expressing it as add/remove is how two administrators undo
+// each other one row at a time.
+func (s *DataSourceService) SetGrants(ctx context.Context, actor *domain.User, id string,
+	grants []domain.DatasourceGrant) ([]domain.DatasourceGrant, error) {
+	if err := requireCapability(ctx, s.store, actor, domain.PermDataSourcesUpdate); err != nil {
+		return nil, err
+	}
+	item, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+
+	// Each principal has to be one the platform actually has: a grant to a uuid nobody owns is
+	// access granted to nobody, and reads on a page as if it were access.
+	users, groups := make([]string, 0, len(grants)), make([]string, 0, len(grants))
+	for _, grant := range grants {
+		switch grant.PrincipalType {
+		case domain.PrincipalUser:
+			users = append(users, grant.PrincipalID)
+		case domain.PrincipalGroup:
+			groups = append(groups, grant.PrincipalID)
+		default:
+			return nil, httpx.ValidationError(map[string]string{
+				"grants": "A grant goes to a person or to a group.",
+			})
+		}
+		if strings.TrimSpace(grant.PrincipalID) == "" {
+			return nil, httpx.ValidationError(map[string]string{
+				"grants": "Every grant needs somebody to grant it to.",
+			})
+		}
+	}
+	found, err := s.store.PrincipalsExist(ctx, users, groups)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, httpx.ValidationError(map[string]string{
+			"grants": "One of those accounts or groups does not exist.",
+		})
+	}
+
+	if err := s.store.ReplaceDatasourceGrants(ctx, item.ID, actor.ID, grants); err != nil {
+		return nil, err
+	}
+	httpx.Logger(ctx).Info("data source grants replaced", "actor_id", actor.ID,
+		"datasource_id", item.ID, "count", len(grants))
+	return s.store.DatasourceGrants(ctx, item.ID)
 }
 
 // TestDraft checks a connection nobody has saved yet: fill the form, press test,

@@ -1,0 +1,191 @@
+package service
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/facetivo/facetivo/server/internal/datasource"
+	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/httpx"
+	"github.com/facetivo/facetivo/server/internal/store"
+)
+
+// What one statement may cost when the caller has no opinion. Rows are what somebody can look at
+// in a conversation, not what the connection could return: a hundred rows past the fiftieth is a
+// wall of text in a message and a larger answer than the question needed.
+//
+// The timeout is a wall clock on the whole statement. A read that has not answered in half a
+// minute is either wrong or too broad, and both are cheaper to rewrite than to wait for.
+const (
+	queryRows    = 50
+	queryTimeout = 30 * time.Second
+	// Where a statement came from. `agent` for a tool call, `user` for the workbench, and
+	// `schema` for a look at the shape rather than at the data — one of these is not a question
+	// about rows, and a history that mixes them is harder to read.
+	sourceSchema = "schema"
+)
+
+// Query runs one statement against one data source, and records that it happened.
+//
+// The record is written first, so a query that never finishes is still accounted for; the result
+// is handed back and not stored. Both halves of that are the same decision: the platform keeps
+// what was asked of somebody else's database, and keeps as little as it can of what came back.
+func (s *DataSourceService) Query(ctx context.Context, actor *domain.User, conversationID, source,
+	slug, statement string) (*domain.QueryResult, error) {
+	item, db, err := s.connect(ctx, actor, slug)
+	if err != nil {
+		return nil, err
+	}
+	return s.execute(ctx, actor, conversationID, source, item, db, statement, datasource.Limits{
+		MaxRows: queryRows,
+		Timeout: queryTimeout,
+	})
+}
+
+// Schema is what a table looks like, without the caller having to know how to ask.
+//
+// A list of tables, or the columns of one: the question is the same one every person asks before
+// writing a query, and the answer is a different statement in every dialect. Asking it through
+// here also means it is recorded like any other statement, which is the whole point of the log.
+func (s *DataSourceService) Schema(ctx context.Context, actor *domain.User, conversationID,
+	slug, table string) (*domain.QueryResult, error) {
+	item, db, err := s.connect(ctx, actor, slug)
+	if err != nil {
+		return nil, err
+	}
+	statement, err := datasource.SchemaStatement(datasource.Engine(item.Engine), table)
+	if err != nil {
+		return nil, err
+	}
+	return s.execute(ctx, actor, conversationID, sourceSchema, item, db, statement,
+		datasource.Limits{MaxRows: 20000, Timeout: queryTimeout})
+}
+
+// connect resolves what the caller named and opens it: the two checks every query makes, and the
+// handle they share. Both answers are about the person, not the connection — may they run a
+// statement at all, and may they run it through this one.
+func (s *DataSourceService) connect(ctx context.Context, actor *domain.User,
+	slug string) (*domain.DataSource, *sql.DB, error) {
+	if err := requireCapability(ctx, s.store, actor, domain.PermDataSourcesQuery); err != nil {
+		return nil, nil, err
+	}
+	item, err := s.store.DataSourceBySlug(ctx, strings.TrimSpace(slug))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil, fmt.Errorf("no data source named %q. Available: %s", slug,
+				s.available(ctx, actor))
+		}
+		return nil, nil, err
+	}
+	if !item.Enabled {
+		return nil, nil, fmt.Errorf("data source %q is turned off", item.Slug)
+	}
+	if item.Restricted {
+		allowed, err := s.store.CanQueryDatasource(ctx, item.ID, actor.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !allowed {
+			return nil, nil, fmt.Errorf("you do not have access to data source %q", item.Slug)
+		}
+	}
+
+	password, err := s.password(ctx, item.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	db, err := s.pool.Open(item.ID, configOf(item, password))
+	if err != nil {
+		return nil, nil, err
+	}
+	return item, db, nil
+}
+
+// execute runs one statement on an open connection and records it, whichever face asked.
+func (s *DataSourceService) execute(ctx context.Context, actor *domain.User, conversationID,
+	source string, item *domain.DataSource, db *sql.DB, statement string,
+	limits datasource.Limits) (*domain.QueryResult, error) {
+	record, err := s.store.StartQuery(ctx, domain.Query{
+		DataSourceID:   item.ID,
+		ActorID:        actor.ID,
+		ConversationID: conversationID,
+		Source:         source,
+		Statement:      statement,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	start := time.Now()
+	result, runErr := datasource.Query(ctx, db, statement, limits)
+	elapsed := time.Since(start)
+
+	status, failure := domain.QueryOK, ""
+	if runErr != nil {
+		// A statement nobody is waiting for any more is a decision rather than a failure, and a
+		// history that calls it failed is a history nobody can read.
+		status = domain.QueryFailed
+		if errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
+			status = domain.QueryCancelled
+		}
+		failure = runErr.Error()
+	}
+
+	// The outcome is written with its own deadline. The request's context is exactly what runs
+	// out on a slow query, and "this one took too long" is the record most worth having.
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.store.FinishQuery(finishCtx, record.ID, status, failure, len(result.Rows),
+		result.Truncated, elapsed); err != nil {
+		httpx.Logger(ctx).Warn("could not finish the query record", "query_id", record.ID,
+			"error", err)
+	}
+
+	logger := httpx.Logger(ctx)
+	if runErr != nil {
+		logger.Info("query failed", "actor_id", actor.ID, "datasource", item.Slug,
+			"query_id", record.ID, "source", source, "error", failure)
+		return nil, runErr
+	}
+	logger.Info("query ran", "actor_id", actor.ID, "datasource", item.Slug, "query_id", record.ID,
+		"source", source, "rows", len(result.Rows), "truncated", result.Truncated,
+		"elapsed_ms", elapsed.Milliseconds())
+
+	return &domain.QueryResult{
+		QueryID:   record.ID,
+		Columns:   result.Columns,
+		Rows:      result.Rows,
+		RowCount:  len(result.Rows),
+		Truncated: result.Truncated,
+		ElapsedMS: elapsed.Milliseconds(),
+	}, nil
+}
+
+// Reachable is what this person may query — the answer `datasource_list` hands a run, and the
+// same list a wrong slug is corrected with. One query and one rule: a list that names a
+// connection the call would then be refused is worse than no list.
+func (s *DataSourceService) Reachable(ctx context.Context,
+	actor *domain.User) ([]domain.DataSourceSummary, error) {
+	if err := requireCapability(ctx, s.store, actor, domain.PermDataSourcesQuery); err != nil {
+		return nil, err
+	}
+	return s.store.ReachableDataSources(ctx, actor.ID)
+}
+
+// available is the list a wrong slug gets back. A model that guessed a name is one sentence away
+// from the right one, and making it read a schema to find out is a round trip it did not need.
+func (s *DataSourceService) available(ctx context.Context, actor *domain.User) string {
+	items, err := s.Reachable(ctx, actor)
+	if err != nil || len(items) == 0 {
+		return "none are configured"
+	}
+	slugs := make([]string, 0, len(items))
+	for _, item := range items {
+		slugs = append(slugs, item.Slug)
+	}
+	return strings.Join(slugs, ", ")
+}

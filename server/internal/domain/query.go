@@ -1,0 +1,54 @@
+package domain
+
+import "time"
+
+// QueryStatus is where one statement got to. `running` is a state a row can be left in by a
+// process that died, which is the reason it is stored rather than held in memory: a query the
+// platform cannot account for is worse than a slow one.
+type QueryStatus string
+
+const (
+	QueryRunning QueryStatus = "running"
+	QueryOK      QueryStatus = "ok"
+	QueryFailed  QueryStatus = "failed"
+	// QueryCancelled is a statement the caller stopped waiting for. It is not a failure of the
+	// query — it is a decision — and telling them apart is what makes a history readable.
+	QueryCancelled QueryStatus = "cancelled"
+)
+
+// Query is one statement somebody asked a data source, and what it cost.
+//
+// The result is not part of it: this is a record of what was asked, not a cache of somebody
+// else's rows.
+type Query struct {
+	ID           string `json:"id"`
+	DataSourceID string `json:"dataSourceId"`
+	// DataSourceSlug is filled when the record is read back, so a history reads without a join
+	// on the page. Empty on a record being written.
+	DataSourceSlug string `json:"dataSourceSlug,omitempty"`
+	ActorID        string `json:"actorId,omitempty"`
+	ConversationID string `json:"conversationId,omitempty"`
+	// Source is who typed it: `agent` for a tool call, `user` for the workbench.
+	Source    string      `json:"source"`
+	Statement string      `json:"statement"`
+	Status    QueryStatus `json:"status"`
+	Error     string      `json:"error,omitempty"`
+	RowCount  int         `json:"rowCount"`
+	Truncated bool        `json:"truncated"`
+	ElapsedMS int64       `json:"elapsedMs"`
+
+	CreatedAt  time.Time  `json:"createdAt"`
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+}
+
+// QueryResult is what the caller of a query is handed: the columns, the rows that fit, and
+// whether more existed. Truncated is the answer to "is this all of it" — a page that shows rows
+// without saying they were cut is how somebody concludes a table has 50 rows.
+type QueryResult struct {
+	QueryID   string   `json:"queryId"`
+	Columns   []string `json:"columns"`
+	Rows      [][]any  `json:"rows"`
+	RowCount  int      `json:"rowCount"`
+	Truncated bool     `json:"truncated"`
+	ElapsedMS int64    `json:"elapsedMs"`
+}

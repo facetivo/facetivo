@@ -15,8 +15,8 @@ import (
 var ErrDataSourceSlugTaken = errors.New("data source slug already in use")
 
 const datasourceColumns = `d.id, d.slug, d.name, d.engine, d.host, d.port, d.database_name,
-	d.username, d.password IS NOT NULL, d.password_hint, d.params, d.enabled, d.version,
-	d.created_at, d.updated_at`
+	d.username, d.password IS NOT NULL, d.password_hint, d.params, d.enabled, d.restricted,
+	d.version, d.created_at, d.updated_at`
 
 type DataSourceListParams struct {
 	Query    string
@@ -50,6 +50,8 @@ type DataSourceWrite struct {
 
 	Params  map[string]string
 	Enabled bool
+	// Restricted decides whether a grant is needed to query through this connection.
+	Restricted bool
 }
 
 func (s *Store) ListDataSources(ctx context.Context, p DataSourceListParams) (DataSourceListResult, error) {
@@ -125,11 +127,11 @@ func (s *Store) CreateDataSource(ctx context.Context, in DataSourceWrite) (*doma
 	}
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO datasources (id, slug, name, engine, host, port, database_name, username,
-			password, password_hint, params, enabled, version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, $13, $13)`,
+			password, password_hint, params, enabled, restricted, version, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1, $14, $14)`,
 		id, strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), strings.TrimSpace(in.Engine),
 		strings.TrimSpace(in.Host), in.Port, strings.TrimSpace(in.Database), strings.TrimSpace(in.Username),
-		nullableBytes(in.Password), in.Hint, params, in.Enabled, now)
+		nullableBytes(in.Password), in.Hint, params, in.Enabled, in.Restricted, now)
 	if err != nil {
 		if uniqueViolationConstraint(err) == "datasources_slug_lower_uniq" {
 			return nil, ErrDataSourceSlugTaken
@@ -157,13 +159,14 @@ func (s *Store) UpdateDataSource(ctx context.Context, id string, in DataSourceWr
 			password_hint = CASE WHEN $8 THEN $10 ELSE password_hint END,
 			params        = $11,
 			enabled       = $12,
+			restricted    = $13,
 			version       = version + 1,
-			updated_at    = $13
-		WHERE id = $14 AND version = $15`,
+			updated_at    = $14
+		WHERE id = $15 AND version = $16`,
 		strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), strings.TrimSpace(in.Engine),
 		strings.TrimSpace(in.Host), in.Port, strings.TrimSpace(in.Database), strings.TrimSpace(in.Username),
 		in.SetPassword, nullableBytes(in.Password), in.Hint,
-		params, in.Enabled, time.Now().UTC(), id, expectedVersion)
+		params, in.Enabled, in.Restricted, time.Now().UTC(), id, expectedVersion)
 	if err != nil {
 		if uniqueViolationConstraint(err) == "datasources_slug_lower_uniq" {
 			return nil, ErrDataSourceSlugTaken
@@ -221,7 +224,7 @@ func scanDataSource(row scanner) (*domain.DataSource, error) {
 	)
 	err := row.Scan(&item.ID, &item.Slug, &item.Name, &item.Engine, &item.Host, &item.Port,
 		&item.Database, &item.Username, &item.HasPassword, &item.PasswordHint,
-		&params, &item.Enabled, &item.Version, &item.CreatedAt, &item.UpdatedAt)
+		&params, &item.Enabled, &item.Restricted, &item.Version, &item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
