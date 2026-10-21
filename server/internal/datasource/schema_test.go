@@ -1,0 +1,94 @@
+package datasource
+
+import (
+	"strings"
+	"testing"
+)
+
+// Every dialect spells "what tables do you have" differently, and none of them is a thing a
+// model should be guessing at.
+func TestSchemaStatementSpeaksEachDialect(t *testing.T) {
+	cases := []struct {
+		engine Engine
+		want   []string
+	}{
+		{PostgreSQL, []string{"information_schema.tables", "pg_catalog"}},
+		{MySQL, []string{"information_schema.tables", "database()"}},
+		{StarRocks, []string{"information_schema.tables", "database()"}},
+		{Doris, []string{"information_schema.tables", "database()"}},
+		{ClickHouse, []string{"system.tables", "currentDatabase()"}},
+	}
+	for _, one := range cases {
+		got, err := SchemaStatement(one.engine, "")
+		if err != nil {
+			t.Fatalf("%s refused: %v", one.engine, err)
+		}
+		for _, fragment := range one.want {
+			if !strings.Contains(got, fragment) {
+				t.Fatalf("%s: %q does not mention %q", one.engine, got, fragment)
+			}
+		}
+	}
+}
+
+// One table is a different question from all of them: the columns, in order.
+func TestOneTableIsItsColumns(t *testing.T) {
+	got, err := SchemaStatement(PostgreSQL, "orders")
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	if !strings.Contains(got, "information_schema.columns") || !strings.Contains(got, "'orders'") {
+		t.Fatalf("a table description = %q", got)
+	}
+
+	got, err = SchemaStatement(ClickHouse, "shop.orders")
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	if !strings.Contains(got, "system.columns") || !strings.Contains(got, "'shop'") ||
+		!strings.Contains(got, "'orders'") {
+		t.Fatalf("a qualified ClickHouse table = %q", got)
+	}
+}
+
+// The name goes inside a literal, so what may appear in it is decided here rather than trusted.
+func TestATableNameIsCheckedBeforeItIsQuoted(t *testing.T) {
+	refused := []string{
+		"orders; drop table users",
+		"orders'",
+		"orders --",
+		"a.b.c",
+		"orders(",
+	}
+	for _, name := range refused {
+		if _, err := SchemaStatement(PostgreSQL, name); err == nil {
+			t.Fatalf("%q was accepted as a table name", name)
+		}
+	}
+
+	// What is allowed keeps its dot as a schema separator, and every part of it appears quoted.
+	allowed := map[string][]string{
+		"orders":              {"'orders'"},
+		"public.orders":       {"'public'", "'orders'"},
+		"shop_v2.orders_2026": {"'shop_v2'", "'orders_2026'"},
+		"orders$1":            {"'orders$1'"},
+	}
+	for name, literals := range allowed {
+		statement, err := SchemaStatement(PostgreSQL, name)
+		if err != nil {
+			t.Fatalf("%q was refused: %v", name, err)
+		}
+		for _, literal := range literals {
+			if !strings.Contains(statement, literal) {
+				t.Fatalf("%q does not appear as %s: %q", name, literal, statement)
+			}
+		}
+	}
+}
+
+// A dialect the registry does not have is a bug on the caller's side, not a statement to send.
+func TestAnUnknownDialectIsRefused(t *testing.T) {
+	if _, err := SchemaStatement(Engine("oracle"), ""); err == nil {
+		t.Fatal("an unknown dialect was accepted")
+	}
+}

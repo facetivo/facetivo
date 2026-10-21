@@ -21,7 +21,10 @@ type DataSource struct {
 	// Params is the escape hatch for driver options the platform does not model.
 	Params  map[string]string `json:"params"`
 	Enabled bool              `json:"enabled"`
-	Version int64             `json:"version"`
+	// Restricted decides who may query through this connection: anyone holding the capability
+	// when it is off, and only the principals granted to it when it is on.
+	Restricted bool  `json:"restricted"`
+	Version    int64 `json:"version"`
 
 	// PasswordHint is the masked preview; the password itself never leaves the
 	// server, same as a provider credential.
@@ -30,6 +33,35 @@ type DataSource struct {
 
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// DataSourceSummary is one connection as a run is told about it: the slug it will pass to every
+// other data tool, and enough to tell one from another. Not the host, not the username, and
+// certainly not the credential — a model choosing a database needs to know which one it is.
+type DataSourceSummary struct {
+	Slug     string `json:"slug"`
+	Name     string `json:"name"`
+	Engine   string `json:"engine"`
+	Database string `json:"database"`
+}
+
+// PrincipalType is who a grant is made to. A role is not one of them, deliberately: a role
+// already decides capabilities, so a role grant would be a second way of writing down what
+// `role_permissions` says once.
+type PrincipalType string
+
+const (
+	PrincipalUser  PrincipalType = "user"
+	PrincipalGroup PrincipalType = "group"
+)
+
+// DatasourceGrant is one decision about one connection: this person, or this group, may query
+// through it. Name is filled when the grant is read back, so a page draws a list of names
+// rather than a list of uuids.
+type DatasourceGrant struct {
+	PrincipalType PrincipalType `json:"principalType"`
+	PrincipalID   string        `json:"principalId"`
+	Name          string        `json:"name,omitempty"`
 }
 
 // Dialect is one engine as the console needs to draw it. There is no label

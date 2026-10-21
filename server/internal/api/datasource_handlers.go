@@ -109,3 +109,33 @@ func (a *API) handleTestDataSourceDraft(w http.ResponseWriter, r *http.Request) 
 func (a *API) handleListDialects(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"items": a.datasources.Dialects()})
 }
+
+// The grants of one connection: who may query through it, and nothing else about it.
+func (a *API) handleListDataSourceGrants(w http.ResponseWriter, r *http.Request) {
+	grants, err := a.datasources.Grants(r.Context(), actorFrom(r.Context()),
+		r.PathValue("dataSourceID"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"grants": grants})
+}
+
+// PUT rather than POST: the body is the whole list, because a page showing four names and a
+// request that says "these four" is one decision.
+func (a *API) handleSetDataSourceGrants(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Grants []domain.DatasourceGrant `json:"grants"`
+	}
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	grants, err := a.datasources.SetGrants(r.Context(), actorFrom(r.Context()),
+		r.PathValue("dataSourceID"), body.Grants)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"grants": grants})
+}

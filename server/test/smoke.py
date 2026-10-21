@@ -9,6 +9,7 @@ import json
 import os
 import time
 import urllib.error
+import uuid
 import urllib.parse
 import urllib.request
 
@@ -231,7 +232,38 @@ status, moved = call("PATCH", f"/datasources/{sid}", {"expectedVersion": 1, "eng
 check("update data source", status, 200)
 check("omitted port falls back to the engine default", moved["dataSource"]["port"] if moved else None, 5432)
 check("list data sources", call("GET", "/datasources?q=smoke-pg", None, token)[0], 200)
-check("delete data source", call("DELETE", f"/datasources/{sid}?version=2", None, token)[0], 204)
+# Who may query through one connection. The capability decides what a person may do at all;
+# these decide through which connection, which is the difference between a role and a grant.
+grants_url = f"/datasources/{sid}/grants"
+check("grants start empty", call("GET", grants_url, None, token)[1]["grants"], [])
+check("grant to a stranger is refused",
+      call("PUT", grants_url, {"grants": [{"principalType": "user", "principalId": str(uuid.uuid4())}]}, token)[0], 422)
+check("grant to an unknown kind is refused",
+      call("PUT", grants_url, {"grants": [{"principalType": "role", "principalId": owner["id"]}]}, token)[0], 422)
+status, granted = call("PUT", grants_url,
+                       {"grants": [{"principalType": "user", "principalId": owner["id"]}]}, token)
+check("grant to a person", status, 200)
+check("the grant reads back with a name", [g["name"] for g in granted["grants"]], [owner["name"]])
+hosted = call("GET", f"/datasources/{sid}", None, token)[1]["dataSource"]
+check("restricted is off until somebody says so", hosted["restricted"], False)
+status, restricted = call("PATCH", f"/datasources/{sid}",
+                          {"restricted": True, "expectedVersion": hosted["version"]}, token)
+check("turn the switch on", status, 200)
+check("restricted reads back", restricted["dataSource"]["restricted"], True)
+
+# Who may query is a management decision: reading the list takes the same capability as making it.
+# A member of its own, because the one this test already made was deleted further up.
+status, judge = call("POST", "/users", {"name": "Grant Viewer", "username": "grview" + stamp,
+                                        "password": "qa-password", "role": "member"}, token)
+_, judge_session = call("POST", "/auth/login", {"identifier": "grview" + stamp, "password": "qa-password"})
+viewer = judge_session["token"] if judge_session else ""
+check("member cannot read the grant list", call("GET", grants_url, None, viewer)[0], 403)
+check("member cannot set the grant list",
+      call("PUT", grants_url, {"grants": []}, viewer)[0], 403)
+call("DELETE", f"/users/{judge['user']['id']}?version=1", None, token)
+
+check("delete data source",
+      call("DELETE", f"/datasources/{sid}?version={restricted['dataSource']['version']}", None, token)[0], 204)
 check("deleted data source gone", call("GET", f"/datasources/{sid}", None, token)[0], 404)
 
 # Connections are a management-plane concern; a member has no business opening one.
