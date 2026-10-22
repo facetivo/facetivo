@@ -19,6 +19,7 @@ type API struct {
 	providers     *service.ProviderService
 	datasources   *service.DataSourceService
 	datasets      *service.DatasetService
+	agents        *service.AgentService
 	conversations *service.ConversationService
 	memories      *service.MemoryService
 	notes         *service.NoteService
@@ -30,13 +31,14 @@ type API struct {
 func New(cfg config.Config, users *service.UserService, groups *service.GroupService,
 	roles *service.RoleService, providers *service.ProviderService,
 	datasources *service.DataSourceService, datasets *service.DatasetService,
-	conversations *service.ConversationService,
+	agents *service.AgentService, conversations *service.ConversationService,
 	memories *service.MemoryService, notes *service.NoteService,
 	signIn *service.SignIn, session *auth.Session) *API {
 	return &API{
 		cfg: cfg, users: users, groups: groups, roles: roles, providers: providers,
-		datasources: datasources, datasets: datasets, conversations: conversations,
-		memories: memories, notes: notes,
+		datasources: datasources, datasets: datasets, agents: agents,
+		conversations: conversations,
+		memories:      memories, notes: notes,
 		signIn: signIn, session: session, startedAt: time.Now(),
 	}
 }
@@ -139,6 +141,17 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("DELETE /api/datasets/{datasetID}", a.requireAuth(a.handleDeleteDataset))
 	mux.Handle("GET /api/datasets/{datasetID}/grants", a.requireAuth(a.handleListDatasetGrants))
 	mux.Handle("PUT /api/datasets/{datasetID}/grants", a.requireAuth(a.handleSetDatasetGrants))
+
+	// A saved way of working. An agent belongs to whoever wrote it, and a thread started from one
+	// copies its configuration rather than pointing at it — `docs/agent.md`.
+	mux.Handle("GET /api/tools", a.requireAuth(a.handleListTools))
+	mux.Handle("GET /api/agents", a.requireAuth(a.handleListAgents))
+	mux.Handle("POST /api/agents", a.requireAuth(a.handleCreateAgent))
+	mux.Handle("GET /api/agents/{agentID}", a.requireAuth(a.handleGetAgent))
+	mux.Handle("PATCH /api/agents/{agentID}", a.requireAuth(a.handleUpdateAgent))
+	mux.Handle("DELETE /api/agents/{agentID}", a.requireAuth(a.handleDeleteAgent))
+	mux.Handle("POST /api/agents/{agentID}/conversations",
+		a.requireAuth(a.handleStartAgentConversation))
 
 	mux.Handle("GET /api/conversations", a.requireAuth(a.handleListConversations))
 	mux.Handle("POST /api/conversations", a.requireAuth(a.handleCreateConversation))

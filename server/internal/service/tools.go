@@ -41,6 +41,10 @@ type ToolRuntime struct {
 	// puts the tools in, because that order is a cache prefix.
 	Disclosed map[string]domain.ToolDisclosure
 	Schemas   map[string]domain.ToolSpec
+	// Tools is the catalogue this run actually holds: the whole registry narrowed to the
+	// conversation's allowlist and to whether it may ask. The prompt, the request and the two
+	// checks a call goes through all read this one value.
+	Tools *ToolRegistry
 }
 
 type runtimeKey struct{}
@@ -74,6 +78,11 @@ type ToolRegistry struct {
 	// in the prompt: harness first, then the domains as the composition root listed them.
 	order []string
 	text  map[string]string
+	// providers is every provider that contributed a tool, in registration order. It is the order
+	// a person choosing tools sees them in, which is why it is not the alphabetical order of the
+	// names: data work reads memory, notes, connections, datasets, the way the composition root
+	// writes them down.
+	providers []string
 }
 
 // HarnessTools is what a run needs in order to be a run at all: asking a person a question, and
@@ -105,10 +114,12 @@ func NewToolRegistry(harness []agent.Tool, providers ...agent.Provider) *ToolReg
 		registry.add("harness", tool)
 		registry.always[tool.Name()] = true
 	}
+	registry.providers = append(registry.providers, "harness")
 	for _, provider := range providers {
 		for _, tool := range provider.Tools() {
 			registry.add(provider.Name(), tool)
 		}
+		registry.providers = append(registry.providers, provider.Name())
 		if text := strings.TrimSpace(provider.Instructions()); text != "" {
 			if _, seen := registry.text[provider.Name()]; !seen {
 				registry.order = append(registry.order, provider.Name())
@@ -129,6 +140,102 @@ func (r *ToolRegistry) add(from string, tool agent.Tool) {
 	r.tools[tool.Name()] = tool
 	r.provider[tool.Name()] = from
 	r.names = append(r.names, tool.Name())
+}
+
+// For is this registry narrowed to the tools one agent allows, which is the registry a run holds
+// when the conversation it is running was started from an agent.
+//
+// Nil means the agent did not narrow anything, so every domain tool is offered. An empty list means
+// it narrowed them to nothing, which is a real answer for an agent that is only a way of talking.
+// The harness's own two are not part of that list, because they are not capabilities an author
+// chooses between — `tool_schema` is how the deferred catalogue works at all, and `ask_user` exists
+// only when the run may ask a person. `asks` is therefore a parameter rather than something the
+// caller could forget: removing the tool from one place and leaving it in the other is a prompt
+// teaching a model to call what it will be refused.
+//
+// A name no longer in the registry is dropped rather than refused. A domain removed from a
+// deployment must not make every agent that mentioned it unusable; the call is impossible either
+// way, and the agent is still a valid set of instructions.
+func (r *ToolRegistry) For(names []string, asks bool) *ToolRegistry {
+	all := names == nil
+	wanted := make(map[string]bool, len(names))
+	for _, name := range names {
+		wanted[name] = true
+	}
+	narrow := &ToolRegistry{
+		tools:    make(map[string]agent.Tool, len(r.tools)),
+		always:   map[string]bool{},
+		provider: map[string]string{},
+		text:     map[string]string{},
+	}
+	for _, name := range r.names {
+		from := r.provider[name]
+		if from == "harness" {
+			// `ask_user` is the one harness tool a run can be without; `tool_schema` is not.
+			if name == "ask_user" && !asks {
+				continue
+			}
+		} else if !all && !wanted[name] {
+			continue
+		}
+		narrow.add(from, r.tools[name])
+		if r.always[name] {
+			narrow.always[name] = true
+		}
+	}
+	// A provider's section survives only when one of its tools does. A paragraph about memory in a
+	// conversation with no memory tools is the prompt talking about something that is not there.
+	for _, provider := range r.providers {
+		included := false
+		for _, name := range narrow.names {
+			if narrow.provider[name] == provider {
+				included = true
+				break
+			}
+		}
+		if !included {
+			continue
+		}
+		narrow.providers = append(narrow.providers, provider)
+		if text, ok := r.text[provider]; ok {
+			narrow.text[provider] = text
+			narrow.order = append(narrow.order, provider)
+		}
+	}
+	return narrow
+}
+
+// Listing is the catalogue as a person reads it: the domain tools, grouped by the domain that
+// wrote them, in registration order. The harness's two are left out because they are not choices —
+// one is how the catalogue itself is read, the other is decided by whether the run can ask.
+func (r *ToolRegistry) Listing() []domain.ToolInfo {
+	items := make([]domain.ToolInfo, 0, len(r.names))
+	for _, provider := range r.providers {
+		if provider == "harness" {
+			continue
+		}
+		for _, name := range r.names {
+			if r.provider[name] != provider {
+				continue
+			}
+			tool := r.tools[name]
+			items = append(items, domain.ToolInfo{
+				Name:        name,
+				Description: tool.Description(),
+				Provider:    provider,
+				Icon:        agent.ToolAppearance(tool).Icon,
+			})
+		}
+	}
+	return items
+}
+
+// DomainTool says whether a name is a capability a domain offered. It is the check an agent's
+// allowlist is validated against: the harness's tools are not a choice, so an author cannot name
+// one and then wonder why it is not in the list.
+func (r *ToolRegistry) DomainTool(name string) bool {
+	_, known := r.tools[name]
+	return known && r.provider[name] != "harness"
 }
 
 // Visible says whether a call may be made: offered from the start, or read this run.

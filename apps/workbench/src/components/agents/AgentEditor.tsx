@@ -1,0 +1,863 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  Button,
+  Field,
+  IconButton,
+  Input,
+  Modal,
+  Select,
+  Spinner,
+  Toggle,
+} from '@console/components/ui'
+import {
+  ArrowLeftIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  CloseIcon,
+  PlusIcon,
+  TrashIcon,
+} from '@console/components/icons'
+import { useI18n } from '@console/i18n'
+import type { MessageKey } from '@console/i18n/locales'
+import { ApiError, api } from '@console/lib/api'
+import { useAuth } from '@console/state/auth'
+import { useToast } from '@console/state/toast'
+import type {
+  Agent,
+  AgentPayload,
+  Provider,
+  ReasoningEffort,
+  ToolInfo,
+} from '@console/types'
+import AgentGlyph, { AGENT_ICONS } from './AgentGlyph'
+import ToolGlyph from '../ToolGlyph'
+
+const MAX_STARTERS = 4
+const MAX_PROMPT = 32000
+
+// The domains are a fixed vocabulary, so their headings can be translated; a tool's name and
+// sentence cannot, because they belong to the domain that wrote the tool. This table is headings,
+// not tool knowledge.
+const DOMAIN_LABELS: Record<string, MessageKey> = {
+  memory: 'agents.domain.memory',
+  notes: 'agents.domain.notes',
+  datasources: 'agents.domain.datasources',
+  datasets: 'agents.domain.datasets',
+}
+
+interface FormState {
+  name: string
+  description: string
+  icon: string
+  providerId: string
+  modelId: string
+  contextWindow: number
+  reasoningEffort: ReasoningEffort
+  systemPrompt: string
+  // A switch, not a list, because "every tool" and "no tools" are different answers and a list
+  // cannot say both. Off, `tools` is the exact allowlist.
+  toolsAll: boolean
+  tools: string[]
+  asks: boolean
+  starters: string[]
+}
+
+interface Props {
+  agentId?: string
+  providers: Provider[]
+  onDirtyChange: (dirty: boolean) => void
+  onSaved: (agent: Agent) => void
+  onDeleted: () => void
+  onStartChat: (conversationId: string) => void
+  onBack: () => void
+}
+
+const emptyForm = (): FormState => ({
+  name: '',
+  description: '',
+  icon: 'robot',
+  providerId: '',
+  modelId: '',
+  contextWindow: 0,
+  reasoningEffort: '',
+  systemPrompt: '',
+  toolsAll: true,
+  tools: [],
+  asks: true,
+  starters: [],
+})
+
+function formOf(agent: Agent): FormState {
+  return {
+    name: agent.name,
+    description: agent.description,
+    icon: agent.icon || 'robot',
+    providerId: agent.providerId,
+    modelId: agent.modelId,
+    contextWindow: agent.contextWindow,
+    reasoningEffort: agent.reasoningEffort,
+    systemPrompt: agent.systemPrompt,
+    toolsAll: agent.tools === null,
+    tools: agent.tools ?? [],
+    asks: agent.asks,
+    starters: agent.starters ?? [],
+  }
+}
+
+function payloadOf(form: FormState): AgentPayload {
+  return {
+    name: form.name.trim(),
+    description: form.description.trim(),
+    icon: form.icon,
+    providerId: form.providerId,
+    modelId: form.modelId,
+    contextWindow: form.contextWindow,
+    reasoningEffort: form.reasoningEffort,
+    systemPrompt: form.systemPrompt.trim(),
+    tools: form.toolsAll ? null : form.tools,
+    asks: form.asks,
+    starters: form.starters.map((starter) => starter.trim()).filter(Boolean),
+  }
+}
+
+/**
+ * The editor half of the master-detail page. It is one scrolling column of sections — identity,
+ * model, instructions, tools, starters, advanced — with a sticky bar naming the agent and a strip
+ * of section links under it. The order is LibreChat's builder; the routes are ours, so a thread of
+ * editing survives treating the agent list as a list rather than a combo box.
+ */
+export default function AgentEditor({
+  agentId,
+  providers,
+  onDirtyChange,
+  onSaved,
+  onDeleted,
+  onStartChat,
+  onBack,
+}: Props) {
+  const { t, errorText } = useI18n()
+  const { can } = useAuth()
+  const { push } = useToast()
+  const queryClient = useQueryClient()
+  const creating = !agentId
+
+  const agentQuery = useQuery({
+    queryKey: ['agent', agentId],
+    queryFn: () => api.getAgent(agentId!),
+    enabled: Boolean(agentId),
+  })
+  const toolsQuery = useQuery({
+    queryKey: ['tools'],
+    queryFn: api.listTools,
+    staleTime: 5 * 60 * 1000,
+  })
+  const agent = agentQuery.data?.agent
+
+  const [form, setForm] = useState<FormState>(emptyForm)
+  const [baseline, setBaseline] = useState<string | null>(null)
+  const [touched, setTouched] = useState(false)
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  // Which tool groups are folded. All open on arrival: the list is short enough to scan, and a
+  // group that started closed is a capability somebody never learns exists.
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
+
+  // What the server last said is the form's starting point. A copy rather than a binding: while
+  // the form is being edited the row is not the truth, and treating it as one would undo typing
+  // as soon as anything refetched. It runs when the editor arrives at an agent, not whenever the
+  // row's version moves — a save writes the form itself, and a refetch in another tab must not
+  // erase what this one is typing.
+  useEffect(() => {
+    if (!agent) return
+    const next = formOf(agent)
+    setForm(next)
+    setBaseline(JSON.stringify(next))
+    setTouched(false)
+    setErrors({})
+  }, [agent?.id])
+
+  // A new agent is a blank form, even if the same component was showing an old one a moment ago.
+  useEffect(() => {
+    if (agentId) return
+    setForm(emptyForm())
+    setBaseline(null)
+    setTouched(false)
+    setErrors({})
+  }, [agentId])
+
+  const choices = useMemo(() => {
+    const rows: { provider: Provider; model: Provider['models'][number] }[] = []
+    for (const provider of providers) {
+      if (!provider.enabled) continue
+      for (const model of provider.models) {
+        if (model.enabled) rows.push({ provider, model })
+      }
+    }
+    return rows
+  }, [providers])
+
+  const providerChoices = useMemo(() => {
+    const seen = new Set<string>()
+    return choices
+      .filter((choice) => {
+        if (seen.has(choice.provider.id)) return false
+        seen.add(choice.provider.id)
+        return true
+      })
+      .map((choice) => choice.provider)
+  }, [choices])
+
+  // A new agent starts on the first model available, with the largest window — the same defaults a
+  // blank chat uses. This does not mark the form dirty: nobody typed it.
+  useEffect(() => {
+    if (agentId || form.providerId || choices.length === 0) return
+    const first = choices[0]
+    setForm((current) => ({
+      ...current,
+      providerId: first.provider.id,
+      modelId: first.model.id,
+      contextWindow: first.model.contextWindows.at(-1)?.value ?? 0,
+      reasoningEffort: first.model.reasoningEfforts[0] ?? '',
+    }))
+  }, [agentId, choices, form.providerId])
+
+  const currentProvider = providers.find((provider) => provider.id === form.providerId)
+  const models = useMemo(
+    () => (currentProvider?.models ?? []).filter((model) => model.enabled),
+    [currentProvider],
+  )
+  const currentModel = models.find((model) => model.id === form.modelId)
+  const contextOptions = currentModel?.contextWindows ?? []
+  const effortOptions = currentModel?.reasoningEfforts ?? []
+
+  const groups = useMemo(() => {
+    const order: string[] = []
+    const byProvider: Record<string, ToolInfo[]> = {}
+    for (const tool of toolsQuery.data?.items ?? []) {
+      if (!byProvider[tool.provider]) {
+        byProvider[tool.provider] = []
+        order.push(tool.provider)
+      }
+      byProvider[tool.provider].push(tool)
+    }
+    return order.map((provider) => ({ provider, items: byProvider[provider] }))
+  }, [toolsQuery.data])
+  const allToolNames = useMemo(
+    () => groups.flatMap((group) => group.items.map((tool) => tool.name)),
+    [groups],
+  )
+  const selectedTools = new Set(form.tools)
+
+  const dirty = creating ? touched : baseline !== null && JSON.stringify(form) !== baseline
+
+  useEffect(() => {
+    onDirtyChange(dirty)
+  }, [dirty, onDirtyChange])
+
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
+
+  const patch = (fields: Partial<FormState>) => {
+    setForm((current) => ({ ...current, ...fields }))
+    setTouched(true)
+    setErrors((current) => {
+      const next = { ...current }
+      for (const key of Object.keys(fields)) delete next[key]
+      return next
+    })
+  }
+
+  const chooseProvider = (providerId: string) => {
+    const provider = providers.find((item) => item.id === providerId)
+    const model = provider?.models.find((item) => item.enabled)
+    patch({
+      providerId,
+      modelId: model?.id ?? '',
+      contextWindow: model?.contextWindows.at(-1)?.value ?? 0,
+      reasoningEffort: model?.reasoningEfforts[0] ?? '',
+    })
+  }
+
+  const chooseModel = (modelId: string) => {
+    const model = models.find((item) => item.id === modelId)
+    patch({
+      modelId,
+      contextWindow: model?.contextWindows.at(-1)?.value ?? 0,
+      reasoningEffort: model?.reasoningEfforts[0] ?? '',
+    })
+  }
+
+  const toggleTool = (name: string) => {
+    const next = selectedTools.has(name)
+      ? form.tools.filter((tool) => tool !== name)
+      : [...form.tools, name]
+    patch({ tools: next })
+  }
+
+  const setAllTools = (all: boolean) => {
+    // Turning the master switch off starts from everything rather than nothing: an author is more
+    // often removing a few capabilities from the default than adding every one back by hand.
+    patch({
+      toolsAll: all,
+      tools: all ? [] : form.tools.length > 0 ? form.tools : allToolNames,
+    })
+  }
+
+  const setGroupTools = (names: string[], on: boolean) => {
+    const next = new Set(form.tools)
+    for (const name of names) {
+      if (on) next.add(name)
+      else next.delete(name)
+    }
+    patch({ tools: [...next] })
+  }
+
+  const toggleGroup = (provider: string) => {
+    setCollapsedGroups((current) => ({ ...current, [provider]: !current[provider] }))
+  }
+
+  const addStarter = () => {
+    if (form.starters.length >= MAX_STARTERS) return
+    patch({ starters: [...form.starters, ''] })
+  }
+
+  const setStarter = (index: number, value: string) => {
+    patch({ starters: form.starters.map((starter, at) => (at === index ? value : starter)) })
+  }
+
+  const removeStarter = (index: number) => {
+    patch({ starters: form.starters.filter((_, at) => at !== index) })
+  }
+
+  const save = useMutation({
+    mutationFn: () => {
+      const payload = payloadOf(form)
+      if (agentId) {
+        return api.updateAgent(agentId, { ...payload, expectedVersion: agent?.version ?? 0 })
+      }
+      return api.createAgent(payload)
+    },
+    onSuccess: (result) => {
+      const next = formOf(result.agent)
+      const signature = JSON.stringify(next)
+      queryClient.setQueryData(['agent', result.agent.id], { agent: result.agent })
+      queryClient.invalidateQueries({ queryKey: ['agents'] })
+      setForm(next)
+      setBaseline(signature)
+      setTouched(false)
+      setErrors({})
+      push('success', t('agents.saved'), result.agent.name)
+      onSaved(result.agent)
+    },
+    onError: (failure) => {
+      if (failure instanceof ApiError) {
+        setErrors(failure.fields)
+        push('error', t('agents.saveFailed'), failure.message)
+        return
+      }
+      push('error', t('agents.saveFailed'), errorText(failure))
+    },
+  })
+
+  const start = useMutation({
+    mutationFn: () => api.startAgentConversation(agentId!),
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ['conversations'] })
+      onStartChat(result.conversation.id)
+    },
+    onError: (failure) => push('error', t('agents.startChat'), errorText(failure)),
+  })
+
+  const remove = useMutation({
+    mutationFn: () => api.deleteAgent(agentId!, agent?.version ?? 0),
+    onSuccess: () => {
+      queryClient.removeQueries({ queryKey: ['agent', agentId] })
+      queryClient.invalidateQueries({ queryKey: ['agents'] })
+      push('success', t('agents.deleted'), agent?.name)
+      setDeleteOpen(false)
+      onDeleted()
+    },
+    onError: (failure) => push('error', t('agents.delete'), errorText(failure)),
+  })
+
+  const jump = (section: string) => {
+    document.getElementById(`ag-${section}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  if (agentId && agentQuery.isPending) {
+    return (
+      <div className="ag-workspace">
+        <div className="wb-blank">
+          <Spinner />
+        </div>
+      </div>
+    )
+  }
+
+  if (agentId && agentQuery.isError) {
+    return (
+      <div className="ag-workspace ag-empty-main">
+        <span className="ag-empty-glyph">
+          <AgentGlyph icon="compass" size={26} />
+        </span>
+        <h1 className="ag-empty-title">{t('agents.notFound')}</h1>
+        <Button variant="secondary" onClick={onBack}>
+          {t('agents.backToList')}
+        </Button>
+      </div>
+    )
+  }
+
+  const providerName = currentProvider?.name ?? ''
+  const modelName = currentModel?.displayName || currentModel?.id || form.modelId
+  const meta = [providerName, modelName].filter(Boolean).join(' · ')
+
+  const sections = [
+    { id: 'identity', label: t('agents.identity') },
+    { id: 'model', label: t('agents.model') },
+    { id: 'instructions', label: t('agents.instructions') },
+    { id: 'tools', label: t('agents.tools') },
+    { id: 'starters', label: t('agents.starters') },
+    { id: 'advanced', label: t('agents.advanced') },
+  ]
+
+  const canSave =
+    form.name.trim() !== '' &&
+    form.providerId !== '' &&
+    form.modelId !== '' &&
+    (creating ? can('ai:agents:create') : true)
+
+  return (
+    <div className="ag-workspace">
+      <header className="ag-header">
+        <div className="ag-header-inner">
+        <button type="button" className="ag-back" aria-label={t('agents.backToList')} onClick={onBack}>
+          <ArrowLeftIcon size={17} />
+        </button>
+        <span className="ag-header-glyph">
+          <AgentGlyph icon={form.icon} size={18} />
+        </span>
+        <div className="ag-header-text">
+          <input
+            className="ag-name-input"
+            value={form.name}
+            placeholder={t('agents.namePlaceholder')}
+            aria-label={t('agents.name')}
+            maxLength={80}
+            spellCheck={false}
+            onChange={(event) => patch({ name: event.target.value })}
+          />
+          <p className={`ag-header-meta${errors.name ? ' ag-header-error' : ''}`}>
+            {errors.name || meta}
+          </p>
+        </div>
+        {dirty ? <span className="ag-dirty">{t('agents.unsaved')}</span> : null}
+        <div className="ag-header-actions">
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!agentId || !agent || dirty || start.isPending}
+            title={dirty || creating ? t('agents.startChatHint') : undefined}
+            onClick={() => start.mutate()}
+          >
+            {t('agents.startChat')}
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            loading={save.isPending}
+            disabled={!dirty || !canSave}
+            onClick={() => save.mutate()}
+          >
+            {t('agents.save')}
+          </Button>
+        </div>
+        </div>
+      </header>
+
+      <nav className="ag-toc" aria-label={t('agents.sections')}>
+        <div className="ag-toc-inner">
+          {sections.map((section) => (
+            <button
+              key={section.id}
+              type="button"
+              className="ag-toc-item"
+              onClick={() => jump(section.id)}
+            >
+              {section.label}
+            </button>
+          ))}
+        </div>
+      </nav>
+
+      <div className="ag-scroll">
+        <div className="ag-column">
+          <section id="ag-identity" className="ag-section">
+            <header className="ag-section-head">
+              <h2 className="ag-section-title">{t('agents.identity')}</h2>
+              <p className="ag-section-hint">{t('agents.descriptionPlaceholder')}</p>
+            </header>
+
+            <Field label={t('agents.icon')}>
+              <div className="ag-icon-row" role="radiogroup" aria-label={t('agents.icon')}>
+                {AGENT_ICONS.map((icon) => (
+                  <button
+                    key={icon}
+                    type="button"
+                    role="radio"
+                    aria-checked={form.icon === icon}
+                    aria-label={icon}
+                    className={`ag-icon-choice${form.icon === icon ? ' ag-icon-choice-on' : ''}`}
+                    onClick={() => patch({ icon })}
+                  >
+                    <AgentGlyph icon={icon} size={16} />
+                  </button>
+                ))}
+              </div>
+            </Field>
+
+            <Field
+              label={t('agents.description')}
+              htmlFor="ag-description"
+              error={errors.description}
+            >
+              <Input
+                id="ag-description"
+                value={form.description}
+                onChange={(event) => patch({ description: event.target.value })}
+                placeholder={t('agents.descriptionPlaceholder')}
+                maxLength={500}
+              />
+            </Field>
+          </section>
+
+          <section id="ag-model" className="ag-section">
+            <header className="ag-section-head">
+              <h2 className="ag-section-title">{t('agents.model')}</h2>
+              <p className="ag-section-hint">{t('agents.modelHint')}</p>
+            </header>
+
+            {providerChoices.length === 0 ? (
+              <p className="ag-note">{t('workbench.noModels')}</p>
+            ) : (
+              <>
+                <div className="ag-grid">
+                  <Field
+                    label={t('agents.provider')}
+                    htmlFor="ag-provider"
+                    error={errors.providerId}
+                  >
+                    <Select
+                      id="ag-provider"
+                      value={form.providerId}
+                      invalid={Boolean(errors.providerId)}
+                      onChange={(event) => chooseProvider(event.target.value)}
+                    >
+                      {providerChoices.map((provider) => (
+                        <option key={provider.id} value={provider.id}>
+                          {provider.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+
+                  <Field label={t('agents.modelId')} htmlFor="ag-model-id" error={errors.modelId}>
+                    <Select
+                      id="ag-model-id"
+                      value={form.modelId}
+                      invalid={Boolean(errors.modelId)}
+                      onChange={(event) => chooseModel(event.target.value)}
+                    >
+                      {models.map((model) => (
+                        <option key={model.id} value={model.id}>
+                          {model.displayName || model.id}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+
+                  {contextOptions.length > 0 ? (
+                    <Field
+                      label={t('agents.contextWindow')}
+                      htmlFor="ag-context"
+                      error={errors.contextWindow}
+                    >
+                      <Select
+                        id="ag-context"
+                        value={String(form.contextWindow)}
+                        onChange={(event) =>
+                          patch({ contextWindow: Number(event.target.value) })
+                        }
+                      >
+                        {contextOptions.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label || option.value}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                  ) : null}
+
+                  {effortOptions.length > 0 ? (
+                    <Field
+                      label={t('agents.reasoningEffort')}
+                      htmlFor="ag-effort"
+                      error={errors.reasoningEffort}
+                    >
+                      <Select
+                        id="ag-effort"
+                        value={form.reasoningEffort}
+                        onChange={(event) =>
+                          patch({ reasoningEffort: event.target.value as ReasoningEffort })
+                        }
+                      >
+                        {effortOptions.map((option) => (
+                          <option key={option} value={option}>
+                            {option}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                  ) : null}
+                </div>
+              </>
+            )}
+          </section>
+
+          <section id="ag-instructions" className="ag-section">
+            <header className="ag-section-head">
+              <h2 className="ag-section-title">{t('agents.instructions')}</h2>
+              <p className="ag-section-hint">{t('agents.instructionsHint')}</p>
+            </header>
+            <textarea
+              className="input ag-textarea"
+              value={form.systemPrompt}
+              rows={12}
+              maxLength={MAX_PROMPT}
+              placeholder={t('agents.instructionsPlaceholder')}
+              aria-label={t('agents.instructions')}
+              onChange={(event) => patch({ systemPrompt: event.target.value })}
+            />
+            <p className="ag-counter">
+              {form.systemPrompt.length} / {MAX_PROMPT}
+            </p>
+          </section>
+
+          <section id="ag-tools" className="ag-section">
+            <header className="ag-section-head">
+              <h2 className="ag-section-title">{t('agents.tools')}</h2>
+              <p className="ag-section-hint">{t('agents.toolsHint')}</p>
+            </header>
+
+            <div className="ag-switch-row">
+              <div className="ag-switch-text">
+                <p className="ag-switch-title">{t('agents.toolsAll')}</p>
+                <p className="ag-switch-hint">
+                  {form.toolsAll
+                    ? t('agents.toolsAllHint')
+                    : t('agents.toolsSelected', {
+                        count: form.tools.length,
+                        total: allToolNames.length,
+                      })}
+                </p>
+              </div>
+              <Toggle checked={form.toolsAll} onChange={setAllTools} label={t('agents.toolsAll')} />
+            </div>
+            {errors.tools ? <p className="field-error">{errors.tools}</p> : null}
+
+            {!form.toolsAll ? (
+              toolsQuery.isPending ? (
+                <div className="ag-tools-loading">
+                  <Spinner />
+                </div>
+              ) : (
+                groups.map((group) => {
+                  const names = group.items.map((tool) => tool.name)
+                  const selectedCount = names.filter((name) => selectedTools.has(name)).length
+                  const all = selectedCount === names.length
+                  const partial = selectedCount > 0 && !all
+                  const folded = Boolean(collapsedGroups[group.provider])
+                  const label = DOMAIN_LABELS[group.provider]
+                    ? t(DOMAIN_LABELS[group.provider])
+                    : group.provider
+                  return (
+                    <div
+                      key={group.provider}
+                      className={`ag-tool-group${folded ? ' ag-tool-group-closed' : ''}`}
+                    >
+                      <div className="ag-tool-group-head">
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={all ? true : partial ? 'mixed' : false}
+                          aria-label={label}
+                          title={all ? t('agents.toolsClear') : t('agents.toolsSelectAll')}
+                          className={`ag-group-check${all ? ' ag-group-check-on' : ''}${
+                            partial ? ' ag-group-check-partial' : ''
+                          }`}
+                          onClick={() => setGroupTools(names, !all)}
+                        >
+                          {all ? (
+                            <CheckIcon size={11} />
+                          ) : partial ? (
+                            <span className="ag-group-dash" />
+                          ) : null}
+                        </button>
+                        <button
+                          type="button"
+                          className="ag-group-toggle"
+                          aria-expanded={!folded}
+                          onClick={() => toggleGroup(group.provider)}
+                        >
+                          <span className="ag-tool-group-title">{label}</span>
+                          <span className="ag-tool-group-count">
+                            {selectedCount}/{names.length}
+                          </span>
+                          <ChevronDownIcon
+                            size={12}
+                            className={`ag-group-chevron${folded ? ' ag-group-chevron-closed' : ''}`}
+                          />
+                        </button>
+                      </div>
+                      {!folded ? (
+                        <div className="ag-tool-grid">
+                          {group.items.map((tool) => {
+                            const on = selectedTools.has(tool.name)
+                            return (
+                              <button
+                                key={tool.name}
+                                type="button"
+                                role="switch"
+                                aria-checked={on}
+                                className={`ag-tool${on ? ' ag-tool-on' : ''}`}
+                                onClick={() => toggleTool(tool.name)}
+                              >
+                                <span className="ag-tool-icon">
+                                  <ToolGlyph name={tool.icon} />
+                                </span>
+                                <span className="ag-tool-body">
+                                  <span className="ag-tool-name">{tool.name}</span>
+                                  <span className="ag-tool-desc">{tool.description}</span>
+                                </span>
+                                <span className="ag-tool-check">
+                                  {on ? <CheckIcon size={13} /> : null}
+                                </span>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      ) : null}
+                    </div>
+                  )
+                })
+              )
+            ) : null}
+          </section>
+
+          <section id="ag-starters" className="ag-section">
+            <header className="ag-section-head">
+              <h2 className="ag-section-title">{t('agents.starters')}</h2>
+              <p className="ag-section-hint">{t('agents.startersHint')}</p>
+            </header>
+            <div className="ag-starter-list">
+              {form.starters.map((starter, index) => (
+                <div className="ag-starter" key={index}>
+                  <Input
+                    value={starter}
+                    placeholder={t('agents.starterPlaceholder')}
+                    maxLength={200}
+                    aria-label={`${t('agents.starters')} ${index + 1}`}
+                    onChange={(event) => setStarter(index, event.target.value)}
+                  />
+                  <IconButton
+                    label={t('agents.removeStarter')}
+                    onClick={() => removeStarter(index)}
+                  >
+                    <CloseIcon size={14} />
+                  </IconButton>
+                </div>
+              ))}
+            </div>
+            {form.starters.length < MAX_STARTERS ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<PlusIcon size={13} />}
+                onClick={addStarter}
+              >
+                {t('agents.addStarter')}
+              </Button>
+            ) : null}
+            {errors.starters ? <p className="field-error">{errors.starters}</p> : null}
+          </section>
+
+          <section id="ag-advanced" className="ag-section">
+            <header className="ag-section-head">
+              <h2 className="ag-section-title">{t('agents.advanced')}</h2>
+            </header>
+            <div className="ag-switch-row">
+              <div className="ag-switch-text">
+                <p className="ag-switch-title">{t('agents.asks')}</p>
+                <p className="ag-switch-hint">{t('agents.asksHint')}</p>
+              </div>
+              <Toggle
+                checked={form.asks}
+                onChange={(checked) => patch({ asks: checked })}
+                label={t('agents.asks')}
+              />
+            </div>
+
+            {agentId && agent ? (
+              <div className="ag-danger">
+                <div className="ag-switch-text">
+                  <p className="ag-danger-title">{t('agents.delete')}</p>
+                  <p className="ag-switch-hint">{t('agents.deleteDescription')}</p>
+                </div>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  icon={<TrashIcon size={13} />}
+                  disabled={save.isPending || remove.isPending}
+                  onClick={() => setDeleteOpen(true)}
+                >
+                  {t('agents.delete')}
+                </Button>
+              </div>
+            ) : null}
+          </section>
+        </div>
+      </div>
+
+      <Modal
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        title={t('agents.deleteTitle')}
+        description={t('agents.deleteDescription')}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDeleteOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              loading={remove.isPending}
+              onClick={() => remove.mutate()}
+            >
+              {t('agents.delete')}
+            </Button>
+          </>
+        }
+      >
+        <p className="ag-modal-name">{agent?.name}</p>
+      </Modal>
+    </div>
+  )
+}

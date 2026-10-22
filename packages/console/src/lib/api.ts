@@ -1,4 +1,6 @@
 import type {
+  Agent,
+  AgentPayload,
   AuthConfig,
   CreateDataSourcePayload,
   CreateGroupPayload,
@@ -32,6 +34,7 @@ import type {
   Permission,
   RoleInfo,
   TestDataSourcePayload,
+  ToolInfo,
   UpdateDataSourcePayload,
   UpdateGroupPayload,
   UpdateProviderPayload,
@@ -343,6 +346,35 @@ export const api = {
 
   deleteNote: (conversationId: string, id: string) =>
     request<void>(`/conversations/${conversationId}/notes/${id}`, { method: 'DELETE' }),
+
+  // A saved way of working. The tool catalogue comes from the registry rather than a table kept
+  // in this page: a page's copy of what a tool does would be somebody else's knowledge, and the
+  // one place that knows what a tool means is the domain that wrote it.
+  listTools: () => request<{ items: ToolInfo[] }>('/tools'),
+
+  listAgents: () => request<{ items: Agent[] }>('/agents'),
+
+  getAgent: (id: string) => request<{ agent: Agent }>(`/agents/${id}`),
+
+  createAgent: (payload: AgentPayload) =>
+    request<{ agent: Agent }>('/agents', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateAgent: (id: string, payload: AgentPayload & { expectedVersion: number }) =>
+    request<{ agent: Agent }>(`/agents/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteAgent: (id: string, version: number) =>
+    request<void>(`/agents/${id}${toQuery({ version })}`, { method: 'DELETE' }),
+
+  // The thread copies the agent's configuration here, on the server: the page cannot be the
+  // place that decides what a thread was made from.
+  startAgentConversation: (id: string) =>
+    request<{ conversation: Conversation }>(`/agents/${id}/conversations`, { method: 'POST' }),
 
   listConversations: (params?: { cursor?: string; limit?: number }) =>
     request<{ items: Conversation[]; nextCursor: string }>(

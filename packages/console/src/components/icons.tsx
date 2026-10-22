@@ -325,3 +325,33 @@ export const MinimizeIcon = (props: IconProps) => (
     <line x1="3" y1="21" x2="10" y2="14" />
   </Svg>
 )
+
+// An agent is a saved way of working rather than a person, so it is drawn as the thing that
+// works: a small machine with a face. The name is a glyph, not the glyph itself.
+export const RobotIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <rect x="4" y="7" width="16" height="12" rx="3" />
+    <path d="M12 3v4" />
+    <circle cx="12" cy="3" r="1" />
+    <circle cx="9.2" cy="13" r="1.1" fill="currentColor" stroke="none" />
+    <circle cx="14.8" cy="13" r="1.1" fill="currentColor" stroke="none" />
+    <path d="M9 17h6" />
+  </Svg>
+)
+
+// The glyph an agent gets when it named none, and one of the palette's choices: a way of working
+// that is more than a prompt.
+export const SparklesIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M12 3.5 13.6 9 19 10.6 13.6 12.2 12 17.7 10.4 12.2 5 10.6 10.4 9z" />
+    <path d="M18.5 16.2l.7 2.1 2.1.7-2.1.7-.7 2.1-.7-2.1-2.1-.7 2.1-.7z" />
+  </Svg>
+)
+
+// A way of reading an agent list or a tool group when a heading is wanted but no picture is.
+export const CompassIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="m15.4 8.6-2.1 4.7-4.7 2.1 2.1-4.7z" />
+  </Svg>
+)

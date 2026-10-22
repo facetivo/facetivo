@@ -40,6 +40,10 @@ type CreateConversationInput struct {
 	ContextWindow   int                    `json:"contextWindow"`
 	ReasoningEffort domain.ReasoningEffort `json:"reasoningEffort"`
 	SystemPrompt    string                 `json:"systemPrompt"`
+	// AgentID starts the thread from a saved agent. When it is set the configuration above is
+	// ignored and copied from the agent: one body cannot say both what the agent is and what the
+	// thread should be instead.
+	AgentID string `json:"agentId"`
 }
 
 type UpdateConversationInput struct {
@@ -98,35 +102,83 @@ func (s *ConversationService) Create(ctx context.Context, actor *domain.User, in
 		return nil, err
 	}
 
-	fields := map[string]string{}
-	providerID := strings.TrimSpace(in.ProviderID)
-	modelID := strings.TrimSpace(in.ModelID)
 	title := strings.TrimSpace(in.Title)
-	if providerID == "" {
-		fields["providerId"] = "Pick a provider."
-	}
-	if modelID == "" {
-		fields["modelId"] = "Pick a model."
-	}
-	if title == "" {
-		title = "New conversation"
-	}
-	if !in.ReasoningEffort.Valid() {
-		fields["reasoningEffort"] = "Unknown reasoning effort."
-	}
-	if len(fields) > 0 {
-		return nil, httpx.ValidationError(fields)
+	write := store.ConversationWrite{Asks: true}
+	if agentID := strings.TrimSpace(in.AgentID); agentID != "" {
+		// A thread from an agent is a copy, not a pointer: the run reads the conversation, and the
+		// conversation says which agent it was made from. Editing the agent tomorrow changes the
+		// next thread, never this one.
+		agent, err := s.agentFor(ctx, actor, agentID)
+		if err != nil {
+			return nil, err
+		}
+		if title == "" {
+			title = agent.Name
+		}
+		write = store.ConversationWrite{
+			Title:           title,
+			ProviderID:      agent.Provider,
+			ModelID:         agent.ModelID,
+			ContextWindow:   agent.ContextWindow,
+			ReasoningEffort: agent.ReasoningEffort,
+			SystemPrompt:    agent.SystemPrompt,
+			AgentID:         agent.ID,
+			AgentName:       agent.Name,
+			AgentVersion:    agent.Version,
+			Tools:           agent.Tools,
+			Asks:            agent.Asks,
+			Starters:        agent.Starters,
+		}
+	} else {
+		fields := map[string]string{}
+		providerID := strings.TrimSpace(in.ProviderID)
+		modelID := strings.TrimSpace(in.ModelID)
+		if providerID == "" {
+			fields["providerId"] = "Pick a provider."
+		}
+		if modelID == "" {
+			fields["modelId"] = "Pick a model."
+		}
+		if title == "" {
+			title = "New conversation"
+		}
+		if !in.ReasoningEffort.Valid() {
+			fields["reasoningEffort"] = "Unknown reasoning effort."
+		}
+		if len(fields) > 0 {
+			return nil, httpx.ValidationError(fields)
+		}
+		write = store.ConversationWrite{
+			Title: title, ProviderID: providerID, ModelID: modelID,
+			ContextWindow: in.ContextWindow, ReasoningEffort: in.ReasoningEffort,
+			SystemPrompt: strings.TrimSpace(in.SystemPrompt),
+			Asks:         true,
+		}
 	}
 
-	item, err := s.store.CreateConversation(ctx, actor.ID, store.ConversationWrite{
-		Title: title, ProviderID: providerID, ModelID: modelID,
-		ContextWindow: in.ContextWindow, ReasoningEffort: in.ReasoningEffort,
-		SystemPrompt: strings.TrimSpace(in.SystemPrompt),
-	})
+	item, err := s.store.CreateConversation(ctx, actor.ID, write)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, httpx.ValidationError(map[string]string{"providerId": "That provider no longer exists."})
 	}
 	return item, err
+}
+
+// agentFor is the ownership check a thread from an agent makes: an agent is somebody's, and a
+// person cannot start a thread from one they cannot see. It will read a grant as well when agents
+// are shared; today the only owner is the author.
+func (s *ConversationService) agentFor(ctx context.Context, actor *domain.User,
+	id string) (*domain.Agent, error) {
+	agent, err := s.store.GetAgent(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, httpx.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if agent.OwnerID != actor.ID {
+		return nil, httpx.ErrNotFound
+	}
+	return agent, nil
 }
 
 func (s *ConversationService) Update(ctx context.Context, actor *domain.User, id string, in UpdateConversationInput) (*domain.Conversation, error) {
@@ -410,7 +462,7 @@ func (s *ConversationService) Send(ctx context.Context, actor *domain.User, id, 
 		ReasoningEffort: string(conversation.ReasoningEffort),
 	}
 
-	runtime, err := s.newRuntime(ctx, id, actor)
+	runtime, err := s.newRuntime(ctx, conversation, actor)
 	if err != nil {
 		return nil, err
 	}
@@ -420,22 +472,28 @@ func (s *ConversationService) Send(ctx context.Context, actor *domain.User, id, 
 // newRuntime is one run's own state: what it has read the arguments of, and where to read
 // them. Disclosure lives for the run rather than the conversation — a turn starts with the
 // prompt's catalogue and reads what it needs.
-func (s *ConversationService) newRuntime(ctx context.Context, conversationID string,
+//
+// The registry is narrowed here, once, to the conversation's own allowlist and to whether it may
+// ask. Everything downstream — the prompt, the request's tools, the two checks a call goes
+// through — reads that one registry, so there is no second place for the answer to differ.
+func (s *ConversationService) newRuntime(ctx context.Context, conversation *domain.Conversation,
 	actor *domain.User) (ToolRuntime, error) {
 	// What this conversation may still call, and which turn the clock is on. Residency is the
 	// trade between two costs: a schema sent every step for a tool nobody calls, and a schema
 	// bought again every turn for one that is in use.
-	resident, turn, err := s.store.ResidentTools(ctx, conversationID, toolResidencyTurns)
+	resident, turn, err := s.store.ResidentTools(ctx, conversation.ID, toolResidencyTurns)
 	if err != nil {
 		return ToolRuntime{}, err
 	}
+	tools := s.tools.For(conversation.Tools, conversation.Asks)
 	return ToolRuntime{
 		Store:          s.store,
-		ConversationID: conversationID,
+		ConversationID: conversation.ID,
 		Actor:          actor,
 		Disclosed:      resident,
 		Turn:           turn,
-		Schemas:        s.tools.Schemas(),
+		Tools:          tools,
+		Schemas:        tools.Schemas(),
 	}, nil
 }
 
@@ -497,8 +555,9 @@ func (s *ConversationService) runSteps(ctx context.Context, conversation *domain
 		// Both are rebuilt every step, and only one of them can change: the request's tools follow
 		// what this run has read, while the prompt is the same text on every step — which is what
 		// makes it a prefix a provider can keep.
-		options.Tools = s.tools.Specs(rt.Disclosed)
-		system := agent.Prompt(conversation.SystemPrompt, s.tools.Catalogue(), s.tools.Instructions())
+		options.Tools = rt.Tools.Specs(rt.Disclosed)
+		system := agent.Prompt(conversation.SystemPrompt, rt.Tools.Catalogue(),
+			rt.Tools.Instructions(), conversation.Asks)
 
 		compacted, result, streamErr := s.streamStep(ctx, client, conversation, system, history, assistant, options, emit)
 		if compacted != nil {
@@ -560,7 +619,7 @@ func (s *ConversationService) Skip(ctx context.Context, actor *domain.User, id s
 	if err != nil {
 		return nil, err
 	}
-	runtime, err := s.newRuntime(ctx, id, actor)
+	runtime, err := s.newRuntime(ctx, conversation, actor)
 	if err != nil {
 		return nil, err
 	}
@@ -728,7 +787,7 @@ func (s *ConversationService) runTool(ctx context.Context, rt ToolRuntime, conve
 		return err
 	}
 
-	tool, ok := s.tools.Get(call.Name)
+	tool, ok := rt.Tools.Get(call.Name)
 	if !ok {
 		return s.finishTool(ctx, conversationID, recorded.ID, `{"error":"unknown tool"}`,
 			domain.ToolFailed, "unknown_tool")
@@ -738,7 +797,7 @@ func (s *ConversationService) runTool(ctx context.Context, rt ToolRuntime, conve
 	// get here — it is only offered what is visible — but a name it made up is answered rather
 	// than run, and this answer is the whole of what teaches it: the request's tools are the
 	// statement of what is callable, and the refusal says how to change that.
-	if !s.tools.Visible(call.Name, rt.Disclosed) {
+	if !rt.Tools.Visible(call.Name, rt.Disclosed) {
 		refusal, _ := json.Marshal(map[string]string{
 			"error": fmt.Sprintf("arguments not read: %q is not in this request yet. Read them once "+
 				"with tool_schema (name %q) and call again — it stays callable for several turns "+

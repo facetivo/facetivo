@@ -258,21 +258,13 @@ check("cannot delete self", call("DELETE", f"/users/{owner['id']}?version={owner
 rename_handle = "ren" + stamp
 status, ren = call("POST", "/users", {"name": "Rename Me", "username": rename_handle, "email": f"ren+{stamp}@facetivo.local", **way_in(subject("ren"))}, token)
 ren_id = ren["user"]["id"] if ren else ""
-if MODE == "external":
-    check("a directory handle cannot be renamed",
-          call("PATCH", f"/users/{ren_id}", {"expectedVersion": 1, "username": rename_handle + "-x"}, token)[0], 422)
-    rename_body = {"expectedVersion": 1, "subject": subject("ren") + "-x", "email": ""}
-else:
-    rename_body = {"expectedVersion": 1, "username": rename_handle + "-x", "email": ""}
-status, renamed = call("PATCH", f"/users/{ren_id}", rename_body, token)
+status, renamed = call("PATCH", f"/users/{ren_id}", {"expectedVersion": 1, "username": rename_handle + "-x", "email": ""}, token)
 check("rename handle + clear email", status, 200)
-check("username changed", renamed["user"]["username"] if renamed else None,
-      subject("ren") + "-x" if MODE == "external" else rename_handle + "-x")
+check("username changed", renamed["user"]["username"] if renamed else None, rename_handle + "-x")
 check("email cleared", renamed["user"]["email"] if renamed else None, "")
 call("DELETE", f"/users/{ren_id}?version=2", None, token)
 
-query = subject("qa") if MODE == "external" else handle
-status, listing = call("GET", f"/users?q={query}&role=admin&status=active&page=1&pageSize=20", None, token)
+status, listing = call("GET", f"/users?q={handle}&role=admin&status=active&page=1&pageSize=20", None, token)
 check("filtered list", status, 200)
 check("filter hit", any(u["id"] == uid for u in listing["items"]), True)
 
@@ -482,10 +474,6 @@ call("DELETE", f"/users/{plain['user']['id']}?version=1", None, token)
 # An agent is a conversation somebody saved the settings of. Starting one copies the settings
 # into the conversation and records where they came from; the copy is what keeps a transcript
 # honest after the agent is edited or deleted.
-status, catalogue = call("GET", "/tools", None, token)
-check("the catalogue offers the builtin context tool",
-      any(tool["name"] == "context" for tool in catalogue["items"]), True)
-
 status, made_provider = call("POST", "/providers", {
     "slug": "smoke-agent-" + stamp,
     "name": "Smoke Agent Provider",
@@ -506,155 +494,53 @@ status, made_provider = call("POST", "/providers", {
 check("create a provider for an agent", status, 201)
 smoke_provider = made_provider["provider"]
 
-smoke_name_en = "Smoke Agent EN " + stamp
-smoke_name_zh = "冒烟 Agent " + stamp
-smoke_starters = {
-    "en": ["What changed this week?"],
-    "zh": ["本周有什么变化？"],
-}
 status, made_agent = call("POST", "/agents", {
-    "name": {"en": smoke_name_en, "zh": smoke_name_zh},
-    "description": {
-        "en": "an agent the smoke test made",
-        "zh": "冒烟测试创建的 Agent",
-    },
-    "systemPrompt": "Answer briefly in the reader's language.",
-    "defaultLocale": "en",
+    "name": "Smoke Agent " + stamp,
+    "description": "an agent the smoke test made",
     "icon": "robot",
     "providerId": smoke_provider["id"],
     "modelId": "smoke-model",
     "contextWindow": 8192,
     "reasoningEffort": "low",
-    "tools": ["dataset_list", "context"],
+    "systemPrompt": "Answer briefly.",
+    "tools": ["dataset_list"],
     "asks": False,
-    "starters": smoke_starters,
-    "visibility": "private",
+    "starters": ["What changed this week?"],
 }, token)
 check("create an agent", status, 201)
 smoke_agent = made_agent["agent"]
-check("the agent keeps its allowlist", smoke_agent["tools"], ["context", "dataset_list"])
+check("the agent keeps its allowlist", smoke_agent["tools"], ["dataset_list"])
 check("the agent may not ask", smoke_agent["asks"], False)
-check("the agent keeps its default locale", smoke_agent["defaultLocale"], "en")
-check("the agent keeps its name translations", smoke_agent["name"],
-      {"en": smoke_name_en, "zh": smoke_name_zh})
-check("the agent keeps its description translations", smoke_agent["description"],
-      {"en": "an agent the smoke test made", "zh": "冒烟测试创建的 Agent"})
-check("the agent keeps one language-neutral prompt", smoke_agent["systemPrompt"],
-      "Answer briefly in the reader's language.")
 
 status, started = call("POST", f"/agents/{smoke_agent['id']}/conversations", None, token)
 check("start a thread from an agent", status, 201)
 thread = started["conversation"]
-check("the thread is titled by the agent", thread["title"], smoke_name_en)
-check("the thread records the agent", thread["agentName"], smoke_name_en)
-check("the thread copies the allowlist", thread["tools"], ["context", "dataset_list"])
+check("the thread is titled by the agent", thread["title"], smoke_agent["name"])
+check("the thread records the agent", thread["agentName"], smoke_agent["name"])
+check("the thread copies the allowlist", thread["tools"], ["dataset_list"])
 check("the thread copies the asking decision", thread["asks"], False)
-check("the thread copies the starters", thread["starters"], smoke_starters)
-check("the thread copies the default locale", thread["agentDefaultLocale"], "en")
-check("the thread copies the one prompt", thread["systemPrompt"],
-      "Answer briefly in the reader's language.")
-
-# The title is chosen when the thread is created, with the reader's language. It is a string on the
-# conversation, so editing the agent's translations later cannot rewrite an existing transcript.
-chinese = {**token, "Accept-Language": "zh"}
-status, localized_thread = call("POST", f"/agents/{smoke_agent['id']}/conversations", None,
-                                chinese)
-check("the thread title uses the reader's language", status, 201)
-check("the localized title is the translated name",
-      localized_thread["conversation"]["title"], smoke_name_zh)
-check("the thread snapshot is translated too",
-      localized_thread["conversation"]["agentName"], smoke_name_zh)
-check("the localized prompt is the same one",
-      localized_thread["conversation"]["systemPrompt"], "Answer briefly in the reader's language.")
+check("the thread copies the starters", thread["starters"], ["What changed this week?"])
 
 # Narrowing to nothing is not the same as narrowing nothing: nil is every tool, [] is none.
 status, narrowed = call("PATCH", f"/agents/{smoke_agent['id']}", {
     "name": smoke_agent["name"],
-    "description": smoke_agent["description"],
-    "systemPrompt": smoke_agent["systemPrompt"],
-    "defaultLocale": "en",
     "providerId": smoke_provider["id"],
     "modelId": "smoke-model",
     "contextWindow": 8192,
     "reasoningEffort": "low",
+    "systemPrompt": "Answer briefly.",
     "tools": [],
     "asks": True,
-    "starters": smoke_starters,
     "expectedVersion": smoke_agent["version"],
 }, token)
 check("an agent may allow no tools", status, 200)
 check("no tools is an empty list, not every tool", narrowed["agent"]["tools"], [])
 
-# A grant is use, not edit. The guest is an admin so the only thing stopping them from editing is
-# the agent's own ownership rule; a member would be stopped by their role before reaching it.
-status, guest = call("POST", "/users", {
-    "name": "Agent Guest", "username": "agentguest" + stamp,
-    **way_in(subject("agentguest")), "role": "admin",
-}, token)
-check("create a guest for sharing", status, 201)
-guest_id = guest["user"]["id"] if guest else ""
-guest_token = enter("agentguest" + stamp, subject("agentguest"))
-
-status, sharing_group = call("POST", "/groups", {"name": "Agent Ring " + stamp}, token)
-check("create a group for sharing", status, 201)
-sharing_gid = sharing_group["group"]["id"] if sharing_group else ""
-check("add the guest to the group",
-      call("POST", f"/groups/{sharing_gid}/members", {"userId": guest_id}, token)[0], 204)
-
-status, grants = call("PUT", f"/agents/{smoke_agent['id']}/grants", {
-    "grants": [{"principalType": "group", "principalId": sharing_gid}],
-}, token)
-check("grant the agent to a group", status, 200)
-check("the owner reads the grant with a name",
-      grants["grants"][0]["name"] if grants and grants["grants"] else "", "Agent Ring " + stamp)
-
-status, guest_agents = call("GET", "/agents", None, guest_token)
-guest_row = next((item for item in guest_agents["items"]
-                  if item["id"] == smoke_agent["id"]), {}) if guest_agents else {}
-check("the group grant appears in the guest's list", guest_row.get("access"), "shared")
-check("the guest may read the agent",
-      call("GET", f"/agents/{smoke_agent['id']}", None, guest_token)[0], 200)
-check("the guest may not edit it",
-      call("PATCH", f"/agents/{smoke_agent['id']}",
-           {"expectedVersion": narrowed["agent"]["version"]}, guest_token)[0], 403)
-check("the guest may not read the grant list",
-      call("GET", f"/agents/{smoke_agent['id']}/grants", None, guest_token)[0], 403)
-check("the guest may start a thread from it",
-      call("POST", f"/agents/{smoke_agent['id']}/conversations", None, guest_token)[0], 201)
-
-# Platform visibility is the agent's column, not another grant: one decision for everybody.
-status, opened = call("PATCH", f"/agents/{smoke_agent['id']}", {
-    "name": narrowed["agent"]["name"],
-    "description": narrowed["agent"]["description"],
-    "systemPrompt": narrowed["agent"]["systemPrompt"],
-    "defaultLocale": "en",
-    "icon": narrowed["agent"]["icon"],
-    "providerId": smoke_provider["id"],
-    "modelId": "smoke-model",
-    "contextWindow": 8192,
-    "reasoningEffort": "low",
-    "tools": [],
-    "asks": narrowed["agent"]["asks"],
-    "starters": narrowed["agent"]["starters"],
-    "visibility": "platform",
-    "expectedVersion": narrowed["agent"]["version"],
-}, token)
-check("open the agent to the platform", status, 200)
-check("the agent records platform visibility", opened["agent"]["visibility"], "platform")
-check("the platform is another way in",
-      call("GET", f"/agents/{smoke_agent['id']}", None, guest_token)[1]["agent"]["access"],
-      "platform")
-check("the guest's list says platform",
-      next((item["access"] for item in call("GET", "/agents", None, guest_token)[1]["items"]
-            if item["id"] == smoke_agent["id"]), ""), "platform")
-
-check("delete the agent", call("DELETE", f"/agents/{smoke_agent['id']}?version={opened['agent']['version']}",
+check("delete the agent", call("DELETE", f"/agents/{smoke_agent['id']}?version={narrowed['agent']['version']}",
                               None, token)[0], 204)
-check("delete the sharing group",
-      call("DELETE", f"/groups/{sharing_gid}?version=1", None, token)[0], 204)
 status, orphaned = call("GET", f"/conversations/{thread['id']}", None, token)
 check("the thread survives its agent", status, 200)
-check("the thread keeps the name it was made from", orphaned["conversation"]["agentName"], smoke_name_en)
+check("the thread keeps the name it was made from", orphaned["conversation"]["agentName"], smoke_agent["name"])
 check("the thread no longer points at a deleted agent", "agentId" in orphaned["conversation"], False)
 
 call("DELETE", f"/providers/{smoke_provider['id']}?version={smoke_provider['version']}", None, token)

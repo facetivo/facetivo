@@ -336,10 +336,65 @@ export interface Conversation {
   contextWindow: number
   reasoningEffort: ReasoningEffort
   systemPrompt: string
+  /** Where this thread was started from, when it was started from an agent. The configuration
+   *  above is a copy: the agent may be edited or deleted without changing this thread. */
+  agentId?: string
+  agentName?: string
+  agentVersion?: number
+  /** The allowlist copied from the agent. Null means every tool; an empty array means none. */
+  tools: string[] | null
+  asks: boolean
+  starters?: string[]
   createdBy: string
   version: number
   createdAt: string
   updatedAt: string
+}
+
+/** A saved way of working: the model, instructions and tools a thread starts with. */
+export interface Agent {
+  id: string
+  ownerId: string
+  name: string
+  description: string
+  /** A glyph name, not a picture: the page maps it to whatever set it has. */
+  icon: string
+  providerId: string
+  modelId: string
+  contextWindow: number
+  reasoningEffort: ReasoningEffort
+  systemPrompt: string
+  /** Null is every tool; an empty array is none. They are different answers. */
+  tools: string[] | null
+  asks: boolean
+  starters: string[]
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AgentPayload {
+  name: string
+  description: string
+  icon: string
+  providerId: string
+  modelId: string
+  contextWindow: number
+  reasoningEffort: ReasoningEffort
+  systemPrompt: string
+  tools: string[] | null
+  asks: boolean
+  starters: string[]
+  expectedVersion?: number
+}
+
+/** One tool a domain offers, as the registry describes it to a person choosing tools. */
+export interface ToolInfo {
+  name: string
+  description: string
+  /** The domain that contributed it: memory, notes, datasources, datasets. */
+  provider: string
+  icon?: string
 }
 
 export type MessageRole = 'user' | 'assistant' | 'tool'
@@ -449,6 +504,8 @@ export interface CreateConversationPayload {
   contextWindow: number
   reasoningEffort: ReasoningEffort
   systemPrompt?: string
+  /** Starts the thread from a saved agent; the configuration is copied from it. */
+  agentId?: string
 }
 
 /** A dataset is what a table means: typed columns, and the measures computed from them. */

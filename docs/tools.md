@@ -236,21 +236,30 @@ hand-written, `tool_calls` reassembled from stream fragments, dispatch, a record
 and the result re-entering the transcript as a `tool` message. A turn runs up to eight steps.
 
 `builtin` and `domain` are the two sources that exist. The harness brings `ask_user` and
-`tool_schema`; three providers bring the rest:
+`tool_schema`; four providers bring the rest:
 
 | Provider | Tools |
 | --- | --- |
 | `memory` | `memory_put`, `memory_search`, `memory_forget` |
 | `notes` | `note_put`, `note_search`, `note_forget` |
 | `datasources` | `datasource_list`, `datasource_schema`, `datasource_query` |
+| `datasets` | `dataset_list`, `dataset_describe`, `dataset_ask` |
 
 A name claimed twice is refused where it is claimed: the registry panics at registration rather
 than letting the later provider win, because a collision means two domains wrote the same verb.
 
 The deferred catalogue therefore has members and is used the way it was designed: `memory_*`,
-`note_*` and `datasource_*` are named by the prompt, made callable by one `tool_schema` read,
-and stay resident for eight turns — a conversation doing data work keeps the data schemas and
-drops the note ones. Only the harness's two are offered with arguments from the first step.
+`note_*`, `datasource_*` and `dataset_*` are named by the prompt, made callable by one `tool_schema`
+read, and stay resident for eight turns — a conversation doing data work keeps the data schemas
+and drops the note ones. Only the harness's two are offered with arguments from the first step.
+
+An agent may narrow the catalogue. `ToolRegistry.For(names, asks)` returns the registry a run
+actually holds: only the names the agent allows, and `ask_user` only when the run may ask. The
+narrowing reaches the prompt listing, each domain's section, the schemas `tool_schema` may read,
+and both dispatch checks — so a tool left out is not offered, not described, and not callable. It
+is a subset, never a grant: what a tool does is still authorized as the person the run belongs to.
+`GET /api/tools` is the same listing for a person choosing them, in the domains' registration
+order; the page does not keep its own copy of what a tool is for.
 
 A tool's schema coming from its argument type is the property worth keeping: the decoder
 refuses unknown fields, so what the model is told and what the tool accepts are the same

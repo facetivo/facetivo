@@ -2650,3 +2650,845 @@ body {
 .wb-option-input:disabled {
   color: rgb(var(--text-disabled));
 }
+
+/* ---------------------------------------------------------------------------------------------
+ * Agents: the editor is a document, the list is its index.
+ *
+ * The layout is the master-detail shape the LibreChat builder ought to have had: a list that stays
+ * put, one scrolling column of sections, and a bar that keeps the name and Save in view. The
+ * section links under the bar are the part LibreChat does not have — its builder is one long
+ * sidebar and the only way to reach Instructions is to scroll.
+ * ------------------------------------------------------------------------------------------- */
+
+.ag-panel-new {
+  display: flex;
+  width: 1.75rem;
+  height: 1.75rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  cursor: pointer;
+}
+
+.ag-panel-new:hover {
+  background: rgb(var(--surface-nav-hover));
+  color: rgb(var(--text-primary));
+}
+
+.ag-search {
+  display: flex;
+  height: 2rem;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0 0.5rem 0.5rem;
+  padding: 0 0.5rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.5rem;
+  background: rgb(var(--surface-primary));
+}
+
+.ag-search-icon {
+  flex-shrink: 0;
+  color: rgb(var(--text-tertiary));
+}
+
+.ag-search-input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--text-primary));
+  font: inherit;
+  font-size: var(--font-size-sm);
+  outline: none;
+}
+
+.ag-search-input::placeholder {
+  color: rgb(var(--text-tertiary));
+}
+
+.ag-list-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 1rem 0.5rem;
+}
+
+.ag-list-empty-title {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.ag-list-empty-text {
+  margin: 0;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+
+.ag-row {
+  display: flex;
+  width: 100%;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.5rem;
+  overflow: hidden;
+  padding: 0.375rem 0.5rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ag-row:hover {
+  background: rgb(var(--surface-nav-hover));
+}
+
+.ag-row-active {
+  background: rgb(var(--surface-nav-selected));
+}
+
+.ag-row-icon {
+  display: flex;
+  width: 1.75rem;
+  height: 1.75rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.5rem;
+  background: rgb(var(--surface-tertiary));
+  color: rgb(var(--text-secondary));
+}
+
+.ag-row-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ag-row-title {
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ag-row-meta {
+  overflow: hidden;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The editor occupies the main column: a bar that does not scroll, a strip of section links, and
+   one scrolling document underneath. */
+.ag-workspace {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  background: rgb(var(--surface-canvas));
+}
+
+.ag-header {
+  height: 3.5rem;
+  flex-shrink: 0;
+  border-bottom: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-canvas));
+}
+
+/* The bar spans the column, but its contents share the form's measure: a name starting 120px to
+   the left of every section below it is the kind of misalignment a page reads as unfinished. */
+.ag-header-inner {
+  display: flex;
+  width: 100%;
+  max-width: 52rem;
+  height: 100%;
+  margin: 0 auto;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 1.5rem;
+}
+
+.ag-back {
+  display: none;
+  width: 2rem;
+  height: 2rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: rgb(var(--text-primary));
+  cursor: pointer;
+}
+
+.ag-back:hover {
+  background: rgb(var(--surface-nav-hover));
+}
+
+.ag-header-glyph {
+  display: flex;
+  width: 2rem;
+  height: 2rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.5rem;
+  background: rgb(var(--surface-tertiary));
+  color: rgb(var(--text-primary));
+}
+
+.ag-header-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ag-name-input {
+  width: 100%;
+  min-width: 0;
+  padding: 0.125rem 0.375rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: rgb(var(--text-primary));
+  font: inherit;
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.ag-name-input:hover {
+  border-color: rgb(var(--border-light));
+}
+
+.ag-name-input:focus {
+  border-color: rgb(var(--border-medium));
+  background: rgb(var(--surface-primary));
+  outline: none;
+}
+
+.ag-header-meta {
+  overflow: hidden;
+  padding: 0 0.375rem;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ag-header-error {
+  color: rgb(var(--text-destructive));
+}
+
+.ag-dirty {
+  flex-shrink: 0;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background: rgb(var(--surface-tertiary));
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.ag-header-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.ag-toc {
+  flex-shrink: 0;
+  overflow-x: auto;
+  border-bottom: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-canvas));
+  scrollbar-width: none;
+}
+
+.ag-toc-inner {
+  display: flex;
+  width: 100%;
+  max-width: 52rem;
+  margin: 0 auto;
+  gap: 0.125rem;
+  padding: 0.375rem 1.5rem;
+}
+
+.ag-toc::-webkit-scrollbar {
+  display: none;
+}
+
+.ag-toc-item {
+  flex-shrink: 0;
+  padding: 0.25rem 0.625rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ag-toc-item:hover {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--text-primary));
+}
+
+.ag-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+}
+
+.ag-column {
+  max-width: 52rem;
+  margin: 0 auto;
+  padding: 1.5rem 1.5rem 5rem;
+}
+
+.ag-section {
+  margin-bottom: 1rem;
+  padding: 1.25rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-surface-radius);
+  background: rgb(var(--surface-primary));
+  scroll-margin-top: 0.75rem;
+}
+
+.ag-section-head {
+  margin-bottom: 1rem;
+}
+
+.ag-section-title {
+  margin: 0;
+  font-size: var(--font-size-base);
+  font-weight: 600;
+}
+
+.ag-section-hint {
+  margin: 0.25rem 0 0;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+
+.ag-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.ag-note {
+  margin: 0;
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-sm);
+}
+
+.ag-textarea {
+  min-height: 14rem;
+  padding: 0.75rem;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.ag-counter {
+  margin: 0.375rem 0 0;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  text-align: right;
+}
+
+.ag-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 0;
+}
+
+.ag-switch-text {
+  min-width: 0;
+}
+
+.ag-switch-title {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+}
+
+.ag-switch-hint {
+  margin: 0.125rem 0 0;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+
+.ag-tools-loading {
+  display: flex;
+  justify-content: center;
+  padding: 1.5rem;
+}
+
+.ag-tool-group {
+  margin-top: 0.75rem;
+}
+
+/* Groups are separated by a rule and whitespace rather than by a second card: they are sections
+   of one section, and a card inside a card is a box around a box. */
+.ag-tool-group + .ag-tool-group {
+  padding-top: 0.75rem;
+  border-top: 1px solid rgb(var(--border-light));
+}
+
+.ag-tool-group-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.ag-tool-group-closed .ag-tool-group-head {
+  margin-bottom: 0;
+}
+
+.ag-group-check {
+  display: flex;
+  width: 1.25rem;
+  height: 1.25rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid rgb(var(--border-medium));
+  border-radius: 0.3125rem;
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--white));
+  cursor: pointer;
+  transition: background-color var(--theme-motion-fast) ease,
+    border-color var(--theme-motion-fast) ease;
+}
+
+.ag-group-check:hover {
+  border-color: rgb(var(--link));
+}
+
+.ag-group-check-on,
+.ag-group-check-partial {
+  border-color: rgb(var(--link));
+}
+
+.ag-group-check-on {
+  background: rgb(var(--link));
+}
+
+.ag-group-check-partial {
+  color: rgb(var(--link));
+}
+
+.ag-group-dash {
+  width: 0.5rem;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.ag-group-toggle {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0;
+  border: 0;
+  border-radius: 0.375rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ag-group-toggle:hover .ag-tool-group-title {
+  color: rgb(var(--text-primary));
+}
+
+.ag-group-chevron {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: rgb(var(--text-tertiary));
+  transition: transform var(--theme-motion-fast) ease;
+}
+
+.ag-group-chevron-closed {
+  transform: rotate(-90deg);
+}
+
+.ag-tool-group-count {
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-tool-group-title {
+  margin: 0;
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.ag-tool-grid {
+  display: grid;
+  /* Three columns because the domains offer three tools each: a group is one row, and no group
+     leaves a bare half-row behind. */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.ag-tool {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  padding: 0.625rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+  background: rgb(var(--surface-primary));
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--theme-motion-fast) ease, background-color var(--theme-motion-fast) ease;
+}
+
+.ag-tool:hover {
+  border-color: rgb(var(--border-medium));
+}
+
+.ag-tool-on {
+  border-color: rgb(var(--link));
+  background: rgb(var(--surface-secondary));
+}
+
+.ag-tool-icon {
+  display: flex;
+  width: 1.75rem;
+  height: 1.75rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.5rem;
+  background: rgb(var(--surface-tertiary));
+  color: rgb(var(--text-secondary));
+}
+
+.ag-tool-body {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.ag-tool-name {
+  overflow: hidden;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ag-tool-desc {
+  display: -webkit-box;
+  overflow: hidden;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.ag-tool-check {
+  display: flex;
+  width: 1rem;
+  flex-shrink: 0;
+  justify-content: flex-end;
+  padding-top: 0.125rem;
+  color: rgb(var(--link));
+}
+
+.ag-starter-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.ag-starter {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.ag-starter .input {
+  flex: 1;
+}
+
+.ag-icon-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.ag-icon-choice {
+  display: flex;
+  width: 2rem;
+  height: 2rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.5rem;
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-secondary));
+  cursor: pointer;
+}
+
+.ag-icon-choice:hover {
+  border-color: rgb(var(--border-medium));
+  color: rgb(var(--text-primary));
+}
+
+.ag-icon-choice-on {
+  border-color: rgb(var(--link));
+  color: rgb(var(--link));
+  background: rgb(var(--surface-secondary));
+}
+
+.ag-danger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid rgb(var(--border-light));
+}
+
+.ag-danger-title {
+  margin: 0;
+  color: rgb(var(--text-destructive));
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+}
+
+.ag-empty-main {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 2rem;
+  background: rgb(var(--surface-chat));
+  text-align: center;
+}
+
+.ag-empty-glyph {
+  display: flex;
+  width: 3.5rem;
+  height: 3.5rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 1rem;
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-secondary));
+}
+
+.ag-empty-title {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.ag-empty-text {
+  max-width: 28rem;
+  margin: 0;
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-sm);
+  line-height: 1.55;
+}
+
+.ag-modal-name {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+}
+
+/* An agent thread says at its head what it was made from; the chip is a label, not a control. */
+.wb-agent-chip {
+  display: inline-flex;
+  max-width: 12rem;
+  flex-shrink: 1;
+  align-items: center;
+  gap: 0.25rem;
+  overflow: hidden;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background: rgb(var(--surface-tertiary));
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.wb-agent-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The starters a thread begins with: the agent's own suggestion of what to ask. */
+.wb-starters {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.25rem;
+  padding-top: 2rem;
+}
+
+.wb-starter-block {
+  width: 100%;
+  max-width: 32rem;
+}
+
+.wb-starter-label {
+  margin: 0 0 0.5rem;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+}
+
+.wb-starter-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.wb-starter {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-primary));
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-starter:hover {
+  border-color: rgb(var(--border-medium));
+  background: rgb(var(--surface-secondary));
+}
+
+@media (max-width: 1279px) {
+  .ag-tool-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1000px) {
+  .ag-grid,
+  .ag-tool-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The bar has less room than the form: the glyph and the state pill are the first things a
+     narrow header can do without, and the name is the last. */
+  .ag-header-glyph,
+  .ag-dirty,
+  .ag-header-meta {
+    display: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .ag-back {
+    display: flex;
+  }
+
+  .ag-header-inner {
+    gap: 0.375rem;
+    padding: 0 0.75rem;
+  }
+
+  .ag-header-glyph,
+  .ag-dirty,
+  .ag-header-meta {
+    display: none;
+  }
+
+  .ag-header-actions {
+    gap: 0.25rem;
+  }
+
+  .ag-column {
+    padding: 1rem 0.75rem 4rem;
+  }
+
+  /* Eight glyphs on one line: at 32px apiece they wrap a stray icon onto a second row. */
+  .ag-icon-choice {
+    width: 1.75rem;
+    height: 1.75rem;
+  }
+
+  .ag-section {
+    padding: 1rem;
+  }
+
+  .ag-grid,
+  .ag-tool-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ag-toc-inner {
+    padding: 0.375rem 0.75rem;
+  }
+
+  /* On a phone the chip is a glyph, not a second title: the title already carries the name, and
+     two copies of it squeeze both until neither can be read. */
+  .wb-agent-chip {
+    max-width: none;
+    padding: 0.125rem 0.375rem;
+  }
+
+  .wb-agent-chip span {
+    display: none;
+  }
+
+  .ag-danger {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

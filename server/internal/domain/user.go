@@ -120,6 +120,7 @@ const (
 
 	PermConversationsCreate = "ai:conversations:create"
 	PermConversationsDelete = "ai:conversations:delete"
+	PermAgentsCreate        = "ai:agents:create"
 	PermMemoriesWrite       = "ai:memories:write"
 
 	PermDataSourcesCreate = "data:datasources:create"

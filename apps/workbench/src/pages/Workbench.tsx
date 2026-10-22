@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useParams } from 'react-router-dom'
-import { Avatar, IconButton, Menu, Spinner } from '@console/components/ui'
+import { useNavigate, useParams, useLocation } from 'react-router-dom'
+import { Avatar, Button, IconButton, Menu, Modal, Spinner } from '@console/components/ui'
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -14,6 +14,7 @@ import {
   MinimizeIcon,
   PanelRightIcon,
   PlusIcon,
+  RobotIcon,
   SendIcon,
   StopIcon,
   TrashIcon,
@@ -31,6 +32,8 @@ import ScratchpadDialog from '../components/ScratchpadDialog'
 import Markdown from '../components/Markdown'
 import Thinking from '../components/Thinking'
 import MessageActions from '../components/MessageActions'
+import AgentsPanel from '../components/agents/AgentsPanel'
+import AgentEditor from '../components/agents/AgentEditor'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import { useTheme, type ThemeChoice } from '@console/state/theme'
@@ -144,10 +147,26 @@ export function WorkbenchPage() {
   // The conversation in the address is the conversation on screen. Nothing keeps a second
   // copy of that fact: reload, Back and a pasted link all land on the same thread because the
   // URL is the only place the choice is written down.
-  const { conversationId: routedId } = useParams()
+  const { conversationId: routedId, agentId: routedAgentId } = useParams()
+  const location = useLocation()
   const navigate = useNavigate()
+  // The agents workspace is a mode of this page rather than a second app: the rail, the account
+  // menu and the sidebar are the same furniture, and switching between chatting and editing an
+  // agent is one navigation away.
+  const agentsMode = location.pathname === '/agents' || location.pathname.startsWith('/agents/')
+  const creatingAgent = location.pathname === '/agents/new'
   const activeId = routedId ?? null
   const setActiveId = (id: string | null) => navigate(id ? `/c/${id}` : '/')
+  const [agentDirty, setAgentDirty] = useState(false)
+  // What a dirty editor is waiting to do instead of losing its changes: open another agent, start
+  // a new one, or go back to chatting. It is a route rather than a callback so the dialog can say
+  // where it is going.
+  const [pendingAgent, setPendingAgent] = useState<string | 'new' | 'chat' | null>(null)
+  const agentsQuery = useQuery({
+    queryKey: ['agents'],
+    queryFn: api.listAgents,
+    enabled: agentsMode,
+  })
   const [draft, setDraft] = useState('')
   const [scratchOpen, setScratchOpen] = useState(false)
   const [scratchScope, setScratchScope] = useState<'memory' | 'note'>('memory')
@@ -164,6 +183,14 @@ export function WorkbenchPage() {
   // A phone starts with the drawer shut: the thread is the page, and a 360px panel beside it
   // would leave a column narrower than a message.
   const [navCollapsed, setNavCollapsed] = useState(() => window.innerWidth < 768)
+
+  // The dirty flag belongs to the editor, which unmounts when the URL leaves it — including by
+  // the browser's Back button, which no click handler on this page sees. Clearing it here keeps
+  // the next agent from being guarded by changes that are no longer on screen.
+  useEffect(() => {
+    if (agentsMode && (routedAgentId || creatingAgent)) return
+    setAgentDirty(false)
+  }, [agentsMode, routedAgentId, creatingAgent])
   const [artifactsOpen, setArtifactsOpen] = useState(false)
   const [artifactsExpanded, setArtifactsExpanded] = useState(false)
   const [artifactsWidth, setArtifactsWidth] = useState(480)
@@ -436,6 +463,61 @@ export function WorkbenchPage() {
     setDraftContext(current?.model?.contextWindows.at(-1)?.value ?? 0)
     setDraftEffort(current?.model?.reasoningEfforts[0] ?? '')
     requestAnimationFrame(() => composerRef.current?.focus())
+  }
+
+  // The agent editor is a document, so leaving it has to be a decision when it has unsaved
+  // changes. Every way out goes through here: the agent list, the new-agent button, the rail, and
+  // the dialog that asks what to do.
+  const openAgent = (id: string) => {
+    if (id === routedAgentId) return
+    if (agentDirty) {
+      setPendingAgent(id)
+      return
+    }
+    navigate(`/agents/${id}`)
+    // A phone shows the list as a drawer over the page: choosing an agent means being done with
+    // the list, the same rule the conversation panel follows.
+    if (window.innerWidth < 768) setNavCollapsed(true)
+  }
+
+  const openNewAgent = () => {
+    if (creatingAgent) return
+    if (agentDirty) {
+      setPendingAgent('new')
+      return
+    }
+    navigate('/agents/new')
+    if (window.innerWidth < 768) setNavCollapsed(true)
+  }
+
+  // The rail's agents button is a workspace, like the chat one: from the chat it opens the
+  // agents list, and inside the agents workspace it only brings the list back on a phone. It is
+  // not a second Back button, because the editor's own back arrow is that.
+  const openAgentList = () => {
+    setNavCollapsed(false)
+    if (!agentsMode) navigate('/agents')
+  }
+
+  const openChatWorkspace = () => {
+    if (agentsMode && agentDirty) {
+      setPendingAgent('chat')
+      return
+    }
+    newChat()
+  }
+
+  const resolvePending = (discard: boolean) => {
+    const target = pendingAgent
+    setPendingAgent(null)
+    if (!discard || target === null) return
+    setAgentDirty(false)
+    if (target === 'chat') {
+      newChat()
+      return
+    }
+    if (target === 'new') navigate('/agents/new')
+    else navigate(`/agents/${target}`)
+    if (window.innerWidth < 768) setNavCollapsed(true)
   }
 
   // The conversation is created by the first message, so an abandoned new chat leaves
@@ -793,7 +875,7 @@ export function WorkbenchPage() {
             className="wb-rail-btn"
             aria-label={t('workbench.new')}
             disabled={!can('ai:conversations:create')}
-            onClick={newChat}
+            onClick={agentsMode ? openChatWorkspace : newChat}
           >
             <PlusIcon size={18} />
           </button>
@@ -803,10 +885,22 @@ export function WorkbenchPage() {
               type="button"
               className="wb-rail-btn"
               aria-label={t('nav.workbench')}
-              aria-pressed={!navCollapsed}
-              onClick={() => setNavCollapsed(false)}
+              aria-pressed={!agentsMode}
+              onClick={() => {
+                if (agentsMode) openChatWorkspace()
+                else setNavCollapsed(false)
+              }}
             >
               <WorkbenchIcon size={18} />
+            </button>
+            <button
+              type="button"
+              className="wb-rail-btn"
+              aria-label={t('agents.title')}
+              aria-pressed={agentsMode}
+              onClick={openAgentList}
+            >
+              <RobotIcon size={18} />
             </button>
           </div>
           <div className="wb-rail-bottom">
@@ -853,6 +947,20 @@ export function WorkbenchPage() {
           </div>
         </div>
 
+        {agentsMode ? (
+          <div className="wb-panel">
+            <AgentsPanel
+              items={agentsQuery.data?.items ?? []}
+              loading={agentsQuery.isPending}
+              activeId={routedAgentId ?? null}
+              creating={creatingAgent}
+              canCreate={can('ai:agents:create')}
+              onSelect={openAgent}
+              onNew={openNewAgent}
+              onCollapse={() => setNavCollapsed((collapsed) => !collapsed)}
+            />
+          </div>
+        ) : (
         <div className="wb-panel">
           <div className="wb-section-head">
             <button
@@ -925,8 +1033,52 @@ export function WorkbenchPage() {
             )}
           </div>
         </div>
+        )}
       </div>
 
+      {agentsMode ? (
+        routedAgentId || creatingAgent ? (
+          <AgentEditor
+            key={routedAgentId ?? 'new'}
+            agentId={routedAgentId}
+            providers={providers.data?.items ?? []}
+            onDirtyChange={setAgentDirty}
+            onSaved={(agent) => {
+              setAgentDirty(false)
+              if (creatingAgent) navigate(`/agents/${agent.id}`, { replace: true })
+            }}
+            onDeleted={() => {
+              setAgentDirty(false)
+              navigate('/agents')
+            }}
+            onStartChat={(conversationId) => {
+              setAgentDirty(false)
+              navigate(`/c/${conversationId}`)
+            }}
+            onBack={() => {
+              setAgentDirty(false)
+              navigate('/agents')
+            }}
+          />
+        ) : (
+          <div className="ag-empty-main">
+            <span className="ag-empty-glyph">
+              <RobotIcon size={26} />
+            </span>
+            <h1 className="ag-empty-title">{t('agents.landingTitle')}</h1>
+            <p className="ag-empty-text">{t('agents.landingDescription')}</p>
+            {can('ai:agents:create') ? (
+              <Button
+                variant="primary"
+                icon={<PlusIcon size={14} />}
+                onClick={openNewAgent}
+              >
+                {t('agents.new')}
+              </Button>
+            ) : null}
+          </div>
+        )
+      ) : (
       <main className="wb-main">
         <header className="wb-header">
           {active ? (
@@ -951,6 +1103,12 @@ export function WorkbenchPage() {
             <span className="wb-header-title">{t('workbench.new')}</span>
           )}
           <div className="wb-header-spacer" />
+          {active?.agentName ? (
+            <span className="wb-agent-chip" title={t('agents.agentBadge')}>
+              <RobotIcon size={12} />
+              <span>{active.agentName}</span>
+            </span>
+          ) : null}
           {activeId ? (
             <IconButton
               label={
@@ -976,7 +1134,30 @@ export function WorkbenchPage() {
                     <Spinner />
                   </div>
                 ) : shown.length === 0 && !streaming ? (
-                  <p className="wb-hint">{t('workbench.placeholder')}</p>
+                  <div className="wb-starters">
+                    {active?.starters && active.starters.length > 0 ? (
+                      <div className="wb-starter-block">
+                        <p className="wb-starter-label">{t('agents.startWith')}</p>
+                        <div className="wb-starter-list">
+                          {active.starters.map((starter) => (
+                            <button
+                              key={starter}
+                              type="button"
+                              className="wb-starter"
+                              onClick={() => {
+                                setDraft(starter)
+                                requestAnimationFrame(() => composerRef.current?.focus())
+                              }}
+                            >
+                              {starter}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="wb-hint">{t('workbench.placeholder')}</p>
+                    )}
+                  </div>
                 ) : (
                   pairs.map((pair, index) => (
                     <div className="wb-pair" key={pair[0].id}>
@@ -1126,6 +1307,7 @@ export function WorkbenchPage() {
           </div>
         )}
       </main>
+      )}
 
       <ScratchpadDialog
         open={scratchOpen}
@@ -1134,7 +1316,7 @@ export function WorkbenchPage() {
         initialScope={scratchScope}
       />
 
-      {artifactsOpen ? (
+      {!agentsMode && artifactsOpen ? (
         <>
           <div
             className="wb-resize"
@@ -1187,6 +1369,29 @@ export function WorkbenchPage() {
           </aside>
         </>
       ) : null}
+
+      <Modal
+        open={pendingAgent !== null}
+        onClose={() => setPendingAgent(null)}
+        title={t('agents.unsavedTitle')}
+        description={t('agents.unsavedDescription')}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setPendingAgent(null)}>
+              {t('agents.keepEditing')}
+            </Button>
+            <Button variant="danger" onClick={() => resolvePending(true)}>
+              {t('agents.discard')}
+            </Button>
+          </>
+        }
+      >
+        {pendingAgent && !['new', 'chat'].includes(pendingAgent) ? (
+          <p className="ag-modal-name">
+            {agentsQuery.data?.items.find((agent) => agent.id === pendingAgent)?.name}
+          </p>
+        ) : null}
+      </Modal>
     </div>
   )
 }
