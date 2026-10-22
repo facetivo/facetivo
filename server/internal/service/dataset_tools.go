@@ -50,6 +50,9 @@ type datasetShape struct {
 	Description string         `json:"description,omitempty"`
 	Columns     []columnShape  `json:"columns"`
 	Measures    []measureShape `json:"measures"`
+	// DefaultLocale is the language the labels are written in, which is what a reader falls back to
+	// when their own language has none. A drawing needs it for the same reason a reader does.
+	DefaultLocale string `json:"defaultLocale"`
 }
 
 // columnShape says what a column may be used for, in the words of the thing a question does with it.
@@ -58,28 +61,33 @@ type columnShape struct {
 	Type string `json:"type"`
 	// Show: it may appear in the answer. Filter: a condition may name it. Aggregate: a measure may
 	// sum, count or average it. Time: it may be read at a grain.
-	Show        bool     `json:"show"`
-	Filter      bool     `json:"filter"`
-	Aggregate   bool     `json:"aggregate"`
-	Time        bool     `json:"time"`
-	Description string   `json:"description,omitempty"`
-	Tags        []string `json:"tags,omitempty"`
+	Show        bool   `json:"show"`
+	Filter      bool   `json:"filter"`
+	Aggregate   bool   `json:"aggregate"`
+	Time        bool   `json:"time"`
+	Description string `json:"description,omitempty"`
+	// Labels is the display name per language. A question is written with `name`; a table is read
+	// under `labels`, and a panel that wants neither says so with its own label.
+	Labels map[string]string `json:"labels,omitempty"`
+	Tags   []string          `json:"tags,omitempty"`
 }
 
 // measureShape is a number the dataset declares, already aggregated.
 type measureShape struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description,omitempty"`
-	Tags        []string `json:"tags,omitempty"`
+	Name        string            `json:"name"`
+	Description string            `json:"description,omitempty"`
+	Labels      map[string]string `json:"labels,omitempty"`
+	Tags        []string          `json:"tags,omitempty"`
 }
 
 func shapeOf(item *domain.Dataset) datasetShape {
 	shape := datasetShape{
-		Slug:        item.Slug,
-		Name:        item.Name,
-		Description: item.Description,
-		Columns:     make([]columnShape, 0, len(item.Columns)),
-		Measures:    make([]measureShape, 0, len(item.Measures)),
+		Slug:          item.Slug,
+		Name:          item.Name,
+		Description:   item.Description,
+		DefaultLocale: item.DefaultLocale,
+		Columns:       make([]columnShape, 0, len(item.Columns)),
+		Measures:      make([]measureShape, 0, len(item.Measures)),
 	}
 	for _, column := range item.Columns {
 		shape.Columns = append(shape.Columns, columnShape{
@@ -90,6 +98,7 @@ func shapeOf(item *domain.Dataset) datasetShape {
 			Aggregate:   column.Aggregatable,
 			Time:        column.Temporal,
 			Description: column.Description,
+			Labels:      column.Labels,
 			Tags:        column.Tags,
 		})
 	}
@@ -97,10 +106,30 @@ func shapeOf(item *domain.Dataset) datasetShape {
 		shape.Measures = append(shape.Measures, measureShape{
 			Name:        measure.Name,
 			Description: measure.Description,
+			Labels:      measure.Labels,
 			Tags:        measure.Tags,
 		})
 	}
 	return shape
+}
+
+// Shape is one dataset as a question author sees it — what `dataset_describe` tells a run, and what
+// a drawing reads to put a name over a column.
+//
+// Addressed by slug rather than by id because that is what the caller has: a chart fence names a
+// dataset by slug, and the id is a row's address rather than a name. The same two checks apply —
+// the capability to ask datasets, and reach — so this cannot become a way of reading the description
+// of a dataset the question would refuse.
+func (s *DatasetService) Shape(ctx context.Context, actor *domain.User,
+	slug string) (datasetShape, error) {
+	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsQuery); err != nil {
+		return datasetShape{}, err
+	}
+	item, err := s.loadDataset(ctx, actor, slug)
+	if err != nil {
+		return datasetShape{}, err
+	}
+	return shapeOf(item), nil
 }
 
 // NewDatasetDescribeTool is how a run learns what it may do with a dataset. Asking a dataset without
@@ -203,18 +232,32 @@ when the reply is read, so the drawing stays the size of the sentence that intro
 
 ` + "```chart" + `
 {"dataset": "shop-orders-pg",
- "question": {"select": [{"expr": {"kind": "column", "name": "ordered_on"}, "as": "day"},
+ "question": {"select": [{"expr": {"kind": "column", "name": "ordered_on"}, "key": "day"},
                          {"expr": {"kind": "call", "fn": "sum",
-                                   "args": [{"kind": "column", "name": "amount"}]}, "as": "revenue"}],
+                                   "args": [{"kind": "column", "name": "amount"}]}, "key": "revenue"}],
               "group": [1]},
  "viz": {"type": "line", "x": "day", "y": "revenue"}}
 ` + "```" + `
 
 ` + "`viz`" + ` is left out for a table, and is otherwise ` + "`number`" + `, ` + "`line`" + ` or ` + "`bar`" + `; a line and a bar
-also name the column along the bottom and the column of values, which have to be columns the
-answer returns. One fence is one answer: a question that comes back with several columns is a
+also name the key along the bottom and the key of values, which have to be keys the answer carries.
+One fence is one answer: a question that comes back with several columns is a
 table, and a table standing where a number should be is a card nobody can read at that width — a
 number is one cell.
+
+A table is read under the display name of each column, in the reader's own language, and the
+description of a dataset says what those names are (` + "`labels`" + `). Do not repeat a name the dataset
+already gives, and do not write a header for a column it names. What it cannot name is a computed
+key, and that is what a panel labels — in one language, or one per language:
+
+` + "```chart" + `
+{"dataset": "shop-orders-pg",
+ "question": {"select": [{"expr": {"kind": "column", "name": "region"}},
+                          {"expr": {"kind": "call", "fn": "sum",
+                                    "args": [{"kind": "column", "name": "amount"}]}, "key": "revenue"}],
+              "group": [1]},
+ "labels": {"revenue": {"en": "Revenue", "zh": "收入"}}}
+` + "```" + `
 
 Answers that belong on one line go in one fence as a ` + "`row`" + `:
 
@@ -232,7 +275,8 @@ a ` + "`span`" + ` there means nothing.
 
 A panel can carry a ` + "`title`" + `, and in a reply it should not: the sentence above the fence is its
 title already, and two titles over one drawing is one too many. The field exists for a dashboard
-panel, which has no sentence above it.`
+panel, which has no sentence above it. A title, like a label, is a line of text or one line per
+language: ` + "`\"title\": \"收入\"`" + ` or ` + "`\"title\": {\"en\": \"Revenue\", \"zh\": \"收入\"}`" + "."
 
 // DatasetTools is the semantic layer as a provider: what there is, what it means, and how to ask it.
 func DatasetTools(datasets *DatasetService) agent.Provider {

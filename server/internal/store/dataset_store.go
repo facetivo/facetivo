@@ -15,7 +15,8 @@ import (
 var ErrDatasetSlugTaken = errors.New("dataset slug already in use")
 
 const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_name, d.table_name,
-	d.statement, d.description, d.enabled, d.restricted, d.version, d.created_at, d.updated_at,
+	d.statement, d.description, d.default_locale, d.enabled, d.restricted, d.version,
+	d.created_at, d.updated_at,
 	s.slug, s.name,
 	(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
 	(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)`
@@ -90,8 +91,11 @@ type DatasetWrite struct {
 	Table        string
 	Statement    string
 	Description  string
-	Enabled      bool
-	Restricted   bool
+	// DefaultLocale is the language the columns' labels are written in. The service settles it, so
+	// the store only writes what it is given.
+	DefaultLocale string
+	Enabled       bool
+	Restricted    bool
 
 	Columns  []domain.DatasetColumn
 	Measures []domain.DatasetMeasure
@@ -197,7 +201,7 @@ func (s *Store) GetDataset(ctx context.Context, id string) (*domain.Dataset, err
 func (s *Store) datasetColumns(ctx context.Context, id string) ([]domain.DatasetColumn, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT name, native_type, data_type, expression, is_temporal, is_filterable, is_dimension,
-			is_aggregatable, format, description, tags, position
+			is_aggregatable, format, description, labels, tags, position
 		FROM dataset_columns WHERE dataset_id = $1 ORDER BY position, name`, id)
 	if err != nil {
 		return nil, fmt.Errorf("list dataset columns: %w", err)
@@ -209,14 +213,17 @@ func (s *Store) datasetColumns(ctx context.Context, id string) ([]domain.Dataset
 		var (
 			column domain.DatasetColumn
 			format []byte
+			labels []byte
 			tags   []byte
 		)
 		if err := rows.Scan(&column.Name, &column.NativeType, &column.DataType,
 			&column.Expression, &column.Temporal, &column.Filterable, &column.Dimension,
-			&column.Aggregatable, &format, &column.Description, &tags, &column.Position); err != nil {
+			&column.Aggregatable, &format, &column.Description, &labels, &tags,
+			&column.Position); err != nil {
 			return nil, fmt.Errorf("scan dataset column: %w", err)
 		}
 		column.Format = format
+		column.Labels = decodeLabels(labels)
 		column.Tags = decodeTags(tags)
 		if len(column.Format) == 0 {
 			column.Format = []byte("{}")
@@ -228,7 +235,7 @@ func (s *Store) datasetColumns(ctx context.Context, id string) ([]domain.Dataset
 
 func (s *Store) datasetMeasures(ctx context.Context, id string) ([]domain.DatasetMeasure, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT name, expression, description, tags, position
+		SELECT name, expression, description, labels, tags, position
 		FROM dataset_measures WHERE dataset_id = $1 ORDER BY position, name`, id)
 	if err != nil {
 		return nil, fmt.Errorf("list dataset measures: %w", err)
@@ -238,11 +245,13 @@ func (s *Store) datasetMeasures(ctx context.Context, id string) ([]domain.Datase
 	measures := make([]domain.DatasetMeasure, 0, 8)
 	for rows.Next() {
 		var measure domain.DatasetMeasure
+		var labels []byte
 		var tags []byte
 		if err := rows.Scan(&measure.Name, &measure.Expression, &measure.Description,
-			&tags, &measure.Position); err != nil {
+			&labels, &tags, &measure.Position); err != nil {
 			return nil, fmt.Errorf("scan dataset measure: %w", err)
 		}
+		measure.Labels = decodeLabels(labels)
 		measure.Tags = decodeTags(tags)
 		measures = append(measures, measure)
 	}
@@ -261,11 +270,12 @@ func (s *Store) CreateDataset(ctx context.Context, in DatasetWrite) (*domain.Dat
 
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO datasets (id, slug, name, datasource_id, kind, schema_name, table_name,
-			statement, description, enabled, restricted, version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 1, $12, $12)`,
+			statement, description, default_locale, enabled, restricted, version, created_at,
+			updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, $13, $13)`,
 		id, strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
-		strings.TrimSpace(in.Description), in.Enabled, in.Restricted, now); err != nil {
+		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted, now); err != nil {
 		if uniqueViolationConstraint(err) == "datasets_slug_uniq" {
 			return nil, ErrDatasetSlugTaken
 		}
@@ -298,15 +308,16 @@ func (s *Store) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 			table_name   = $6,
 			statement    = $7,
 			description  = $8,
-			enabled      = $9,
-			restricted   = $10,
+			default_locale = $9,
+			enabled      = $10,
+			restricted   = $11,
 			version      = version + 1,
-			updated_at   = $11
-		WHERE id = $12 AND version = $13`,
+			updated_at   = $12
+		WHERE id = $13 AND version = $14`,
 		strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
-		strings.TrimSpace(in.Description), in.Enabled, in.Restricted, time.Now().UTC(), id,
-		expectedVersion)
+		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
+		time.Now().UTC(), id, expectedVersion)
 	if err != nil {
 		if uniqueViolationConstraint(err) == "datasets_slug_uniq" {
 			return nil, ErrDatasetSlugTaken
@@ -373,25 +384,55 @@ func decodeTags(raw []byte) []string {
 	return tags
 }
 
+// labelsOf is the display names as jsonb, and an empty map when there are none — the column is NOT
+// NULL, so "no label" is no entries rather than a null.
+func labelsOf(labels map[string]string) []byte {
+	if len(labels) == 0 {
+		return []byte("{}")
+	}
+	encoded, err := json.Marshal(labels)
+	if err != nil {
+		return []byte("{}")
+	}
+	return encoded
+}
+
+// decodeLabels is nil rather than an empty map when a row carries none, so the JSON stays short:
+// a dataset of forty columns would otherwise carry forty `{}`s through every read.
+func decodeLabels(raw []byte) map[string]string {
+	if len(raw) == 0 {
+		return nil
+	}
+	labels := map[string]string{}
+	if err := json.Unmarshal(raw, &labels); err != nil {
+		return nil
+	}
+	if len(labels) == 0 {
+		return nil
+	}
+	return labels
+}
+
 func writeDatasetChildren(ctx context.Context, tx *sql.Tx, id string, in DatasetWrite) error {
 	for position, column := range in.Columns {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO dataset_columns (dataset_id, name, native_type, data_type, expression,
-				is_temporal, is_filterable, is_dimension, is_aggregatable, format, description, tags,
-				position)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+				is_temporal, is_filterable, is_dimension, is_aggregatable, format, description,
+				labels, tags, position)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
 			id, column.Name, column.NativeType, column.DataType, column.Expression, column.Temporal,
 			column.Filterable, column.Dimension, column.Aggregatable, formatOf(column),
-			column.Description, tagsOf(column.Tags), position); err != nil {
+			column.Description, labelsOf(column.Labels), tagsOf(column.Tags), position); err != nil {
 			return fmt.Errorf("write dataset column %s: %w", column.Name, err)
 		}
 	}
 	for position, measure := range in.Measures {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO dataset_measures (dataset_id, name, expression, description, tags, position)
-			VALUES ($1, $2, $3, $4, $5, $6)`,
-			id, measure.Name, measure.Expression, measure.Description, tagsOf(measure.Tags),
-			position); err != nil {
+			INSERT INTO dataset_measures (dataset_id, name, expression, description, labels, tags,
+				position)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			id, measure.Name, measure.Expression, measure.Description, labelsOf(measure.Labels),
+			tagsOf(measure.Tags), position); err != nil {
 			return fmt.Errorf("write dataset measure %s: %w", measure.Name, err)
 		}
 	}
@@ -434,9 +475,9 @@ func (s *Store) DatasetBySlug(ctx context.Context, slug string) (*domain.Dataset
 func scanDataset(row scanner) (*domain.Dataset, error) {
 	var item domain.Dataset
 	err := row.Scan(&item.ID, &item.Slug, &item.Name, &item.DataSourceID, &item.Kind,
-		&item.Schema, &item.Table, &item.Statement, &item.Description, &item.Enabled,
-		&item.Restricted, &item.Version, &item.CreatedAt, &item.UpdatedAt, &item.DataSourceSlug,
-		&item.DataSourceName, &item.ColumnCount, &item.MeasureCount)
+		&item.Schema, &item.Table, &item.Statement, &item.Description, &item.DefaultLocale,
+		&item.Enabled, &item.Restricted, &item.Version, &item.CreatedAt, &item.UpdatedAt,
+		&item.DataSourceSlug, &item.DataSourceName, &item.ColumnCount, &item.MeasureCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

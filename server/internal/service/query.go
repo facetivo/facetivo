@@ -338,25 +338,30 @@ func (r *resolver) resolveSelect(question *domain.Question, asked *dialect.Asked
 	if len(question.Select) == 0 {
 		return "a question that selects nothing has no answer in it"
 	}
-	// Two selections under one name is legal SQL and an answer nobody can read: the name is how a
-	// group position, an order and a joined caller all point at one of them.
+	// Two selections under one key is legal SQL and an answer nobody can read: the key is how a
+	// group position, an order and a drawing all point at one of them.
 	taken := make(map[string]bool, len(question.Select))
-	for _, one := range question.Select {
-		if taken[one.As] {
-			r.fields["select.as"] = fmt.Sprintf("%q names more than one selection", one.As)
+	for at, one := range question.Select {
+		path := fmt.Sprintf("select[%d]", at)
+		key := selectionKey(one)
+		if key == "" {
+			r.fields[path+".key"] = "Say what the answer carries this under: this expression has no " +
+				"name of its own."
 			return ""
 		}
-		taken[one.As] = true
-	}
-	for _, one := range question.Select {
+		if !dialect.PlainName(key) {
+			r.fields[path+".key"] = fmt.Sprintf("%q is not a name an answer can carry", key)
+			return ""
+		}
+		if taken[key] {
+			r.fields[path+".key"] = fmt.Sprintf("%q names more than one selection", key)
+			return ""
+		}
+		taken[key] = true
+
 		r.refs = nil
-		path := fmt.Sprintf("select[%d]", len(asked.Select))
 		expression, ok := r.expr(one.Expr, path, notFolded)
 		if !ok {
-			return ""
-		}
-		if one.As == "" || !dialect.PlainName(one.As) {
-			r.fields[path+".as"] = fmt.Sprintf("%q is not a name an answer can carry", one.As)
 			return ""
 		}
 		// Whether this selection is a number is a fact about the tree, not about whether it touched
@@ -369,7 +374,7 @@ func (r *resolver) resolveSelect(question *domain.Question, asked *dialect.Asked
 		}
 		asked.Select = append(asked.Select, dialect.Selection{
 			Expression: expression,
-			Alias:      one.As,
+			Alias:      key,
 			Returns:    typeOf(one.Expr, r),
 		})
 	}
@@ -855,11 +860,30 @@ func (r *resolver) resolveOrder(question *domain.Question, asked *dialect.Asked)
 	}
 }
 
+// selectionKey is the name one selection is carried under. Three answers, in order of how much the
+// question said: the key it wrote, the older spelling of that field, and — for a column of this
+// dataset — the column's own name, which is already unique and already what the question wrote.
+//
+// Empty means the question said nothing and there was nothing to fall back on: `sum(amount)` has no
+// name of its own, and a name the platform invented would be one nothing could refer back to.
+func selectionKey(one domain.Select) string {
+	if key := strings.TrimSpace(one.Key); key != "" {
+		return key
+	}
+	if key := strings.TrimSpace(one.As); key != "" {
+		return key
+	}
+	if one.Expr.Kind == domain.ExprColumn && one.Expr.From == "" {
+		return strings.TrimSpace(one.Expr.Name)
+	}
+	return ""
+}
+
 // selectionNamed is whether an order refers to one of the selections. A name that is both a
 // selection and a column is the selection, which is what an engine does too.
 func selectionNamed(selects []domain.Select, wanted string) bool {
 	for _, one := range selects {
-		if one.As == wanted {
+		if selectionKey(one) == wanted {
 			return true
 		}
 	}

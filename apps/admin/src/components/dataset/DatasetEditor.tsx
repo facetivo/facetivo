@@ -1,6 +1,7 @@
 import { PlusIcon } from '@console/components/icons'
 import { Button, Field, IconButton, Input, Modal, Select, Tabs, Toggle } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
+import { catalogs, isLocale, locales, type Locale } from '@console/i18n/locales'
 import { ApiError, api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
@@ -22,7 +23,16 @@ import { MeasureTable } from './MeasureTable'
 type Tab = 'source' | 'columns' | 'measures' | 'access'
 
 // A field that is wrong on another tab is a field nobody sees, so these decide where to look.
-const SOURCE_FIELDS = ['slug', 'name', 'dataSourceId', 'kind', 'table', 'schema', 'statement']
+const SOURCE_FIELDS = [
+  'slug',
+  'name',
+  'dataSourceId',
+  'kind',
+  'table',
+  'schema',
+  'statement',
+  'defaultLocale',
+]
 
 // Monaco is a megabyte of editor. The dialog pulls it in when it is opened on a query, so the
 // console's first load does not carry it; `loader.config` runs inside that module, which is why
@@ -52,7 +62,7 @@ export function DatasetEditor({
   onSaved: () => void
   onDelete: (dataset: Dataset) => void
 }) {
-  const { t, errorText, fieldText } = useI18n()
+  const { t, errorText, fieldText, locale } = useI18n()
   const { can } = useAuth()
   // The page already decided the theme; reading it from the document avoids a second provider.
   const dark = document.documentElement.dataset.theme === 'dark'
@@ -68,6 +78,9 @@ export function DatasetEditor({
   const [table, setTable] = useState('')
   const [statement, setStatement] = useState('')
   const [description, setDescription] = useState('')
+  // The language the columns' display names are written in. It is what a reader whose own language
+  // has no name for a column falls back to, so it is a language and not a switch.
+  const [defaultLocale, setDefaultLocale] = useState<Locale>(locale)
   const [enabled, setEnabled] = useState(true)
   const [restricted, setRestricted] = useState(false)
   // A column is either a fact about the source or a value this dataset computes. Only the second
@@ -127,6 +140,9 @@ export function DatasetEditor({
     setTable(full?.table ?? '')
     setStatement(full?.statement ?? '')
     setDescription(full?.description ?? '')
+    // A dataset nobody has written display names for yet is written in the language this person is
+    // reading the console in, which is the language they will type a name in.
+    setDefaultLocale(isLocale(full?.defaultLocale) ? full.defaultLocale : locale)
     setEnabled(full?.enabled ?? true)
     setRestricted(full?.restricted ?? false)
     setColumns((full?.columns ?? []).map((column) => ({ ...column, derived: Boolean(column.expression) })))
@@ -270,6 +286,7 @@ export function DatasetEditor({
       table: kind === 'physical' ? table : '',
       statement: kind === 'virtual' ? statement : '',
       description,
+      defaultLocale,
       enabled,
       restricted,
       columns: columns.map(({ derived, ...column }) => column),
@@ -496,6 +513,31 @@ export function DatasetEditor({
                 <Button variant="primary" size="sm" loading={previewing} onClick={runPreview}>
                   {previewing ? t('datasets.previewing') : t('datasets.previewRun')}
                 </Button>
+              </div>
+
+              {/* Last on the tab, and stated as a language rather than a switch: it is the one the
+                  columns' display names are written in, and what a reader whose own language has
+                  none falls back to. */}
+              <div className="form-row">
+                <Field
+                  label={t('datasets.contentLanguage')}
+                  htmlFor="dataset-locale"
+                  hint={t('datasets.contentLanguageHint')}
+                  error={fields.defaultLocale}
+                >
+                  <Select
+                    id="dataset-locale"
+                    value={defaultLocale}
+                    invalid={Boolean(fields.defaultLocale)}
+                    onChange={(event) => setDefaultLocale(event.target.value as Locale)}
+                  >
+                    {locales.map((language) => (
+                      <option key={language} value={language}>
+                        {catalogs[language].name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
               </div>
 
             </div>

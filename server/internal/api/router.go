@@ -39,7 +39,7 @@ func New(cfg config.Config, users *service.UserService, groups *service.GroupSer
 	return &API{
 		cfg: cfg, users: users, groups: groups, roles: roles, providers: providers,
 		datasources: datasources, datasets: datasets, agents: agents,
-		documents: documents,
+		documents:     documents,
 		conversations: conversations,
 		memories:      memories, notes: notes,
 		signIn: signIn, session: session, startedAt: time.Now(),
@@ -139,6 +139,9 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("POST /api/datasets/suggest", a.requireAuth(a.handleSuggestDataset))
 	mux.Handle("POST /api/datasets/preview", a.requireAuth(a.handlePreviewDataset))
 	mux.Handle("POST /api/datasets/ask", a.requireAuth(a.handleAskDataset))
+	// A drawing reads this: a panel names a dataset by slug, and the names over its columns come
+	// from here rather than from the answer, which only carries the keys.
+	mux.Handle("GET /api/datasets/{slug}/shape", a.requireAuth(a.handleDatasetShape))
 	mux.Handle("GET /api/datasets/{datasetID}", a.requireAuth(a.handleGetDataset))
 	mux.Handle("PATCH /api/datasets/{datasetID}", a.requireAuth(a.handleUpdateDataset))
 	mux.Handle("DELETE /api/datasets/{datasetID}", a.requireAuth(a.handleDeleteDataset))

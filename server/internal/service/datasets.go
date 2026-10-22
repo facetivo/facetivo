@@ -19,6 +19,11 @@ import (
 // here rather than left to whichever dialect is on the other end.
 var datasetNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 
+// maxDatasetLabelRunes is how long a display name may be. A header is a word or two, and the
+// sentence explaining a column is the description — the two are different fields because they are
+// different lengths and different readers.
+const maxDatasetLabelRunes = 80
+
 // DatasetService is the semantic layer: what a table means, in terms a question can use.
 //
 // It owns no data. Every row it describes lives in a database the platform does not own, reached
@@ -43,18 +48,21 @@ func NewDatasetService(s *store.Store, sources *DataSourceService) *DatasetServi
 // a column's meaning and the column are one decision: saving the name without the flags would be
 // saving half a sentence.
 type DatasetInput struct {
-	Slug         string                  `json:"slug"`
-	Name         string                  `json:"name"`
-	DataSourceID string                  `json:"dataSourceId"`
-	Kind         domain.DatasetKind      `json:"kind"`
-	Schema       string                  `json:"schema"`
-	Table        string                  `json:"table"`
-	Statement    string                  `json:"statement"`
-	Description  string                  `json:"description"`
-	Enabled      *bool                   `json:"enabled"`
-	Restricted   bool                    `json:"restricted"`
-	Columns      []domain.DatasetColumn  `json:"columns"`
-	Measures     []domain.DatasetMeasure `json:"measures"`
+	Slug         string             `json:"slug"`
+	Name         string             `json:"name"`
+	DataSourceID string             `json:"dataSourceId"`
+	Kind         domain.DatasetKind `json:"kind"`
+	Schema       string             `json:"schema"`
+	Table        string             `json:"table"`
+	Statement    string             `json:"statement"`
+	Description  string             `json:"description"`
+	// DefaultLocale is the language the columns' display names are written in; empty keeps the
+	// platform's, which is what a form that never asked about languages sends.
+	DefaultLocale string                  `json:"defaultLocale"`
+	Enabled       *bool                   `json:"enabled"`
+	Restricted    bool                    `json:"restricted"`
+	Columns       []domain.DatasetColumn  `json:"columns"`
+	Measures      []domain.DatasetMeasure `json:"measures"`
 }
 
 type UpdateDatasetInput struct {
@@ -374,6 +382,16 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (store.Da
 		Enabled:      in.Enabled == nil || *in.Enabled,
 		Restricted:   in.Restricted,
 	}
+	// The language the display names are written in. Defaulted rather than required, because a
+	// dataset with no labels in any language has nothing to be written in, and a form that has
+	// never heard of languages should not have to answer the question.
+	write.DefaultLocale = strings.ToLower(strings.TrimSpace(in.DefaultLocale))
+	if write.DefaultLocale == "" {
+		write.DefaultLocale = domain.DefaultContentLocale
+	}
+	if !domain.IsContentLocale(write.DefaultLocale) {
+		fields["defaultLocale"] = "Pick one of the interface languages this build supports."
+	}
 
 	switch in.Kind {
 	case domain.DatasetPhysical:
@@ -439,6 +457,12 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (store.Da
 		column = flagsThatFollow(column)
 		column.Expression = strings.TrimSpace(column.Expression)
 		column.Description = strings.TrimSpace(column.Description)
+		labels, problem := normalizeContentMap(column.Labels, maxDatasetLabelRunes)
+		if problem != "" {
+			fields["columns"] = fmt.Sprintf("%q: %s", column.Name, problem)
+			continue
+		}
+		column.Labels = labels
 		column.Position = position
 		columns = append(columns, column)
 	}
@@ -461,6 +485,12 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (store.Da
 		}
 		seenMeasure[strings.ToLower(measure.Name)] = true
 		measure.Description = strings.TrimSpace(measure.Description)
+		labels, problem := normalizeContentMap(measure.Labels, maxDatasetLabelRunes)
+		if problem != "" {
+			fields["measures"] = fmt.Sprintf("%q: %s", measure.Name, problem)
+			continue
+		}
+		measure.Labels = labels
 		measure.Position = position
 		measures = append(measures, measure)
 	}

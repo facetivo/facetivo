@@ -137,6 +137,31 @@ func TestADatasetIsDescribedByWhatItIsFor(t *testing.T) {
 	}
 }
 
+// TestAColumnIsDescribedWithItsDisplayName checks the half of a description that is not about what
+// a column may do: what it is called. A question is written with the name; a table is read under
+// the label, and both travel together because a reader needs both.
+func TestAColumnIsDescribedWithItsDisplayName(t *testing.T) {
+	shape := shapeOf(&domain.Dataset{
+		Slug: "orders", Name: "Orders", DefaultLocale: "zh",
+		Columns: []domain.DatasetColumn{
+			{Name: "amount", DataType: "number", Labels: map[string]string{"zh": "金额"}},
+		},
+		Measures: []domain.DatasetMeasure{
+			{Name: "revenue", Labels: map[string]string{"en": "Revenue", "zh": "收入"}},
+		},
+	})
+
+	if shape.DefaultLocale != "zh" {
+		t.Errorf("defaultLocale = %q, want the language its labels are written in", shape.DefaultLocale)
+	}
+	if got := shape.Columns[0].Labels["zh"]; got != "金额" {
+		t.Errorf("column labels = %v", shape.Columns[0].Labels)
+	}
+	if got := shape.Measures[0].Labels["en"]; got != "Revenue" {
+		t.Errorf("measure labels = %v", shape.Measures[0].Labels)
+	}
+}
+
 // enumAt walks a schema by keys and returns the choices a field offers.
 func enumAt(t *testing.T, schema map[string]any, path ...string) []string {
 	t.Helper()

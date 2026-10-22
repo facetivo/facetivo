@@ -87,9 +87,48 @@ filtered on as a dimension, or used as the column of another measure.
 The distinction in one line: a calculated column is a value per row and remains a column; a measure
 is a value per group and is an answer.
 
+## Two names, and they are not the same word
+
+A column is called two things, and confusing them is how a platform ends up with columns named
+`order_date_i18n`.
+
+| | Name | Label |
+| --- | --- | --- |
+| Example | `ordered_on`, `amount` | `下单日期`, `Revenue` |
+| Written by | a question, an expression, a `select` key | whoever describes the dataset |
+| Read by | the engine | a person looking at a table |
+| Per reader | no | yes |
+| Renameable | never — a query has to mean the same thing everywhere | freely, and per language |
+
+An answer carries **keys**, never labels: the SQL is written with the name, the result comes back
+under the name, and the label is applied when the answer is drawn. A key is a `select` entry's
+`key`, which defaults to the column's own name — so a question that selects a column writes no name
+at all, and one that computes a value (`sum(amount)`) has to say what the answer carries it under.
+
+A label is a map keyed by interface language, the same set an agent's name is keyed by. A dataset
+also says which language its labels are written in (`default_locale`), and that is where a reader
+whose language has none lands — a real language rather than a `*` bucket, and one somebody can see
+and change.
+
+A header is resolved in three steps, nearest first:
+
+1. **The panel's own labels.** `{"labels": {"revenue": {"en": "Revenue", "zh": "收入"}}}` in a chart
+   fence. This is what a computed key has, and the only thing it can have: the dataset has no column
+   to ask.
+2. **The dataset's label** for the column or measure the key came from, in the reader's language,
+   then the dataset's content language.
+3. **The key itself.** Not a failure — `revenue` is a readable header — but the point at which
+   nobody said anything.
+
+A panel's `title` is written the same way: one line of text, or one per language.
+
+What is deliberately **not** localized is the dataset's own name and description. Those are a
+catalogue entry: what an editor calls this table while looking for it among forty tables. A dataset
+name is not printed over anybody's answer — a panel says what it is with its own title, and a
+column says what it is with its label.
+
 ## What it is not
 
 - Not a copy of the data, and not a cached result.
 - Not a place where read-only is enforced. That is the connection's account; see `query.md`.
-- Not a query builder. Nothing here turns a question into SQL yet — what exists is the description
-  such a builder would read.
+- Not a table builder. It describes; `dataset_ask` writes the SQL, and a drawing reads the answer.
