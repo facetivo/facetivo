@@ -419,7 +419,8 @@ export const api = {
   getDocument: (slug: string) =>
     request<{ document: Document }>(`/documents/${encodeURIComponent(slug)}`),
 
-  createDocument: (payload: { title?: string; parentId?: string | null }) =>
+  // A page may be created with its first draft in the same request; a body left out starts it empty.
+  createDocument: (payload: { title?: string; body?: string; parentId?: string | null }) =>
     request<{ document: Document }>('/documents', {
       method: 'POST',
       body: JSON.stringify(payload),
