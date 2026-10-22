@@ -1,0 +1,1910 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/facetivo/facetivo/server/internal/datasource"
+	"github.com/facetivo/facetivo/server/internal/dialect"
+	"github.com/facetivo/facetivo/server/internal/domain"
+)
+
+// The tree is where a wrong answer is cheapest to catch: a question that resolves is a statement, and
+// a statement can be read. These go from a question to the text, one rule each, and they are grouped
+// by the question they answer rather than by the file they touch.
+
+// fixture is the datasets every case asks. `orders` carries one column of every shape the platform
+// distinguishes, so a rule stated about a flag has a column that shows it:
+//
+//	id        shown and compared, not added up     (a key)
+//	amount    compared and added up, not shown     (a quantity)
+//	whisper   compared only                        (a value you may filter on and not print)
+//	tally     added up only                        (a number with no filter)
+//	secret    nothing                              (a column the dataset says nothing about)
+//	status    shown and compared
+//	created_at, day, epoch, stamp: four ways of holding a moment
+//	tags, people, profile: a set, a bitmap, a document
+func fixture() map[string]*domain.Dataset {
+	orders := &domain.Dataset{
+		Slug: "orders", Kind: domain.DatasetPhysical, Schema: "public", Table: "orders",
+		Columns: []domain.DatasetColumn{
+			{Name: "id", DataType: datasource.TypeText, Dimension: true, Filterable: true},
+			{Name: "amount", DataType: datasource.TypeNumber, Filterable: true, Aggregatable: true},
+			{Name: "whisper", DataType: datasource.TypeText, Filterable: true},
+			{Name: "tally", DataType: datasource.TypeNumber, Aggregatable: true},
+			{Name: "secret", DataType: datasource.TypeText},
+			{Name: "status", DataType: datasource.TypeText, Dimension: true, Filterable: true},
+			{Name: "created_at", DataType: datasource.TypeDateTime, Temporal: true,
+				Dimension: true, Filterable: true, Aggregatable: true},
+			{Name: "day", DataType: datasource.TypeText, Temporal: true,
+				Expression: "to_char(created_at, 'YYYY-MM-DD')",
+				Dimension:  true, Filterable: true,
+				Format: []byte(`{"kind":"layout","layout":"2006-01-02"}`)},
+			{Name: "epoch", DataType: datasource.TypeNumber, Temporal: true,
+				Dimension: true, Filterable: true,
+				Format: []byte(`{"kind":"epoch","unit":"ms"}`)},
+			{Name: "stamp", DataType: datasource.TypeNumber, Temporal: true,
+				Dimension: true, Filterable: true},
+			{Name: "born_on", DataType: datasource.TypeDate, Temporal: true,
+				Dimension: true, Filterable: true},
+			{Name: "at_time", DataType: datasource.TypeTime, Temporal: true,
+				Dimension: true, Filterable: true},
+			{Name: "tags", DataType: datasource.TypeArray, Dimension: true, Filterable: true},
+			{Name: "people", DataType: datasource.TypeBitmap, Dimension: true, Filterable: true},
+			{Name: "profile", DataType: datasource.TypeJSON, Dimension: true, Filterable: true},
+		},
+		Measures: []domain.DatasetMeasure{
+			{Name: "revenue", Expression: "sum(amount)"},
+			{Name: "buyers", Expression: "count_distinct(id)"},
+		},
+	}
+	cohorts := &domain.Dataset{
+		Slug: "cohorts", Kind: domain.DatasetPhysical, Schema: "public", Table: "cohorts",
+		Columns: []domain.DatasetColumn{
+			{Name: "user_id", DataType: datasource.TypeText, Dimension: true, Filterable: true},
+			{Name: "cohort", DataType: datasource.TypeText, Dimension: true, Filterable: true},
+		},
+	}
+	// A virtual dataset, so the FROM clause of a statement is exercised as well as a table's.
+	threads := &domain.Dataset{
+		Slug: "threads", Kind: domain.DatasetVirtual,
+		Statement: "SELECT id, title FROM conversations",
+		Columns: []domain.DatasetColumn{
+			{Name: "id", DataType: datasource.TypeText, Dimension: true, Filterable: true},
+			{Name: "title", DataType: datasource.TypeText, Dimension: true, Filterable: true},
+		},
+	}
+	return map[string]*domain.Dataset{"orders": orders, "cohorts": cohorts, "threads": threads}
+}
+
+// resolve is one question turned into a statement, or into the reasons it was refused.
+//
+// The datasets are answered from a map rather than a database: resolving a join or a subquery reads a
+// second dataset, and a rule about names should not need a connection to be checked.
+func resolve(t *testing.T, engine datasource.Engine, q domain.Question) (string, map[string]string) {
+	t.Helper()
+	return resolveWith(t, engine, fixture(), q)
+}
+
+// resolveWith is the same over a given set of datasets, for the cases that need a column of their own.
+func resolveWith(t *testing.T, engine datasource.Engine, byslug map[string]*domain.Dataset,
+	q domain.Question) (string, map[string]string) {
+	t.Helper()
+	written, ok := dialect.For(engine)
+	if !ok {
+		t.Fatalf("no dialect for %s", engine)
+	}
+	found := &DatasetService{}
+	found.reach = func(_ context.Context, _ *domain.User, slug string) (*domain.Dataset, error) {
+		if one, ok := byslug[slug]; ok {
+			return one, nil
+		}
+		return nil, fmt.Errorf("no dataset named %q", slug)
+	}
+	asked, fields := found.resolveQuestion(context.Background(), &domain.User{}, &q, nil, written, 1, nil)
+	if len(fields) > 0 {
+		return "", fields
+	}
+	statement, err := dialect.Render(asked)
+	if err != nil {
+		return "", map[string]string{"": err.Error()}
+	}
+	return statement, nil
+}
+
+// sql is the statement a question becomes on Postgres, which is the reference dialect.
+func statement(t *testing.T, q domain.Question) string {
+	t.Helper()
+	statement, fields := resolve(t, datasource.PostgreSQL, q)
+	if len(fields) > 0 {
+		t.Fatalf("refused: %v", fields)
+	}
+	return statement
+}
+
+// sqlOn is the same on one named engine.
+func statementOn(t *testing.T, engine datasource.Engine, q domain.Question) string {
+	t.Helper()
+	statement, fields := resolve(t, engine, q)
+	if len(fields) > 0 {
+		t.Fatalf("refused on %s: %v", engine, fields)
+	}
+	return statement
+}
+
+// refusal is the reasons a question was not answered, and fails the case if it was answered.
+func refusal(t *testing.T, q domain.Question) map[string]string {
+	t.Helper()
+	statement, fields := resolve(t, datasource.PostgreSQL, q)
+	if len(fields) == 0 {
+		t.Fatalf("answered, want a refusal: %s", statement)
+	}
+	return fields
+}
+
+// expects is the one-field refusal most cases below are written as: somewhere a question was refused
+// for one reason, and the reason names where.
+func expects(t *testing.T, q domain.Question, path, fragment string) {
+	t.Helper()
+	fields := refusal(t, q)
+	if message, ok := fields[path]; ok {
+		if !strings.Contains(message, fragment) {
+			t.Errorf("%s: got %q, want it to mention %q", path, message, fragment)
+		}
+		return
+	}
+	t.Errorf("want a refusal at %q mentioning %q, got %v", path, fragment, fields)
+}
+
+// --- the shapes a question is built from ------------------------------------------------------
+
+func column(name string) domain.Expr {
+	return domain.Expr{Kind: domain.ExprColumn, Name: name}
+}
+
+// on is a column of a named source: the name a join makes load-bearing.
+func on(source, name string) domain.Expr {
+	return domain.Expr{Kind: domain.ExprColumn, Name: name, From: source}
+}
+
+// by is a column read at a grain.
+func by(name, grain string) domain.Expr {
+	return domain.Expr{Kind: domain.ExprColumn, Name: name, Grain: grain}
+}
+
+func measure(name string) domain.Expr { return column(name) }
+
+func literal(kind, value string) domain.Expr {
+	return domain.Expr{Kind: domain.ExprLiteral, Type: kind, Value: value}
+}
+
+func call(fn string, args ...domain.Expr) domain.Expr {
+	return domain.Expr{Kind: domain.ExprCall, Fn: fn, Args: args}
+}
+
+func binary(op string, left, right domain.Expr) domain.Expr {
+	return domain.Expr{Kind: domain.ExprBinary, Op: op, Args: []domain.Expr{left, right}}
+}
+
+func unary(op string, args ...domain.Expr) domain.Expr {
+	return domain.Expr{Kind: domain.ExprUnary, Op: op, Args: args}
+}
+
+func list(values ...domain.Expr) domain.Expr {
+	return domain.Expr{Kind: domain.ExprList, Args: values}
+}
+
+func exists(query domain.Question) domain.Expr {
+	return domain.Expr{Kind: domain.ExprExists, Query: &query}
+}
+
+func whens(arms ...domain.When) domain.Expr {
+	return domain.Expr{Kind: domain.ExprCase, Whens: arms}
+}
+
+// selectOne is the smallest answer: one expression under one name.
+func selectOne(expr domain.Expr, as string) []domain.Select {
+	return []domain.Select{{Expr: expr, As: as}}
+}
+
+// over is a question with one source and one selection.
+func over(dataset string, expr domain.Expr, as string) domain.Question {
+	return domain.Question{Select: selectOne(expr, as), From: domain.Source{Dataset: dataset}}
+}
+
+// joined is a join onto `cohorts`, named `as` and matched on the key both sides hold. It carries the
+// group keys a question is likely to reach for.
+func joined(as string) domain.Join {
+	return domain.Join{
+		As: as,
+		Source: domain.Source{Query: &domain.Question{
+			Select: []domain.Select{
+				{Expr: column("user_id"), As: "user_id"},
+				{Expr: column("cohort"), As: "cohort"},
+			},
+			From:  domain.Source{Dataset: "cohorts"},
+			Group: []int{1, 2},
+		}},
+		On: binary(domain.OpEq, column("id"), on(as, "user_id")),
+	}
+}
+
+// --- what an answer is ------------------------------------------------------------------------
+
+func TestSelection(t *testing.T) {
+	t.Run("a value", func(t *testing.T) {
+		want := "SELECT status AS status FROM public.orders LIMIT 1000"
+		if got := statement(t, over("orders", column("status"), "status")); got != want {
+			t.Errorf("got\n  %s\nwant\n  %s", got, want)
+		}
+	})
+
+	t.Run("a value and a number", func(t *testing.T) {
+		want := "SELECT status AS status, sum(amount) AS revenue FROM public.orders GROUP BY 1 LIMIT 1000"
+		got := statement(t, domain.Question{
+			Select: []domain.Select{
+				{Expr: column("status"), As: "status"},
+				{Expr: measure("revenue"), As: "revenue"},
+			},
+			From:  domain.Source{Dataset: "orders"},
+			Group: []int{1},
+		})
+		if got != want {
+			t.Errorf("got\n  %s\nwant\n  %s", got, want)
+		}
+	})
+
+	t.Run("several values need no group", func(t *testing.T) {
+		// With no number in the answer every row is already its own answer; grouping it would only
+		// collapse equal rows, which is not what was asked.
+		want := "SELECT id AS id, status AS status FROM public.orders LIMIT 1000"
+		got := statement(t, domain.Question{
+			Select: []domain.Select{
+				{Expr: column("id"), As: "id"},
+				{Expr: column("status"), As: "status"},
+			},
+			From: domain.Source{Dataset: "orders"},
+		})
+		if got != want {
+			t.Errorf("got\n  %s\nwant\n  %s", got, want)
+		}
+	})
+
+	t.Run("an expression that does not add up is a value", func(t *testing.T) {
+		got := statement(t, over("orders",
+			call("substr", column("day"), literal(datasource.TypeNumber, "1"),
+				literal(datasource.TypeNumber, "7")), "day_month"))
+		if !strings.Contains(got, "substr(to_char(created_at, 'YYYY-MM-DD'), 1, 7) AS day_month") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("an expression that adds up is a number", func(t *testing.T) {
+		got := statement(t, over("orders",
+			call("sum", binary(domain.OpMul, column("amount"), literal(datasource.TypeNumber, "2"))), "double"))
+		if !strings.Contains(got, "sum(amount * 2) AS double") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("a number under a scalar function is still a number", func(t *testing.T) {
+		// The role is read off the tree, not off the outermost name: `round` folds nothing, `sum`
+		// under it folds everything, so the selection is a number and needs no group.
+		want := "SELECT round(sum(amount), 2) AS revenue FROM public.orders LIMIT 1000"
+		if got := statement(t, over("orders", call("round", measure("revenue"),
+			literal(datasource.TypeNumber, "2")), "revenue")); got != want {
+			t.Errorf("got\n  %s\nwant\n  %s", got, want)
+		}
+	})
+
+	t.Run("a case is one expression", func(t *testing.T) {
+		got := statement(t, over("orders", whens(domain.When{
+			Cond: binary(domain.OpEq, column("status"), literal(datasource.TypeText, "paid")),
+			Then: literal(datasource.TypeNumber, "1"),
+		}), "is_paid"))
+		if !strings.Contains(got, "CASE WHEN status = 'paid' THEN 1 END AS is_paid") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("a case may end in an else", func(t *testing.T) {
+		otherwise := literal(datasource.TypeNumber, "0")
+		expression := whens(domain.When{
+			Cond: binary(domain.OpEq, column("status"), literal(datasource.TypeText, "paid")),
+			Then: literal(datasource.TypeNumber, "1"),
+		})
+		expression.Else = &otherwise
+		got := statement(t, over("orders", expression, "is_paid"))
+		if !strings.Contains(got, "CASE WHEN status = 'paid' THEN 1 ELSE 0 END") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("a constant may be selected", func(t *testing.T) {
+		want := "SELECT 1 AS one FROM public.orders LIMIT 1000"
+		if got := statement(t, over("orders", literal(datasource.TypeNumber, "1"), "one")); got != want {
+			t.Errorf("got\n  %s\nwant\n  %s", got, want)
+		}
+	})
+
+	t.Run("a virtual dataset is read as a subquery", func(t *testing.T) {
+		want := "SELECT id AS id FROM (SELECT id, title FROM conversations) AS data LIMIT 1000"
+		if got := statement(t, over("threads", column("id"), "id")); got != want {
+			t.Errorf("got\n  %s\nwant\n  %s", got, want)
+		}
+	})
+}
+
+func TestSelectionRefusals(t *testing.T) {
+	t.Run("nothing selected", func(t *testing.T) {
+		expects(t, domain.Question{From: domain.Source{Dataset: "orders"}}, "select",
+			"selects nothing")
+	})
+
+	t.Run("a name an answer cannot carry", func(t *testing.T) {
+		expects(t, over("orders", column("status"), "not a name"), "select[0].as",
+			"is not a name an answer can carry")
+	})
+
+	t.Run("an empty name", func(t *testing.T) {
+		expects(t, over("orders", column("status"), ""), "select[0].as", "is not a name")
+	})
+
+	t.Run("two selections under one name", func(t *testing.T) {
+		// Legal SQL, unreadable answer: the name is how a group position, an order and a joined
+		// caller each point at one of them.
+		expects(t, domain.Question{
+			Select: []domain.Select{
+				{Expr: column("id"), As: "same"},
+				{Expr: column("status"), As: "same"},
+			},
+			From: domain.Source{Dataset: "orders"},
+		}, "select.as", "names more than one selection")
+	})
+
+	t.Run("a value that is not grouped", func(t *testing.T) {
+		expects(t, domain.Question{
+			Select: []domain.Select{
+				{Expr: column("status"), As: "status"},
+				{Expr: measure("revenue"), As: "revenue"},
+			},
+			From: domain.Source{Dataset: "orders"},
+		}, "select", "not grouped by")
+	})
+
+	t.Run("a group position that is not a selection", func(t *testing.T) {
+		expects(t, domain.Question{
+			Select: selectOne(column("status"), "status"),
+			From:   domain.Source{Dataset: "orders"},
+			Group:  []int{2},
+		}, "select", "group 2 is not one of the selections")
+	})
+
+	t.Run("a group position that is a number", func(t *testing.T) {
+		expects(t, domain.Question{
+			Select: []domain.Select{
+				{Expr: column("status"), As: "status"},
+				{Expr: measure("revenue"), As: "revenue"},
+			},
+			From:  domain.Source{Dataset: "orders"},
+			Group: []int{2},
+		}, "select", "group 2 is a measure")
+	})
+
+	t.Run("a group position of zero", func(t *testing.T) {
+		expects(t, domain.Question{
+			Select: selectOne(column("status"), "status"),
+			From:   domain.Source{Dataset: "orders"},
+			Group:  []int{0},
+		}, "select", "group 0 is not one of the selections")
+	})
+}
+
+// --- what a name means ------------------------------------------------------------------------
+
+func TestNames(t *testing.T) {
+	t.Run("a bare name is this question's own source", func(t *testing.T) {
+		want := "SELECT status AS status FROM public.orders LIMIT 1000"
+		if got := statement(t, over("orders", column("status"), "status")); got != want {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("a named source is written under its name", func(t *testing.T) {
+		want := "SELECT o.status AS status FROM public.orders AS o LIMIT 1000"
+		got := statement(t, domain.Question{
+			Select: selectOne(column("status"), "status"),
+			From:   domain.Source{Dataset: "orders", As: "o"},
+		})
+		if got != want {
+			t.Errorf("got\n  %s\nwant\n  %s", got, want)
+		}
+	})
+
+	t.Run("a name is looked up in the source it claims", func(t *testing.T) {
+		got := statement(t, domain.Question{
+			Select: selectOne(on("o", "status"), "status"),
+			From:   domain.Source{Dataset: "orders", As: "o"},
+		})
+		if !strings.Contains(got, "SELECT o.status AS status") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("a source nobody declared", func(t *testing.T) {
+		expects(t, over("orders", on("x", "status"), "status"), "select[0]",
+			`"x" is not a source of this question`)
+	})
+
+	t.Run("a column nobody declared", func(t *testing.T) {
+		expects(t, over("orders", column("nope"), "nope"), "select[0]",
+			`no column or measure named "nope"`)
+	})
+
+	t.Run("a source name that is not a name", func(t *testing.T) {
+		expects(t, domain.Question{
+			Select: selectOne(column("status"), "status"),
+			From:   domain.Source{Dataset: "orders", As: "o."},
+		}, "from.as", "is not a name")
+	})
+
+	t.Run("a dataset nobody declared", func(t *testing.T) {
+		expects(t, over("nope", column("id"), "id"), "from", `no dataset named "nope"`)
+	})
+}
+
+// --- the flags, by the clause the column sits in ----------------------------------------------
+
+func TestColumnFlags(t *testing.T) {
+	t.Run("a column the dataset says nothing about may not be shown", func(t *testing.T) {
+		expects(t, over("orders", column("secret"), "secret"), "select[0]", "not a dimension")
+	})
+
+	t.Run("nor sorted by", func(t *testing.T) {
+		// Sorting is reading: a hidden column's order is its contents in a different order.
+		expects(t, domain.Question{
+			Select: selectOne(column("status"), "status"),
+			From:   domain.Source{Dataset: "orders"},
+			Order:  []domain.Sort{{Expr: column("secret")}},
+		}, "order[0]", "not a dimension")
+	})
+
+	t.Run("a column that may not be compared", func(t *testing.T) {
+		expects(t, domain.Question{
+			Select: selectOne(measure("revenue"), "revenue"),
+			From:   domain.Source{Dataset: "orders"},
+			Where:  []domain.Expr{binary(domain.OpGt, column("secret"), literal(datasource.TypeNumber, "1"))},
+		}, "where[0]", "does not allow a condition on it")
+	})
+
+	t.Run("a column that may not be compared in having either", func(t *testing.T) {
+		// One guess at a time is still a way to read a column nobody may see.
+		expects(t, domain.Question{
+			Select: selectOne(measure("revenue"), "revenue"),
+			From:   domain.Source{Dataset: "orders"},
+			Having: []domain.Expr{binary(domain.OpEq, column("secret"), literal(datasource.TypeText, "x"))},
+		}, "having[0]", "not a dimension")
+	})
+
+	t.Run("a quantity may be compared even though it may not be shown", func(t *testing.T) {
+		// This is the whole point of two flags: `amount` is summed and filtered, never printed.
+		got := statement(t, domain.Question{
+			Select: selectOne(measure("revenue"), "revenue"),
+			From:   domain.Source{Dataset: "orders"},
+			Where:  []domain.Expr{binary(domain.OpGt, column("amount"), literal(datasource.TypeNumber, "10"))},
+		})
+		if !strings.Contains(got, "WHERE amount > 10") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("but a quantity may not appear in the result", func(t *testing.T) {
+		expects(t, over("orders", column("amount"), "amount"), "select[0]", "not a dimension")
+	})
+
+	t.Run("a value that may be filtered may not be printed", func(t *testing.T) {
+		got := statement(t, domain.Question{
+			Select: selectOne(measure("revenue"), "revenue"),
+			From:   domain.Source{Dataset: "orders"},
+			Where:  []domain.Expr{binary(domain.OpEq, column("whisper"), literal(datasource.TypeText, "x"))},
+		})
+		if !strings.Contains(got, "WHERE whisper = 'x'") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("a number that may be added up may not be compared", func(t *testing.T) {
+		expects(t, domain.Question{
+			Select: selectOne(call("sum", column("tally")), "total"),
+			From:   domain.Source{Dataset: "orders"},
+			Where:  []domain.Expr{binary(domain.OpGt, column("tally"), literal(datasource.TypeNumber, "1"))},
+		}, "where[0]", "does not allow a condition on it")
+	})
+
+	t.Run("a column that may not be added up", func(t *testing.T) {
+		expects(t, over("orders", call("sum", column("id")), "ids"), "select[0]", "may not be aggregated")
+	})
+
+	t.Run("a column that may be added up", func(t *testing.T) {
+		got := statement(t, over("orders", call("sum", column("tally")), "total"))
+		if !strings.Contains(got, "sum(tally) AS total") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("a group position is a result, so it is held to the same flag", func(t *testing.T) {
+		got := statement(t, domain.Question{
+			Select: []domain.Select{
+				{Expr: column("status"), As: "status"},
+				{Expr: measure("revenue"), As: "revenue"},
+			},
+			From:  domain.Source{Dataset: "orders"},
+			Group: []int{1},
+		})
+		if !strings.Contains(got, "GROUP BY 1") {
+			t.Errorf("got %s", got)
+		}
+	})
+}
+
+// --- moments ----------------------------------------------------------------------------------
+
+func TestMoments(t *testing.T) {
+	moment := func(name, grain string) domain.Question {
+		return over("orders", by(name, grain), "bucket")
+	}
+	cases := []struct{ name, column, grain, want string }{
+		{"second", "created_at", "second", "date_trunc('second', created_at)"},
+		{"minute", "created_at", "minute", "date_trunc('minute', created_at)"},
+		{"hour", "created_at", "hour", "date_trunc('hour', created_at)"},
+		{"day", "created_at", "day", "date_trunc('day', created_at)"},
+		{"week", "created_at", "week", "date_trunc('week', created_at)"},
+		{"month", "created_at", "month", "date_trunc('month', created_at)"},
+		{"quarter", "created_at", "quarter", "date_trunc('quarter', created_at)"},
+		{"year", "created_at", "year", "date_trunc('year', created_at)"},
+		// A moment written out in text is a slice of the string, and a slice is the column's own
+		// expression rather than its name.
+		{"text day", "day", "day", "substr(to_char(created_at, 'YYYY-MM-DD'), 1, 10)"},
+		{"text month", "day", "month", "substr(to_char(created_at, 'YYYY-MM-DD'), 1, 7)"},
+		{"text year", "day", "year", "substr(to_char(created_at, 'YYYY-MM-DD'), 1, 4)"},
+		// An instant is a number until it is read as a time, and the unit is the column's.
+		{"epoch month", "epoch", "month", "date_trunc('month', to_timestamp(epoch / 1000))"},
+		{"epoch hour", "epoch", "hour", "date_trunc('hour', to_timestamp(epoch / 1000))"},
+		// A date and a time of day are moments with part of the calendar already missing.
+		{"date month", "born_on", "month", "date_trunc('month', born_on)"},
+		{"date quarter", "born_on", "quarter", "date_trunc('quarter', born_on)"},
+		{"time hour", "at_time", "hour", "date_trunc('hour', at_time)"},
+		{"time second", "at_time", "second", "date_trunc('second', at_time)"},
+	}
+	for _, one := range cases {
+		t.Run(one.name, func(t *testing.T) {
+			got := statement(t, moment(one.column, one.grain))
+			if !strings.Contains(got, one.want+" AS bucket") {
+				t.Errorf("got %s\nwant it to hold %s", got, one.want)
+			}
+		})
+	}
+
+	t.Run("a grain a string cannot hold", func(t *testing.T) {
+		// A week and a quarter are not substrings of anything: `2026-10-22` has no week in it.
+		for _, grain := range []string{"week", "quarter", "hour"} {
+			expects(t, moment("day", grain), "select[0]",
+				`"day" is a text: it is read by day, month, year`)
+		}
+	})
+
+	t.Run("a date has no hours in it", func(t *testing.T) {
+		for _, grain := range []string{"hour", "minute", "second"} {
+			expects(t, moment("born_on", grain), "select[0]",
+				`"born_on" is a date: it is read by day, week, month, quarter, year`)
+		}
+	})
+
+	t.Run("a time of day has no days in it", func(t *testing.T) {
+		for _, grain := range []string{"day", "week", "month", "quarter", "year"} {
+			expects(t, moment("at_time", grain), "select[0]",
+				`"at_time" is a time: it is read by second, minute, hour`)
+		}
+	})
+
+	t.Run("an instant with no unit", func(t *testing.T) {
+		expects(t, moment("stamp", "month"), "select[0]",
+			`this database cannot read "stamp" by the month`)
+	})
+
+	t.Run("a grain nobody declared", func(t *testing.T) {
+		expects(t, moment("created_at", "fortnight"), "select[0]", "not by the fortnight")
+	})
+
+	t.Run("a grain on something that is not a time", func(t *testing.T) {
+		expects(t, moment("status", "day"), "select[0]", `"status" is not a time`)
+	})
+
+	t.Run("a grain on a measure", func(t *testing.T) {
+		expects(t, moment("revenue", "day"), "select[0]", "is not a column of this dataset")
+	})
+}
+
+// --- constants --------------------------------------------------------------------------------
+
+func TestLiterals(t *testing.T) {
+	where := func(value domain.Expr) domain.Question {
+		return domain.Question{
+			Select: selectOne(measure("revenue"), "revenue"),
+			From:   domain.Source{Dataset: "orders"},
+			Where:  []domain.Expr{binary(domain.OpEq, column("status"), value)},
+		}
+	}
+	cases := []struct{ name, kind, value, want string }{
+		{"text", datasource.TypeText, "paid", "status = 'paid'"},
+		{"an empty string", datasource.TypeText, "", "status = ''"},
+		{"a quote inside", datasource.TypeText, "O'Brien", `status = 'O''Brien'`},
+		{"a number", datasource.TypeNumber, "42", "status = 42"},
+		{"a number with room around it", datasource.TypeNumber, " 42 ", "status = 42"},
+		{"a fraction", datasource.TypeNumber, "-1.5", "status = -1.5"},
+		{"true", datasource.TypeBoolean, "true", "status = true"},
+		{"a date written out", datasource.TypeDate, "2026-10-01", "status = '2026-10-01'"},
+		{"a moment written out", datasource.TypeDateTime, "2026-10-01T00:00:00Z",
+			"status = '2026-10-01T00:00:00Z'"},
+	}
+	for _, one := range cases {
+		t.Run(one.name, func(t *testing.T) {
+			got := statement(t, where(literal(one.kind, one.value)))
+			if !strings.Contains(got, one.want) {
+				t.Errorf("got %s\nwant it to hold %s", got, one.want)
+			}
+		})
+	}
+
+	t.Run("a kind nobody declared", func(t *testing.T) {
+		expects(t, where(literal("money", "1")), "where[0].args[1]", `"money" is not a kind of value`)
+	})
+
+	t.Run("a number that is not one", func(t *testing.T) {
+		// Not quoted into safety either: a constant that is not a number is refused.
+		for _, value := range []string{"1; drop table orders", "NaN", "Inf", "", "0x1p-2"} {
+			expects(t, where(literal(datasource.TypeNumber, value)), "where[0].args[1]", "is not a number")
+		}
+	})
+
+	t.Run("a truth value that is not one", func(t *testing.T) {
+		expects(t, where(literal(datasource.TypeBoolean, "yes")), "where[0].args[1]", `"yes" is not a boolean`)
+	})
+}
+
+// --- functions --------------------------------------------------------------------------------
+
+func TestFunctions(t *testing.T) {
+	t.Run("a name nobody declared", func(t *testing.T) {
+		expects(t, over("orders", call("nope", column("id")), "x"), "select[0]",
+			`"nope" is not a function this build knows`)
+	})
+
+	t.Run("the wrong number of arguments", func(t *testing.T) {
+		expects(t, over("orders", call("substr", column("day"), literal(datasource.TypeNumber, "1")), "x"),
+			"select[0]", `"substr" takes 3 arguments, not 2`)
+	})
+
+	t.Run("count with nothing in it", func(t *testing.T) {
+		got := statement(t, over("orders", call("count"), "n"))
+		if !strings.Contains(got, "count(*) AS n") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("count of a column", func(t *testing.T) {
+		got := statement(t, over("orders", call("count", column("status")), "n"))
+		if !strings.Contains(got, "count(status) AS n") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("distinct count", func(t *testing.T) {
+		got := statement(t, over("orders", call("count_distinct", column("id")), "n"))
+		if !strings.Contains(got, "count(distinct id) AS n") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("a variadic function", func(t *testing.T) {
+		got := statement(t, over("orders", call("concat", column("status"), literal(datasource.TypeText, "-"),
+			column("id")), "joined"))
+		if !strings.Contains(got, "concat(status, '-', id) AS joined") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("an aggregate inside an aggregate", func(t *testing.T) {
+		// `sum(count(*))` is not a number twice over: it is a question with nothing left to add.
+		expects(t, over("orders", call("sum", call("count")), "x"), "select[0].args[0]",
+			`"count" folds rows, and it may not sit inside another aggregate`)
+	})
+
+	t.Run("a measure inside an aggregate", func(t *testing.T) {
+		expects(t, over("orders", call("sum", measure("revenue")), "x"), "select[0].args[0]",
+			"is already a measure")
+	})
+
+	t.Run("a scalar function around an aggregate is not nesting", func(t *testing.T) {
+		got := statement(t, over("orders", call("round", call("sum", column("amount")),
+			literal(datasource.TypeNumber, "0")), "revenue"))
+		if !strings.Contains(got, "round(sum(amount), 0)") {
+			t.Errorf("got %s", got)
+		}
+	})
+}
+
+// --- operators --------------------------------------------------------------------------------
+
+func TestOperators(t *testing.T) {
+	where := func(expression domain.Expr) domain.Question {
+		return domain.Question{
+			Select: selectOne(measure("revenue"), "revenue"),
+			From:   domain.Source{Dataset: "orders"},
+			Where:  []domain.Expr{expression},
+		}
+	}
+	n := func(value string) domain.Expr { return literal(datasource.TypeNumber, value) }
+	s := func(value string) domain.Expr { return literal(datasource.TypeText, value) }
+
+	written := []struct {
+		name       string
+		expression domain.Expr
+		want       string
+	}{
+		{"add", binary(domain.OpAdd, column("amount"), n("1")), "amount + 1"},
+		{"subtract", binary(domain.OpSub, column("amount"), n("1")), "amount - 1"},
+		{"multiply", binary(domain.OpMul, column("amount"), n("2")), "amount * 2"},
+		{"divide", binary(domain.OpDiv, column("amount"), n("2")), "amount / 2"},
+		{"remainder", binary(domain.OpMod, column("amount"), n("2")), "amount % 2"},
+		{"equals", binary(domain.OpEq, column("status"), s("a")), "status = 'a'"},
+		{"not equals", binary(domain.OpNe, column("status"), s("a")), "status <> 'a'"},
+		{"greater", binary(domain.OpGt, column("amount"), n("1")), "amount > 1"},
+		{"greater or equal", binary(domain.OpGte, column("amount"), n("1")), "amount >= 1"},
+		{"less", binary(domain.OpLt, column("amount"), n("1")), "amount < 1"},
+		{"less or equal", binary(domain.OpLte, column("amount"), n("1")), "amount <= 1"},
+		{"in", binary(domain.OpIn, column("status"), list(s("a"), s("b"))), "status IN ('a', 'b')"},
+		{"not in", binary(domain.OpNotIn, column("status"), list(s("a"))), "status NOT IN ('a')"},
+		{"like", binary(domain.OpLike, column("status"), s("%a%")), "status LIKE '%a%'"},
+		{"is null", unary(domain.OpIsNull, column("status")), "status IS NULL"},
+		{"is not null", unary(domain.OpIsNotNull, column("status")), "status IS NOT NULL"},
+		{"not", unary(domain.OpNot, binary(domain.OpEq, column("status"), s("a"))), "NOT (status = 'a')"},
+	}
+	for _, one := range written {
+		t.Run(one.name, func(t *testing.T) {
+			got := statement(t, where(one.expression))
+			if !strings.Contains(got, "WHERE "+one.want) {
+				t.Errorf("got %s\nwant it to hold WHERE %s", got, one.want)
+			}
+		})
+	}
+
+	t.Run("and inside or says which it means", func(t *testing.T) {
+		// `a OR b AND c` is two different conditions depending on who reads it; the tree means one.
+		got := statement(t, domain.Question{
+			Select: selectOne(measure("revenue"), "revenue"),
+			From:   domain.Source{Dataset: "orders"},
+			Where: []domain.Expr{
+				binary(domain.OpOr,
+					binary(domain.OpAnd,
+						binary(domain.OpEq, column("status"), s("paid")),
+						binary(domain.OpNe, column("status"), s("void"))),
+					binary(domain.OpEq, column("status"), s("refunded"))),
+				binary(domain.OpEq, column("id"), s("x")),
+			},
+		})
+		want := "WHERE ((status = 'paid' AND status <> 'void') OR status = 'refunded') AND id = 'x'"
+		if !strings.Contains(got, want) {
+			t.Errorf("got %s\nwant it to hold %s", got, want)
+		}
+	})
+
+	t.Run("an operator nobody declared", func(t *testing.T) {
+		expects(t, where(binary("between", column("amount"), n("1"))), "where[0]",
+			`"between" is not an operator this build knows`)
+	})
+
+	t.Run("a two-sided operator with one side", func(t *testing.T) {
+		expects(t, where(unary(domain.OpEq, column("amount"))), "where[0]",
+			`"eq" is not an operator that takes one side`)
+	})
+
+	t.Run("a one-sided operator with two", func(t *testing.T) {
+		expects(t, where(unary(domain.OpIsNull, column("status"), column("id"))), "where[0]",
+			`"is_null" takes one side`)
+	})
+
+	t.Run("a list is written by the operator that takes it", func(t *testing.T) {
+		// It only means anything as the right side of `in`, and the operator writes the brackets.
+		got := statement(t, where(binary(domain.OpIn, column("status"), list(s("a"), s("b"), s("c")))))
+		if !strings.Contains(got, "status IN ('a', 'b', 'c')") {
+			t.Errorf("got %s", got)
+		}
+	})
+}
+
+// --- the clauses that narrow ------------------------------------------------------------------
+
+func TestWhereAndHaving(t *testing.T) {
+	t.Run("where narrows rows and having narrows groups", func(t *testing.T) {
+		got := statement(t, domain.Question{
+			Select: []domain.Select{
+				{Expr: column("status"), As: "status"},
+				{Expr: measure("revenue"), As: "revenue"},
+			},
+			From:  domain.Source{Dataset: "orders"},
+			Group: []int{1},
+			Where: []domain.Expr{binary(domain.OpEq, column("status"), literal(datasource.TypeText, "paid"))},
+			Having: []domain.Expr{
+				binary(domain.OpGt, measure("revenue"), literal(datasource.TypeNumber, "100")),
+			},
+		})
+		want := "WHERE status = 'paid' GROUP BY 1 HAVING sum(amount) > 100"
+		if !strings.Contains(got, want) {
+			t.Errorf("got %s\nwant it to hold %s", got, want)
+		}
+	})
+
+	t.Run("an aggregate in where", func(t *testing.T) {
+		// What has not been added up cannot be compared as if it had.
+		expects(t, domain.Question{
+			Select: selectOne(measure("revenue"), "revenue"),
+			From:   domain.Source{Dataset: "orders"},
+			Where:  []domain.Expr{binary(domain.OpGt, measure("revenue"), literal(datasource.TypeNumber, "1"))},
+		}, "where[0]", "runs before anything is added up")
+	})
+
+	t.Run("several conditions are joined with and", func(t *testing.T) {
+		got := statement(t, domain.Question{
+			Select: selectOne(measure("revenue"), "revenue"),
+			From:   domain.Source{Dataset: "orders"},
+			Where: []domain.Expr{
+				binary(domain.OpEq, column("status"), literal(datasource.TypeText, "a")),
+				binary(domain.OpNe, column("status"), literal(datasource.TypeText, "b")),
+			},
+		})
+		if !strings.Contains(got, "WHERE status = 'a' AND status <> 'b'") {
+			t.Errorf("got %s", got)
+		}
+	})
+}
+
+func TestOrder(t *testing.T) {
+	t.Run("an order names the answer it sorted by", func(t *testing.T) {
+		// The selection is `substr(…) AS month`; the order says `month` rather than recomputing it.
+		got := statement(t, domain.Question{
+			Select: []domain.Select{
+				{Expr: by("day", "month"), As: "month"},
+				{Expr: measure("revenue"), As: "revenue"},
+			},
+			From:  domain.Source{Dataset: "orders"},
+			Group: []int{1},
+			Order: []domain.Sort{{Expr: column("month")}, {Expr: measure("revenue"), Desc: true}},
+		})
+		if !strings.Contains(got, "ORDER BY month, revenue DESC") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("an order that is an expression", func(t *testing.T) {
+		got := statement(t, domain.Question{
+			Select: selectOne(measure("revenue"), "revenue"),
+			From:   domain.Source{Dataset: "orders"},
+			Order:  []domain.Sort{{Expr: call("sum", column("amount")), Desc: true}},
+		})
+		if !strings.Contains(got, "ORDER BY sum(amount) DESC") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("an order by a name nobody declared", func(t *testing.T) {
+		expects(t, domain.Question{
+			Select: selectOne(column("status"), "status"),
+			From:   domain.Source{Dataset: "orders"},
+			Order:  []domain.Sort{{Expr: column("nope")}},
+		}, "order[0]", `no column or measure named "nope"`)
+	})
+
+	t.Run("a selected name wins over a column of the same name", func(t *testing.T) {
+		// An engine reads an output name before an input one, and so does this.
+		got := statement(t, domain.Question{
+			Select: []domain.Select{
+				{Expr: literal(datasource.TypeNumber, "1"), As: "status"},
+				{Expr: measure("revenue"), As: "revenue"},
+			},
+			From:  domain.Source{Dataset: "orders"},
+			Group: []int{1},
+			Order: []domain.Sort{{Expr: column("status")}},
+		})
+		if !strings.Contains(got, "ORDER BY status") {
+			t.Errorf("got %s", got)
+		}
+	})
+}
+
+func TestWindow(t *testing.T) {
+	withWindow := func(limit, offset int) domain.Question {
+		return domain.Question{
+			Select: selectOne(column("status"), "status"),
+			From:   domain.Source{Dataset: "orders"},
+			Limit:  limit,
+			Offset: offset,
+		}
+	}
+	cases := []struct {
+		name          string
+		limit, offset int
+		want          string
+	}{
+		{"none named", 0, 0, "LIMIT 1000"},
+		{"as asked", 5, 0, "LIMIT 5"},
+		{"more than the ceiling", 999999, 0, "LIMIT 20000"},
+		{"a negative", -3, 0, "LIMIT 1000"},
+		{"with an offset", 5, 10, "LIMIT 5 OFFSET 10"},
+		{"a negative offset", 5, -5, "LIMIT 5"},
+	}
+	for _, one := range cases {
+		t.Run(one.name, func(t *testing.T) {
+			got := statement(t, withWindow(one.limit, one.offset))
+			if !strings.HasSuffix(got, one.want) {
+				t.Errorf("got %s\nwant it to end with %s", got, one.want)
+			}
+		})
+	}
+
+	t.Run("a nested question may not be windowed", func(t *testing.T) {
+		expects(t, domain.Question{
+			Select: selectOne(column("status"), "status"),
+			From:   domain.Source{Dataset: "orders"},
+			Where:  []domain.Expr{exists(withWindow(5, 0))},
+		}, "where[0].query.limit", "read whole")
+	})
+}
+
+// --- joins ------------------------------------------------------------------------------------
+
+func TestJoins(t *testing.T) {
+	// The shape every case below is a variation on: both sides named, the matched name qualified on
+	// both, and the joined answer carrying what it is grouped by.
+	base := func(join domain.Join) domain.Question {
+		return domain.Question{
+			Select: []domain.Select{
+				{Expr: column("status"), As: "status"},
+				{Expr: on(join.As, "cohort"), As: "cohort"},
+				{Expr: measure("revenue"), As: "revenue"},
+			},
+			From:  domain.Source{Dataset: "orders", As: "o"},
+			Joins: []domain.Join{join},
+			Group: []int{1, 2},
+		}
+	}
+
+	t.Run("an answer looked up from this one", func(t *testing.T) {
+		want := "SELECT o.status AS status, c.cohort AS cohort, sum(amount) AS revenue " +
+			"FROM public.orders AS o " +
+			"LEFT JOIN (SELECT user_id AS user_id, cohort AS cohort FROM public.cohorts GROUP BY 1, 2) AS c " +
+			"ON o.id = c.user_id GROUP BY 1, 2 LIMIT 1000"
+		if got := statement(t, base(joined("c"))); got != want {
+			t.Errorf("got\n  %s\nwant\n  %s", got, want)
+		}
+	})
+
+	t.Run("an inner join", func(t *testing.T) {
+		join := joined("c")
+		join.Kind = domain.JoinInner
+		if got := statement(t, base(join)); !strings.Contains(got, "INNER JOIN (") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("no kind is a left join", func(t *testing.T) {
+		if got := statement(t, base(joined("c"))); !strings.Contains(got, "LEFT JOIN (") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("a join with no window on the other side", func(t *testing.T) {
+		got := statement(t, base(joined("c")))
+		if strings.Contains(got, "LIMIT 1000) AS c") {
+			t.Errorf("the joined answer was truncated: %s", got)
+		}
+	})
+
+	t.Run("no name for the join", func(t *testing.T) {
+		join := joined("c")
+		join.As = ""
+		fields := refusal(t, base(join))
+		if !strings.Contains(fields["joins"], "needs an `as`") {
+			t.Errorf("got %v", fields)
+		}
+	})
+
+	t.Run("a join name that is not a name", func(t *testing.T) {
+		join := joined("c")
+		join.As = "c.d"
+		if got := refusal(t, base(join)); !strings.Contains(got["joins"], "is not a name") {
+			t.Errorf("got %v", got)
+		}
+	})
+
+	t.Run("a join named after this question's own source", func(t *testing.T) {
+		join := joined("c")
+		join.As = "o"
+		if got := refusal(t, base(join)); !strings.Contains(got["joins"], "already this question's own source") {
+			t.Errorf("got %v", got)
+		}
+	})
+
+	t.Run("two joins", func(t *testing.T) {
+		// One relation is all a plan carries; pretending otherwise would silently drop the second.
+		question := base(joined("c"))
+		question.Joins = append(question.Joins, joined("d"))
+		if got := refusal(t, question); !strings.Contains(got["joins"], "may join one answer") {
+			t.Errorf("got %v", got)
+		}
+	})
+
+	t.Run("a join onto a bare dataset", func(t *testing.T) {
+		join := joined("c")
+		join.Source = domain.Source{Dataset: "cohorts"}
+		if got := refusal(t, base(join)); !strings.Contains(got["joins"], "reads a question") {
+			t.Errorf("got %v", got)
+		}
+	})
+
+	t.Run("a join onto a row set with no group", func(t *testing.T) {
+		join := joined("c")
+		join.Source.Query.Group = nil
+		if got := refusal(t, base(join)); !strings.Contains(got["joins"], "has to be grouped") {
+			t.Errorf("got %v", got)
+		}
+	})
+
+	t.Run("a join onto an answer that does not carry the matched name", func(t *testing.T) {
+		join := joined("c")
+		join.On = binary(domain.OpEq, column("id"), on("c", "nope"))
+		fields := refusal(t, base(join))
+		if !strings.Contains(fields["joins[0].on.args[1]"], `no column or measure named "nope"`) {
+			t.Errorf("got %v", fields)
+		}
+		if !strings.Contains(fields["joins"], "could not be written") {
+			t.Errorf("got %v", fields)
+		}
+	})
+
+	t.Run("a joined question that is itself wrong says where", func(t *testing.T) {
+		join := joined("c")
+		join.Source.Query.Select = []domain.Select{{Expr: column("nope"), As: "nope"}}
+		join.Source.Query.Group = []int{1}
+		if got := refusal(t, base(join)); !strings.Contains(got["joins"], "source.select[0]") {
+			t.Errorf("got %v", got)
+		}
+	})
+
+	t.Run("a joined number may be carried", func(t *testing.T) {
+		// A pre-aggregated side is the ordinary case: grouped, so one row per value, and what it
+		// adds up is a value like any other.
+		join := joined("c")
+		join.Source.Query.Select = []domain.Select{
+			{Expr: column("cohort"), As: "cohort"},
+			{Expr: call("count"), As: "n"},
+		}
+		join.Source.Query.Group = []int{1}
+		join.On = binary(domain.OpEq, column("status"), on("c", "cohort"))
+		question := base(join)
+		question.Select = []domain.Select{
+			{Expr: column("status"), As: "status"},
+			{Expr: on("c", "n"), As: "cohort_size"},
+			{Expr: measure("revenue"), As: "revenue"},
+		}
+		if got := statement(t, question); !strings.Contains(got, "c.n AS cohort_size") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("a joined name may be compared", func(t *testing.T) {
+		question := base(joined("c"))
+		question.Where = []domain.Expr{
+			binary(domain.OpEq, on("c", "cohort"), literal(datasource.TypeText, "vip")),
+		}
+		if got := statement(t, question); !strings.Contains(got, "WHERE c.cohort = 'vip'") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("a joined name carries no grain", func(t *testing.T) {
+		// It has no column behind it, so nothing is known about how it holds a moment.
+		question := base(joined("c"))
+		expression := on("c", "cohort")
+		expression.Grain = "month"
+		question.Select[1] = domain.Select{Expr: expression, As: "cohort"}
+		if got := refusal(t, question); !strings.Contains(got["select[1]"], "is not a column of this dataset") {
+			t.Errorf("got %v", got)
+		}
+	})
+
+	t.Run("a join where this question did not name its own source", func(t *testing.T) {
+		question := base(joined("c"))
+		question.From.As = ""
+		if got := refusal(t, question); !strings.Contains(got["from.as"], "name its own source") {
+			t.Errorf("got %v", got)
+		}
+	})
+}
+
+// --- existence tests --------------------------------------------------------------------------
+
+func TestExists(t *testing.T) {
+	t.Run("a correlated condition", func(t *testing.T) {
+		// The inner question asks about a column only the outer one has, which is what makes a
+		// membership expressible without a join.
+		got := statement(t, domain.Question{
+			Select: selectOne(column("status"), "status"),
+			From:   domain.Source{Dataset: "orders", As: "o"},
+			Where: []domain.Expr{exists(domain.Question{
+				Select: selectOne(literal(datasource.TypeNumber, "1"), "one"),
+				From:   domain.Source{Dataset: "cohorts"},
+				Where:  []domain.Expr{binary(domain.OpEq, column("user_id"), on("o", "id"))},
+			})},
+		})
+		want := "WHERE EXISTS (SELECT 1 AS one FROM public.cohorts WHERE user_id = o.id)"
+		if !strings.Contains(got, want) {
+			t.Errorf("got %s\nwant it to hold %s", got, want)
+		}
+	})
+
+	t.Run("a correlated name when the outer source has no name", func(t *testing.T) {
+		// Written anyway it would be `user_id = id`, and `id` inside the subquery is the subquery's.
+		expects(t, domain.Question{
+			Select: selectOne(column("status"), "status"),
+			From:   domain.Source{Dataset: "orders"},
+			Where: []domain.Expr{exists(domain.Question{
+				Select: selectOne(literal(datasource.TypeNumber, "1"), "one"),
+				From:   domain.Source{Dataset: "cohorts"},
+				Where:  []domain.Expr{binary(domain.OpEq, column("user_id"), column("id"))},
+			})},
+		}, "where[0].query.where[0].args[1]", "belongs to the question around this one")
+	})
+
+	t.Run("an existence test may be selected", func(t *testing.T) {
+		// It is a condition, so it is a value of its own: true or false, not a number.
+		got := statement(t, domain.Question{
+			Select: selectOne(exists(domain.Question{
+				Select: selectOne(literal(datasource.TypeNumber, "1"), "one"),
+				From:   domain.Source{Dataset: "cohorts"},
+			}), "in_a_cohort"),
+			From: domain.Source{Dataset: "orders"},
+		})
+		if !strings.Contains(got, "EXISTS (SELECT 1 AS one FROM public.cohorts) AS in_a_cohort") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("an inner question that is itself wrong says where", func(t *testing.T) {
+		expects(t, domain.Question{
+			Select: selectOne(column("status"), "status"),
+			From:   domain.Source{Dataset: "orders"},
+			Where: []domain.Expr{exists(domain.Question{
+				Select: selectOne(column("nope"), "nope"),
+				From:   domain.Source{Dataset: "cohorts"},
+			})},
+		}, "where[0].query.select[0]", `no column or measure named "nope"`)
+	})
+
+	t.Run("a question nested too deeply", func(t *testing.T) {
+		// Each level is a question inside a question, and past a depth it stops being a question.
+		fields := refusal(t, nested(askMaxDepth+1))
+		reasons := fmt.Sprint(fields)
+		if !strings.Contains(reasons, "too many others") {
+			t.Errorf("got %v", fields)
+		}
+	})
+
+	t.Run("a question nested to the limit", func(t *testing.T) {
+		if got := statement(t, nested(askMaxDepth-1)); !strings.Contains(got, "EXISTS (SELECT") {
+			t.Errorf("got %s", got)
+		}
+	})
+}
+
+// nested is a question whose where holds another, `depth` times over. The innermost reads a dataset
+// of its own; the rest are about orders.
+func nested(depth int) domain.Question {
+	inner := domain.Question{
+		Select: selectOne(column("user_id"), "user_id"),
+		From:   domain.Source{Dataset: "cohorts"},
+	}
+	for level := 1; level < depth; level++ {
+		previous := inner
+		inner = domain.Question{
+			Select: selectOne(column("id"), "id"),
+			From:   domain.Source{Dataset: "orders"},
+			Where:  []domain.Expr{exists(previous)},
+		}
+	}
+	return inner
+}
+
+// --- the same question, several engines -------------------------------------------------------
+
+func TestDialects(t *testing.T) {
+	// One question holding the four things engines disagree about: a grain, a percentile, a distinct
+	// count and a substring. MySQL is absent from the percentile list because it has none, which is a
+	// case of its own below.
+	question := domain.Question{
+		Select: []domain.Select{
+			{Expr: by("created_at", "month"), As: "month"},
+			{Expr: call("count_distinct", column("id")), As: "buyers"},
+			{Expr: call("percentile", column("amount"), literal(datasource.TypeNumber, "0.9")), As: "p90"},
+		},
+		From: domain.Source{Dataset: "orders"},
+	}
+	question.Group = []int{1}
+	percentiles := []struct {
+		engine datasource.Engine
+		want   string
+	}{
+		{datasource.PostgreSQL, "percentile_cont(0.9) WITHIN GROUP (ORDER BY amount) AS p90"},
+		{datasource.StarRocks, "approx_percentile(amount, 0.9) AS p90"},
+		{datasource.Doris, "approx_percentile(amount, 0.9) AS p90"},
+		{datasource.ClickHouse, "quantileExact(0.9)(amount) AS p90"},
+	}
+	for _, one := range percentiles {
+		t.Run(string(one.engine), func(t *testing.T) {
+			if got := statementOn(t, one.engine, question); !strings.Contains(got, one.want) {
+				t.Errorf("got %s\nwant it to hold %s", got, one.want)
+			}
+		})
+	}
+
+	t.Run("a database without a percentile says so", func(t *testing.T) {
+		_, fields := resolve(t, datasource.MySQL, question)
+		if !strings.Contains(fields["select[2]"], "cannot write percentile") {
+			t.Errorf("got %v", fields)
+		}
+	})
+
+	t.Run("a distinct count, per engine", func(t *testing.T) {
+		q := over("orders", call("count_distinct", column("id")), "n")
+		for engine, want := range map[datasource.Engine]string{
+			datasource.PostgreSQL: "count(distinct id)",
+			datasource.MySQL:      "count(distinct id)",
+			datasource.StarRocks:  "count(distinct id)",
+			datasource.ClickHouse: "uniqExact(id)",
+		} {
+			if got := statementOn(t, engine, q); !strings.Contains(got, want) {
+				t.Errorf("%s: got %s, want %s", engine, got, want)
+			}
+		}
+	})
+
+	t.Run("a moment written out in text is sliced the same way everywhere", func(t *testing.T) {
+		q := over("orders", by("day", "month"), "month")
+		want := "substr(to_char(created_at, 'YYYY-MM-DD'), 1, 7) AS month"
+		for _, engine := range []datasource.Engine{
+			datasource.PostgreSQL, datasource.MySQL, datasource.StarRocks,
+			datasource.Doris, datasource.ClickHouse,
+		} {
+			if got := statementOn(t, engine, q); !strings.Contains(got, want) {
+				t.Errorf("%s: got %s", engine, got)
+			}
+		}
+	})
+
+	t.Run("an instant becomes a time before it is rounded", func(t *testing.T) {
+		// The clock is the one step the engines do not share, and it follows the vocabulary each of
+		// them already speaks: `to_timestamp` in Postgres, `from_unixtime` in the MySQL family,
+		// `toDateTime` in ClickHouse. The rounding above it is `date_trunc` wherever it exists.
+		q := over("orders", by("epoch", "month"), "month")
+		for engine, want := range map[datasource.Engine]string{
+			datasource.PostgreSQL: "date_trunc('month', to_timestamp(epoch / 1000))",
+			datasource.MySQL:      "date_format(from_unixtime(epoch / 1000), '%Y-%m-01')",
+			datasource.StarRocks:  "date_trunc('month', from_unixtime(epoch / 1000))",
+			datasource.Doris:      "date_trunc('month', from_unixtime(epoch / 1000))",
+			datasource.ClickHouse: "toStartOfMonth(toDateTime(epoch / 1000))",
+		} {
+			if got := statementOn(t, engine, q); !strings.Contains(got, want) {
+				t.Errorf("%s: got %s\nwant %s", engine, got, want)
+			}
+		}
+	})
+
+	t.Run("a grain an engine cannot write", func(t *testing.T) {
+		// MySQL composes each grain out of `date_format`, and a quarter is the one it declines.
+		_, fields := resolve(t, datasource.MySQL, over("orders", by("created_at", "quarter"), "q"))
+		if !strings.Contains(fields["select[0]"], "cannot read") {
+			t.Errorf("got %v", fields)
+		}
+	})
+
+	t.Run("a substring, spelled two ways", func(t *testing.T) {
+		q := over("orders", call("substr", column("status"),
+			literal(datasource.TypeNumber, "1"), literal(datasource.TypeNumber, "3")), "s")
+		if got := statementOn(t, datasource.PostgreSQL, q); !strings.Contains(got, "substr(status, 1, 3)") {
+			t.Errorf("got %s", got)
+		}
+		if got := statementOn(t, datasource.ClickHouse, q); !strings.Contains(got, "substring(status, 1, 3)") {
+			t.Errorf("got %s", got)
+		}
+	})
+
+	t.Run("membership of a set, by the kind of set it is", func(t *testing.T) {
+		// A set that is a column is asked about by what holds it: an array, a bitmap, or not at all.
+		array := over("orders", call("contains", column("tags"), literal(datasource.TypeText, "vip")), "vip")
+		bitmap := over("orders", call("contains", column("people"), literal(datasource.TypeText, "u1")), "u1")
+		cases := []struct {
+			engine datasource.Engine
+			q      domain.Question
+			want   string
+		}{
+			{datasource.PostgreSQL, array, "'vip' = ANY(tags)"},
+			{datasource.StarRocks, array, "array_contains(tags, 'vip')"},
+			{datasource.StarRocks, bitmap, "bitmap_contains(people, 'u1')"},
+			{datasource.ClickHouse, bitmap, "bitmapContains(people, 'u1')"},
+			{datasource.ClickHouse, array, "has(tags, 'vip')"},
+		}
+		for _, one := range cases {
+			if got := statementOn(t, one.engine, one.q); !strings.Contains(got, one.want) {
+				t.Errorf("%s: got %s\nwant %s", one.engine, got, one.want)
+			}
+		}
+	})
+
+	t.Run("a database without the set at all", func(t *testing.T) {
+		// Postgres has no bitmap: a set that is not an array is a table, and a table is `exists`.
+		_, fields := resolve(t, datasource.PostgreSQL,
+			over("orders", call("contains", column("people"), literal(datasource.TypeText, "u1")), "u1"))
+		if !strings.Contains(fields["select[0]"], "cannot write contains") {
+			t.Errorf("got %v", fields)
+		}
+		_, fields = resolve(t, datasource.MySQL,
+			over("orders", call("contains", column("tags"), literal(datasource.TypeText, "vip")), "vip"))
+		if !strings.Contains(fields["select[0]"], "cannot write contains") {
+			t.Errorf("got %v", fields)
+		}
+	})
+}
+
+// --- the closed vocabularies ------------------------------------------------------------------
+//
+// The platform offers lists — of operators, expression kinds, classifications, grains, join kinds —
+// and every one of them is a promise: a form builds its choices from these, so anything on a list
+// that cannot be written is a control that always fails. These walk the lists rather than the cases.
+
+func TestEveryOperatorIsWritable(t *testing.T) {
+	where := func(expression domain.Expr) map[string]string {
+		_, fields := resolve(t, datasource.PostgreSQL, domain.Question{
+			Select: selectOne(measure("revenue"), "revenue"),
+			From:   domain.Source{Dataset: "orders"},
+			Where:  []domain.Expr{expression},
+		})
+		return fields
+	}
+	for _, op := range domain.Ops() {
+		t.Run(op, func(t *testing.T) {
+			// How many sides an operator takes is what decides which shape writes it, so exactly one
+			// of the two has to work — never both, never neither.
+			two := where(binary(op, column("status"), column("status")))
+			one := where(unary(op, column("status")))
+			switch {
+			case len(two) == 0 && len(one) == 0:
+				t.Error("both shapes were accepted")
+			case len(two) > 0 && len(one) > 0:
+				t.Errorf("neither shape was accepted: %v / %v", two, one)
+			}
+		})
+	}
+}
+
+func TestEveryExpressionKindIsKnown(t *testing.T) {
+	// A node the resolver does not recognise is refused by kind, which is the one message no kind on
+	// the list may get: it would mean the list offers something the tree cannot hold.
+	for _, kind := range domain.ExprKinds() {
+		t.Run(kind, func(t *testing.T) {
+			_, fields := resolve(t, datasource.PostgreSQL, domain.Question{
+				Select: selectOne(domain.Expr{Kind: kind}, "x"),
+				From:   domain.Source{Dataset: "orders"},
+			})
+			if len(fields) == 0 {
+				return
+			}
+			reason := fmt.Sprint(fields)
+			if strings.Contains(reason, "is not a kind of expression") {
+				t.Errorf("%s is listed but not handled: %s", kind, reason)
+			}
+		})
+	}
+
+	t.Run("a kind nobody declared", func(t *testing.T) {
+		expects(t, over("orders", domain.Expr{Kind: "closure"}, "x"), "select[0]",
+			"is not a kind of expression")
+	})
+}
+
+func TestEveryTypeIsALiteral(t *testing.T) {
+	// Every classification is something a constant may be, or a form offers a type it cannot write.
+	values := map[string]string{
+		datasource.TypeNumber:  "1",
+		datasource.TypeBoolean: "true",
+	}
+	for _, dataType := range datasource.Types() {
+		t.Run(dataType, func(t *testing.T) {
+			value, ok := values[dataType]
+			if !ok {
+				value = "x"
+			}
+			_, fields := resolve(t, datasource.PostgreSQL, domain.Question{
+				Select: selectOne(measure("revenue"), "revenue"),
+				From:   domain.Source{Dataset: "orders"},
+				Where: []domain.Expr{
+					binary(domain.OpEq, column("status"), literal(dataType, value)),
+				},
+			})
+			if reason, refused := fields["where[0].args[1]"]; refused &&
+				strings.Contains(reason, "is not a kind of value") {
+				t.Errorf("%s is offered as a classification but not as a constant", dataType)
+			}
+		})
+	}
+}
+
+func TestEveryGrainIsWritable(t *testing.T) {
+	// A grain is a choice a form offers on a time column; the reference dialect has to write all of
+	// them, and a dialect that declines one says so rather than guessing.
+	for _, grain := range domain.Grains() {
+		if _, fields := resolve(t, datasource.PostgreSQL,
+			over("orders", by("created_at", grain), "bucket")); len(fields) > 0 {
+			t.Errorf("postgres cannot read a datetime by the %s: %v", grain, fields)
+		}
+	}
+	for _, grain := range domain.Grains() {
+		if grain == domain.GrainQuarter {
+			continue
+		}
+		if _, fields := resolve(t, datasource.MySQL,
+			over("orders", by("created_at", grain), "bucket")); len(fields) > 0 {
+			t.Errorf("mysql cannot read a datetime by the %s: %v", grain, fields)
+		}
+	}
+}
+
+func TestEveryJoinKind(t *testing.T) {
+	join := joined("c")
+	for _, kind := range []string{domain.JoinLeft, domain.JoinInner} {
+		join.Kind = kind
+		question := domain.Question{
+			Select: []domain.Select{
+				{Expr: column("status"), As: "status"},
+				{Expr: on("c", "cohort"), As: "cohort"},
+			},
+			From:  domain.Source{Dataset: "orders", As: "o"},
+			Joins: []domain.Join{join},
+			Group: []int{1, 2},
+		}
+		if got := statement(t, question); !strings.Contains(got, strings.ToUpper(kind)+" JOIN (") {
+			t.Errorf("%s: got %s", kind, got)
+		}
+	}
+
+	t.Run("a kind nobody declared", func(t *testing.T) {
+		join := joined("c")
+		join.Kind = "outer"
+		question := domain.Question{
+			Select: selectOne(on("c", "cohort"), "cohort"),
+			From:   domain.Source{Dataset: "orders", As: "o"},
+			Joins:  []domain.Join{join},
+		}
+		if got := refusal(t, question); !strings.Contains(got["joins"], "is not a kind of join") {
+			t.Errorf("got %v", got)
+		}
+	})
+}
+
+// --- the four flags, exhaustively -------------------------------------------------------------
+//
+// The flags are the whole of the semantic layer: a column says whether it may be shown, compared or
+// added up, and nothing else decides anything. What has to hold is that every place a column can be
+// read is checked against the flag that clause needs — and that wrapping an expression in another
+// one does not get around it. So these walk the combinations rather than the cases: eight flag
+// combinations, five clauses, six expression shapes, and the expectation comes from what each flag
+// means rather than from the code that checks it.
+
+// capability is one combination of the three flags, and a column that carries it.
+type capability struct {
+	name                             string
+	dimension, filterable, aggregate bool
+}
+
+var capabilities = []capability{
+	{"nothing", false, false, false},
+	{"shown", true, false, false},
+	{"compared", false, true, false},
+	{"summed", false, false, true},
+	{"shown_compared", true, true, false},
+	{"shown_summed", true, false, true},
+	{"compared_summed", false, true, true},
+	{"all_three", true, true, true},
+}
+
+// matrix is a dataset with one column per combination, and a temporal one per combination so that a
+// grain can be asked of a column whose flags vary too.
+func matrix() map[string]*domain.Dataset {
+	columns := make([]domain.DatasetColumn, 0, 2*len(capabilities))
+	for _, one := range capabilities {
+		columns = append(columns, domain.DatasetColumn{
+			Name: "c_" + one.name, DataType: datasource.TypeText,
+			Dimension: one.dimension, Filterable: one.filterable, Aggregatable: one.aggregate,
+		})
+	}
+	for _, one := range capabilities {
+		columns = append(columns, domain.DatasetColumn{
+			Name: "t_" + one.name, DataType: datasource.TypeDateTime, Temporal: true,
+			Dimension: one.dimension, Filterable: one.filterable, Aggregatable: one.aggregate,
+		})
+	}
+	from := &domain.Dataset{
+		Slug: "grid", Kind: domain.DatasetPhysical, Schema: "public", Table: "grid",
+		Columns: columns,
+	}
+	// A second dataset to be read from inside an existence test, so a correlated reference is checked
+	// by the clause it sits in as well.
+	elsewhere := &domain.Dataset{
+		Slug: "elsewhere", Kind: domain.DatasetPhysical, Schema: "public", Table: "elsewhere",
+		Columns: []domain.DatasetColumn{
+			{Name: "user_id", DataType: datasource.TypeText, Dimension: true, Filterable: true},
+		},
+	}
+	return map[string]*domain.Dataset{"grid": from, "elsewhere": elsewhere}
+}
+
+// clauseCase is one place a column can be read, the question that reads it there, and the flag that
+// place needs. The last of those is the specification: it is written from what the flag means, not
+// from what the resolver does.
+type clauseCase struct {
+	name  string
+	build func(expr domain.Expr) domain.Question
+	needs func(capability) bool
+}
+
+var clauses = []clauseCase{
+	{
+		name: "select",
+		build: func(expr domain.Expr) domain.Question {
+			return over("grid", expr, "value")
+		},
+		needs: func(one capability) bool { return one.dimension },
+	},
+	{
+		name: "group",
+		build: func(expr domain.Expr) domain.Question {
+			return domain.Question{
+				Select: []domain.Select{{Expr: expr, As: "value"}, {Expr: call("count"), As: "n"}},
+				From:   domain.Source{Dataset: "grid"},
+				Group:  []int{1},
+			}
+		},
+		needs: func(one capability) bool { return one.dimension },
+	},
+	{
+		name: "order",
+		build: func(expr domain.Expr) domain.Question {
+			return domain.Question{
+				Select: selectOne(literal(datasource.TypeNumber, "1"), "one"),
+				From:   domain.Source{Dataset: "grid"},
+				Order:  []domain.Sort{{Expr: expr}},
+			}
+		},
+		needs: func(one capability) bool { return one.dimension },
+	},
+	{
+		name: "where",
+		build: func(expr domain.Expr) domain.Question {
+			return domain.Question{
+				Select: selectOne(call("count"), "n"),
+				From:   domain.Source{Dataset: "grid"},
+				Where:  []domain.Expr{binary(domain.OpEq, expr, literal(datasource.TypeText, "x"))},
+			}
+		},
+		needs: func(one capability) bool { return one.filterable },
+	},
+	{
+		name: "having",
+		build: func(expr domain.Expr) domain.Question {
+			return domain.Question{
+				Select: selectOne(call("count"), "n"),
+				From:   domain.Source{Dataset: "grid"},
+				Having: []domain.Expr{binary(domain.OpEq, expr, literal(datasource.TypeText, "x"))},
+			}
+		},
+		needs: func(one capability) bool { return one.dimension },
+	},
+	{
+		name: "join on",
+		build: func(expr domain.Expr) domain.Question {
+			join := domain.Join{
+				As: "e",
+				Source: domain.Source{Query: &domain.Question{
+					Select: selectOne(column("user_id"), "user_id"),
+					From:   domain.Source{Dataset: "elsewhere"},
+					Group:  []int{1},
+				}},
+				On: binary(domain.OpEq, expr, on("e", "user_id")),
+			}
+			return domain.Question{
+				Select: selectOne(call("count"), "n"),
+				From:   domain.Source{Dataset: "grid", As: "g"},
+				Joins:  []domain.Join{join},
+			}
+		},
+		needs: func(one capability) bool { return one.filterable },
+	},
+}
+
+// wrappers are the shapes an expression can take. A column is read somewhere inside each of them,
+// and none of them may change whether that reading is allowed.
+var wrappers = []struct {
+	name string
+	make func(domain.Expr) domain.Expr
+}{
+	{"bare", func(one domain.Expr) domain.Expr { return one }},
+	{
+		"in a function",
+		func(one domain.Expr) domain.Expr {
+			return call("coalesce", one, literal(datasource.TypeText, "x"))
+		},
+	},
+	{
+		"in a case",
+		func(one domain.Expr) domain.Expr {
+			otherwise := literal(datasource.TypeText, "y")
+			expression := whens(domain.When{
+				Cond: binary(domain.OpEq, one, literal(datasource.TypeText, "x")),
+				Then: one,
+			})
+			expression.Else = &otherwise
+			return expression
+		},
+	},
+	{
+		"compared",
+		func(one domain.Expr) domain.Expr {
+			return binary(domain.OpEq, one, literal(datasource.TypeText, "x"))
+		},
+	},
+	{
+		"negated",
+		func(one domain.Expr) domain.Expr {
+			return unary(domain.OpNot, binary(domain.OpEq, one, literal(datasource.TypeText, "x")))
+		},
+	},
+	{
+		"in a conjunction",
+		func(one domain.Expr) domain.Expr {
+			return binary(domain.OpAnd,
+				binary(domain.OpEq, one, literal(datasource.TypeText, "x")),
+				binary(domain.OpEq, one, literal(datasource.TypeText, "y")))
+		},
+	},
+}
+
+func TestFlagMatrix(t *testing.T) {
+	for _, one := range capabilities {
+		for _, where := range clauses {
+			for _, shape := range wrappers {
+				name := one.name + "/" + where.name + "/" + shape.name
+				t.Run(name, func(t *testing.T) {
+					question := where.build(shape.make(column("c_" + one.name)))
+					_, fields := resolveWith(t, datasource.PostgreSQL, matrix(), question)
+					answered := len(fields) == 0
+					if want := where.needs(one); answered != want {
+						t.Errorf("answered = %v, want %v (flags: shown=%v compared=%v summed=%v); %v",
+							answered, want, one.dimension, one.filterable, one.aggregate, fields)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestFlagMatrixUnderAFold(t *testing.T) {
+	// Under an aggregate the question is a different one: not "may this be shown" but "may this be
+	// added up". Counting is the exception that proves it — counting looks at whether there is a
+	// value, so any column will do.
+	folds := []struct {
+		name  string
+		build func(domain.Expr) domain.Expr
+		needs func(capability) bool
+	}{
+		{"sum", func(one domain.Expr) domain.Expr { return call("sum", one) },
+			func(one capability) bool { return one.aggregate }},
+		{"avg", func(one domain.Expr) domain.Expr { return call("avg", one) },
+			func(one capability) bool { return one.aggregate }},
+		{"percentile", func(one domain.Expr) domain.Expr {
+			return call("percentile", one, literal(datasource.TypeNumber, "0.9"))
+		}, func(one capability) bool { return one.aggregate }},
+		{"count", func(one domain.Expr) domain.Expr { return call("count", one) },
+			func(capability) bool { return true }},
+		{"count_distinct", func(one domain.Expr) domain.Expr { return call("count_distinct", one) },
+			func(capability) bool { return true }},
+	}
+	for _, one := range capabilities {
+		for _, fold := range folds {
+			t.Run(one.name+"/"+fold.name, func(t *testing.T) {
+				_, fields := resolveWith(t, datasource.PostgreSQL, matrix(),
+					over("grid", fold.build(column("c_"+one.name)), "value"))
+				answered := len(fields) == 0
+				if want := fold.needs(one); answered != want {
+					t.Errorf("answered = %v, want %v (summed=%v); %v",
+						answered, want, one.aggregate, fields)
+				}
+			})
+		}
+	}
+
+	t.Run("a fold is not a condition, so where refuses it whatever the flags say", func(t *testing.T) {
+		for _, one := range capabilities {
+			question := domain.Question{
+				Select: selectOne(call("count"), "n"),
+				From:   domain.Source{Dataset: "grid"},
+				Where: []domain.Expr{
+					binary(domain.OpGt, call("sum", column("c_"+one.name)), literal(datasource.TypeNumber, "1")),
+				},
+			}
+			if _, fields := resolveWith(t, datasource.PostgreSQL, matrix(), question); len(fields) == 0 {
+				t.Errorf("%s: a sum in where was accepted", one.name)
+			}
+		}
+	})
+}
+
+func TestFlagMatrixWithAGrain(t *testing.T) {
+	// A grain is a way of reading a moment, not a way around the flags: the rounded expression is
+	// still being shown or compared, and is held to the same rule.
+	for _, one := range capabilities {
+		for _, where := range clauses {
+			if where.name == "join on" {
+				// The temporal column is on this side, so it is compared rather than matched on.
+				continue
+			}
+			t.Run(one.name+"/"+where.name, func(t *testing.T) {
+				question := where.build(by("t_"+one.name, "month"))
+				_, fields := resolveWith(t, datasource.PostgreSQL, matrix(), question)
+				answered := len(fields) == 0
+				if want := where.needs(one); answered != want {
+					t.Errorf("answered = %v, want %v; %v", answered, want, fields)
+				}
+			})
+		}
+	}
+}
+
+func TestFlagMatrixFromAnEnclosingQuestion(t *testing.T) {
+	// A nested question may read a column of the one around it, and that reading is checked by the
+	// clause it sits in — the outer question's flags are the same flags, wherever they are read from.
+	inside := []struct {
+		name  string
+		build func(expr domain.Expr) domain.Question
+		needs func(capability) bool
+	}{
+		{"select", func(expr domain.Expr) domain.Question {
+			return domain.Question{
+				Select: selectOne(expr, "value"),
+				From:   domain.Source{Dataset: "elsewhere"},
+			}
+		}, func(one capability) bool { return one.dimension }},
+		{"where", func(expr domain.Expr) domain.Question {
+			return domain.Question{
+				Select: selectOne(column("user_id"), "user_id"),
+				From:   domain.Source{Dataset: "elsewhere"},
+				Where:  []domain.Expr{binary(domain.OpEq, expr, literal(datasource.TypeText, "x"))},
+			}
+		}, func(one capability) bool { return one.filterable }},
+	}
+	for _, one := range capabilities {
+		for _, inner := range inside {
+			t.Run(one.name+"/"+inner.name, func(t *testing.T) {
+				// The column belongs to the question around this one, so it is named with that
+				// question's source — the only way a nested question can mean it.
+				question := domain.Question{
+					Select: selectOne(call("count"), "n"),
+					From:   domain.Source{Dataset: "grid", As: "g"},
+					Where: []domain.Expr{exists(domain.Question{
+						Select: inner.build(on("g", "c_"+one.name)).Select,
+						From:   domain.Source{Dataset: "elsewhere"},
+						Where:  inner.build(on("g", "c_"+one.name)).Where,
+					})},
+				}
+				_, fields := resolveWith(t, datasource.PostgreSQL, matrix(), question)
+				answered := len(fields) == 0
+				if want := inner.needs(one); answered != want {
+					t.Errorf("answered = %v, want %v; %v", answered, want, fields)
+				}
+			})
+		}
+	}
+}
+
+func TestFlagMatrixMeasured(t *testing.T) {
+	// A measure is an expression the dataset declares, so it is trusted as written — but the flags
+	// still say what a *question* may do with the columns underneath it, and a column the dataset
+	// says nothing may be done with may not be handed to a fold by a question author either.
+	for _, one := range capabilities {
+		t.Run(one.name, func(t *testing.T) {
+			// `sum(c)` is a fold over the column: the question is asking to add it up.
+			if _, fields := resolveWith(t, datasource.PostgreSQL, matrix(),
+				over("grid", call("sum", column("c_"+one.name)), "value")); (len(fields) == 0) != one.aggregate {
+				t.Errorf("sum: answered = %v, want %v; %v", len(fields) == 0, one.aggregate, fields)
+			}
+		})
+	}
+}
+
+// TestADerivedValueIsADeclaredColumn pins the answer to "may a question bucket a quantity?": not with a
+// `case` over the column, because the dataset says that column may be compared and not shown. A
+// derived value becomes showable by being declared — one computed column, and then the question can
+// select it, filter it and sort by it like any other label.
+func TestADerivedValueIsADeclaredColumn(t *testing.T) {
+	orders := &domain.Dataset{
+		Slug: "orders", Kind: domain.DatasetPhysical, Schema: "public", Table: "orders",
+		Columns: []domain.DatasetColumn{
+			{Name: "amount", DataType: datasource.TypeNumber, Filterable: true, Aggregatable: true},
+			{
+				Name: "size", DataType: datasource.TypeText,
+				Expression: "CASE WHEN amount > 5 THEN 'big' ELSE 'small' END",
+				Dimension:  true, Filterable: true,
+			},
+		},
+	}
+	datasets := map[string]*domain.Dataset{"orders": orders}
+
+	bucketed := func() domain.Expr {
+		otherwise := literal(datasource.TypeText, "small")
+		expression := whens(domain.When{
+			Cond: binary(domain.OpGt, column("amount"), literal(datasource.TypeNumber, "5")),
+			Then: literal(datasource.TypeText, "big"),
+		})
+		expression.Else = &otherwise
+		return expression
+	}
+
+	t.Run("a case over a quantity is refused", func(t *testing.T) {
+		_, fields := resolveWith(t, datasource.PostgreSQL, datasets,
+			over("orders", bucketed(), "size"))
+		if !strings.Contains(fields["select[0]"], "not a dimension") {
+			t.Errorf("got %v", fields)
+		}
+	})
+
+	t.Run("the declared column is the same shape", func(t *testing.T) {
+		statement, fields := resolveWith(t, datasource.PostgreSQL, datasets,
+			over("orders", column("size"), "size"))
+		if len(fields) > 0 {
+			t.Fatalf("refused: %v", fields)
+		}
+		if !strings.Contains(statement, "CASE WHEN amount > 5 THEN 'big' ELSE 'small' END AS size") {
+			t.Errorf("got %s", statement)
+		}
+	})
+
+	t.Run("and it can be narrowed and sorted like any label", func(t *testing.T) {
+		statement, fields := resolveWith(t, datasource.PostgreSQL, datasets, domain.Question{
+			Select: []domain.Select{
+				{Expr: column("size"), As: "size"},
+				{Expr: call("count"), As: "n"},
+			},
+			From:  domain.Source{Dataset: "orders"},
+			Group: []int{1},
+			Where: []domain.Expr{binary(domain.OpEq, column("size"), literal(datasource.TypeText, "big"))},
+			Order: []domain.Sort{{Expr: column("size")}},
+		})
+		if len(fields) > 0 {
+			t.Fatalf("refused: %v", fields)
+		}
+		if !strings.Contains(statement, "GROUP BY 1") ||
+			!strings.Contains(statement, "WHERE CASE WHEN amount > 5 THEN 'big' ELSE 'small' END = 'big'") {
+			t.Errorf("got %s", statement)
+		}
+	})
+}

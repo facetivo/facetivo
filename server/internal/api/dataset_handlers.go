@@ -70,6 +70,23 @@ func (a *API) handleUpdateDataset(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"dataset": item})
 }
 
+// handleAskDataset answers one question about one dataset. The spec names things; the SQL it turns
+// into is the platform's, and the statement is recorded with `dataset` as its source so that a number
+// can be traced back to the question somebody asked for it.
+func (a *API) handleAskDataset(w http.ResponseWriter, r *http.Request) {
+	var question domain.Question
+	if err := httpx.DecodeJSON(r, &question); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	result, err := a.datasets.Ask(r.Context(), actorFrom(r.Context()), question)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, result)
+}
+
 func (a *API) handleDeleteDataset(w http.ResponseWriter, r *http.Request) {
 	version := int64(intQuery(r.URL.Query().Get("version"), 0))
 	err := a.datasets.Delete(r.Context(), actorFrom(r.Context()), r.PathValue("datasetID"), version)

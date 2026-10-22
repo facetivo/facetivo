@@ -128,6 +128,7 @@ const (
 	PermDataSourcesTest   = "data:datasources:test"
 	PermDataSourcesQuery  = "data:datasources:query"
 
+	PermDatasetsQuery  = "data:datasets:query"
 	PermDatasetsCreate = "data:datasets:create"
 	PermDatasetsUpdate = "data:datasets:update"
 	PermDatasetsDelete = "data:datasets:delete"

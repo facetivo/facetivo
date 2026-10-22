@@ -27,8 +27,11 @@ type Query struct {
 	// on the page. Empty on a record being written.
 	DataSourceSlug string `json:"dataSourceSlug,omitempty"`
 	ActorID        string `json:"actorId,omitempty"`
+	// ConversationID is the chat turn it was asked in, when it was one. Null for a statement run
+	// from anywhere else — the dataset editor today, a dashboard or a document when they exist.
 	ConversationID string `json:"conversationId,omitempty"`
-	// Source is who typed it: `agent` for a tool call, `user` for the workbench.
+	// Source is what typed it: `dataset` for a statement a dataset generated, `agent` for a tool
+	// call, `user` for the workbench, `schema` for a description.
 	Source    string      `json:"source"`
 	Statement string      `json:"statement"`
 	Status    QueryStatus `json:"status"`

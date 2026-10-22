@@ -204,6 +204,12 @@ func (s *DataSourceService) execute(ctx context.Context, actor *domain.User, con
 	if runErr != nil {
 		logger.Info("query failed", "actor_id", actor.ID, "datasource", item.Slug,
 			"query_id", record.ID, "source", source, "error", failure)
+		if status == domain.QueryFailed {
+			// The database read the statement and refused it: what has to change is the statement,
+			// not the platform. Passing the engine's own words on is the only way the caller — a
+			// person or an agent — can tell which part of it was wrong.
+			return nil, httpx.NewError(422, "statement_refused", failure)
+		}
 		return nil, runErr
 	}
 	logger.Info("query ran", "actor_id", actor.ID, "datasource", item.Slug, "query_id", record.ID,
