@@ -283,6 +283,15 @@ export const NotePenIcon = (props: IconProps) => (
   </Svg>
 )
 
+// Angle brackets: a page whose body is markup rather than prose. The pair is what makes it a
+// different kind of page in a tree, so it is the smallest thing that says "tag" on its own.
+export const CodeIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M9 8.5 5.5 12 9 15.5" />
+    <path d="m15 8.5 3.5 3.5-3.5 3.5" />
+  </Svg>
+)
+
 // A question mark in a speech bubble: the glyph a tool that stops to ask names for itself.
 export const QuestionIcon = (props: IconProps) => (
   <Svg {...props}>

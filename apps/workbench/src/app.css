@@ -468,6 +468,81 @@ body {
   font-weight: 400;
 }
 
+/* Two formats, one text. The switch says how the body is read, so it belongs beside the title
+   rather than behind a settings panel: declaring a page markdown or html is as much a part of
+   writing it as the title is. */
+.wb-doc-format {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--theme-radius);
+  background: rgb(var(--surface-secondary));
+}
+
+.wb-doc-format-btn {
+  padding: 0.125rem 0.5rem;
+  border: 0;
+  border-radius: calc(var(--theme-radius) - 2px);
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.wb-doc-format-btn[aria-pressed='true'] {
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-primary));
+}
+
+/* What the reading pane is doing with the page, at the top of the page itself. Two states: drawn as
+   content, and a page that carries something to run. The second is a risk and a question, so it
+   gets a box; the first is a fact and gets a sentence. A page that is running says nothing at all —
+   it has no state to report and no way back to offer. */
+.wb-doc-offer {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin: 0 0 0.75rem;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+
+.wb-doc-offer[data-state='offer'] {
+  padding: 0.4375rem 0.625rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-radius);
+  background: rgb(var(--surface-secondary));
+}
+
+.wb-doc-offer > span {
+  min-width: 0;
+  flex: 1;
+}
+
+.wb-doc-offer button {
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--link));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* The frame is the page: no border, and no scrollbar of its own — it is as tall as what it drew. */
+.wb-doc-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+}
+
 .wb-doc-state {
   flex-shrink: 0;
   color: rgb(var(--text-tertiary));
@@ -1802,6 +1877,46 @@ body {
 .wb-markdown th {
   background: rgb(var(--surface-secondary));
   font-weight: 600;
+}
+
+/* A page written as markup is read with the same typography as one written as prose — same
+   headings, same tables — and differs only where HTML has something markdown does not: figures,
+   captions, and a `<pre>` the chat renderer never draws as an element because a fence replaces it
+   with its own block. */
+.wb-html-doc img {
+  max-width: 100%;
+  height: auto;
+}
+
+.wb-html-doc figure {
+  margin: 0.75rem 0;
+}
+
+.wb-html-doc figcaption {
+  margin-top: 0.25rem;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+}
+
+.wb-html-doc pre {
+  margin: 0 0 0.75rem;
+  padding: 0.75rem;
+  border-radius: var(--theme-radius);
+  background: rgb(var(--surface-secondary));
+  overflow-x: auto;
+}
+
+.wb-html-doc code,
+.wb-html-doc pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--font-size-xs);
+}
+
+.wb-html-doc :not(pre) > code {
+  padding: 0.075rem 0.3rem;
+  border-radius: 0.28rem;
+  background: rgb(var(--surface-secondary));
+  font-size: 0.875em;
 }
 
 /* A compacted stretch of the conversation: a rule across the column with the label in the

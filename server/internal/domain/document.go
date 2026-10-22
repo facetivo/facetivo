@@ -2,7 +2,34 @@ package domain
 
 import "time"
 
-// Document is a page: one row of markdown, held in a tree by ParentID.
+// DocumentFormat is how a page's body is read: as prose with its own conventions, or as markup.
+//
+// It belongs to the page rather than to the request, because it decides what the text means rather
+// than who is reading it — the same characters read as markdown are not the same page as those
+// characters read as HTML.
+type DocumentFormat string
+
+const (
+	DocumentMarkdown DocumentFormat = "markdown"
+	DocumentHTML     DocumentFormat = "html"
+)
+
+// DocumentFormats is every format this build can read, in the order a chooser offers them.
+var DocumentFormats = []DocumentFormat{DocumentMarkdown, DocumentHTML}
+
+// ParseDocumentFormat reads what a client asked for. An unknown format is refused rather than
+// quietly defaulted: a page stored as the wrong format renders as a wall of source, and the person
+// who typed "htm" should hear about it while they can still type something else.
+func ParseDocumentFormat(value string) (DocumentFormat, bool) {
+	for _, format := range DocumentFormats {
+		if string(format) == value {
+			return format, true
+		}
+	}
+	return "", false
+}
+
+// Document is a page: one row of text, held in a tree by ParentID.
 //
 // There is no block model. The body is the page as text, which is what an editor edits, what a
 // tool searches and what a renderer draws — one representation rather than three that have to be
@@ -17,22 +44,28 @@ type Document struct {
 	Title    string `json:"title"`
 	// Slug is what a URL carries. It is fixed at creation: renaming a page must not break a link
 	// somebody already has.
-	Slug     string `json:"slug"`
-	Format   string `json:"format"`
-	Body     string `json:"body"`
-	Version  int64  `json:"version"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	Slug string `json:"slug"`
+	// Format is how the body is read, not what it is stored as: both formats are text.
+	Format    DocumentFormat `json:"format"`
+	Body      string         `json:"body"`
+	Version   int64          `json:"version"`
+	CreatedAt time.Time      `json:"createdAt"`
+	UpdatedAt time.Time      `json:"updatedAt"`
 }
 
 // DocumentNode is a page as a tree draws it: everything except the body, which no list reads and
 // which on a page of a million characters would be the whole payload.
+//
+// Format travels with the row because it is also what the row looks like: a page read as markup is
+// a different kind of page in a list, and a tree that drew both with the same icon would be telling
+// the reader they can be opened the same way.
 type DocumentNode struct {
-	ID        string    `json:"id"`
-	ParentID  *string   `json:"parentId"`
-	Position  int       `json:"position"`
-	Title     string    `json:"title"`
-	Slug      string    `json:"slug"`
-	Version   int64     `json:"version"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ID        string         `json:"id"`
+	ParentID  *string        `json:"parentId"`
+	Position  int            `json:"position"`
+	Title     string         `json:"title"`
+	Slug      string         `json:"slug"`
+	Format    DocumentFormat `json:"format"`
+	Version   int64          `json:"version"`
+	UpdatedAt time.Time      `json:"updatedAt"`
 }

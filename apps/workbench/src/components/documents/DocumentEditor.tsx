@@ -2,13 +2,18 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
-import type { Document } from '@console/types'
+import type { Document, DocumentFormat } from '@console/types'
 import { TrashIcon } from '@console/components/icons'
 import Markdown from '../Markdown'
 import { useTheme } from '@console/state/theme'
 
 // The editor is a dependency the size of a small application, and it is only needed on this page.
-const MarkdownEditor = lazy(() => import('./MarkdownEditor'))
+const SourceEditor = lazy(() => import('./SourceEditor'))
+
+// Reading a page as HTML means parsing it, and a parser is its own dependency. A markdown page
+// never asks for it, so it arrives with the first page declared as markup. The pane comes with it:
+// what to do with markup — and whether to run it — is that pane's business, not the editor's.
+const HtmlPane = lazy(() => import('./HtmlPane'))
 
 type SaveState = 'clean' | 'saving' | 'conflict' | 'failed'
 
@@ -37,6 +42,12 @@ export default function DocumentEditor({
   const page = useQuery({ queryKey: ['document', slug], queryFn: () => api.getDocument(slug) })
 
   const [title, setTitle] = useState('')
+  // How the body is to be read. It is saved with the page rather than kept in the browser, because
+  // it is what the text means rather than how somebody likes to look at it.
+  const [format, setFormat] = useState<DocumentFormat>('markdown')
+  // The same value in a ref, for the same reason the body is in one: a save runs from a timer, and
+  // by then the state is not what the closure captured.
+  const chosen = useRef<DocumentFormat>('markdown')
   // The text the editor holds, and the text the preview draws. They are apart because a keystroke
   // must not re-render a page: parsing the whole document — fences and charts included — on every
   // character is work that starves the editor itself and, at speed, scrambles what it receives.
@@ -48,7 +59,11 @@ export default function DocumentEditor({
   const [confirming, setConfirming] = useState(false)
   // What the server last confirmed, so "is this dirty" compares against the last save rather than
   // against the last keystroke.
-  const mirrored = useRef({ title: '', body: '' })
+  const mirrored = useRef<{ title: string; body: string; format: DocumentFormat }>({
+    title: '',
+    body: '',
+    format: 'markdown',
+  })
   const previewTimer = useRef(0)
   const saveTimer = useRef(0)
   // How much of the page the editor gets. A document is read as much as it is written, and a chart
@@ -64,26 +79,36 @@ export default function DocumentEditor({
     setTitle(loaded.title)
     setPreview(loaded.body)
     text.current = loaded.body
+    setFormat(loaded.format)
+    chosen.current = loaded.format
     setVersion(loaded.version)
     setState('clean')
     setProblem('')
-    mirrored.current = { title: loaded.title, body: loaded.body }
+    mirrored.current = { title: loaded.title, body: loaded.body, format: loaded.format }
   }, [page.data])
 
   const save = useCallback(async () => {
     const body = text.current
-    if (title === mirrored.current.title && body === mirrored.current.body) return
+    const format = chosen.current
+    if (
+      title === mirrored.current.title &&
+      body === mirrored.current.body &&
+      format === mirrored.current.format
+    ) {
+      return
+    }
     setState('saving')
     try {
       const { document: saved } = await api.updateDocument(slug, {
         title,
         body,
+        format,
         expectedVersion: version,
       })
       setVersion(saved.version)
-      mirrored.current = { title: saved.title, body: saved.body }
+      mirrored.current = { title: saved.title, body: saved.body, format: saved.format }
       client.setQueryData(['document', slug], { document: saved })
-      // The tree shows titles, so a rename is the list's business too.
+      // The tree shows titles and formats, so a rename or a declaration is the list's business too.
       void client.invalidateQueries({ queryKey: ['documents'] })
       setState('clean')
       onSaved(saved)
@@ -116,6 +141,15 @@ export default function DocumentEditor({
 
   const onTitle = (next: string) => {
     setTitle(next)
+    queueSave()
+  }
+
+  // Declaring the other format re-reads the same text. Nothing is converted and nothing is thrown
+  // away, so being wrong about which one a page is costs one click to say so again.
+  const declare = (next: DocumentFormat) => {
+    if (next === format) return
+    setFormat(next)
+    chosen.current = next
     queueSave()
   }
 
@@ -179,6 +213,19 @@ export default function DocumentEditor({
           spellCheck={false}
           onChange={(event) => onTitle(event.target.value)}
         />
+        <div className="wb-doc-format" role="group" aria-label={t('docs.format')}>
+          {(['markdown', 'html'] as const).map((option) => (
+            <button
+              key={option}
+              type="button"
+              className="wb-doc-format-btn"
+              aria-pressed={format === option}
+              onClick={() => declare(option)}
+            >
+              {option === 'html' ? t('docs.formatHtml') : t('docs.formatMarkdown')}
+            </button>
+          ))}
+        </div>
         <span className="wb-doc-state" data-state={state}>
           {state === 'saving'
             ? t('docs.saving')
@@ -210,11 +257,12 @@ export default function DocumentEditor({
         style={{ gridTemplateColumns: `${split}fr 5px ${100 - split}fr` }}
       >
         <Suspense fallback={<div className="wb-doc-editor" />}>
-          <MarkdownEditor
+          <SourceEditor
             value={text.current}
             onChange={onBody}
             theme={choice}
-            label={t('docs.bodyLabel')}
+            label={format === 'html' ? t('docs.bodyLabelHtml') : t('docs.bodyLabel')}
+            format={format}
           />
         </Suspense>
         <div
@@ -231,7 +279,11 @@ export default function DocumentEditor({
           onPointerCancel={endSplit}
         />
         <div className="wb-doc-preview">
-          <Markdown text={preview} />
+          {/* A markdown page and an HTML page are the same column of text read two ways, so the
+              reading pane is one pane with two renderers rather than two panes. */}
+          <Suspense fallback={null}>
+            {format === 'html' ? <HtmlPane slug={slug} text={preview} /> : <Markdown text={preview} />}
+          </Suspense>
         </div>
       </div>
     </main>

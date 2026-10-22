@@ -19,6 +19,9 @@ const documentColumns = `id, owner_id, parent_id, position, title, slug, format,
 type DocumentWrite struct {
 	Title *string
 	Body  *string
+	// Format is how the page is read. Nil on an update leaves it alone, like every other field
+	// here: an editor saving a keystroke has no opinion about the format.
+	Format *domain.DocumentFormat
 	// ParentID is read when the page is created. Moving one afterwards is its own operation:
 	// unlike a title, a new parent can make a cycle, and that needs a walk to refuse.
 	ParentID *string
@@ -32,7 +35,7 @@ type DocumentWrite struct {
 // appears once, under its parent, and the client walks it.
 func (s *Store) ListDocumentNodes(ctx context.Context, ownerID string) ([]domain.DocumentNode, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, parent_id, position, title, slug, version, updated_at
+		SELECT id, parent_id, position, title, slug, format, version, updated_at
 		FROM documents
 		WHERE owner_id = $1
 		ORDER BY position, created_at, id
@@ -46,7 +49,7 @@ func (s *Store) ListDocumentNodes(ctx context.Context, ownerID string) ([]domain
 	for rows.Next() {
 		var node domain.DocumentNode
 		if err := rows.Scan(&node.ID, &node.ParentID, &node.Position, &node.Title, &node.Slug,
-			&node.Version, &node.UpdatedAt); err != nil {
+			&node.Format, &node.Version, &node.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan document node: %w", err)
 		}
 		node.UpdatedAt = node.UpdatedAt.UTC()
@@ -78,11 +81,16 @@ func (s *Store) CreateDocument(ctx context.Context, ownerID, slug string, positi
 	in DocumentWrite) (*domain.Document, error) {
 	id := newID()
 	now := time.Now().UTC()
+	format := domain.DocumentMarkdown
+	if in.Format != nil {
+		format = *in.Format
+	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO documents (id, owner_id, parent_id, position, title, slug, format, body,
 			version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, 'markdown', $7, 1, $8, $8)`,
-		id, ownerID, in.ParentID, position, textOr(in.Title), slug, textOr(in.Body), now)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, $9, $9)`,
+		id, ownerID, in.ParentID, position, textOr(in.Title), slug, string(format),
+		textOr(in.Body), now)
 	if err != nil {
 		switch {
 		case isUniqueViolation(err):
@@ -104,10 +112,11 @@ func (s *Store) UpdateDocument(ctx context.Context, id string, in DocumentWrite,
 		UPDATE documents SET
 			title      = COALESCE($1, title),
 			body       = COALESCE($2, body),
+			format     = COALESCE($3, format),
 			version    = version + 1,
-			updated_at = $3
-		WHERE id = $4 AND version = $5`,
-		in.Title, in.Body, time.Now().UTC(), id, expectedVersion)
+			updated_at = $4
+		WHERE id = $5 AND version = $6`,
+		in.Title, in.Body, in.Format, time.Now().UTC(), id, expectedVersion)
 	if err != nil {
 		return nil, fmt.Errorf("update document: %w", err)
 	}
