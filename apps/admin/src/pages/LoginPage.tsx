@@ -8,8 +8,10 @@ import { useTheme } from '../lib/theme'
 import { Button, Field, IconButton, Input } from '@console/components/ui'
 import { AlertIcon, BrandMark, MoonIcon, SunIcon } from '@console/components/icons'
 
+// Which of the two doors to draw is the deployment's decision, not this page's:
+// a standalone process owns the form, an external one only says where it is.
 export function LoginPage() {
-  const { user, ready, login } = useAuth()
+  const { user, ready, config, login } = useAuth()
   const { theme, toggle } = useTheme()
   const { t, errorText, fieldText } = useI18n()
   const navigate = useNavigate()
@@ -21,6 +23,7 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false)
 
   const from = (location.state as { from?: string } | null)?.from ?? '/overview'
+  const standalone = config?.mode === 'standalone'
 
   useEffect(() => {
     if (ready && user) navigate(from, { replace: true })
@@ -71,40 +74,56 @@ export function LoginPage() {
           </div>
         ) : null}
 
-        <form className="auth-form" onSubmit={onSubmit} noValidate>
-          <Field label={t('auth.identifier')} htmlFor="identifier" error={fields.identifier}>
-            <Input
-              id="identifier"
-              type="text"
-              autoComplete="username"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              placeholder={t('auth.identifierPlaceholder')}
-              value={identifier}
-              invalid={Boolean(fields.identifier)}
-              onChange={(event) => setIdentifier(event.target.value)}
-              required
-            />
-          </Field>
+        {standalone ? (
+          <form className="auth-form" onSubmit={onSubmit} noValidate>
+            <Field label={t('auth.identifier')} htmlFor="identifier" error={fields.identifier}>
+              <Input
+                id="identifier"
+                type="text"
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder={t('auth.identifierPlaceholder')}
+                value={identifier}
+                invalid={Boolean(fields.identifier)}
+                onChange={(event) => setIdentifier(event.target.value)}
+                required
+              />
+            </Field>
 
-          <Field label={t('auth.password')} htmlFor="password" error={fields.password}>
-            <Input
-              id="password"
-              type="password"
-              autoComplete="current-password"
-              placeholder="••••••••"
-              value={password}
-              invalid={Boolean(fields.password)}
-              onChange={(event) => setPassword(event.target.value)}
-              required
-            />
-          </Field>
+            <Field label={t('auth.password')} htmlFor="password" error={fields.password}>
+              <Input
+                id="password"
+                type="password"
+                autoComplete="current-password"
+                placeholder="••••••••"
+                value={password}
+                invalid={Boolean(fields.password)}
+                onChange={(event) => setPassword(event.target.value)}
+                required
+              />
+            </Field>
 
-          <Button type="submit" variant="primary" loading={submitting} className="btn-block">
-            {t('auth.continue')}
-          </Button>
-        </form>
+            <Button type="submit" variant="primary" loading={submitting} className="btn-block">
+              {t('auth.continue')}
+            </Button>
+          </form>
+        ) : (
+          <div className="auth-form">
+            {config?.loginUrl ? (
+              <Button
+                variant="primary"
+                className="btn-block"
+                onClick={() => window.location.assign(config.loginUrl as string)}
+              >
+                {t('auth.continue')}
+              </Button>
+            ) : (
+              <p className="auth-subtitle">{t('auth.externalMissing')}</p>
+            )}
+          </div>
+        )}
       </div>
 
       <IconButton

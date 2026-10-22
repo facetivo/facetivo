@@ -845,7 +845,7 @@ export function WorkbenchPage() {
                   {
                     label: t('layout.signOut'),
                     icon: <LogOutIcon size={14} />,
-                    onSelect: () => void logout(),
+                    onSelect: () => logout(),
                   },
                 ]}
               />

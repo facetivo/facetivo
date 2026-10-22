@@ -3,9 +3,10 @@ import { Button, Field, Input } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
 
+// Two doors: this deployment's own form, or the one it points at.
 export function LoginPage() {
   const { t, errorText } = useI18n()
-  const { login } = useAuth()
+  const { config, login } = useAuth()
   const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -22,6 +23,24 @@ export function LoginPage() {
     } finally {
       setBusy(false)
     }
+  }
+
+  if (config?.mode !== 'standalone') {
+    return (
+      <div className="login-shell">
+        <div className="login-card">
+          <h1 className="login-title">Facetivo Workbench</h1>
+          <p className="login-hint">{t('auth.subtitle')}</p>
+          {config?.loginUrl ? (
+            <Button variant="primary" onClick={() => window.location.assign(config.loginUrl as string)}>
+              {t('auth.continue')}
+            </Button>
+          ) : (
+            <p className="login-hint">{t('auth.externalMissing')}</p>
+          )}
+        </div>
+      </div>
+    )
   }
 
   return (

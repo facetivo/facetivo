@@ -7,6 +7,7 @@ import {
   AccessIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
+  KeyIcon,
   LogOutIcon,
   MoonIcon,
   OverviewIcon,
@@ -63,7 +64,7 @@ const navItems = navigation.flatMap((group) => group.items)
 const STORAGE_KEY = 'facetivo.sidebar-collapsed'
 
 export function AppLayout() {
-  const { user, logout } = useAuth()
+  const { user, logout, config } = useAuth()
   const { theme, toggle } = useTheme()
   const { t, locale, setLocale } = useI18n()
   const location = useLocation()
@@ -104,8 +105,8 @@ export function AppLayout() {
   const title = t(active?.key ?? 'nav.overview')
   const nextLocale = locales[(locales.indexOf(locale) + 1) % locales.length]
 
-  const signOut = async () => {
-    await logout()
+  const signOut = () => {
+    logout()
     navigate('/login', { replace: true })
   }
 
@@ -204,6 +205,16 @@ export function AppLayout() {
                 </>
               }
               items={[
+                // A password can only be changed where it is the way in.
+                ...(config?.mode === 'standalone'
+                  ? [
+                      {
+                        label: t('layout.changePassword'),
+                        icon: <KeyIcon size={14} />,
+                        onSelect: () => navigate('/password'),
+                      },
+                    ]
+                  : []),
                 {
                   label: t('layout.signOut'),
                   icon: <LogOutIcon size={14} />,

@@ -87,19 +87,6 @@ func (a *API) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	httpx.NoContent(w)
 }
 
-func (a *API) handleResetPassword(w http.ResponseWriter, r *http.Request) {
-	var body service.ResetPasswordInput
-	if err := httpx.DecodeJSON(r, &body); err != nil {
-		httpx.Fail(w, r, err)
-		return
-	}
-	if err := a.users.ResetPassword(r.Context(), actorFrom(r.Context()), r.PathValue("userID"), body); err != nil {
-		httpx.Fail(w, r, err)
-		return
-	}
-	httpx.NoContent(w)
-}
-
 func (a *API) handleListRoles(w http.ResponseWriter, r *http.Request) {
 	roles, err := a.roles.List(r.Context(), httpx.Locale(r))
 	if err != nil {
@@ -118,12 +105,32 @@ func (a *API) handleOverview(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, overview)
 }
 
+type resetPasswordRequest struct {
+	Password string `json:"password"`
+}
+
+// handleResetPassword replaces somebody else's secret. Mounted only in standalone
+// mode: where an issuer opens accounts, there is no secret here to replace.
+func (a *API) handleResetPassword(w http.ResponseWriter, r *http.Request) {
+	var body resetPasswordRequest
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	if err := a.users.ResetPassword(r.Context(), actorFrom(r.Context()), r.PathValue("userID"), body.Password); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.NoContent(w)
+}
+
 func (a *API) handleHealth(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{
 		"status":        "ok",
 		"version":       Version,
 		"env":           a.cfg.Env,
 		"roles":         a.cfg.Roles,
+		"mode":          a.cfg.AuthMode,
 		"time":          time.Now().UTC(),
 		"uptimeSeconds": int(time.Since(a.startedAt).Seconds()),
 	})

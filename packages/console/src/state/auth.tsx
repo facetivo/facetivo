@@ -1,11 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api } from '../lib/api'
-import type { User } from '../types'
+import type { AuthConfig, User } from '../types'
 
 interface AuthContextValue {
   user: User | null
   ready: boolean
+  // Which door this deployment has. Null until the first answer arrives.
+  config: AuthConfig | null
   login: (identifier: string, password: string) => Promise<void>
   logout: () => Promise<void>
   refresh: () => Promise<void>
@@ -15,8 +17,13 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
+// What to assume when the config request itself fails: no door, which the pages
+// render as "ask an administrator" rather than a button that goes nowhere.
+const noDoor: AuthConfig = { mode: 'external', loginUrl: '', logoutUrl: '' }
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
+  const [config, setConfig] = useState<AuthConfig | null>(null)
   const [ready, setReady] = useState(false)
 
   const refresh = useCallback(async () => {
@@ -30,6 +37,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true
+    api
+      .authConfig()
+      .then((next) => {
+        if (active) setConfig(next)
+      })
+      .catch(() => {
+        if (active) setConfig(noDoor)
+      })
     api
       .me()
       .then((session) => {
@@ -46,18 +61,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  // The standalone door: the API sets the session cookie on the way out, so
+  // nothing is kept on this side and nothing is readable by a script here.
   const login = useCallback(async (identifier: string, password: string) => {
     const session = await api.login(identifier, password)
     setUser(session.user)
   }, [])
 
   const logout = useCallback(async () => {
-    try {
-      await api.logout()
-    } finally {
-      setUser(null)
+    // A standalone process owns the session it set, so it is the one that clears
+    // it. An external one only reads the cookie its front door wrote, and
+    // clearing it here would be a lie: going to the door is the only thing that
+    // ends that session.
+    if (config?.mode === 'standalone') {
+      try {
+        await api.logout()
+      } finally {
+        setUser(null)
+      }
+      return
     }
-  }, [])
+    setUser(null)
+    if (config?.logoutUrl) window.location.assign(config.logoutUrl)
+  }, [config])
 
   const applyUser = useCallback((next: User) => setUser(next), [])
 
@@ -69,8 +95,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   const value = useMemo(
-    () => ({ user, ready, login, logout, refresh, applyUser, can }),
-    [user, ready, login, logout, refresh, applyUser, can],
+    () => ({ user, ready, config, login, logout, refresh, applyUser, can }),
+    [user, ready, config, login, logout, refresh, applyUser, can],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

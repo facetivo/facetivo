@@ -11,6 +11,15 @@ export interface User {
   role: RoleKey
   roleRank: number
   status: UserStatus
+  // The directory identity that opens the account; empty when it is detached or
+  // when this deployment signs in with passwords.
+  subject: string
+  // Whether this deployment can open the account from its own form. It never
+  // says anything about the secret itself.
+  hasPassword: boolean
+  // The password on file was typed by somebody else, so the account has to
+  // replace it before the API will serve anything else. Always false where nobody
+  // holds a password at all.
   mustChangePassword: boolean
   // Filled for the signed-in account only.
   permissions?: string[]
@@ -119,7 +128,10 @@ export interface CreateUserPayload {
   username: string
   email?: string
   name: string
-  password: string
+  // Whichever way in this deployment uses. A standalone one creates the account
+  // with a first password; an external one with the identity that opens it.
+  subject?: string
+  password?: string
   role: RoleKey
   status: UserStatus
 }
@@ -130,6 +142,9 @@ export interface UpdateUserPayload {
   name?: string
   role?: RoleKey
   status?: UserStatus
+  // An empty string detaches the identity, which revokes access without
+  // deleting the account the audit trail points at.
+  subject?: string
   expectedVersion: number
 }
 
@@ -139,6 +154,19 @@ export interface HealthInfo {
   env: string
   time: string
   uptimeSeconds: number
+}
+
+// Where the door is, asked before anyone is signed in. `loginUrl` and
+// `logoutUrl` are the issuer's pages, empty when it does not publish them.
+// Which door this deployment has. `standalone` serves its own form and signs its
+// own cookie; `external` sends the browser to the issuer and holds no session of
+// its own, so the URLs are the only thing to render there.
+export type AuthMode = 'standalone' | 'external'
+
+export interface AuthConfig {
+  mode: AuthMode
+  loginUrl: string
+  logoutUrl: string
 }
 
 export type ReasoningEffort = '' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'

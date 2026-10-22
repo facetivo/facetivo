@@ -22,8 +22,10 @@ const (
 )
 
 // User is the public projection of an account. It is safe to serialize.
-// Username is the login handle; Email is optional contact metadata and is the
-// empty string when unset.
+// Username is the handle the platform shows; Email is optional contact metadata
+// and is the empty string when unset. Neither is a way in on its own: a
+// standalone deployment opens the account with a password, an external one with
+// the subject its issuer vouches for.
 type User struct {
 	ID       string `json:"id"`
 	Username string `json:"username"`
@@ -32,8 +34,17 @@ type User struct {
 	Role     Role   `json:"role"`
 	RoleRank int    `json:"roleRank"`
 	Status   Status `json:"status"`
-	// MustChangePassword is true while the account still carries a password that
-	// was issued to it rather than chosen by it.
+	// Subject is the directory identity that opens this account, empty when the
+	// account is detached (which is how access is revoked without deleting the
+	// row the audit trail points at). Read-only: it is written through the
+	// account, not beside it.
+	Subject string `json:"subject"`
+	// HasPassword says whether this deployment can open the account from its own
+	// sign-in form. It never leaves as a secret, only as "there is one".
+	HasPassword bool `json:"hasPassword"`
+	// MustChangePassword says the password on file was typed by somebody else, so
+	// the account may change it and nothing else until it does. It lives in the
+	// row rather than in the client that would have to remember it.
 	MustChangePassword bool `json:"mustChangePassword"`
 	// Permissions is filled for the signed-in account only, so the console can
 	// enable exactly the actions the API will accept.
@@ -52,13 +63,6 @@ func (u User) RankOf() int {
 		return u.RoleRank
 	}
 	return u.Role.Rank()
-}
-
-// Account carries the credential alongside the projection and never leaves the
-// server boundary.
-type Account struct {
-	User
-	PasswordHash string
 }
 
 // RoleTranslation is one language's rendering of a role. A role with no row for

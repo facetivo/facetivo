@@ -2,65 +2,58 @@ package api
 
 import (
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/httpx"
 )
 
+// handleAuthConfig tells the console which door this deployment has, and where it
+// is. It answers before anyone is signed in, so it says what the deployment
+// points at and nothing about who is asking.
+func (a *API) handleAuthConfig(w http.ResponseWriter, r *http.Request) {
+	httpx.JSON(w, http.StatusOK, map[string]any{
+		"mode":      a.cfg.AuthMode,
+		"loginUrl":  a.cfg.LoginURL,
+		"logoutUrl": a.cfg.LogoutURL,
+	})
+}
+
 type loginRequest struct {
-	// Identifier accepts either the username or the email. Email is kept as a
-	// fallback so existing scripts do not break.
+	// Identifier takes either the username or the email: the address is contact
+	// metadata, not a second credential, so both resolve to the same account.
 	Identifier string `json:"identifier"`
-	Email      string `json:"email"`
 	Password   string `json:"password"`
 }
 
-type sessionResponse struct {
-	User      *domain.User `json:"user"`
-	Token     string       `json:"token"`
-	ExpiresAt time.Time    `json:"expiresAt"`
-}
-
+// handleLogin is the standalone sign-in. Mounted only there: in external mode
+// there is no password to check and no route to check one on.
 func (a *API) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var body loginRequest
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	identifier := strings.TrimSpace(body.Identifier)
-	if identifier == "" {
-		identifier = strings.TrimSpace(body.Email)
-	}
-	if identifier == "" || body.Password == "" {
-		fields := map[string]string{}
-		if identifier == "" {
-			fields["identifier"] = "Username or email is required."
-		}
-		if body.Password == "" {
-			fields["password"] = "Password is required."
-		}
-		httpx.Fail(w, r, httpx.ValidationError(fields))
-		return
-	}
 
-	user, err := a.users.Authenticate(r.Context(), identifier, body.Password)
+	user, err := a.users.Authenticate(r.Context(), body.Identifier, body.Password)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	a.attachPermissions(r, user)
-
-	token, expiresAt, err := a.issuer.Issue(user.ID, string(user.Role))
+	token, expiresAt, err := a.session.Issue(user.ID)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
 	a.writeSessionCookie(w, token, expiresAt)
-	httpx.JSON(w, http.StatusOK, sessionResponse{User: user, Token: token, ExpiresAt: expiresAt})
+
+	a.attachPermissions(r, user)
+	httpx.JSON(w, http.StatusOK, map[string]any{"user": user})
 }
 
+// handleLogout clears the cookie this process set. It does not revoke the token —
+// a stateless session cannot be recalled, only outlived — which is why its
+// lifetime is short enough to be a policy rather than a promise.
 func (a *API) handleLogout(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     a.cfg.SessionName,
@@ -71,6 +64,36 @@ func (a *API) handleLogout(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
+	httpx.NoContent(w)
+}
+
+func (a *API) writeSessionCookie(w http.ResponseWriter, token string, expiresAt time.Time) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     a.cfg.SessionName,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   a.cfg.CookieSecure,
+		SameSite: http.SameSiteLaxMode,
+		Expires:  expiresAt,
+	})
+}
+
+type changePasswordRequest struct {
+	CurrentPassword string `json:"currentPassword"`
+	NewPassword     string `json:"newPassword"`
+}
+
+func (a *API) handleChangePassword(w http.ResponseWriter, r *http.Request) {
+	var body changePasswordRequest
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	if err := a.users.ChangePassword(r.Context(), actorFrom(r.Context()), body.CurrentPassword, body.NewPassword); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
 	httpx.NoContent(w)
 }
 
@@ -107,36 +130,4 @@ func (a *API) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"user": user})
-}
-
-type changePasswordRequest struct {
-	CurrentPassword string `json:"currentPassword"`
-	NewPassword     string `json:"newPassword"`
-}
-
-func (a *API) handleChangePassword(w http.ResponseWriter, r *http.Request) {
-	var body changePasswordRequest
-	if err := httpx.DecodeJSON(r, &body); err != nil {
-		httpx.Fail(w, r, err)
-		return
-	}
-	err := a.users.ChangePassword(r.Context(), actorFrom(r.Context()), body.CurrentPassword, body.NewPassword)
-	if err != nil {
-		httpx.Fail(w, r, err)
-		return
-	}
-	httpx.NoContent(w)
-}
-
-func (a *API) writeSessionCookie(w http.ResponseWriter, token string, expiresAt time.Time) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     a.cfg.SessionName,
-		Value:    token,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   a.cfg.CookieSecure,
-		SameSite: http.SameSiteLaxMode,
-		Expires:  expiresAt,
-		MaxAge:   int(time.Until(expiresAt).Seconds()),
-	})
 }

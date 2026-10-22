@@ -1255,6 +1255,13 @@ body {
   font-weight: 600;
 }
 
+.login-hint {
+  margin: 0;
+  color: rgb(var(--text-secondary));
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
 /* A tool call is a line in the conversation rather than a boxed record: a chevron, the tool's
    own glyph, its name, and the arguments its author said were worth a glance. The payload is one
    click away — it is a paragraph of JSON, and the answer it fed is directly below it. */

@@ -1,4 +1,5 @@
 import type {
+  AuthConfig,
   CreateDataSourcePayload,
   CreateGroupPayload,
   CreateProviderPayload,
@@ -118,20 +119,37 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  // Which door this deployment shows. Public: the login page asks before anyone
+  // is signed in.
+  authConfig: () => request<AuthConfig>('/auth/config'),
+
+  // The standalone door. The session comes back as a cookie the API sets, so
+  // nothing here keeps a token: the browser already has it and scripts cannot
+  // read it.
   login: (identifier: string, password: string) =>
-    request<{ user: User; token: string; expiresAt: string }>('/auth/login', {
+    request<{ user: User }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ identifier, password }),
     }),
 
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
 
-  me: () => request<{ user: User }>('/auth/me'),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<void>('/auth/me/password', {
+      method: 'PATCH',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
 
-  // While an account still carries an issued password the server accepts a new
-  // one without the current value; otherwise it must be supplied.
-  changePassword: (payload: { currentPassword?: string; newPassword: string }) =>
-    request<void>('/auth/me/password', { method: 'POST', body: JSON.stringify(payload) }),
+  resetPassword: (id: string, password: string) =>
+    request<void>(`/users/${id}/password`, {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+
+  updateProfile: (name: string) =>
+    request<{ user: User }>('/auth/me', { method: 'PATCH', body: JSON.stringify({ name }) }),
+
+  me: () => request<{ user: User }>('/auth/me'),
 
   health: () => request<HealthInfo>('/health'),
 
@@ -323,12 +341,6 @@ export const api = {
 
   deleteUser: (id: string, version: number) =>
     request<void>(`/users/${id}${toQuery({ version })}`, { method: 'DELETE' }),
-
-  resetPassword: (id: string, password: string) =>
-    request<void>(`/users/${id}/password`, {
-      method: 'POST',
-      body: JSON.stringify({ password }),
-    }),
 
   listGroups: (query: GroupListQuery) =>
     request<Paginated<Group>>(`/groups${toQuery({ ...query })}`),

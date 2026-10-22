@@ -2,9 +2,18 @@
 """End-to-end smoke test against a running API.
 
     python3 server/test/smoke.py
-    API_BASE=http://localhost:9090/api python3 server/test/smoke.py
+    APP_AUTH_MODE=external API_BASE=http://localhost:9090/api python3 server/test/smoke.py
+
+It runs against either door, and the mode decides how it becomes somebody: a
+standalone deployment is signed into with APP_BOOTSTRAP_USERNAME and
+APP_BOOTSTRAP_PASSWORD, an external one is given a token minted with the same
+APP_EXTERNAL_HMAC_SECRET the process checks. Pass APP_AUTH_MODE when the values
+in the environment do not already say which one it is.
 """
 
+import base64
+import hashlib
+import hmac
 import json
 import os
 import time
@@ -19,14 +28,109 @@ OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 BASE = os.environ.get("API_BASE", "http://127.0.0.1:8080/api")
 results = []
 
+MODE = os.environ.get("APP_AUTH_MODE", "standalone")
+COOKIE = os.environ.get("APP_SESSION_COOKIE", "facetivo_session")
+ADMIN_USER = os.environ.get("APP_BOOTSTRAP_USERNAME", "admin")
+ADMIN_PASSWORD = os.environ.get("APP_BOOTSTRAP_PASSWORD", "facetivo-admin")
+ROTATED = "smoke-rotated-password"
+# What every account this script creates signs in with, in standalone mode.
+PASSWORD = "smoke-password-1"
+
+ISSUER = os.environ.get("APP_EXTERNAL_ISSUER", "https://sso.test")
+AUDIENCE = os.environ.get("APP_EXTERNAL_AUDIENCE", "facetivo")
+SECRET = os.environ.get("APP_EXTERNAL_HMAC_SECRET", "")
+OWNER_SUBJECT = os.environ.get("APP_BOOTSTRAP_SUBJECT", "smoke-owner")
+
+
+def mint(subject, secret=None, **claims):
+    """Headers carrying a token the API will accept, signed the way the issuer does.
+
+    `secret` overrides the key, which is how an "almost right" token is built: the
+    same shape, signed by somebody who is not this deployment.
+    """
+    key = secret or SECRET
+    if not key:
+        raise SystemExit("APP_EXTERNAL_HMAC_SECRET is needed to mint a token")
+    header = {"alg": "HS256", "typ": "JWT"}
+    payload = {"iss": ISSUER, "sub": subject, "aud": AUDIENCE, "exp": int(time.time()) + 3600}
+    payload.update(claims)
+
+    def segment(value):
+        raw = json.dumps(value, separators=(",", ":")).encode()
+        return base64.urlsafe_b64encode(raw).rstrip(b"=")
+
+    signing = segment(header) + b"." + segment(payload)
+    signature = base64.urlsafe_b64encode(
+        hmac.new(key.encode(), signing, hashlib.sha256).digest()
+    ).rstrip(b"=")
+    return {"Authorization": "Bearer " + (signing + b"." + signature).decode()}
+
+
+def sign_in(identifier, password):
+    """The standalone door. It answers with a cookie, and that cookie is the session."""
+    req = urllib.request.Request(
+        BASE + "/auth/login",
+        method="POST",
+        data=json.dumps({"identifier": identifier, "password": password}).encode(),
+    )
+    req.add_header("Content-Type", "application/json")
+    try:
+        with OPENER.open(req) as resp:
+            status, cookies, raw = resp.status, resp.headers.get_all("Set-Cookie") or [], resp.read()
+    except urllib.error.HTTPError as exc:
+        raw = exc.read()
+        return exc.code, {}, (json.loads(raw) if raw.strip() else None)
+    for value in cookies:
+        pair = value.split(";", 1)[0]
+        if pair.startswith(COOKIE + "="):
+            return status, {"Cookie": pair}, (json.loads(raw) if raw.strip() else None)
+    return status, {}, (json.loads(raw) if raw.strip() else None)
+
+
+def auth_as(username, subj="", **claims):
+    """Headers that make the request as somebody else, whichever door this is."""
+    if MODE == "external":
+        return mint(subj or username, **claims)
+    _, headers, _ = sign_in(username, PASSWORD)
+    return headers
+
+
+def way_in(subj):
+    """The field a new account needs here: a first password, or a directory subject."""
+    return {"password": PASSWORD} if MODE != "external" else {"subject": subj}
+
+
+def settle(username, password=PASSWORD):
+    """Takes an account past the first-password bar.
+
+    A password an administrator typed opens the account and nothing else, so this
+    replaces it before the account is used for anything. The session it already
+    holds keeps working afterwards: what cleared was the mark on the account, not
+    the cookie.
+    """
+    headers = sign_in(username, password)[1]
+    status, _ = call(
+        "PATCH", "/auth/me/password",
+        {"currentPassword": password, "newPassword": password + "-own"}, headers,
+    )
+    check(f"{username} replaces the password it was handed", status, 204)
+    return headers
+
+
+def enter(username, subj="", password=PASSWORD):
+    """Headers for an account that has to be usable, not merely reachable."""
+    if MODE == "external":
+        return auth_as(username, subj)
+    return settle(username, password)
+
 
 def call(method, path, body=None, token=None):
     req = urllib.request.Request(BASE + path, method=method)
     if body is not None:
         req.data = json.dumps(body).encode()
         req.add_header("Content-Type", "application/json")
-    if token:
-        req.add_header("Authorization", "Bearer " + token)
+    for key, value in (token or {}).items():
+        req.add_header(key, value)
     try:
         with OPENER.open(req) as resp:
             raw = resp.read()
@@ -43,36 +147,106 @@ def check(label, actual, expected):
 
 
 stamp = str(int(time.time()))
-status, data = call("POST", "/auth/login", {"identifier": "admin", "password": "foobarbaz"})
-check("login by username", status, 200)
-token = data["token"] if data else ""
+
+
+def subject(tag):
+    return f"smoke-{stamp}-{tag}"
+
+
+if MODE == "external":
+    token = mint(OWNER_SUBJECT, email="admin@facetivo.local", name="Platform Owner")
+else:
+    status, token, _ = sign_in(ADMIN_USER, ADMIN_PASSWORD)
+    check("sign in with the seeded password", status, 200)
+    check("the sign-in answers with a session cookie", bool(token), True)
+
+status, data = call("GET", "/auth/me", None, token)
+check("the caller names an account", status, 200)
 owner = data["user"] if data else {}
-check("user carries username", owner.get("username"), "admin")
+check("user carries username", owner.get("username"), OWNER_SUBJECT if MODE == "external" else "admin")
+check("the account shows its identity", owner.get("subject"), OWNER_SUBJECT if MODE == "external" else "")
+check("the account says how it signs in", owner.get("hasPassword"), MODE != "external")
 
-check("login by email", call("POST", "/auth/login", {"identifier": "admin@facetivo.local", "password": "foobarbaz"})[0], 200)
-check("login wrong password", call("POST", "/auth/login", {"identifier": "admin", "password": "nope"})[0], 401)
-check("login unknown identifier", call("POST", "/auth/login", {"identifier": "nobody-" + stamp, "password": "x"})[0], 401)
-check("users without credentials", call("GET", "/users")[0], 401)
+if MODE == "external":
+    # No login route: a token comes from the issuer, and holding one already is the
+    # sign-in. No logout route either: a process that never set a session has none.
+    check("no login route exists", call("POST", "/auth/login", {"identifier": "admin", "password": "x"})[0], 404)
+    check("no logout route exists", call("POST", "/auth/logout")[0], 404)
+    check("no password route exists", call("PATCH", "/auth/me/password", {"currentPassword": "x", "newPassword": "yyyyyyyy"})[0], 404)
+    check("a tampered token is refused",
+          call("GET", "/auth/me", None, {"Authorization": "Bearer " + token["Authorization"][7:-3] + "abc"})[0], 401)
+    check("a token from another issuer is refused",
+          call("GET", "/auth/me", None, mint(OWNER_SUBJECT, iss="https://elsewhere.example.com"))[0], 401)
+else:
+    # The two failures a password form can produce are one answer, on purpose.
+    check("a wrong password is refused", sign_in(ADMIN_USER, "not-the-password")[0], 401)
+    check("an unknown account is refused", sign_in("nobody-" + stamp, PASSWORD)[0], 401)
+    check("a token this process did not sign is refused",
+          call("GET", "/auth/me", None, mint(OWNER_SUBJECT, secret="not-this-processs-key"))[0], 401)
+    check("a tampered session is refused",
+          call("GET", "/auth/me", None, {"Cookie": token["Cookie"][:-4] + "zzzz"})[0], 401)
+    check("users without a session", call("GET", "/users")[0], 401)
 
-check("unknown field rejected", call("POST", "/users", {"name": "x", "username": "x" + stamp, "password": "12345678", "nope": 1}, token)[0], 422)
-check("weak password", call("POST", "/users", {"name": "Weak", "username": "weak" + stamp, "password": "short"}, token)[0], 422)
-check("invalid username", call("POST", "/users", {"name": "Bad Handle", "username": "AB", "password": "qa-password"}, token)[0], 422)
-check("malformed email", call("POST", "/users", {"name": "Bad Mail", "username": "badmail" + stamp, "email": "nope", "password": "qa-password"}, token)[0], 422)
+    check("change own password",
+          call("PATCH", "/auth/me/password", {"currentPassword": ADMIN_PASSWORD, "newPassword": ROTATED}, token)[0], 204)
+    check("the old password stops working", sign_in(ADMIN_USER, ADMIN_PASSWORD)[0], 401)
+    check("the new password works", sign_in(ADMIN_USER, ROTATED)[0], 200)
+    check("a wrong current password is refused",
+          call("PATCH", "/auth/me/password", {"currentPassword": "nope", "newPassword": ROTATED}, token)[0], 422)
+    # Put it back, so the rest of this run (and a rerun) keeps its credentials.
+    check("change it back",
+          call("PATCH", "/auth/me/password", {"currentPassword": ROTATED, "newPassword": ADMIN_PASSWORD}, token)[0], 204)
+
+if MODE == "external":
+    # First sight of a verified subject is the row. A second visit must reuse it
+    # rather than create a neighbour: the identity is the pair, not the token.
+    first_sight = subject("newcomer")
+    status, made_self = call("GET", "/auth/me", None, mint(first_sight, email=f"{first_sight}@corp.test", name="New Comer"))
+    check("first sight creates an account", status, 200)
+    status, again = call("GET", "/auth/me", None, mint(first_sight))
+    check("the new account signs in again", status, 200)
+    check("the second visit reuses the row",
+          again["user"]["id"] if again else "", made_self["user"]["id"] if made_self else "-")
+    newcomer_id = made_self["user"]["id"] if made_self else ""
+    call("DELETE", f"/users/{newcomer_id}?version=1", None, token)
+
+check("unknown field rejected", call("POST", "/users", {"name": "x", "username": "x" + stamp, "nope": 1}, token)[0], 422)
+check("an account needs a way in", call("POST", "/users", {"name": "Weak", "username": "weak" + stamp}, token)[0], 422)
+check("a handle the schema would refuse is ignored by the directory door",
+      call("POST", "/users", {"name": "Bad Handle", "username": "AB", **way_in(subject("bad"))}, token)[0],
+      201 if MODE == "external" else 422)
+check("malformed email", call("POST", "/users", {"name": "Bad Mail", "username": "badmail" + stamp, "email": "nope", **way_in(subject("badmail"))}, token)[0], 422)
 
 handle = "qa" + stamp
 email = f"qa+{stamp}@facetivo.local"
-status, created = call("POST", "/users", {"name": "QA User", "username": handle, "email": email, "password": "qa-password", "role": "member"}, token)
+status, created = call("POST", "/users", {"name": "QA User", "username": handle, "email": email, **way_in(subject("qa")), "role": "member"}, token)
 check("create user", status, 201)
 uid = created["user"]["id"] if created else ""
-check("duplicate username", call("POST", "/users", {"name": "QA Two", "username": handle, "password": "qa-password"}, token)[0], 422)
-check("duplicate email", call("POST", "/users", {"name": "QA Three", "username": handle + "b", "email": email, "password": "qa-password"}, token)[0], 422)
+check("the subject is the handle, so a second one is a second account",
+      call("POST", "/users", {"name": "QA Two", "username": handle, **way_in(subject("qa2"))}, token)[0],
+      201 if MODE == "external" else 422)
+check("duplicate email", call("POST", "/users", {"name": "QA Three", "username": handle + "b", "email": email, **way_in(subject("qa3"))}, token)[0], 422)
+if MODE == "external":
+    check("duplicate identity",
+          call("POST", "/users", {"name": "QA Four", "username": handle + "c", **way_in(subject("qa"))}, token)[0], 422)
 
-# Email is optional: an account can be username-only and still sign in.
+# Email is optional: the account is opened by its password or by its subject.
 no_mail = "nomail" + stamp
-status, bare = call("POST", "/users", {"name": "No Mail", "username": no_mail, "password": "qa-password", "role": "member"}, token)
+status, bare = call("POST", "/users", {"name": "No Mail", "username": no_mail, **way_in(subject("nomail")), "role": "member"}, token)
 check("create user without email", status, 201)
 check("email empty in payload", bare["user"]["email"] if bare else None, "")
-check("login username-only account", call("POST", "/auth/login", {"identifier": no_mail, "password": "qa-password"})[0], 200)
+handed_over = auth_as(no_mail, subject("nomail"))
+check("a created account signs in", call("GET", "/auth/me", None, handed_over)[0], 200)
+if MODE != "external":
+    # The password an administrator typed opens the account and then only the page
+    # that replaces it. The API says so, so a client that ignores the console is
+    # stopped at the same door rather than politely asked.
+    check("the account says its password is somebody else's",
+          bare["user"]["mustChangePassword"] if bare else None, True)
+    status, refused = call("GET", "/memories", None, handed_over)
+    check("a typed password reaches nothing else", status, 403)
+    check("the refusal names itself",
+          refused["error"]["code"] if refused else None, "password_change_required")
 
 status, patched = call("PATCH", f"/users/{uid}", {"expectedVersion": 1, "role": "admin"}, token)
 check("promote role", status, 200)
@@ -82,15 +256,23 @@ check("cannot delete self", call("DELETE", f"/users/{owner['id']}?version={owner
 
 # Renaming a handle and clearing the email are both allowed (owner/admin only).
 rename_handle = "ren" + stamp
-status, ren = call("POST", "/users", {"name": "Rename Me", "username": rename_handle, "email": f"ren+{stamp}@facetivo.local", "password": "qa-password"}, token)
+status, ren = call("POST", "/users", {"name": "Rename Me", "username": rename_handle, "email": f"ren+{stamp}@facetivo.local", **way_in(subject("ren"))}, token)
 ren_id = ren["user"]["id"] if ren else ""
-status, renamed = call("PATCH", f"/users/{ren_id}", {"expectedVersion": 1, "username": rename_handle + "-x", "email": ""}, token)
+if MODE == "external":
+    check("a directory handle cannot be renamed",
+          call("PATCH", f"/users/{ren_id}", {"expectedVersion": 1, "username": rename_handle + "-x"}, token)[0], 422)
+    rename_body = {"expectedVersion": 1, "subject": subject("ren") + "-x", "email": ""}
+else:
+    rename_body = {"expectedVersion": 1, "username": rename_handle + "-x", "email": ""}
+status, renamed = call("PATCH", f"/users/{ren_id}", rename_body, token)
 check("rename handle + clear email", status, 200)
-check("username changed", renamed["user"]["username"] if renamed else None, rename_handle + "-x")
+check("username changed", renamed["user"]["username"] if renamed else None,
+      subject("ren") + "-x" if MODE == "external" else rename_handle + "-x")
 check("email cleared", renamed["user"]["email"] if renamed else None, "")
 call("DELETE", f"/users/{ren_id}?version=2", None, token)
 
-status, listing = call("GET", f"/users?q={handle}&role=admin&status=active&page=1&pageSize=20", None, token)
+query = subject("qa") if MODE == "external" else handle
+status, listing = call("GET", f"/users?q={query}&role=admin&status=active&page=1&pageSize=20", None, token)
 check("filtered list", status, 200)
 check("filter hit", any(u["id"] == uid for u in listing["items"]), True)
 
@@ -133,7 +315,7 @@ check("blank group name", call("POST", "/groups", {"name": "  "}, token)[0], 422
 check("add member", call("POST", f"/groups/{gid}/members", {"userId": uid}, token)[0], 204)
 status, members = call("GET", f"/groups/{gid}/members", None, token)
 check("member listed", any(u["id"] == uid for u in members["items"]), True)
-check("member count", call("GET", f"/groups/{gid}", None, token)[1]["group"]["memberCount"], 1)
+check("member count counts the creator too", call("GET", f"/groups/{gid}", None, token)[1]["group"]["memberCount"], 2)
 check("stale group version", call("PATCH", f"/groups/{gid}", {"expectedVersion": 99, "name": group_name + " v2"}, token)[0], 409)
 status, group = call("PATCH", f"/groups/{gid}", {"expectedVersion": 1, "name": group_name + " v2"}, token)
 check("rename group", status, 200)
@@ -141,12 +323,24 @@ check("remove member", call("DELETE", f"/groups/{gid}/members/{uid}", None, toke
 check("remove missing member", call("DELETE", f"/groups/{gid}/members/{uid}", None, token)[0], 404)
 
 # A plain member cannot manage groups.
-status, peer = call("POST", "/users", {"name": "Plain Member", "username": "plain" + stamp, "password": "qa-password", "role": "member"}, token)
+status, peer = call("POST", "/users", {"name": "Plain Member", "username": "plain" + stamp, **way_in(subject("plain")), "role": "member"}, token)
 peer_id = peer["user"]["id"] if peer else ""
-status, session = call("POST", "/auth/login", {"identifier": "plain" + stamp, "password": "qa-password"})
-peer_token = session["token"] if session else ""
+peer_token = enter("plain" + stamp, subject("plain"))
 check("member cannot create group", call("POST", "/groups", {"name": "Nope " + stamp}, peer_token)[0], 403)
 check("member cannot read group members", call("GET", f"/groups/{gid}/members", None, peer_token)[0], 200)
+
+if MODE != "external":
+    # Somebody else's secret can be replaced by whoever may edit them.
+    check("reset another account's password",
+          call("POST", f"/users/{peer_id}/password", {"password": "reset-by-admin"}, token)[0], 204)
+    status, handed_back, _ = sign_in("plain" + stamp, "reset-by-admin")
+    check("the reset password works", status, 200)
+    check("the old password stops working", sign_in("plain" + stamp, PASSWORD)[0], 401)
+    # A replacement is no more the person's own than the first one was, so it is
+    # a first password again and has to be replaced once more.
+    check("a reset password is a first password too",
+          call("GET", "/memories", None, handed_back)[0], 403)
+    peer_token = enter("plain" + stamp, subject("plain"), "reset-by-admin")
 
 # Memory is a person's own list: reading it needs nothing but a session, writing it needs a
 # capability, and the match is a substring rather than anything cleverer.
@@ -168,8 +362,20 @@ check("deleted group gone", call("GET", f"/groups/{gid}", None, token)[0], 404)
 
 check("delete user", call("DELETE", f"/users/{uid}?version=2", None, token)[0], 204)
 check("deleted user gone", call("GET", f"/users/{uid}", None, token)[0], 404)
-check("email not reusable", call("POST", "/users", {"name": "QA Again", "username": handle + "-z", "email": email, "password": "qa-password"}, token)[0], 422)
-check("username not reusable", call("POST", "/users", {"name": "QA Again", "username": handle, "password": "qa-password"}, token)[0], 422)
+check("email not reusable", call("POST", "/users", {"name": "QA Again", "username": handle + "-z", "email": email, **way_in(subject("again"))}, token)[0], 422)
+check("the handle follows the subject, so this one is free",
+      call("POST", "/users", {"name": "QA Again", "username": handle, **way_in(subject("again2"))}, token)[0],
+      201 if MODE == "external" else 422)
+if MODE == "external":
+    check("the identity of a deleted account is not reusable",
+          call("POST", "/users", {"name": "QA Again", "username": handle + "-y", **way_in(subject("qa"))}, token)[0], 422)
+    # Deletion is final for whoever it was: the row keeps the pair, so the next
+    # request carrying that subject cannot quietly bring a new account into being.
+    check("a deleted account does not come back by itself",
+          call("GET", "/auth/me", None, mint(subject("qa")))[0], 409)
+else:
+    # The password is no longer a way in either: the row is gone, so the seed is too.
+    check("a deleted account cannot sign in", sign_in(handle, PASSWORD)[0], 401)
 call("DELETE", f"/users/{bare['user']['id']}?version=1", None, token)
 call("DELETE", f"/users/{peer_id}?version=1", None, token)
 
@@ -254,9 +460,8 @@ check("restricted reads back", restricted["dataSource"]["restricted"], True)
 # Who may query is a management decision: reading the list takes the same capability as making it.
 # A member of its own, because the one this test already made was deleted further up.
 status, judge = call("POST", "/users", {"name": "Grant Viewer", "username": "grview" + stamp,
-                                        "password": "qa-password", "role": "member"}, token)
-_, judge_session = call("POST", "/auth/login", {"identifier": "grview" + stamp, "password": "qa-password"})
-viewer = judge_session["token"] if judge_session else ""
+                                        **way_in(subject("grview")), "role": "member"}, token)
+viewer = enter("grview" + stamp, subject("grview"))
 check("member cannot read the grant list", call("GET", grants_url, None, viewer)[0], 403)
 check("member cannot set the grant list",
       call("PUT", grants_url, {"grants": []}, viewer)[0], 403)
@@ -268,12 +473,197 @@ check("deleted data source gone", call("GET", f"/datasources/{sid}", None, token
 
 # Connections are a management-plane concern; a member has no business opening one.
 member = "srcdata" + stamp
-status, plain = call("POST", "/users", {"name": "Source Member", "username": member, "password": "qa-password", "role": "member"}, token)
-status, plain_session = call("POST", "/auth/login", {"identifier": member, "password": "qa-password"})
-plain_token = plain_session["token"] if plain_session else ""
+status, plain = call("POST", "/users", {"name": "Source Member", "username": member, **way_in(subject("srcdata")), "role": "member"}, token)
+plain_token = enter(member, subject("srcdata"))
 check("member cannot create data source", call("POST", "/datasources", {**source, "slug": "smoke-m-" + stamp}, plain_token)[0], 403)
 check("member cannot test a data source", call("POST", "/datasources/test", {"engine": "mysql", "host": "127.0.0.1", "database": "app", "username": "root"}, plain_token)[0], 403)
 call("DELETE", f"/users/{plain['user']['id']}?version=1", None, token)
+
+# An agent is a conversation somebody saved the settings of. Starting one copies the settings
+# into the conversation and records where they came from; the copy is what keeps a transcript
+# honest after the agent is edited or deleted.
+status, catalogue = call("GET", "/tools", None, token)
+check("the catalogue offers the builtin context tool",
+      any(tool["name"] == "context" for tool in catalogue["items"]), True)
+
+status, made_provider = call("POST", "/providers", {
+    "slug": "smoke-agent-" + stamp,
+    "name": "Smoke Agent Provider",
+    "baseUrl": "http://127.0.0.1:9/v1",
+    "apiKey": "smoke-key",
+    "enabled": True,
+    "models": [{
+        "id": "smoke-model",
+        "displayName": "Smoke Model",
+        "contextWindows": [{"label": "8K", "value": 8192}],
+        "maxOutputTokens": 256,
+        "reasoningEfforts": ["low"],
+        "tools": True,
+        "vision": False,
+        "enabled": True,
+    }],
+}, token)
+check("create a provider for an agent", status, 201)
+smoke_provider = made_provider["provider"]
+
+smoke_name_en = "Smoke Agent EN " + stamp
+smoke_name_zh = "冒烟 Agent " + stamp
+smoke_starters = {
+    "en": ["What changed this week?"],
+    "zh": ["本周有什么变化？"],
+}
+status, made_agent = call("POST", "/agents", {
+    "name": {"en": smoke_name_en, "zh": smoke_name_zh},
+    "description": {
+        "en": "an agent the smoke test made",
+        "zh": "冒烟测试创建的 Agent",
+    },
+    "systemPrompt": "Answer briefly in the reader's language.",
+    "defaultLocale": "en",
+    "icon": "robot",
+    "providerId": smoke_provider["id"],
+    "modelId": "smoke-model",
+    "contextWindow": 8192,
+    "reasoningEffort": "low",
+    "tools": ["dataset_list", "context"],
+    "asks": False,
+    "starters": smoke_starters,
+    "visibility": "private",
+}, token)
+check("create an agent", status, 201)
+smoke_agent = made_agent["agent"]
+check("the agent keeps its allowlist", smoke_agent["tools"], ["context", "dataset_list"])
+check("the agent may not ask", smoke_agent["asks"], False)
+check("the agent keeps its default locale", smoke_agent["defaultLocale"], "en")
+check("the agent keeps its name translations", smoke_agent["name"],
+      {"en": smoke_name_en, "zh": smoke_name_zh})
+check("the agent keeps its description translations", smoke_agent["description"],
+      {"en": "an agent the smoke test made", "zh": "冒烟测试创建的 Agent"})
+check("the agent keeps one language-neutral prompt", smoke_agent["systemPrompt"],
+      "Answer briefly in the reader's language.")
+
+status, started = call("POST", f"/agents/{smoke_agent['id']}/conversations", None, token)
+check("start a thread from an agent", status, 201)
+thread = started["conversation"]
+check("the thread is titled by the agent", thread["title"], smoke_name_en)
+check("the thread records the agent", thread["agentName"], smoke_name_en)
+check("the thread copies the allowlist", thread["tools"], ["context", "dataset_list"])
+check("the thread copies the asking decision", thread["asks"], False)
+check("the thread copies the starters", thread["starters"], smoke_starters)
+check("the thread copies the default locale", thread["agentDefaultLocale"], "en")
+check("the thread copies the one prompt", thread["systemPrompt"],
+      "Answer briefly in the reader's language.")
+
+# The title is chosen when the thread is created, with the reader's language. It is a string on the
+# conversation, so editing the agent's translations later cannot rewrite an existing transcript.
+chinese = {**token, "Accept-Language": "zh"}
+status, localized_thread = call("POST", f"/agents/{smoke_agent['id']}/conversations", None,
+                                chinese)
+check("the thread title uses the reader's language", status, 201)
+check("the localized title is the translated name",
+      localized_thread["conversation"]["title"], smoke_name_zh)
+check("the thread snapshot is translated too",
+      localized_thread["conversation"]["agentName"], smoke_name_zh)
+check("the localized prompt is the same one",
+      localized_thread["conversation"]["systemPrompt"], "Answer briefly in the reader's language.")
+
+# Narrowing to nothing is not the same as narrowing nothing: nil is every tool, [] is none.
+status, narrowed = call("PATCH", f"/agents/{smoke_agent['id']}", {
+    "name": smoke_agent["name"],
+    "description": smoke_agent["description"],
+    "systemPrompt": smoke_agent["systemPrompt"],
+    "defaultLocale": "en",
+    "providerId": smoke_provider["id"],
+    "modelId": "smoke-model",
+    "contextWindow": 8192,
+    "reasoningEffort": "low",
+    "tools": [],
+    "asks": True,
+    "starters": smoke_starters,
+    "expectedVersion": smoke_agent["version"],
+}, token)
+check("an agent may allow no tools", status, 200)
+check("no tools is an empty list, not every tool", narrowed["agent"]["tools"], [])
+
+# A grant is use, not edit. The guest is an admin so the only thing stopping them from editing is
+# the agent's own ownership rule; a member would be stopped by their role before reaching it.
+status, guest = call("POST", "/users", {
+    "name": "Agent Guest", "username": "agentguest" + stamp,
+    **way_in(subject("agentguest")), "role": "admin",
+}, token)
+check("create a guest for sharing", status, 201)
+guest_id = guest["user"]["id"] if guest else ""
+guest_token = enter("agentguest" + stamp, subject("agentguest"))
+
+status, sharing_group = call("POST", "/groups", {"name": "Agent Ring " + stamp}, token)
+check("create a group for sharing", status, 201)
+sharing_gid = sharing_group["group"]["id"] if sharing_group else ""
+check("add the guest to the group",
+      call("POST", f"/groups/{sharing_gid}/members", {"userId": guest_id}, token)[0], 204)
+
+status, grants = call("PUT", f"/agents/{smoke_agent['id']}/grants", {
+    "grants": [{"principalType": "group", "principalId": sharing_gid}],
+}, token)
+check("grant the agent to a group", status, 200)
+check("the owner reads the grant with a name",
+      grants["grants"][0]["name"] if grants and grants["grants"] else "", "Agent Ring " + stamp)
+
+status, guest_agents = call("GET", "/agents", None, guest_token)
+guest_row = next((item for item in guest_agents["items"]
+                  if item["id"] == smoke_agent["id"]), {}) if guest_agents else {}
+check("the group grant appears in the guest's list", guest_row.get("access"), "shared")
+check("the guest may read the agent",
+      call("GET", f"/agents/{smoke_agent['id']}", None, guest_token)[0], 200)
+check("the guest may not edit it",
+      call("PATCH", f"/agents/{smoke_agent['id']}",
+           {"expectedVersion": narrowed["agent"]["version"]}, guest_token)[0], 403)
+check("the guest may not read the grant list",
+      call("GET", f"/agents/{smoke_agent['id']}/grants", None, guest_token)[0], 403)
+check("the guest may start a thread from it",
+      call("POST", f"/agents/{smoke_agent['id']}/conversations", None, guest_token)[0], 201)
+
+# Platform visibility is the agent's column, not another grant: one decision for everybody.
+status, opened = call("PATCH", f"/agents/{smoke_agent['id']}", {
+    "name": narrowed["agent"]["name"],
+    "description": narrowed["agent"]["description"],
+    "systemPrompt": narrowed["agent"]["systemPrompt"],
+    "defaultLocale": "en",
+    "icon": narrowed["agent"]["icon"],
+    "providerId": smoke_provider["id"],
+    "modelId": "smoke-model",
+    "contextWindow": 8192,
+    "reasoningEffort": "low",
+    "tools": [],
+    "asks": narrowed["agent"]["asks"],
+    "starters": narrowed["agent"]["starters"],
+    "visibility": "platform",
+    "expectedVersion": narrowed["agent"]["version"],
+}, token)
+check("open the agent to the platform", status, 200)
+check("the agent records platform visibility", opened["agent"]["visibility"], "platform")
+check("the platform is another way in",
+      call("GET", f"/agents/{smoke_agent['id']}", None, guest_token)[1]["agent"]["access"],
+      "platform")
+check("the guest's list says platform",
+      next((item["access"] for item in call("GET", "/agents", None, guest_token)[1]["items"]
+            if item["id"] == smoke_agent["id"]), ""), "platform")
+
+check("delete the agent", call("DELETE", f"/agents/{smoke_agent['id']}?version={opened['agent']['version']}",
+                              None, token)[0], 204)
+check("delete the sharing group",
+      call("DELETE", f"/groups/{sharing_gid}?version=1", None, token)[0], 204)
+status, orphaned = call("GET", f"/conversations/{thread['id']}", None, token)
+check("the thread survives its agent", status, 200)
+check("the thread keeps the name it was made from", orphaned["conversation"]["agentName"], smoke_name_en)
+check("the thread no longer points at a deleted agent", "agentId" in orphaned["conversation"], False)
+
+call("DELETE", f"/providers/{smoke_provider['id']}?version={smoke_provider['version']}", None, token)
+
+if MODE != "external":
+    # Logging out clears the cookie this process set. It runs last because the
+    # session header this script keeps still works afterwards — the token is
+    # stateless, and only the browser stops carrying it.
+    check("logout clears the session", call("POST", "/auth/logout", None, token)[0], 204)
 
 failed = [r for r in results if not r[3]]
 print(f"\n{len(results) - len(failed)}/{len(results)} passed")

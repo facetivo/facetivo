@@ -21,6 +21,20 @@ const (
 
 var SupportedRoles = []string{RoleAdmin, RoleWorkbench}
 
+// How a caller becomes one. A process is one of these, never both: a deployment
+// either serves its own sign-in form and signs its own session, or it trusts an
+// issuer and holds no session of its own.
+const (
+	AuthModeStandalone = "standalone"
+	AuthModeExternal   = "external"
+)
+
+var SupportedAuthModes = []string{AuthModeStandalone, AuthModeExternal}
+
+// DevBootstrapPassword is what a development deployment seeds. Production
+// refuses to boot with it: it is written down in this repository.
+const DevBootstrapPassword = "facetivo-admin"
+
 // Config is the process-wide runtime configuration. Every field is read from
 // the environment; the tags are the documentation.
 type Config struct {
@@ -28,22 +42,53 @@ type Config struct {
 	Addr  string   `env:"APP_ADDR" envDefault:":8080"`
 	Roles []string `env:"APP_ROLES" envDefault:"admin,workbench" envSeparator:","`
 
-	DatabaseURL  string        `env:"APP_DATABASE_URL,required"`
-	DBMaxConns   int           `env:"APP_DB_MAX_CONNS" envDefault:"10"`
-	JWTSecret    string        `env:"APP_JWT_SECRET,required"`
-	TokenTTL     time.Duration `env:"APP_TOKEN_TTL" envDefault:"12h"`
-	SessionName  string        `env:"APP_SESSION_COOKIE" envDefault:"facetivo_session"`
-	CookieSecure bool          `env:"APP_COOKIE_SECURE" envDefault:"false"`
+	DatabaseURL string `env:"APP_DATABASE_URL,required"`
+	DBMaxConns  int    `env:"APP_DB_MAX_CONNS" envDefault:"10"`
 
-	// EncryptionKey seals provider credentials at rest. It is required and
-	// deliberately not derived from JWTSecret: rotating a signing key must not
-	// make every stored credential unreadable.
+	// Which door this process has. See AuthModeStandalone / AuthModeExternal.
+	AuthMode string `env:"APP_AUTH_MODE" envDefault:"standalone"`
+
+	// The cookie a session arrives in. A standalone deployment sets it on login
+	// and clears it on logout, because it is the one that verified the password.
+	// An external one only reads it: there the front door owns the session and a
+	// process that never began one has nothing to end.
+	SessionName  string `env:"APP_SESSION_COOKIE" envDefault:"facetivo_session"`
+	CookieSecure bool   `env:"APP_COOKIE_SECURE" envDefault:"false"`
+
+	// The local door's own signing key and session lifetime. Read only in
+	// standalone mode; there is no issuer to sign for this process otherwise.
+	JWTSecret string        `env:"APP_JWT_SECRET"`
+	TokenTTL  time.Duration `env:"APP_TOKEN_TTL" envDefault:"12h"`
+
+	// The issuer whose tokens this deployment trusts. It is asked who the caller
+	// is and nothing else: role, status and memberships stay local.
+	Issuer       string   `env:"APP_EXTERNAL_ISSUER"`
+	Audience     string   `env:"APP_EXTERNAL_AUDIENCE"`
+	JWKSURL      string   `env:"APP_EXTERNAL_JWKS_URL"`
+	HMACSecret   string   `env:"APP_EXTERNAL_HMAC_SECRET"`
+	Algs         []string `env:"APP_EXTERNAL_ALGS" envSeparator:","`
+	SubjectClaim string   `env:"APP_EXTERNAL_SUBJECT_CLAIM" envDefault:"sub"`
+	EmailClaim   string   `env:"APP_EXTERNAL_EMAIL_CLAIM" envDefault:"email"`
+	NameClaim    string   `env:"APP_EXTERNAL_NAME_CLAIM" envDefault:"name"`
+	GroupsClaim  string   `env:"APP_EXTERNAL_GROUPS_CLAIM" envDefault:"groups"`
+	AllowGroups  []string `env:"APP_EXTERNAL_ALLOW_GROUPS" envSeparator:","`
+	DefaultRole  string   `env:"APP_EXTERNAL_DEFAULT_ROLE" envDefault:"member"`
+	LoginURL     string   `env:"APP_EXTERNAL_LOGIN_URL"`
+	LogoutURL    string   `env:"APP_EXTERNAL_LOGOUT_URL"`
+
+	// EncryptionKey seals provider keys and data source passwords at rest. It is
+	// required, and deliberately not derived from the token secret: rotating what
+	// verifies tokens must not make every stored secret unreadable.
 	EncryptionKey string `env:"APP_ENCRYPTION_KEY,required"`
 
+	// The first account. It is seeded with whichever way in this deployment uses:
+	// a password in standalone, a subject in external. Either way there is no
+	// separate "initial credential" to rotate afterwards.
 	BootstrapUsername string `env:"APP_BOOTSTRAP_USERNAME" envDefault:"admin"`
 	BootstrapEmail    string `env:"APP_BOOTSTRAP_EMAIL" envDefault:"admin@facetivo.local"`
-	BootstrapPassword string `env:"APP_BOOTSTRAP_PASSWORD" envDefault:"facetivo-admin"`
 	BootstrapName     string `env:"APP_BOOTSTRAP_NAME" envDefault:"Platform Owner"`
+	BootstrapSubject  string `env:"APP_BOOTSTRAP_SUBJECT"`
+	BootstrapPassword string `env:"APP_BOOTSTRAP_PASSWORD" envDefault:"facetivo-admin"`
 }
 
 // Load reads envFile and then the environment. An explicit path that cannot be
@@ -64,6 +109,7 @@ func Load(envFile string) (Config, error) {
 		return Config{}, fmt.Errorf("parse environment: %w", err)
 	}
 	cfg.Roles = normalizeRoles(cfg.Roles)
+	cfg.Algs = normalizeAlgs(cfg.Algs, cfg.JWKSURL != "")
 	return cfg, nil
 }
 
@@ -74,14 +120,6 @@ func (c Config) HasRole(role string) bool { return slices.Contains(c.Roles, role
 // Validate holds the policy a parser cannot express: values that are only wrong
 // in combination, and names that must belong to a known set.
 func (c Config) Validate() error {
-	if c.IsProduction() && c.JWTSecret == "dev-only-insecure-secret-change-me" {
-		return fmt.Errorf("APP_JWT_SECRET must be set in production")
-	}
-	// The seeded owner is the one account that cannot be recovered through the
-	// console, so a known password must never survive into production.
-	if c.IsProduction() && c.BootstrapPassword == "facetivo-admin" {
-		return fmt.Errorf("APP_BOOTSTRAP_PASSWORD must be set in production")
-	}
 	if len(c.Roles) == 0 {
 		return fmt.Errorf("APP_ROLES resolved to no roles (supported: %s)", strings.Join(SupportedRoles, ", "))
 	}
@@ -90,8 +128,48 @@ func (c Config) Validate() error {
 			return fmt.Errorf("APP_ROLES has unknown entry %q (supported: %s)", role, strings.Join(SupportedRoles, ", "))
 		}
 	}
+
+	if !slices.Contains(SupportedAuthModes, c.AuthMode) {
+		return fmt.Errorf("APP_AUTH_MODE has unknown entry %q (supported: %s)",
+			c.AuthMode, strings.Join(SupportedAuthModes, ", "))
+	}
+	if c.IsStandalone() {
+		if len(c.JWTSecret) == 0 {
+			return fmt.Errorf("APP_JWT_SECRET is required in standalone mode: it signs this process's own sessions")
+		}
+		if c.IsProduction() && len(c.JWTSecret) < 32 {
+			return fmt.Errorf("APP_JWT_SECRET must be at least 32 characters in production")
+		}
+		if c.IsProduction() && c.BootstrapPassword == DevBootstrapPassword {
+			return fmt.Errorf("APP_BOOTSTRAP_PASSWORD must not be the development default in production")
+		}
+		return nil
+	}
+
+	// The issuer is the only way in, so it is required in external mode. There is
+	// no password fallback to boot without it.
+	if strings.TrimSpace(c.Issuer) == "" {
+		return fmt.Errorf("APP_EXTERNAL_ISSUER is required: it is the only way to sign in")
+	}
+	if c.Issuer == "facetivo" {
+		return fmt.Errorf("APP_EXTERNAL_ISSUER must not be \"facetivo\": that is this process's own name")
+	}
+	switch {
+	case c.JWKSURL != "" && c.HMACSecret != "":
+		return fmt.Errorf("set APP_EXTERNAL_JWKS_URL or APP_EXTERNAL_HMAC_SECRET, not both")
+	case c.JWKSURL == "" && c.HMACSecret == "":
+		return fmt.Errorf("APP_EXTERNAL_JWKS_URL or APP_EXTERNAL_HMAC_SECRET is required")
+	}
+	// A shared secret is one bearer secret for the whole deployment: whoever
+	// guesses it can be anybody. A published key set has no equivalent exposure.
+	if c.IsProduction() && c.HMACSecret != "" && len(c.HMACSecret) < 32 {
+		return fmt.Errorf("APP_EXTERNAL_HMAC_SECRET must be at least 32 characters in production")
+	}
 	return nil
 }
+
+// IsStandalone reports which door this process has.
+func (c Config) IsStandalone() bool { return c.AuthMode == AuthModeStandalone }
 
 // SafeDatabaseURL drops the password so the DSN can be logged.
 func (c Config) SafeDatabaseURL() string {
@@ -115,4 +193,23 @@ func normalizeRoles(values []string) []string {
 		}
 	}
 	return roles
+}
+
+// normalizeAlgs picks the algorithms a token may name. An unset allowlist
+// follows the key source: a published key set is never allowed to admit an HMAC
+// algorithm, which is the one confusion a signature check does not survive.
+func normalizeAlgs(values []string, jwks bool) []string {
+	algs := make([]string, 0, len(values))
+	for _, value := range values {
+		if alg := strings.ToUpper(strings.TrimSpace(value)); alg != "" && !slices.Contains(algs, alg) {
+			algs = append(algs, alg)
+		}
+	}
+	if len(algs) > 0 {
+		return algs
+	}
+	if jwks {
+		return []string{"RS256", "ES256"}
+	}
+	return []string{"HS256"}
 }

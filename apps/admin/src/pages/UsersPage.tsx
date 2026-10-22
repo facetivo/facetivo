@@ -27,13 +27,15 @@ import type { CreateUserPayload, UpdateUserPayload, User } from '@console/types'
 const PAGE_SIZE = 20
 
 export function UsersPage() {
-  const { user: actor, applyUser, can } = useAuth()
+  const { user: actor, applyUser, can, config } = useAuth()
   const { push } = useToast()
   const { t, date, relative, errorText } = useI18n()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const routeUserId = useParams().userId
+  // A password can only be handed out where a password is how people get in.
+  const standalone = config?.mode === 'standalone'
 
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
@@ -47,6 +49,7 @@ export function UsersPage() {
   const [editing, setEditing] = useState<User | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null)
   const [resetTarget, setResetTarget] = useState<User | null>(null)
+  const [newPassword, setNewPassword] = useState('')
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -148,7 +151,17 @@ export function UsersPage() {
   })
 
   const resetMutation = useMutation({
-    mutationFn: ({ id, password }: { id: string; password: string }) => api.resetPassword(id, password),
+    mutationFn: ({ id, password }: { id: string; password: string }) =>
+      api.resetPassword(id, password),
+    onSuccess: () => {
+      push('success', t('users.passwordResetToast'), t('users.passwordResetDescription'))
+      setResetTarget(null)
+      setNewPassword('')
+      invalidate()
+    },
+    onError: (error) => {
+      push('error', t('users.passwordResetFailed'), errorText(error))
+    },
   })
 
   const toggleSort = (column: string) => {
@@ -369,11 +382,18 @@ export function UsersPage() {
                                 label: t('users.editAccount'),
                                 onSelect: () => navigate(`/users/${row.id}`),
                               },
-                              {
-                                label: t('users.setPassword'),
-                                icon: <KeyIcon size={14} />,
-                                onSelect: () => setResetTarget(row),
-                              },
+                              ...(standalone
+                                ? [
+                                    {
+                                      label: t('users.resetPassword'),
+                                      icon: <KeyIcon size={14} />,
+                                      onSelect: () => {
+                                        setNewPassword('')
+                                        setResetTarget(row)
+                                      },
+                                    },
+                                  ]
+                                : []),
                               {
                                 label: t('users.deleteAccount'),
                                 icon: <TrashIcon size={14} />,
@@ -409,7 +429,6 @@ export function UsersPage() {
         onCreate={handleCreate}
         onUpdate={handleUpdate}
         onDelete={setDeleteTarget}
-        onResetPassword={setResetTarget}
       />
 
       <Modal
@@ -437,21 +456,43 @@ export function UsersPage() {
         </p>
       </Modal>
 
-      <ResetPasswordModal
-        target={resetTarget}
-        pending={resetMutation.isPending}
+      <Modal
+        open={Boolean(resetTarget)}
         onClose={() => setResetTarget(null)}
-        onSubmit={async (password) => {
-          if (!resetTarget) return
-          await resetMutation.mutateAsync({ id: resetTarget.id, password })
-          push(
-            'success',
-            t('users.passwordUpdatedToast'),
-            t('users.passwordUpdatedDescription', { username: resetTarget.username }),
-          )
-          setResetTarget(null)
-        }}
-      />
+        title={t('users.resetPasswordTitle')}
+        description={resetTarget ? `@${resetTarget.username}` : undefined}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setResetTarget(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              loading={resetMutation.isPending}
+              disabled={newPassword.length < 8}
+              onClick={() =>
+                resetTarget && resetMutation.mutate({ id: resetTarget.id, password: newPassword })
+              }
+            >
+              {t('users.resetPassword')}
+            </Button>
+          </>
+        }
+      >
+        {/* The operator reads this out or sends it on; it never comes back from the
+            API, so the box is the only copy. */}
+        <Field label={t('drawer.password')} htmlFor="reset-password" hint={t('drawer.passwordHint')}>
+          <Input
+            id="reset-password"
+            type="password"
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(event) => setNewPassword(event.target.value)}
+          />
+        </Field>
+        <p className="field-hint">{t('users.firstPasswordNotice')}</p>
+      </Modal>
+
     </>
   )
 }
@@ -475,91 +516,5 @@ function SortButton({
       {label}
       <ChevronDownIcon size={12} className={cn('sort-caret', active && order === 'asc' && 'sort-caret-asc')} />
     </button>
-  )
-}
-
-function ResetPasswordModal({
-  target,
-  pending,
-  onClose,
-  onSubmit,
-}: {
-  target: User | null
-  pending: boolean
-  onClose: () => void
-  onSubmit: (password: string) => Promise<void>
-}) {
-  const { t, errorText, fieldText } = useI18n()
-  const [password, setPassword] = useState('')
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    setPassword('')
-    setError(null)
-  }, [target])
-
-  const generate = () => {
-    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
-    const bytes = new Uint32Array(16)
-    crypto.getRandomValues(bytes)
-    setPassword(Array.from(bytes, (value) => alphabet[value % alphabet.length]).join(''))
-    setError(null)
-  }
-
-  const submit = async () => {
-    if (password.length < 8) {
-      setError(t('users.passwordTooShort'))
-      return
-    }
-    try {
-      await onSubmit(password)
-    } catch (err) {
-      if (err instanceof ApiError) {
-        const fields = fieldText(err)
-        setError(fields.password ?? fields.newPassword ?? errorText(err))
-      } else {
-        setError(t('users.passwordFailed'))
-      }
-    }
-  }
-
-  return (
-    <Modal
-      open={Boolean(target)}
-      onClose={onClose}
-      title={t('users.resetTitle')}
-      description={target ? `@${target.username}` : undefined}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            {t('common.cancel')}
-          </Button>
-          <Button variant="primary" loading={pending} onClick={submit}>
-            {t('users.updatePassword')}
-          </Button>
-        </>
-      }
-    >
-      <Field
-        label={t('users.newPassword')}
-        htmlFor="reset-password"
-        hint={t('users.passwordHint')}
-        error={error ?? undefined}
-      >
-        <div className="input-with-action">
-          <Input
-            id="reset-password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            placeholder="••••••••"
-            autoComplete="new-password"
-            invalid={Boolean(error)}
-          />
-          <Button size="sm" variant="secondary" onClick={generate} type="button">
-            {t('common.generate')}
-          </Button>
-        </div>
-      </Field>
-    </Modal>
   )
 }
