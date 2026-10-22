@@ -44,6 +44,7 @@ const DOMAIN_LABELS: Record<string, MessageKey> = {
   notes: 'agents.domain.notes',
   datasources: 'agents.domain.datasources',
   datasets: 'agents.domain.datasets',
+  context: 'agents.domain.context',
 }
 
 interface FormState {

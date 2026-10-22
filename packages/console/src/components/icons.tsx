@@ -355,3 +355,11 @@ export const CompassIcon = (props: IconProps) => (
     <path d="m15.4 8.6-2.1 4.7-4.7 2.1 2.1-4.7z" />
   </Svg>
 )
+
+// The context tool asks the clock, so its card and its call are drawn as one.
+export const ClockIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 7.5V12l3 1.8" />
+  </Svg>
+)

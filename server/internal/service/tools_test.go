@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -15,12 +17,14 @@ func testRegistry(t *testing.T) *ToolRegistry {
 		NoteTools(NewNoteService(nil)),
 		DataSourceTools(NewDataSourceService(nil, nil, nil)),
 		DatasetTools(NewDatasetService(nil, nil)),
+		ContextTools(),
 	)
 }
 
-// The catalogue is the harness's own tools plus what the domains offer, and only the first group
-// is in the request before anything has been read. A domain that could put itself there would be
-// claiming a privilege over the prompt, which is the one thing the boundary exists to prevent.
+// The catalogue is the harness's own tools plus what the domains and the builtin context source
+// offer, and only the first group is in the request before anything has been read. A domain that
+// could put itself there would be claiming a privilege over the prompt, which is the one thing the
+// boundary exists to prevent.
 func TestOnlyHarnessToolsAreOfferedFromTheStart(t *testing.T) {
 	registry := testRegistry(t)
 
@@ -134,7 +138,7 @@ func TestAnAgentNarrowsTheCatalogueButNeverTheHarness(t *testing.T) {
 			t.Fatalf("%s is missing from a narrowed catalogue: %v", want, narrow.Catalogue())
 		}
 	}
-	for _, unwanted := range []string{"memory_search", "note_put", "datasource_query", "dataset_ask"} {
+	for _, unwanted := range []string{"memory_search", "note_put", "datasource_query", "dataset_ask", "context"} {
 		if listed[unwanted] {
 			t.Fatalf("%s survived an allowlist that did not name it", unwanted)
 		}
@@ -165,13 +169,13 @@ func TestNoToolsIsNotTheSameAsAllTools(t *testing.T) {
 	for _, entry := range all.Catalogue() {
 		allNames[entry.Name] = true
 	}
-	if !allNames["dataset_ask"] || !allNames["note_put"] {
-		t.Fatalf("nil allowlist dropped a domain: %v", allNames)
+	if !allNames["dataset_ask"] || !allNames["note_put"] || !allNames["context"] {
+		t.Fatalf("nil allowlist dropped a source: %v", allNames)
 	}
 
 	none := registry.For([]string{}, true)
 	if _, ok := none.Schemas()["memory_put"]; ok {
-		t.Fatal("an empty allowlist kept a domain tool")
+		t.Fatal("an empty allowlist kept a selectable tool")
 	}
 	for _, entry := range none.Catalogue() {
 		if entry.Name != "ask_user" && entry.Name != "tool_schema" {
@@ -179,7 +183,7 @@ func TestNoToolsIsNotTheSameAsAllTools(t *testing.T) {
 		}
 	}
 	if len(none.Instructions()) != 0 {
-		t.Fatalf("an empty allowlist kept a domain section: %v", none.Instructions())
+		t.Fatalf("an empty allowlist kept a provider section: %v", none.Instructions())
 	}
 }
 
@@ -202,14 +206,14 @@ func TestAnAgentThatCannotAskLosesOnlyTheAskingTool(t *testing.T) {
 
 // The listing is what a person choosing tools reads: the domains in the order they registered and
 // none of the harness's own two, because those are not choices.
-func TestTheToolListingIsTheDomainsInOrder(t *testing.T) {
+func TestTheToolListingIsInSourceOrder(t *testing.T) {
 	registry := testRegistry(t)
 	listing := registry.Listing()
 
 	if len(listing) == 0 {
 		t.Fatal("the listing is empty")
 	}
-	providers := make([]string, 0, 4)
+	providers := make([]string, 0, 5)
 	seen := map[string]bool{}
 	for _, item := range listing {
 		if item.Name == "ask_user" || item.Name == "tool_schema" {
@@ -223,7 +227,49 @@ func TestTheToolListingIsTheDomainsInOrder(t *testing.T) {
 			providers = append(providers, item.Provider)
 		}
 	}
-	if got := strings.Join(providers, ","); got != "memory,notes,datasources,datasets" {
+	if got := strings.Join(providers, ","); got != "memory,notes,datasources,datasets,context" {
 		t.Fatalf("providers listed %s, want the registration order", got)
+	}
+	if !registry.SelectableTool("context") {
+		t.Fatal("the context tool is not selectable")
+	}
+	if registry.SelectableTool("ask_user") {
+		t.Fatal("the harness's asking tool was offered as a choice")
+	}
+}
+
+// The clock is a tool, not a line in the prompt. What it answers has to carry the zone and the
+// same instant in UTC, because "now" without either is a number that only means something to the
+// server that wrote it.
+func TestTheContextToolReportsTheClockAndTheInterfaceLanguage(t *testing.T) {
+	value, err := NewContextTool().Invoke(
+		withRuntime(context.Background(), ToolRuntime{Locale: "zh-cn"}),
+		json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("context tool: %v", err)
+	}
+	out, ok := value.(contextOut)
+	if !ok {
+		t.Fatalf("context tool returned %T", value)
+	}
+	for name, got := range map[string]string{
+		"now": out.Now, "date": out.Date, "weekday": out.Weekday,
+		"timeZone": out.TimeZone, "utcOffset": out.UTCOffset, "utc": out.UTC,
+	} {
+		if got == "" {
+			t.Errorf("context tool left %s empty", name)
+		}
+	}
+	if out.TimeZone == "Local" {
+		t.Error("the context tool reported the unnamed location instead of a zone or offset")
+	}
+	if out.InterfaceLanguage != "zh-cn" {
+		t.Errorf("interface language = %q, want the request's tag", out.InterfaceLanguage)
+	}
+
+	provider := ContextTools()
+	if provider.Name() != "context" || len(provider.Tools()) != 1 ||
+		provider.Tools()[0].Name() != "context" {
+		t.Fatalf("the builtin source offered %s%v", provider.Name(), provider.Tools())
 	}
 }

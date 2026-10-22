@@ -474,6 +474,10 @@ call("DELETE", f"/users/{plain['user']['id']}?version=1", None, token)
 # An agent is a conversation somebody saved the settings of. Starting one copies the settings
 # into the conversation and records where they came from; the copy is what keeps a transcript
 # honest after the agent is edited or deleted.
+status, catalogue = call("GET", "/tools", None, token)
+check("the catalogue offers the builtin context tool",
+      any(tool["name"] == "context" for tool in catalogue["items"]), True)
+
 status, made_provider = call("POST", "/providers", {
     "slug": "smoke-agent-" + stamp,
     "name": "Smoke Agent Provider",
@@ -503,13 +507,13 @@ status, made_agent = call("POST", "/agents", {
     "contextWindow": 8192,
     "reasoningEffort": "low",
     "systemPrompt": "Answer briefly.",
-    "tools": ["dataset_list"],
+    "tools": ["dataset_list", "context"],
     "asks": False,
     "starters": ["What changed this week?"],
 }, token)
 check("create an agent", status, 201)
 smoke_agent = made_agent["agent"]
-check("the agent keeps its allowlist", smoke_agent["tools"], ["dataset_list"])
+check("the agent keeps its allowlist", smoke_agent["tools"], ["context", "dataset_list"])
 check("the agent may not ask", smoke_agent["asks"], False)
 
 status, started = call("POST", f"/agents/{smoke_agent['id']}/conversations", None, token)
@@ -517,7 +521,7 @@ check("start a thread from an agent", status, 201)
 thread = started["conversation"]
 check("the thread is titled by the agent", thread["title"], smoke_agent["name"])
 check("the thread records the agent", thread["agentName"], smoke_agent["name"])
-check("the thread copies the allowlist", thread["tools"], ["dataset_list"])
+check("the thread copies the allowlist", thread["tools"], ["context", "dataset_list"])
 check("the thread copies the asking decision", thread["asks"], False)
 check("the thread copies the starters", thread["starters"], ["What changed this week?"])
 

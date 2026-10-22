@@ -66,18 +66,22 @@ func Fail(w http.ResponseWriter, r *http.Request, err error) {
 // stripped of its quality value. Rows that carry translations use it to pick one;
 // everything else ignores it.
 func Locale(r *http.Request) string {
-	tag := r.Header.Get("Accept-Language")
-	if tag == "" {
-		return "en"
+	if tag := LocaleOptional(r); tag != "" {
+		return tag
 	}
+	// A row has to be drawn in some language; English is the catalog's default. A runtime fact
+	// is different: reporting "en" to a request that said nothing would be inventing an answer,
+	// which is why the context tool reads LocaleOptional instead.
+	return "en"
+}
+
+// LocaleOptional is Locale without the default: the tag the request actually sent, or "".
+func LocaleOptional(r *http.Request) string {
+	tag := r.Header.Get("Accept-Language")
 	if i := strings.IndexAny(tag, ",;"); i >= 0 {
 		tag = tag[:i]
 	}
-	tag = strings.ToLower(strings.TrimSpace(tag))
-	if tag == "" {
-		return "en"
-	}
-	return tag
+	return strings.ToLower(strings.TrimSpace(tag))
 }
 
 // DecodeJSON rejects unknown fields so client/server drift surfaces early.

@@ -406,8 +406,8 @@ func (s *ConversationService) Cancel(ctx context.Context, actor *domain.User, co
 //
 // What the user typed is stored before the upstream call, so a failed provider still leaves
 // their question in the transcript.
-func (s *ConversationService) Send(ctx context.Context, actor *domain.User, id, text string,
-	emit func(Event) error) (*domain.Message, error) {
+func (s *ConversationService) Send(ctx context.Context, actor *domain.User, id, text,
+	locale string, emit func(Event) error) (*domain.Message, error) {
 	conversation, err := s.Get(ctx, actor, id)
 	if err != nil {
 		return nil, err
@@ -462,7 +462,7 @@ func (s *ConversationService) Send(ctx context.Context, actor *domain.User, id, 
 		ReasoningEffort: string(conversation.ReasoningEffort),
 	}
 
-	runtime, err := s.newRuntime(ctx, conversation, actor)
+	runtime, err := s.newRuntime(ctx, conversation, actor, locale)
 	if err != nil {
 		return nil, err
 	}
@@ -477,7 +477,7 @@ func (s *ConversationService) Send(ctx context.Context, actor *domain.User, id, 
 // ask. Everything downstream — the prompt, the request's tools, the two checks a call goes
 // through — reads that one registry, so there is no second place for the answer to differ.
 func (s *ConversationService) newRuntime(ctx context.Context, conversation *domain.Conversation,
-	actor *domain.User) (ToolRuntime, error) {
+	actor *domain.User, locale string) (ToolRuntime, error) {
 	// What this conversation may still call, and which turn the clock is on. Residency is the
 	// trade between two costs: a schema sent every step for a tool nobody calls, and a schema
 	// bought again every turn for one that is in use.
@@ -494,6 +494,7 @@ func (s *ConversationService) newRuntime(ctx context.Context, conversation *doma
 		Turn:           turn,
 		Tools:          tools,
 		Schemas:        tools.Schemas(),
+		Locale:         locale,
 	}, nil
 }
 
@@ -584,8 +585,8 @@ func (s *ConversationService) runSteps(ctx context.Context, conversation *domain
 
 // Skip answers a parked question with nothing. The model resumes and has to carry on
 // without the answer, which is different from handing it the decision.
-func (s *ConversationService) Skip(ctx context.Context, actor *domain.User, id string,
-	emit func(Event) error) (*domain.Message, error) {
+func (s *ConversationService) Skip(ctx context.Context, actor *domain.User, id,
+	locale string, emit func(Event) error) (*domain.Message, error) {
 	conversation, err := s.Get(ctx, actor, id)
 	if err != nil {
 		return nil, err
@@ -619,7 +620,7 @@ func (s *ConversationService) Skip(ctx context.Context, actor *domain.User, id s
 	if err != nil {
 		return nil, err
 	}
-	runtime, err := s.newRuntime(ctx, conversation, actor)
+	runtime, err := s.newRuntime(ctx, conversation, actor, locale)
 	if err != nil {
 		return nil, err
 	}

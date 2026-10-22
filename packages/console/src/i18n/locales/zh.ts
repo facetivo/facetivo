@@ -186,6 +186,7 @@ export const zh: Record<MessageKey, string> = {
   'agents.domain.notes': '笔记',
   'agents.domain.datasources': '数据连接',
   'agents.domain.datasets': '数据集',
+  'agents.domain.context': '上下文',
 
   'access.tabRoles': '角色',
   'access.tabGroups': '用户组',

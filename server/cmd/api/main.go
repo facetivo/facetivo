@@ -113,7 +113,8 @@ func main() {
 	memory, notes := service.NewMemoryService(userStore), service.NewNoteService(userStore)
 	toolset := service.NewToolRegistry(service.HarnessTools(),
 		service.MemoryTools(memory), service.NoteTools(notes),
-		service.DataSourceTools(datasources), service.DatasetTools(datasets))
+		service.DataSourceTools(datasources), service.DatasetTools(datasets),
+		service.ContextTools())
 
 	conversations := service.NewConversationService(userStore, providers, toolset)
 	agents := service.NewAgentService(userStore, providers, toolset)

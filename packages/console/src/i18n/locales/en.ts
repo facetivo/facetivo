@@ -198,6 +198,7 @@ export const en = {
   'agents.domain.notes': 'Notes',
   'agents.domain.datasources': 'Connections',
   'agents.domain.datasets': 'Datasets',
+  'agents.domain.context': 'Context',
 
   'access.tabRoles': 'Roles',
   'access.tabGroups': 'Groups',
