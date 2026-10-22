@@ -165,11 +165,12 @@ func (s *DatasetService) Suggest(ctx context.Context, actor *domain.User,
 
 	suggested := make([]domain.DatasetColumn, 0, len(columns))
 	for position, column := range columns {
-		temporal, dimension, aggregatable := meaningOf(column.Type)
+		temporal, dimension, aggregatable := meaningOf(column.DataType)
 		suggested = append(suggested, domain.DatasetColumn{
-			Name:     column.Name,
-			Type:     column.Type,
-			Temporal: temporal,
+			Name:       column.Name,
+			NativeType: column.Type,
+			DataType:   column.DataType,
+			Temporal:   temporal,
 			// A time is filtered, shown raw and aggregated without being told to; what varies at
 			// query time is only the grain.
 			Filterable:   temporal || dimension || aggregatable,
@@ -357,12 +358,21 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (store.Da
 	columns := make([]domain.DatasetColumn, 0, len(in.Columns))
 	for position, column := range in.Columns {
 		column.Name = strings.TrimSpace(column.Name)
+		column.NativeType = strings.TrimSpace(column.NativeType)
+		column.DataType = strings.TrimSpace(column.DataType)
 		switch {
 		case !datasetNamePattern.MatchString(column.Name):
 			fields["columns"] = fmt.Sprintf("%q is not a column name.", column.Name)
 			continue
 		case seen[strings.ToLower(column.Name)]:
 			fields["columns"] = fmt.Sprintf("Two columns are both called %q.", column.Name)
+			continue
+		case !datasource.KnownType(column.DataType):
+			// Every rule downstream is written against this word, so a column without a known one
+			// is a column nothing can be asked of. Closing the list here is what keeps `other` an
+			// answer rather than a resting place for a typo.
+			fields["columns"] = fmt.Sprintf(
+				"%q has no kind. One of %s.", column.Name, strings.Join(datasource.Types(), ", "))
 			continue
 		}
 		seen[strings.ToLower(column.Name)] = true
@@ -375,9 +385,11 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (store.Da
 		switch {
 		case formatErr != nil:
 			fields["columns"] = fmt.Sprintf("%q: the format is not a JSON object.", column.Name)
-		case isTemporalType(column.Type):
-			// The type is the encoding; nothing else needs saying.
-			column.Temporal, column.Format = true, []byte("{}")
+		case isMoment(column.DataType):
+			// The type is the encoding, so nothing has to be said about how the value is written —
+			// and whatever was said before is kept rather than cleared, so switching a column to a
+			// moment and back does not lose the layout somebody had entered for it.
+			column.Temporal = true
 		case !column.Temporal:
 			column.Format = []byte("{}")
 		default:
@@ -391,7 +403,14 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (store.Da
 		if column.Temporal {
 			column.Filterable, column.Dimension, column.Aggregatable = true, true, true
 		}
-		column.Type = strings.TrimSpace(column.Type)
+		// Whatever a form sent: a state is never a dimension, and the database refuses a row that
+		// says otherwise (see the migration's CHECK). Forcing it here keeps the answer a saved
+		// dataset rather than a 500.
+		if isState(column.DataType) {
+			column.Temporal, column.Filterable = false, false
+			column.Dimension, column.Aggregatable = false, false
+			column.Format = []byte("{}")
+		}
 		column.Expression = strings.TrimSpace(column.Expression)
 		column.Description = strings.TrimSpace(column.Description)
 		column.Position = position
@@ -474,11 +493,15 @@ func hasLayoutPart(layout string) bool {
 	return false
 }
 
-// isTemporalType is the engine's own answer: the word for the type names a point in time. The flag
-// on a column is only worth asking about where this returns false.
-func isTemporalType(columnType string) bool {
-	kind := strings.ToLower(columnType)
-	return strings.Contains(kind, "date") || strings.Contains(kind, "time")
+// isMoment is whether a column holds a point in time, by its classification rather than by the
+// spelling of the engine's name for it. `timestamptz`, `DATETIME` and a Go layout on a varchar all
+// answer yes; `int8` and `varchar` answer no until somebody says the value is one.
+func isMoment(dataType string) bool {
+	switch dataType {
+	case datasource.TypeDate, datasource.TypeTime, datasource.TypeDateTime:
+		return true
+	}
+	return false
 }
 
 // readFormat is the bag, or an error when it is not an object at all.
@@ -504,7 +527,7 @@ func checkTimeFormat(column domain.DatasetColumn, format map[string]any) string 
 		if !hasLayoutPart(layout) {
 			return fmt.Sprintf(
 				"%q is a time stored as %q: write the layout it is stored in, for instance 2006-01-02.",
-				column.Name, column.Type)
+				column.Name, column.NativeType)
 		}
 	case timeKindEpoch:
 		unit, _ := format["unit"].(string)
@@ -516,7 +539,7 @@ func checkTimeFormat(column domain.DatasetColumn, format map[string]any) string 
 	default:
 		return fmt.Sprintf(
 			"%q is a time stored as %q: say whether it is a layout or an epoch.",
-			column.Name, column.Type)
+			column.Name, column.NativeType)
 	}
 	return ""
 }
@@ -527,21 +550,26 @@ func checkTimeFormat(column domain.DatasetColumn, format map[string]any) string 
 //
 // A time suggests all three: a point in time is filtered by, shown raw and aggregated (min, max)
 // as a matter of course. The grain it is bucketed into is a query-time decision, not a property.
-func meaningOf(columnType string) (temporal, dimension, aggregatable bool) {
-	kind := strings.ToLower(columnType)
-	switch {
-	case isTemporalType(kind):
+func meaningOf(dataType string) (temporal, dimension, aggregatable bool) {
+	switch dataType {
+	case datasource.TypeDate, datasource.TypeTime, datasource.TypeDateTime:
 		return true, true, true
-	case strings.Contains(kind, "json") || strings.Contains(kind, "blob") ||
-		strings.Contains(kind, "binary") || strings.Contains(kind, "array") ||
-		strings.Contains(kind, "map") || strings.Contains(kind, "geometry"):
-		return false, false, false
-	case strings.Contains(kind, "int") || strings.Contains(kind, "serial") ||
-		strings.Contains(kind, "numeric") || strings.Contains(kind, "decimal") ||
-		strings.Contains(kind, "double") || strings.Contains(kind, "float") ||
-		strings.Contains(kind, "real") || strings.Contains(kind, "money"):
+	case datasource.TypeNumber:
 		return false, false, true
-	default:
+	case datasource.TypeText, datasource.TypeBoolean:
 		return false, true, false
 	}
+	// An aggregate state is not a value, and json/array are not things a group is made of: all of
+	// them are listed and described, and none of them may be picked.
+	return false, false, false
+}
+
+// isState is whether a column is an aggregate state rather than a value — the three the platform
+// classifies as such. They are merged and counted, never selected, grouped by or compared.
+func isState(dataType string) bool {
+	switch dataType {
+	case datasource.TypeBitmap, datasource.TypeHLL, datasource.TypePercentile:
+		return true
+	}
+	return false
 }

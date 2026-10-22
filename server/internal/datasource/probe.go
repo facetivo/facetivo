@@ -8,12 +8,18 @@ import (
 	"time"
 )
 
-// Column is what a statement or a table says it has: a name and whatever the engine calls its
-// type. The type is the engine's word, not a classification — turning `Nullable(Int32)` into
-// "number" is the semantic layer's job, not this package's.
+// Column is what a statement or a table says it has: a name, whatever the engine calls its type,
+// and the platform's classification of that word. The classification lives here because this is
+// the only place that knows which engine answered — see datatype.go for why it is derived rather
+// than guessed at each reader.
 type Column struct {
 	Name string
+	// Type is the engine's own word for it, kept as it was said: it is what a person sees beside
+	// the column and what a dialect needs to know when it writes one.
 	Type string
+	// DataType is the platform's classification of that word (see datatype.go), derived once here
+	// so that nothing downstream has to guess from a string.
+	DataType string
 }
 
 // Describe runs a statement as a subquery and reports the columns it would return, without
@@ -24,7 +30,8 @@ type Column struct {
 // This is how a virtual dataset gets its columns. A physical one asks the catalogue instead —
 // that is the difference between "what does this query return" and "what does this table have",
 // and only the first question needs the query to be run.
-func Describe(ctx context.Context, db *sql.DB, statement string, timeout time.Duration) ([]Column, error) {
+func Describe(ctx context.Context, engine Engine, db *sql.DB, statement string,
+	timeout time.Duration) ([]Column, error) {
 	inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(statement), ";"))
 	if inner == "" {
 		return nil, fmt.Errorf("a statement is required")
@@ -49,9 +56,11 @@ func Describe(ctx context.Context, db *sql.DB, statement string, timeout time.Du
 	for _, column := range types {
 		// Postgres spells its type names in lower case; the driver shouts them, and a column that
 		// changes case when the source is read again looks like a different column.
+		native := strings.ToLower(column.DatabaseTypeName())
 		columns = append(columns, Column{
-			Name: column.Name(),
-			Type: strings.ToLower(column.DatabaseTypeName()),
+			Name:     column.Name(),
+			Type:     native,
+			DataType: TypeOf(engine, native),
 		})
 	}
 	return columns, nil

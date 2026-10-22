@@ -456,7 +456,14 @@ export type DatasetKind = 'physical' | 'virtual'
 
 export interface DatasetColumn {
   name: string
-  type: string
+  /** The engine's own word for the type: `timestamptz`, `DECIMAL(18,2)`, `Nullable(Int32)`. */
+  nativeType: string
+  /**
+   * The platform's classification of that word — text, number, boolean, date, time, datetime,
+   * array, json, bitmap, hll, percentile, other. Every rule reads this rather than the native
+   * name, so nothing has to guess `date|time` out of a string.
+   */
+  dataType: string
   /** A value derived from the other columns; empty for a plain one. */
   expression: string
   temporal: boolean

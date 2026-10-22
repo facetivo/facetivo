@@ -3,6 +3,30 @@ import { Button, Field, IconButton, Input, Select } from '@console/components/ui
 import { useI18n } from '@console/i18n'
 import type { DatasetColumn } from '@console/types'
 
+// The twelve kinds a column may be. A physical column's is read from the engine and shown; a
+// calculated one is picked here, because an expression has no catalogue to be read from and the
+// platform only needs to know what the result *is*, not how it is stored.
+const DATA_TYPES = [
+  { value: 'text', label: 'datasets.typeText' },
+  { value: 'number', label: 'datasets.typeNumber' },
+  { value: 'boolean', label: 'datasets.typeBoolean' },
+  { value: 'date', label: 'datasets.typeDate' },
+  { value: 'time', label: 'datasets.typeTime' },
+  { value: 'datetime', label: 'datasets.typeDatetime' },
+  { value: 'array', label: 'datasets.typeArray' },
+  { value: 'json', label: 'datasets.typeJson' },
+  { value: 'bitmap', label: 'datasets.typeBitmap' },
+  { value: 'hll', label: 'datasets.typeHll' },
+  { value: 'percentile', label: 'datasets.typePercentile' },
+  { value: 'other', label: 'datasets.typeOther' },
+] as const
+
+type TypeLabel = (typeof DATA_TYPES)[number]['label']
+
+// A kind the server sent that this build does not know reads as "other" rather than as blank.
+const typeLabel = (dataType: string): TypeLabel =>
+  DATA_TYPES.find((one) => one.value === dataType)?.label ?? 'datasets.typeOther'
+
 const FLAGS = [
   { key: 'temporal', label: 'datasets.flagTemporal' },
   { key: 'filterable', label: 'datasets.flagFilterable' },
@@ -10,9 +34,10 @@ const FLAGS = [
   { key: 'aggregatable', label: 'datasets.flagAggregatable' },
 ] as const
 
-// The type answers "is this a time" when it can. The flag is only a question for the types that do
-// not carry it — a varchar of '2026-10-21' or an int of 20261021.
-const isTemporalType = (type: string) => /date|time/i.test(type)
+// The kind answers "is this a time" when it can. The flag is only a question for the kinds that do
+// not carry it — a text of '2026-10-21' or a number of 20261021.
+const isMomentType = (dataType: string) =>
+  dataType === 'date' || dataType === 'time' || dataType === 'datetime'
 
 // A layout whose fields run out of time order cannot be compared as stored: '31/12/2026' sorts
 // after '01/01/2027', so a range filter returns the wrong rows.
@@ -132,7 +157,7 @@ export function ColumnTable({
             </thead>
             <tbody>
               {columns.map((column, index) => {
-                const impliedTime = isTemporalType(column.type)
+                const impliedTime = isMomentType(column.dataType)
                 return [
                   <tr key={`${column.name}-${index}`} data-open={expanded === index}>
                     <td>
@@ -162,16 +187,23 @@ export function ColumnTable({
                     </td>
                     <td>
                       <div className="cell-row">
+                        {/* What may be done with the column, not how it is stored. A calculated
+                            column picks its kind here; a source column's is the engine's answer. */}
                         {column.derived ? (
-                          <input
-                            className="cell-input mono"
-                            value={column.type}
-                            placeholder="text"
-                            onChange={(event) => onChange(index, { type: event.target.value })}
-                            spellCheck={false}
-                          />
+                          <select
+                            className="cell-select"
+                            value={column.dataType}
+                            aria-label={t('datasets.dataType')}
+                            onChange={(event) => onChange(index, { dataType: event.target.value })}
+                          >
+                            {DATA_TYPES.map((one) => (
+                              <option key={one.value} value={one.value}>
+                                {t(one.label)}
+                              </option>
+                            ))}
+                          </select>
                         ) : (
-                          <span className="cell-static mono">{column.type}</span>
+                          <span className="cell-static">{t(typeLabel(column.dataType))}</span>
                         )}
                       </div>
                     </td>
@@ -244,6 +276,14 @@ export function ColumnTable({
                               }
                               spellCheck={false}
                             />
+                          </Field>
+
+                          {/* The kind is edited in the row above; this is the fact it came from —
+                              the engine's own word, which a calculated column has none of. */}
+                          <Field label={t('datasets.nativeType')}>
+                            <span className="cell-static mono">
+                              {column.derived ? '—' : column.nativeType}
+                            </span>
                           </Field>
 
                           <div className="span-2">
@@ -374,6 +414,9 @@ export function ColumnTable({
                                 <p className="form-warning">{t('datasets.timeOrderWarning')}</p>
                               ) : null}
 
+                            </>
+                          ) : null}
+
                           {/* Last, and only on a calculated column: a source column is the table's
                               own, and an expression on it would be a different column wearing its
                               name. Kept at the end so the fields above sit in the same place on
@@ -396,8 +439,6 @@ export function ColumnTable({
                                 />
                               </Field>
                             </div>
-                          ) : null}
-                            </>
                           ) : null}
                         </div>
                       </td>

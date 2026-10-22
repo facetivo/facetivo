@@ -127,8 +127,8 @@ func (s *Store) GetDataset(ctx context.Context, id string) (*domain.Dataset, err
 
 func (s *Store) datasetColumns(ctx context.Context, id string) ([]domain.DatasetColumn, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT name, type, expression, is_temporal, is_filterable, is_dimension, is_aggregatable,
-			format, description, tags, position
+		SELECT name, native_type, data_type, expression, is_temporal, is_filterable, is_dimension,
+			is_aggregatable, format, description, tags, position
 		FROM dataset_columns WHERE dataset_id = $1 ORDER BY position, name`, id)
 	if err != nil {
 		return nil, fmt.Errorf("list dataset columns: %w", err)
@@ -142,9 +142,9 @@ func (s *Store) datasetColumns(ctx context.Context, id string) ([]domain.Dataset
 			format []byte
 			tags   []byte
 		)
-		if err := rows.Scan(&column.Name, &column.Type, &column.Expression, &column.Temporal,
-			&column.Filterable, &column.Dimension, &column.Aggregatable, &format,
-			&column.Description, &tags, &column.Position); err != nil {
+		if err := rows.Scan(&column.Name, &column.NativeType, &column.DataType,
+			&column.Expression, &column.Temporal, &column.Filterable, &column.Dimension,
+			&column.Aggregatable, &format, &column.Description, &tags, &column.Position); err != nil {
 			return nil, fmt.Errorf("scan dataset column: %w", err)
 		}
 		column.Format = format
@@ -307,12 +307,13 @@ func decodeTags(raw []byte) []string {
 func writeDatasetChildren(ctx context.Context, tx *sql.Tx, id string, in DatasetWrite) error {
 	for position, column := range in.Columns {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO dataset_columns (dataset_id, name, type, expression, is_temporal,
-				is_filterable, is_dimension, is_aggregatable, format, description, tags, position)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-			id, column.Name, column.Type, column.Expression, column.Temporal, column.Filterable,
-			column.Dimension, column.Aggregatable, formatOf(column), column.Description,
-			tagsOf(column.Tags), position); err != nil {
+			INSERT INTO dataset_columns (dataset_id, name, native_type, data_type, expression,
+				is_temporal, is_filterable, is_dimension, is_aggregatable, format, description, tags,
+				position)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+			id, column.Name, column.NativeType, column.DataType, column.Expression, column.Temporal,
+			column.Filterable, column.Dimension, column.Aggregatable, formatOf(column),
+			column.Description, tagsOf(column.Tags), position); err != nil {
 			return fmt.Errorf("write dataset column %s: %w", column.Name, err)
 		}
 	}

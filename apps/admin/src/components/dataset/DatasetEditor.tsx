@@ -221,7 +221,7 @@ export function DatasetEditor({
         const merged = current.map((column) => {
           const read = fresh.get(column.name)
           if (!read || column.derived) return column
-          return { ...column, type: read.type }
+          return { ...column, nativeType: read.nativeType, dataType: read.dataType }
         })
         const added = result.columns
           .filter((read) => !current.some((column) => column.name === read.name))
@@ -514,7 +514,8 @@ export function DatasetEditor({
                   ...current,
                   {
                     name: '',
-                    type: '',
+                    nativeType: '',
+                    dataType: 'text',
                     expression: '',
                     temporal: false,
                     filterable: true,
