@@ -1,0 +1,318 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode"
+
+	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/httpx"
+	"github.com/facetivo/facetivo/server/internal/store"
+)
+
+// A page is a page, not a database. The body limit is generous enough for a long report and small
+// enough that a paste of a binary file is refused instead of stored.
+const (
+	maxDocumentTitleRunes = 200
+	maxDocumentBodyRunes  = 1_000_000
+	maxDocumentSlugRunes  = 60
+	maxSlugAttempts       = 50
+)
+
+// DocumentService owns pages. Access is by ownership, the same rule agents follow: a page belongs
+// to the person who wrote it, and nothing of anybody else's is in it. Sharing is a later decision
+// with its own machinery (grants, links), and inventing a permission key now would lock in a
+// shape before there is anything to share with.
+type DocumentService struct {
+	store *store.Store
+}
+
+func NewDocumentService(s *store.Store) *DocumentService {
+	return &DocumentService{store: s}
+}
+
+// DocumentInput is what the editor sends on one save. Absent fields are left alone: an editor that
+// sends the body on every keystroke must not have to know the title to avoid clearing it.
+type DocumentInput struct {
+	Title    *string `json:"title"`
+	Body     *string `json:"body"`
+	ParentID *string `json:"parentId"`
+
+	ExpectedVersion int64 `json:"expectedVersion"`
+}
+
+func (s *DocumentService) List(ctx context.Context, actor *domain.User) ([]domain.DocumentNode, error) {
+	return s.store.ListDocumentNodes(ctx, actor.ID)
+}
+
+func (s *DocumentService) Get(ctx context.Context, actor *domain.User, slug string) (*domain.Document, error) {
+	doc, err := s.store.GetDocumentBySlug(ctx, slug)
+	if err != nil {
+		return nil, translateDocument(err)
+	}
+	if doc.OwnerID != actor.ID {
+		return nil, httpx.ErrNotFound
+	}
+	return doc, nil
+}
+
+// Create makes a page with a name and a place in the tree. The slug is derived from the title once
+// and never again: a link to a page has to keep working after somebody renames it.
+func (s *DocumentService) Create(ctx context.Context, actor *domain.User, in DocumentInput) (*domain.Document, error) {
+	title := ""
+	if in.Title != nil {
+		title = strings.TrimSpace(*in.Title)
+	}
+	if len([]rune(title)) > maxDocumentTitleRunes {
+		return nil, httpx.ValidationError(map[string]string{
+			"title": fmt.Sprintf("a title is at most %d characters", maxDocumentTitleRunes),
+		})
+	}
+
+	parent, err := s.parent(ctx, actor, in.ParentID)
+	if err != nil {
+		return nil, err
+	}
+
+	position, err := s.store.NextDocumentPosition(ctx, actor.ID, parent)
+	if err != nil {
+		return nil, err
+	}
+
+	// The slug is taken before the insert because the unique index is the only thing that can
+	// decide the race, and retrying with the next number is how two people creating "Notes" at the
+	// same moment both end up with a page.
+	base := slugify(title)
+	var created *domain.Document
+	for attempt := 1; attempt <= maxSlugAttempts; attempt++ {
+		candidate := base
+		if attempt > 1 {
+			candidate = fmt.Sprintf("%s-%d", base, attempt)
+		}
+		created, err = s.store.CreateDocument(ctx, actor.ID, candidate, position,
+			store.DocumentWrite{Title: &title, ParentID: parent})
+		if err == nil {
+			return created, nil
+		}
+		if !errors.Is(err, store.ErrDocumentSlugTaken) {
+			return nil, translateDocument(err)
+		}
+	}
+	return nil, fmt.Errorf("no free slug for %q after %d attempts", base, maxSlugAttempts)
+}
+
+func (s *DocumentService) Update(ctx context.Context, actor *domain.User, slug string,
+	in DocumentInput) (*domain.Document, error) {
+	doc, err := s.Get(ctx, actor, slug)
+	if err != nil {
+		return nil, err
+	}
+
+	var title *string
+	if in.Title != nil {
+		trimmed := strings.TrimSpace(*in.Title)
+		if len([]rune(trimmed)) > maxDocumentTitleRunes {
+			return nil, httpx.ValidationError(map[string]string{
+				"title": fmt.Sprintf("a title is at most %d characters", maxDocumentTitleRunes),
+			})
+		}
+		title = &trimmed
+	}
+	if in.Body != nil && len([]rune(*in.Body)) > maxDocumentBodyRunes {
+		return nil, httpx.ValidationError(map[string]string{
+			"body": fmt.Sprintf("a page is at most %d characters", maxDocumentBodyRunes),
+		})
+	}
+
+	updated, err := s.store.UpdateDocument(ctx, doc.ID,
+		store.DocumentWrite{Title: title, Body: in.Body}, in.ExpectedVersion)
+	if err != nil {
+		return nil, translateDocument(err)
+	}
+	return updated, nil
+}
+
+// MoveInput is one drop. `ParentID` nil means the top level; `BeforeID` is the sibling the page
+// lands in front of, or nil for the end of that group.
+//
+// One input for both gestures a drag can mean, because they are one edit: where a page sits is a
+// parent and an index, and a tree that answered them with two endpoints would need two rules for
+// what happens between them.
+type MoveInput struct {
+	ParentID *string `json:"parentId"`
+	BeforeID *string `json:"beforeId"`
+}
+
+// Move puts a page (and, by the tree's own shape, everything under it) somewhere else.
+//
+// The whole subtree travels for free: children point at their parent, so moving the parent moves
+// them. That is also why the only thing to refuse is a destination inside the page itself —
+// otherwise the branch would be cut off from the root and cease to exist for anybody.
+func (s *DocumentService) Move(ctx context.Context, actor *domain.User, slug string,
+	in MoveInput) (*domain.Document, error) {
+	doc, err := s.Get(ctx, actor, slug)
+	if err != nil {
+		return nil, err
+	}
+
+	nodes, err := s.store.ListDocumentNodes(ctx, actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	// One read is the whole tree, so the checks below are map lookups rather than a walk of queries.
+	parentOf := make(map[string]*string, len(nodes))
+	childrenOf := make(map[string][]string, len(nodes))
+	for _, node := range nodes {
+		parentOf[node.ID] = node.ParentID
+		key := ""
+		if node.ParentID != nil {
+			key = *node.ParentID
+		}
+		childrenOf[key] = append(childrenOf[key], node.ID)
+	}
+
+	target := in.ParentID
+	if target != nil && *target == "" {
+		target = nil
+	}
+	if target != nil {
+		if _, ok := parentOf[*target]; !ok {
+			return nil, httpx.ValidationError(map[string]string{
+				"parentId": "that page is not one of yours",
+			})
+		}
+		if insideSubtree(parentOf, doc.ID, *target) {
+			return nil, httpx.ValidationError(map[string]string{
+				"parentId": "a page cannot go inside itself or its own children",
+			})
+		}
+	}
+
+	// The destination's children, in order, without the page being moved — it is inserted rather
+	// than left in place, or moving down the list would be a no-op.
+	key := ""
+	if target != nil {
+		key = *target
+	}
+	order := make([]string, 0, len(childrenOf[key]))
+	for _, id := range childrenOf[key] {
+		if id != doc.ID {
+			order = append(order, id)
+		}
+	}
+
+	at := len(order)
+	if in.BeforeID != nil {
+		for index, id := range order {
+			if id == *in.BeforeID {
+				at = index
+				break
+			}
+		}
+	}
+	order = append(order, "")
+	copy(order[at+1:], order[at:])
+	order[at] = doc.ID
+
+	if err := s.store.MoveDocument(ctx, doc.ID, target, order); err != nil {
+		return nil, translateDocument(err)
+	}
+	return s.store.GetDocumentByID(ctx, doc.ID)
+}
+
+// insideSubtree walks up from a page to the root: if the page being moved is on the way, the
+// destination is inside it. Upwards rather than downwards because a tree is shallow and a subtree
+// can be the whole document set.
+func insideSubtree(parentOf map[string]*string, moving string, from string) bool {
+	for id := from; ; {
+		if id == moving {
+			return true
+		}
+		parent := parentOf[id]
+		if parent == nil {
+			return false
+		}
+		id = *parent
+	}
+}
+
+func (s *DocumentService) Delete(ctx context.Context, actor *domain.User, slug string,
+	expectedVersion int64) error {
+	doc, err := s.Get(ctx, actor, slug)
+	if err != nil {
+		return err
+	}
+	return translateDocument(s.store.DeleteDocument(ctx, doc.ID, expectedVersion))
+}
+
+// parent checks that the page a new one goes under exists and is the caller's. A page under
+// somebody else's would be a tree with a branch the owner cannot open.
+func (s *DocumentService) parent(ctx context.Context, actor *domain.User,
+	id *string) (*string, error) {
+	if id == nil || *id == "" {
+		return nil, nil
+	}
+	doc, err := s.store.GetDocumentByID(ctx, *id)
+	if err != nil {
+		return nil, translateDocument(err)
+	}
+	if doc.OwnerID != actor.ID {
+		return nil, httpx.ValidationError(map[string]string{
+			"parentId": "that page is not one of yours",
+		})
+	}
+	return &doc.ID, nil
+}
+
+func translateDocument(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, store.ErrNotFound):
+		return httpx.ErrNotFound
+	case errors.Is(err, store.ErrConflict):
+		return httpx.NewError(409, "version_conflict",
+			"This page changed elsewhere. Reload it and make the edit again.")
+	case errors.Is(err, store.ErrDocumentSlugTaken):
+		// Only the retry loop above should see this one; reaching here means it ran out.
+		return fmt.Errorf("document slug: %w", err)
+	}
+	return err
+}
+
+// slugify is what a URL can carry: the letters and digits of the title, lowercased, with every run
+// of anything else squeezed to one hyphen.
+//
+// Letters rather than ASCII, because a title written in Chinese should not become "doc-7". What
+// comes out is percent-encoded on the wire, which every browser and every chat client already
+// does with a link.
+func slugify(title string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(title) {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			b.WriteRune(r)
+			dash = false
+		default:
+			if !dash && b.Len() > 0 {
+				b.WriteRune('-')
+				dash = true
+			}
+		}
+		if b.Len() >= maxDocumentSlugRunes*4 {
+			break
+		}
+	}
+
+	slug := strings.Trim(b.String(), "-")
+	if runes := []rune(slug); len(runes) > maxDocumentSlugRunes {
+		slug = strings.Trim(string(runes[:maxDocumentSlugRunes]), "-")
+	}
+	if slug == "" {
+		return "page"
+	}
+	return slug
+}
