@@ -14,24 +14,25 @@ import (
 
 const conversationColumns = `c.id, c.title, c.provider_id, c.model_id, c.context_window,
 	c.reasoning_effort, c.system_prompt, c.created_by, c.agent_id, c.agent_name, c.agent_version,
-	c.tools, c.asks, c.starters, c.version, c.created_at, c.updated_at`
+	c.agent_default_locale, c.tools, c.asks, c.starters, c.version, c.created_at, c.updated_at`
 
 // ConversationWrite is the row a thread is created with, or edited to. The agent fields are only
 // read by Create: an agent is what a thread was started from, so editing the thread cannot move its
 // provenance. A new thread that is not from an agent carries an empty AgentID and asks = true.
 type ConversationWrite struct {
-	Title           string
-	ProviderID      string
-	ModelID         string
-	ContextWindow   int
-	ReasoningEffort domain.ReasoningEffort
-	SystemPrompt    string
-	AgentID         string
-	AgentName       string
-	AgentVersion    int64
-	Tools           []string
-	Asks            bool
-	Starters        []string
+	Title              string
+	ProviderID         string
+	ModelID            string
+	ContextWindow      int
+	ReasoningEffort    domain.ReasoningEffort
+	SystemPrompt       string
+	AgentID            string
+	AgentName          string
+	AgentVersion       int64
+	AgentDefaultLocale string
+	Tools              []string
+	Asks               bool
+	Starters           map[string][]string
 }
 
 // ListConversations returns only the caller's threads: a workbench history is
@@ -83,14 +84,19 @@ func (s *Store) CreateConversation(ctx context.Context, userID string, in Conver
 	if in.AgentID != "" {
 		agentID = in.AgentID
 	}
+	agentDefaultLocale := in.AgentDefaultLocale
+	if agentDefaultLocale == "" {
+		agentDefaultLocale = "en"
+	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO conversations (id, title, provider_id, model_id, context_window,
 			reasoning_effort, system_prompt, created_by, agent_id, agent_name, agent_version,
-			tools, asks, starters, version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 1, $15, $15)`,
+			agent_default_locale, tools, asks, starters, version, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 1, $16, $16)`,
 		id, in.Title, in.ProviderID, in.ModelID, in.ContextWindow,
 		string(in.ReasoningEffort), in.SystemPrompt, userID, agentID, in.AgentName,
-		in.AgentVersion, toolList(in.Tools), in.Asks, textList(in.Starters), now)
+		in.AgentVersion, agentDefaultLocale, toolList(in.Tools), in.Asks,
+		starterSets(in.Starters), now)
 	if err != nil {
 		if isForeignKeyViolation(err) {
 			return nil, fmt.Errorf("unknown provider: %w", ErrNotFound)
@@ -604,7 +610,8 @@ func scanConversation(row scanner) (*domain.Conversation, error) {
 	)
 	err := row.Scan(&item.ID, &item.Title, &provider, &item.ModelID, &item.ContextWindow,
 		&effort, &item.SystemPrompt, &created, &agentID, &item.AgentName, &item.AgentVersion,
-		&tools, &item.Asks, &starters, &item.Version, &item.CreatedAt, &item.UpdatedAt)
+		&item.AgentDefaultLocale, &tools, &item.Asks, &starters, &item.Version,
+		&item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -615,7 +622,7 @@ func scanConversation(row scanner) (*domain.Conversation, error) {
 	item.CreatedBy = created.String
 	item.AgentID = agentID.String
 	item.Tools = decodeToolList(tools)
-	item.Starters = decodeTextList(starters)
+	item.Starters = decodeStarterSets(starters)
 	item.ReasoningEffort = domain.ReasoningEffort(effort)
 	item.CreatedAt = item.CreatedAt.UTC()
 	item.UpdatedAt = item.UpdatedAt.UTC()

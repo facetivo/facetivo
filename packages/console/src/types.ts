@@ -344,47 +344,85 @@ export interface Conversation {
   /** The allowlist copied from the agent. Null means every tool; an empty array means none. */
   tools: string[] | null
   asks: boolean
-  starters?: string[]
+  /** The agent's language map, copied whole; the page picks a set. */
+  starters?: StarterSets
+  /** The agent's fallback content language, copied with the starter map. */
+  agentDefaultLocale?: string
   createdBy: string
   version: number
   createdAt: string
   updatedAt: string
 }
 
+/** The questions a blank thread suggests, keyed by interface language. `*` is the author's
+ *  fallback for a reader whose language has no set. */
+export type StarterSets = Record<string, string[]>
+
+/** Who may use an agent beyond its owner. Private means grants only; platform means everybody. */
+export type AgentVisibility = 'private' | 'platform'
+
+/** How the reader reached this agent, computed by the API rather than stored. */
+export type AgentAccess = 'owner' | 'shared' | 'platform'
+
 /** A saved way of working: the model, instructions and tools a thread starts with. */
 export interface Agent {
   id: string
   ownerId: string
-  name: string
-  description: string
+  /** Authored copy keyed by content language; the default locale is the reader's fallback. */
+  name: Record<string, string>
+  description: Record<string, string>
+  /** One of the interface languages; the fallback and the unique-name source. */
+  defaultLocale: string
+  /** Behaviour, shared by every language: one prompt, not a map. */
+  systemPrompt: string
   /** A glyph name, not a picture: the page maps it to whatever set it has. */
   icon: string
   providerId: string
   modelId: string
   contextWindow: number
   reasoningEffort: ReasoningEffort
-  systemPrompt: string
   /** Null is every tool; an empty array is none. They are different answers. */
   tools: string[] | null
   asks: boolean
-  starters: string[]
+  starters: StarterSets
+  /** Private (owner and grants) or open to every active account. */
+  visibility: AgentVisibility
+  /** Owner, a grant, or the platform. The page draws the first as editable and the rest as
+   *  read-only; the API enforces the same distinction. */
+  access: AgentAccess
+  ownerName?: string
   version: number
   createdAt: string
   updatedAt: string
 }
 
+/** One use decision about one agent: a person or a group, with the name read back. */
+export interface AgentGrant {
+  principalType: 'user' | 'group'
+  principalId: string
+  name?: string
+}
+
+/** What the sharing dialog searches: people by name or username, and groups the caller may name. */
+export interface AgentShareTargets {
+  users: { id: string; name: string; username: string }[]
+  groups: { id: string; name: string }[]
+}
+
 export interface AgentPayload {
-  name: string
-  description: string
+  name: Record<string, string>
+  description: Record<string, string>
+  defaultLocale: string
+  systemPrompt: string
   icon: string
   providerId: string
   modelId: string
   contextWindow: number
   reasoningEffort: ReasoningEffort
-  systemPrompt: string
   tools: string[] | null
   asks: boolean
-  starters: string[]
+  starters: StarterSets
+  visibility: AgentVisibility
   expectedVersion?: number
 }
 

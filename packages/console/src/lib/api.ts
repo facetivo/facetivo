@@ -1,6 +1,8 @@
 import type {
   Agent,
+  AgentGrant,
   AgentPayload,
+  AgentShareTargets,
   AuthConfig,
   CreateDataSourcePayload,
   CreateGroupPayload,
@@ -375,6 +377,18 @@ export const api = {
   // place that decides what a thread was made from.
   startAgentConversation: (id: string) =>
     request<{ conversation: Conversation }>(`/agents/${id}/conversations`, { method: 'POST' }),
+
+  agentShareTargets: (query: string) =>
+    request<AgentShareTargets>(`/agents/share-targets?q=${encodeURIComponent(query)}`),
+
+  listAgentGrants: (id: string) =>
+    request<{ grants: AgentGrant[] }>(`/agents/${id}/grants`),
+
+  setAgentGrants: (id: string, grants: AgentGrant[]) =>
+    request<{ grants: AgentGrant[] }>(`/agents/${id}/grants`, {
+      method: 'PUT',
+      body: JSON.stringify({ grants }),
+    }),
 
   listConversations: (params?: { cursor?: string; limit?: number }) =>
     request<{ items: Conversation[]; nextCursor: string }>(

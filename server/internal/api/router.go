@@ -147,9 +147,12 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/tools", a.requireAuth(a.handleListTools))
 	mux.Handle("GET /api/agents", a.requireAuth(a.handleListAgents))
 	mux.Handle("POST /api/agents", a.requireAuth(a.handleCreateAgent))
+	mux.Handle("GET /api/agents/share-targets", a.requireAuth(a.handleAgentShareTargets))
 	mux.Handle("GET /api/agents/{agentID}", a.requireAuth(a.handleGetAgent))
 	mux.Handle("PATCH /api/agents/{agentID}", a.requireAuth(a.handleUpdateAgent))
 	mux.Handle("DELETE /api/agents/{agentID}", a.requireAuth(a.handleDeleteAgent))
+	mux.Handle("GET /api/agents/{agentID}/grants", a.requireAuth(a.handleListAgentGrants))
+	mux.Handle("PUT /api/agents/{agentID}/grants", a.requireAuth(a.handleSetAgentGrants))
 	mux.Handle("POST /api/agents/{agentID}/conversations",
 		a.requireAuth(a.handleStartAgentConversation))
 

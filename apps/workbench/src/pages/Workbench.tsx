@@ -21,6 +21,7 @@ import {
   WorkbenchIcon,
 } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
+import { localizedList, localizedText } from '@console/lib/text'
 import { ApiError, api } from '@console/lib/api'
 import { skipQuestion, streamReply, type StreamEvent } from '../stream'
 import CompactionSeam from '../components/CompactionSeam'
@@ -319,6 +320,13 @@ export function WorkbenchPage() {
     enabled: Boolean(activeId) && !listed && !conversations.isPending,
   })
   const active = listed ?? linked.data?.conversation ?? null
+  // The starters are a language map copied from the agent, with the agent's default locale copied
+  // beside it. Never a machine translation at render time.
+  const activeStarters = localizedList(
+    active?.starters,
+    active?.agentDefaultLocale ?? 'en',
+    locale,
+  )
 
   // Only what the console would offer in a picker: enabled providers, enabled models.
   const choices = useMemo(() => {
@@ -1135,11 +1143,11 @@ export function WorkbenchPage() {
                   </div>
                 ) : shown.length === 0 && !streaming ? (
                   <div className="wb-starters">
-                    {active?.starters && active.starters.length > 0 ? (
+                    {activeStarters.length > 0 ? (
                       <div className="wb-starter-block">
                         <p className="wb-starter-label">{t('agents.startWith')}</p>
                         <div className="wb-starter-list">
-                          {active.starters.map((starter) => (
+                          {activeStarters.map((starter) => (
                             <button
                               key={starter}
                               type="button"
@@ -1388,7 +1396,10 @@ export function WorkbenchPage() {
       >
         {pendingAgent && !['new', 'chat'].includes(pendingAgent) ? (
           <p className="ag-modal-name">
-            {agentsQuery.data?.items.find((agent) => agent.id === pendingAgent)?.name}
+            {(() => {
+              const agent = agentsQuery.data?.items.find((item) => item.id === pendingAgent)
+              return agent ? localizedText(agent.name, agent.defaultLocale, locale) : ''
+            })()}
           </p>
         ) : null}
       </Modal>

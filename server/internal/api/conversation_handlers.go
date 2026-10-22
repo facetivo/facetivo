@@ -30,7 +30,8 @@ func (a *API) handleCreateConversation(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	item, err := a.conversations.Create(r.Context(), actorFrom(r.Context()), body)
+	item, err := a.conversations.Create(r.Context(), actorFrom(r.Context()), body,
+		httpx.LocaleOptional(r))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

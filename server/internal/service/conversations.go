@@ -97,7 +97,8 @@ func (s *ConversationService) Get(ctx context.Context, actor *domain.User, id st
 	return item, nil
 }
 
-func (s *ConversationService) Create(ctx context.Context, actor *domain.User, in CreateConversationInput) (*domain.Conversation, error) {
+func (s *ConversationService) Create(ctx context.Context, actor *domain.User, in CreateConversationInput,
+	locale string) (*domain.Conversation, error) {
 	if err := requireCapability(ctx, s.store, actor, domain.PermConversationsCreate); err != nil {
 		return nil, err
 	}
@@ -112,22 +113,24 @@ func (s *ConversationService) Create(ctx context.Context, actor *domain.User, in
 		if err != nil {
 			return nil, err
 		}
+		agentName := localizedText(agent.Name, agent.DefaultLocale, locale)
 		if title == "" {
-			title = agent.Name
+			title = agentName
 		}
 		write = store.ConversationWrite{
-			Title:           title,
-			ProviderID:      agent.Provider,
-			ModelID:         agent.ModelID,
-			ContextWindow:   agent.ContextWindow,
-			ReasoningEffort: agent.ReasoningEffort,
-			SystemPrompt:    agent.SystemPrompt,
-			AgentID:         agent.ID,
-			AgentName:       agent.Name,
-			AgentVersion:    agent.Version,
-			Tools:           agent.Tools,
-			Asks:            agent.Asks,
-			Starters:        agent.Starters,
+			Title:              title,
+			ProviderID:         agent.Provider,
+			ModelID:            agent.ModelID,
+			ContextWindow:      agent.ContextWindow,
+			ReasoningEffort:    agent.ReasoningEffort,
+			SystemPrompt:       agent.SystemPrompt,
+			AgentID:            agent.ID,
+			AgentName:          agentName,
+			AgentVersion:       agent.Version,
+			AgentDefaultLocale: agent.DefaultLocale,
+			Tools:              agent.Tools,
+			Asks:               agent.Asks,
+			Starters:           agent.Starters,
 		}
 	} else {
 		fields := map[string]string{}
@@ -168,6 +171,16 @@ func (s *ConversationService) Create(ctx context.Context, actor *domain.User, in
 // are shared; today the only owner is the author.
 func (s *ConversationService) agentFor(ctx context.Context, actor *domain.User,
 	id string) (*domain.Agent, error) {
+	// A thread may be started from an agent somebody else wrote: a grant, or the platform, is
+	// permission to use it. The run is still authorized as the person starting it, never as the
+	// author; `docs/agent.md` has the difference between "may reach for it" and "may do it".
+	access, err := s.store.AgentAccess(ctx, id, actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	if access == "" {
+		return nil, httpx.ErrNotFound
+	}
 	agent, err := s.store.GetAgent(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, httpx.ErrNotFound
@@ -175,9 +188,7 @@ func (s *ConversationService) agentFor(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return nil, err
 	}
-	if agent.OwnerID != actor.ID {
-		return nil, httpx.ErrNotFound
-	}
+	agent.Access = access
 	return agent, nil
 }
 

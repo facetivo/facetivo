@@ -19,22 +19,31 @@ import {
   TrashIcon,
 } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
+import { catalogs, isLocale, locales, type Locale } from '@console/i18n/locales'
 import type { MessageKey } from '@console/i18n/locales'
 import { ApiError, api } from '@console/lib/api'
+import { localizedText } from '@console/lib/text'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import type {
   Agent,
   AgentPayload,
+  AgentVisibility,
   Provider,
   ReasoningEffort,
+  StarterSets,
   ToolInfo,
 } from '@console/types'
 import AgentGlyph, { AGENT_ICONS } from './AgentGlyph'
+import ShareAgentDialog from './ShareAgentDialog'
 import ToolGlyph from '../ToolGlyph'
 
 const MAX_STARTERS = 4
 const MAX_PROMPT = 32000
+
+// The content languages are the interface languages: a language the editor cannot show is not a
+// language an author can write. `locales` comes from the i18n catalog, which is the other half of
+// the server's domain.ContentLocales list.
 
 // The domains are a fixed vocabulary, so their headings can be translated; a tool's name and
 // sentence cannot, because they belong to the domain that wrote the tool. This table is headings,
@@ -48,20 +57,22 @@ const DOMAIN_LABELS: Record<string, MessageKey> = {
 }
 
 interface FormState {
-  name: string
-  description: string
+  name: Record<string, string>
+  description: Record<string, string>
+  systemPrompt: string
+  defaultLocale: Locale
   icon: string
   providerId: string
   modelId: string
   contextWindow: number
   reasoningEffort: ReasoningEffort
-  systemPrompt: string
   // A switch, not a list, because "every tool" and "no tools" are different answers and a list
   // cannot say both. Off, `tools` is the exact allowlist.
   toolsAll: boolean
   tools: string[]
   asks: boolean
-  starters: string[]
+  starters: StarterSets
+  visibility: AgentVisibility
 }
 
 interface Props {
@@ -75,58 +86,103 @@ interface Props {
 }
 
 const emptyForm = (): FormState => ({
-  name: '',
-  description: '',
+  name: {},
+  description: {},
+  systemPrompt: '',
+  defaultLocale: 'en',
   icon: 'robot',
   providerId: '',
   modelId: '',
   contextWindow: 0,
   reasoningEffort: '',
-  systemPrompt: '',
   toolsAll: true,
   tools: [],
   asks: true,
-  starters: [],
+  starters: {},
+  visibility: 'private',
 })
 
 function formOf(agent: Agent): FormState {
   return {
-    name: agent.name,
-    description: agent.description,
+    name: agent.name ?? {},
+    description: agent.description ?? {},
+    systemPrompt: agent.systemPrompt ?? '',
+    defaultLocale: isLocale(agent.defaultLocale) ? agent.defaultLocale : 'en',
     icon: agent.icon || 'robot',
     providerId: agent.providerId,
     modelId: agent.modelId,
     contextWindow: agent.contextWindow,
     reasoningEffort: agent.reasoningEffort,
-    systemPrompt: agent.systemPrompt,
     toolsAll: agent.tools === null,
     tools: agent.tools ?? [],
     asks: agent.asks,
-    starters: agent.starters ?? [],
+    starters: agent.starters ?? {},
+    visibility: agent.visibility ?? 'private',
   }
 }
 
 function payloadOf(form: FormState): AgentPayload {
+  const trimText = (values: Record<string, string>) => {
+    const out: Record<string, string> = {}
+    for (const [language, value] of Object.entries(values)) {
+      if (value.trim()) out[language] = value.trim()
+    }
+    return out
+  }
+  const starters: StarterSets = {}
+  for (const [language, values] of Object.entries(form.starters)) {
+    const items = values
+      .map((starter) => starter.trim())
+      .filter(Boolean)
+      .slice(0, MAX_STARTERS)
+    if (items.length > 0) starters[language] = items
+  }
   return {
-    name: form.name.trim(),
-    description: form.description.trim(),
+    name: trimText(form.name),
+    description: trimText(form.description),
+    systemPrompt: form.systemPrompt.trim(),
+    defaultLocale: form.defaultLocale,
     icon: form.icon,
     providerId: form.providerId,
     modelId: form.modelId,
     contextWindow: form.contextWindow,
     reasoningEffort: form.reasoningEffort,
-    systemPrompt: form.systemPrompt.trim(),
     tools: form.toolsAll ? null : form.tools,
     asks: form.asks,
-    starters: form.starters.map((starter) => starter.trim()).filter(Boolean),
+    starters,
+    visibility: form.visibility,
   }
+}
+
+// Language keys are insertion-ordered, and an author adding "en" after "zh" must not make the
+// form look dirty. Normalize the map before comparing two forms.
+function signatureOf(form: FormState): string {
+  const sorted = (values: Record<string, string>) =>
+    Object.keys(values)
+      .sort()
+      .reduce<Record<string, string>>((out, language) => {
+        out[language] = values[language]
+        return out
+      }, {})
+  const starters = Object.keys(form.starters)
+    .sort()
+    .reduce<StarterSets>((sets, language) => {
+      sets[language] = form.starters[language]
+      return sets
+    }, {})
+  return JSON.stringify({
+    ...form,
+    name: sorted(form.name),
+    description: sorted(form.description),
+    starters,
+  })
 }
 
 /**
  * The editor half of the master-detail page. It is one scrolling column of sections — identity,
- * model, instructions, tools, starters, advanced — with a sticky bar naming the agent and a strip
- * of section links under it. The order is LibreChat's builder; the routes are ours, so a thread of
- * editing survives treating the agent list as a list rather than a combo box.
+ * starters, model, instructions, tools, sharing, advanced — with a sticky bar naming the agent and
+ * a strip of section links under it. Identity and starters sit together because they share the
+ * content-language switch above; the rest is configuration and behaviour.
  */
 export default function AgentEditor({
   agentId,
@@ -137,7 +193,7 @@ export default function AgentEditor({
   onStartChat,
   onBack,
 }: Props) {
-  const { t, errorText } = useI18n()
+  const { t, errorText, locale } = useI18n()
   const { can } = useAuth()
   const { push } = useToast()
   const queryClient = useQueryClient()
@@ -160,6 +216,8 @@ export default function AgentEditor({
   const [touched, setTouched] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [deleteOpen, setDeleteOpen] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
+  const [contentLocale, setContentLocale] = useState<Locale>('en')
   // Which tool groups are folded. All open on arrival: the list is short enough to scan, and a
   // group that started closed is a capability somebody never learns exists.
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
@@ -173,9 +231,10 @@ export default function AgentEditor({
     if (!agent) return
     const next = formOf(agent)
     setForm(next)
-    setBaseline(JSON.stringify(next))
+    setBaseline(signatureOf(next))
     setTouched(false)
     setErrors({})
+    setContentLocale(next.defaultLocale)
   }, [agent?.id])
 
   // A new agent is a blank form, even if the same component was showing an old one a moment ago.
@@ -185,6 +244,7 @@ export default function AgentEditor({
     setBaseline(null)
     setTouched(false)
     setErrors({})
+    setContentLocale('en')
   }, [agentId])
 
   const choices = useMemo(() => {
@@ -249,8 +309,13 @@ export default function AgentEditor({
     [groups],
   )
   const selectedTools = new Set(form.tools)
+  // A shared agent is read-only: a grant is permission to use it, not to rewrite the instructions
+  // somebody else is answerable for. The API enforces the same line; this only stops the page from
+  // offering a save it would refuse.
+  const readOnly = Boolean(agentId && agent && agent.access !== 'owner')
 
-  const dirty = creating ? touched : baseline !== null && JSON.stringify(form) !== baseline
+  const dirty =
+    creating ? touched : baseline !== null && signatureOf(form) !== baseline
 
   useEffect(() => {
     onDirtyChange(dirty)
@@ -325,17 +390,31 @@ export default function AgentEditor({
     setCollapsedGroups((current) => ({ ...current, [provider]: !current[provider] }))
   }
 
+  const starterSet = form.starters[contentLocale] ?? []
+
+  const patchStarterSet = (values: string[]) => {
+    patch({ starters: { ...form.starters, [contentLocale]: values } })
+  }
+
   const addStarter = () => {
-    if (form.starters.length >= MAX_STARTERS) return
-    patch({ starters: [...form.starters, ''] })
+    if (starterSet.length >= MAX_STARTERS) return
+    patchStarterSet([...starterSet, ''])
   }
 
   const setStarter = (index: number, value: string) => {
-    patch({ starters: form.starters.map((starter, at) => (at === index ? value : starter)) })
+    patchStarterSet(starterSet.map((starter, at) => (at === index ? value : starter)))
   }
 
   const removeStarter = (index: number) => {
-    patch({ starters: form.starters.filter((_, at) => at !== index) })
+    patchStarterSet(starterSet.filter((_, at) => at !== index))
+  }
+
+  const setName = (value: string) => {
+    patch({ name: { ...form.name, [contentLocale]: value } })
+  }
+
+  const setDescription = (value: string) => {
+    patch({ description: { ...form.description, [contentLocale]: value } })
   }
 
   const save = useMutation({
@@ -348,14 +427,14 @@ export default function AgentEditor({
     },
     onSuccess: (result) => {
       const next = formOf(result.agent)
-      const signature = JSON.stringify(next)
+      const signature = signatureOf(next)
       queryClient.setQueryData(['agent', result.agent.id], { agent: result.agent })
       queryClient.invalidateQueries({ queryKey: ['agents'] })
       setForm(next)
       setBaseline(signature)
       setTouched(false)
       setErrors({})
-      push('success', t('agents.saved'), result.agent.name)
+      push('success', t('agents.saved'), localizedText(result.agent.name, result.agent.defaultLocale, locale))
       onSaved(result.agent)
     },
     onError: (failure) => {
@@ -382,7 +461,7 @@ export default function AgentEditor({
     onSuccess: () => {
       queryClient.removeQueries({ queryKey: ['agent', agentId] })
       queryClient.invalidateQueries({ queryKey: ['agents'] })
-      push('success', t('agents.deleted'), agent?.name)
+      push('success', t('agents.deleted'), agent ? localizedText(agent.name, agent.defaultLocale, locale) : '')
       setDeleteOpen(false)
       onDeleted()
     },
@@ -419,25 +498,35 @@ export default function AgentEditor({
 
   const providerName = currentProvider?.name ?? ''
   const modelName = currentModel?.displayName || currentModel?.id || form.modelId
-  const meta = [providerName, modelName].filter(Boolean).join(' · ')
+  const headerName = form.name[contentLocale] ?? ''
+  const identityDescription = form.description[contentLocale] ?? ''
+  const defaultNameMissing = !form.name[form.defaultLocale]?.trim()
+  const accessMeta = readOnly
+    ? agent?.access === 'platform'
+      ? t('agents.platformAgent')
+      : t('agents.sharedBy', { name: agent?.ownerName ?? '' })
+    : ''
+  const meta = [accessMeta, providerName, modelName].filter(Boolean).join(' · ')
 
   const sections = [
     { id: 'identity', label: t('agents.identity') },
+    { id: 'starters', label: t('agents.starters') },
     { id: 'model', label: t('agents.model') },
     { id: 'instructions', label: t('agents.instructions') },
     { id: 'tools', label: t('agents.tools') },
-    { id: 'starters', label: t('agents.starters') },
+    ...(agentId && !readOnly ? [{ id: 'sharing', label: t('agents.share') }] : []),
     { id: 'advanced', label: t('agents.advanced') },
   ]
 
   const canSave =
-    form.name.trim() !== '' &&
+    !readOnly &&
+    !defaultNameMissing &&
     form.providerId !== '' &&
     form.modelId !== '' &&
     (creating ? can('ai:agents:create') : true)
 
   return (
-    <div className="ag-workspace">
+    <div className={`ag-workspace${readOnly ? ' ag-workspace-readonly' : ''}`}>
       <header className="ag-header">
         <div className="ag-header-inner">
         <button type="button" className="ag-back" aria-label={t('agents.backToList')} onClick={onBack}>
@@ -449,18 +538,20 @@ export default function AgentEditor({
         <div className="ag-header-text">
           <input
             className="ag-name-input"
-            value={form.name}
+            value={headerName}
             placeholder={t('agents.namePlaceholder')}
             aria-label={t('agents.name')}
             maxLength={80}
             spellCheck={false}
-            onChange={(event) => patch({ name: event.target.value })}
+            readOnly={readOnly}
+            onChange={(event) => setName(event.target.value)}
           />
           <p className={`ag-header-meta${errors.name ? ' ag-header-error' : ''}`}>
             {errors.name || meta}
           </p>
         </div>
-        {dirty ? <span className="ag-dirty">{t('agents.unsaved')}</span> : null}
+        {readOnly ? <span className="ag-readonly">{t('agents.readOnly')}</span> : null}
+        {dirty && !readOnly ? <span className="ag-dirty">{t('agents.unsaved')}</span> : null}
         <div className="ag-header-actions">
           <Button
             variant="ghost"
@@ -471,15 +562,17 @@ export default function AgentEditor({
           >
             {t('agents.startChat')}
           </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            loading={save.isPending}
-            disabled={!dirty || !canSave}
-            onClick={() => save.mutate()}
-          >
-            {t('agents.save')}
-          </Button>
+          {!readOnly ? (
+            <Button
+              variant="primary"
+              size="sm"
+              loading={save.isPending}
+              disabled={!dirty || !canSave}
+              onClick={() => save.mutate()}
+            >
+              {t('agents.save')}
+            </Button>
+          ) : null}
         </div>
         </div>
       </header>
@@ -499,6 +592,65 @@ export default function AgentEditor({
         </div>
       </nav>
 
+      <div className="ag-contentbar">
+        <div className="ag-contentbar-inner">
+          <span className="ag-contentbar-label">{t('agents.contentLanguage')}</span>
+          <div
+            className="ag-lang-tabs"
+            role="tablist"
+            aria-label={t('agents.contentLanguage')}
+          >
+            {locales.map((language) => {
+              const isDefault = form.defaultLocale === language
+              const filled = Boolean(
+                form.name[language]?.trim() ||
+                  form.description[language]?.trim() ||
+                  (form.starters[language]?.length ?? 0) > 0,
+              )
+              return (
+                <button
+                  key={language}
+                  type="button"
+                  role="tab"
+                  aria-selected={contentLocale === language}
+                  className={`ag-lang-tab${
+                    contentLocale === language ? ' ag-lang-tab-on' : ''
+                  }`}
+                  onClick={() => setContentLocale(language)}
+                >
+                  {catalogs[language].name}
+                  {isDefault ? (
+                    <span className="ag-lang-default">{t('agents.defaultBadge')}</span>
+                  ) : null}
+                  {filled ? <span className="ag-lang-dot" /> : null}
+                </button>
+              )
+            })}
+          </div>
+          {defaultNameMissing ? (
+            <span className="ag-contentbar-error">{t('agents.defaultNameRequired')}</span>
+          ) : null}
+          <label className="ag-contentbar-default">
+            <span>{t('agents.defaultLanguage')}</span>
+            <Select
+              value={form.defaultLocale}
+              disabled={readOnly}
+              aria-label={t('agents.defaultLanguage')}
+              onChange={(event) =>
+                patch({ defaultLocale: event.target.value as Locale })
+              }
+            >
+              {locales.map((language) => (
+                <option key={language} value={language}>
+                  {catalogs[language].name}
+                </option>
+              ))}
+            </Select>
+          </label>
+          <p className="ag-contentbar-hint">{t('agents.contentFallbackHint')}</p>
+        </div>
+      </div>
+
       <div className="ag-scroll">
         <div className="ag-column">
           <section id="ag-identity" className="ag-section">
@@ -517,6 +669,7 @@ export default function AgentEditor({
                     aria-checked={form.icon === icon}
                     aria-label={icon}
                     className={`ag-icon-choice${form.icon === icon ? ' ag-icon-choice-on' : ''}`}
+                    disabled={readOnly}
                     onClick={() => patch({ icon })}
                   >
                     <AgentGlyph icon={icon} size={16} />
@@ -532,12 +685,55 @@ export default function AgentEditor({
             >
               <Input
                 id="ag-description"
-                value={form.description}
-                onChange={(event) => patch({ description: event.target.value })}
+                value={identityDescription}
+                disabled={readOnly}
+                onChange={(event) => setDescription(event.target.value)}
                 placeholder={t('agents.descriptionPlaceholder')}
                 maxLength={500}
               />
             </Field>
+          </section>
+
+          <section id="ag-starters" className="ag-section">
+            <header className="ag-section-head">
+              <h2 className="ag-section-title">{t('agents.starters')}</h2>
+              <p className="ag-section-hint">{t('agents.startersHint')}</p>
+            </header>
+            <div className="ag-starter-list">
+              {starterSet.map((starter, index) => (
+                <div className="ag-starter" key={index}>
+                  <Input
+                    value={starter}
+                    placeholder={t('agents.starterPlaceholder')}
+                    maxLength={200}
+                    disabled={readOnly}
+                    aria-label={`${t('agents.starters')} ${catalogs[contentLocale].name} ${
+                      index + 1
+                    }`}
+                    onChange={(event) => setStarter(index, event.target.value)}
+                  />
+                  {!readOnly ? (
+                    <IconButton
+                      label={t('agents.removeStarter')}
+                      onClick={() => removeStarter(index)}
+                    >
+                      <CloseIcon size={14} />
+                    </IconButton>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+            {!readOnly && starterSet.length < MAX_STARTERS ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<PlusIcon size={13} />}
+                onClick={addStarter}
+              >
+                {t('agents.addStarter')}
+              </Button>
+            ) : null}
+            {errors.starters ? <p className="field-error">{errors.starters}</p> : null}
           </section>
 
           <section id="ag-model" className="ag-section">
@@ -559,6 +755,7 @@ export default function AgentEditor({
                     <Select
                       id="ag-provider"
                       value={form.providerId}
+                      disabled={readOnly}
                       invalid={Boolean(errors.providerId)}
                       onChange={(event) => chooseProvider(event.target.value)}
                     >
@@ -574,6 +771,7 @@ export default function AgentEditor({
                     <Select
                       id="ag-model-id"
                       value={form.modelId}
+                      disabled={readOnly}
                       invalid={Boolean(errors.modelId)}
                       onChange={(event) => chooseModel(event.target.value)}
                     >
@@ -594,6 +792,7 @@ export default function AgentEditor({
                       <Select
                         id="ag-context"
                         value={String(form.contextWindow)}
+                        disabled={readOnly}
                         onChange={(event) =>
                           patch({ contextWindow: Number(event.target.value) })
                         }
@@ -616,6 +815,7 @@ export default function AgentEditor({
                       <Select
                         id="ag-effort"
                         value={form.reasoningEffort}
+                        disabled={readOnly}
                         onChange={(event) =>
                           patch({ reasoningEffort: event.target.value as ReasoningEffort })
                         }
@@ -643,6 +843,7 @@ export default function AgentEditor({
               value={form.systemPrompt}
               rows={12}
               maxLength={MAX_PROMPT}
+              readOnly={readOnly}
               placeholder={t('agents.instructionsPlaceholder')}
               aria-label={t('agents.instructions')}
               onChange={(event) => patch({ systemPrompt: event.target.value })}
@@ -670,7 +871,12 @@ export default function AgentEditor({
                       })}
                 </p>
               </div>
-              <Toggle checked={form.toolsAll} onChange={setAllTools} label={t('agents.toolsAll')} />
+              <Toggle
+                checked={form.toolsAll}
+                onChange={setAllTools}
+                label={t('agents.toolsAll')}
+                disabled={readOnly}
+              />
             </div>
             {errors.tools ? <p className="field-error">{errors.tools}</p> : null}
 
@@ -704,6 +910,7 @@ export default function AgentEditor({
                           className={`ag-group-check${all ? ' ag-group-check-on' : ''}${
                             partial ? ' ag-group-check-partial' : ''
                           }`}
+                          disabled={readOnly}
                           onClick={() => setGroupTools(names, !all)}
                         >
                           {all ? (
@@ -739,6 +946,7 @@ export default function AgentEditor({
                                 role="switch"
                                 aria-checked={on}
                                 className={`ag-tool${on ? ' ag-tool-on' : ''}`}
+                                disabled={readOnly}
                                 onClick={() => toggleTool(tool.name)}
                               >
                                 <span className="ag-tool-icon">
@@ -763,42 +971,42 @@ export default function AgentEditor({
             ) : null}
           </section>
 
-          <section id="ag-starters" className="ag-section">
-            <header className="ag-section-head">
-              <h2 className="ag-section-title">{t('agents.starters')}</h2>
-              <p className="ag-section-hint">{t('agents.startersHint')}</p>
-            </header>
-            <div className="ag-starter-list">
-              {form.starters.map((starter, index) => (
-                <div className="ag-starter" key={index}>
-                  <Input
-                    value={starter}
-                    placeholder={t('agents.starterPlaceholder')}
-                    maxLength={200}
-                    aria-label={`${t('agents.starters')} ${index + 1}`}
-                    onChange={(event) => setStarter(index, event.target.value)}
-                  />
-                  <IconButton
-                    label={t('agents.removeStarter')}
-                    onClick={() => removeStarter(index)}
+          {agentId && agent && !readOnly ? (
+            <section id="ag-sharing" className="ag-section">
+              <header className="ag-section-head">
+                <h2 className="ag-section-title">{t('agents.share')}</h2>
+                <p className="ag-section-hint">{t('agents.shareHint')}</p>
+              </header>
+              <div className="ag-grid">
+                <Field label={t('agents.visibility')} htmlFor="ag-visibility">
+                  <Select
+                    id="ag-visibility"
+                    value={form.visibility}
+                    onChange={(event) =>
+                      patch({ visibility: event.target.value as AgentVisibility })
+                    }
                   >
-                    <CloseIcon size={14} />
-                  </IconButton>
+                    <option value="private">{t('agents.visibilityPrivate')}</option>
+                    <option value="platform">{t('agents.visibilityPlatform')}</option>
+                  </Select>
+                </Field>
+              </div>
+              <p className="ag-note">
+                {form.visibility === 'platform'
+                  ? t('agents.visibilityPlatformHint')
+                  : t('agents.visibilityPrivateHint')}
+              </p>
+              <div className="ag-share-row">
+                <div className="ag-switch-text">
+                  <p className="ag-switch-title">{t('agents.grants')}</p>
+                  <p className="ag-switch-hint">{t('agents.grantsHint')}</p>
                 </div>
-              ))}
-            </div>
-            {form.starters.length < MAX_STARTERS ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                icon={<PlusIcon size={13} />}
-                onClick={addStarter}
-              >
-                {t('agents.addStarter')}
-              </Button>
-            ) : null}
-            {errors.starters ? <p className="field-error">{errors.starters}</p> : null}
-          </section>
+                <Button variant="secondary" size="sm" onClick={() => setShareOpen(true)}>
+                  {t('agents.manageSharing')}
+                </Button>
+              </div>
+            </section>
+          ) : null}
 
           <section id="ag-advanced" className="ag-section">
             <header className="ag-section-head">
@@ -813,10 +1021,11 @@ export default function AgentEditor({
                 checked={form.asks}
                 onChange={(checked) => patch({ asks: checked })}
                 label={t('agents.asks')}
+                disabled={readOnly}
               />
             </div>
 
-            {agentId && agent ? (
+            {agentId && agent && !readOnly ? (
               <div className="ag-danger">
                 <div className="ag-switch-text">
                   <p className="ag-danger-title">{t('agents.delete')}</p>
@@ -857,8 +1066,18 @@ export default function AgentEditor({
           </>
         }
       >
-        <p className="ag-modal-name">{agent?.name}</p>
+        <p className="ag-modal-name">
+          {agent ? localizedText(agent.name, agent.defaultLocale, locale) : ''}
+        </p>
       </Modal>
+
+      {agentId && agent && !readOnly ? (
+        <ShareAgentDialog
+          agent={agent}
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+        />
+      ) : null}
     </div>
   )
 }
