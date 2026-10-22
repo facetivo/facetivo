@@ -1,8 +1,9 @@
 import { ChevronRightIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { Field, IconButton, Input } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
-import { catalogs, locales } from '@console/i18n/locales'
+import type { Locale } from '@console/i18n/locales'
 import type { DatasetMeasure } from '@console/types'
+import { ContentLanguageTabs } from './ContentLanguageTabs'
 
 /**
  * A dataset's measures.
@@ -14,14 +15,20 @@ import type { DatasetMeasure } from '@console/types'
 export function MeasureTable({
   measures,
   expanded,
+  contentLocale,
+  defaultLocale,
   onChange,
+  onContentLocale,
   onExpand,
   onAdd,
   onRemove,
 }: {
   measures: DatasetMeasure[]
   expanded: number | null
+  contentLocale: Locale
+  defaultLocale: Locale
   onChange: (index: number, patch: Partial<DatasetMeasure>) => void
+  onContentLocale: (next: Locale) => void
   onExpand: (index: number | null) => void
   onAdd: () => void
   onRemove: (index: number) => void
@@ -108,47 +115,61 @@ export function MeasureTable({
                         />
                       </Field>
 
+                      {/* Which language the name and the description below are written in.
+                          Below the tags because those read the same in every language. */}
+                      <ContentLanguageTabs
+                        value={contentLocale}
+                        defaultLocale={defaultLocale}
+                        onChange={onContentLocale}
+                        written={(language) =>
+                          Boolean(
+                            measure.labels?.[language]?.trim() ||
+                              measure.description?.[language]?.trim(),
+                          )
+                        }
+                      />
+
+                      {/* What a reader sees over the number. A measure is selected under its name
+                          as often as a column is, so it needs the same answer. */}
+                      <Field
+                        label={t('datasets.displayName')}
+                        htmlFor={`measure-label-${contentLocale}-${index}`}
+                      >
+                        <Input
+                          id={`measure-label-${contentLocale}-${index}`}
+                          value={measure.labels?.[contentLocale] ?? ''}
+                          placeholder={measure.name}
+                          onChange={(event) =>
+                            onChange(index, {
+                              labels: { ...measure.labels, [contentLocale]: event.target.value },
+                            })
+                          }
+                          spellCheck={false}
+                        />
+                      </Field>
+
                       <div className="span-2">
                         <Field
                           label={t('datasets.measureDescription')}
-                          htmlFor={`measure-description-${index}`}
+                          htmlFor={`measure-description-${contentLocale}-${index}`}
                         >
                           <textarea
-                            id={`measure-description-${index}`}
+                            id={`measure-description-${contentLocale}-${index}`}
                             className="text-area"
                             rows={2}
-                            value={measure.description}
-                            onChange={(event) =>
-                              onChange(index, { description: event.target.value })
-                            }
-                            spellCheck={false}
-                          />
-                        </Field>
-                      </div>
-
-                      {/* What a reader sees over the number, one field per interface language. A
-                          measure is selected under its name as often as a column is, so it needs
-                          the same answer. */}
-                      {locales.map((language, at) => (
-                        <Field
-                          key={language}
-                          label={`${t('datasets.displayName')} · ${catalogs[language].name}`}
-                          htmlFor={`measure-label-${language}-${index}`}
-                          hint={at === 0 ? t('datasets.displayNameHint') : undefined}
-                        >
-                          <Input
-                            id={`measure-label-${language}-${index}`}
-                            value={measure.labels?.[language] ?? ''}
-                            placeholder={measure.name}
+                            value={measure.description?.[contentLocale] ?? ''}
                             onChange={(event) =>
                               onChange(index, {
-                                labels: { ...measure.labels, [language]: event.target.value },
+                                description: {
+                                  ...measure.description,
+                                  [contentLocale]: event.target.value,
+                                },
                               })
                             }
                             spellCheck={false}
                           />
                         </Field>
-                      ))}
+                      </div>
                     </div>
                   </td>
                 </tr>

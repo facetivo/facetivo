@@ -80,6 +80,21 @@ type measureShape struct {
 	Tags        []string          `json:"tags,omitempty"`
 }
 
+// oneDescription is the description a question works from. A model reads one language, so the map
+// is resolved before it is handed over: the dataset's default language, then whatever is written if
+// that one is empty. Sending the map would invite a question to answer in both.
+func oneDescription(text map[string]string, defaultLocale string) string {
+	if value := localizedText(text, defaultLocale, defaultLocale); value != "" {
+		return value
+	}
+	for _, locale := range domain.ContentLocales {
+		if value := text[locale]; value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
 func shapeOf(item *domain.Dataset) datasetShape {
 	shape := datasetShape{
 		Slug:          item.Slug,
@@ -97,7 +112,7 @@ func shapeOf(item *domain.Dataset) datasetShape {
 			Filter:      column.Filterable,
 			Aggregate:   column.Aggregatable,
 			Time:        column.Temporal,
-			Description: column.Description,
+			Description: oneDescription(column.Description, item.DefaultLocale),
 			Labels:      column.Labels,
 			Tags:        column.Tags,
 		})
@@ -105,7 +120,7 @@ func shapeOf(item *domain.Dataset) datasetShape {
 	for _, measure := range item.Measures {
 		shape.Measures = append(shape.Measures, measureShape{
 			Name:        measure.Name,
-			Description: measure.Description,
+			Description: oneDescription(measure.Description, item.DefaultLocale),
 			Labels:      measure.Labels,
 			Tags:        measure.Tags,
 		})
