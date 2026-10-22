@@ -31,7 +31,11 @@ type Dataset struct {
 	Table       string `json:"table"`
 	Statement   string `json:"statement"`
 	Description string `json:"description"`
-	Enabled     bool   `json:"enabled"`
+	// DefaultLocale is the language the columns' labels are written in by default, and therefore
+	// what a reader whose own language has no label falls back to. It is the same idea as an
+	// agent's default locale: a real language, visible and editable, rather than a '*' bucket.
+	DefaultLocale string `json:"defaultLocale"`
+	Enabled       bool   `json:"enabled"`
 	// Restricted decides who may query this dataset, on top of who may reach the connection.
 	Restricted bool  `json:"restricted"`
 	Version    int64 `json:"version"`
@@ -96,6 +100,11 @@ type DatasetColumn struct {
 	Format json.RawMessage `json:"format"`
 
 	Description string `json:"description"`
+	// Labels is this column's display name per interface language: what a table prints over it and
+	// what a panel prints when it draws it. The name above stays the machine's — an expression is
+	// written with it and a question refers to it — so a label is never a rename, and a column with
+	// no label in the reader's language prints its name.
+	Labels map[string]string `json:"labels,omitempty"`
 	// Tags are free-form labels a reader or a model browses by: 'currency', 'pii', 'revenue'.
 	Tags     []string `json:"tags"`
 	Position int      `json:"position"`
@@ -104,11 +113,14 @@ type DatasetColumn struct {
 // DatasetMeasure is an aggregation over the dataset's own columns — SUM(amount * fx_rate), not a
 // column. The name is what a question calls it; the expression is what the engine runs.
 type DatasetMeasure struct {
-	Name        string   `json:"name"`
-	Expression  string   `json:"expression"`
-	Description string   `json:"description"`
-	Tags        []string `json:"tags"`
-	Position    int      `json:"position"`
+	Name       string `json:"name"`
+	Expression string `json:"expression"`
+	// Labels is the display name per language, for the same reason a column has one: an answer
+	// carries `sum_amount` and a reader should read "Revenue".
+	Labels      map[string]string `json:"labels,omitempty"`
+	Description string            `json:"description"`
+	Tags        []string          `json:"tags"`
+	Position    int               `json:"position"`
 }
 
 // DatasetSummary is what a listing says about one dataset: enough to choose it, and nothing that

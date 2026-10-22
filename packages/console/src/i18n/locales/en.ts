@@ -688,6 +688,12 @@ export const en = {
   'datasets.previewRows': "rows",
   'datasets.previewTruncated': "Showing the first 20 rows.",
   'datasets.tags': "Tags",
+  'datasets.displayName': "Display name",
+  'datasets.displayNameHint':
+    "Printed over this column in an answer. Left empty, its name is used.",
+  'datasets.contentLanguage': "Content language",
+  'datasets.contentLanguageHint':
+    "The language the display names are written in. A reader whose language has none falls back to it.",
   'datasets.columnDescription': "Description",
   'datasets.measureProperties': "Measure properties",
   'datasets.measureDescription': "Description",

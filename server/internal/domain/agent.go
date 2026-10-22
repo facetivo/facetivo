@@ -8,6 +8,10 @@ import "time"
 // can write.
 var ContentLocales = []string{"en", "zh"}
 
+// DefaultContentLocale is the language authored content is written in when nobody says otherwise:
+// the platform's own interface default, and what the database columns default to.
+const DefaultContentLocale = "en"
+
 func IsContentLocale(locale string) bool {
 	for _, supported := range ContentLocales {
 		if locale == supported {

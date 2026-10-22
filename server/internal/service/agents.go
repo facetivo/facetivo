@@ -303,20 +303,25 @@ func (s *AgentService) normalize(ctx context.Context, in AgentInput,
 		if current != nil && current.DefaultLocale != "" {
 			defaultLocale = current.DefaultLocale
 		} else {
-			defaultLocale = "en"
+			defaultLocale = domain.DefaultContentLocale
 		}
 	}
 	if !domain.IsContentLocale(defaultLocale) {
 		fields["defaultLocale"] = "Pick one of the interface languages this build supports."
 	}
 
-	name := normalizeContentMap(in.Name, maxAgentNameRunes, fields, "name")
+	name, problem := normalizeContentMap(in.Name, maxAgentNameRunes)
+	if problem != "" {
+		fields["name"] = problem
+	}
 	if name[defaultLocale] == "" {
 		fields["name"] = "Give the agent a name in its default language."
 	}
 
-	description := normalizeContentMap(in.Description, maxAgentDescriptionRunes,
-		fields, "description")
+	description, problem := normalizeContentMap(in.Description, maxAgentDescriptionRunes)
+	if problem != "" {
+		fields["description"] = problem
+	}
 	systemPrompt := strings.TrimSpace(in.SystemPrompt)
 	if len([]rune(systemPrompt)) > maxAgentPromptRunes {
 		fields["systemPrompt"] = fmt.Sprintf("Keep the instructions under %d characters.",
@@ -489,8 +494,11 @@ func (s *AgentService) normalize(ctx context.Context, in AgentInput,
 
 // normalizeContentMap trims a language map and drops empty values. A language this build does not
 // show is a validation error rather than silently stored content nobody can edit.
-func normalizeContentMap(input map[string]string, maxRunes int,
-	fields map[string]string, field string) map[string]string {
+//
+// The problem comes back as a sentence instead of being written into a field map, because the
+// caller is the one that knows what else to say about it: an agent's name is a field of the form,
+// and one column's display names are a line in a list of forty.
+func normalizeContentMap(input map[string]string, maxRunes int) (map[string]string, string) {
 	values := make(map[string]string, len(input))
 	for rawLocale, rawText := range input {
 		locale := strings.ToLower(strings.TrimSpace(rawLocale))
@@ -499,16 +507,14 @@ func normalizeContentMap(input map[string]string, maxRunes int,
 			continue
 		}
 		if !domain.IsContentLocale(locale) {
-			fields[field] = "Write this in one of the interface languages this build supports."
-			continue
+			return nil, "Write this in one of the interface languages this build supports."
 		}
 		if len([]rune(text)) > maxRunes {
-			fields[field] = fmt.Sprintf("Keep each language version under %d characters.", maxRunes)
-			continue
+			return nil, fmt.Sprintf("Keep each language version under %d characters.", maxRunes)
 		}
 		values[locale] = text
 	}
-	return values
+	return values, ""
 }
 
 // localizedText is the reader's view of a content map: exact language, then its base tag, then the

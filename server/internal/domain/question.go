@@ -17,8 +17,8 @@ package domain
 // which columns an answer is allowed to expose.
 type Question struct {
 	// Select is what the answer carries, in the order it carries it. Each entry is an expression
-	// and the name it goes under; that name is what a group position can point at.
-	Select []Select `json:"select" desc:"What the answer carries, in order. Each entry is an expression and the name it goes under."`
+	// and the key it goes under; that key is what a group position, an order and a drawing point at.
+	Select []Select `json:"select" desc:"What the answer carries, in order. Each entry is an expression and the key it goes under."`
 	// From is where the rows come from: a dataset, or another question read as a subquery.
 	From Source `json:"from" desc:"Where the rows come from."`
 	// Joins are answers looked up from this one. Each must contribute at most one row per row here,
@@ -41,9 +41,22 @@ type Question struct {
 }
 
 // Select is one entry of the select list.
+//
+// Key is the name the answer carries this under, and it is the only thing anything downstream
+// refers to: a group position points at the entry, an order may name it, and a drawing names it as
+// the axis or as the value. It is also the alias the SQL is written with — one name rather than a
+// name and a label that can disagree.
+//
+// Left out it is the column's own name, because that is already unique and already the name a
+// question wrote. What is not left out is a computed entry: `sum(amount)` has no name of its own,
+// and a platform that invented one (`expr_1`) would be inventing a name nothing can refer back to.
 type Select struct {
 	Expr Expr   `json:"expr" desc:"What this entry is."`
-	As   string `json:"as" desc:"The name the answer carries it under, which is also what a group position and an order entry point at."`
+	Key  string `json:"key,omitempty" desc:"The name the answer carries it under, and what a group position, an order entry and a drawing refer to. Defaults to the column's own name; required for an expression that has none."`
+	// As is what Key used to be called. Read when Key is empty and written by nothing, so a question
+	// written before keys existed — in a saved note, in a reply somebody is still reading — keeps
+	// meaning what it meant.
+	As string `json:"as,omitempty" desc:"The old spelling of key. Write key instead."`
 }
 
 // Source is a dataset, or a question whose answer stands in for one. At most one of the two is set.

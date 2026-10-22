@@ -609,6 +609,11 @@ export interface DatasetColumn {
   format: Record<string, unknown>
   aggregatable: boolean
   description: string
+  /**
+   * The column's display name per language. The name above stays the machine's — an expression is
+   * written with it and a question refers to it — so a label is never a rename.
+   */
+  labels?: Record<string, string>
   /** Free-form labels: 'currency', 'pii', 'revenue'. */
   tags?: string[]
   position: number
@@ -618,6 +623,8 @@ export interface DatasetMeasure {
   name: string
   expression: string
   description: string
+  /** The measure's display name per language, for the same reason a column has one. */
+  labels?: Record<string, string>
   tags?: string[]
   position: number
 }
@@ -632,6 +639,11 @@ export interface Dataset {
   table: string
   statement: string
   description: string
+  /**
+   * The language the columns' display names are written in, and what a reader whose own language
+   * has none falls back to.
+   */
+  defaultLocale: string
   enabled: boolean
   restricted: boolean
   version: number
@@ -668,8 +680,44 @@ export interface DatasetPayload {
   table?: string
   statement?: string
   description?: string
+  /** The language the display names are written in; left out means the platform's default. */
+  defaultLocale?: string
   enabled?: boolean
   restricted?: boolean
   columns: DatasetColumn[]
   measures: DatasetMeasure[]
+}
+
+/** One column as a question author sees it: what it may be used for, and what it is called. */
+export interface DatasetColumnShape {
+  name: string
+  type: string
+  show: boolean
+  filter: boolean
+  aggregate: boolean
+  time: boolean
+  description?: string
+  labels?: Record<string, string>
+  tags?: string[]
+}
+
+/** A measure as a question author sees it. */
+export interface DatasetMeasureShape {
+  name: string
+  description?: string
+  labels?: Record<string, string>
+  tags?: string[]
+}
+
+/**
+ * A dataset without its rows' location: the columns by the name a question writes, and the display
+ * name each carries. It is what a drawing reads before it knows what to put over a column.
+ */
+export interface DatasetShape {
+  slug: string
+  name: string
+  description?: string
+  defaultLocale: string
+  columns: DatasetColumnShape[]
+  measures: DatasetMeasureShape[]
 }

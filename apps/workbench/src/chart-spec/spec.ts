@@ -10,14 +10,15 @@
 // somebody made, not something a layout algorithm should guess.
 
 import { parse as parseYaml } from 'yaml'
+import { selectionKeys, type Localized } from './text'
 
 export type ChartKind = 'table' | 'number' | 'line' | 'bar'
 
 export interface ChartViz {
   kind: ChartKind
-  /** The column read along the bottom. Required by a line or a bar. */
+  /** The key read along the bottom. Required by a line or a bar. */
   x?: string
-  /** The column read as the value. Required by a line or a bar. */
+  /** The key read as the value. Required by a line or a bar. */
   y?: string
 }
 
@@ -29,10 +30,18 @@ export interface ChartPanel {
   question: Record<string, unknown>
   viz: ChartViz
   /**
+   * What to print over a column, by the key the answer carries it under.
+   *
+   * A dataset column already has a display name, and a panel that uses it needs nothing here. This
+   * is for the keys the dataset cannot name — a computed `sum(amount)`, a band, a literal — where
+   * the alternative would be `revenue` or `expr_1` printed over a number.
+   */
+  labels?: Record<string, Localized>
+  /**
    * What the panel is called. A reply has a title already — the sentence above the fence — so
    * this is left out there; a dashboard panel has nothing above it, so this is its name.
    */
-  title?: string
+  title?: Localized
   /** How many shares of its row the panel takes. Only a panel in a row has one. */
   span?: number
 }
@@ -108,8 +117,16 @@ function parsePanel(
     return { problem: `${where}\`question\` is the question to ask, written as an object` }
   }
 
-  const viz = readViz(value.viz, where)
+  // What the answer will carry, as far as the question says. A name is checked against these
+  // rather than against the answer, because the fence is read before any database is asked
+  // anything: a typo is a sentence now, not a card that fails to draw later.
+  const keys = selectionKeys(question)
+
+  const viz = readViz(value.viz, keys, where)
   if ('problem' in viz) return { problem: viz.problem }
+
+  const labels = readLabels(value.labels, keys, where)
+  if ('problem' in labels) return { problem: labels.problem }
 
   const title = readTitle(value.title, where)
   if ('problem' in title) return { problem: title.problem }
@@ -118,12 +135,23 @@ function parsePanel(
   if ('problem' in span) return { problem: span.problem }
 
   return {
-    panel: { dataset: dataset.trim(), question, viz: viz.viz, title: title.text, span: span.span },
+    panel: {
+      dataset: dataset.trim(),
+      question,
+      viz: viz.viz,
+      labels: labels.labels,
+      title: title.text,
+      span: span.span,
+    },
   }
 }
 
 // Left out is a table: the answer a number arrived in, before anybody decided how to draw it.
-function readViz(value: unknown, where: string): { viz: ChartViz } | { problem: string } {
+function readViz(
+  value: unknown,
+  keys: string[],
+  where: string,
+): { viz: ChartViz } | { problem: string } {
   if (value === undefined) return { viz: { kind: 'table' } }
   if (!isObject(value)) return { problem: `${where}\`viz\` is an object, or left out for a table` }
 
@@ -133,31 +161,92 @@ function readViz(value: unknown, where: string): { viz: ChartViz } | { problem: 
   }
   const chart = (kind ?? 'table') as ChartKind
 
-  const x = readName(value.x)
+  const x = readKey(value.x, keys)
   if ('problem' in x) return { problem: `${where}\`viz.x\` ${x.problem}` }
-  const y = readName(value.y)
+  const y = readKey(value.y, keys)
   if ('problem' in y) return { problem: `${where}\`viz.y\` ${y.problem}` }
 
   if ((chart === 'line' || chart === 'bar') && (!x.name || !y.name)) {
     return {
-      problem: `${where}a line or a bar needs \`viz.x\` and \`viz.y\`: which column is the axis, which is the value`,
+      problem: `${where}a line or a bar needs \`viz.x\` and \`viz.y\`: which key is the axis, which is the value`,
     }
   }
   return { viz: { kind: chart, x: x.name, y: y.name } }
 }
 
-function readName(value: unknown): { name?: string } | { problem: string } {
+// A drawing names a key, not a column: what it reads has to be one of the things the answer carries,
+// which is what `select[i].key` says.
+function readKey(value: unknown, keys: string[]): { name?: string } | { problem: string } {
   if (value === undefined) return {}
-  if (typeof value !== 'string') return { problem: 'is the name of a column, as a string' }
+  if (typeof value !== 'string') return { problem: 'is the key of a selection, as a string' }
+  if (keys.length > 0 && !keys.includes(value)) {
+    return { problem: `is not a key in \`select\`: ${keys.join(', ')}` }
+  }
   return { name: value }
 }
 
-function readTitle(value: unknown, where: string): { text?: string } | { problem: string } {
+// One header per key the dataset cannot name itself. The keys are checked against the question, so
+// a label for something the answer does not carry is a sentence rather than a line nobody sees.
+function readLabels(
+  value: unknown,
+  keys: string[],
+  where: string,
+): { labels?: Record<string, Localized> } | { problem: string } {
   if (value === undefined) return {}
-  if (typeof value !== 'string') {
-    return { problem: `${where}\`title\` is a line of text, or left out` }
+  if (!isObject(value)) {
+    return {
+      problem: `${where}\`labels\` maps a key in \`select\` to the text printed over it`,
+    }
   }
-  return { text: value.trim() || undefined }
+
+  const labels: Record<string, Localized> = {}
+  for (const [key, raw] of Object.entries(value)) {
+    if (keys.length > 0 && !keys.includes(key)) {
+      return {
+        problem: `${where}\`labels.${key}\` is not a key in \`select\`: ${keys.join(', ')}`,
+      }
+    }
+    const text = readLocalized(raw, `\`labels.${key}\``, where)
+    if ('problem' in text) return { problem: text.problem }
+    if (text.text !== undefined) labels[key] = text.text
+  }
+  return Object.keys(labels).length > 0 ? { labels } : {}
+}
+
+// The tag a language map is keyed by: the same tags the interface uses, which are the interface's
+// business rather than this parser's — a fence may name a language this build has no catalogue for,
+// and it is read by whoever does.
+const TAG = /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/
+
+function readLocalized(
+  value: unknown,
+  name: string,
+  where: string,
+): { text?: Localized } | { problem: string } {
+  if (typeof value === 'string') return { text: value.trim() || undefined }
+  if (!isObject(value)) {
+    return { problem: `${where}${name} is a line of text, or one per language` }
+  }
+
+  const byLanguage: Record<string, string> = {}
+  for (const [tag, raw] of Object.entries(value)) {
+    if (!TAG.test(tag)) {
+      return { problem: `${where}${name}: ${tag} is not a language tag — write en, zh or zh-CN` }
+    }
+    if (typeof raw !== 'string') {
+      return { problem: `${where}${name}.${tag} is a line of text` }
+    }
+    const text = raw.trim()
+    if (text) byLanguage[tag] = text
+  }
+  return Object.keys(byLanguage).length > 0 ? { text: byLanguage } : {}
+}
+
+function readTitle(value: unknown, where: string): { text?: Localized } | { problem: string } {
+  if (value === undefined) return {}
+  const text = readLocalized(value, '`title`', where)
+  if ('problem' in text) return text
+  return { text: text.text }
 }
 
 // A share of a row, not a column of a page: two panels at 2 and 1 split their line two to one, and

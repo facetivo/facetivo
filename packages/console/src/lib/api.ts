@@ -20,6 +20,7 @@ import type {
   DatasetPreview,
   DatasetAnswer,
   DatasetPayload,
+  DatasetShape,
   DatasourceGrant,
   Dialect,
   Group,
@@ -323,8 +324,12 @@ export const api = {
       }),
     }),
 
-  datasetGrants: (id: string) => request<{ grants: DatasourceGrant[] }>(`/datasets/${id}/grants`),
+  // What a drawing reads before it knows what to put over a column: the columns by the name a
+  // question writes, and the display name each carries. The answer only carries keys.
+  datasetShape: (slug: string) =>
+    request<{ dataset: DatasetShape }>(`/datasets/${encodeURIComponent(slug)}/shape`),
 
+  datasetGrants: (id: string) => request<{ grants: DatasourceGrant[] }>(`/datasets/${id}/grants`),
   setDatasetGrants: (id: string, grants: DatasourceGrant[]) =>
     request<{ grants: DatasourceGrant[] }>(`/datasets/${id}/grants`, {
       method: 'PUT',

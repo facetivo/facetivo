@@ -214,14 +214,14 @@ func whens(arms ...domain.When) domain.Expr {
 	return domain.Expr{Kind: domain.ExprCase, Whens: arms}
 }
 
-// selectOne is the smallest answer: one expression under one name.
-func selectOne(expr domain.Expr, as string) []domain.Select {
-	return []domain.Select{{Expr: expr, As: as}}
+// selectOne is the smallest answer: one expression under one key.
+func selectOne(expr domain.Expr, key string) []domain.Select {
+	return []domain.Select{{Expr: expr, Key: key}}
 }
 
 // over is a question with one source and one selection.
-func over(dataset string, expr domain.Expr, as string) domain.Question {
-	return domain.Question{Select: selectOne(expr, as), From: domain.Source{Dataset: dataset}}
+func over(dataset string, expr domain.Expr, key string) domain.Question {
+	return domain.Question{Select: selectOne(expr, key), From: domain.Source{Dataset: dataset}}
 }
 
 // joined is a join onto `cohorts`, named `as` and matched on the key both sides hold. It carries the
@@ -231,8 +231,8 @@ func joined(as string) domain.Join {
 		As: as,
 		Source: domain.Source{Query: &domain.Question{
 			Select: []domain.Select{
-				{Expr: column("user_id"), As: "user_id"},
-				{Expr: column("cohort"), As: "cohort"},
+				{Expr: column("user_id"), Key: "user_id"},
+				{Expr: column("cohort"), Key: "cohort"},
 			},
 			From:  domain.Source{Dataset: "cohorts"},
 			Group: []int{1, 2},
@@ -255,8 +255,8 @@ func TestSelection(t *testing.T) {
 		want := "SELECT status AS status, sum(amount) AS revenue FROM public.orders GROUP BY 1 LIMIT 1000"
 		got := statement(t, domain.Question{
 			Select: []domain.Select{
-				{Expr: column("status"), As: "status"},
-				{Expr: measure("revenue"), As: "revenue"},
+				{Expr: column("status"), Key: "status"},
+				{Expr: measure("revenue"), Key: "revenue"},
 			},
 			From:  domain.Source{Dataset: "orders"},
 			Group: []int{1},
@@ -272,8 +272,8 @@ func TestSelection(t *testing.T) {
 		want := "SELECT id AS id, status AS status FROM public.orders LIMIT 1000"
 		got := statement(t, domain.Question{
 			Select: []domain.Select{
-				{Expr: column("id"), As: "id"},
-				{Expr: column("status"), As: "status"},
+				{Expr: column("id"), Key: "id"},
+				{Expr: column("status"), Key: "status"},
 			},
 			From: domain.Source{Dataset: "orders"},
 		})
@@ -354,31 +354,67 @@ func TestSelectionRefusals(t *testing.T) {
 	})
 
 	t.Run("a name an answer cannot carry", func(t *testing.T) {
-		expects(t, over("orders", column("status"), "not a name"), "select[0].as",
+		expects(t, over("orders", column("status"), "not a name"), "select[0].key",
 			"is not a name an answer can carry")
 	})
 
-	t.Run("an empty name", func(t *testing.T) {
-		expects(t, over("orders", column("status"), ""), "select[0].as", "is not a name")
+	t.Run("a column selected under no key at all", func(t *testing.T) {
+		// A column's own name is the key, so leaving it out is not an omission — it is the ordinary
+		// case, and the answer carries the name the question wrote.
+		got := statement(t, over("orders", column("status"), ""))
+		if got != "SELECT status AS status FROM public.orders LIMIT 1000" {
+			t.Errorf("got %s", got)
+		}
 	})
 
-	t.Run("two selections under one name", func(t *testing.T) {
-		// Legal SQL, unreadable answer: the name is how a group position, an order and a joined
-		// caller each point at one of them.
+	t.Run("a value with no name of its own", func(t *testing.T) {
+		// `sum(amount)` is not a column: there is nothing to default the key to, and an invented
+		// one (`expr_1`) would be a name nothing could refer back to.
+		expects(t, over("orders", call("sum", column("amount")), ""), "select[0].key",
+			"has no name of its own")
+	})
+
+	t.Run("the old spelling of a key", func(t *testing.T) {
+		// A question written before keys existed is still read: `as` is what the field was called,
+		// and a note or a reply holding one keeps meaning what it meant.
+		want := "SELECT sum(amount) AS revenue FROM public.orders LIMIT 1000"
+		got := statement(t, domain.Question{
+			Select: []domain.Select{{Expr: call("sum", column("amount")), As: "revenue"}},
+			From:   domain.Source{Dataset: "orders"},
+		})
+		if got != want {
+			t.Errorf("got\n  %s\nwant\n  %s", got, want)
+		}
+	})
+
+	t.Run("a key wins over the old spelling", func(t *testing.T) {
+		want := "SELECT sum(amount) AS revenue FROM public.orders LIMIT 1000"
+		got := statement(t, domain.Question{
+			Select: []domain.Select{{Expr: call("sum", column("amount")), Key: "revenue", As: "total"}},
+			From:   domain.Source{Dataset: "orders"},
+		})
+		if got != want {
+			t.Errorf("got\n  %s\nwant\n  %s", got, want)
+		}
+	})
+
+	t.Run("two selections under one key", func(t *testing.T) {
+		// Legal SQL, unreadable answer: the key is how a group position, an order and a drawing each
+		// point at one of them.
 		expects(t, domain.Question{
 			Select: []domain.Select{
-				{Expr: column("id"), As: "same"},
-				{Expr: column("status"), As: "same"},
+				{Expr: column("id"), Key: "same"},
+				{Expr: column("status"), Key: "same"},
 			},
 			From: domain.Source{Dataset: "orders"},
-		}, "select.as", "names more than one selection")
+		}, "select[1].key", "names more than one selection")
 	})
 
 	t.Run("a value that is not grouped", func(t *testing.T) {
 		expects(t, domain.Question{
 			Select: []domain.Select{
-				{Expr: column("status"), As: "status"},
-				{Expr: measure("revenue"), As: "revenue"},
+				{Expr: column("status"), Key: "status"},
+				{Expr: measure("revenue"), Key: "revenue"},
 			},
 			From: domain.Source{Dataset: "orders"},
 		}, "select", "not grouped by")
@@ -395,8 +431,8 @@ func TestSelectionRefusals(t *testing.T) {
 	t.Run("a group position that is a number", func(t *testing.T) {
 		expects(t, domain.Question{
 			Select: []domain.Select{
-				{Expr: column("status"), As: "status"},
-				{Expr: measure("revenue"), As: "revenue"},
+				{Expr: column("status"), Key: "status"},
+				{Expr: measure("revenue"), Key: "revenue"},
 			},
 			From:  domain.Source{Dataset: "orders"},
 			Group: []int{2},
@@ -547,8 +583,8 @@ func TestColumnFlags(t *testing.T) {
 	t.Run("a group position is a result, so it is held to the same flag", func(t *testing.T) {
 		got := statement(t, domain.Question{
 			Select: []domain.Select{
-				{Expr: column("status"), As: "status"},
-				{Expr: measure("revenue"), As: "revenue"},
+				{Expr: column("status"), Key: "status"},
+				{Expr: measure("revenue"), Key: "revenue"},
 			},
 			From:  domain.Source{Dataset: "orders"},
 			Group: []int{1},
@@ -841,8 +877,8 @@ func TestWhereAndHaving(t *testing.T) {
 	t.Run("where narrows rows and having narrows groups", func(t *testing.T) {
 		got := statement(t, domain.Question{
 			Select: []domain.Select{
-				{Expr: column("status"), As: "status"},
-				{Expr: measure("revenue"), As: "revenue"},
+				{Expr: column("status"), Key: "status"},
+				{Expr: measure("revenue"), Key: "revenue"},
 			},
 			From:  domain.Source{Dataset: "orders"},
 			Group: []int{1},
@@ -886,8 +922,8 @@ func TestOrder(t *testing.T) {
 		// The selection is `substr(…) AS month`; the order says `month` rather than recomputing it.
 		got := statement(t, domain.Question{
 			Select: []domain.Select{
-				{Expr: by("day", "month"), As: "month"},
-				{Expr: measure("revenue"), As: "revenue"},
+				{Expr: by("day", "month"), Key: "month"},
+				{Expr: measure("revenue"), Key: "revenue"},
 			},
 			From:  domain.Source{Dataset: "orders"},
 			Group: []int{1},
@@ -921,8 +957,8 @@ func TestOrder(t *testing.T) {
 		// An engine reads an output name before an input one, and so does this.
 		got := statement(t, domain.Question{
 			Select: []domain.Select{
-				{Expr: literal(datasource.TypeNumber, "1"), As: "status"},
-				{Expr: measure("revenue"), As: "revenue"},
+				{Expr: literal(datasource.TypeNumber, "1"), Key: "status"},
+				{Expr: measure("revenue"), Key: "revenue"},
 			},
 			From:  domain.Source{Dataset: "orders"},
 			Group: []int{1},
@@ -981,9 +1017,9 @@ func TestJoins(t *testing.T) {
 	base := func(join domain.Join) domain.Question {
 		return domain.Question{
 			Select: []domain.Select{
-				{Expr: column("status"), As: "status"},
-				{Expr: on(join.As, "cohort"), As: "cohort"},
-				{Expr: measure("revenue"), As: "revenue"},
+				{Expr: column("status"), Key: "status"},
+				{Expr: on(join.As, "cohort"), Key: "cohort"},
+				{Expr: measure("revenue"), Key: "revenue"},
 			},
 			From:  domain.Source{Dataset: "orders", As: "o"},
 			Joins: []domain.Join{join},
@@ -1086,7 +1122,7 @@ func TestJoins(t *testing.T) {
 
 	t.Run("a joined question that is itself wrong says where", func(t *testing.T) {
 		join := joined("c")
-		join.Source.Query.Select = []domain.Select{{Expr: column("nope"), As: "nope"}}
+		join.Source.Query.Select = []domain.Select{{Expr: column("nope"), Key: "nope"}}
 		join.Source.Query.Group = []int{1}
 		if got := refusal(t, base(join)); !strings.Contains(got["joins"], "source.select[0]") {
 			t.Errorf("got %v", got)
@@ -1098,16 +1134,16 @@ func TestJoins(t *testing.T) {
 		// aggregates is a value like any other.
 		join := joined("c")
 		join.Source.Query.Select = []domain.Select{
-			{Expr: column("cohort"), As: "cohort"},
-			{Expr: call("count"), As: "n"},
+			{Expr: column("cohort"), Key: "cohort"},
+			{Expr: call("count"), Key: "n"},
 		}
 		join.Source.Query.Group = []int{1}
 		join.On = binary(domain.OpEq, column("status"), on("c", "cohort"))
 		question := base(join)
 		question.Select = []domain.Select{
-			{Expr: column("status"), As: "status"},
-			{Expr: on("c", "n"), As: "cohort_size"},
-			{Expr: measure("revenue"), As: "revenue"},
+			{Expr: column("status"), Key: "status"},
+			{Expr: on("c", "n"), Key: "cohort_size"},
+			{Expr: measure("revenue"), Key: "revenue"},
 		}
 		if got := statement(t, question); !strings.Contains(got, "c.n AS cohort_size") {
 			t.Errorf("got %s", got)
@@ -1129,7 +1165,7 @@ func TestJoins(t *testing.T) {
 		question := base(joined("c"))
 		expression := on("c", "cohort")
 		expression.Grain = "month"
-		question.Select[1] = domain.Select{Expr: expression, As: "cohort"}
+		question.Select[1] = domain.Select{Expr: expression, Key: "cohort"}
 		if got := refusal(t, question); !strings.Contains(got["select[1]"], "is not a column of this dataset") {
 			t.Errorf("got %v", got)
 		}
@@ -1245,9 +1281,9 @@ func TestDialects(t *testing.T) {
 	// case of its own below.
 	question := domain.Question{
 		Select: []domain.Select{
-			{Expr: by("created_at", "month"), As: "month"},
-			{Expr: call("count_distinct", column("id")), As: "buyers"},
-			{Expr: call("percentile", column("amount"), literal(datasource.TypeNumber, "0.9")), As: "p90"},
+			{Expr: by("created_at", "month"), Key: "month"},
+			{Expr: call("count_distinct", column("id")), Key: "buyers"},
+			{Expr: call("percentile", column("amount"), literal(datasource.TypeNumber, "0.9")), Key: "p90"},
 		},
 		From: domain.Source{Dataset: "orders"},
 	}
@@ -1486,8 +1522,8 @@ func TestEveryJoinKind(t *testing.T) {
 		join.Kind = kind
 		question := domain.Question{
 			Select: []domain.Select{
-				{Expr: column("status"), As: "status"},
-				{Expr: on("c", "cohort"), As: "cohort"},
+				{Expr: column("status"), Key: "status"},
+				{Expr: on("c", "cohort"), Key: "cohort"},
 			},
 			From:  domain.Source{Dataset: "orders", As: "o"},
 			Joins: []domain.Join{join},
@@ -1590,7 +1626,7 @@ var clauses = []clauseCase{
 		name: "group",
 		build: func(expr domain.Expr) domain.Question {
 			return domain.Question{
-				Select: []domain.Select{{Expr: expr, As: "value"}, {Expr: call("count"), As: "n"}},
+				Select: []domain.Select{{Expr: expr, Key: "value"}, {Expr: call("count"), Key: "n"}},
 				From:   domain.Source{Dataset: "grid"},
 				Group:  []int{1},
 			}
@@ -1902,8 +1938,8 @@ func TestADerivedValueIsADeclaredColumn(t *testing.T) {
 	t.Run("and it can be narrowed and sorted like any label", func(t *testing.T) {
 		statement, fields := resolveWith(t, datasource.PostgreSQL, datasets, domain.Question{
 			Select: []domain.Select{
-				{Expr: column("size"), As: "size"},
-				{Expr: call("count"), As: "n"},
+				{Expr: column("size"), Key: "size"},
+				{Expr: call("count"), Key: "n"},
 			},
 			From:  domain.Source{Dataset: "orders"},
 			Group: []int{1},
@@ -2005,8 +2041,8 @@ func TestIdentifiersAreQuoted(t *testing.T) {
 
 	question := domain.Question{
 		Select: []domain.Select{
-			{Expr: column("groups"), As: "groups"},
-			{Expr: on("c", "groups"), As: "joined"},
+			{Expr: column("groups"), Key: "groups"},
+			{Expr: on("c", "groups"), Key: "joined"},
 		},
 		From: domain.Source{Dataset: "grid", As: "o"},
 		Joins: []domain.Join{{
@@ -2026,7 +2062,7 @@ func TestIdentifiersAreQuoted(t *testing.T) {
 	// The same name with no source alias: one table is the ordinary shape, and a column written bare
 	// is a column a keyword can collide with.
 	single := domain.Question{
-		Select: []domain.Select{{Expr: column("groups"), As: "groups"}},
+		Select: []domain.Select{{Expr: column("groups"), Key: "groups"}},
 		From:   domain.Source{Dataset: "grid"},
 		Order:  []domain.Sort{{Expr: column("groups")}},
 	}

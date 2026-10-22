@@ -1,6 +1,7 @@
 import { ChevronRightIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { Button, Field, IconButton, Input, Select } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
+import { catalogs, locales } from '@console/i18n/locales'
 import type { DatasetColumn } from '@console/types'
 
 // The twelve kinds a column may be. A physical column's is read from the engine and shown; a
@@ -285,6 +286,30 @@ export function ColumnTable({
                               {column.derived ? '—' : column.nativeType}
                             </span>
                           </Field>
+
+                          {/* What a reader sees over the column, one field per interface language.
+                              Empty means "print the name above", which is why the placeholder is
+                              that name rather than an example. */}
+                          {locales.map((language, at) => (
+                            <Field
+                              key={language}
+                              label={`${t('datasets.displayName')} · ${catalogs[language].name}`}
+                              htmlFor={`label-${language}-${index}`}
+                              hint={at === 0 ? t('datasets.displayNameHint') : undefined}
+                            >
+                              <Input
+                                id={`label-${language}-${index}`}
+                                value={column.labels?.[language] ?? ''}
+                                placeholder={column.name}
+                                onChange={(event) =>
+                                  onChange(index, {
+                                    labels: { ...column.labels, [language]: event.target.value },
+                                  })
+                                }
+                                spellCheck={false}
+                              />
+                            </Field>
+                          ))}
 
                           <div className="span-2">
                             <Field

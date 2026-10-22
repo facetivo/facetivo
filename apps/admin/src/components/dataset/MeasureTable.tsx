@@ -1,6 +1,7 @@
 import { ChevronRightIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { Field, IconButton, Input } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
+import { catalogs, locales } from '@console/i18n/locales'
 import type { DatasetMeasure } from '@console/types'
 
 /**
@@ -124,6 +125,30 @@ export function MeasureTable({
                           />
                         </Field>
                       </div>
+
+                      {/* What a reader sees over the number, one field per interface language. A
+                          measure is selected under its name as often as a column is, so it needs
+                          the same answer. */}
+                      {locales.map((language, at) => (
+                        <Field
+                          key={language}
+                          label={`${t('datasets.displayName')} · ${catalogs[language].name}`}
+                          htmlFor={`measure-label-${language}-${index}`}
+                          hint={at === 0 ? t('datasets.displayNameHint') : undefined}
+                        >
+                          <Input
+                            id={`measure-label-${language}-${index}`}
+                            value={measure.labels?.[language] ?? ''}
+                            placeholder={measure.name}
+                            onChange={(event) =>
+                              onChange(index, {
+                                labels: { ...measure.labels, [language]: event.target.value },
+                              })
+                            }
+                            spellCheck={false}
+                          />
+                        </Field>
+                      ))}
                     </div>
                   </td>
                 </tr>

@@ -6,7 +6,14 @@ import { cell } from './format'
 // and says so, rather than letting the foot account for rows nobody can see.
 const TABLE_ROWS = 50
 
-export function Table({ answer }: { answer: DatasetAnswer }) {
+/**
+ * A table is the answer's columns under the names a reader should see.
+ *
+ * The headers come in already resolved: an answer carries keys (`revenue`, `ordered_on`), and
+ * turning one into "收入" is three lookups deep — the panel's own label, the dataset column's
+ * display name, the key itself — which is a decision about the panel rather than about the table.
+ */
+export function Table({ answer, headers }: { answer: DatasetAnswer; headers: string[] }) {
   const { t } = useI18n()
   const rows = answer.rows.slice(0, TABLE_ROWS)
   return (
@@ -15,8 +22,8 @@ export function Table({ answer }: { answer: DatasetAnswer }) {
         <table className="wb-chart-table">
           <thead>
             <tr>
-              {answer.columns.map((column) => (
-                <th key={column}>{column}</th>
+              {answer.columns.map((column, at) => (
+                <th key={column}>{headers[at] ?? column}</th>
               ))}
             </tr>
           </thead>
