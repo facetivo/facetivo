@@ -10,6 +10,20 @@ type ToolSpec struct {
 	Parameters  json.RawMessage `json:"parameters"`
 }
 
+// ToolInfo is how a tool is described to a person choosing between them: its name, the sentence
+// its author wrote, the domain that contributed it, and the glyph the domain named for it.
+//
+// It is the same knowledge the catalogue carries, read for a different reader. Nothing here is
+// written by the page: a list of tools kept in a page would be the domains' business written down
+// a second time by somebody who did not write the tool.
+type ToolInfo struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	// Provider is the domain that contributed the tool, not a model provider.
+	Provider string `json:"provider"`
+	Icon     string `json:"icon,omitempty"`
+}
+
 // ToolDisclosure is one tool's place in a conversation: the turn it was first disclosed, and the
 // turn it was last read or called.
 //

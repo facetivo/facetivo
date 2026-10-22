@@ -59,7 +59,7 @@ func TestTwoProvidersCannotOfferTheSameTool(t *testing.T) {
 // rewritten every time the answer changed.
 func TestThePromptListsEveryToolAndNoState(t *testing.T) {
 	registry := testRegistry(t)
-	prompt := agent.Prompt("", registry.Catalogue(), registry.Instructions())
+	prompt := agent.Prompt("", registry.Catalogue(), registry.Instructions(), true)
 
 	for _, entry := range registry.Catalogue() {
 		if !strings.Contains(prompt, "- "+entry.Name+" — ") {
@@ -71,7 +71,7 @@ func TestThePromptListsEveryToolAndNoState(t *testing.T) {
 			t.Fatalf("the prompt carries disclosure state (%q) and will be rewritten with it", said)
 		}
 	}
-	if agent.Prompt("", registry.Catalogue(), registry.Instructions()) != prompt {
+	if agent.Prompt("", registry.Catalogue(), registry.Instructions(), true) != prompt {
 		t.Fatal("two assemblies of the same prompt differ")
 	}
 }
@@ -80,7 +80,7 @@ func TestThePromptListsEveryToolAndNoState(t *testing.T) {
 // knows about tools and asking, and nothing about what any domain is for.
 func TestTheHarnessNamesNoDomains(t *testing.T) {
 	registry := NewToolRegistry(HarnessTools())
-	prompt := agent.Prompt("", registry.Catalogue(), registry.Instructions())
+	prompt := agent.Prompt("", registry.Catalogue(), registry.Instructions(), true)
 	for _, word := range []string{"## Memory", "## Notes", "## Data", "## Datasets"} {
 		if strings.Contains(prompt, word) {
 			t.Fatalf("the harness wrote a section of its own about %q", word)
@@ -116,5 +116,114 @@ func TestToolsAreOrderedByFirstDisclosure(t *testing.T) {
 		"memory_put":  {First: 1, Last: 1},
 	})); got != "ask_user,tool_schema,memory_put" {
 		t.Fatalf("harness tools ordered %s, want them in front of a tool disclosed on the same turn", got)
+	}
+}
+
+// An agent's allowlist narrows the catalogue and the schemas, and it does not narrow the harness:
+// `tool_schema` is how the catalogue is read, and `ask_user` is decided by whether the run may ask.
+func TestAnAgentNarrowsTheCatalogueButNeverTheHarness(t *testing.T) {
+	registry := testRegistry(t)
+	narrow := registry.For([]string{"memory_put"}, true)
+
+	listed := map[string]bool{}
+	for _, entry := range narrow.Catalogue() {
+		listed[entry.Name] = true
+	}
+	for _, want := range []string{"memory_put", "tool_schema", "ask_user"} {
+		if !listed[want] {
+			t.Fatalf("%s is missing from a narrowed catalogue: %v", want, narrow.Catalogue())
+		}
+	}
+	for _, unwanted := range []string{"memory_search", "note_put", "datasource_query", "dataset_ask"} {
+		if listed[unwanted] {
+			t.Fatalf("%s survived an allowlist that did not name it", unwanted)
+		}
+	}
+
+	// A section is the domain's paragraph about its own tools. With no note tool left, the note
+	// section must be gone too — a paragraph about tools that are not in the request is advice
+	// about something that is not there.
+	sections := strings.Join(narrow.Instructions(), "\n")
+	if strings.Contains(sections, "## Notes") {
+		t.Fatalf("a domain with no tools left kept its section: %s", sections)
+	}
+	if !strings.Contains(sections, "## Memory") {
+		t.Fatalf("the surviving domain lost its section: %s", sections)
+	}
+}
+
+// Nil is "every tool" and an empty list is "no tools". They are different answers, and a switch
+// that is off for every capability is not the same as one that was never touched.
+func TestNoToolsIsNotTheSameAsAllTools(t *testing.T) {
+	registry := testRegistry(t)
+
+	all := registry.For(nil, true)
+	if all.Catalogue() == nil {
+		t.Fatal("nil allowlist produced no catalogue")
+	}
+	allNames := map[string]bool{}
+	for _, entry := range all.Catalogue() {
+		allNames[entry.Name] = true
+	}
+	if !allNames["dataset_ask"] || !allNames["note_put"] {
+		t.Fatalf("nil allowlist dropped a domain: %v", allNames)
+	}
+
+	none := registry.For([]string{}, true)
+	if _, ok := none.Schemas()["memory_put"]; ok {
+		t.Fatal("an empty allowlist kept a domain tool")
+	}
+	for _, entry := range none.Catalogue() {
+		if entry.Name != "ask_user" && entry.Name != "tool_schema" {
+			t.Fatalf("an empty allowlist kept %q", entry.Name)
+		}
+	}
+	if len(none.Instructions()) != 0 {
+		t.Fatalf("an empty allowlist kept a domain section: %v", none.Instructions())
+	}
+}
+
+// A run that cannot ask loses the tool, and only that tool: the catalogue is still readable.
+func TestAnAgentThatCannotAskLosesOnlyTheAskingTool(t *testing.T) {
+	registry := testRegistry(t)
+	narrow := registry.For(nil, false)
+	for _, entry := range narrow.Catalogue() {
+		if entry.Name == "ask_user" {
+			t.Fatal("ask_user survived an agent that cannot ask")
+		}
+	}
+	if _, ok := narrow.Get("tool_schema"); !ok {
+		t.Fatal("tool_schema was removed with the asking tool")
+	}
+	if _, ok := narrow.Get("memory_put"); !ok {
+		t.Fatal("a domain tool was removed with the asking tool")
+	}
+}
+
+// The listing is what a person choosing tools reads: the domains in the order they registered and
+// none of the harness's own two, because those are not choices.
+func TestTheToolListingIsTheDomainsInOrder(t *testing.T) {
+	registry := testRegistry(t)
+	listing := registry.Listing()
+
+	if len(listing) == 0 {
+		t.Fatal("the listing is empty")
+	}
+	providers := make([]string, 0, 4)
+	seen := map[string]bool{}
+	for _, item := range listing {
+		if item.Name == "ask_user" || item.Name == "tool_schema" {
+			t.Fatalf("the listing offered the harness tool %q", item.Name)
+		}
+		if item.Provider == "harness" {
+			t.Fatalf("%q was listed under the harness", item.Name)
+		}
+		if !seen[item.Provider] {
+			seen[item.Provider] = true
+			providers = append(providers, item.Provider)
+		}
+	}
+	if got := strings.Join(providers, ","); got != "memory,notes,datasources,datasets" {
+		t.Fatalf("providers listed %s, want the registration order", got)
 	}
 }

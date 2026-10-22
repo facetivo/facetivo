@@ -44,7 +44,12 @@ you have not read is refused with what to do about it.`
 // nothing after them depends on the conversation's state — including which tools are callable,
 // which is said by the request rather than here. A prompt assembled from state would be a prefix
 // thrown away every time that state moved.
-func Prompt(configured string, catalogue []Catalogue, instructions []string) string {
+//
+// `asks` is the one exception, and it is not state: it is whether this agent may stop and ask a
+// person at all. An agent that cannot ask has no section teaching it when to, for the same reason
+// it has no `ask_user` in its catalogue — a prompt that named a tool the run cannot offer would be
+// advice about a capability that is not there.
+func Prompt(configured string, catalogue []Catalogue, instructions []string, asks bool) string {
 	sections := make([]string, 0, 3+len(instructions))
 	if trimmed := strings.TrimSpace(configured); trimmed != "" {
 		sections = append(sections, trimmed)
@@ -59,7 +64,9 @@ func Prompt(configured string, catalogue []Catalogue, instructions []string) str
 			sections = append(sections, trimmed)
 		}
 	}
-	sections = append(sections, AskPrompt)
+	if asks {
+		sections = append(sections, AskPrompt)
+	}
 	return strings.Join(sections, "\n\n")
 }
 

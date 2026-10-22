@@ -1,5 +1,6 @@
 import type { SVGProps } from 'react'
 import {
+  DatabaseIcon,
   MemoryIcon,
   NotePenIcon,
   QuestionIcon,
@@ -17,6 +18,8 @@ const GLYPHS: Record<string, Glyph> = {
   schema: SchemaIcon,
   memory: MemoryIcon,
   note: NotePenIcon,
+  database: DatabaseIcon,
+  tool: ToolIcon,
 }
 
 /** The glyph for a call, and the generic one for a tool that named none. */

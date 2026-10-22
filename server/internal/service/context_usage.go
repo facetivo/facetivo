@@ -55,15 +55,17 @@ func (s *ConversationService) ContextUsage(ctx context.Context, actor *domain.Us
 
 	// The same two parts the request carries, built the same way a run builds them. The prompt is
 	// a constant; the tools are not, and a resident schema is a real share of the window — a ring
-	// drawn without it under-reports.
+	// drawn without it under-reports. The registry is the run's own: an agent that narrowed its
+	// tools does not pay for the ones it left out, and the ring must say so.
+	tools := s.tools.For(conversation.Tools, conversation.Asks)
 	resident, _, err := s.store.ResidentTools(ctx, id, toolResidencyTurns)
 	if err != nil {
 		return usage, err
 	}
-	systemChars := len([]rune(agent.Prompt(conversation.SystemPrompt, s.tools.Catalogue(),
-		s.tools.Instructions())))
+	systemChars := len([]rune(agent.Prompt(conversation.SystemPrompt, tools.Catalogue(),
+		tools.Instructions(), conversation.Asks)))
 	toolsChars := 0
-	for _, spec := range s.tools.Specs(resident) {
+	for _, spec := range tools.Specs(resident) {
 		toolsChars += len([]rune(spec.Name)) + len([]rune(spec.Description)) +
 			len([]rune(string(spec.Parameters)))
 	}

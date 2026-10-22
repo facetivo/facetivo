@@ -7,7 +7,7 @@ where a conversation happens, and the console, where the platform is administere
 ```
 ┌───────────────────┐         ┌──────────────────────────┐
 │ apps/workbench    │         │ apps/admin               │
-│ threads · tools   │         │ accounts · roles         │
+│ threads · agents  │         │ accounts · roles         │
 │ context · notes   │         │ providers · datasources │
 └───────────────────┘         └──────────────────────────┘
           │                                 │
@@ -55,7 +55,7 @@ server/
   internal/datasource/     engine registry and pool for databases this platform does not own
   internal/api/            routes, middleware, handlers
   test/smoke.py            end-to-end checks against a running API
-apps/workbench/src/        the conversation surface
+apps/workbench/src/        the conversation and agent surface
 apps/admin/src/            the console
 ```
 

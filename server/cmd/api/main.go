@@ -116,6 +116,7 @@ func main() {
 		service.DataSourceTools(datasources), service.DatasetTools(datasets))
 
 	conversations := service.NewConversationService(userStore, providers, toolset)
+	agents := service.NewAgentService(userStore, providers, toolset)
 
 	// A stream that dies leaves its reply half-written: the row was reserved when the
 	// turn opened, and the text lands in chunks. Compaction is the writer's job, so a
@@ -144,7 +145,8 @@ func main() {
 
 	server := &http.Server{
 		Addr: cfg.Addr,
-		Handler: api.New(cfg, users, groups, roles, providers, datasources, datasets, conversations,
+		Handler: api.New(cfg, users, groups, roles, providers, datasources, datasets, agents,
+			conversations,
 			service.NewMemoryService(userStore), service.NewNoteService(userStore),
 			signIn, session).Router(),
 		ReadHeaderTimeout: 10 * time.Second,

@@ -25,6 +25,17 @@ export function App() {
         path="/c/:conversationId"
         element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />}
       />
+      {/* An agent has an address too. The list, the blank editor for a new one and one agent's
+          editor are the same page in three states, so the Back button means what it looks like. */}
+      <Route path="/agents" element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />} />
+      <Route
+        path="/agents/new"
+        element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/agents/:agentId"
+        element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />}
+      />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   )
