@@ -617,6 +617,11 @@ export interface DatasetPreview {
   elapsedMs: number
 }
 
+/** What a question answers with: the preview plus the record it left behind. */
+export interface DatasetAnswer extends DatasetPreview {
+  queryId: string
+}
+
 export interface DatasetPayload {
   slug: string
   name: string

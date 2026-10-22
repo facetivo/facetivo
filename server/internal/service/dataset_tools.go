@@ -193,7 +193,46 @@ later.
 When a dataset cannot answer — a column it does not show, a number it does not declare, a rule that
 refuses you — that is an answer too: say what is missing. ` + "`datasource_query`" + ` can reach the same rows
 without any of this, and whether to go around the description is not yours to decide. Ask, and name
-what the dataset could not do.`
+what the dataset could not do.
+
+An answer worth looking at is drawn, not listed: a series over time, a comparison across a few
+groups, and a handful of numbers that belong together — three numbers side by side are a row of
+three panels, not a sentence with three numbers in it. Write it as a fence named ` + "`chart`" + ` whose
+body is the question and how to draw the answer, never the rows themselves — the answer is read
+when the reply is read, so the drawing stays the size of the sentence that introduces it:
+
+` + "```chart" + `
+{"dataset": "shop-orders-pg",
+ "question": {"select": [{"expr": {"kind": "column", "name": "ordered_on"}, "as": "day"},
+                         {"expr": {"kind": "call", "fn": "sum",
+                                   "args": [{"kind": "column", "name": "amount"}]}, "as": "revenue"}],
+              "group": [1]},
+ "viz": {"type": "line", "x": "day", "y": "revenue"}}
+` + "```" + `
+
+` + "`viz`" + ` is left out for a table, and is otherwise ` + "`number`" + `, ` + "`line`" + ` or ` + "`bar`" + `; a line and a bar
+also name the column along the bottom and the column of values, which have to be columns the
+answer returns. One fence is one answer: a question that comes back with several columns is a
+table, and a table standing where a number should be is a card nobody can read at that width — a
+number is one cell.
+
+Answers that belong on one line go in one fence as a ` + "`row`" + `:
+
+` + "```chart" + `
+{"row": [
+  {"dataset": "shop-orders-pg", "question": {"select": [...]}, "viz": {"type": "number"}},
+  {"dataset": "shop-orders-pg", "question": {"select": [...]}, "viz": {"type": "number"}}
+]}
+` + "```" + `
+
+Each panel in a row is its own card with its own answer. A row divides its width into shares: a
+panel without a ` + "`span`" + ` takes one, and ` + "`span`" + ` says how many it takes — so ` + "`2`" + ` beside ` + "`1`" + ` is two
+thirds and a third. A fence with no ` + "`row`" + ` is one panel on a line of its own: the whole width, and
+a ` + "`span`" + ` there means nothing.
+
+A panel can carry a ` + "`title`" + `, and in a reply it should not: the sentence above the fence is its
+title already, and two titles over one drawing is one too many. The field exists for a dashboard
+panel, which has no sentence above it.`
 
 // DatasetTools is the semantic layer as a provider: what there is, what it means, and how to ask it.
 func DatasetTools(datasets *DatasetService) agent.Provider {

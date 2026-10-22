@@ -9,6 +9,7 @@ import remarkMarkers from 'remark-flexible-markers'
 import remarkMath from 'remark-math'
 import remarkSupersub from 'remark-supersub'
 import { CheckIcon } from '@console/components/icons'
+import { ChartBlock, parseChartSpec } from '../chart-spec'
 import { useI18n } from '@console/i18n'
 import { copyText } from '../clipboard'
 import 'katex/dist/katex.min.css'
@@ -195,15 +196,43 @@ function CodeBlock({
 // `streaming` only adds the caret, and it is a data attribute rather than an element: the
 // cursor belongs at the end of the last thing written, wherever markdown ended that.
 function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
+  const { t } = useI18n()
   const components = useMemo<Components>(
     () => ({
       // A fenced block replaces the `<pre>` rather than wrapping it: the frame, the header
       // and the fold are the block, and a `<pre>` inside a `<pre>` is not a thing.
-      pre: ({ children }) => (
-        <CodeBlock code={textOf(children)} language={languageOf(children)}>
-          {children}
-        </CodeBlock>
-      ),
+      pre: ({ children }) => {
+        const language = languageOf(children)
+        const source = textOf(children)
+        if (language !== 'chart') {
+          return (
+            <CodeBlock code={source} language={language}>
+              {children}
+            </CodeBlock>
+          )
+        }
+        const parsed = parseChartSpec(source)
+        if (parsed.ok) return <ChartBlock spec={parsed.spec} />
+        // A fence still being written is half a JSON object. It is shown as code and nothing is said
+        // about it: the sentence explaining what is wrong belongs to a fence somebody has finished.
+        if (streaming) {
+          return (
+            <CodeBlock code={source} language={language}>
+              {children}
+            </CodeBlock>
+          )
+        }
+        return (
+          <div className="wb-chart-broken">
+            <p className="wb-chart-note wb-chart-bad">
+              {t('workbench.chartInvalid')} — {parsed.problem}
+            </p>
+            <CodeBlock code={source} language={language}>
+              {children}
+            </CodeBlock>
+          </div>
+        )
+      },
       code: ({ className, children }) => (
         <code className={className ?? 'wb-code-inline'}>{children}</code>
       ),
@@ -222,7 +251,7 @@ function Markdown({ text, streaming = false }: { text: string; streaming?: boole
       // GFM task lists arrive as disabled checkboxes with no label of their own.
       input: ({ checked }) => <input type="checkbox" checked={checked} readOnly tabIndex={-1} />,
     }),
-    [],
+    [streaming, t],
   )
 
   return (

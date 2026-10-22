@@ -73,6 +73,9 @@
   /* Text that has arrived but not settled: paler than ink, so the newest block reads as
      still arriving and darkens into place. */
   --stream-tint: var(--gray-400);
+  /* What a chart is drawn in. One hue for every series: a bar and the line above it are the
+     same answer, not two variables being compared. */
+  --chart-stroke: var(--blue-600);
   /* Syntax colours, named by role so a code block reads the same anywhere it appears.
      Light uses the palette's dark end; the dark theme needs the light end of the same hues. */
   --code-keyword: var(--blue-600);
@@ -122,6 +125,7 @@
   --text-primary: var(--gray-100);
   --text-secondary: var(--gray-300);
   --stream-tint: var(--gray-500);
+  --chart-stroke: var(--blue-400);
   --code-keyword: var(--blue-400);
   --code-string: 134 239 172;
   --code-number: var(--amber-500);
@@ -2379,6 +2383,203 @@ body {
 /* Opened: the whole listing, at whatever height it is. */
 .wb-code[data-open] .wb-code-body {
   max-height: none;
+}
+
+/* A row is a line of cards. How many cards are in it was decided by the fence, not by the width
+   and not by a column count: the width is shared between them, equally unless one of them says
+   how many shares it takes. */
+.wb-chart-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0 0 0.75rem;
+}
+
+.wb-chart-row > .wb-chart {
+  /* A weight, so 2 against 1 is two thirds; `basis: 0` is what makes equal shares equal rather
+     than proportional to what is inside them. */
+  flex: var(--wb-span, 1) 1 0%;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+/* A window too narrow for a line of cards stacks them, and the weights stop meaning anything. */
+@media (max-width: 640px) {
+  .wb-chart-row {
+    flex-direction: column;
+  }
+
+  .wb-chart-row > .wb-chart {
+    flex: none;
+    width: 100%;
+  }
+}
+
+/* A card is all a panel is: no title band when nothing is named, no footer. What it does have to
+   say — its name, and how to ask it again — sits in a strip along the top, which is reserved
+   whether or not the controls are showing: they must not move anything, and must not be laid
+   over a table's header or a number. */
+.wb-chart {
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 0.75rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+  overflow: hidden;
+}
+
+.wb-chart-tools {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.5rem;
+  height: 1.75rem;
+  padding: 0 0.25rem 0 0.625rem;
+}
+
+/* The name belongs to the panel and is always on. */
+.wb-chart-title {
+  min-width: 0;
+  overflow: hidden;
+  color: rgb(var(--text-primary));
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The controls do not: what the answer cost and how to ask again are for the moment somebody is
+   working on the panel. */
+.wb-chart-aside {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.375rem;
+  margin-left: auto;
+  opacity: 0;
+  transition: opacity var(--theme-motion-fast) ease;
+  /* Hidden means out of the way, not out of reach: the button keeps its place in the tab order,
+     and focusing it reveals the strip it lives in. */
+  pointer-events: none;
+}
+
+.wb-chart:hover .wb-chart-aside,
+.wb-chart:focus-within .wb-chart-aside,
+.wb-chart[data-tools] .wb-chart-aside {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.wb-chart-meta {
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.wb-chart-refresh {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.125rem;
+  padding: 0.0625rem 0.25rem;
+  border: 0;
+  border-radius: calc(var(--theme-control-radius) - 0.4rem);
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.wb-chart-refresh:hover:not(:disabled) {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--text-primary));
+}
+
+.wb-chart-refresh:disabled {
+  color: rgb(var(--text-disabled));
+  cursor: default;
+}
+
+/* No padding: a canvas is sized from its element's client box, which counts padding, and carving
+   a gutter out of the box would put the plot under its own edges. The insets are the grid's. */
+.wb-chart-canvas {
+  width: 100%;
+  height: 176px;
+}
+
+/* A paragraph and a table inside a reply carry their own bottom margin, which a chart states
+   itself: the block already has padding and a foot, and a margin on the first thing inside it
+   shows up as a hole. */
+.wb-chart .wb-chart-number,
+.wb-chart .wb-chart-note,
+.wb-chart .wb-chart-table {
+  margin: 0;
+}
+
+.wb-chart-number {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  padding: 0.25rem 0.875rem 0.75rem;
+}
+
+.wb-chart-number-value {
+  font-size: 1.75rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.wb-chart-number-caption {
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+}
+
+/* A table in a card takes the card: columns are laid out by their text first — a column never
+   gets narrower than its own words — and whatever is left over is shared between them, instead
+   of the whole table hugging the left and leaving half the card blank. A table whose text needs
+   more than the card has keeps its width and scrolls (`auto` layout never goes below the words). */
+.wb-chart-scroll {
+  overflow-x: auto;
+  padding: 0 0.75rem 0.75rem;
+}
+
+.wb-chart-table {
+  width: 100%;
+  /* The column says `overflow-wrap: anywhere`, which makes the narrowest a cell can be one
+     character — a table under that rule squeezes six columns into slivers instead of asking for
+     room. `break-word` keeps the longest word as the floor, and still breaks a word that turns
+     out to be wider than the cell it landed in. */
+  overflow-wrap: break-word;
+}
+
+.wb-chart-note {
+  padding: 0.75rem 0.875rem;
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+}
+
+.wb-chart-bad {
+  color: rgb(var(--text-destructive));
+}
+
+/* A fence that is not a chart shows the reason above the listing it could not read. It keeps
+   its own margin so the listing's bottom margin does not stack on top of it. */
+.wb-chart-broken {
+  margin: 0 0 0.75rem;
+}
+
+.wb-chart-broken .wb-code {
+  margin-bottom: 0;
+}
+
+.wb-chart-broken .wb-chart-note {
+  padding: 0 0 0.375rem;
 }
 
 /* Option list: rows in a bordered group, no heading — the question is the assistant's
