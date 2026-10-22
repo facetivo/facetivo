@@ -31,9 +31,14 @@ cd apps/admin     && npm install && npm run dev            # :5173
 cd apps/workbench && npm install && npm run dev            # :5174
 ```
 
-The seeded owner is `admin` with `APP_BOOTSTRAP_PASSWORD` — `facetivo-admin` in development, which
-the process refuses to boot with once `APP_ENV=production`. The login field takes either a username
-or an email. `make dev` starts the API and the console together; the workbench is its own server.
+`APP_AUTH_MODE` picks the door. The default, `standalone`, serves its own sign-in form: the seeded
+owner is `admin` with `APP_BOOTSTRAP_PASSWORD` — `facetivo-admin` in development, which the process
+refuses to boot with once `APP_ENV=production`. The field takes either a username or an email.
+`external` trusts an issuer instead and has no password anywhere; see `docs/identity.md`. `make dev`
+starts the API and the console together.
+
+An account an administrator creates — or whose password an administrator resets — signs in once and
+is then asked to choose its own. Until it does, the API serves the password form and nothing else.
 
 ## Layout
 
@@ -57,8 +62,8 @@ apps/admin/src/            the console
 ## Where to read next
 
 `docs/` holds one file per part of the runtime — `run.md`, `context.md`, `tools.md`, `ask.md`,
-`memory.md`, `record.md`, `query.md`, and the wire contract in `chat-stream.md`. Each says what
-its part owns, what it refuses to do, and what was traded away to get there.
+`memory.md`, `record.md`, `query.md`, `identity.md`, and the wire contract in `chat-stream.md`.
+Each says what its part owns, what it refuses to do, and what was traded away to get there.
 
 What is decided about the platform rather than about a run — identity, how authorization is
 expressed, what is locked, what is sealed — is written above the code that enforces it:
@@ -68,11 +73,13 @@ to guarantee, `service` for policy.
 ## HTTP API
 
 A session lives in an `HttpOnly`, `SameSite=Lax` cookie; `Authorization: Bearer` is accepted too.
-Everything needs one except `health` and `login`. Routes are grouped by domain — `auth`, `overview`,
+Everything needs one except `health` and `auth/config`. Routes are grouped by domain — `auth`, `overview`,
 `users`, `groups`, `roles`, `providers`, `datasources`, `memories`, `conversations` — and
 `server/internal/api/router.go` is the list of them; this file does not keep a second copy.
 `APP_ROLES=admin|workbench` (both by default) decides which plane a process serves — one that does
 not include `admin` does not mount the management routes at all, rather than guarding them.
+`APP_AUTH_MODE=standalone|external` decides which door exists: the password routes are mounted only
+in `standalone`, and an `external` process only ever verifies. See `docs/identity.md`.
 
 ## Console
 

@@ -21,18 +21,20 @@ type API struct {
 	conversations *service.ConversationService
 	memories      *service.MemoryService
 	notes         *service.NoteService
-	issuer        *auth.Issuer
+	signIn        *service.SignIn
+	session       *auth.Session
 	startedAt     time.Time
 }
 
 func New(cfg config.Config, users *service.UserService, groups *service.GroupService,
 	roles *service.RoleService, providers *service.ProviderService,
 	datasources *service.DataSourceService, conversations *service.ConversationService,
-	memories *service.MemoryService, notes *service.NoteService, issuer *auth.Issuer) *API {
+	memories *service.MemoryService, notes *service.NoteService,
+	signIn *service.SignIn, session *auth.Session) *API {
 	return &API{
 		cfg: cfg, users: users, groups: groups, roles: roles, providers: providers,
 		datasources: datasources, conversations: conversations, memories: memories, notes: notes,
-		issuer: issuer, startedAt: time.Now(),
+		signIn: signIn, session: session, startedAt: time.Now(),
 	}
 }
 
@@ -41,11 +43,18 @@ func (a *API) Router() http.Handler {
 
 	mux.HandleFunc("GET /api/health", a.handleHealth)
 
-	mux.HandleFunc("POST /api/auth/login", a.handleLogin)
-	mux.HandleFunc("POST /api/auth/logout", a.handleLogout)
+	// Which door this deployment has decides which routes exist. A standalone
+	// process serves the form and signs its own session; an external one has no
+	// password to check, so the login, logout and password routes are absent
+	// rather than merely guarded.
+	mux.HandleFunc("GET /api/auth/config", a.handleAuthConfig)
 	mux.Handle("GET /api/auth/me", a.requireAuth(a.handleMe))
 	mux.Handle("PATCH /api/auth/me", a.requireAuth(a.handleUpdateProfile))
-	mux.Handle("POST /api/auth/me/password", a.requireAuth(a.handleChangePassword))
+	if a.cfg.IsStandalone() {
+		mux.HandleFunc("POST /api/auth/login", a.handleLogin)
+		mux.HandleFunc("POST /api/auth/logout", a.handleLogout)
+		mux.Handle("PATCH /api/auth/me/password", a.requireAuth(a.handleChangePassword))
+	}
 
 	if a.cfg.HasRole(config.RoleAdmin) {
 		a.mountAdmin(mux)
@@ -70,7 +79,10 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/users/{userID}", a.requireAuth(a.handleGetUser))
 	mux.Handle("PATCH /api/users/{userID}", a.requireAuth(a.handleUpdateUser))
 	mux.Handle("DELETE /api/users/{userID}", a.requireAuth(a.handleDeleteUser))
-	mux.Handle("POST /api/users/{userID}/password", a.requireAuth(a.handleResetPassword))
+	if a.cfg.IsStandalone() {
+		// Somebody else's secret can only be replaced where secrets are the way in.
+		mux.Handle("POST /api/users/{userID}/password", a.requireAuth(a.handleResetPassword))
+	}
 
 	mux.Handle("GET /api/roles", a.requireAuth(a.handleListRoles))
 	mux.Handle("POST /api/roles", a.requireAuth(a.handleCreateRole))

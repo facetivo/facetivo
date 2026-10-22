@@ -18,6 +18,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/config"
 	"github.com/facetivo/facetivo/server/internal/datasource"
 	"github.com/facetivo/facetivo/server/internal/db"
+	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/secret"
 	"github.com/facetivo/facetivo/server/internal/service"
 	"github.com/facetivo/facetivo/server/internal/store"
@@ -56,10 +57,34 @@ func main() {
 	defer conn.Close()
 
 	userStore := store.New(conn)
-	users := service.NewUserService(userStore)
+	users := service.NewUserService(userStore, cfg.Issuer, cfg.IsStandalone())
 	groups := service.NewGroupService(userStore)
 	roles := service.NewRoleService(userStore)
-	issuer := auth.NewIssuer(cfg.JWTSecret, cfg.TokenTTL)
+
+	// Only the admin process owns the schema and the first account; a workbench
+	// process joins an existing database. This runs before the sign-in source is
+	// built, because that source checks the role it hands new accounts against
+	// rows a migration has to have created.
+	if cfg.HasRole(config.RoleAdmin) {
+		if err := db.Migrate(ctx, cfg.DatabaseURL); err != nil {
+			logger.Error("migration failed", "error", err)
+			os.Exit(1)
+		}
+		if err := users.Bootstrap(ctx, cfg.BootstrapUsername, cfg.BootstrapEmail, cfg.BootstrapName,
+			cfg.BootstrapSubject, cfg.BootstrapPassword); err != nil {
+			logger.Error("bootstrap failed", "error", err)
+			os.Exit(1)
+		}
+	}
+
+	// The one way in. Built here so a key set that cannot be reached, or an
+	// algorithm that cannot work with the key source, stops the process instead
+	// of failing the first sign-in.
+	signIn, session, err := authBridge(ctx, cfg, userStore)
+	if err != nil {
+		logger.Error("auth is misconfigured", "error", err)
+		os.Exit(1)
+	}
 
 	// Built even when no provider exists: a wrong APP_ENCRYPTION_KEY must fail at
 	// boot, not the first time someone saves a key and finds it unreadable.
@@ -115,24 +140,11 @@ func main() {
 		}
 	}()
 
-	// Only the admin process owns the schema and the first account; a workbench
-	// process joins an existing database.
-	if cfg.HasRole(config.RoleAdmin) {
-		if err := db.Migrate(ctx, cfg.DatabaseURL); err != nil {
-			logger.Error("migration failed", "error", err)
-			os.Exit(1)
-		}
-		if err := users.Bootstrap(ctx, cfg.BootstrapUsername, cfg.BootstrapEmail, cfg.BootstrapPassword, cfg.BootstrapName); err != nil {
-			logger.Error("bootstrap failed", "error", err)
-			os.Exit(1)
-		}
-	}
-
 	server := &http.Server{
 		Addr: cfg.Addr,
 		Handler: api.New(cfg, users, groups, roles, providers, datasources, conversations,
 			service.NewMemoryService(userStore), service.NewNoteService(userStore),
-			issuer).Router(),
+			signIn, session).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -140,7 +152,8 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("api listening", "addr", cfg.Addr, "env", cfg.Env, "roles", strings.Join(cfg.Roles, ","), "database", cfg.SafeDatabaseURL())
+		logger.Info("api listening", "addr", cfg.Addr, "env", cfg.Env, "roles", strings.Join(cfg.Roles, ","),
+			"mode", cfg.AuthMode, "issuer", cfg.Issuer, "database", cfg.SafeDatabaseURL())
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server stopped unexpectedly", "error", err)
 			stop()
@@ -155,4 +168,39 @@ func main() {
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		logger.Error("graceful shutdown failed", "error", err)
 	}
+}
+
+// authBridge builds the one door this deployment has. Exactly one of the two is
+// constructed: a standalone process signs its own sessions and has nobody to
+// verify against, an external one verifies and holds no session at all.
+func authBridge(ctx context.Context, cfg config.Config, users *store.Store) (*service.SignIn, *auth.Session, error) {
+	if cfg.IsStandalone() {
+		return nil, auth.NewSession(cfg.JWTSecret, cfg.TokenTTL), nil
+	}
+
+	verifier, err := auth.NewVerifier(auth.VerifierConfig{
+		Issuer:       cfg.Issuer,
+		Audience:     cfg.Audience,
+		JWKSURL:      cfg.JWKSURL,
+		Secret:       cfg.HMACSecret,
+		Algs:         cfg.Algs,
+		SubjectClaim: cfg.SubjectClaim,
+		EmailClaim:   cfg.EmailClaim,
+		NameClaim:    cfg.NameClaim,
+		GroupsClaim:  cfg.GroupsClaim,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+
+	policy := service.Policy{
+		DefaultRole: domain.Role(cfg.DefaultRole),
+		AllowGroups: cfg.AllowGroups,
+	}
+	// A subject seen for the first time becomes an account, so its role has to
+	// exist before anyone arrives rather than at the moment someone does.
+	if _, err := users.GetRole(ctx, cfg.DefaultRole); err != nil {
+		return nil, nil, fmt.Errorf("APP_EXTERNAL_DEFAULT_ROLE %q is not a role: %w", cfg.DefaultRole, err)
+	}
+	return service.NewSignIn(verifier, users, policy), nil, nil
 }

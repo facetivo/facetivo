@@ -13,11 +13,18 @@ makes — so a green run here means the console works too.
 Nothing here reaches into the database directly: the password is handed to the
 server once and the server opens the connection. If the platform cannot connect,
 this script cannot either — which is the whole point.
+
+It signs in the way the deployment expects: the form's own credentials in a
+standalone one (APP_BOOTSTRAP_USERNAME / APP_BOOTSTRAP_PASSWORD), or a token minted
+with the shared secret in an external one. Pass `--token` for anything else.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
+import hmac
 import json
 import os
 import socket
@@ -73,19 +80,98 @@ ENGINES: list[Engine] = [
 BY_KEY = {e.key: e for e in ENGINES}
 
 
+def settings() -> dict[str, str]:
+    """What the API was started with, read the way it was started.
+
+    Signing a token the API believes needs the same three values it booted with,
+    and the file it read them from is the only place they are all written down.
+    The environment wins over the file, as it does for the API itself.
+    """
+    values: dict[str, str] = {}
+    env_file = HERE.parent.parent / "server" / ".env"
+    if env_file.exists():
+        for line in env_file.read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            values[key.strip()] = value.strip().strip('"').strip("'")
+    values.update({k: v for k, v in os.environ.items() if k.startswith("APP_")})
+    return values
+
+
+def mint_token(subject: str, issuer: str, audience: str, secret: str) -> str:
+    """An HS256 token, signed with the shared secret the API trusts.
+
+    Development only. A deployment that publishes a key set has no secret here to
+    sign with, and that is the point — pass `--token` there.
+    """
+    def b64(raw: bytes) -> bytes:
+        return base64.urlsafe_b64encode(raw).rstrip(b"=")
+
+    claims: dict[str, object] = {"iss": issuer, "sub": subject,
+                                 "exp": int(time.time()) + 3600}
+    if audience:
+        claims["aud"] = audience
+    head = b64(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
+    body = b64(json.dumps(claims, separators=(",", ":")).encode())
+    signed = head + b"." + body
+    sig = hmac.new(secret.encode(), signed, hashlib.sha256).digest()
+    return (signed + b"." + b64(sig)).decode()
+
+
+def sign_in(base: str, identifier: str, password: str) -> dict[str, str]:
+    """The standalone door: it answers with a cookie, and that cookie is the session."""
+    req = urllib.request.Request(
+        base.rstrip("/") + "/api/auth/login",
+        method="POST",
+        data=json.dumps({"identifier": identifier, "password": password}).encode(),
+    )
+    req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            cookies = resp.headers.get_all("Set-Cookie") or []
+    except urllib.error.HTTPError as err:
+        raise SystemExit(
+            f"sign-in failed: {err.code} {err.read().decode(errors='replace')[:200]}") from None
+    for value in cookies:
+        pair = value.split(";", 1)[0]
+        if "=" in pair:
+            return {"Cookie": pair}
+    raise SystemExit("sign-in answered without a session cookie")
+
+
+def bearer(args: argparse.Namespace) -> dict[str, str]:
+    if args.token:
+        return {"Authorization": "Bearer " + args.token}
+    env = settings()
+    if env.get("APP_AUTH_MODE", "standalone") != "external":
+        return sign_in(
+            args.api,
+            args.identifier or env.get("APP_BOOTSTRAP_USERNAME", "admin"),
+            args.password or env.get("APP_BOOTSTRAP_PASSWORD", "facetivo-admin"),
+        )
+    secret, issuer = env.get("APP_EXTERNAL_HMAC_SECRET", ""), env.get("APP_EXTERNAL_ISSUER", "")
+    subject = args.subject or env.get("APP_BOOTSTRAP_SUBJECT", "")
+    if not (secret and issuer and subject):
+        raise SystemExit(
+            "no token: pass --token, or start the API with APP_EXTERNAL_HMAC_SECRET, "
+            "APP_EXTERNAL_ISSUER and APP_BOOTSTRAP_SUBJECT so one can be minted here")
+    return {"Authorization": "Bearer " + mint_token(subject, issuer, env.get("APP_EXTERNAL_AUDIENCE", ""), secret)}
+
+
 class API:
-    def __init__(self, base: str, identifier: str, password: str) -> None:
+    def __init__(self, base: str, headers: dict[str, str]) -> None:
         self.base = base.rstrip("/")
-        self.token = self._call("POST", "/api/auth/login",
-                                {"identifier": identifier, "password": password})["token"]
+        self.headers = headers
 
     def _call(self, method: str, path: str, body: dict | None = None,
               query: str = "") -> dict:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self.base + path + query, data=data, method=method)
         req.add_header("Content-Type", "application/json")
-        if getattr(self, "token", None):
-            req.add_header("Authorization", "Bearer " + self.token)
+        for key, value in self.headers.items():
+            req.add_header(key, value)
         try:
             with urllib.request.urlopen(req, timeout=60) as resp:
                 raw = resp.read()
@@ -225,8 +311,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--api", default=os.environ.get("FACETIVO_API", "http://localhost:8080"))
-    parser.add_argument("--identifier", default=os.environ.get("FACETIVO_USER", "admin"))
-    parser.add_argument("--password", default=os.environ.get("FACETIVO_PASSWORD", "facetivo-admin"))
+    parser.add_argument("--token", default=os.environ.get("FACETIVO_TOKEN"),
+                        help="a token from the issuer; signed locally when omitted")
+    parser.add_argument("--identifier", default=os.environ.get("FACETIVO_USER"),
+                        help="who to sign in as (default: APP_BOOTSTRAP_USERNAME)")
+    parser.add_argument("--password", default=os.environ.get("FACETIVO_PASSWORD"),
+                        help="their password (default: APP_BOOTSTRAP_PASSWORD)")
+    parser.add_argument("--subject", default=os.environ.get("FACETIVO_SUBJECT"),
+                        help="whose token to mint (default: APP_BOOTSTRAP_SUBJECT)")
     parser.add_argument("--host", default="127.0.0.1", help="where the containers are published")
     parser.add_argument("--engines", default=",".join(e.key for e in ENGINES),
                         help="comma separated subset, default all five")
@@ -244,7 +336,7 @@ def main() -> int:
         print(f"unknown engine(s): {', '.join(unknown)}", file=sys.stderr)
         return 2
 
-    api = API(args.api, args.identifier, args.password)
+    api = API(args.api, bearer(args))
 
     if args.reset:
         removed = 0

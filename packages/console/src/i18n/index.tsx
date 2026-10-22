@@ -18,8 +18,9 @@ const errorKeys: Record<string, MessageKey> = {
   conflict: 'error.conflict',
   validation_failed: 'error.validationFailed',
   internal_error: 'error.internal',
-  invalid_credentials: 'error.invalidCredentials',
   account_suspended: 'error.accountSuspended',
+  invalid_credentials: 'error.invalidCredentials',
+  no_password: 'error.noPassword',
   insufficient_role: 'error.insufficientRole',
   insufficient_rank: 'error.insufficientRank',
   self_role_change: 'error.selfRoleChange',
@@ -31,10 +32,15 @@ const errorKeys: Record<string, MessageKey> = {
 // Field-level validation carries no code yet, only prose. These are the exact
 // strings the services emit today; unknown ones render verbatim.
 const fieldKeys: Record<string, MessageKey> = {
-  'Username or email is required.': 'auth.identifierRequired',
-  'Password is required.': 'auth.passwordRequired',
-  'password must be at least 8 characters': 'users.passwordTooShort',
-  'password must be at most 72 bytes': 'users.passwordTooLong',
+  'The directory subject is required; it is what opens this account.': 'drawer.subjectRequired',
+  'This identity already opens another account.': 'drawer.subjectTaken',
+  'Set a password: it is how this account signs in.': 'drawer.passwordRequired',
+  'Use at least 8 characters.': 'drawer.passwordTooShort',
+  'That is not your current password.': 'password.currentWrong',
+  'This deployment signs in with passwords; a directory subject is not used.':
+    'drawer.subjectNotUsed',
+  'This deployment signs in through an issuer; a password is not used.':
+    'drawer.passwordNotUsed',
   'This username is taken.': 'drawer.usernameTaken',
   'This email is already registered.': 'drawer.emailTaken',
   'Enter a name between 1 and 80 characters.': 'drawer.nameLength',

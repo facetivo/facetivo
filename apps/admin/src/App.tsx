@@ -11,7 +11,7 @@ import { useAuth } from '@console/state/auth'
 import { Spinner } from '@console/components/ui'
 
 function RequireAuth() {
-  const { user, ready } = useAuth()
+  const { user, ready, config } = useAuth()
   const location = useLocation()
 
   if (!ready) {
@@ -24,8 +24,12 @@ function RequireAuth() {
   if (!user) {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />
   }
-  if (user.mustChangePassword) {
-    return <Navigate to="/change-password" replace />
+  // A password somebody else typed has to be replaced before anything else, which
+  // is also what the API insists on. Where there is no form to replace it on,
+  // there is nowhere to send anybody, so the mark is ignored rather than turned
+  // into a dead end.
+  if (user.mustChangePassword && config?.mode === 'standalone') {
+    return <Navigate to="/password" replace />
   }
   return <AppLayout />
 }
@@ -34,7 +38,7 @@ export function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
-      <Route path="/change-password" element={<ChangePasswordPage />} />
+      <Route path="/password" element={<ChangePasswordPage />} />
       <Route element={<RequireAuth />}>
         <Route index element={<Navigate to="/overview" replace />} />
         <Route path="/overview" element={<DashboardPage />} />

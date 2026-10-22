@@ -1,12 +1,19 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { useAuth } from '@console/state/auth'
+import { FirstPasswordPage } from './pages/FirstPassword'
 import { LoginPage } from './pages/Login'
 import { WorkbenchPage } from './pages/Workbench'
 
 export function App() {
-  const { user, ready } = useAuth()
+  const { user, ready, config } = useAuth()
 
   if (!ready) return <div className="boot" />
+
+  // Handed a password by somebody else: nothing behind this door opens until it
+  // is replaced, so the form is the whole app for now.
+  if (user?.mustChangePassword && config?.mode === 'standalone') {
+    return <FirstPasswordPage />
+  }
 
   return (
     <Routes>

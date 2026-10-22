@@ -2,9 +2,17 @@ import { useEffect, useState } from 'react'
 import type { SyntheticEvent } from 'react'
 import { useI18n } from '@console/i18n'
 import { ApiError } from '@console/lib/api'
-import { AlertIcon, KeyIcon, TrashIcon } from '@console/components/icons'
+import { useAuth } from '@console/state/auth'
+import { AlertIcon, TrashIcon } from '@console/components/icons'
 import { Avatar, Button, Drawer, Field, Input, Select, StatusBadge } from '@console/components/ui'
-import type { CreateUserPayload, RoleInfo, RoleKey, UpdateUserPayload, User, UserStatus } from '@console/types'
+import type {
+  CreateUserPayload,
+  RoleInfo,
+  RoleKey,
+  UpdateUserPayload,
+  User,
+  UserStatus,
+} from '@console/types'
 
 interface UserDrawerProps {
   open: boolean
@@ -17,7 +25,6 @@ interface UserDrawerProps {
   onCreate: (payload: CreateUserPayload) => Promise<void>
   onUpdate: (id: string, payload: UpdateUserPayload) => Promise<void>
   onDelete: (user: User) => void
-  onResetPassword: (user: User) => void
 }
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -34,12 +41,17 @@ export function UserDrawer({
   onCreate,
   onUpdate,
   onDelete,
-  onResetPassword,
 }: UserDrawerProps) {
   const { t, date, dateTime, errorText, fieldText } = useI18n()
+  // Which way in this deployment uses decides which field this form has: a first
+  // password here, a directory subject there. A drawer that showed both would be
+  // asking the operator to guess.
+  const { config } = useAuth()
+  const standalone = config?.mode === 'standalone'
   const [name, setName] = useState('')
   const [username, setUsername] = useState('')
   const [email, setEmail] = useState('')
+  const [subject, setSubject] = useState('')
   const [password, setPassword] = useState('')
   const [role, setRole] = useState<RoleKey>('member')
   const [status, setStatus] = useState<UserStatus>('active')
@@ -55,6 +67,7 @@ export function UserDrawer({
     setName(user?.name ?? '')
     setUsername(user?.username ?? '')
     setEmail(user?.email ?? '')
+    setSubject(user?.subject ?? '')
     setPassword('')
     setRole(user?.role ?? fallback)
     setStatus(user?.status ?? 'active')
@@ -76,7 +89,14 @@ export function UserDrawer({
       nextFields.username = t('drawer.usernameInvalid')
     }
     if (email.trim() && !emailPattern.test(email.trim())) nextFields.email = t('drawer.emailInvalid')
-    if (mode === 'create' && password.length < 8) nextFields.password = t('users.passwordTooShort')
+    // Creating needs a way in, and which one is this deployment's decision.
+    if (mode === 'create') {
+      if (standalone) {
+        if (password.length < 8) nextFields.password = t('drawer.passwordTooShort')
+      } else if (!subject.trim()) {
+        nextFields.subject = t('drawer.subjectRequired')
+      }
+    }
     if (Object.keys(nextFields).length > 0) {
       setFields(nextFields)
       return
@@ -91,7 +111,7 @@ export function UserDrawer({
           name: name.trim(),
           username: handle,
           email: email.trim(),
-          password,
+          ...(standalone ? { password } : { subject: subject.trim() }),
           role,
           status,
         })
@@ -100,6 +120,8 @@ export function UserDrawer({
         if (name.trim() !== user.name) payload.name = name.trim()
         if (handle !== user.username) payload.username = handle
         if (email.trim() !== user.email) payload.email = email.trim()
+        // A subject is only editable where a subject is how people get in.
+        if (!standalone && subject.trim() !== user.subject) payload.subject = subject.trim()
         if (role !== user.role) payload.role = role
         if (status !== user.status) payload.status = status
         if (Object.keys(payload).length > 1) await onUpdate(user.id, payload)
@@ -215,24 +237,52 @@ export function UserDrawer({
               autoComplete="off"
             />
           </Field>
-          {mode === 'create' ? (
+          {standalone ? (
+            mode === 'create' ? (
+              <>
+                <Field
+                  label={t('drawer.password')}
+                  htmlFor="user-password"
+                  hint={t('drawer.passwordHint')}
+                  error={fields.password}
+                >
+                  <Input
+                    id="user-password"
+                    type="password"
+                    value={password}
+                    invalid={Boolean(fields.password)}
+                    onChange={(event) => setPassword(event.target.value)}
+                    autoComplete="new-password"
+                  />
+                </Field>
+                <p className="field-hint">{t('users.firstPasswordNotice')}</p>
+              </>
+            ) : (
+              // Replacing somebody else's secret is a menu action on the row, so
+              // this form only says whether there is one to replace.
+              <p className="field-hint">
+                {user?.hasPassword ? t('drawer.passwordSet') : t('drawer.passwordMissing')}
+              </p>
+            )
+          ) : (
             <Field
-              label={t('drawer.initialPassword')}
-              htmlFor="user-password"
-              hint={t('drawer.initialPasswordHint')}
-              error={fields.password}
+              label={t('drawer.subject')}
+              htmlFor="user-subject"
+              hint={t('drawer.subjectHint')}
+              error={fields.subject}
             >
               <Input
-                id="user-password"
-                type="password"
-                value={password}
-                placeholder="••••••••"
-                invalid={Boolean(fields.password)}
-                onChange={(event) => setPassword(event.target.value)}
-                autoComplete="new-password"
+                id="user-subject"
+                value={subject}
+                placeholder="00u1abcd…"
+                invalid={Boolean(fields.subject)}
+                onChange={(event) => setSubject(event.target.value)}
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
               />
             </Field>
-          ) : null}
+          )}
         </div>
 
         <div className="form-section">
@@ -275,14 +325,6 @@ export function UserDrawer({
         {mode === 'edit' && user ? (
           <div className="form-section">
             <p className="form-section-title">{t('drawer.security')}</p>
-            <div className="detail-row">
-              <span>
-                <KeyIcon size={14} /> {t('drawer.password')}
-              </span>
-              <Button size="sm" variant="secondary" onClick={() => onResetPassword(user)}>
-                {t('users.setPassword')}
-              </Button>
-            </div>
             <dl className="meta-list meta-list-compact">
               <div>
                 <dt>{t('drawer.lastSignIn')}</dt>

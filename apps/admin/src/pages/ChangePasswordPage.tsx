@@ -8,20 +8,26 @@ import { Button, Field, Input } from '@console/components/ui'
 import { AlertIcon, BrandMark } from '@console/components/icons'
 
 /**
- * Shown once, right after a sign-in with an issued password. There is no way past
- * it: the seeded credential is single-use, and leaving it in place would mean the
- * password in the deployment notes still opens the console.
+ * A password is changed with the one it replaces, not with the session that
+ * happens to be open: a browser left signed in on a shared machine must not be
+ * enough to lock its owner out.
+ *
+ * It is also the first page a new account lands on, because the password it was
+ * handed is the administrator's, not its own.
  */
 export function ChangePasswordPage() {
-  const { user, ready, refresh } = useAuth()
+  const { user, ready, refresh, config } = useAuth()
   const { t, errorText, fieldText } = useI18n()
   const navigate = useNavigate()
 
+  const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [fields, setFields] = useState<Record<string, string>>({})
   const [submitting, setSubmitting] = useState(false)
+
+  const forced = Boolean(user?.mustChangePassword) && config?.mode === 'standalone'
 
   if (ready && !user) {
     navigate('/login', { replace: true })
@@ -31,7 +37,7 @@ export function ChangePasswordPage() {
   const onSubmit = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
     const local: Record<string, string> = {}
-    if (next.length < 8) local.newPassword = t('users.passwordTooShort')
+    if (next.length < 8) local.newPassword = t('password.tooShort')
     if (next !== confirm) local.confirm = t('password.mismatch')
     if (Object.keys(local).length > 0) {
       setFields(local)
@@ -42,7 +48,10 @@ export function ChangePasswordPage() {
     setFields({})
     setSubmitting(true)
     try {
-      await api.changePassword({ newPassword: next })
+      await api.changePassword(current, next)
+      // The API keeps serving this session — it is the mark on the account that
+      // was cleared, not the cookie — so the console has to refetch to see that
+      // and to be let past the guard that sent it here.
       await refresh()
       navigate('/overview', { replace: true })
     } catch (err) {
@@ -72,7 +81,9 @@ export function ChangePasswordPage() {
 
         <header>
           <h1 className="auth-title">{t('password.title')}</h1>
-          <p className="auth-subtitle">{t('password.subtitle')}</p>
+          <p className="auth-subtitle">
+            {forced ? t('password.mustChange') : t('password.subtitle')}
+          </p>
         </header>
 
         {error ? (
@@ -83,10 +94,22 @@ export function ChangePasswordPage() {
         ) : null}
 
         <form className="auth-form" onSubmit={onSubmit} noValidate>
+          <Field label={t('password.current')} htmlFor="current-password" error={fields.currentPassword}>
+            <Input
+              id="current-password"
+              type="password"
+              autoComplete="current-password"
+              value={current}
+              invalid={Boolean(fields.currentPassword)}
+              onChange={(event) => setCurrent(event.target.value)}
+              required
+            />
+          </Field>
+
           <Field
             label={t('password.new')}
             htmlFor="new-password"
-            hint={t('users.passwordHint')}
+            hint={t('password.hint')}
             error={fields.newPassword}
           >
             <Input
