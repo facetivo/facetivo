@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 )
 
@@ -17,7 +18,25 @@ type Error struct {
 	Fields  map[string]string `json:"fields,omitempty"`
 }
 
-func (e *Error) Error() string { return e.Message }
+// Error reads out the reasons as well as the sentence. A form gets them in `fields` and can put
+// each one beside its input; everybody else — a log line, a tool result the model reads — only has
+// the text, and "Some fields need attention" on its own is a message nobody can act on.
+func (e *Error) Error() string {
+	if len(e.Fields) == 0 {
+		return e.Message
+	}
+	names := make([]string, 0, len(e.Fields))
+	for name := range e.Fields {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	reasons := make([]string, 0, len(names))
+	for _, name := range names {
+		reasons = append(reasons, e.Fields[name])
+	}
+	return e.Message + " " + strings.Join(reasons, "; ")
+}
 
 func NewError(status int, code, message string) *Error {
 	return &Error{Status: status, Code: code, Message: message}
