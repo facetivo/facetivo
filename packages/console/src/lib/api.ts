@@ -15,6 +15,7 @@ import type {
   DatasetColumn,
   DatasetKind,
   DatasetPreview,
+  DatasetAnswer,
   DatasetPayload,
   DatasourceGrant,
   Dialect,
@@ -304,6 +305,19 @@ export const api = {
     request<DatasetPreview>('/datasets/preview', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  // One question about one dataset, written as a tree rather than as SQL. A chart fence in a
+  // markdown block and the tool that answers a conversation both arrive here.
+  askDataset: (dataset: string, question: Record<string, unknown>) =>
+    request<DatasetAnswer>('/datasets/ask', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...question,
+        // The fence names the dataset; a `from` inside the question would be a second opinion
+        // about which one it is.
+        from: { dataset },
+      }),
     }),
 
   datasetGrants: (id: string) => request<{ grants: DatasourceGrant[] }>(`/datasets/${id}/grants`),

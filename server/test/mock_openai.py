@@ -105,6 +105,183 @@ Inline, in every shape a model writes them: <span>a span</span> and<br>a break a
 
 MARKDOWN_REPLY += MATH_REPLY
 
+# A reply made of chart blocks. Each fence is a question about the example shop, so the
+# numbers are the ones the engines return, and one of them is deliberately not a chart — a
+# fence the renderer has to refuse is part of what a chart block is.
+CHART_LINE = """{
+  "dataset": "shop-orders-pg",
+  "question": {
+    "select": [
+      {"expr": {"kind": "column", "name": "ordered_on"}, "as": "ordered_day"},
+      {"expr": {"kind": "call", "fn": "sum", "args": [{"kind": "column", "name": "amount"}]},
+       "as": "revenue"}
+    ],
+    "group": [1],
+    "order": [{"expr": {"kind": "column", "name": "ordered_day"}}],
+    "limit": 30
+  },
+  "viz": {"type": "line", "x": "ordered_day", "y": "revenue"}
+}"""
+
+# A panel is named by its own header; this reply is not a panel, so only this one carries a title,
+# to show what a card with a name looks like.
+CHART_BAR = """{
+  "title": "Revenue by region",
+  "dataset": "shop-orders-pg",
+  "question": {
+    "select": [
+      {"expr": {"kind": "column", "name": "region"}, "as": "region"},
+      {"expr": {"kind": "call", "fn": "sum", "args": [{"kind": "column", "name": "amount"}]},
+       "as": "revenue"}
+    ],
+    "group": [1],
+    "order": [{"expr": {"kind": "column", "name": "revenue"}, "desc": true}],
+    "limit": 12
+  },
+  "viz": {"type": "bar", "x": "region", "y": "revenue"}
+}"""
+
+# Three numbers, written as one row: the fence says they share a line, and each of them is still
+# its own card with its own answer.
+CHART_ROW = """{
+  "row": [
+    {"span": 2,
+     "dataset": "shop-orders-pg",
+     "question": {"select": [{"expr": {"kind": "call", "fn": "count",
+                                       "args": [{"kind": "column", "name": "order_id"}]},
+                              "as": "orders"}]},
+     "viz": {"type": "number"}},
+    {"dataset": "shop-orders-pg",
+     "question": {"select": [{"expr": {"kind": "call", "fn": "count_distinct",
+                                       "args": [{"kind": "column", "name": "customer"}]},
+                              "as": "customers"}]},
+     "viz": {"type": "number"}},
+    {"dataset": "shop-orders-pg",
+     "question": {"select": [{"expr": {"kind": "call", "fn": "sum",
+                                       "args": [{"kind": "column", "name": "quantity"}]},
+                              "as": "units"}]},
+     "viz": {"type": "number"}}
+  ]
+}"""
+
+CHART_LINE = """{
+  "dataset": "shop-orders-pg",
+  "question": {
+    "select": [
+      {"expr": {"kind": "column", "name": "ordered_on"}, "as": "ordered_day"},
+      {"expr": {"kind": "call", "fn": "sum", "args": [{"kind": "column", "name": "amount"}]},
+       "as": "revenue"}
+    ],
+    "group": [1],
+    "order": [{"expr": {"kind": "column", "name": "ordered_day"}}],
+    "limit": 30
+  },
+  "viz": {"type": "line", "x": "ordered_day", "y": "revenue"}
+}"""
+
+# A panel is named by its own header; this reply is not a panel, so only this one carries a title,
+# to show what a card with a name looks like.
+CHART_BAR = """{
+  "title": "Revenue by region",
+  "dataset": "shop-orders-pg",
+  "question": {
+    "select": [
+      {"expr": {"kind": "column", "name": "region"}, "as": "region"},
+      {"expr": {"kind": "call", "fn": "sum", "args": [{"kind": "column", "name": "amount"}]},
+       "as": "revenue"}
+    ],
+    "group": [1],
+    "order": [{"expr": {"kind": "column", "name": "revenue"}, "desc": true}],
+    "limit": 12
+  },
+  "viz": {"type": "bar", "x": "region", "y": "revenue"}
+}"""
+
+# Three numbers, written as three fences in a row: the reply does not ask for a layout, so the
+# row is what consecutive small blocks do on their own.
+CHART_ORDERS = """{
+  "dataset": "shop-orders-pg",
+  "question": {
+    "select": [{"expr": {"kind": "call", "fn": "count",
+                         "args": [{"kind": "column", "name": "order_id"}]}, "as": "orders"}]
+  },
+  "viz": {"type": "number"}
+}"""
+
+CHART_CUSTOMERS = """{
+  "dataset": "shop-orders-pg",
+  "question": {
+    "select": [{"expr": {"kind": "call", "fn": "count_distinct",
+                         "args": [{"kind": "column", "name": "customer"}]}, "as": "customers"}]
+  },
+  "viz": {"type": "number"}
+}"""
+
+# `span` is how many twelfths of the column the block takes, so this one is twice as wide as the
+# two beside it and the row comes out exactly full.
+CHART_QUANTITY = """{
+  "span": 6,
+  "dataset": "shop-orders-pg",
+  "question": {
+    "select": [{"expr": {"kind": "call", "fn": "sum",
+                         "args": [{"kind": "column", "name": "quantity"}]}, "as": "units"}]
+  },
+  "viz": {"type": "number"}
+}"""
+
+CHART_TABLE = """{
+  "dataset": "shop-orders-pg",
+  "question": {
+    "select": [
+      {"expr": {"kind": "column", "name": "channel"}, "as": "channel"},
+      {"expr": {"kind": "call", "fn": "count", "args": [{"kind": "column", "name": "order_id"}]},
+       "as": "orders"}
+    ],
+    "group": [1],
+    "order": [{"expr": {"kind": "column", "name": "orders"}, "desc": true}]
+  }
+}"""
+
+# No `y`: a line without a value column is the mistake a model makes most often.
+CHART_BROKEN = """{
+  "dataset": "shop-orders-pg",
+  "question": {"select": [{"expr": {"kind": "column", "name": "ordered_on"}, "as": "d"}]},
+  "viz": {"type": "line", "x": "d"}
+}"""
+
+CHART_REPLY = f"""Every kind of block a chart fence can be, all asking the example shop.
+
+Three numbers, side by side:
+
+```chart
+{CHART_ROW}
+```
+
+Revenue by day:
+
+```chart
+{CHART_LINE}
+```
+
+Where the money comes from:
+
+```chart
+{CHART_BAR}
+```
+
+Orders per channel, as the table it arrived as:
+
+```chart
+{CHART_TABLE}
+```
+
+And one that is not a chart, because a line needs something to plot:
+
+```chart
+{CHART_BROKEN}
+```
+"""
+
 DIFF_REPLY = """
 A diff, where the colour is the content:
 
@@ -307,6 +484,14 @@ class Handler(BaseHTTPRequestHandler):
             # A compaction: one answer, no tools, no reasoning — the text is the whole point.
             for start in range(0, len(SUMMARY_REPLY), 60):
                 chunk = {'choices': [{'delta': {'content': SUMMARY_REPLY[start:start + 60]}}]}
+                self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
+                self.wfile.flush()
+                time.sleep(self.delay / 2)
+        elif 'chart' in last_user:
+            # The same fence in the same pieces: a chart arrives half written, so the block has
+            # to look like a listing until the JSON is whole.
+            for start in range(0, len(CHART_REPLY), 40):
+                chunk = {'choices': [{'delta': {'content': CHART_REPLY[start:start + 40]}}]}
                 self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
                 self.wfile.flush()
                 time.sleep(self.delay / 2)
