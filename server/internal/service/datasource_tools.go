@@ -81,9 +81,9 @@ func NewDataSourceQueryTool(sources *DataSourceService) agent.Tool {
 		agent.Appearance{Icon: "database", Summary: []string{"datasource", "sql"}})
 }
 
-// dataInstructions is the data domain's own section: the order to work in, and the two mistakes
-// that produce a confident wrong answer. It carries no inventory — which connections exist is
-// data, and ` + "`datasource_list`" + ` is how a run finds out.
+// dataInstructions is the data domain's own section: the order to work in, the two mistakes that
+// produce a confident wrong answer, and the one decision that is not the model's to make. It carries
+// no inventory — which connections exist is data, and ` + "`datasource_list`" + ` is how a run finds out.
 const dataInstructions = `## Data
 
 What you can reach is not written here: ask ` + "`datasource_list`" + ` for the connections this conversation
@@ -98,7 +98,14 @@ may query, and take the slug from it. Then:
   total gets reported confidently.
 - These are databases this platform does not own, and the connection carries read-only
   credentials: a statement that writes comes back as the database's refusal. Read that as the
-  answer rather than rewriting the statement.`
+  answer rather than rewriting the statement.
+- A dataset over the same rows is the narrower door, and the number it returns is one somebody
+  described while this one is one nobody checked. When a question belongs to a dataset and the
+  dataset will not answer it — a column it does not show, a number it does not declare, a rule that
+  refuses you — say what is missing and ask. Writing the same question here instead is a decision
+  about somebody else's data, so it is theirs to make: ask first, and say what the dataset could not
+  do. The answer to "may I go around it" is worth a turn; a number from the wrong door is worth
+  nothing.`
 
 // DataSourceTools is the data domain as a provider: one way to look at the shape of a connection
 // and one way to read from it.

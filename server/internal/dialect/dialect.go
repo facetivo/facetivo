@@ -51,7 +51,17 @@ type Dialect struct {
 	// because the same name can be spelled differently for different arguments — `contains` is a
 	// bitmap in one place and an array in another, and the dialect is the only side that can tell.
 	Call func(name string, args, types []string) (string, bool)
+	// Quote writes a name so that no engine reads it as a word. Every identifier the platform writes
+	// goes through here, because a dataset may hold a column called `groups` — which is a keyword in
+	// some engines — and the difference between a statement that runs and one that does not is two
+	// characters. Names are validated as plain identifiers before they get here, so this is a wrap
+	// rather than an escape.
+	Quote func(name string) string
 }
+
+// quoteDouble and quoteBacktick are the two ways an engine says "this is a name, not a word".
+func quoteDouble(name string) string   { return `"` + name + `"` }
+func quoteBacktick(name string) string { return "`" + name + "`" }
 
 // standardCall writes the functions every dialect here spells the same way: a name, a comma and its
 // arguments. The exceptions — percentiles, membership, a distinct count in ClickHouse — are each
@@ -227,20 +237,20 @@ type Sort struct {
 // Render writes the statement. Nothing here decides anything: the select list is in the order the
 // question named it, grouping is by position (so an expression is written once), and the order list
 // is written as it was resolved.
-func Render(asked Asked) (string, error) {
+func Render(asked Asked, written Dialect) (string, error) {
 	if len(asked.Select) == 0 {
 		return "", fmt.Errorf("a question that selects nothing has no answer in it")
 	}
 	selects := make([]string, 0, len(asked.Select))
 	for _, one := range asked.Select {
-		selects = append(selects, one.Expression+" AS "+one.Alias)
+		selects = append(selects, one.Expression+" AS "+written.Quote(one.Alias))
 	}
-	from, err := baseOf(asked.From, asked.FromAlias)
+	from, err := baseOf(asked.From, asked.FromAlias, written)
 	if err != nil {
 		return "", err
 	}
 	if asked.Join != nil {
-		right, err := Render(*asked.Join.Right)
+		right, err := Render(*asked.Join.Right, written)
 		if err != nil {
 			return "", err
 		}
@@ -248,7 +258,8 @@ func Render(asked Asked) (string, error) {
 		if strings.EqualFold(asked.Join.Kind, domain.JoinInner) {
 			kind = "INNER"
 		}
-		from += " " + kind + " JOIN (" + right + ") AS " + asked.Join.Alias + " ON " + asked.Join.On
+		from += " " + kind + " JOIN (" + right + ") AS " + written.Quote(asked.Join.Alias) +
+			" ON " + asked.Join.On
 	}
 	statement := "SELECT " + strings.Join(selects, ", ") + " FROM " + from
 	if len(asked.Where) > 0 {
@@ -289,7 +300,7 @@ func Render(asked Asked) (string, error) {
 // A joined answer makes the alias load-bearing — two sides with a column of the same name is a
 // statement the database refuses — so with a join every source gets one. Without one, a table is
 // written exactly as it is named.
-func baseOf(base Base, alias string) (string, error) {
+func baseOf(base Base, alias string, written Dialect) (string, error) {
 	// A derived table is always given a name — the engine requires one — while a plain table keeps
 	// its own unless something has to tell it apart.
 	derived := func(sql string) string {
@@ -297,13 +308,13 @@ func baseOf(base Base, alias string) (string, error) {
 		if name == "" {
 			name = "data"
 		}
-		return sql + " AS " + name
+		return sql + " AS " + written.Quote(name)
 	}
 	named := func(sql string) string {
 		if alias == "" {
 			return sql
 		}
-		return sql + " AS " + alias
+		return sql + " AS " + written.Quote(alias)
 	}
 	var left string
 	if standing := strings.TrimSpace(base.SQL); standing != "" {
@@ -313,9 +324,9 @@ func baseOf(base Base, alias string) (string, error) {
 		if !PlainName(base.Table) || (base.Schema != "" && !PlainName(base.Schema)) {
 			return "", fmt.Errorf("this dataset's table is not a name this build will write into a statement")
 		}
-		left = base.Table
+		left = written.Quote(base.Table)
 		if base.Schema != "" {
-			left = base.Schema + "." + base.Table
+			left = written.Quote(base.Schema) + "." + written.Quote(base.Table)
 		}
 		left = named(left)
 	}

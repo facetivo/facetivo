@@ -20,11 +20,56 @@ const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_
 	(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
 	(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)`
 
+// ReachableDatasets is what this person may ask, as `dataset_list` hands it over.
+//
+// Filtered by the same rule a question is checked against — enabled, and either unrestricted or
+// granted to them — so the list cannot name a dataset the call it invites would then refuse.
+// Projected rather than loaded: a listing is a short answer, and the columns of one dataset are
+// `dataset_describe`'s business.
+func (s *Store) ReachableDatasets(ctx context.Context, actorID string) ([]domain.DatasetSummary, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT d.slug, d.name, d.description, d.kind, s.slug,
+			(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
+			(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)
+		FROM datasets d
+		JOIN datasources s ON s.id = d.datasource_id
+		WHERE d.enabled AND (
+			NOT d.restricted
+			OR EXISTS (
+				SELECT 1 FROM dataset_grants g
+				WHERE g.dataset_id = d.id
+				  AND ((g.principal_type = 'user' AND g.principal_id = $1)
+				    OR (g.principal_type = 'group' AND g.principal_id IN (
+				          SELECT m.group_id FROM group_members m WHERE m.user_id = $1))))
+		)
+		ORDER BY lower(d.name), d.slug`, actorID)
+	if err != nil {
+		return nil, fmt.Errorf("list reachable datasets: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]domain.DatasetSummary, 0, 8)
+	for rows.Next() {
+		var item domain.DatasetSummary
+		if err := rows.Scan(&item.Slug, &item.Name, &item.Description, &item.Kind,
+			&item.DataSource, &item.ColumnCount, &item.MeasureCount); err != nil {
+			return nil, fmt.Errorf("scan reachable dataset: %w", err)
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
 type DatasetListParams struct {
 	Query        string
 	DataSourceID string
-	Page         int
-	PageSize     int
+	// VisibleTo is who is looking. When it is set, the list holds only what that person may ask —
+	// switched on, and either open to everybody or granted to them — because what a reader may see
+	// and what a reader may ask should be the same list. Empty lists everything, which is what a page
+	// that manages datasets needs: it cannot hide the switched off or the restricted.
+	VisibleTo string
+	Page      int
+	PageSize  int
 }
 
 type DatasetListResult struct {
@@ -53,27 +98,7 @@ type DatasetWrite struct {
 }
 
 func (s *Store) ListDatasets(ctx context.Context, p DatasetListParams) (DatasetListResult, error) {
-	var (
-		where []string
-		args  []any
-	)
-	if q := strings.TrimSpace(p.Query); q != "" {
-		// The wildcards in what somebody typed are escaped, so a search for "50%" looks for the
-		// characters rather than for everything after a 50.
-		escaped := strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(q)
-		like := "%" + strings.ToLower(escaped) + "%"
-		where = append(where, `(lower(d.name) LIKE ? ESCAPE '\' OR lower(d.slug) LIKE ? ESCAPE '\'
-			OR lower(d.table_name) LIKE ? ESCAPE '\')`)
-		args = append(args, like, like, like)
-	}
-	if id := strings.TrimSpace(p.DataSourceID); id != "" {
-		where = append(where, `d.datasource_id = ?`)
-		args = append(args, id)
-	}
-	clause := ""
-	if len(where) > 0 {
-		clause = "WHERE " + strings.Join(where, " AND ")
-	}
+	clause, args := datasetListWhere(p)
 
 	var total int
 	if err := s.db.QueryRowContext(ctx, parametrize(
@@ -103,6 +128,50 @@ func (s *Store) ListDatasets(ctx context.Context, p DatasetListParams) (DatasetL
 		return DatasetListResult{}, err
 	}
 	return DatasetListResult{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// datasetListWhere is the narrowing a listing searches with, and what it binds in order.
+//
+// Split out because it is the part that is easy to lose: a list that quietly stopped narrowing to one
+// person's grants returns rows that look exactly like rows somebody may ask about, and nothing about
+// the answer says which happened. The placeholders are `?` and are numbered by `parametrize`, so the
+// order of the arguments here is the order the clauses are written in.
+func datasetListWhere(p DatasetListParams) (string, []any) {
+	var (
+		where []string
+		args  []any
+	)
+	if q := strings.TrimSpace(p.Query); q != "" {
+		// The wildcards in what somebody typed are escaped, so a search for "50%" looks for the
+		// characters rather than for everything after a 50.
+		escaped := strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(q)
+		like := "%" + strings.ToLower(escaped) + "%"
+		where = append(where, `(lower(d.name) LIKE ? ESCAPE '\' OR lower(d.slug) LIKE ? ESCAPE '\'
+			OR lower(d.table_name) LIKE ? ESCAPE '\')`)
+		args = append(args, like, like, like)
+	}
+	if id := strings.TrimSpace(p.DataSourceID); id != "" {
+		where = append(where, `d.datasource_id = ?`)
+		args = append(args, id)
+	}
+	if visible := strings.TrimSpace(p.VisibleTo); visible != "" {
+		// What somebody may see is what they may ask: switched on, and either open to everybody or
+		// granted to them. The same predicate `Reachable` and a question use, so three lists cannot
+		// drift into three different answers.
+		where = append(where, `d.enabled AND (
+			NOT d.restricted
+			OR EXISTS (
+				SELECT 1 FROM dataset_grants g
+				WHERE g.dataset_id = d.id
+				  AND ((g.principal_type = 'user' AND g.principal_id = ?)
+				    OR (g.principal_type = 'group' AND g.principal_id IN (
+				          SELECT m.group_id FROM group_members m WHERE m.user_id = ?)))))`)
+		args = append(args, visible, visible)
+	}
+	if len(where) == 0 {
+		return "", args
+	}
+	return "WHERE " + strings.Join(where, " AND "), args
 }
 
 // GetDataset reads one dataset with its columns and measures. The children come from two more

@@ -58,11 +58,11 @@ func (s *DatasetService) Ask(ctx context.Context, actor *domain.User,
 	if len(fields) > 0 {
 		return nil, httpx.ValidationError(fields)
 	}
-	statement, err := dialect.Render(asked)
+	statement, err := dialect.Render(asked, written)
 	if err != nil {
 		return nil, httpx.NewError(422, "unsupported", err.Error())
 	}
-	return s.datasources.Query(ctx, actor, "", sourceDataset, source.Slug, statement)
+	return s.datasources.QueryAsDataset(ctx, actor, source.Slug, statement)
 }
 
 // loadDataset reads one dataset a question names, and refuses the ones this person may not ask.
@@ -181,11 +181,17 @@ func (s *DatasetService) resolveQuestion(ctx context.Context, actor *domain.User
 			"from.as": "a question with a join has to name its own source too, or `id` names a column of both",
 		}
 	}
+	// A name goes into the statement quoted: a dataset may hold a column called `groups`, and a
+	// column that cannot be written is a dataset that cannot be asked. A computed column is written
+	// as its expression, which is somebody's own SQL and not something this layer may edit.
 	write := func(column domain.DatasetColumn) string {
-		if own == "" || column.Expression != "" {
-			return expressionOf(column)
+		if column.Expression != "" {
+			return column.Expression
 		}
-		return own + "." + column.Name
+		if own == "" {
+			return written.Quote(column.Name)
+		}
+		return written.Quote(own) + "." + written.Quote(column.Name)
 	}
 	r := &resolver{
 		service: s, actor: actor, dialect: written, fields: fields, depth: depth,
@@ -303,7 +309,11 @@ func (r *resolver) resolveJoins(ctx context.Context, question *domain.Question,
 	}
 	table := make(map[string]name, len(right.Select))
 	for _, one := range right.Select {
-		table[one.Alias] = name{sql: alias + "." + one.Alias, returns: one.Returns, qualified: true}
+		table[one.Alias] = name{
+			sql:       r.dialect.Quote(alias) + "." + r.dialect.Quote(one.Alias),
+			returns:   one.Returns,
+			qualified: true,
+		}
 	}
 	r.sources[alias] = table
 
@@ -498,7 +508,7 @@ func (r *resolver) expr(e domain.Expr, path string, at fold) (string, bool) {
 			r.fields[at] = message
 			return "", false
 		}
-		written, err := dialect.Render(inner)
+		written, err := dialect.Render(inner, r.dialect)
 		if err != nil {
 			r.fields[path] = err.Error()
 			return "", false
@@ -535,7 +545,7 @@ func (r *resolver) column(e domain.Expr, path string, at fold) (string, bool) {
 		if found.column != nil {
 			r.refs = append(r.refs, reference{column: *found.column, fold: at})
 		} else if found.aggregates && at != notFolded {
-			// A measure is already adding something up; asking it to add up again is a question with
+			// A measure is already aggregating; asking it to aggregate again is a question with
 			// nothing left to add.
 			r.fields[path] = fmt.Sprintf("%q is already a measure, so it may not sit inside another aggregate", e.Name)
 			return "", false
@@ -779,13 +789,13 @@ func (r *resolver) aggregates(e domain.Expr, inside bool) bool {
 }
 
 // resolveWhereHaving writes the two clauses that narrow. Where may not aggregate — what has not been
-// added up cannot be compared as if it had — and Having is where an aggregate belongs.
+// aggregated cannot be compared as if it had — and Having is where an aggregate belongs.
 func (r *resolver) resolveWhereHaving(question *domain.Question, asked *dialect.Asked) {
 	for at, one := range question.Where {
 		path := fmt.Sprintf("where[%d]", at)
 		r.refs = nil
 		if r.aggregates(one, false) {
-			r.fields[path] = "where runs before anything is added up, so it cannot hold a measure"
+			r.fields[path] = "where runs before anything is aggregated, so it cannot hold a measure"
 			continue
 		}
 		written, ok := r.expr(one, path, notFolded)
@@ -825,7 +835,9 @@ func (r *resolver) resolveOrder(question *domain.Question, asked *dialect.Asked)
 		// this — which also keeps the statement short when the selection was an expression.
 		if one.Expr.Kind == domain.ExprColumn && one.Expr.Grain == "" && one.Expr.From == "" {
 			if selected := selectionNamed(question.Select, one.Expr.Name); selected {
-				asked.Order = append(asked.Order, dialect.Sort{Expression: one.Expr.Name, Desc: one.Desc})
+				asked.Order = append(asked.Order, dialect.Sort{
+					Expression: r.dialect.Quote(one.Expr.Name), Desc: one.Desc,
+				})
 				continue
 			}
 		}
@@ -895,15 +907,6 @@ func baseOf(item *domain.Dataset) dialect.Base {
 		return dialect.Base{SQL: item.Statement}
 	}
 	return dialect.Base{Schema: item.Schema, Table: item.Table}
-}
-
-// expressionOf is what to write for a column: its own expression when it computes one, its name when
-// it is the table's.
-func expressionOf(column domain.DatasetColumn) string {
-	if expression := strings.TrimSpace(column.Expression); expression != "" {
-		return expression
-	}
-	return column.Name
 }
 
 // momentOf is how a column stores a moment, as the dialect needs to know it to read one.

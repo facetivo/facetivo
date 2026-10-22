@@ -11,7 +11,9 @@ func TestTypeOf(t *testing.T) {
 		native string
 		want   string
 	}{
-		// PostgreSQL: pgx reports typnames, lower-cased here; arrays come in two spellings.
+		// PostgreSQL: pgx reports typnames, lower-cased here, and an array has three spellings —
+		// `_int4` from the catalogue, `int4[]`, and the word `ARRAY` that information_schema
+		// answers with, which is the one a dataset's columns are read through.
 		{PostgreSQL, "bool", TypeBoolean},
 		{PostgreSQL, "integer", TypeNumber},
 		{PostgreSQL, "int8", TypeNumber},
@@ -26,6 +28,8 @@ func TestTypeOf(t *testing.T) {
 		{PostgreSQL, "bytea", TypeOther},
 		{PostgreSQL, "_int4", TypeArray},
 		{PostgreSQL, "int4[]", TypeArray},
+		{PostgreSQL, "ARRAY", TypeArray},
+		{PostgreSQL, "array", TypeArray},
 		{PostgreSQL, "interval", TypeOther},
 		{PostgreSQL, "", TypeOther},
 

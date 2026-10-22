@@ -18,7 +18,7 @@ type datasetListResponse struct {
 
 func (a *API) handleListDatasets(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	result, err := a.datasets.List(r.Context(), store.DatasetListParams{
+	result, err := a.datasets.List(r.Context(), actorFrom(r.Context()), store.DatasetListParams{
 		Query:        query.Get("q"),
 		DataSourceID: query.Get("dataSourceId"),
 		Page:         intQuery(query.Get("page"), 1),

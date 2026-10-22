@@ -11,6 +11,7 @@ var postgres = Dialect{
 	Round:   standardRound(func(fraction string) string { return "to_timestamp(" + fraction + ")" }),
 	Literal: standardLiteral,
 	Compare: standardCompare,
+	Quote:   quoteDouble,
 	Call:    pgCall,
 }
 

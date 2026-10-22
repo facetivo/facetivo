@@ -47,6 +47,24 @@ func (s *DataSourceService) Query(ctx context.Context, actor *domain.User, conve
 	})
 }
 
+// QueryAsDataset runs a statement a dataset wrote, for somebody who may ask that dataset.
+//
+// The same connection, the same record, the same refusal when the engine will not run it — what it
+// does not require is the capability to write SQL of one's own. That capability is the tool surface:
+// a person who may ask a described table and not open the connection is exactly who a semantic layer
+// is for.
+func (s *DataSourceService) QueryAsDataset(ctx context.Context, actor *domain.User,
+	slug, statement string) (*domain.QueryResult, error) {
+	item, db, err := s.open(ctx, actor, slug)
+	if err != nil {
+		return nil, err
+	}
+	return s.execute(ctx, actor, "", sourceDataset, item, db, statement, datasource.Limits{
+		MaxRows: queryRows,
+		Timeout: queryTimeout,
+	})
+}
+
 // Schema is what a table looks like, without the caller having to know how to ask.
 //
 // A list of tables, or the columns of one: the question is the same one every person asks before
@@ -120,32 +138,60 @@ func text(value any) string {
 	return fmt.Sprint(value)
 }
 
-// connect resolves what the caller named and opens it: the two checks every query makes, and the
-// handle they share. Both answers are about the person, not the connection — may they run a
-// statement at all, and may they run it through this one.
+// connect resolves what the caller named and opens it: the two checks every statement of one's own
+// makes, and the handle they share. Both answers are about the person, not the connection — may they
+// run a statement at all, and may they run it through this one.
+//
+// A dataset does not come through here. Asking a described table is a different permission from
+// writing SQL, and requiring both would mean the semantic layer could only ever be given to people
+// who are already trusted with the connection — which is the one thing it exists to avoid.
 func (s *DataSourceService) connect(ctx context.Context, actor *domain.User,
 	slug string) (*domain.DataSource, *sql.DB, error) {
 	if err := requireCapability(ctx, s.store, actor, domain.PermDataSourcesQuery); err != nil {
 		return nil, nil, err
 	}
+	return s.openConnection(ctx, actor, slug, true)
+}
+
+// open resolves a connection and decides who may use it, without deciding whether this person may
+// write SQL of their own. A dataset asks through here: the connection is still the connection —
+// switched on, and granted to them if it is restricted — but the capability to run arbitrary
+// statements is not what a question about a described table needs.
+// A dataset opens through here: the connection must be switched on, and nothing else. Which people
+// may use a connection is that connection's own list, about raw SQL and about the shape of a
+// database; which people may ask a dataset is the dataset's — its columns, its measures, its grants.
+// The dataset is the narrower thing, so a person granted it does not owe the connection's list as
+// well: asking for both would mean the semantic layer could only be handed to people already
+// trusted with the whole connection, which is the one thing it exists to avoid.
+func (s *DataSourceService) open(ctx context.Context, actor *domain.User,
+	slug string) (*domain.DataSource, *sql.DB, error) {
+	return s.openConnection(ctx, actor, slug, false)
+}
+
+// openConnection is the one place a connection is opened. `granted` says the caller came through the
+// connection's own door — an ad-hoc statement, a schema read — and therefore owes its grant list.
+func (s *DataSourceService) openConnection(ctx context.Context, actor *domain.User,
+	slug string, granted bool) (*domain.DataSource, *sql.DB, error) {
 	item, err := s.store.DataSourceBySlug(ctx, strings.TrimSpace(slug))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, nil, fmt.Errorf("no data source named %q. Available: %s", slug,
-				s.available(ctx, actor))
+			return nil, nil, httpx.NewError(404, "datasource_not_found",
+				fmt.Sprintf("no data source named %q. Available: %s", slug, s.available(ctx, actor)))
 		}
 		return nil, nil, err
 	}
 	if !item.Enabled {
-		return nil, nil, fmt.Errorf("data source %q is turned off", item.Slug)
+		return nil, nil, httpx.NewError(409, "datasource_disabled",
+			fmt.Sprintf("data source %q is turned off", item.Slug))
 	}
-	if item.Restricted {
+	if granted && item.Restricted {
 		allowed, err := s.store.CanQueryDatasource(ctx, item.ID, actor.ID)
 		if err != nil {
 			return nil, nil, err
 		}
 		if !allowed {
-			return nil, nil, fmt.Errorf("you do not have access to data source %q", item.Slug)
+			return nil, nil, httpx.NewError(403, "forbidden",
+				fmt.Sprintf("you do not have access to data source %q", item.Slug))
 		}
 	}
 

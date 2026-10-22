@@ -135,38 +135,38 @@ func TestRender(t *testing.T) {
 	base := Base{Schema: "public", Table: "orders"}
 
 	t.Run("nothing selected", func(t *testing.T) {
-		if _, err := Render(Asked{From: base}); err == nil {
+		if _, err := Render(Asked{From: base}, postgres); err == nil {
 			t.Error("a statement with nothing selected was written")
 		}
 	})
 
 	t.Run("the smallest statement", func(t *testing.T) {
-		got, err := Render(Asked{Select: []Selection{selection("status", "status")}, From: base, Limit: 10})
+		got, err := Render(Asked{Select: []Selection{selection("status", "status")}, From: base, Limit: 10}, postgres)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := "SELECT status AS status FROM public.orders LIMIT 10"; got != want {
+		if want := "SELECT status AS \"status\" FROM \"public\".\"orders\" LIMIT 10"; got != want {
 			t.Errorf("got %s", got)
 		}
 	})
 
 	t.Run("no window is no limit", func(t *testing.T) {
 		// A nested question has none, and writing `LIMIT 0` would answer nothing at all.
-		got, err := Render(Asked{Select: []Selection{selection("status", "status")}, From: base})
+		got, err := Render(Asked{Select: []Selection{selection("status", "status")}, From: base}, postgres)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := "SELECT status AS status FROM public.orders"; got != want {
+		if want := "SELECT status AS \"status\" FROM \"public\".\"orders\""; got != want {
 			t.Errorf("got %s", got)
 		}
 	})
 
 	t.Run("an offset without a limit", func(t *testing.T) {
-		got, err := Render(Asked{Select: []Selection{selection("status", "status")}, From: base, Offset: 5})
+		got, err := Render(Asked{Select: []Selection{selection("status", "status")}, From: base, Offset: 5}, postgres)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := "SELECT status AS status FROM public.orders OFFSET 5"; got != want {
+		if want := "SELECT status AS \"status\" FROM \"public\".\"orders\" OFFSET 5"; got != want {
 			t.Errorf("got %s", got)
 		}
 	})
@@ -181,11 +181,11 @@ func TestRender(t *testing.T) {
 			Order:  []Sort{{Expression: "revenue", Desc: true}},
 			Limit:  100,
 			Offset: 10,
-		})
+		}, postgres)
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := "SELECT status AS status, sum(amount) AS revenue FROM public.orders " +
+		want := "SELECT status AS \"status\", sum(amount) AS \"revenue\" FROM \"public\".\"orders\" " +
 			"WHERE status = 'paid' GROUP BY 1 HAVING sum(amount) > 10 ORDER BY revenue DESC " +
 			"LIMIT 100 OFFSET 10"
 		if got != want {
@@ -199,11 +199,11 @@ func TestRender(t *testing.T) {
 			From:   base,
 			Where:  []string{"a = 1", "b = 2"},
 			Group:  []int{1, 2},
-		})
+		}, postgres)
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := "SELECT a AS a, b AS b, c AS c FROM public.orders WHERE a = 1 AND b = 2 GROUP BY 1, 2"
+		want := "SELECT a AS \"a\", b AS \"b\", c AS \"c\" FROM \"public\".\"orders\" WHERE a = 1 AND b = 2 GROUP BY 1, 2"
 		if got != want {
 			t.Errorf("got\n  %s\nwant\n  %s", got, want)
 		}
@@ -211,11 +211,11 @@ func TestRender(t *testing.T) {
 
 	t.Run("a table with no schema", func(t *testing.T) {
 		got, err := Render(Asked{Select: []Selection{selection("x", "x")},
-			From: Base{Table: "orders"}})
+			From: Base{Table: "orders"}}, postgres)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := "SELECT x AS x FROM orders"; got != want {
+		if want := `SELECT x AS "x" FROM "orders"`; got != want {
 			t.Errorf("got %s", got)
 		}
 	})
@@ -223,7 +223,7 @@ func TestRender(t *testing.T) {
 	t.Run("a table that is not a name", func(t *testing.T) {
 		// A name goes into a statement as it stands, so a name that could close one is refused.
 		if _, err := Render(Asked{Select: []Selection{selection("x", "x")},
-			From: Base{Table: "orders; drop table users"}}); err == nil {
+			From: Base{Table: "orders; drop table users"}}, postgres); err == nil {
 			t.Error("a table that is not a name was written")
 		}
 	})
@@ -231,22 +231,22 @@ func TestRender(t *testing.T) {
 	t.Run("a derived table is always named", func(t *testing.T) {
 		// The engine requires one, so the platform supplies one when the question did not.
 		got, err := Render(Asked{Select: []Selection{selection("x", "x")},
-			From: Base{SQL: "SELECT x FROM orders"}})
+			From: Base{SQL: "SELECT x FROM orders"}}, postgres)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := "SELECT x AS x FROM (SELECT x FROM orders) AS data"; got != want {
+		if want := `SELECT x AS "x" FROM (SELECT x FROM orders) AS "data"`; got != want {
 			t.Errorf("got %s", got)
 		}
 	})
 
 	t.Run("a derived table under a name", func(t *testing.T) {
 		got, err := Render(Asked{Select: []Selection{selection("o.x", "x")},
-			From: Base{SQL: "SELECT x FROM orders"}, FromAlias: "o"})
+			From: Base{SQL: "SELECT x FROM orders"}, FromAlias: "o"}, postgres)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := "SELECT o.x AS x FROM (SELECT x FROM orders) AS o"; got != want {
+		if want := `SELECT o.x AS "x" FROM (SELECT x FROM orders) AS "o"`; got != want {
 			t.Errorf("got %s", got)
 		}
 	})
@@ -258,12 +258,12 @@ func TestRender(t *testing.T) {
 			From:      base,
 			FromAlias: "o",
 			Join:      &Join{Right: &right, Alias: "c", Kind: domain.JoinInner, On: "o.id = c.id"},
-		})
+		}, postgres)
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := "SELECT o.x AS x FROM public.orders AS o " +
-			"INNER JOIN (SELECT id AS id FROM public.orders GROUP BY 1) AS c ON o.id = c.id"
+		want := `SELECT o.x AS "x" FROM "public"."orders" AS "o" ` +
+			`INNER JOIN (SELECT id AS "id" FROM "public"."orders" GROUP BY 1) AS "c" ON o.id = c.id`
 		if got != want {
 			t.Errorf("got\n  %s\nwant\n  %s", got, want)
 		}
@@ -272,7 +272,7 @@ func TestRender(t *testing.T) {
 	t.Run("a joined answer that cannot be written", func(t *testing.T) {
 		right := Asked{From: base}
 		if _, err := Render(Asked{Select: []Selection{selection("x", "x")}, From: base,
-			Join: &Join{Right: &right, Alias: "c"}}); err == nil {
+			Join: &Join{Right: &right, Alias: "c"}}, postgres); err == nil {
 			t.Error("a join onto nothing was written")
 		}
 	})

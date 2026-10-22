@@ -111,11 +111,21 @@ type DatasetMeasure struct {
 	Position    int      `json:"position"`
 }
 
-// DatasetSummary is one dataset as a run is told about it: what it is called and what may be asked
-// of it. Not the statement, not the connection's address.
+// DatasetSummary is what a listing says about one dataset: enough to choose it, and nothing that
+// only reading it can answer.
+//
+// A listing is not a dataset with fields left out — it is a different answer. Columns and measures
+// are counts here, because twenty datasets carrying every column of each is a list nobody reads; and
+// the rows' location is absent because a person choosing a dataset is choosing a meaning, not a
+// table.
 type DatasetSummary struct {
-	Slug     string      `json:"slug"`
-	Name     string      `json:"name"`
-	Kind     DatasetKind `json:"kind"`
-	Measures []string    `json:"measures"`
+	Slug        string      `json:"slug"`
+	Name        string      `json:"name"`
+	Description string      `json:"description,omitempty"`
+	Kind        DatasetKind `json:"kind"`
+	// DataSource is the slug of the connection the rows live in, which is what tells two datasets
+	// with alike names apart.
+	DataSource   string `json:"dataSource"`
+	ColumnCount  int    `json:"columnCount"`
+	MeasureCount int    `json:"measureCount"`
 }

@@ -49,6 +49,7 @@ var clickHouse = Dialect{
 	},
 	Literal: standardLiteral,
 	Compare: standardCompare,
+	Quote:   quoteDouble,
 	Call:    clickHouseCall,
 }
 

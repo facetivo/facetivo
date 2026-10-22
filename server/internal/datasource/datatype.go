@@ -80,8 +80,10 @@ func base(name string) string {
 	return name
 }
 
-// postgresType reads pgx's names. Arrays arrive either as the catalogue's internal spelling
-// (`_int4`) or with brackets (`int4[]`), so both are treated as arrays of the element type.
+// postgresType reads pgx's names. An array arrives three ways and every one of them is an array:
+// the catalogue's internal spelling (`_int4`), with brackets (`int4[]`), and — what
+// `information_schema` actually answers with — the word `ARRAY`, which names the container and not
+// the element.
 func postgresType(name string) string {
 	if trimmed := strings.TrimSuffix(name, "[]"); trimmed != name {
 		return TypeArray
@@ -90,6 +92,8 @@ func postgresType(name string) string {
 		return TypeArray
 	}
 	switch base(name) {
+	case "array":
+		return TypeArray
 	case "bool", "boolean":
 		return TypeBoolean
 	case "int2", "int4", "int8", "smallint", "integer", "bigint",

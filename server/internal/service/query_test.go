@@ -18,10 +18,10 @@ import (
 // fixture is the datasets every case asks. `orders` carries one column of every shape the platform
 // distinguishes, so a rule stated about a flag has a column that shows it:
 //
-//	id        shown and compared, not added up     (a key)
-//	amount    compared and added up, not shown     (a quantity)
+//	id        shown and compared, not aggregated     (a key)
+//	amount    compared and aggregated, not shown     (a quantity)
 //	whisper   compared only                        (a value you may filter on and not print)
-//	tally     added up only                        (a number with no filter)
+//	tally     aggregated only                        (a number with no filter)
 //	secret    nothing                              (a column the dataset says nothing about)
 //	status    shown and compared
 //	created_at, day, epoch, stamp: four ways of holding a moment
@@ -107,31 +107,41 @@ func resolveWith(t *testing.T, engine datasource.Engine, byslug map[string]*doma
 	if len(fields) > 0 {
 		return "", fields
 	}
-	statement, err := dialect.Render(asked)
+	statement, err := dialect.Render(asked, written)
 	if err != nil {
 		return "", map[string]string{"": err.Error()}
 	}
 	return statement, nil
 }
 
-// sql is the statement a question becomes on Postgres, which is the reference dialect.
+// statement is the statement a question becomes on Postgres, which is the reference dialect.
+//
+// Identifier quotes are stripped first: these cases are about the shape of a statement, and quoting
+// is one uniform layer over all of it. What a quote has to be is pinned by TestIdentifiersAreQuoted,
+// which is the test that would notice a missing pair; comparing every statement twice would only
+// make the shapes harder to read.
 func statement(t *testing.T, q domain.Question) string {
 	t.Helper()
 	statement, fields := resolve(t, datasource.PostgreSQL, q)
 	if len(fields) > 0 {
 		t.Fatalf("refused: %v", fields)
 	}
-	return statement
+	return unquoted(statement)
 }
 
-// sqlOn is the same on one named engine.
+// unquoted drops the two ways this build says "this is a name".
+func unquoted(statement string) string {
+	return strings.NewReplacer(`"`, "", "`", "").Replace(statement)
+}
+
+// statementOn is the same on one named engine.
 func statementOn(t *testing.T, engine datasource.Engine, q domain.Question) string {
 	t.Helper()
 	statement, fields := resolve(t, engine, q)
 	if len(fields) > 0 {
 		t.Fatalf("refused on %s: %v", engine, fields)
 	}
-	return statement
+	return unquoted(statement)
 }
 
 // refusal is the reasons a question was not answered, and fails the case if it was answered.
@@ -272,7 +282,7 @@ func TestSelection(t *testing.T) {
 		}
 	})
 
-	t.Run("an expression that does not add up is a value", func(t *testing.T) {
+	t.Run("an expression that does not aggregate is a value", func(t *testing.T) {
 		got := statement(t, over("orders",
 			call("substr", column("day"), literal(datasource.TypeNumber, "1"),
 				literal(datasource.TypeNumber, "7")), "day_month"))
@@ -281,7 +291,7 @@ func TestSelection(t *testing.T) {
 		}
 	})
 
-	t.Run("an expression that adds up is a number", func(t *testing.T) {
+	t.Run("an expression that aggregates is a number", func(t *testing.T) {
 		got := statement(t, over("orders",
 			call("sum", binary(domain.OpMul, column("amount"), literal(datasource.TypeNumber, "2"))), "double"))
 		if !strings.Contains(got, "sum(amount * 2) AS double") {
@@ -515,7 +525,7 @@ func TestColumnFlags(t *testing.T) {
 		}
 	})
 
-	t.Run("a number that may be added up may not be compared", func(t *testing.T) {
+	t.Run("a number that may be aggregated may not be compared", func(t *testing.T) {
 		expects(t, domain.Question{
 			Select: selectOne(call("sum", column("tally")), "total"),
 			From:   domain.Source{Dataset: "orders"},
@@ -523,11 +533,11 @@ func TestColumnFlags(t *testing.T) {
 		}, "where[0]", "does not allow a condition on it")
 	})
 
-	t.Run("a column that may not be added up", func(t *testing.T) {
+	t.Run("a column that may not be aggregated", func(t *testing.T) {
 		expects(t, over("orders", call("sum", column("id")), "ids"), "select[0]", "may not be aggregated")
 	})
 
-	t.Run("a column that may be added up", func(t *testing.T) {
+	t.Run("a column that may be aggregated", func(t *testing.T) {
 		got := statement(t, over("orders", call("sum", column("tally")), "total"))
 		if !strings.Contains(got, "sum(tally) AS total") {
 			t.Errorf("got %s", got)
@@ -848,12 +858,12 @@ func TestWhereAndHaving(t *testing.T) {
 	})
 
 	t.Run("an aggregate in where", func(t *testing.T) {
-		// What has not been added up cannot be compared as if it had.
+		// What has not been aggregated cannot be compared as if it had.
 		expects(t, domain.Question{
 			Select: selectOne(measure("revenue"), "revenue"),
 			From:   domain.Source{Dataset: "orders"},
 			Where:  []domain.Expr{binary(domain.OpGt, measure("revenue"), literal(datasource.TypeNumber, "1"))},
-		}, "where[0]", "runs before anything is added up")
+		}, "where[0]", "runs before anything is aggregated")
 	})
 
 	t.Run("several conditions are joined with and", func(t *testing.T) {
@@ -1085,7 +1095,7 @@ func TestJoins(t *testing.T) {
 
 	t.Run("a joined number may be carried", func(t *testing.T) {
 		// A pre-aggregated side is the ordinary case: grouped, so one row per value, and what it
-		// adds up is a value like any other.
+		// aggregates is a value like any other.
 		join := joined("c")
 		join.Source.Query.Select = []domain.Select{
 			{Expr: column("cohort"), As: "cohort"},
@@ -1505,7 +1515,7 @@ func TestEveryJoinKind(t *testing.T) {
 // --- the four flags, exhaustively -------------------------------------------------------------
 //
 // The flags are the whole of the semantic layer: a column says whether it may be shown, compared or
-// added up, and nothing else decides anything. What has to hold is that every place a column can be
+// aggregated, and nothing else decides anything. What has to hold is that every place a column can be
 // read is checked against the flag that clause needs — and that wrapping an expression in another
 // one does not get around it. So these walk the combinations rather than the cases: eight flag
 // combinations, five clauses, six expression shapes, and the expectation comes from what each flag
@@ -1710,7 +1720,7 @@ func TestFlagMatrix(t *testing.T) {
 
 func TestFlagMatrixUnderAFold(t *testing.T) {
 	// Under an aggregate the question is a different one: not "may this be shown" but "may this be
-	// added up". Counting is the exception that proves it — counting looks at whether there is a
+	// aggregated". Counting is the exception that proves it — counting looks at whether there is a
 	// value, so any column will do.
 	folds := []struct {
 		name  string
@@ -1832,7 +1842,7 @@ func TestFlagMatrixMeasured(t *testing.T) {
 	// says nothing may be done with may not be handed to a fold by a question author either.
 	for _, one := range capabilities {
 		t.Run(one.name, func(t *testing.T) {
-			// `sum(c)` is a fold over the column: the question is asking to add it up.
+			// `sum(c)` is a fold over the column: the question is asking to aggregate it.
 			if _, fields := resolveWith(t, datasource.PostgreSQL, matrix(),
 				over("grid", call("sum", column("c_"+one.name)), "value")); (len(fields) == 0) != one.aggregate {
 				t.Errorf("sum: answered = %v, want %v; %v", len(fields) == 0, one.aggregate, fields)
@@ -1883,6 +1893,7 @@ func TestADerivedValueIsADeclaredColumn(t *testing.T) {
 		if len(fields) > 0 {
 			t.Fatalf("refused: %v", fields)
 		}
+		statement = unquoted(statement)
 		if !strings.Contains(statement, "CASE WHEN amount > 5 THEN 'big' ELSE 'small' END AS size") {
 			t.Errorf("got %s", statement)
 		}
@@ -1902,9 +1913,169 @@ func TestADerivedValueIsADeclaredColumn(t *testing.T) {
 		if len(fields) > 0 {
 			t.Fatalf("refused: %v", fields)
 		}
+		statement = unquoted(statement)
 		if !strings.Contains(statement, "GROUP BY 1") ||
 			!strings.Contains(statement, "WHERE CASE WHEN amount > 5 THEN 'big' ELSE 'small' END = 'big'") {
 			t.Errorf("got %s", statement)
 		}
 	})
+}
+
+// --- the flags a type decides ----------------------------------------------------------------
+//
+// A form sends an opinion about a column; two kinds of type overrule it. These are the rules that
+// make a saved dataset readable rather than merely storable — and the one that a bitmap keeps,
+// because a set that may not be asked whether it holds a value is a set nobody can query.
+
+func TestFlagsThatFollow(t *testing.T) {
+	all := domain.DatasetColumn{
+		DataType: "datetime", Temporal: true, Dimension: true, Filterable: true, Aggregatable: true,
+	}
+	if got := flagsThatFollow(all); !got.Dimension || !got.Filterable || !got.Aggregatable {
+		t.Errorf("a time = %+v, want all three", got)
+	}
+
+	t.Run("a time overrules what the form said", func(t *testing.T) {
+		sent := domain.DatasetColumn{DataType: "datetime", Temporal: true}
+		got := flagsThatFollow(sent)
+		if !got.Filterable || !got.Dimension || !got.Aggregatable {
+			t.Errorf("got %+v, want a time to carry the other three", got)
+		}
+	})
+
+	t.Run("a bitmap may be compared and nothing else", func(t *testing.T) {
+		sent := domain.DatasetColumn{
+			DataType: "bitmap", Temporal: false, Dimension: true, Filterable: true,
+			Aggregatable: true, Format: []byte(`{"kind":"layout"}`),
+		}
+		got := flagsThatFollow(sent)
+		if got.Dimension || got.Aggregatable || got.Temporal {
+			t.Errorf("got %+v, want no value and no fold", got)
+		}
+		if !got.Filterable {
+			t.Error("a bitmap that may not be compared is a set nobody can ask about")
+		}
+		if string(got.Format) != "{}" {
+			t.Errorf("format = %s, want it cleared", got.Format)
+		}
+	})
+
+	t.Run("an HLL and a percentile are neither", func(t *testing.T) {
+		for _, one := range []string{"hll", "percentile"} {
+			got := flagsThatFollow(domain.DatasetColumn{
+				DataType: one, Temporal: true, Dimension: true, Filterable: true, Aggregatable: true,
+			})
+			if got.Dimension || got.Filterable || got.Aggregatable || got.Temporal {
+				t.Errorf("%s = %+v, want every flag off", one, got)
+			}
+		}
+	})
+
+	t.Run("a value keeps what the form said", func(t *testing.T) {
+		got := flagsThatFollow(domain.DatasetColumn{DataType: "text", Dimension: true})
+		if !got.Dimension || got.Filterable || got.Aggregatable || got.Temporal {
+			t.Errorf("got %+v, want the form's own answer", got)
+		}
+	})
+}
+
+// --- names that are words ---------------------------------------------------------------------
+
+// TestIdentifiersAreQuoted is a bug a real engine found: a measure called `groups` is a keyword in
+// StarRocks, and a statement that writes it bare is a statement that does not run — the dataset is
+// saved, described, and then refuses every question that names it. So every identifier the platform
+// writes is quoted, and this is the test that notices when one is not: it exercises each place a
+// name can appear, on both of the two quoting styles.
+func TestIdentifiersAreQuoted(t *testing.T) {
+	// `groups` is reserved in StarRocks; nothing about it is special to this platform, which is the
+	// point — a name is a name.
+	reserved := func(name string) domain.DatasetColumn {
+		return domain.DatasetColumn{Name: name, DataType: "text", Dimension: true, Filterable: true}
+	}
+	datasets := map[string]*domain.Dataset{
+		"grid": {
+			Slug: "grid", Kind: domain.DatasetPhysical, Schema: "public", Table: "orders",
+			Columns: []domain.DatasetColumn{reserved("groups"), reserved("id")},
+		},
+		"elsewhere": {
+			Slug: "elsewhere", Kind: domain.DatasetPhysical, Schema: "public", Table: "cohorts",
+			Columns: []domain.DatasetColumn{reserved("groups")},
+		},
+	}
+
+	question := domain.Question{
+		Select: []domain.Select{
+			{Expr: column("groups"), As: "groups"},
+			{Expr: on("c", "groups"), As: "joined"},
+		},
+		From: domain.Source{Dataset: "grid", As: "o"},
+		Joins: []domain.Join{{
+			As: "c",
+			Source: domain.Source{Query: &domain.Question{
+				Select: selectOne(column("groups"), "groups"),
+				From:   domain.Source{Dataset: "elsewhere"},
+				Group:  []int{1},
+			}},
+			On: binary(domain.OpEq, on("o", "groups"), on("c", "groups")),
+		}},
+		Where: []domain.Expr{binary(domain.OpEq, on("o", "groups"), literal(datasource.TypeText, "x"))},
+		Group: []int{1, 2},
+		Order: []domain.Sort{{Expr: column("groups")}},
+	}
+
+	// The same name with no source alias: one table is the ordinary shape, and a column written bare
+	// is a column a keyword can collide with.
+	single := domain.Question{
+		Select: []domain.Select{{Expr: column("groups"), As: "groups"}},
+		From:   domain.Source{Dataset: "grid"},
+		Order:  []domain.Sort{{Expr: column("groups")}},
+	}
+
+	// Both spellings, and each engine's own: what a quote is belongs to the dialect, which is why the
+	// expectation is written as the pair rather than as one statement with two substitutions.
+	styles := []struct {
+		engine datasource.Engine
+		wrap   func(string) string
+	}{
+		{datasource.PostgreSQL, func(name string) string { return `"` + name + `"` }},
+		{datasource.ClickHouse, func(name string) string { return `"` + name + `"` }},
+		{datasource.StarRocks, func(name string) string { return "`" + name + "`" }},
+		{datasource.MySQL, func(name string) string { return "`" + name + "`" }},
+	}
+	for _, style := range styles {
+		t.Run(string(style.engine), func(t *testing.T) {
+			statement, fields := resolveWith(t, style.engine, datasets, question)
+			if len(fields) > 0 {
+				t.Fatalf("refused: %v", fields)
+			}
+			q := style.wrap
+			wanted := map[string]string{
+				"the table and its schema": q("public") + "." + q("orders"),
+				"this question's source":   "AS " + q("o"),
+				"the joined answer":        "AS " + q("c"),
+				"a column of this source":  q("o") + "." + q("groups"),
+				"a column of the join":     q("c") + "." + q("groups"),
+				"the select alias":         "AS " + q("groups"),
+				"the joined alias":         "AS " + q("joined"),
+				"the join condition":       q("o") + "." + q("groups") + " = " + q("c") + "." + q("groups"),
+				"an order by a selection":  "ORDER BY " + q("groups"),
+			}
+			for what, want := range wanted {
+				if !strings.Contains(statement, want) {
+					t.Errorf("%s is not quoted: no %q in\n  %s", what, want, statement)
+				}
+			}
+
+			alone, fields := resolveWith(t, style.engine, datasets, single)
+			if len(fields) > 0 {
+				t.Fatalf("refused: %v", fields)
+			}
+			if want := q("groups") + " AS " + q("groups"); !strings.Contains(alone, want) {
+				t.Errorf("a column of a source with no name is not quoted: no %q in\n  %s", want, alone)
+			}
+			if want := "FROM " + q("public") + "." + q("orders"); !strings.Contains(alone, want) {
+				t.Errorf("the table alone is not quoted: no %q in\n  %s", want, alone)
+			}
+		})
+	}
 }
