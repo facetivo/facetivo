@@ -88,9 +88,11 @@ func (s *DataSourceService) TableColumns(ctx context.Context, actor *domain.User
 		if len(row) < 2 {
 			continue
 		}
+		native := text(row[1])
 		columns = append(columns, datasource.Column{
-			Name: text(row[0]),
-			Type: text(row[1]),
+			Name:     text(row[0]),
+			Type:     native,
+			DataType: datasource.TypeOf(datasource.Engine(item.Engine), native),
 		})
 	}
 	return columns, nil
@@ -100,11 +102,11 @@ func (s *DataSourceService) TableColumns(ctx context.Context, actor *domain.User
 // catalogue entry to look up, so the only honest answer comes from the query itself.
 func (s *DataSourceService) StatementColumns(ctx context.Context, actor *domain.User, slug,
 	statement string) ([]datasource.Column, error) {
-	_, db, err := s.connect(ctx, actor, slug)
+	item, db, err := s.connect(ctx, actor, slug)
 	if err != nil {
 		return nil, err
 	}
-	return datasource.Describe(ctx, db, statement, queryTimeout)
+	return datasource.Describe(ctx, datasource.Engine(item.Engine), db, statement, queryTimeout)
 }
 
 // text reads a value the driver handed back as a string, without inventing one for a NULL.

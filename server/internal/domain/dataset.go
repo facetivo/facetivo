@@ -68,8 +68,18 @@ type Dataset struct {
 // They are stored rather than inferred, because the type is the engine's opinion and these are the
 // platform's: a numeric `status_code` is not a quantity, and a `varchar` date is still a date.
 type DatasetColumn struct {
-	Name         string `json:"name"`
-	Type         string `json:"type"`
+	Name string `json:"name"`
+	// NativeType is the engine's own word for the type — `timestamptz`, `DECIMAL(18,2)`,
+	// `Nullable(Int32)`. It is shown and it is what a dialect needs; nothing else reads it.
+	NativeType string `json:"nativeType"`
+	// DataType is the platform's classification of that word (see datasource.TypeOf): text,
+	// number, boolean, date, time, datetime, array, json, bitmap, hll, percentile, other.
+	//
+	// Every rule is written against this one rather than against the native name, because the two
+	// answer different questions: the native name says how a value is stored, this says what may be
+	// done with it. A test for "is this a time" over native names is a guess that is wrong the
+	// moment a fourth engine is added.
+	DataType     string `json:"dataType"`
 	Expression   string `json:"expression"`
 	Temporal     bool   `json:"temporal"`
 	Filterable   bool   `json:"filterable"`
