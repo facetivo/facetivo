@@ -14,6 +14,7 @@ func testRegistry(t *testing.T) *ToolRegistry {
 		MemoryTools(NewMemoryService(nil)),
 		NoteTools(NewNoteService(nil)),
 		DataSourceTools(NewDataSourceService(nil, nil, nil)),
+		DatasetTools(NewDatasetService(nil, nil)),
 	)
 }
 
@@ -80,7 +81,7 @@ func TestThePromptListsEveryToolAndNoState(t *testing.T) {
 func TestTheHarnessNamesNoDomains(t *testing.T) {
 	registry := NewToolRegistry(HarnessTools())
 	prompt := agent.Prompt("", registry.Catalogue(), registry.Instructions())
-	for _, word := range []string{"## Memory", "## Notes", "## Data"} {
+	for _, word := range []string{"## Memory", "## Notes", "## Data", "## Datasets"} {
 		if strings.Contains(prompt, word) {
 			t.Fatalf("the harness wrote a section of its own about %q", word)
 		}

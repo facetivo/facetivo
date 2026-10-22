@@ -47,6 +47,7 @@ var mysql = Dialect{
 	},
 	Literal: standardLiteral,
 	Compare: standardCompare,
+	Quote:   quoteBacktick,
 	Call:    mysqlCall,
 }
 

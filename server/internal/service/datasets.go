@@ -71,8 +71,18 @@ type SuggestDatasetInput struct {
 	Statement    string             `json:"statement"`
 }
 
-func (s *DatasetService) List(ctx context.Context,
+// List is the catalogue. Whoever may edit datasets sees all of them — a page that manages them
+// cannot hide the switched off or the restricted — and everybody else sees what they may ask, which
+// is the same rule a question is held to.
+func (s *DatasetService) List(ctx context.Context, actor *domain.User,
 	p store.DatasetListParams) (store.DatasetListResult, error) {
+	manages, err := holdsCapability(ctx, s.store, actor, domain.PermDatasetsUpdate)
+	if err != nil {
+		return store.DatasetListResult{}, err
+	}
+	if !manages {
+		p.VisibleTo = actor.ID
+	}
 	return s.store.ListDatasets(ctx, p)
 }
 
@@ -179,7 +189,7 @@ func (s *DatasetService) Suggest(ctx context.Context, actor *domain.User,
 			Temporal:   temporal,
 			// A time is filtered, shown raw and aggregated without being told to; what varies at
 			// query time is only the grain.
-			Filterable:   temporal || dimension || aggregatable,
+			Filterable:   temporal || dimension || aggregatable || isSet(column.DataType),
 			Dimension:    dimension,
 			Aggregatable: aggregatable,
 			Position:     position,
@@ -248,6 +258,29 @@ func (s *DatasetService) Preview(ctx context.Context, actor *domain.User,
 		return nil, httpx.NewError(http.StatusBadRequest, "preview_failed", err.Error())
 	}
 	return result, nil
+}
+
+// Reachable is what this person may ask, which is the list `dataset_list` hands a run.
+//
+// The capability comes first for the same reason it does on a question: asking a dataset is one
+// door, and the list of what is behind it is not a way of opening it.
+func (s *DatasetService) Reachable(ctx context.Context,
+	actor *domain.User) ([]domain.DatasetSummary, error) {
+	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsQuery); err != nil {
+		return nil, err
+	}
+	return s.store.ReachableDatasets(ctx, actor.ID)
+}
+
+// Describe reads one dataset as a question author needs it: the meaning of its columns and the
+// numbers it declares. The same two checks a question goes through, because a description of a
+// dataset somebody may not ask is a description of somebody else's table.
+func (s *DatasetService) Describe(ctx context.Context, actor *domain.User,
+	slug string) (*domain.Dataset, error) {
+	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsQuery); err != nil {
+		return nil, err
+	}
+	return s.loadDataset(ctx, actor, slug)
 }
 
 // Grants is who may query one dataset, on top of who may reach its connection.
@@ -403,20 +436,7 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (store.Da
 				fields["columns"] = message
 			}
 		}
-		// A time carries the other three with it. Saying so here rather than trusting every caller
-		// to say it keeps the row readable: a temporal column with "aggregatable: false" is a
-		// contradiction somebody would later have to reason about.
-		if column.Temporal {
-			column.Filterable, column.Dimension, column.Aggregatable = true, true, true
-		}
-		// Whatever a form sent: a state is never a dimension, and the database refuses a row that
-		// says otherwise (see the migration's CHECK). Forcing it here keeps the answer a saved
-		// dataset rather than a 500.
-		if isState(column.DataType) {
-			column.Temporal, column.Filterable = false, false
-			column.Dimension, column.Aggregatable = false, false
-			column.Format = []byte("{}")
-		}
+		column = flagsThatFollow(column)
 		column.Expression = strings.TrimSpace(column.Expression)
 		column.Description = strings.TrimSpace(column.Description)
 		column.Position = position
@@ -570,8 +590,43 @@ func meaningOf(dataType string) (temporal, dimension, aggregatable bool) {
 	return false, false, false
 }
 
+// flagsThatFollow is what a column's flags end as, once its type has had its say. A form sends an
+// opinion; two kinds of type overrule it, and both are overruled the same way every time so that a
+// saved dataset cannot hold a column nobody can reason about.
+//
+// It is a function of the column alone, which is why it is here rather than inline: the rule is the
+// interesting part, and the rules in this file are tested without a database.
+func flagsThatFollow(column domain.DatasetColumn) domain.DatasetColumn {
+	// A time carries the other three with it: a temporal column with "aggregatable: false" is a
+	// contradiction somebody would later have to reason about.
+	if column.Temporal && !isState(column.DataType) {
+		column.Filterable, column.Dimension, column.Aggregatable = true, true, true
+	}
+	// A state is never a value, and the database refuses a row that says otherwise (see the
+	// migration's CHECK). A bitmap keeps one thing: it may be compared, because membership is the
+	// only question a set can answer — `contains` is how a cohort is asked about, and a column that
+	// may not carry a condition is a column the platform stores and cannot ask about. An HLL and a
+	// percentile have no such question: a measure merges them into a number, and that is all.
+	if isState(column.DataType) {
+		column.Temporal, column.Dimension, column.Aggregatable = false, false, false
+		column.Format = []byte("{}")
+		if !isSet(column.DataType) {
+			column.Filterable = false
+		}
+	}
+	return column
+}
+
+// isSet is the one state that answers a question about itself: a bitmap may say whether a value
+// belongs to it, which is what `contains` asks. The other two are only ever merged into a number.
+func isSet(dataType string) bool {
+	return dataType == datasource.TypeBitmap
+}
+
 // isState is whether a column is an aggregate state rather than a value — the three the platform
-// classifies as such. They are merged and counted, never selected, grouped by or compared.
+// classifies as such. None of them is ever selected or grouped by; what each one may still do is
+// decided in flagsThatFollow, because a bitmap can be asked whether it holds a value and the other
+// two cannot.
 func isState(dataType string) bool {
 	switch dataType {
 	case datasource.TypeBitmap, datasource.TypeHLL, datasource.TypePercentile:

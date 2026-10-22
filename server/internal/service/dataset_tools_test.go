@@ -1,0 +1,181 @@
+package service
+
+import (
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/facetivo/facetivo/server/internal/agent"
+	"github.com/facetivo/facetivo/server/internal/dialect"
+	"github.com/facetivo/facetivo/server/internal/domain"
+)
+
+// The dataset tools are the semantic layer's only door from a conversation, so three things have to
+// hold: the right three are offered, none of them is offered before its arguments have been read,
+// and what the ask tool's schema says a question may contain is the same vocabulary the resolver
+// accepts. The last one is the one that would rot silently.
+
+func datasetTools(t *testing.T) []agent.Tool {
+	t.Helper()
+	return DatasetTools(NewDatasetService(nil, nil)).Tools()
+}
+
+func TestDatasetToolsAreTheThreeSteps(t *testing.T) {
+	names := make([]string, 0, 3)
+	for _, tool := range datasetTools(t) {
+		names = append(names, tool.Name())
+	}
+	if got := strings.Join(names, ","); got != "dataset_list,dataset_describe,dataset_ask" {
+		t.Errorf("tools = %s", got)
+	}
+}
+
+func TestDatasetToolsAreNotOfferedBeforeTheyAreRead(t *testing.T) {
+	// A domain tool that appeared in the first request would be a domain putting itself in the
+	// prompt, which is the privilege the boundary exists to keep.
+	registry := testRegistry(t)
+	for _, tool := range datasetTools(t) {
+		if registry.Visible(tool.Name(), nil) {
+			t.Errorf("%s is callable before anything has been read", tool.Name())
+		}
+	}
+	for _, tool := range datasetTools(t) {
+		read := map[string]domain.ToolDisclosure{tool.Name(): {First: 1, Last: 1}}
+		if !registry.Visible(tool.Name(), read) {
+			t.Errorf("%s is still not callable after being read", tool.Name())
+		}
+	}
+}
+
+// TestTheAskSchemaSpeaksTheResolversVocabulary is a drift guard: the schema is what a model writes
+// against, and the resolver is what accepts it. Two lists that are meant to be the same list are two
+// lists that will differ — so they are compared here rather than trusted.
+func TestTheAskSchemaSpeaksTheResolversVocabulary(t *testing.T) {
+	var ask agent.Tool
+	for _, tool := range datasetTools(t) {
+		if tool.Name() == "dataset_ask" {
+			ask = tool
+		}
+	}
+	if ask == nil {
+		t.Fatal("dataset_ask is not offered")
+	}
+	schema := ask.Schema()
+
+	expression := []string{"properties", "select", "items", "properties", "expr", "properties"}
+	cases := []struct {
+		name  string
+		path  []string
+		truth []string
+	}{
+		{"kind", append(append([]string{}, expression...), "kind"), domain.ExprKinds()},
+		{"op", append(append([]string{}, expression...), "op"), domain.Ops()},
+		{"grain", append(append([]string{}, expression...), "grain"), domain.Grains()},
+		{"fn", append(append([]string{}, expression...), "fn"), dialect.Functions()},
+		{"join kind", []string{"properties", "joins", "items", "properties", "kind"},
+			[]string{domain.JoinLeft, domain.JoinInner}},
+	}
+	for _, one := range cases {
+		t.Run(one.name, func(t *testing.T) {
+			offered := enumAt(t, schema, one.path...)
+			if offered == nil {
+				t.Fatalf("the schema states no choices for %s", one.name)
+			}
+			sort.Strings(offered)
+			truth := append([]string{}, one.truth...)
+			sort.Strings(truth)
+			if strings.Join(offered, ",") != strings.Join(truth, ",") {
+				t.Errorf("schema offers %v\nthe resolver accepts %v", offered, truth)
+			}
+		})
+	}
+}
+
+// TestTheAskSchemaRequiresWhatAQuestionNeeds pins the two fields a tree cannot be read without.
+func TestTheAskSchemaRequiresWhatAQuestionNeeds(t *testing.T) {
+	var ask agent.Tool
+	for _, tool := range datasetTools(t) {
+		if tool.Name() == "dataset_ask" {
+			ask = tool
+		}
+	}
+	required, _ := ask.Schema()["required"].([]string)
+	sort.Strings(required)
+	if got := strings.Join(required, ","); got != "from,select" {
+		t.Errorf("required = %s", got)
+	}
+}
+
+// TestADatasetIsDescribedByWhatItIsFor checks the words the describe tool hands a model: they are
+// the words a question uses, not the column names a dataset happens to store.
+func TestADatasetIsDescribedByWhatItIsFor(t *testing.T) {
+	item := &domain.Dataset{
+		Slug: "orders", Name: "Orders", Description: "One row per order.",
+		Columns: []domain.DatasetColumn{
+			{Name: "amount", DataType: "number", Filterable: true, Aggregatable: true},
+			{Name: "day", DataType: "text", Temporal: true, Dimension: true,
+				Description: "the order date"},
+		},
+		Measures: []domain.DatasetMeasure{{Name: "revenue", Description: "sum of amount"}},
+	}
+	shape := shapeOf(item)
+
+	if len(shape.Columns) != 2 || len(shape.Measures) != 1 {
+		t.Fatalf("shape = %+v", shape)
+	}
+	amount := shape.Columns[0]
+	if amount.Show || !amount.Filter || !amount.Aggregate || amount.Time {
+		t.Errorf("amount = %+v, want filter+aggregate and nothing else", amount)
+	}
+	day := shape.Columns[1]
+	if !day.Show || day.Filter || !day.Time || day.Description != "the order date" {
+		t.Errorf("day = %+v, want shown and timeable, with its description", day)
+	}
+	if shape.Measures[0].Name != "revenue" || shape.Measures[0].Description != "sum of amount" {
+		t.Errorf("measures = %+v", shape.Measures[0])
+	}
+}
+
+// enumAt walks a schema by keys and returns the choices a field offers.
+func enumAt(t *testing.T, schema map[string]any, path ...string) []string {
+	t.Helper()
+	var node any = schema
+	for _, step := range path {
+		object, ok := node.(map[string]any)
+		if !ok {
+			t.Fatalf("%s: %q is not an object", strings.Join(path, "."), step)
+		}
+		node, ok = object[step]
+		if !ok {
+			t.Fatalf("%s: no %q", strings.Join(path, "."), step)
+		}
+	}
+	field, ok := node.(map[string]any)
+	if !ok {
+		return nil
+	}
+	values, _ := field["enum"].([]string)
+	return values
+}
+
+// The schema is derived from the type, so the only thing to check is that the derivation reaches the
+// parts a question is written in — a recursively shaped node is written as a plain object, and a
+// model that cannot see inside it has to be told by the description instead.
+func TestTheNestedQuestionIsAtLeastAnObject(t *testing.T) {
+	nested := agent.InputSchema(reflect.TypeOf(domain.Question{}))
+	node := nested
+	for _, step := range []string{"properties", "joins", "items", "properties", "source", "properties", "query"} {
+		object, ok := node[step].(map[string]any)
+		if !ok {
+			t.Fatalf("%q is missing from the join's source", step)
+		}
+		node = object
+	}
+	if node["type"] != "object" {
+		t.Errorf("a nested question is described as %v", node["type"])
+	}
+	if node["description"] == "" || node["description"] == nil {
+		t.Error("a nested question carries no description, so nothing says it is the same shape")
+	}
+}

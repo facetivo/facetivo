@@ -1,0 +1,203 @@
+package service
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/facetivo/facetivo/server/internal/agent"
+	"github.com/facetivo/facetivo/server/internal/domain"
+)
+
+// datasetListIn takes no arguments. Which datasets exist is data rather than instruction — the
+// prompt is the same for every deployment and every person — and a list narrowed by a guess hides
+// the one that was needed.
+type datasetListIn struct{}
+
+// NewDatasetListTool is where a run over the semantic layer starts: what there is to ask, under the
+// slugs every other dataset tool takes.
+func NewDatasetListTool(datasets *DatasetService) agent.Tool {
+	return agent.Define("dataset_list",
+		"List the datasets this conversation may ask: a slug to call each one by, what it is for, and "+
+			"how many columns and numbers it declares. A dataset is a table described by what its "+
+			"columns mean, and a business question should be asked of one rather than of a table.",
+		func(ctx context.Context, in datasetListIn) (any, error) {
+			rt, ok := runtimeFrom(ctx)
+			if !ok {
+				return nil, fmt.Errorf("datasets are not reachable from this run")
+			}
+			items, err := datasets.Reachable(ctx, rt.Actor)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"datasets": items}, nil
+		},
+		agent.Appearance{Icon: "schema"})
+}
+
+// datasetDescribeIn is one look at one dataset.
+type datasetDescribeIn struct {
+	Dataset string `json:"dataset" desc:"The slug of a dataset, as dataset_list returned it."`
+}
+
+// datasetShape is what a question author is told about a dataset: the meaning of its columns and the
+// numbers it declares.
+//
+// Not the dataset itself. Where the rows live — a table, a statement — is not something a question
+// may name, and handing it over would invite a question to reason about storage instead of meaning.
+type datasetShape struct {
+	Slug        string         `json:"slug"`
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	Columns     []columnShape  `json:"columns"`
+	Measures    []measureShape `json:"measures"`
+}
+
+// columnShape says what a column may be used for, in the words of the thing a question does with it.
+type columnShape struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+	// Show: it may appear in the answer. Filter: a condition may name it. Aggregate: a measure may
+	// sum, count or average it. Time: it may be read at a grain.
+	Show        bool     `json:"show"`
+	Filter      bool     `json:"filter"`
+	Aggregate   bool     `json:"aggregate"`
+	Time        bool     `json:"time"`
+	Description string   `json:"description,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
+}
+
+// measureShape is a number the dataset declares, already aggregated.
+type measureShape struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
+}
+
+func shapeOf(item *domain.Dataset) datasetShape {
+	shape := datasetShape{
+		Slug:        item.Slug,
+		Name:        item.Name,
+		Description: item.Description,
+		Columns:     make([]columnShape, 0, len(item.Columns)),
+		Measures:    make([]measureShape, 0, len(item.Measures)),
+	}
+	for _, column := range item.Columns {
+		shape.Columns = append(shape.Columns, columnShape{
+			Name:        column.Name,
+			Type:        column.DataType,
+			Show:        column.Dimension,
+			Filter:      column.Filterable,
+			Aggregate:   column.Aggregatable,
+			Time:        column.Temporal,
+			Description: column.Description,
+			Tags:        column.Tags,
+		})
+	}
+	for _, measure := range item.Measures {
+		shape.Measures = append(shape.Measures, measureShape{
+			Name:        measure.Name,
+			Description: measure.Description,
+			Tags:        measure.Tags,
+		})
+	}
+	return shape
+}
+
+// NewDatasetDescribeTool is how a run learns what it may do with a dataset. Asking a dataset without
+// reading it first is how a model selects a column the dataset does not show, or aggregates one it
+// does not allow — refusals that read as the platform being difficult rather than as a question that
+// was never going to work.
+func NewDatasetDescribeTool(datasets *DatasetService) agent.Tool {
+	return agent.Define("dataset_describe",
+		"Describe one dataset: every column with what it may be used for (shown in an answer, named "+
+			"in a condition, aggregated, read at a grain) and the numbers it declares. Read this "+
+			"before asking a dataset anything. Take every name in a question from here.",
+		func(ctx context.Context, in datasetDescribeIn) (any, error) {
+			rt, ok := runtimeFrom(ctx)
+			if !ok {
+				return nil, fmt.Errorf("datasets are not reachable from this run")
+			}
+			item, err := datasets.Describe(ctx, rt.Actor, in.Dataset)
+			if err != nil {
+				return nil, err
+			}
+			return shapeOf(item), nil
+		},
+		agent.Appearance{Icon: "schema", Summary: []string{"dataset"}})
+}
+
+// NewDatasetAskTool answers one question about one dataset. The arguments are the question itself,
+// which is the same object the endpoint accepts: a tree, not SQL, so there is nothing to parse and
+// nothing to trust.
+func NewDatasetAskTool(datasets *DatasetService) agent.Tool {
+	return agent.Define("dataset_ask",
+		"Ask one dataset a question, written as a tree rather than as SQL: what the answer carries, "+
+			"what narrows the rows, what they are grouped by. Returns the columns, the rows and whether "+
+			"there were more. A selection that aggregates is a number and one that does not is a value; "+
+			"every value has to be grouped by once the answer holds a number. "+
+			"A call carries its arguments in `args`, and an aggregate names the column it aggregates "+
+			"there — a total by region is "+
+			`{"select":[{"key":"total","expr":{"kind":"call","fn":"sum",`+
+			`"args":[{"kind":"column","name":"amount"}]}},`+
+			`{"key":"region","expr":{"kind":"column","name":"region"}}],`+
+			`"from":{"dataset":"orders"},"group":[1]}. `+
+			"`sum` with no `args` is refused, and `group` points at positions in `select`.",
+		func(ctx context.Context, in domain.Question) (any, error) {
+			rt, ok := runtimeFrom(ctx)
+			if !ok {
+				return nil, fmt.Errorf("datasets are not reachable from this run")
+			}
+			return datasets.Ask(ctx, rt.Actor, in)
+		},
+		// The dataset is the call's subject: the slug is what tells two questions apart in a list of
+		// calls, and the rest of the tree is a paragraph nobody reads at a glance.
+		agent.Appearance{Icon: "schema", Summary: []string{"from.dataset"}})
+}
+
+// datasetInstructions is the semantic layer's own section: the order to work in, and the four things
+// a model gets wrong when it treats a dataset as a table with nicer names.
+//
+// It carries no inventory — which datasets exist is data, and `dataset_list` is how a run finds out.
+const datasetInstructions = `## Datasets
+
+A dataset is a table described by what its columns mean, and it is what a business question should
+be asked of. Nothing about the ones you can reach is written here: ` + "`dataset_list`" + ` names them,
+` + "`dataset_describe`" + ` says what each column may be used for. Read a dataset before asking it, and take
+every name in a question from its description.
+
+A question is the same query with its clauses named: the select list is select, the source is
+from.dataset, conditions are where, grouping is group, order and limit keep their names, and
+date_trunc is the column's grain. A join is joins. If you can write the SQL, you can write the tree.
+
+Five things the SQL does not tell you, and each of them is refused rather than guessed at:
+
+- An aggregate carries its column in args, and not in name:
+  {"kind":"call","fn":"sum","args":[{"kind":"column","name":"amount"}]}
+  A call with no arguments is refused.
+- Every select entry is carried under a key: a dataset column needs none, because its name is one,
+  and a computed value needs one, because sum over amount has no name of its own. A group position
+  and a drawing both name keys.
+- group names positions in select, not columns.
+- What a column may do — show, filter, aggregate — is declared by the dataset. Read it with
+  dataset_describe before asking, and take every name from there. A column that filters and does
+  not show is the ordinary case of a quantity you narrow by and never print.
+- A derived value must be a column the dataset declares; a case over a column you may not show is
+  not a substitute. If the question needs one that does not exist, say so.
+
+having compares numbers and where cannot, because nothing has been aggregated yet; a joined answer
+is another question, and it has to be grouped so that it holds one row per value.
+
+The result says when it was ` + "`truncated`" + `, and ` + "`queryId`" + ` is what to quote if a number is questioned
+later.
+
+When a dataset cannot answer — a column it does not show, a number it does not declare, a rule that
+refuses you — that is an answer too: say what is missing. ` + "`datasource_query`" + ` can reach the same rows
+without any of this, and whether to go around the description is not yours to decide. Ask, and name
+what the dataset could not do.`
+
+// DatasetTools is the semantic layer as a provider: what there is, what it means, and how to ask it.
+func DatasetTools(datasets *DatasetService) agent.Provider {
+	return toolProvider{name: "datasets", instructions: datasetInstructions, tools: []agent.Tool{
+		NewDatasetListTool(datasets), NewDatasetDescribeTool(datasets), NewDatasetAskTool(datasets),
+	}}
+}

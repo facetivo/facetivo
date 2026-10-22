@@ -112,7 +112,8 @@ func main() {
 	// prompt instead.
 	memory, notes := service.NewMemoryService(userStore), service.NewNoteService(userStore)
 	toolset := service.NewToolRegistry(service.HarnessTools(),
-		service.MemoryTools(memory), service.NoteTools(notes), service.DataSourceTools(datasources))
+		service.MemoryTools(memory), service.NoteTools(notes),
+		service.DataSourceTools(datasources), service.DatasetTools(datasets))
 
 	conversations := service.NewConversationService(userStore, providers, toolset)
 

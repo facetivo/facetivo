@@ -13,6 +13,7 @@ func starRocksDialect(name string) Dialect {
 		Round:   standardRound(func(fraction string) string { return "from_unixtime(" + fraction + ")" }),
 		Literal: standardLiteral,
 		Compare: standardCompare,
+		Quote:   quoteBacktick,
 		Call:    starRocksCall,
 	}
 }
