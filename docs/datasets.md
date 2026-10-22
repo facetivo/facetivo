@@ -110,6 +110,16 @@ also says which language its labels are written in (`default_locale`), and that 
 whose language has none lands — a real language rather than a `*` bucket, and one somebody can see
 and change.
 
+A column's **description** is written the same way — `{"en": "The line total, before tax.", "zh":
+"每行金额，税前。"}` — because it is the same kind of thing as a label: text somebody authored for a
+reader. One shape for both fields, so there is one rule to learn rather than one per field. It is
+also why the editor switches language once, above the two fields, rather than carrying a language
+per field: a name and a description are two spellings of the same content.
+
+An answer is drawn with labels only, so a description never reaches a chart. It reaches a reader in
+the editor, and a model through `dataset_describe` — which resolves it to **one** language, the
+dataset's default language, or whatever is written if that one is empty, because a model reads one.
+
 A header is resolved in three steps, nearest first:
 
 1. **The panel's own labels.** `{"labels": {"revenue": {"en": "Revenue", "zh": "收入"}}}` in a chart

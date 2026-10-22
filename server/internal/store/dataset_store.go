@@ -211,19 +211,21 @@ func (s *Store) datasetColumns(ctx context.Context, id string) ([]domain.Dataset
 	columns := make([]domain.DatasetColumn, 0, 16)
 	for rows.Next() {
 		var (
-			column domain.DatasetColumn
-			format []byte
-			labels []byte
-			tags   []byte
+			column      domain.DatasetColumn
+			format      []byte
+			description []byte
+			labels      []byte
+			tags        []byte
 		)
 		if err := rows.Scan(&column.Name, &column.NativeType, &column.DataType,
 			&column.Expression, &column.Temporal, &column.Filterable, &column.Dimension,
-			&column.Aggregatable, &format, &column.Description, &labels, &tags,
+			&column.Aggregatable, &format, &description, &labels, &tags,
 			&column.Position); err != nil {
 			return nil, fmt.Errorf("scan dataset column: %w", err)
 		}
 		column.Format = format
-		column.Labels = decodeLabels(labels)
+		column.Description = decodeContent(description)
+		column.Labels = decodeContent(labels)
 		column.Tags = decodeTags(tags)
 		if len(column.Format) == 0 {
 			column.Format = []byte("{}")
@@ -245,13 +247,15 @@ func (s *Store) datasetMeasures(ctx context.Context, id string) ([]domain.Datase
 	measures := make([]domain.DatasetMeasure, 0, 8)
 	for rows.Next() {
 		var measure domain.DatasetMeasure
+		var description []byte
 		var labels []byte
 		var tags []byte
-		if err := rows.Scan(&measure.Name, &measure.Expression, &measure.Description,
+		if err := rows.Scan(&measure.Name, &measure.Expression, &description,
 			&labels, &tags, &measure.Position); err != nil {
 			return nil, fmt.Errorf("scan dataset measure: %w", err)
 		}
-		measure.Labels = decodeLabels(labels)
+		measure.Description = decodeContent(description)
+		measure.Labels = decodeContent(labels)
 		measure.Tags = decodeTags(tags)
 		measures = append(measures, measure)
 	}
@@ -384,33 +388,33 @@ func decodeTags(raw []byte) []string {
 	return tags
 }
 
-// labelsOf is the display names as jsonb, and an empty map when there are none — the column is NOT
-// NULL, so "no label" is no entries rather than a null.
-func labelsOf(labels map[string]string) []byte {
-	if len(labels) == 0 {
+// contentOf is an authored text — a display name, a description — as jsonb, and an empty map when
+// there is none: the columns are NOT NULL, so "nothing written" is no entries rather than a null.
+func contentOf(text map[string]string) []byte {
+	if len(text) == 0 {
 		return []byte("{}")
 	}
-	encoded, err := json.Marshal(labels)
+	encoded, err := json.Marshal(text)
 	if err != nil {
 		return []byte("{}")
 	}
 	return encoded
 }
 
-// decodeLabels is nil rather than an empty map when a row carries none, so the JSON stays short:
+// decodeContent is nil rather than an empty map when a row carries none, so the JSON stays short:
 // a dataset of forty columns would otherwise carry forty `{}`s through every read.
-func decodeLabels(raw []byte) map[string]string {
+func decodeContent(raw []byte) map[string]string {
 	if len(raw) == 0 {
 		return nil
 	}
-	labels := map[string]string{}
-	if err := json.Unmarshal(raw, &labels); err != nil {
+	text := map[string]string{}
+	if err := json.Unmarshal(raw, &text); err != nil {
 		return nil
 	}
-	if len(labels) == 0 {
+	if len(text) == 0 {
 		return nil
 	}
-	return labels
+	return text
 }
 
 func writeDatasetChildren(ctx context.Context, tx *sql.Tx, id string, in DatasetWrite) error {
@@ -422,7 +426,8 @@ func writeDatasetChildren(ctx context.Context, tx *sql.Tx, id string, in Dataset
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
 			id, column.Name, column.NativeType, column.DataType, column.Expression, column.Temporal,
 			column.Filterable, column.Dimension, column.Aggregatable, formatOf(column),
-			column.Description, labelsOf(column.Labels), tagsOf(column.Tags), position); err != nil {
+			contentOf(column.Description), contentOf(column.Labels), tagsOf(column.Tags),
+			position); err != nil {
 			return fmt.Errorf("write dataset column %s: %w", column.Name, err)
 		}
 	}
@@ -431,8 +436,8 @@ func writeDatasetChildren(ctx context.Context, tx *sql.Tx, id string, in Dataset
 			INSERT INTO dataset_measures (dataset_id, name, expression, description, labels, tags,
 				position)
 			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-			id, measure.Name, measure.Expression, measure.Description, labelsOf(measure.Labels),
-			tagsOf(measure.Tags), position); err != nil {
+			id, measure.Name, measure.Expression, contentOf(measure.Description),
+			contentOf(measure.Labels), tagsOf(measure.Tags), position); err != nil {
 			return fmt.Errorf("write dataset measure %s: %w", measure.Name, err)
 		}
 	}

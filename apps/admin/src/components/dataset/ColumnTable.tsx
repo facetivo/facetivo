@@ -1,8 +1,9 @@
 import { ChevronRightIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { Button, Field, IconButton, Input, Select } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
-import { catalogs, locales } from '@console/i18n/locales'
+import type { Locale } from '@console/i18n/locales'
 import type { DatasetColumn } from '@console/types'
+import { ContentLanguageTabs } from './ContentLanguageTabs'
 
 // The twelve kinds a column may be. A physical column's is read from the engine and shown; a
 // calculated one is picked here, because an expression has no catalogue to be read from and the
@@ -113,7 +114,10 @@ export function ColumnTable({
   columns,
   expanded,
   reading,
+  contentLocale,
+  defaultLocale,
   onChange,
+  onContentLocale,
   onExpand,
   onRead,
   onAdd,
@@ -122,7 +126,10 @@ export function ColumnTable({
   columns: Row[]
   expanded: number | null
   reading: boolean
+  contentLocale: Locale
+  defaultLocale: Locale
   onChange: (index: number, patch: Partial<DatasetColumn>) => void
+  onContentLocale: (next: Locale) => void
   onExpand: (index: number | null) => void
   onRead: () => void
   onAdd: () => void
@@ -287,42 +294,60 @@ export function ColumnTable({
                             </span>
                           </Field>
 
-                          {/* What a reader sees over the column, one field per interface language.
-                              Empty means "print the name above", which is why the placeholder is
-                              that name rather than an example. */}
-                          {locales.map((language, at) => (
-                            <Field
-                              key={language}
-                              label={`${t('datasets.displayName')} · ${catalogs[language].name}`}
-                              htmlFor={`label-${language}-${index}`}
-                              hint={at === 0 ? t('datasets.displayNameHint') : undefined}
-                            >
-                              <Input
-                                id={`label-${language}-${index}`}
-                                value={column.labels?.[language] ?? ''}
-                                placeholder={column.name}
-                                onChange={(event) =>
-                                  onChange(index, {
-                                    labels: { ...column.labels, [language]: event.target.value },
-                                  })
-                                }
-                                spellCheck={false}
-                              />
-                            </Field>
-                          ))}
+                          {/* Which language the name and the description below are written in.
+                              Below the tags and the type because those read the same in every
+                              language; everything under this line does not. */}
+                          <ContentLanguageTabs
+                            value={contentLocale}
+                            defaultLocale={defaultLocale}
+                            onChange={onContentLocale}
+                            written={(language) =>
+                              Boolean(
+                                column.labels?.[language]?.trim() ||
+                                  column.description?.[language]?.trim(),
+                              )
+                            }
+                          />
+
+                          {/* What a reader sees over the column. Empty means "print the name
+                              above", which is why the placeholder is that name, not an example. */}
+                          <Field
+                            label={t('datasets.displayName')}
+                            htmlFor={`label-${contentLocale}-${index}`}
+                          >
+                            <Input
+                              id={`label-${contentLocale}-${index}`}
+                              value={column.labels?.[contentLocale] ?? ''}
+                              placeholder={column.name}
+                              onChange={(event) =>
+                                onChange(index, {
+                                  labels: {
+                                    ...column.labels,
+                                    [contentLocale]: event.target.value,
+                                  },
+                                })
+                              }
+                              spellCheck={false}
+                            />
+                          </Field>
 
                           <div className="span-2">
                             <Field
                               label={t('datasets.columnDescription')}
-                              htmlFor={`description-${index}`}
+                              htmlFor={`description-${contentLocale}-${index}`}
                             >
                               <textarea
-                                id={`description-${index}`}
+                                id={`description-${contentLocale}-${index}`}
                                 className="text-area"
                                 rows={2}
-                                value={column.description}
+                                value={column.description?.[contentLocale] ?? ''}
                                 onChange={(event) =>
-                                  onChange(index, { description: event.target.value })
+                                  onChange(index, {
+                                    description: {
+                                      ...column.description,
+                                      [contentLocale]: event.target.value,
+                                    },
+                                  })
                                 }
                                 spellCheck={false}
                               />

@@ -689,11 +689,13 @@ export const en = {
   'datasets.previewTruncated': "Showing the first 20 rows.",
   'datasets.tags': "Tags",
   'datasets.displayName': "Display name",
-  'datasets.displayNameHint':
-    "Printed over this column in an answer. Left empty, its name is used.",
   'datasets.contentLanguage': "Content language",
   'datasets.contentLanguageHint':
-    "The language the display names are written in. A reader whose language has none falls back to it.",
+    "A name or description left empty falls back to the default language; empty there too, the column's name is printed.",
+  'datasets.defaultBadge': "Default",
+  'datasets.defaultLanguage': "Default language",
+  'datasets.defaultLanguageHint':
+    "The language names and descriptions are written in. A reader whose own language has none falls back to it.",
   'datasets.columnDescription': "Description",
   'datasets.measureProperties': "Measure properties",
   'datasets.measureDescription': "Description",

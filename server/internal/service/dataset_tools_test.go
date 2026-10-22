@@ -108,16 +108,20 @@ func TestTheAskSchemaRequiresWhatAQuestionNeeds(t *testing.T) {
 }
 
 // TestADatasetIsDescribedByWhatItIsFor checks the words the describe tool hands a model: they are
-// the words a question uses, not the column names a dataset happens to store.
+// the words a question uses, not the column names a dataset happens to store. A description is
+// authored per language and a model reads one, so the shape carries the default language's — or
+// the only one written, when the default has nothing.
 func TestADatasetIsDescribedByWhatItIsFor(t *testing.T) {
 	item := &domain.Dataset{
 		Slug: "orders", Name: "Orders", Description: "One row per order.",
+		DefaultLocale: "en",
 		Columns: []domain.DatasetColumn{
 			{Name: "amount", DataType: "number", Filterable: true, Aggregatable: true},
 			{Name: "day", DataType: "text", Temporal: true, Dimension: true,
-				Description: "the order date"},
+				Description: map[string]string{"en": "the order date", "zh": "下单日期"}},
 		},
-		Measures: []domain.DatasetMeasure{{Name: "revenue", Description: "sum of amount"}},
+		Measures: []domain.DatasetMeasure{{Name: "revenue",
+			Description: map[string]string{"zh": "金额合计"}}},
 	}
 	shape := shapeOf(item)
 
@@ -130,9 +134,10 @@ func TestADatasetIsDescribedByWhatItIsFor(t *testing.T) {
 	}
 	day := shape.Columns[1]
 	if !day.Show || day.Filter || !day.Time || day.Description != "the order date" {
-		t.Errorf("day = %+v, want shown and timeable, with its description", day)
+		t.Errorf("day = %+v, want shown and timeable, with the default language's description", day)
 	}
-	if shape.Measures[0].Name != "revenue" || shape.Measures[0].Description != "sum of amount" {
+	// Written in Chinese only: a model still gets the sentence rather than an empty field.
+	if shape.Measures[0].Name != "revenue" || shape.Measures[0].Description != "金额合计" {
 		t.Errorf("measures = %+v", shape.Measures[0])
 	}
 }

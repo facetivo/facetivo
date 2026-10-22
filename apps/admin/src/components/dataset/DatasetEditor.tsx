@@ -81,6 +81,10 @@ export function DatasetEditor({
   // The language the columns' display names are written in. It is what a reader whose own language
   // has no name for a column falls back to, so it is a language and not a switch.
   const [defaultLocale, setDefaultLocale] = useState<Locale>(locale)
+  // Which language the name and the description of the open row are being written in. One value
+  // for the whole editor, the way an agent's editor has one for the whole page: switching tabs or
+  // rows is not a reason to change the language you are writing.
+  const [contentLocale, setContentLocale] = useState<Locale>(locale)
   const [enabled, setEnabled] = useState(true)
   const [restricted, setRestricted] = useState(false)
   // A column is either a fact about the source or a value this dataset computes. Only the second
@@ -143,6 +147,10 @@ export function DatasetEditor({
     // A dataset nobody has written display names for yet is written in the language this person is
     // reading the console in, which is the language they will type a name in.
     setDefaultLocale(isLocale(full?.defaultLocale) ? full.defaultLocale : locale)
+    // The rows open in the language the content is declared to be in, not the one this person
+    // happens to read: opening an English dataset in Chinese would show an empty name box while the
+    // real header sat one tab away.
+    setContentLocale(isLocale(full?.defaultLocale) ? full.defaultLocale : locale)
     setEnabled(full?.enabled ?? true)
     setRestricted(full?.restricted ?? false)
     setColumns((full?.columns ?? []).map((column) => ({ ...column, derived: Boolean(column.expression) })))
@@ -516,13 +524,14 @@ export function DatasetEditor({
               </div>
 
               {/* Last on the tab, and stated as a language rather than a switch: it is the one the
-                  columns' display names are written in, and what a reader whose own language has
-                  none falls back to. */}
+                  columns' names and descriptions are written in, and what a reader whose own
+                  language has none falls back to. Not "content language": that is the switch inside
+                  a column, this is which language it falls back to. */}
               <div className="form-row">
                 <Field
-                  label={t('datasets.contentLanguage')}
+                  label={t('datasets.defaultLanguage')}
                   htmlFor="dataset-locale"
-                  hint={t('datasets.contentLanguageHint')}
+                  hint={t('datasets.defaultLanguageHint')}
                   error={fields.defaultLocale}
                 >
                   <Select
@@ -548,7 +557,10 @@ export function DatasetEditor({
               columns={columns}
               expanded={expanded}
               reading={reading}
+              contentLocale={contentLocale}
+              defaultLocale={defaultLocale}
               onChange={updateColumn}
+              onContentLocale={setContentLocale}
               onExpand={setExpanded}
               onRead={readColumns}
               onAdd={() =>
@@ -564,7 +576,7 @@ export function DatasetEditor({
                     dimension: true,
                     aggregatable: false,
                     format: {},
-                    description: '',
+                    description: {},
                     tags: [],
                     position: current.length,
                     derived: true,
@@ -581,12 +593,15 @@ export function DatasetEditor({
             <MeasureTable
               measures={measures}
               expanded={measureExpanded}
+              contentLocale={contentLocale}
+              defaultLocale={defaultLocale}
               onChange={updateMeasure}
+              onContentLocale={setContentLocale}
               onExpand={setMeasureExpanded}
               onAdd={() =>
                 setMeasures((current) => [
                   ...current,
-                  { name: '', expression: '', description: '', tags: [], position: current.length },
+                  { name: '', expression: '', description: {}, tags: [], position: current.length },
                 ])
               }
               onRemove={(index) =>

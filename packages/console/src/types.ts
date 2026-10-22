@@ -608,7 +608,8 @@ export interface DatasetColumn {
    */
   format: Record<string, unknown>
   aggregatable: boolean
-  description: string
+  /** What the column means, per interface language — authored text, like the display name. */
+  description: Record<string, string>
   /**
    * The column's display name per language. The name above stays the machine's — an expression is
    * written with it and a question refers to it — so a label is never a rename.
@@ -622,7 +623,8 @@ export interface DatasetColumn {
 export interface DatasetMeasure {
   name: string
   expression: string
-  description: string
+  /** What the number is made of, per interface language. */
+  description: Record<string, string>
   /** The measure's display name per language, for the same reason a column has one. */
   labels?: Record<string, string>
   tags?: string[]

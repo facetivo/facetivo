@@ -99,7 +99,9 @@ type DatasetColumn struct {
 	// cast in a predicate is an index nobody can use.
 	Format json.RawMessage `json:"format"`
 
-	Description string `json:"description"`
+	// Description is what the column means, per interface language — the same map keyed by a real
+	// language that Labels is, because a sentence a reader reads is authored text like any other.
+	Description map[string]string `json:"description"`
 	// Labels is this column's display name per interface language: what a table prints over it and
 	// what a panel prints when it draws it. The name above stays the machine's — an expression is
 	// written with it and a question refers to it — so a label is never a rename, and a column with
@@ -117,8 +119,9 @@ type DatasetMeasure struct {
 	Expression string `json:"expression"`
 	// Labels is the display name per language, for the same reason a column has one: an answer
 	// carries `sum_amount` and a reader should read "Revenue".
-	Labels      map[string]string `json:"labels,omitempty"`
-	Description string            `json:"description"`
+	Labels map[string]string `json:"labels,omitempty"`
+	// Description says what the number is made of, per language, like a column's.
+	Description map[string]string `json:"description"`
 	Tags        []string          `json:"tags"`
 	Position    int               `json:"position"`
 }

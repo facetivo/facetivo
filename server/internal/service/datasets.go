@@ -24,6 +24,10 @@ var datasetNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 // different lengths and different readers.
 const maxDatasetLabelRunes = 80
 
+// maxDatasetDescriptionRunes matches an agent's description: a couple of sentences saying what the
+// column means, not a document.
+const maxDatasetDescriptionRunes = 500
+
 // DatasetService is the semantic layer: what a table means, in terms a question can use.
 //
 // It owns no data. Every row it describes lives in a database the platform does not own, reached
@@ -456,13 +460,18 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (store.Da
 		}
 		column = flagsThatFollow(column)
 		column.Expression = strings.TrimSpace(column.Expression)
-		column.Description = strings.TrimSpace(column.Description)
 		labels, problem := normalizeContentMap(column.Labels, maxDatasetLabelRunes)
 		if problem != "" {
 			fields["columns"] = fmt.Sprintf("%q: %s", column.Name, problem)
 			continue
 		}
 		column.Labels = labels
+		description, problem := normalizeContentMap(column.Description, maxDatasetDescriptionRunes)
+		if problem != "" {
+			fields["columns"] = fmt.Sprintf("%q: %s", column.Name, problem)
+			continue
+		}
+		column.Description = description
 		column.Position = position
 		columns = append(columns, column)
 	}
@@ -484,13 +493,18 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (store.Da
 			continue
 		}
 		seenMeasure[strings.ToLower(measure.Name)] = true
-		measure.Description = strings.TrimSpace(measure.Description)
 		labels, problem := normalizeContentMap(measure.Labels, maxDatasetLabelRunes)
 		if problem != "" {
 			fields["measures"] = fmt.Sprintf("%q: %s", measure.Name, problem)
 			continue
 		}
 		measure.Labels = labels
+		description, problem := normalizeContentMap(measure.Description, maxDatasetDescriptionRunes)
+		if problem != "" {
+			fields["measures"] = fmt.Sprintf("%q: %s", measure.Name, problem)
+			continue
+		}
+		measure.Description = description
 		measure.Position = position
 		measures = append(measures, measure)
 	}
