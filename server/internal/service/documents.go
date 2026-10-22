@@ -36,11 +36,29 @@ func NewDocumentService(s *store.Store) *DocumentService {
 // DocumentInput is what the editor sends on one save. Absent fields are left alone: an editor that
 // sends the body on every keystroke must not have to know the title to avoid clearing it.
 type DocumentInput struct {
-	Title    *string `json:"title"`
-	Body     *string `json:"body"`
+	Title *string `json:"title"`
+	Body  *string `json:"body"`
+	// Format is how the page is read rather than what it is stored as — both formats are the same
+	// column. Absent leaves it as it was, for the same reason the title is absent most of the time.
+	Format   *string `json:"format"`
 	ParentID *string `json:"parentId"`
 
 	ExpectedVersion int64 `json:"expectedVersion"`
+}
+
+// documentFormat reads the format a caller asked for. One this build cannot render is refused by
+// name rather than stored: a page in an unknown format is a page nobody can open, saved.
+func documentFormat(in *string) (*domain.DocumentFormat, error) {
+	if in == nil {
+		return nil, nil
+	}
+	format, ok := domain.ParseDocumentFormat(*in)
+	if !ok {
+		return nil, httpx.ValidationError(map[string]string{
+			"format": "a page is written in markdown or html",
+		})
+	}
+	return &format, nil
 }
 
 func (s *DocumentService) List(ctx context.Context, actor *domain.User) ([]domain.DocumentNode, error) {
@@ -58,9 +76,9 @@ func (s *DocumentService) Get(ctx context.Context, actor *domain.User, slug stri
 	return doc, nil
 }
 
-// Create makes a page with a name, a place in the tree, and whatever was written in it before it
-// had a name. The slug is derived from the title once and never again: a link to a page has to keep
-// working after somebody renames it.
+// Create makes a page with a name, a place in the tree, whatever was written in it before it had a
+// name, and the format that text is to be read in. The slug is derived from the title once and
+// never again: a link to a page has to keep working after somebody renames it.
 func (s *DocumentService) Create(ctx context.Context, actor *domain.User, in DocumentInput) (*domain.Document, error) {
 	title := ""
 	if in.Title != nil {
@@ -78,6 +96,10 @@ func (s *DocumentService) Create(ctx context.Context, actor *domain.User, in Doc
 		return nil, httpx.ValidationError(map[string]string{
 			"body": fmt.Sprintf("a page is at most %d characters", maxDocumentBodyRunes),
 		})
+	}
+	format, err := documentFormat(in.Format)
+	if err != nil {
+		return nil, err
 	}
 
 	parent, err := s.parent(ctx, actor, in.ParentID)
@@ -101,7 +123,7 @@ func (s *DocumentService) Create(ctx context.Context, actor *domain.User, in Doc
 			candidate = fmt.Sprintf("%s-%d", base, attempt)
 		}
 		created, err = s.store.CreateDocument(ctx, actor.ID, candidate, position,
-			store.DocumentWrite{Title: &title, Body: in.Body, ParentID: parent})
+			store.DocumentWrite{Title: &title, Body: in.Body, Format: format, ParentID: parent})
 		if err == nil {
 			return created, nil
 		}
@@ -134,9 +156,16 @@ func (s *DocumentService) Update(ctx context.Context, actor *domain.User, slug s
 			"body": fmt.Sprintf("a page is at most %d characters", maxDocumentBodyRunes),
 		})
 	}
+	// Changing the format changes how the same text is read, never the text itself: a page pasted
+	// as markup and then declared markdown keeps every character it arrived with, so declaring it
+	// back costs nothing.
+	format, err := documentFormat(in.Format)
+	if err != nil {
+		return nil, err
+	}
 
 	updated, err := s.store.UpdateDocument(ctx, doc.ID,
-		store.DocumentWrite{Title: title, Body: in.Body}, in.ExpectedVersion)
+		store.DocumentWrite{Title: title, Body: in.Body, Format: format}, in.ExpectedVersion)
 	if err != nil {
 		return nil, translateDocument(err)
 	}

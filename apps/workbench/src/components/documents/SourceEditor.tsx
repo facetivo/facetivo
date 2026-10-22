@@ -1,7 +1,10 @@
 import { useEffect, useRef } from 'react'
+import type { DocumentFormat } from '@console/types'
 import * as monaco from 'monaco-editor/editor/editor.api'
-// One language, registered by name: the package's "all languages" entry pulls every grammar in
-// the world, and a page is markdown.
+// Two languages, registered by name: a page is markdown or html, and the package's "all languages"
+// entry pulls every grammar in the world. Whatever a page is not costs nothing at run time, and
+// both grammars together are smaller than the editor around them.
+import 'monaco-editor/languages/definitions/html/register'
 import 'monaco-editor/languages/definitions/markdown/register'
 import editorWorker from 'monaco-editor/editor/editor.worker?worker'
 
@@ -38,17 +41,20 @@ function paintTheme(choice: 'light' | 'dark') {
 }
 
 // The editor, not the page: what it is given is text and what it reports is text, so the document
-// component does not know which editor is drawing it.
-export default function MarkdownEditor({
+// component does not know which editor is drawing it — or, since a page has a format, in which
+// language it is being tokenised.
+export default function SourceEditor({
   value,
   onChange,
   theme,
   label,
+  format,
 }: {
   value: string
   onChange: (next: string) => void
   theme: 'light' | 'dark'
   label: string
+  format: DocumentFormat
 }) {
   const host = useRef<HTMLDivElement>(null)
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
@@ -63,14 +69,15 @@ export default function MarkdownEditor({
     paintTheme(theme)
     const created = monaco.editor.create(element, {
       value,
-      language: 'markdown',
+      language: format,
       theme: `facetivo-${theme}`,
       ariaLabel: label,
       // The panes resize when the window does, and the sidebar when it collapses.
       automaticLayout: true,
       minimap: { enabled: false },
-      // A page is markdown with JSON or YAML fences in it, and an editor that closes a brace for
-      // you turns a pasted fence into two braces. Nothing completes itself here.
+      // A page is prose with fences in it, or markup with attributes in it, and an editor that
+      // closes a brace or a quote for you turns pasted text into different text. Nothing completes
+      // itself here.
       autoClosingBrackets: 'never',
       autoClosingQuotes: 'never',
       autoSurround: 'never',
@@ -101,6 +108,13 @@ export default function MarkdownEditor({
     const model = editor.current?.getModel()
     if (model && model.getValue() !== value) model.setValue(value)
   }, [value])
+
+  // Declaring a page the other format re-tokenises the same text: nothing is converted, so nothing
+  // can be lost by trying it.
+  useEffect(() => {
+    const model = editor.current?.getModel()
+    if (model) monaco.editor.setModelLanguage(model, format)
+  }, [format])
 
   useEffect(() => {
     paintTheme(theme)

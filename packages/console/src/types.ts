@@ -427,12 +427,20 @@ export interface AgentPayload {
 }
 
 /** A page in the tree: the row without its body, which no tree reads. */
+/**
+ * How a page's body is read. It is a property of the page rather than a view setting: the same
+ * characters read as markdown are not the same page as those characters read as HTML.
+ */
+export type DocumentFormat = 'markdown' | 'html'
+
 export interface DocumentNode {
   id: string
   parentId: string | null
   position: number
   title: string
   slug: string
+  /** Also what the page looks like in a tree: markup is a different kind of page. */
+  format: DocumentFormat
   version: number
   updatedAt: string
 }
@@ -445,7 +453,7 @@ export interface Document {
   position: number
   title: string
   slug: string
-  format: string
+  format: DocumentFormat
   body: string
   version: number
   createdAt: string
@@ -459,6 +467,8 @@ export interface Document {
 export interface DocumentPayload {
   title?: string
   body?: string
+  /** Absent leaves the page as it is: declaring a format does not rewrite the body. */
+  format?: DocumentFormat
   parentId?: string | null
   expectedVersion?: number
 }

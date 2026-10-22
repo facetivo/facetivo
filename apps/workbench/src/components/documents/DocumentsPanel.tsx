@@ -1,5 +1,11 @@
 import { useMemo, useRef, useState } from 'react'
-import { ChevronDownIcon, ChevronRightIcon, NotePenIcon, PlusIcon } from '@console/components/icons'
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CodeIcon,
+  NotePenIcon,
+  PlusIcon,
+} from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { DocumentNode } from '@console/types'
 
@@ -159,7 +165,7 @@ export default function DocumentsPanel({
               <span className="doc-twist" />
             )}
             <button type="button" className="doc-row-main" onClick={() => onSelect(node.slug)}>
-              <NotePenIcon size={15} />
+              {node.format === 'html' ? <CodeIcon size={15} /> : <NotePenIcon size={15} />}
               <span className="doc-row-title">{node.title || t('docs.untitled')}</span>
             </button>
             <button

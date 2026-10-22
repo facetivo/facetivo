@@ -1,0 +1,160 @@
+# Document
+
+A page is a row of text in a tree. There is no block model: the body is what an editor edits, what
+a search reads and what a renderer draws, so there is one representation rather than three that
+have to be kept in agreement.
+
+## Two formats, one column
+
+| Field | Answers |
+| --- | --- |
+| `title` | what a person picks it by; the slug is derived from it once and never again |
+| `slug` | what a URL carries — fixed at creation, so a link keeps working after a rename |
+| `format` | how `body` is read: `markdown`, or `html` |
+| `body` | the page itself, as text, in either format |
+| `parent_id`, `position` | the tree, and the order somebody put the siblings in |
+| `owner_id` | whose it is |
+| `version` | the optimistic lock every mutable row carries |
+
+`format` belongs to the page rather than to the reader, because it decides what the text *means*:
+the same characters read as markdown are not the same page as those characters read as HTML.
+Declaring the other format converts nothing. A page that arrives as markup, is declared markdown
+and then declared back comes back with every character it arrived with.
+
+The second format exists for the page that is markup rather than prose: an exported report, a
+snippet from another wiki, anything that needs a table with a `rowspan` or a `<details>` that
+folds. Markdown cannot express those, and converting the page into markdown just to store it would
+mean the reader seeing something other than what the author wrote.
+
+## Where the trust boundary is
+
+An HTML page is somebody else's markup, and the application drawing it is same-origin with the
+console, the session cookie and every tool call. So the body is never trusted, and the rule is the
+one the chat renderer already keeps:
+
+**nothing is sanitized on the way in; everything is sanitized on the way out.**
+
+Storing sanitized text would mean the page somebody saved is not the page they wrote: the editor
+would hand back a lossy copy on the next load, and every tightening of the rules would silently
+rewrite pages already written. Sanitizing at render keeps the body the author's text and the
+sanitizer a property of the build — it can be tightened tomorrow without touching a row.
+
+The renderer walks a tree instead of setting markup: parse, allow what a document is made of, turn
+the rest into elements. There is no `innerHTML` on that path, so a hole in the allowlist degrades
+to something ugly rather than to something running.
+
+## What survives, and what does not
+
+| Kept | Dropped, with its contents |
+| --- | --- |
+| structure: headings, lists, tables with `colspan`/`rowspan`, `figure`/`figcaption`, `details`/`summary`, `dl`, `section`, `article`, `blockquote`, `pre`, `hr` | `script` — its text is not part of the document |
+| marks: `em`, `strong`, `code`, `mark`, `abbr`, `kbd`, `sub`, `sup`, `del`, `ins` | `style`, and every `style` attribute — a colour is not worth an injection surface, and a page must not restyle the application |
+| text, links (`http`, `https`, `mailto`), images (`http`, `https`) | `iframe`, `object`, `embed`, `video` — nothing loaded from elsewhere as a frame |
+| `id`, for a link inside the page | form controls: `input`, `button`, `select`, `textarea` |
+| | `class` — an application class on somebody's `<div>` is how a page impersonates a control |
+| | every `on*` handler, and any URL whose scheme is not on the list: `javascript:`, `data:`, `vbscript:` |
+| | `svg` and `math`, which bring their own `script` and `foreignObject` surfaces |
+
+The table describes the scrubbed reading. A page that needs something it drops — a script or a
+stylesheet — is offered the other reading, and is drawn in a frame instead; that is the section after
+next.
+
+Two details are not obvious from that table.
+
+`id` is kept but prefixed — `id="setup"` is drawn as `id="user-content-setup"` — because an element
+that claims an id the application already uses is the first step of DOM clobbering. A link written
+`href="#setup"` is rewritten to match, so anchors inside a page still land where they say.
+
+Links open away from the application, and images are fetched with `referrer-policy: no-referrer`:
+reading a page does not tell the far end which page it was.
+
+The line at the top of the reading pane is not a summary of that table. It says what the pane is doing
+with *this* page — drawn as content, or carrying something that could run — and, in the second case,
+what agreeing to it would mean. The list stays here, for whoever changes the schema.
+
+## Reading a page as written
+
+A page whose behaviour is its point — sortable tables, filters, a chart drawn by script, a layout that
+needs its own stylesheet — is not served by that allowlist. So the same body has a second reading: it
+is handed whole to a frame.
+
+```html
+<iframe sandbox="allow-scripts" srcdoc="…"></iframe>
+```
+
+The wall is `allow-scripts` **without** `allow-same-origin`. That pair gives the frame an opaque
+origin, and an opaque origin has no cookie jar, no `localStorage` and no reach into the parent
+document. Measured inside a frame running this document:
+
+| Probe | Value |
+| --- | --- |
+| `location.origin` | `null` |
+| `document.cookie` | throws `SecurityError` |
+| `localStorage.length` | throws `SecurityError` |
+| `parent.document.title` | throws `SecurityError` |
+| `window.open()` | `null` |
+| `fetch(…)` | blocked — `connect-src 'none'` |
+
+Adding `allow-same-origin` to that attribute would hand the page this application's origin and undo
+every line of the table. It is absent on purpose, and it must stay absent.
+
+The frame carries a policy of its own: inline and `https:` scripts and styles, images and fonts from
+anywhere, no `fetch` and no `XHR` (`connect-src 'none'`), no form submission, no `base`. A report
+carries its data; reaching a server is what a dataset is for, not what a page's script is for.
+
+**The prompt is not the boundary.** The prompt says what is about to happen — this page will run code
+— and it is asked per page and remembered for the session, because saying yes once should not be a
+standing permission on a body that can change afterwards. What it does *not* do is grant anything: the
+frame could reach nothing before the click and can reach nothing after it. The reader is being
+informed, not trusted.
+
+What the frame gives up with the permission: forms do not submit, windows do not open, the application
+cannot be navigated, nothing downloads, and `alert`/`confirm` are ignored. What it keeps: it draws, it
+computes, and it can take as long as it likes.
+
+There is no stop control, and none is missing. Stopping would take back the picture and leave the
+execution — the code has run, and nothing in this pane can un-run it. A button that looked like an
+undo would be a promise the pane cannot keep, so the answer stands: a page that has been confirmed
+reads as written for the rest of the session, and a new session asks again.
+
+Its height is reported back to the pane with `postMessage`, measured from the page's **body** rather
+than from the frame's scroll height — the scroll height is never smaller than the frame itself, so
+measuring it makes the height a ratchet that only grows and a page that got shorter keeps the frame
+it once needed. The pane asks once on load as well, because the first report can arrive before it is
+listening. The message has no origin to check — a sandboxed frame has none — so the check is the
+window it came from.
+
+Two consequences of a frame whose own URL is `about:srcdoc` are worth naming:
+
+- **A fragment link would leave the page.** `href="#part-two"` resolves against the *parent's* URL,
+  so clicking it loads the application inside the frame instead of jumping. Clicks on fragment links
+  are intercepted and applied to the document's own fragment, which is also what a page's
+  `onhashchange` routing listens for — so a single-page report navigates normally.
+- **The frame resizes as the page grows.** A chart drawn while its view was hidden measured nothing,
+  and has to be told the view is back — the same call a window resize would ask for. That is the
+  page's job, and a report that forgets it looks broken through no fault of the frame.
+
+`script-src https:` is how a report loads ECharts or D3 from a CDN, and a page that does reaches it:
+the sandbox is about what a page can touch in *this* application, not about the network the page was
+written against.
+
+## What is deliberately not done
+
+**No sanitizing in the API.** The server stores text and has no opinion about tags. A renderer is
+where a document is dangerous, so a renderer is where the rules live; an API that also rewrote
+bodies would be a second place for the same decision.
+
+**No styles in the scrubbed pane.** A `<style>` in the application's DOM applies to the application:
+`body { display: none }` would hide the console, and a page that could name `.wb-doc-head` could
+impersonate it. Styling is a property of the frame, so a page that wants its own look is a page that is
+run as written.
+
+**No sharing yet.** A page belongs to its owner, and nothing of anybody else's is in it. Sharing
+brings its own permission question when it arrives; the format is not part of it.
+
+## Reading and editing
+
+The editor tokenises the body in the format's own language, and the pane beside it draws the same
+text with the same renderer the rest of the product uses — one typographic system, so a page and an
+answer are not two products wearing one name. The width of the split is a preference and is
+remembered in the browser; the format is not a preference and is saved with the page.

@@ -1,8 +1,12 @@
 package service
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/httpx"
 )
 
 // A slug is what a URL carries, so the cases that matter are the ones a real title produces:
@@ -54,13 +58,13 @@ func TestInsideSubtree(t *testing.T) {
 		from   string
 		want   bool
 	}{
-		{"a", "a", true},   // onto itself
-		{"a", "b", true},   // onto a child
-		{"a", "c", true},   // onto a grandchild
-		{"b", "c", true},   // a branch onto its own leaf
-		{"a", "d", false},  // another root is fine
-		{"c", "a", false},  // a leaf may go anywhere outside itself
-		{"d", "a", true},   // except inside somebody else's tree? no: a is not d's descendant
+		{"a", "a", true},  // onto itself
+		{"a", "b", true},  // onto a child
+		{"a", "c", true},  // onto a grandchild
+		{"b", "c", true},  // a branch onto its own leaf
+		{"a", "d", false}, // another root is fine
+		{"c", "a", false}, // a leaf may go anywhere outside itself
+		{"d", "a", true},  // except inside somebody else's tree? no: a is not d's descendant
 	}
 	// The last case is the interesting one: "insideSubtree" answers about the destination's
 	// ancestry, and `d` is not on it, so moving d under a is allowed.
@@ -69,6 +73,52 @@ func TestInsideSubtree(t *testing.T) {
 	for _, one := range cases {
 		if got := insideSubtree(parentOf, one.moving, one.from); got != one.want {
 			t.Errorf("insideSubtree(moving %s, from %s) = %v, want %v", one.moving, one.from, got, one.want)
+		}
+	}
+}
+
+// A page is read in one of two formats, and a third is refused by field rather than stored: a page
+// in a format nothing renders is a page nobody can open, saved.
+func TestDocumentFormat(t *testing.T) {
+	text := func(value string) *string { return &value }
+
+	cases := []struct {
+		name    string
+		in      *string
+		want    domain.DocumentFormat
+		refused bool
+	}{
+		{"nothing said leaves it alone", nil, "", false},
+		{"markdown", text("markdown"), domain.DocumentMarkdown, false},
+		{"html", text("html"), domain.DocumentHTML, false},
+		{"a format nothing renders", text("htm"), "", true},
+		{"nothing at all", text(""), "", true},
+		// Case matters because the column's CHECK says so: accepting "HTML" here would store a row
+		// the database refuses, and the save would fail with a 500 instead of a field.
+		{"the wrong case", text("HTML"), "", true},
+	}
+
+	for _, one := range cases {
+		got, err := documentFormat(one.in)
+		if one.refused {
+			var apiErr *httpx.Error
+			if !errors.As(err, &apiErr) || apiErr.Fields["format"] == "" {
+				t.Errorf("%s: want a validation error naming the format, got %v", one.name, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: unexpected error %v", one.name, err)
+			continue
+		}
+		if one.want == "" {
+			if got != nil {
+				t.Errorf("%s: got %q, want the format left alone", one.name, *got)
+			}
+			continue
+		}
+		if got == nil || *got != one.want {
+			t.Errorf("%s: got %v, want %q", one.name, got, one.want)
 		}
 	}
 }
