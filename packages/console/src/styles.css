@@ -3877,3 +3877,16 @@ select:focus-visible {
 .time-fields > .field:nth-child(3) {
   flex-grow: 2;
 }
+
+.toggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.toggle:disabled:hover {
+  background: var(--cui-color-stroke-default);
+}
+
+.toggle-on:disabled:hover {
+  background: var(--cui-color-accent);
+}

@@ -13,17 +13,20 @@ thread is started, made once:
 
 | Field | Answers |
 | --- | --- |
-| `name`, `description`, `icon` | what a person picks it by; the name is unique per owner |
+| `name`, `description`, `icon` | what a person picks it by; name and description are maps keyed by content language |
+| `system_prompt` | how it works; one prompt shared by every language |
+| `default_locale` | which content language is the fallback; the default name is unique per owner |
 | `provider_id`, `model_id` | who answers |
 | `context_window`, `reasoning_effort` | how much it may read, and how hard it thinks |
-| `system_prompt` | how it works |
 | `tools` | which capabilities it may reach for |
 | `asks` | whether it may stop and ask a person |
-| `starters` | up to four things it is good at starting with, shown on a blank thread |
+| `starters` | up to four questions per content language, shown on a blank thread |
 | `owner_id` | whose it is |
+| `visibility` | who may use it beyond the owner: private (grants) or platform |
 | `version` | the optimistic lock every mutable row carries |
 
-The set is deliberately the conversation's own columns. An agent that could say something a
+The set is deliberately the conversation's own columns plus the decisions a template needs: a
+name, an owner, a tool allowlist, and who may use it. An agent that could say something a
 conversation cannot is a second run path, and the second run path is where the two drift.
 
 ## The copy, not the pointer
@@ -32,6 +35,11 @@ Starting a thread from an agent **copies** the configuration into the conversati
 where it came from: `agent_id`, `agent_name`, `agent_version`. The conversation is the record; the
 agent is a template. The version is the agent row's lock number at the moment of the copy — a label.
 What the thread was written under is the copied text, not the number.
+
+The copy is resolved for the reader at that moment: the title and `agent_name` use the reader's
+language, then the agent's default. The `system_prompt` is copied as the one shared string. The
+starter map and its default locale are copied whole, so a blank thread can still switch language
+without the agent. A later edit never rewrites any of it.
 
 Three reasons, each one a rule this repository already keeps:
 
@@ -102,19 +110,62 @@ language is a hint, not an instruction — the model still answers in the langua
 in — and the zone is the server's. A per-person time zone is not stored anywhere yet, so the
 answer can say which zone it used.
 
+## Content languages
+
+`name` and `description` are maps keyed by a content language, and `starters` is a map of those
+languages to up to four questions. `default_locale` names which of them is the fallback. The content
+languages are the interface languages the build shows (`en` and `zh` today; `domain.ContentLocales`
+and the frontend catalog are the two halves of that list). There is no `*` bucket: a fallback is a
+language, not a fourth thing that can drift from every real translation.
+
+A reader resolves a value by exact language, then base tag, then `default_locale`. The conversation
+title and `agent_name` are resolved at creation and stored as strings; the system prompt is copied
+unchanged; the starter map and `agent_default_locale` are copied so the blank thread can resolve per
+reader. No machine translation happens at render time: what is shown is what the author wrote.
+
+The name is special in one way: the unique index is on the default language's name, so a row has one
+identity even when it has several names for reading. Changing the default locale or the name in it
+can conflict with another agent and is validated like any other rename; translations do not affect
+uniqueness.
+
+Instructions are deliberately **not** in the content map. The system prompt is behaviour, not
+reader-facing copy: one prompt is copied to every thread, and the model is asked to answer in the
+reader's language. Translating the prompt would make each language a different agent, with its own
+behaviour and its own testing burden. An author who truly needs different behaviour should make a
+second agent, not a second translation of the prompt.
+
+The editor has **one** content-language switch in the bar under the section links. It applies to
+Identity and Starters together; Instructions stays one shared prompt. The default language is
+chosen in the same bar. Each language tab shows whether it has any content. The interface language
+(`facetivo.locale`) is a different control: one is "which language am I editing", the other is
+"which language is this browser showing".
+
+Existing content is Chinese, so the migration makes `zh` the default for old rows. New agents start
+with `en`, the platform's default interface language, and the author can change it before saving.
+
 ## Ownership
 
-An agent belongs to the person who made it. Creating one needs `ai:agents:create`; reading, editing
-and deleting it need only being its owner, because it holds nobody else's data.
+An agent belongs to the person who made it. Creating one needs `ai:agents:create`; editing,
+deleting, and deciding who else may use it need being its owner. The owner remains the only editor.
 
-Sharing is a later layer and it is a grant, not a copy: a person or a group may *use* an agent, and
-every run still uses the runner's own permissions. There is no "run as the author" mode, for the
-same reason there is no system account: an agent carrying its author's authority would be a way to
-lend a permission, and permissions here are not lent.
+There are two ways to let somebody else use an agent, and they answer different questions:
 
-Deleting an agent leaves its threads. `conversations.agent_id` is `ON DELETE SET NULL`, and the
-conversation keeps `agent_name` and the copied configuration, so the transcript still says what
-wrote it.
+- **A grant** names a person or a group. A group is a named set of accounts (`groups`,
+  `group_members`), not a role: it answers "which people belong together", and a grant to it is one
+  decision for all of them. Grants live in `agent_grants`, one row per principal.
+- **`visibility = platform`** is the agent's own column. Every active account may use it, so the
+  page can say "open to the platform" without reading a special row out of a grants table.
+
+A grant is *use*, not *edit*. A grantee can read the agent and start a thread from it; the editor
+opens read-only for them, and the API refuses `PATCH`, `DELETE`, and the grant list. Reading the
+instructions is part of using an agent, which is why a private agent's prompt is not a secret from
+the people it was shared with.
+
+Every run is authorized as the person running it, never as the author. A shared agent's tools are
+checked against the runner's permissions; there is no "run as the author" mode, for the same reason
+there is no system account. Deleting an agent leaves its threads. `conversations.agent_id` is
+`ON DELETE SET NULL`, and the conversation keeps `agent_name` and the copied configuration, so the
+transcript still says what wrote it.
 
 ## Not this
 
@@ -134,10 +185,13 @@ wrote it.
 | Method | Path | Permission |
 | --- | --- | --- |
 | `GET` | `/api/tools` | signed in; the registry's selectable tools, grouped by source |
-| `GET` | `/api/agents` | signed in; the list is the caller's own |
+| `GET` | `/api/agents` | signed in; every agent the caller may use — own, granted, platform |
 | `POST` | `/api/agents` | `ai:agents:create` |
-| `GET`, `PATCH`, `DELETE` | `/api/agents/{id}` | ownership |
-| `POST` | `/api/agents/{id}/conversations` | `ai:conversations:create`, and ownership of the agent |
+| `GET` | `/api/agents/{id}` | the caller may use it; `access` says how |
+| `PATCH`, `DELETE` | `/api/agents/{id}` | owner |
+| `GET` | `/api/agents/share-targets` | signed in; people by name, groups the caller may name |
+| `GET`, `PUT` | `/api/agents/{id}/grants` | owner; the PUT replaces the whole list |
+| `POST` | `/api/agents/{id}/conversations` | `ai:conversations:create`, and the caller may use the agent |
 
 `PATCH` takes `expectedVersion` and `DELETE` takes `?version=`, like every other mutable record.
 
@@ -151,9 +205,17 @@ both end in the same service call.
   scrolling editor. It is a routed master-detail page (`/agents`, `/agents/new`, `/agents/:id`)
   rather than a panel that swaps the chat sidebar out, so the list stays put while a document is
   being edited and Back means what it looks like.
-- The editor's sections are identity, model, instructions, tools, conversation starters and
-  advanced, in one column, with a strip of links under the bar that jumps to each. The bar itself
-  holds the name, the model summary, the dirty marker, Save and Start chat.
+- The editor's sections are identity, conversation starters, model, instructions, tools, sharing
+  and advanced, in one column, with a strip of links under the bar that jumps to each. Identity and
+  starters sit next to each other because they share the content-language switch above; the switch
+  is fixed under the section links, so changing language never means scrolling back to the top.
+  The bar itself holds the name in the selected content language, the model summary, the dirty
+  marker, Save and Start chat. The default-language choice sits beside the switch and drives the
+  name, description and starters together; instructions stay one prompt for all languages. A
+  shared agent opens with the same sections minus sharing, read-only, with no Save and no delete.
+- Sharing has two rows: visibility (private or platform), saved with the form; and a dialog for
+  people and groups, which writes the grant list whole. The list shows a Shared or Platform tag on
+  an agent that is not the reader's own.
 - Starting a chat is a button in that bar. The conversation is created by the server with the
   agent's configuration copied into it; the page does not build the thread. Its title is the
   agent's name, its head carries a chip saying which agent it came from, and a blank thread shows
@@ -164,29 +226,34 @@ both end in the same service call.
 
 ## Rollout
 
-**P0 — built.** `agents`, its store and service, the CRUD routes, the six new conversation columns
-(`agent_id`, `agent_name`, `agent_version`, `tools`, `asks`, `starters`), `ToolRegistry.For`,
-`GET /api/tools`, the routed editor, the builtin `context` tool, and a thread that says what it was
-made from.
+**P0 — built.** `agents`, its store and service, the CRUD routes, the agent-snapshot conversation
+columns (`agent_id`, `agent_name`, `agent_version`, `agent_default_locale`, `tools`, `asks`,
+`starters`), `ToolRegistry.For`, `GET /api/tools`, the routed editor, the builtin `context` tool,
+sharing (visibility and grants), content languages for name, description and starters, one shared
+system prompt, and a thread that says what it was made from.
 
-P1 adds sharing. P2 adds configuration history, if the copy turns out not to be enough — it usually
-is, because the conversation holds the instructions themselves rather than a pointer to them.
+P1's remaining piece is an administrator-curated published set. P2 adds configuration history, if
+the copy turns out not to be enough — it usually is, because the conversation holds the instructions
+themselves rather than a pointer to them.
 
 ## Today
 
 The record, the editor and the filtered registry exist. An agent can be created, edited, used for a
-thread and deleted; the thread keeps its copy and its provenance after the agent is gone. The tools
-section draws the sources the registry reports, the run sends only the schema it has read, and a
-run that cannot ask has neither `ask_user` nor the paragraph teaching it to. The context tool is
-one card among them: a conversation gets it, an agent chooses it.
+thread and deleted; the thread keeps its copy and its provenance after the agent is gone. It can be
+shared with people, with groups, or opened to the platform; a shared copy is read-only and runs as
+its reader. The tools section draws the sources the registry reports, the run sends only the schema
+it has read, and a run that cannot ask has neither `ask_user` nor the paragraph teaching it to. The
+context tool is one card among them: a conversation gets it, an agent chooses it. Names,
+descriptions and starters are written in as many content languages as the build shows, with one
+default language; the page and the conversation title pick the reader's language, then that default.
+Instructions are one shared prompt, not a map.
 
 ## Open
 
-- Whether a published agent — one an administrator curates for everyone — is a grant to a group or
-  a fourth visibility state. A grant says the same thing with a table that already exists.
-- Whether starters are per-locale. Today they are content in the author's language, like the name
-  and instructions; a locale map with a default is the shape to add when an agent can be read by
-  somebody who does not share its author's language, not an entry in the UI catalogs.
+- Whether a grant should ever carry edit, or the owner is always the only editor. Today the second:
+  sharing an agent is lending a way of working, not the pen that wrote it.
+- Whether an administrator-curated published set (as opposed to an owner opening an agent to the
+  platform) is wanted; the platform column already answers "everybody".
 - Whether an agent may pin a dataset, so a thread about sales cannot be talked into asking about
   payroll. The tool already checks permissions; this would be scope, not security.
 - Whether "start a thread with the agent as it is now" deserves a button on the old thread, or

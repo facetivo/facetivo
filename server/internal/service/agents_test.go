@@ -15,17 +15,21 @@ import (
 func TestAgentValidationNamesTheFieldsAtOnce(t *testing.T) {
 	service := &AgentService{tools: testRegistry(t)}
 	_, err := service.normalize(context.Background(), AgentInput{
-		Name:       "",
-		ProviderID: "",
-		Tools:      []string{"memory_put", "not_a_tool"},
-		Starters:   []string{"one", "two", "three", "four", "five"},
+		Name:          map[string]string{"en": ""},
+		Description:   map[string]string{},
+		SystemPrompt:  "",
+		DefaultLocale: "en",
+		ProviderID:    "",
+		Tools:         []string{"memory_put", "not_a_tool"},
+		Starters:      map[string][]string{"en": {"one", "two", "three", "four", "five"}},
+		Visibility:    "public",
 	}, nil)
 
 	var failure *httpx.Error
 	if !errors.As(err, &failure) {
 		t.Fatalf("validation returned %v, want a field error", err)
 	}
-	for _, field := range []string{"name", "providerId", "tools", "starters"} {
+	for _, field := range []string{"name", "providerId", "tools", "starters", "visibility"} {
 		if failure.Fields[field] == "" {
 			t.Errorf("%s was not reported: %v", field, failure.Fields)
 		}
@@ -39,12 +43,49 @@ func TestAgentValidationNamesTheFieldsAtOnce(t *testing.T) {
 func TestAgentNameHasAWidth(t *testing.T) {
 	service := &AgentService{tools: testRegistry(t)}
 	_, err := service.normalize(context.Background(), AgentInput{
-		Name:       strings.Repeat("a", maxAgentNameRunes+1),
-		ProviderID: "",
+		Name:          map[string]string{"en": strings.Repeat("a", maxAgentNameRunes+1)},
+		DefaultLocale: "en",
+		ProviderID:    "",
 	}, nil)
 
 	var failure *httpx.Error
 	if !errors.As(err, &failure) || failure.Fields["name"] == "" {
 		t.Fatalf("an over-long name was accepted: %v", err)
+	}
+}
+
+// The content model is a real set of languages, not an open tag namespace, and the default name is
+// the one the unique index and a conversation title use.
+func TestAgentContentLocalesAndWidthsAreChecked(t *testing.T) {
+	service := &AgentService{tools: testRegistry(t)}
+	_, err := service.normalize(context.Background(), AgentInput{
+		Name:          map[string]string{"en": strings.Repeat("a", maxAgentNameRunes+1)},
+		DefaultLocale: "fr",
+		ProviderID:    "",
+		SystemPrompt:  strings.Repeat("a", maxAgentPromptRunes+1),
+	}, nil)
+
+	var failure *httpx.Error
+	if !errors.As(err, &failure) {
+		t.Fatalf("bad content was accepted: %v", err)
+	}
+	for _, field := range []string{"name", "defaultLocale", "systemPrompt"} {
+		if failure.Fields[field] == "" {
+			t.Errorf("%s was not reported: %v", field, failure.Fields)
+		}
+	}
+}
+
+// Exact language, then its base tag, then the agent's default locale.
+func TestLocalizedTextFallsBackToTheDefaultLocale(t *testing.T) {
+	values := map[string]string{"en": "Order Analyst", "zh": "订单分析师"}
+	if got := localizedText(values, "zh", "en-US"); got != "Order Analyst" {
+		t.Fatalf("en-US chose %q", got)
+	}
+	if got := localizedText(values, "zh", "fr"); got != "订单分析师" {
+		t.Fatalf("an untranslated language chose %q", got)
+	}
+	if got := localizedText(nil, "zh", "en"); got != "" {
+		t.Fatalf("an empty map chose %q", got)
 	}
 }

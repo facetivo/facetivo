@@ -16,3 +16,44 @@ func TestToolListKeepsAllAndNoneApart(t *testing.T) {
 		t.Fatalf("a one-tool allowlist decoded as %#v", got)
 	}
 }
+
+// A content map is keyed by real languages; an empty set is not a language and is dropped. The
+// default locale is what a reader gets when their own language has no entry.
+func TestStarterSetsReadRealLanguages(t *testing.T) {
+	sets := map[string][]string{
+		"zh": {"本周有什么变化？"},
+		"en": {"What changed this week?"},
+		"fr": {},
+	}
+	got := decodeStarterSets(starterSets(sets))
+	if len(got) != 2 || got["zh"][0] != "本周有什么变化？" || got["en"][0] != sets["en"][0] {
+		t.Fatalf("starter map round trip came back as %#v", got)
+	}
+	if _, kept := got["fr"]; kept {
+		t.Fatal("an empty language set was kept")
+	}
+	if empty := decodeStarterSets(starterSets(nil)); empty == nil || len(empty) != 0 {
+		t.Fatalf("no starters decoded as %#v", empty)
+	}
+}
+
+func TestTextMapRoundTrip(t *testing.T) {
+	want := map[string]string{"en": "Order Analyst", "zh": "订单分析师"}
+	got := decodeTextMap(textMap(want))
+	if len(got) != 2 || got["en"] != want["en"] || got["zh"] != want["zh"] {
+		t.Fatalf("text map round trip came back as %#v", got)
+	}
+	if empty := decodeTextMap(textMap(nil)); empty == nil || len(empty) != 0 {
+		t.Fatalf("no text decoded as %#v", empty)
+	}
+}
+
+func TestNameKeyIsTheDefaultLanguagesName(t *testing.T) {
+	write := AgentWrite{
+		Name:          map[string]string{"zh": "订单分析师", "en": "Order Analyst"},
+		DefaultLocale: "zh",
+	}
+	if got := nameKey(write); got != "订单分析师" {
+		t.Fatalf("name key = %q", got)
+	}
+}

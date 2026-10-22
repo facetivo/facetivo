@@ -24,8 +24,13 @@ const (
 	maxAgentStarterRunes     = 200
 )
 
-// AgentService owns saved agents. Access is by ownership, not by capability: an agent belongs to
-// the person who saved it, and it holds nobody else's data.
+// Content is keyed by the interface languages the build supports, not by an open-ended tag
+// namespace: the editor can only present a language from its catalog, and the reader can only ask
+// for one of them. `domain.ContentLocales` is the server half of that catalog.
+
+// AgentService owns saved agents. An agent belongs to the person who saved it; other people may
+// use it through a grant or because it is open to the platform, but only the owner edits it and
+// decides who else may. A run is always authorized as the person running it.
 type AgentService struct {
 	store     *store.Store
 	providers *ProviderService
@@ -40,35 +45,52 @@ func NewAgentService(s *store.Store, providers *ProviderService, tools *ToolRegi
 // partial state worth saving: a half-updated prompt is a run waiting to behave differently from
 // what its author meant.
 type AgentInput struct {
-	Name            string                 `json:"name"`
-	Description     string                 `json:"description"`
+	// Name and description are authored copy keyed by content language. DefaultLocale is the
+	// reader's fallback and the source of the unique name.
+	Name          map[string]string `json:"name"`
+	Description   map[string]string `json:"description"`
+	DefaultLocale string            `json:"defaultLocale"`
+	// SystemPrompt is one string, not a content map: the prompt is behaviour shared by every
+	// language, and translating it would make each language a different agent.
+	SystemPrompt string `json:"systemPrompt"`
+
 	Icon            string                 `json:"icon"`
 	ProviderID      string                 `json:"providerId"`
 	ModelID         string                 `json:"modelId"`
 	ContextWindow   int                    `json:"contextWindow"`
 	ReasoningEffort domain.ReasoningEffort `json:"reasoningEffort"`
-	SystemPrompt    string                 `json:"systemPrompt"`
 	// Tools is an allowlist. Null means every tool; an empty array means none. A form with
 	// switches has to distinguish the two, so the wire does too.
-	Tools    []string `json:"tools"`
-	Asks     *bool    `json:"asks"`
-	Starters []string `json:"starters"`
+	Tools []string `json:"tools"`
+	Asks  *bool    `json:"asks"`
+	// Starters is a map from content language to up to four questions; the default locale is the
+	// fallback. There is no "*" bucket.
+	Starters map[string][]string `json:"starters"`
+	// Visibility is private (owner and grants) or platform (every active account).
+	Visibility domain.AgentVisibility `json:"visibility"`
 
 	ExpectedVersion int64 `json:"expectedVersion"`
 }
 
 func (s *AgentService) List(ctx context.Context, actor *domain.User) ([]domain.Agent, error) {
-	return s.store.ListAgents(ctx, actor.ID)
+	return s.store.ListAgentsFor(ctx, actor.ID)
 }
 
+// Get is every agent this person may use, not only the ones they wrote. Access is attached to the
+// answer so the page can draw an editor it will refuse, rather than discovering that on save.
 func (s *AgentService) Get(ctx context.Context, actor *domain.User, id string) (*domain.Agent, error) {
+	access, err := s.store.AgentAccess(ctx, id, actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	if access == "" {
+		return nil, httpx.ErrNotFound
+	}
 	item, err := s.store.GetAgent(ctx, id)
 	if err != nil {
 		return nil, translateAgent(err)
 	}
-	if item.OwnerID != actor.ID {
-		return nil, httpx.ErrNotFound
-	}
+	item.Access = access
 	return item, nil
 }
 
@@ -84,6 +106,7 @@ func (s *AgentService) Create(ctx context.Context, actor *domain.User, in AgentI
 	if err != nil {
 		return nil, translateAgent(err)
 	}
+	item.Access = domain.AgentAccessOwner
 	return item, nil
 }
 
@@ -93,6 +116,9 @@ func (s *AgentService) Update(ctx context.Context, actor *domain.User, id string
 	if err != nil {
 		return nil, err
 	}
+	if current.Access != domain.AgentAccessOwner {
+		return nil, httpx.ErrForbidden
+	}
 	write, err := s.normalize(ctx, in, current)
 	if err != nil {
 		return nil, err
@@ -101,18 +127,161 @@ func (s *AgentService) Update(ctx context.Context, actor *domain.User, id string
 	if err != nil {
 		return nil, translateAgent(err)
 	}
+	item.Access = domain.AgentAccessOwner
 	return item, nil
 }
 
 func (s *AgentService) Delete(ctx context.Context, actor *domain.User, id string,
 	expectedVersion int64) error {
-	if _, err := s.Get(ctx, actor, id); err != nil {
+	current, err := s.Get(ctx, actor, id)
+	if err != nil {
 		return err
+	}
+	if current.Access != domain.AgentAccessOwner {
+		return httpx.ErrForbidden
 	}
 	if err := s.store.DeleteAgent(ctx, id, expectedVersion); err != nil {
 		return translateAgent(err)
 	}
 	return nil
+}
+
+// Grants is who may use an agent beyond its owner, or beyond the platform if it is open. Only the
+// owner sees or changes the list; a grantee needs no view of the other grantees.
+func (s *AgentService) Grants(ctx context.Context, actor *domain.User, id string) ([]domain.AgentGrant, error) {
+	current, err := s.Get(ctx, actor, id)
+	if err != nil {
+		return nil, err
+	}
+	if current.Access != domain.AgentAccessOwner {
+		return nil, httpx.ErrForbidden
+	}
+	return s.store.AgentGrants(ctx, id)
+}
+
+// SetGrants writes the whole list. The principals are checked here rather than by the foreign key
+// because a grant has a polymorphic target: the table cannot know whether a uuid should name a
+// person or a group.
+func (s *AgentService) SetGrants(ctx context.Context, actor *domain.User, id string,
+	grants []domain.AgentGrant) ([]domain.AgentGrant, error) {
+	current, err := s.Get(ctx, actor, id)
+	if err != nil {
+		return nil, err
+	}
+	if current.Access != domain.AgentAccessOwner {
+		return nil, httpx.ErrForbidden
+	}
+
+	users := make([]string, 0, len(grants))
+	groups := make([]string, 0, len(grants))
+	seen := map[string]bool{}
+	clean := make([]domain.AgentGrant, 0, len(grants))
+	for _, grant := range grants {
+		principalID := strings.TrimSpace(grant.PrincipalID)
+		if principalID == "" {
+			return nil, httpx.ValidationError(map[string]string{
+				"grants": "Every grant needs somebody to grant it to.",
+			})
+		}
+		key := string(grant.PrincipalType) + ":" + principalID
+		if seen[key] {
+			continue
+		}
+		switch grant.PrincipalType {
+		case domain.PrincipalUser:
+			users = append(users, principalID)
+		case domain.PrincipalGroup:
+			groups = append(groups, principalID)
+		default:
+			return nil, httpx.ValidationError(map[string]string{
+				"grants": "A grant goes to a person or to a group.",
+			})
+		}
+		seen[key] = true
+		clean = append(clean, domain.AgentGrant{PrincipalType: grant.PrincipalType, PrincipalID: principalID})
+	}
+	found, err := s.store.PrincipalsExist(ctx, users, groups)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, httpx.ValidationError(map[string]string{
+			"grants": "One of those accounts or groups does not exist.",
+		})
+	}
+	if err := s.store.ReplaceAgentGrants(ctx, current.ID, actor.ID, clean); err != nil {
+		return nil, err
+	}
+	return s.store.AgentGrants(ctx, current.ID)
+}
+
+// ShareUser and ShareGroup are the picker's view: enough to choose somebody, no email or role.
+// The directory is visible to signed-in people because sharing an agent with a colleague requires
+// finding the colleague; what a grant then permits is still only use of that one agent.
+type ShareUser struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Username string `json:"username"`
+}
+
+type ShareGroup struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type ShareTargets struct {
+	Users  []ShareUser  `json:"users"`
+	Groups []ShareGroup `json:"groups"`
+}
+
+// ShareTargets is the search behind the sharing dialog. A group administrator may name any group;
+// everybody else is offered the groups they already belong to, which is the set they can explain.
+func (s *AgentService) ShareTargets(ctx context.Context, actor *domain.User,
+	query string) (ShareTargets, error) {
+	query = strings.TrimSpace(query)
+	users, err := s.store.List(ctx, store.ListParams{
+		Query: query, Status: string(domain.StatusActive), Page: 1, PageSize: 10,
+	})
+	if err != nil {
+		return ShareTargets{}, err
+	}
+	result := ShareTargets{
+		Users:  make([]ShareUser, 0, len(users.Items)),
+		Groups: make([]ShareGroup, 0, 10),
+	}
+	for _, user := range users.Items {
+		if user.ID == actor.ID {
+			continue
+		}
+		result.Users = append(result.Users, ShareUser{
+			ID: user.ID, Name: user.Name, Username: user.Username,
+		})
+	}
+
+	manageGroups, err := holdsCapability(ctx, s.store, actor, domain.PermGroupsUpdate)
+	if err != nil {
+		return ShareTargets{}, err
+	}
+	if manageGroups {
+		groups, err := s.store.ListGroups(ctx, store.GroupListParams{
+			Query: query, Page: 1, PageSize: 20,
+		})
+		if err != nil {
+			return ShareTargets{}, err
+		}
+		for _, group := range groups.Items {
+			result.Groups = append(result.Groups, ShareGroup{ID: group.ID, Name: group.Name})
+		}
+	} else {
+		groups, err := s.store.ListGroupsForUser(ctx, actor.ID, query, 20)
+		if err != nil {
+			return ShareTargets{}, err
+		}
+		for _, group := range groups {
+			result.Groups = append(result.Groups, ShareGroup{ID: group.ID, Name: group.Name})
+		}
+	}
+	return result, nil
 }
 
 // Tools is the catalogue a person choosing between them reads. It is the domain tools only: the
@@ -129,26 +298,34 @@ func (s *AgentService) normalize(ctx context.Context, in AgentInput,
 	current *domain.Agent) (store.AgentWrite, error) {
 	fields := map[string]string{}
 
-	name := strings.TrimSpace(in.Name)
-	if name == "" {
-		fields["name"] = "Give the agent a name."
-	} else if len([]rune(name)) > maxAgentNameRunes {
-		fields["name"] = fmt.Sprintf("Keep the name under %d characters.", maxAgentNameRunes)
+	defaultLocale := strings.ToLower(strings.TrimSpace(in.DefaultLocale))
+	if defaultLocale == "" {
+		if current != nil && current.DefaultLocale != "" {
+			defaultLocale = current.DefaultLocale
+		} else {
+			defaultLocale = "en"
+		}
+	}
+	if !domain.IsContentLocale(defaultLocale) {
+		fields["defaultLocale"] = "Pick one of the interface languages this build supports."
 	}
 
-	description := strings.TrimSpace(in.Description)
-	if len([]rune(description)) > maxAgentDescriptionRunes {
-		fields["description"] = fmt.Sprintf("Keep the description under %d characters.", maxAgentDescriptionRunes)
+	name := normalizeContentMap(in.Name, maxAgentNameRunes, fields, "name")
+	if name[defaultLocale] == "" {
+		fields["name"] = "Give the agent a name in its default language."
+	}
+
+	description := normalizeContentMap(in.Description, maxAgentDescriptionRunes,
+		fields, "description")
+	systemPrompt := strings.TrimSpace(in.SystemPrompt)
+	if len([]rune(systemPrompt)) > maxAgentPromptRunes {
+		fields["systemPrompt"] = fmt.Sprintf("Keep the instructions under %d characters.",
+			maxAgentPromptRunes)
 	}
 
 	icon := strings.TrimSpace(in.Icon)
 	if len([]rune(icon)) > maxAgentIconRunes {
 		fields["icon"] = "That is not a name for a picture."
-	}
-
-	prompt := strings.TrimSpace(in.SystemPrompt)
-	if len([]rune(prompt)) > maxAgentPromptRunes {
-		fields["systemPrompt"] = fmt.Sprintf("Keep the instructions under %d characters.", maxAgentPromptRunes)
 	}
 
 	// The provider and the model are one decision, and the model belongs to the provider: a model
@@ -238,23 +415,48 @@ func (s *AgentService) normalize(ctx context.Context, in AgentInput,
 		slices.Sort(tools)
 	}
 
-	starters := make([]string, 0, min(len(in.Starters), maxAgentStarters))
-	seenStarter := map[string]bool{}
-	for _, raw := range in.Starters {
-		starter := strings.TrimSpace(raw)
-		if starter == "" || seenStarter[starter] {
+	starters := make(map[string][]string, len(in.Starters))
+	for rawLocale, values := range in.Starters {
+		locale := strings.ToLower(strings.TrimSpace(rawLocale))
+		if !domain.IsContentLocale(locale) {
+			fields["starters"] = "Write starters in one of the interface languages this build supports."
 			continue
 		}
-		if len(starters) == maxAgentStarters {
-			fields["starters"] = fmt.Sprintf("At most %d starters.", maxAgentStarters)
-			break
+		set := make([]string, 0, min(len(values), maxAgentStarters))
+		seenStarter := map[string]bool{}
+		for _, raw := range values {
+			starter := strings.TrimSpace(raw)
+			if starter == "" || seenStarter[starter] {
+				continue
+			}
+			if len([]rune(starter)) > maxAgentStarterRunes {
+				fields["starters"] = fmt.Sprintf("Keep each starter under %d characters.",
+					maxAgentStarterRunes)
+				continue
+			}
+			if len(set) == maxAgentStarters {
+				fields["starters"] = fmt.Sprintf("At most %d starters per language.",
+					maxAgentStarters)
+				break
+			}
+			seenStarter[starter] = true
+			set = append(set, starter)
 		}
-		if len([]rune(starter)) > maxAgentStarterRunes {
-			fields["starters"] = fmt.Sprintf("Keep each starter under %d characters.", maxAgentStarterRunes)
-			continue
+		if len(set) > 0 {
+			starters[locale] = set
 		}
-		seenStarter[starter] = true
-		starters = append(starters, starter)
+	}
+
+	visibility := in.Visibility
+	if visibility == "" {
+		if current != nil {
+			visibility = current.Visibility
+		} else {
+			visibility = domain.AgentPrivate
+		}
+	}
+	if !visibility.Valid() {
+		fields["visibility"] = "An agent is private or open to the platform."
 	}
 
 	asks := true
@@ -271,16 +473,58 @@ func (s *AgentService) normalize(ctx context.Context, in AgentInput,
 	return store.AgentWrite{
 		Name:            name,
 		Description:     description,
+		SystemPrompt:    systemPrompt,
+		DefaultLocale:   defaultLocale,
 		Icon:            icon,
 		ProviderID:      providerID,
 		ModelID:         modelID,
 		ContextWindow:   contextWindow,
 		ReasoningEffort: effort,
-		SystemPrompt:    prompt,
 		Tools:           tools,
 		Asks:            asks,
 		Starters:        starters,
+		Visibility:      visibility,
 	}, nil
+}
+
+// normalizeContentMap trims a language map and drops empty values. A language this build does not
+// show is a validation error rather than silently stored content nobody can edit.
+func normalizeContentMap(input map[string]string, maxRunes int,
+	fields map[string]string, field string) map[string]string {
+	values := make(map[string]string, len(input))
+	for rawLocale, rawText := range input {
+		locale := strings.ToLower(strings.TrimSpace(rawLocale))
+		text := strings.TrimSpace(rawText)
+		if text == "" {
+			continue
+		}
+		if !domain.IsContentLocale(locale) {
+			fields[field] = "Write this in one of the interface languages this build supports."
+			continue
+		}
+		if len([]rune(text)) > maxRunes {
+			fields[field] = fmt.Sprintf("Keep each language version under %d characters.", maxRunes)
+			continue
+		}
+		values[locale] = text
+	}
+	return values
+}
+
+// localizedText is the reader's view of a content map: exact language, then its base tag, then the
+// agent's default locale. The page uses the same rule for the list; the conversation uses it for
+// its title, system prompt and agent name.
+func localizedText(values map[string]string, defaultLocale, locale string) string {
+	locale = strings.ToLower(strings.TrimSpace(locale))
+	if value := values[locale]; value != "" {
+		return value
+	}
+	if base := strings.SplitN(locale, "-", 2)[0]; base != locale {
+		if value := values[base]; value != "" {
+			return value
+		}
+	}
+	return values[defaultLocale]
 }
 
 func translateAgent(err error) error {

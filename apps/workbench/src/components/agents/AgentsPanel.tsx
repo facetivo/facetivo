@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Button, Spinner } from '@console/components/ui'
 import { ChevronDownIcon, PlusIcon, SearchIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
+import { localizedText } from '@console/lib/text'
 import type { Agent } from '@console/types'
 import AgentGlyph from './AgentGlyph'
 
@@ -31,14 +32,22 @@ export default function AgentsPanel({
   onNew,
   onCollapse,
 }: Props) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [search, setSearch] = useState('')
   const query = search.trim().toLowerCase()
 
   const shown = useMemo(() => {
     if (!query) return items
     return items.filter((item) =>
-      `${item.name} ${item.description} ${item.modelId}`.toLowerCase().includes(query),
+      [
+        ...Object.values(item.name),
+        ...Object.values(item.description),
+        item.modelId,
+        item.ownerName ?? '',
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(query),
     )
   }, [items, query])
 
@@ -98,6 +107,24 @@ export default function AgentsPanel({
         ) : (
           shown.map((item) => {
             const active = creating ? false : item.id === activeId
+            const tag =
+              item.access === 'shared'
+                ? t('agents.sharedTag')
+                : item.access === 'platform'
+                  ? t('agents.platformTag')
+                  : ''
+            const name = localizedText(item.name, item.defaultLocale, locale)
+            const description = localizedText(
+              item.description,
+              item.defaultLocale,
+              locale,
+            )
+            const meta =
+              item.access === 'shared'
+                ? t('agents.sharedBy', { name: item.ownerName ?? '' })
+                : item.access === 'platform'
+                  ? t('agents.platformAgent')
+                  : description || item.modelId
             return (
               <button
                 key={item.id}
@@ -110,8 +137,13 @@ export default function AgentsPanel({
                   <AgentGlyph icon={item.icon} size={16} />
                 </span>
                 <span className="ag-row-text">
-                  <span className="ag-row-title">{item.name}</span>
-                  <span className="ag-row-meta">{item.description || item.modelId}</span>
+                  <span className="ag-row-title">
+                    <span className="ag-row-name">{name}</span>
+                    {tag ? (
+                      <span className={`ag-row-tag ag-row-tag-${item.access}`}>{tag}</span>
+                    ) : null}
+                  </span>
+                  <span className="ag-row-meta">{meta}</span>
                 </span>
               </button>
             )

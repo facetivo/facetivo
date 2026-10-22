@@ -510,10 +510,12 @@ export function Toggle({
   checked,
   onChange,
   label,
+  disabled = false,
 }: {
   checked: boolean
   onChange: (value: boolean) => void
   label: string
+  disabled?: boolean
 }) {
   return (
     <button
@@ -522,6 +524,7 @@ export function Toggle({
       aria-checked={checked}
       aria-label={label}
       className={cn('toggle', checked && 'toggle-on')}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
     />
   )

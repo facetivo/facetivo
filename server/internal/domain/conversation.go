@@ -46,9 +46,13 @@ type Conversation struct {
 	// Tools is the allowlist copied from the agent. Nil means every tool and an empty list means
 	// none; Asks is whether this conversation may stop and ask a person, and Starters are what a
 	// blank thread suggests.
-	Tools    []string `json:"tools"`
-	Asks     bool     `json:"asks"`
-	Starters []string `json:"starters,omitempty"`
+	Tools []string `json:"tools"`
+	Asks  bool     `json:"asks"`
+	// Starters is the agent's language map, copied whole. AgentDefaultLocale is the language the
+	// page falls back to when the reader's language has no set; both are copies, so later edits to
+	// the agent do not change this thread's suggestions.
+	Starters           map[string][]string `json:"starters,omitempty"`
+	AgentDefaultLocale string              `json:"agentDefaultLocale,omitempty"`
 
 	CreatedBy string    `json:"createdBy"`
 	Version   int64     `json:"version"`
