@@ -314,7 +314,7 @@ export const en = {
   'perm.platform.users.update': 'Edit accounts',
   'perm.platform.users.suspend': 'Suspend accounts',
   'perm.platform.users.delete': 'Delete accounts',
-  'perm.platform.users.create.desc': 'Add accounts and attach their directory identity.',
+  'perm.platform.users.create.desc': 'Add accounts and set their initial password.',
   'perm.platform.users.update.desc': 'Rename, re-email and change roles.',
   'perm.platform.users.suspend.desc': 'Move an account between active, invited and suspended.',
   'perm.platform.users.delete.desc': 'Revoke an account for good.',
