@@ -27,10 +27,16 @@ var datasetNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 type DatasetService struct {
 	store       *store.Store
 	datasources *DataSourceService
+	// reach is how one question gets to another dataset — a join or a subquery reads a second one.
+	// It is a field rather than a direct call so that the resolution can be answered in a test
+	// without a database, and in a build it is `loadDataset`.
+	reach func(ctx context.Context, actor *domain.User, slug string) (*domain.Dataset, error)
 }
 
 func NewDatasetService(s *store.Store, sources *DataSourceService) *DatasetService {
-	return &DatasetService{store: s, datasources: sources}
+	found := &DatasetService{store: s, datasources: sources}
+	found.reach = found.loadDataset
+	return found
 }
 
 // DatasetInput is the whole of a dataset as a page edits it. The children travel with it because

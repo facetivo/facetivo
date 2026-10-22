@@ -133,6 +133,7 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("POST /api/datasets", a.requireAuth(a.handleCreateDataset))
 	mux.Handle("POST /api/datasets/suggest", a.requireAuth(a.handleSuggestDataset))
 	mux.Handle("POST /api/datasets/preview", a.requireAuth(a.handlePreviewDataset))
+	mux.Handle("POST /api/datasets/ask", a.requireAuth(a.handleAskDataset))
 	mux.Handle("GET /api/datasets/{datasetID}", a.requireAuth(a.handleGetDataset))
 	mux.Handle("PATCH /api/datasets/{datasetID}", a.requireAuth(a.handleUpdateDataset))
 	mux.Handle("DELETE /api/datasets/{datasetID}", a.requireAuth(a.handleDeleteDataset))
