@@ -58,8 +58,9 @@ func (s *DocumentService) Get(ctx context.Context, actor *domain.User, slug stri
 	return doc, nil
 }
 
-// Create makes a page with a name and a place in the tree. The slug is derived from the title once
-// and never again: a link to a page has to keep working after somebody renames it.
+// Create makes a page with a name, a place in the tree, and whatever was written in it before it
+// had a name. The slug is derived from the title once and never again: a link to a page has to keep
+// working after somebody renames it.
 func (s *DocumentService) Create(ctx context.Context, actor *domain.User, in DocumentInput) (*domain.Document, error) {
 	title := ""
 	if in.Title != nil {
@@ -68,6 +69,14 @@ func (s *DocumentService) Create(ctx context.Context, actor *domain.User, in Doc
 	if len([]rune(title)) > maxDocumentTitleRunes {
 		return nil, httpx.ValidationError(map[string]string{
 			"title": fmt.Sprintf("a title is at most %d characters", maxDocumentTitleRunes),
+		})
+	}
+	// A body sent with the create is the page's first draft, not a field to be reconciled later:
+	// an editor that writes a page and saves it in one request would otherwise get an empty page
+	// back, with no error to tell it so.
+	if in.Body != nil && len([]rune(*in.Body)) > maxDocumentBodyRunes {
+		return nil, httpx.ValidationError(map[string]string{
+			"body": fmt.Sprintf("a page is at most %d characters", maxDocumentBodyRunes),
 		})
 	}
 
@@ -92,7 +101,7 @@ func (s *DocumentService) Create(ctx context.Context, actor *domain.User, in Doc
 			candidate = fmt.Sprintf("%s-%d", base, attempt)
 		}
 		created, err = s.store.CreateDocument(ctx, actor.ID, candidate, position,
-			store.DocumentWrite{Title: &title, ParentID: parent})
+			store.DocumentWrite{Title: &title, Body: in.Body, ParentID: parent})
 		if err == nil {
 			return created, nil
 		}

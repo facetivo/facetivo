@@ -81,8 +81,8 @@ func (s *Store) CreateDocument(ctx context.Context, ownerID, slug string, positi
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO documents (id, owner_id, parent_id, position, title, slug, format, body,
 			version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, 'markdown', '', 1, $7, $7)`,
-		id, ownerID, in.ParentID, position, textOr(in.Title), slug, now)
+		VALUES ($1, $2, $3, $4, $5, $6, 'markdown', $7, 1, $8, $8)`,
+		id, ownerID, in.ParentID, position, textOr(in.Title), slug, textOr(in.Body), now)
 	if err != nil {
 		switch {
 		case isUniqueViolation(err):
