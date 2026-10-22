@@ -225,7 +225,7 @@ func (s *AgentService) normalize(ctx context.Context, in AgentInput,
 			if tool == "" || seen[tool] {
 				continue
 			}
-			if !s.tools.DomainTool(tool) {
+			if !s.tools.SelectableTool(tool) {
 				fields["tools"] = fmt.Sprintf("%q is not a tool this build offers.", tool)
 				continue
 			}

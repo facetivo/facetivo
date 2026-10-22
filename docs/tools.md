@@ -10,7 +10,7 @@ One registry, three sources. Nothing above the registry knows the difference.
 
 | Source | Who writes it | Examples |
 | --- | --- | --- |
-| `builtin` | the harness itself | `ask_user`, `load_skill` |
+| `builtin` | the harness itself | `ask_user`, `tool_schema`, `context` |
 | `domain` | a platform domain, permission check included | `dataset_ask`, `workbench_put` |
 | `openapi` | derived from an imported spec | an internal service's operations |
 
@@ -25,9 +25,10 @@ type Provider interface {
 }
 ```
 
-The registry is built from the harness's own two tools plus whatever providers the composition
-root registers. Nothing above that interface knows memory from notes from data — not the registry,
-not `agent`, not the prompt builder.
+The registry is built from the harness's own two always-offered tools, the builtin context
+provider, and whatever domain providers the composition root registers. Nothing above that
+interface knows memory from notes from data — not the registry, not `agent`, not the prompt
+builder.
 
 `Instructions()` exists because *when to call* is knowledge the domain has and the harness does
 not: `memory_put` and `datasource_query` need completely different advice, and the only honest
@@ -236,7 +237,8 @@ hand-written, `tool_calls` reassembled from stream fragments, dispatch, a record
 and the result re-entering the transcript as a `tool` message. A turn runs up to eight steps.
 
 `builtin` and `domain` are the two sources that exist. The harness brings `ask_user` and
-`tool_schema`; four providers bring the rest:
+`tool_schema` always; the builtin context provider adds one optional tool, and four domains bring
+the rest:
 
 | Provider | Tools |
 | --- | --- |
@@ -244,21 +246,23 @@ and the result re-entering the transcript as a `tool` message. A turn runs up to
 | `notes` | `note_put`, `note_search`, `note_forget` |
 | `datasources` | `datasource_list`, `datasource_schema`, `datasource_query` |
 | `datasets` | `dataset_list`, `dataset_describe`, `dataset_ask` |
+| `context` (builtin) | `context` |
 
 A name claimed twice is refused where it is claimed: the registry panics at registration rather
-than letting the later provider win, because a collision means two domains wrote the same verb.
+than letting the later provider win, because a collision means two providers wrote the same verb.
 
-The deferred catalogue therefore has members and is used the way it was designed: `memory_*`,
-`note_*`, `datasource_*` and `dataset_*` are named by the prompt, made callable by one `tool_schema`
-read, and stay resident for eight turns — a conversation doing data work keeps the data schemas
-and drops the note ones. Only the harness's two are offered with arguments from the first step.
+The deferred catalogue therefore has members and is used the way it was designed: `context`,
+`memory_*`, `note_*`, `datasource_*` and `dataset_*` are named by the prompt, made callable by one
+`tool_schema` read, and stay resident for eight turns — a conversation doing data work keeps the
+data schemas and drops the note ones. Only the harness's two are offered with arguments from the
+first step.
 
 An agent may narrow the catalogue. `ToolRegistry.For(names, asks)` returns the registry a run
 actually holds: only the names the agent allows, and `ask_user` only when the run may ask. The
-narrowing reaches the prompt listing, each domain's section, the schemas `tool_schema` may read,
+narrowing reaches the prompt listing, each provider's section, the schemas `tool_schema` may read,
 and both dispatch checks — so a tool left out is not offered, not described, and not callable. It
 is a subset, never a grant: what a tool does is still authorized as the person the run belongs to.
-`GET /api/tools` is the same listing for a person choosing them, in the domains' registration
+`GET /api/tools` is the same listing for a person choosing them, in the providers' registration
 order; the page does not keep its own copy of what a tool is for.
 
 A tool's schema coming from its argument type is the property worth keeping: the decoder

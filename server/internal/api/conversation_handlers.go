@@ -110,7 +110,7 @@ func (a *API) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 
 	a.streamTurn(w, r, func(emit func(service.Event) error) (*domain.Message, error) {
 		return a.conversations.Send(r.Context(), actorFrom(r.Context()),
-			r.PathValue("conversationID"), body.Content, emit)
+			r.PathValue("conversationID"), body.Content, httpx.LocaleOptional(r), emit)
 	})
 }
 
@@ -119,7 +119,7 @@ func (a *API) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 func (a *API) handleSkipQuestion(w http.ResponseWriter, r *http.Request) {
 	a.streamTurn(w, r, func(emit func(service.Event) error) (*domain.Message, error) {
 		return a.conversations.Skip(r.Context(), actorFrom(r.Context()),
-			r.PathValue("conversationID"), emit)
+			r.PathValue("conversationID"), httpx.LocaleOptional(r), emit)
 	})
 }
 

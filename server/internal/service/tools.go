@@ -36,6 +36,9 @@ type ToolRuntime struct {
 	// Actor is who is running: a domain tool answers for itself — permissions, ownership —
 	// and that is the difference between a domain tool and a harness one.
 	Actor *domain.User
+	// Locale is the interface language the request asked for, empty when it did not say. It is
+	// a hint for the context tool, not a decision about how a run is localized.
+	Locale string
 	// Disclosed is each callable tool and its two turns: when it was first disclosed, and when
 	// it was last touched. The second is the residency clock; the first is the order a request
 	// puts the tools in, because that order is a cache prefix.
@@ -205,9 +208,10 @@ func (r *ToolRegistry) For(names []string, asks bool) *ToolRegistry {
 	return narrow
 }
 
-// Listing is the catalogue as a person reads it: the domain tools, grouped by the domain that
-// wrote them, in registration order. The harness's two are left out because they are not choices —
-// one is how the catalogue itself is read, the other is decided by whether the run can ask.
+// Listing is the catalogue as a person reads it: the tools an author may choose, grouped by the
+// source that wrote them, in registration order. The harness's two are left out because they are
+// not choices — one is how the catalogue itself is read, the other is decided by whether the run
+// can ask.
 func (r *ToolRegistry) Listing() []domain.ToolInfo {
 	items := make([]domain.ToolInfo, 0, len(r.names))
 	for _, provider := range r.providers {
@@ -230,10 +234,10 @@ func (r *ToolRegistry) Listing() []domain.ToolInfo {
 	return items
 }
 
-// DomainTool says whether a name is a capability a domain offered. It is the check an agent's
-// allowlist is validated against: the harness's tools are not a choice, so an author cannot name
-// one and then wonder why it is not in the list.
-func (r *ToolRegistry) DomainTool(name string) bool {
+// SelectableTool says whether a name is a capability an author may choose: a domain tool, or a
+// builtin like the context tool. The harness's always-offered tools are not a choice, so an author
+// cannot name one and then wonder why it is not in the list.
+func (r *ToolRegistry) SelectableTool(name string) bool {
 	_, known := r.tools[name]
 	return known && r.provider[name] != "harness"
 }

@@ -57,9 +57,11 @@ the column are "every tool", which is the default an agent starts with; `[]` is 
 a real answer for an agent that is only a way of talking. Collapsing them would make the last
 switch impossible to turn off.
 
-The list names domain tools. The harness's own two are not in it: `tool_schema` is how the catalogue
-works at all, and `ask_user` is decided by the run (`asks`, below), because a tool the run cannot
-offer must not be a setting an agent can turn on.
+The list names domain tools and builtin capabilities. `context` is the builtin it can name: a
+conversation gets it by default because its allowlist is absent, which means every tool, and an
+agent gets it when its own list includes it. The harness's always-offered two are not in the list:
+`tool_schema` is how the catalogue works at all, and `ask_user` is decided by the run (`asks`,
+below), because a tool the run cannot offer must not be a setting an agent can turn on.
 
 Narrowing is for focus and cost. The catalogue sits in the cached prompt prefix, and a shorter
 catalogue is money not spent explaining tools nobody will call.
@@ -72,7 +74,7 @@ holds, and a missed method is a compile error rather than a tool that leaks.
 
 A provider's `Instructions()` survives only when at least one of its tools does. A paragraph about
 memory in a conversation with no memory tools is a prompt teaching a model to call what it cannot.
-A name in `tools` that no longer exists is dropped at run time rather than refused: a domain
+A name in `tools` that no longer exists is dropped at run time rather than refused: a provider
 removed from a deployment must not make every agent that mentioned it unusable. A name that never
 existed is a validation error when the agent is saved.
 
@@ -83,6 +85,22 @@ an agent may say `asks = false` for its own reasons — a triage agent that must
 defer — and every thread it starts inherits that decision. The tool is then absent from the
 catalogue and its prompt section is not appended, because a tool the run cannot offer must not be
 advice the model is given.
+
+## Context
+
+`context` is a builtin tool, not a line in the system prompt. It returns the current date and time
+in the server's zone, the UTC offset, the same instant in UTC, the weekday, and the interface
+language the request asked for.
+
+The prompt is a cache prefix, so a clock written into it would be rewritten on every step and would
+invalidate the transcript behind it. A result here is one more message after the prefix, which the
+next request reuses like any other.
+
+A conversation includes it by default. An agent includes it when its allowlist does: an agent that
+kept "every tool" does, and one narrowed to the datasets does not until somebody adds it. The
+language is a hint, not an instruction — the model still answers in the language the person writes
+in — and the zone is the server's. A per-person time zone is not stored anywhere yet, so the
+answer can say which zone it used.
 
 ## Ownership
 
@@ -115,7 +133,7 @@ wrote it.
 
 | Method | Path | Permission |
 | --- | --- | --- |
-| `GET` | `/api/tools` | signed in; the registry's domain tools, grouped by domain |
+| `GET` | `/api/tools` | signed in; the registry's selectable tools, grouped by source |
 | `GET` | `/api/agents` | signed in; the list is the caller's own |
 | `POST` | `/api/agents` | `ai:agents:create` |
 | `GET`, `PATCH`, `DELETE` | `/api/agents/{id}` | ownership |
@@ -148,7 +166,8 @@ both end in the same service call.
 
 **P0 — built.** `agents`, its store and service, the CRUD routes, the six new conversation columns
 (`agent_id`, `agent_name`, `agent_version`, `tools`, `asks`, `starters`), `ToolRegistry.For`,
-`GET /api/tools`, the routed editor, and a thread that says what it was made from.
+`GET /api/tools`, the routed editor, the builtin `context` tool, and a thread that says what it was
+made from.
 
 P1 adds sharing. P2 adds configuration history, if the copy turns out not to be enough — it usually
 is, because the conversation holds the instructions themselves rather than a pointer to them.
@@ -157,13 +176,17 @@ is, because the conversation holds the instructions themselves rather than a poi
 
 The record, the editor and the filtered registry exist. An agent can be created, edited, used for a
 thread and deleted; the thread keeps its copy and its provenance after the agent is gone. The tools
-section draws the domains the registry reports, the run sends only the schema it has read, and a
-run that cannot ask has neither `ask_user` nor the paragraph teaching it to.
+section draws the sources the registry reports, the run sends only the schema it has read, and a
+run that cannot ask has neither `ask_user` nor the paragraph teaching it to. The context tool is
+one card among them: a conversation gets it, an agent chooses it.
 
 ## Open
 
 - Whether a published agent — one an administrator curates for everyone — is a grant to a group or
   a fourth visibility state. A grant says the same thing with a table that already exists.
+- Whether starters are per-locale. Today they are content in the author's language, like the name
+  and instructions; a locale map with a default is the shape to add when an agent can be read by
+  somebody who does not share its author's language, not an entry in the UI catalogs.
 - Whether an agent may pin a dataset, so a thread about sales cannot be talked into asking about
   payroll. The tool already checks permissions; this would be scope, not security.
 - Whether "start a thread with the agent as it is now" deserves a button on the old thread, or
