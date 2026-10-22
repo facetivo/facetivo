@@ -11,6 +11,9 @@ import type {
   CreateUserPayload,
   DataSource,
   DataSourceProbe,
+  Document,
+  DocumentNode,
+  DocumentPayload,
   Dataset,
   DatasetColumn,
   DatasetKind,
@@ -402,6 +405,40 @@ export const api = {
     request<{ grants: AgentGrant[] }>(`/agents/${id}/grants`, {
       method: 'PUT',
       body: JSON.stringify({ grants }),
+    }),
+
+  // Pages. The list is flat because the tree is a shape the page paints, not a shape the server
+  // decides — and a nested reply would have to answer what happens to a page whose parent is gone.
+  listDocuments: () => request<{ items: DocumentNode[] }>('/documents'),
+
+  getDocument: (slug: string) =>
+    request<{ document: Document }>(`/documents/${encodeURIComponent(slug)}`),
+
+  createDocument: (payload: { title?: string; parentId?: string | null }) =>
+    request<{ document: Document }>('/documents', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // One save, and the version it was made against: a second tab that saves on top of an edit it
+  // never saw is told so rather than silently winning.
+  updateDocument: (slug: string, payload: DocumentPayload) =>
+    request<{ document: Document }>(`/documents/${encodeURIComponent(slug)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  // Both gestures of a drag: a new parent, and a place among that parent's children. Children
+  // follow their parent, so moving a page moves its subtree.
+  moveDocument: (slug: string, payload: { parentId: string | null; beforeId: string | null }) =>
+    request<{ document: Document }>(`/documents/${encodeURIComponent(slug)}/move`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteDocument: (slug: string, version: number) =>
+    request<void>(`/documents/${encodeURIComponent(slug)}${toQuery({ version })}`, {
+      method: 'DELETE',
     }),
 
   listConversations: (params?: { cursor?: string; limit?: number }) =>

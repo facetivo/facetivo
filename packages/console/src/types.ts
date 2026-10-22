@@ -426,6 +426,43 @@ export interface AgentPayload {
   expectedVersion?: number
 }
 
+/** A page in the tree: the row without its body, which no tree reads. */
+export interface DocumentNode {
+  id: string
+  parentId: string | null
+  position: number
+  title: string
+  slug: string
+  version: number
+  updatedAt: string
+}
+
+/** One page, body and all. */
+export interface Document {
+  id: string
+  ownerId: string
+  parentId: string | null
+  position: number
+  title: string
+  slug: string
+  format: string
+  body: string
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+
+/**
+ * What one save sends. Everything but the version is optional: the editor may save the body
+ * without touching the title, and a save that sent "" for an absent title would rename the page.
+ */
+export interface DocumentPayload {
+  title?: string
+  body?: string
+  parentId?: string | null
+  expectedVersion?: number
+}
+
 /** One tool a domain offers, as the registry describes it to a person choosing tools. */
 export interface ToolInfo {
   name: string

@@ -1,0 +1,201 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/facetivo/facetivo/server/internal/domain"
+)
+
+const documentColumns = `id, owner_id, parent_id, position, title, slug, format, body, version,
+	created_at, updated_at`
+
+// DocumentWrite is what one save carries. Pointers are what the caller left out rather than what
+// they set to empty: clearing a title and not mentioning it are different edits, and a save that
+// renamed a page to "" because a form omitted the field would be a data loss nobody asked for.
+type DocumentWrite struct {
+	Title *string
+	Body  *string
+	// ParentID is read when the page is created. Moving one afterwards is its own operation:
+	// unlike a title, a new parent can make a cycle, and that needs a walk to refuse.
+	ParentID *string
+}
+
+// ListDocumentNodes is the caller's own pages, in the order a tree paints them: by parent, then by
+// the position somebody gave them.
+//
+// Flat rather than nested, because the tree is the page's to assemble and a server that decided a
+// nesting shape would have to decide what happens to an orphan. Nothing here is recursive: a page
+// appears once, under its parent, and the client walks it.
+func (s *Store) ListDocumentNodes(ctx context.Context, ownerID string) ([]domain.DocumentNode, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, parent_id, position, title, slug, version, updated_at
+		FROM documents
+		WHERE owner_id = $1
+		ORDER BY position, created_at, id
+		LIMIT 500`, ownerID)
+	if err != nil {
+		return nil, fmt.Errorf("list documents: %w", err)
+	}
+	defer rows.Close()
+
+	nodes := make([]domain.DocumentNode, 0, 32)
+	for rows.Next() {
+		var node domain.DocumentNode
+		if err := rows.Scan(&node.ID, &node.ParentID, &node.Position, &node.Title, &node.Slug,
+			&node.Version, &node.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("scan document node: %w", err)
+		}
+		node.UpdatedAt = node.UpdatedAt.UTC()
+		nodes = append(nodes, node)
+	}
+	return nodes, rows.Err()
+}
+
+func (s *Store) GetDocumentBySlug(ctx context.Context, slug string) (*domain.Document, error) {
+	row := s.db.QueryRowContext(ctx,
+		`SELECT `+documentColumns+` FROM documents WHERE lower(slug) = lower($1)`, slug)
+	return scanDocument(row)
+}
+
+// NextDocumentPosition puts a new page after its siblings rather than in front of them: a page
+// somebody just made is the one they are about to open, not the one at the top of the tree.
+func (s *Store) NextDocumentPosition(ctx context.Context, ownerID string, parentID *string) (int, error) {
+	var next int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COALESCE(MAX(position), -1) + 1 FROM documents
+		WHERE owner_id = $1 AND parent_id IS NOT DISTINCT FROM $2`, ownerID, parentID).Scan(&next)
+	if err != nil {
+		return 0, fmt.Errorf("next document position: %w", err)
+	}
+	return next, nil
+}
+
+func (s *Store) CreateDocument(ctx context.Context, ownerID, slug string, position int,
+	in DocumentWrite) (*domain.Document, error) {
+	id := newID()
+	now := time.Now().UTC()
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO documents (id, owner_id, parent_id, position, title, slug, format, body,
+			version, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, 'markdown', '', 1, $7, $7)`,
+		id, ownerID, in.ParentID, position, textOr(in.Title), slug, now)
+	if err != nil {
+		switch {
+		case isUniqueViolation(err):
+			return nil, ErrDocumentSlugTaken
+		case isForeignKeyViolation(err):
+			return nil, fmt.Errorf("unknown parent: %w", ErrNotFound)
+		}
+		return nil, fmt.Errorf("create document: %w", err)
+	}
+	return s.GetDocumentBySlug(ctx, slug)
+}
+
+// UpdateDocument writes the fields the caller sent and bumps the version in the same statement, so
+// two tabs saving at once cannot both win: the second one finds a version that is no longer there
+// and is told to re-read rather than quietly overwriting the first.
+func (s *Store) UpdateDocument(ctx context.Context, id string, in DocumentWrite,
+	expectedVersion int64) (*domain.Document, error) {
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE documents SET
+			title      = COALESCE($1, title),
+			body       = COALESCE($2, body),
+			version    = version + 1,
+			updated_at = $3
+		WHERE id = $4 AND version = $5`,
+		in.Title, in.Body, time.Now().UTC(), id, expectedVersion)
+	if err != nil {
+		return nil, fmt.Errorf("update document: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if affected == 0 {
+		if _, err := s.GetDocumentByID(ctx, id); err != nil {
+			return nil, err
+		}
+		return nil, ErrConflict
+	}
+	return s.GetDocumentByID(ctx, id)
+}
+
+func (s *Store) GetDocumentByID(ctx context.Context, id string) (*domain.Document, error) {
+	row := s.db.QueryRowContext(ctx,
+		`SELECT `+documentColumns+` FROM documents WHERE id = $1`, id)
+	return scanDocument(row)
+}
+
+// MoveDocument puts a page under a parent and renumbers that parent's children in one
+// transaction. Renumbering is not tidiness: positions are what a drag changes, and a list that is
+// reordered by overwriting two numbers drifts into duplicates as soon as it is used.
+func (s *Store) MoveDocument(ctx context.Context, id string, parentID *string, order []string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("move document: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE documents SET parent_id = $1, version = version + 1, updated_at = $2
+		WHERE id = $3`, parentID, time.Now().UTC(), id); err != nil {
+		return fmt.Errorf("move document: %w", err)
+	}
+	for at, sibling := range order {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE documents SET position = $1 WHERE id = $2`, at, sibling); err != nil {
+			return fmt.Errorf("renumber document: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("move document: %w", err)
+	}
+	return nil
+}
+
+// DeleteDocument removes the page and, by the schema's cascade, everything under it. A tree that
+// kept orphaned children would be a tree somebody has to go find them in.
+func (s *Store) DeleteDocument(ctx context.Context, id string, expectedVersion int64) error {
+	result, err := s.db.ExecContext(ctx,
+		`DELETE FROM documents WHERE id = $1 AND version = $2`, id, expectedVersion)
+	if err != nil {
+		return fmt.Errorf("delete document: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		if _, err := s.GetDocumentByID(ctx, id); err != nil {
+			return err
+		}
+		return ErrConflict
+	}
+	return nil
+}
+
+func scanDocument(row scanner) (*domain.Document, error) {
+	var item domain.Document
+	err := row.Scan(&item.ID, &item.OwnerID, &item.ParentID, &item.Position, &item.Title,
+		&item.Slug, &item.Format, &item.Body, &item.Version, &item.CreatedAt, &item.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("scan document: %w", err)
+	}
+	item.CreatedAt = item.CreatedAt.UTC()
+	item.UpdatedAt = item.UpdatedAt.UTC()
+	return &item, nil
+}
+
+func textOr(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}

@@ -12,6 +12,7 @@ import {
   LogOutIcon,
   MaximizeIcon,
   MinimizeIcon,
+  NotePenIcon,
   PanelRightIcon,
   PlusIcon,
   RobotIcon,
@@ -35,6 +36,8 @@ import Thinking from '../components/Thinking'
 import MessageActions from '../components/MessageActions'
 import AgentsPanel from '../components/agents/AgentsPanel'
 import AgentEditor from '../components/agents/AgentEditor'
+import DocumentsPanel from '../components/documents/DocumentsPanel'
+import DocumentEditor from '../components/documents/DocumentEditor'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import { useTheme, type ThemeChoice } from '@console/state/theme'
@@ -148,7 +151,7 @@ export function WorkbenchPage() {
   // The conversation in the address is the conversation on screen. Nothing keeps a second
   // copy of that fact: reload, Back and a pasted link all land on the same thread because the
   // URL is the only place the choice is written down.
-  const { conversationId: routedId, agentId: routedAgentId } = useParams()
+  const { conversationId: routedId, agentId: routedAgentId, slug: routedSlug } = useParams()
   const location = useLocation()
   const navigate = useNavigate()
   // The agents workspace is a mode of this page rather than a second app: the rail, the account
@@ -156,6 +159,9 @@ export function WorkbenchPage() {
   // agent is one navigation away.
   const agentsMode = location.pathname === '/agents' || location.pathname.startsWith('/agents/')
   const creatingAgent = location.pathname === '/agents/new'
+  // Pages are the third mode of the same page: the rail, the account menu and the sidebar do not
+  // change when somebody moves from a thread to a document.
+  const docsMode = location.pathname === '/doc' || location.pathname.startsWith('/doc/')
   const activeId = routedId ?? null
   const setActiveId = (id: string | null) => navigate(id ? `/c/${id}` : '/')
   const [agentDirty, setAgentDirty] = useState(false)
@@ -168,6 +174,27 @@ export function WorkbenchPage() {
     queryFn: api.listAgents,
     enabled: agentsMode,
   })
+
+  // Pages are fetched only in that mode: a list nobody is looking at is a request nobody asked for.
+  const documentsQuery = useQuery({
+    queryKey: ['documents'],
+    queryFn: api.listDocuments,
+    enabled: docsMode,
+  })
+  const openDocument = (slug: string) => navigate(`/doc/${encodeURIComponent(slug)}`)
+  // A page is created before it is named. The name is typed in the editor, so the tree never
+  // interrupts anybody with a dialog asking what to call it.
+  // A drop: the tree is redrawn from the answer rather than patched, because a move renumbers the
+  // siblings it left and the ones it joined, and guessing that locally is how a tree drifts.
+  const moveDocument = async (slug: string, parentId: string | null, beforeId: string | null) => {
+    await api.moveDocument(slug, { parentId, beforeId })
+    void queryClient.invalidateQueries({ queryKey: ['documents'] })
+  }
+  const createDocument = async (parentId: string | null) => {
+    const { document: created } = await api.createDocument({ title: '', parentId })
+    void queryClient.invalidateQueries({ queryKey: ['documents'] })
+    openDocument(created.slug)
+  }
   const [draft, setDraft] = useState('')
   const [scratchOpen, setScratchOpen] = useState(false)
   const [scratchScope, setScratchScope] = useState<'memory' | 'note'>('memory')
@@ -893,13 +920,22 @@ export function WorkbenchPage() {
               type="button"
               className="wb-rail-btn"
               aria-label={t('nav.workbench')}
-              aria-pressed={!agentsMode}
+              aria-pressed={!agentsMode && !docsMode}
               onClick={() => {
                 if (agentsMode) openChatWorkspace()
                 else setNavCollapsed(false)
               }}
             >
               <WorkbenchIcon size={18} />
+            </button>
+            <button
+              type="button"
+              className="wb-rail-btn"
+              aria-label={t('docs.title')}
+              aria-pressed={docsMode}
+              onClick={() => navigate('/doc')}
+            >
+              <NotePenIcon size={18} />
             </button>
             <button
               type="button"
@@ -955,7 +991,19 @@ export function WorkbenchPage() {
           </div>
         </div>
 
-        {agentsMode ? (
+        {docsMode ? (
+          <div className="wb-panel">
+            <DocumentsPanel
+              items={documentsQuery.data?.items ?? []}
+              loading={documentsQuery.isPending}
+              activeSlug={routedSlug ?? null}
+              onSelect={openDocument}
+              onNew={(parentId) => void createDocument(parentId)}
+              onMove={(slug, parentId, beforeId) => void moveDocument(slug, parentId, beforeId)}
+              onCollapse={() => setNavCollapsed((collapsed) => !collapsed)}
+            />
+          </div>
+        ) : agentsMode ? (
           <div className="wb-panel">
             <AgentsPanel
               items={agentsQuery.data?.items ?? []}
@@ -1044,7 +1092,31 @@ export function WorkbenchPage() {
         )}
       </div>
 
-      {agentsMode ? (
+      {docsMode ? (
+        routedSlug ? (
+          <DocumentEditor
+            key={routedSlug}
+            slug={routedSlug}
+            onSaved={() => undefined}
+            onDeleted={() => navigate('/doc')}
+          />
+        ) : (
+          <div className="ag-empty-main">
+            <span className="ag-empty-glyph">
+              <NotePenIcon size={26} />
+            </span>
+            <h1 className="ag-empty-title">{t('docs.landingTitle')}</h1>
+            <p className="ag-empty-text">{t('docs.landingText')}</p>
+            <Button
+              variant="primary"
+              icon={<PlusIcon size={14} />}
+              onClick={() => void createDocument(null)}
+            >
+              {t('docs.new')}
+            </Button>
+          </div>
+        )
+      ) : agentsMode ? (
         routedAgentId || creatingAgent ? (
           <AgentEditor
             key={routedAgentId ?? 'new'}

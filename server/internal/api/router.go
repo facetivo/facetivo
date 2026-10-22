@@ -20,6 +20,7 @@ type API struct {
 	datasources   *service.DataSourceService
 	datasets      *service.DatasetService
 	agents        *service.AgentService
+	documents     *service.DocumentService
 	conversations *service.ConversationService
 	memories      *service.MemoryService
 	notes         *service.NoteService
@@ -31,12 +32,14 @@ type API struct {
 func New(cfg config.Config, users *service.UserService, groups *service.GroupService,
 	roles *service.RoleService, providers *service.ProviderService,
 	datasources *service.DataSourceService, datasets *service.DatasetService,
-	agents *service.AgentService, conversations *service.ConversationService,
+	agents *service.AgentService, documents *service.DocumentService,
+	conversations *service.ConversationService,
 	memories *service.MemoryService, notes *service.NoteService,
 	signIn *service.SignIn, session *auth.Session) *API {
 	return &API{
 		cfg: cfg, users: users, groups: groups, roles: roles, providers: providers,
 		datasources: datasources, datasets: datasets, agents: agents,
+		documents: documents,
 		conversations: conversations,
 		memories:      memories, notes: notes,
 		signIn: signIn, session: session, startedAt: time.Now(),
@@ -153,6 +156,14 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("DELETE /api/agents/{agentID}", a.requireAuth(a.handleDeleteAgent))
 	mux.Handle("GET /api/agents/{agentID}/grants", a.requireAuth(a.handleListAgentGrants))
 	mux.Handle("PUT /api/agents/{agentID}/grants", a.requireAuth(a.handleSetAgentGrants))
+
+	mux.Handle("GET /api/documents", a.requireAuth(a.handleListDocuments))
+	mux.Handle("POST /api/documents", a.requireAuth(a.handleCreateDocument))
+	mux.Handle("GET /api/documents/{slug}", a.requireAuth(a.handleGetDocument))
+	mux.Handle("PATCH /api/documents/{slug}", a.requireAuth(a.handleUpdateDocument))
+	mux.Handle("POST /api/documents/{slug}/move", a.requireAuth(a.handleMoveDocument))
+	mux.Handle("DELETE /api/documents/{slug}", a.requireAuth(a.handleDeleteDocument))
+
 	mux.Handle("POST /api/agents/{agentID}/conversations",
 		a.requireAuth(a.handleStartAgentConversation))
 

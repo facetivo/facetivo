@@ -27,6 +27,12 @@ export function App() {
       />
       {/* An agent has an address too. The list, the blank editor for a new one and one agent's
           editor are the same page in three states, so the Back button means what it looks like. */}
+      {/* A page has an address too, and the tree beside it is the same sidebar. */}
+      <Route path="/doc" element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />} />
+      <Route
+        path="/doc/:slug"
+        element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />}
+      />
       <Route path="/agents" element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />} />
       <Route
         path="/agents/new"

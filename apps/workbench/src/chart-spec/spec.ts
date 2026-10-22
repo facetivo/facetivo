@@ -1,4 +1,4 @@
-// A ```chart fence is a JSON object, and this is the one place that decides what a good one says.
+// A ```chart fence is a mapping, and this is the one place that decides what a good one says.
 //
 // It is apart from the components on purpose: a chat reply, a document and a dashboard panel all
 // read the same fence, and a second reader would be a second opinion about what a chart is.
@@ -8,6 +8,8 @@
 // One fence holds one panel on a line of its own, or a `row` of panels side by side. The grouping
 // is declared, never inferred from widths: whether two answers belong on one line is a decision
 // somebody made, not something a layout algorithm should guess.
+
+import { parse as parseYaml } from 'yaml'
 
 export type ChartKind = 'table' | 'number' | 'line' | 'bar'
 
@@ -50,13 +52,19 @@ const KINDS: ChartKind[] = ['table', 'number', 'line', 'bar']
 export function parseChartSpec(source: string): ChartParse {
   let value: unknown
   try {
-    value = JSON.parse(source)
+    // YAML, which is also JSON: a model writes JSON because it is unambiguous, and a person
+    // editing a page writes YAML because braces and quotes are not a way to take notes. One
+    // reader, one shape, two spellings — and the schema is core, so `2026-01-01` stays a string
+    // and `yes` stays a word.
+    value = parseYaml(source)
   } catch (error) {
-    // A fence still being streamed is half a JSON object; the caller shows it as code rather than
-    // as a broken chart, so this message is only seen when the fence is finished.
-    return { ok: false, problem: error instanceof Error ? error.message : 'not JSON' }
+    // A fence still being streamed is half a mapping; the caller shows it as code rather than as a
+    // broken chart, so this message is only seen when the fence is finished.
+    return { ok: false, problem: describeSyntax(error) }
   }
-  if (!isObject(value)) return { ok: false, problem: 'a spec is a JSON object' }
+  if (!isObject(value)) {
+    return { ok: false, problem: 'a spec is a mapping: a dataset, a question and how to draw it' }
+  }
 
   if (value.row !== undefined) return parseRow(value.row)
   const only = parsePanel(value, false, '')
@@ -169,6 +177,16 @@ function readSpan(
     return { problem: `${where}\`span\` is how many shares of the row the panel takes, 1 to 12` }
   }
   return { span: value }
+}
+
+// The parser reports where it stopped and then draws the offending line; the reason is the first
+// line, and the position is what an editor needs to be useful.
+function describeSyntax(error: unknown): string {
+  if (!(error instanceof Error)) return 'not a mapping'
+  const at = (error as { linePos?: { line: number; col: number }[] }).linePos?.[0]
+  // The parser ends its first line with the same position it just gave us, so it is said once.
+  const reason = error.message.split('\n')[0].replace(/\s+at line \d+, column \d+:$/, '')
+  return at ? `line ${at.line}, column ${at.col}: ${reason}` : reason
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
