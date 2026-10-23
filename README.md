@@ -59,6 +59,24 @@ apps/workbench/src/        the conversation and agent surface
 apps/admin/src/            the console
 ```
 
+## Images
+
+| Image | What it is |
+| --- | --- |
+| `ghcr.io/facetivo/facetivo-api` | Go binary, migrations embedded, `:8080` |
+| `ghcr.io/facetivo/facetivo-admin` | the console, nginx, `/api` proxied |
+| `ghcr.io/facetivo/facetivo-workbench` | the workbench, same shape |
+
+All three ship `linux/amd64` and `linux/arm64`. The web images take `API_UPSTREAM` (default
+`http://api:8080`), resolved once when nginx starts — so the name has to exist by then, and a Service
+that moves needs a restart.
+
+```bash
+docker run -p 8080:8080 -e API_UPSTREAM=http://facetivo-api:8080 ghcr.io/facetivo/facetivo-admin
+```
+
+`ci` runs the checks on every push and pull request, and pushes images from `main` and `v*` tags only.
+
 ## Where to read next
 
 `docs/` holds one file per part of the runtime — `run.md`, `context.md`, `tools.md`, `ask.md`,
