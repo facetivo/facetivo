@@ -72,6 +72,7 @@ Sent today:
 | --- | --- | --- | --- |
 | `delta` | `{text}` | 0..n | Text increment. `text` is non-empty; the client appends it |
 | `reasoning` | `{text}` | 0..n | The working-out a thinking model keeps on its own channel. Not part of the answer: a client that does not know this event must not append it to `delta` |
+| `step` | `{index}` | 0..n | A new model call inside the same turn. Each step has its own working-out, stored on its own row; a client that is not told where one ends renders two thoughts as one block. Sent before the step's first event |
 | `compacting` | `{}` | 0..n | A compaction is about to spend a model call replacing the older part of the conversation. Sent before that call, not after: it is the only warning the reader gets that the pause has a reason |
 | `compacted` | `{…message}` or `null` | 0..n | The summary row, written; `null` if the attempt was abandoned. Same shape as an item from `GET /messages`, with `replacesThrough` and a `user` role. A client draws the seam from this row instead of refetching |
 | `awaiting` | `{…message}` or `null` | 0..1 | **Not a failure and not an ending**: the run is parked on a question, and the next message resumes it. Terminal for this request, not for the turn |
@@ -86,11 +87,11 @@ between two of them, when a mid-turn compaction makes room for a later step. A c
 ignores both loses nothing but the explanation for the wait; the summary still reaches it with
 the next read.
 
-`reasoning` frames arrive before and between `delta` ones; they are shown as they come and
-stored once, on the reply row, when the step compacts — a reader who is watching sees the
-model think, and a reader who arrives later reads it back from `done.message.reasoning`.
-Nothing is chunked to disk for them, so a run killed mid-thought loses the notes and keeps
-the text.
+`reasoning` frames arrive before and between `delta` ones, and follow the same rule the text
+does: buffered on the same cadence, written to `message_chunks` with `kind = 'reasoning'`, and
+only then sent. A reader who is watching sees the model think; a reader who arrives later reads
+it back from `done.message.reasoning`. A run killed mid-thought now keeps both halves — the
+sweeper reassembles them by kind.
 
 Designed, not sent yet — a client must not depend on these today:
 
@@ -133,11 +134,11 @@ within the same second therefore do not sort by uuid.
 | Stage | What the database holds |
 | --- | --- |
 | Request received, before the upstream call | One transaction: allocate two offsets, insert the user row, insert an assistant placeholder with `status = 'streaming'` and empty content. That id is what `message.start` will carry |
-| While streaming | Every 250ms or 2KB, the text received so far becomes one `message_chunks(message_id, seq)` row. A dropped connection loses at most one flush window |
+| While streaming | Every 250ms or 2KB, what has been received becomes one `message_chunks(message_id, seq, kind)` row — `kind` is `text` or `reasoning`. A dropped connection loses at most one flush window |
 | `done` | Compaction: one UPDATE writes the text and `status = 'complete'`, and the same transaction deletes that message's chunks. `done` carries this row |
 | Error after output | Same compaction, but `status = 'partial'` and `error_code` records why; `error` is sent instead of `done` |
 | Error before any delta | The placeholder is deleted (chunks cascade), and only `error` is sent |
-| The writing process dies | The row stays `streaming` and its chunks stay behind. A sweeper runs every 30 seconds over rows whose last flush is older than 2 minutes: with chunks it assembles them into `partial` (`error_code = 'stream_aborted'`), without chunks it deletes the row |
+| The writing process dies | The row stays `streaming` and its chunks stay behind. A sweeper runs every 30 seconds over rows whose last flush is older than 2 minutes: it assembles both kinds into `partial` (`error_code = 'stream_aborted'`), and only deletes the row when neither half arrived |
 
 Readers never see `streaming` rows: `GET /messages` filters them out, so another tab
 never shows a reply whose text does not exist yet.
@@ -218,10 +219,12 @@ the persistence and the concurrency gates are identical.
 | code | meaning | retryable |
 | --- | --- | --- |
 | `upstream_unavailable` | Cannot reach the upstream (DNS, refused, timeout) | true |
+| `upstream_stalled` | The stream was accepted and then went silent: no byte for 120s, connection still open | true |
 | `upstream_auth` | Upstream 401/403, credential rejected | false |
 | `upstream_rate_limited` | Upstream 429 | true |
 | `upstream_rejected` | Any other upstream 4xx/5xx | false |
 | `user_cancelled` | A reader pressed stop | — |
+| `tool_budget` | The turn used its model calls (1000) with work still to do. Saying "go on" starts a turn with a fresh budget | — |
 | `stream_aborted` | The client disconnected, or the writer died | — |
 | `internal_error` | Local failure (for example a write) | true |
 | `validation_failed` | The request was refused before any upstream call | false |

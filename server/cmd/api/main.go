@@ -153,8 +153,12 @@ func main() {
 			signIn, session).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      60 * time.Second,
-		IdleTimeout:       120 * time.Second,
+		// A turn is a stream, and a stream is as long as the work: a write deadline here would
+		// cut every reply at a minute, silently, because the handler keeps working after its
+		// connection is gone. Liveness is kept by the periodic comment line instead, and a client
+		// that has walked away is noticed by the write failing or by the cancel poll.
+		WriteTimeout: 0,
+		IdleTimeout:  120 * time.Second,
 	}
 
 	go func() {

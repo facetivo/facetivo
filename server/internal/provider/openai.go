@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -27,12 +28,25 @@ type Client struct {
 
 const defaultTimeout = 20 * time.Second
 
+// How long a streaming reply may go without a single byte before it is called dead. Generous
+// enough for a model that thinks without emitting, short enough that a wedged connection is a
+// failure the reader sees instead of a spinner that counts to a thousand.
+//
+// A variable so a test can make the wait short: what is worth testing is that silence is noticed
+// at all, and nobody is going to sit through two minutes of it.
+var streamIdle = 120 * time.Second
+
 // UpstreamError keeps the vendor's status and a slice of its body so the console
 // can say "401 invalid api key" instead of "request failed".
 type UpstreamError struct {
 	Status int
 	Body   string
 }
+
+// ErrUpstreamIdle is a stream that went quiet without ending: the socket is still open, nobody is
+// writing to it, and nothing above it has a deadline. It is the one failure a read cannot see on
+// its own, so it is detected by absence rather than by an error.
+var ErrUpstreamIdle = errors.New("the upstream stopped sending without ending the stream")
 
 func (e *UpstreamError) Error() string {
 	if e.Body == "" {
@@ -365,6 +379,17 @@ func (c Client) Stream(ctx context.Context, model string, messages []ChatMessage
 	)
 	scanning.calls = map[int]*domain.ToolCall{}
 
+	// A stream that goes silent without closing would block the scan forever: `Read` has no
+	// deadline of its own, and the request's context only ends when the client walks away. The
+	// watchdog closes the body after this much silence, which unblocks the read; the flag is what
+	// tells the error below apart from an upstream that closed the connection properly.
+	var stalled atomic.Bool
+	idle := time.AfterFunc(streamIdle, func() {
+		stalled.Store(true)
+		_ = resp.Body.Close()
+	})
+	defer idle.Stop()
+
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
 	collect := func() []domain.ToolCall {
@@ -387,6 +412,7 @@ func (c Client) Stream(ctx context.Context, model string, messages []ChatMessage
 	}
 
 	for scanner.Scan() {
+		idle.Reset(streamIdle)
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line, "data:") {
 			continue
@@ -489,6 +515,9 @@ func (c Client) Stream(ctx context.Context, model string, messages []ChatMessage
 		if err := emit(Delta{Text: delta.Content}); err != nil {
 			return finish(err)
 		}
+	}
+	if stalled.Load() {
+		return finish(ErrUpstreamIdle)
 	}
 	if err := scanner.Err(); err != nil {
 		return finish(fmt.Errorf("read stream: %w", err))

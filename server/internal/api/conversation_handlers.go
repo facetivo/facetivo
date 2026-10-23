@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"sync"
+	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/httpx"
@@ -124,6 +126,10 @@ func (a *API) handleSkipQuestion(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// How often a turn says "still connected" into a stream that has nothing to say. Short enough to
+// keep a proxy from idling the connection out, long enough to be a rounding error in bandwidth.
+const keepAliveInterval = 15 * time.Second
+
 // streamTurn owns the shape of every streaming turn: same headers, same events, same
 // treatment of a parked run. Only which step starts it differs.
 func (a *API) streamTurn(w http.ResponseWriter, r *http.Request,
@@ -141,14 +147,47 @@ func (a *API) streamTurn(w http.ResponseWriter, r *http.Request,
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
+	// One writer at a time: the turn writes from its own goroutine and the keep-alive below
+	// writes from another, and an http.ResponseWriter is not safe to share.
+	var writing sync.Mutex
+	write := func(frame string) {
+		writing.Lock()
+		defer writing.Unlock()
+		fmt.Fprint(w, frame)
+		flusher.Flush()
+	}
+
 	send := func(event string, payload any) {
 		data, err := json.Marshal(payload)
 		if err != nil {
 			return
 		}
-		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
-		flusher.Flush()
+		write(fmt.Sprintf("event: %s\ndata: %s\n\n", event, data))
 	}
+
+	// A comment line every so often, for two reasons: a proxy that idles out a silent connection
+	// has something to forward, and the write deadline (which only applies to writes) is what
+	// notices a client that has gone away. A stream can legitimately say nothing for minutes —
+	// a model thinking, a slow query — and saying "still here" is cheaper than being cut off.
+	stop := make(chan struct{})
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		ticker := time.NewTicker(keepAliveInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				write(": keep-alive\n\n")
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		<-gone
+	}()
 
 	message, err := run(func(event service.Event) error {
 		// A compaction is named twice, once at each end: the first says the wait has a
@@ -161,6 +200,13 @@ func (a *API) streamTurn(w http.ResponseWriter, r *http.Request,
 			return nil
 		case service.CompactionEnded:
 			send("compacted", event.Summary)
+			return nil
+		}
+		// One model call ended and the next is starting. Said before anything else, because the
+		// client keeps the working-out of a step apart from the next step's: two thoughts glued
+		// into one block is a paragraph nobody wrote.
+		if event.Step > 0 {
+			send("step", map[string]int{"index": event.Step})
 			return nil
 		}
 		delta := event.Delta

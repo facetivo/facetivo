@@ -1035,7 +1035,17 @@ body {
 }
 
 .wb-msg-agent {
+  /* Column, so the row under a reply sits under it rather than beside it: the working-out and
+     the reply are one block, and what you can do about it is a line beneath that block. */
+  flex-direction: column;
   align-items: flex-start;
+}
+
+/* A step of the turn that is still arriving: its working-out, then what it said. The last one is
+   drawn by the caller, because it is the one still being written. */
+.wb-live-step {
+  display: flex;
+  flex-direction: column;
 }
 
 /* The user turn: ml-auto w-fit max-w-[85%]. */
@@ -1087,8 +1097,15 @@ body {
 .wb-msg-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.375rem;
+  row-gap: 0.25rem;
   margin-top: 0.25rem;
+  /* The row is not part of the sentence: it sizes itself, so a two-word reply does not wrap the
+     tools, the pill and the time onto a second line. `100%` is the message column, so a narrow
+     window wraps the row rather than pushing the time out of view. */
+  width: max-content;
+  max-width: 100%;
   color: rgb(var(--text-tertiary));
   /* The whole row goes quiet together — the buttons, the pill, the time. Fading only the
      buttons leaves a token count floating under a reply nobody is pointing at. */
@@ -1159,6 +1176,7 @@ body {
   color: rgb(var(--text-tertiary));
   font-size: var(--font-size-xs);
   font-variant-numeric: tabular-nums;
+  flex: none;
 }
 
 .wb-msg-actions:hover .wb-msg-time,
@@ -1182,6 +1200,10 @@ body {
   font-size: var(--font-size-xs);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
+  /* A pill that wraps its own label is a pill with two lines of text in it: in a narrow
+     transcript the row gives way by dropping the time, not by breaking "1.3K tok" apart. */
+  flex: none;
+  white-space: nowrap;
 }
 
 .wb-usage:hover,
@@ -1773,6 +1795,16 @@ body {
 .wb-msg-tool {
   margin: 0 auto;
   width: 100%;
+}
+
+/* A step that only thought is its own block, and the calls it led to sit right under it: the gap
+   inside a turn is for two things said, not for a label and the body it labels. */
+.wb-msg[data-sole='reasoning'] .wb-think {
+  margin-bottom: 0;
+}
+
+.wb-msg[data-sole='reasoning'] + .wb-msg-tool {
+  margin-top: -0.75rem;
 }
 
 .wb-call {
@@ -2665,8 +2697,10 @@ body {
   transition: transform var(--theme-motion-fast) ease;
 }
 
+/* Closed points right, open points down: the arrow says which way the block grows, and an arrow
+   that turns over says the block folded up into itself. */
 .wb-think[data-open] .wb-think-head svg {
-  transform: rotate(180deg);
+  transform: rotate(90deg);
 }
 
 /* The dot is the only thing that says "still going": it pulses while the model works and
