@@ -137,8 +137,72 @@ catalogue entry: what an editor calls this table while looking for it among fort
 name is not printed over anybody's answer — a panel says what it is with its own title, and a
 column says what it is with its label.
 
+## Ranges
+
+A question asked over a window, one bucket at a time.
+
+```
+{"select": [{"expr": {"kind": "slice", "name": "ordered_on", "grain": "day"}, "key": "day"},
+            {"expr": {"kind": "column", "name": "orders"}, "key": "n"}],
+ "group": [1],
+ "range": {"from": "2026-09-01", "to": "2026-10-01"}}
+```
+
+`slice` is the axis: a column read at a grain and, unlike a `column` that carries one, a statement
+that *this* is what a window narrows. It is a kind of its own because the platform must not guess —
+a grain says how a value is read, and only the question knows whether that value is also what the
+range is cut along.
+
+Three things follow, and they are the whole design:
+
+- **The slice grain is the group grain.** A bucket is computed whole inside its own slice, so `avg`,
+  `percentile`, `count_distinct` and any measure written as an expression come out right without
+  saying how they decompose. Cutting finer than the grouping would need that declaration, and would
+  still be wrong for the measures that cannot have one.
+- **A bucket the clock has left behind is kept.** It is read once, stored with the moment it was
+  read, and reused while the question still means the same thing. The bucket the clock is inside is
+  read on every request, which is what a window that grows costs: one query, not the window again.
+- **The window sits beside the question, not inside it.** Inside, every day would be a different
+  question and nothing computed yesterday could be reused.
+
+What a kept bucket is filed under is the question *and* the definitions it resolved against — every
+dataset it read, at its version. A measure edited last week means the buckets computed before that
+answered a question that no longer exists, and they are unreachable rather than quietly wrong.
+
+Each bucket also says when it was read, so a series drawn from a mix of yesterday's and this
+morning's buckets can date itself honestly instead of stamping the whole line with one moment.
+
+The zone cuts **slices**, not buckets. A bucket is `date_trunc` on a column: the source computes it,
+and no window can change what it returns. What a window decides is where one slice ends and the next
+begins, and therefore which rows each one reads. So `zone` says two things and only two — the boundary
+a slice starts and ends on, and the instant a bucket's value stands for once it comes back: the
+instant a stored slice is filed under, and the one a bucket reports as its start.
+
+`2026-09-01` in `+08:00` is such a boundary. `2026-09-01T00:00:00+08:00` without a zone is not, because
+the window is then being cut in UTC and that instant is sixteen hours into the day before; both ends
+are checked, and a refusal names the boundary that was meant.
+
+Because the bucket belongs to the source, the zone cannot convert anything. A day in a column of wall
+clock time *is* that day — on such a column the zone changes no rows at all, the same dates are read
+either way, and `+08:00` only decides which instant each day stands for. A column that counts an epoch
+is an instant, and its day is whatever the connection's session reads it in, so asking for another
+zone there is refused rather than relabelled into eight hours of somebody else's day.
+
+Two zones therefore store the same rows twice, and that is deliberate rather than an oversight: they
+are two claims about which days the numbers belong to, and deciding that the claims are the same would
+be a semantic judgement the platform does not make. A window cut at the same offset — `+08:00` and
+`Asia/Shanghai` on the same day — is one frame and shares its buckets.
+
+The same rule decides how a bound is written: a date for a date column, the text a text column
+writes, a count for one that counts. A timestamp compared against a text column is a string
+comparison that is right by luck.
+
+Refused, because each of them would be a wrong number rather than a slow one: a window cut by less
+than an hour, a window longer than four hundred buckets, a question that also sorts or limits, and a
+source whose own `date_trunc` puts a bucket somewhere other than the window asked for.
+
 ## What it is not
 
-- Not a copy of the data, and not a cached result.
+- Not a copy of the data. A bucket of a range is kept, but that is an answer, not the table.
 - Not a place where read-only is enforced. That is the connection's account; see `query.md`.
 - Not a table builder. It describes; `dataset_ask` writes the SQL, and a drawing reads the answer.

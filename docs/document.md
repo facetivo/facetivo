@@ -128,6 +128,14 @@ A page keeps a short list of the digests it has been allowed at rather than only
 was published and what is being drafted are two bodies, and discarding a draft goes back to one that
 was already allowed rather than asking about a page nobody changed.
 
+A digest belongs to the body **on screen**, and that is not always the draft. Reading shows what is
+published, so allowing a page that is being read allows the published body: a draft nobody can see
+must not be able to answer for the text in front of them, and it must not be able to borrow that
+answer either. The one case where reading has no published body to show is a page that has never been
+published at all — a page a run has just written. There the draft is the only body there is, so it is
+what is shown and what the digest belongs to, with a row in the band saying that this is a draft and
+not the page; the alternative is an empty room with nothing to run and no way to ask.
+
 What the frame gives up with the permission: forms do not submit, windows do not open, the application
 cannot be navigated, nothing downloads, and `alert`/`confirm` are ignored. What it keeps: it draws, it
 computes, and it can take as long as it likes.
@@ -196,6 +204,23 @@ const answer = await facetivo.ask('shop-orders-pg', {
 The third argument names what is being read, in the page's own words. It goes nowhere on success;
 it is what a refusal is reported under, because "some fields need attention" does not say which
 part of the page is broken.
+
+The same argument carries the window, when the page is reading a series over one:
+
+```js
+const answer = await facetivo.ask('shop-orders-pg', {
+  select: [{ expr: { kind: 'slice', name: 'ordered_on', grain: 'day' }, key: 'day' },
+           { expr: { kind: 'column', name: 'orders' }, key: 'orders' }],
+  group: [1]
+}, { label: 'orders by day', range: { from: '2026-09-01', to: '2026-10-01', zone: '+08:00' } })
+// { columns, rows, rowCount, truncated, elapsedMs, slices: [{ start, computedAt }, …] }
+```
+
+A window is not part of the question, and it is the reason a page that is opened every morning is
+cheap: the buckets the clock has left behind were answered once and are kept, so tomorrow's reading
+asks for the bucket that is new rather than the whole span. `slices` is one entry per bucket, in the
+order they cover the window — a day with no rows sends no row, and a page that could not tell that
+from a day nobody read would draw a gap where the answer is zero.
 
 The question is the same tree a `chart` fence carries, and the answer is the same answer a chart
 receives. A rejected ask throws an `Error` carrying `code` — `dataset_not_found`, `forbidden`, and so

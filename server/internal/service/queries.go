@@ -250,12 +250,14 @@ func (s *DataSourceService) execute(ctx context.Context, actor *domain.User, con
 		"elapsed_ms", elapsed.Milliseconds())
 
 	return &domain.QueryResult{
-		QueryID:   record.ID,
-		Columns:   result.Columns,
-		Rows:      result.Rows,
-		RowCount:  len(result.Rows),
-		Truncated: result.Truncated,
-		ElapsedMS: elapsed.Milliseconds(),
+		QueryID:    record.ID,
+		ComputedAt: start.UTC(),
+		Cached:     false,
+		Columns:    result.Columns,
+		Rows:       result.Rows,
+		RowCount:   len(result.Rows),
+		Truncated:  result.Truncated,
+		ElapsedMS:  elapsed.Milliseconds(),
 	}, nil
 }
 

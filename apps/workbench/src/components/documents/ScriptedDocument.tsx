@@ -245,11 +245,11 @@ export default function ScriptedDocument({
         if (!element) return
         element.contentWindow?.postMessage({ facetivoAskHeight: true }, '*')
         unlink.current?.()
-        unlink.current = openBridge(element, async (dataset, question, label) => {
+        unlink.current = openBridge(element, async (dataset, question, label, range) => {
           // The reader's own credentials, through the same request a chart fence makes: a page
           // asks, and what it is allowed to see is answered by what the reader is allowed to see.
           try {
-            const answer = await api.askDataset(dataset, question)
+            const answer = await api.askDataset(dataset, question, range)
             onFailure?.(null)
             return {
               columns: answer.columns,
@@ -257,6 +257,9 @@ export default function ScriptedDocument({
               rowCount: answer.rowCount,
               truncated: answer.truncated,
               elapsedMs: answer.elapsedMs,
+              // A window answers with the buckets it covered, and a bucket with no rows has none to
+              // send: without this list a page cannot tell a quiet day from a day it never read.
+              slices: answer.slices,
             }
           } catch (error) {
             const refused = error as {

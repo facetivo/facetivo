@@ -11,12 +11,20 @@
 // two frames on one page would be indistinguishable. The channel below is opened once, per frame,
 // and its far end is transferred in: the port is a private handle, and no other frame can reach it.
 
+import type { DatasetRange } from '@console/types'
+
 export interface FrameAnswer {
   columns: string[]
   rows: unknown[][]
   rowCount: number
   truncated: boolean
   elapsedMs: number
+  /**
+   * One entry per bucket of a range, in the order they cover the window — set only when the ask
+   * carried a window. A bucket with no rows contributes nothing to `rows`, so this is the only way a
+   * page can tell a quiet day from a day nobody read.
+   */
+  slices?: { start: string; computedAt: string }[]
 }
 
 // Runs inside the frame, in the head, before the page's own scripts: `facetivo` has to exist by the
@@ -69,11 +77,17 @@ export const FRAME_BRIDGE = `
   window.facetivo = {
     version: 1,
     // ask('shop-orders-pg', { select: [...] }, { label: 'region filter' })
+    // ask('shop-orders-pg', { select: [...] }, { label: 'region filter', range: { from, to, zone } })
     //   -> Promise<{ columns, rows, rowCount, truncated, elapsedMs }>
     //
     // The third argument names what is being read — the control, the card, the table. It travels
     // nowhere on success; when the ask is refused it is what turns "the page could not read its
     // data" into "the region filter could not read its data".
+    //
+    // It also carries the window, when there is one. A range is not part of the question: the tree
+    // says what is asked and the window says which slices of it are read, so a page that draws a
+    // moving series — last thirty days, by day — sends the window here and gets back the buckets
+    // that were already read instead of asking for the whole span again.
     ask: function (dataset, question, options) {
       return new Promise(function (resolve, reject) {
         var id = 'a' + ++seq;
@@ -87,6 +101,12 @@ export const FRAME_BRIDGE = `
         };
         var label = options && typeof options.label === 'string' ? options.label : '';
         var item = { type: 'ask', id: id, dataset: dataset, question: question, label: label };
+        var window = options && options.range;
+        if (window && typeof window === 'object' &&
+            typeof window.from === 'string' && typeof window.to === 'string') {
+          item.range = { from: window.from, to: window.to };
+          if (typeof window.zone === 'string' && window.zone !== '') item.range.zone = window.zone;
+        }
         if (port) port.postMessage(item);
         else queue.push(item);
       });
@@ -102,18 +122,34 @@ interface AskMessage {
   question: Record<string, unknown>
   /** What the page calls the thing it is reading. Page-authored, and capped before it is used. */
   label?: string
+  /** The window, when the page asked over one. Also page-authored, and checked field by field. */
+  range?: DatasetRange
+}
+
+// A page is arbitrary code, so the window it sends is checked here rather than at the request: a
+// `range` that is half-written would otherwise become a validation error the page cannot interpret,
+// and an unknown field would be dropped in silence.
+function isRange(value: unknown): value is DatasetRange {
+  if (!value || typeof value !== 'object') return false
+  const window = value as Partial<DatasetRange>
+  if (typeof window.from !== 'string' || typeof window.to !== 'string') return false
+  if (window.zone !== undefined && typeof window.zone !== 'string') return false
+  return true
 }
 
 function isAsk(value: unknown): value is AskMessage {
   if (!value || typeof value !== 'object') return false
   const message = value as Partial<AskMessage>
-  return (
-    message.type === 'ask' &&
-    typeof message.id === 'string' &&
-    typeof message.dataset === 'string' &&
-    Boolean(message.question) &&
-    typeof message.question === 'object'
-  )
+  if (
+    message.type !== 'ask' ||
+    typeof message.id !== 'string' ||
+    typeof message.dataset !== 'string' ||
+    !message.question ||
+    typeof message.question !== 'object'
+  ) {
+    return false
+  }
+  return message.range === undefined || isRange(message.range)
 }
 
 // A page names its own controls, and the name ends up in a report a person reads: it is capped
@@ -125,7 +161,12 @@ const LABEL_LIMIT = 60
 // and nothing else — the token, the actor and the limits are decided on this side.
 export function openBridge(
   frame: HTMLIFrameElement,
-  ask: (dataset: string, question: Record<string, unknown>, label: string) => Promise<FrameAnswer>,
+  ask: (
+    dataset: string,
+    question: Record<string, unknown>,
+    label: string,
+    range?: DatasetRange,
+  ) => Promise<FrameAnswer>,
 ): () => void {
   const channel = new MessageChannel()
   const port = channel.port1
@@ -136,7 +177,7 @@ export function openBridge(
     const label = typeof message.label === 'string' ? message.label.slice(0, LABEL_LIMIT) : ''
     void (async () => {
       try {
-        const answer = await ask(message.dataset, message.question, label)
+        const answer = await ask(message.dataset, message.question, label, message.range)
         port.postMessage({ type: 'answer', id: message.id, ok: true, answer })
       } catch (error) {
         const failure = error as { code?: string; message?: string; fields?: Record<string, string> }
