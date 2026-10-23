@@ -100,7 +100,8 @@ every line of the table. It is absent on purpose, and it must stay absent.
 
 The frame carries a policy of its own: inline and `https:` scripts and styles, images and fonts from
 anywhere, no `fetch` and no `XHR` (`connect-src 'none'`), no form submission, no `base`. A report
-carries its data; reaching a server is what a dataset is for, not what a page's script is for.
+carries its data; reaching a server is what a dataset is for, not what a page's script is for. Live
+data arrives through the window that hosts the frame, and only that way — see *Asking for data*.
 
 **The prompt is not the boundary.** The prompt says what is about to happen — this page will run code
 — and it is asked per page and remembered for the session, because saying yes once should not be a
@@ -137,6 +138,37 @@ Two consequences of a frame whose own URL is `about:srcdoc` are worth naming:
 `script-src https:` is how a report loads ECharts or D3 from a CDN, and a page that does reaches it:
 the sandbox is about what a page can touch in *this* application, not about the network the page was
 written against.
+
+## Asking for data
+
+A page that has been confirmed may ask for live data:
+
+```js
+const answer = await facetivo.ask('shop-orders-pg', {
+  select: [{ expr: { kind: 'call', fn: 'count', args: [{ kind: 'column', name: 'order_id' }] }, as: 'orders' }]
+})
+// { columns: ['orders'], rows: [[600]], rowCount: 1, truncated: false, elapsedMs: 12 }
+```
+
+The question is the same tree a `chart` fence carries, and the answer is the same answer a chart
+receives. A rejected ask throws an `Error` carrying `code` — `dataset_not_found`, `forbidden`, and so
+on. Nothing else is exposed: no SQL, no connection, no record of who else asked.
+
+**It runs as the reader.** The frame asks the window; the window makes the request the reader's own
+session would make, which is the request a chart fence in a markdown page already makes. So what the
+page can show is exactly what the reader may see, and a page cannot ask for more by being clever —
+the page holds no credential, and the ceiling is decided on the other side of the wall.
+
+**Why a channel rather than a request.** The frame has no cookie (`null` origin) and no network
+(`connect-src 'none'`), so it cannot fetch anything; that is the property the sandbox rests on, and
+the first thing a live-data feature would have to give up. Instead the window opens one
+`MessageChannel` per frame and transfers one port into it. The port matters: an opaque origin reports
+`event.origin === 'null'`, which is no origin at all, so a message on `window` cannot be attributed to
+the frame that sent it and two frames on one page would be indistinguishable. A port is a private
+handle, and no other frame can reach it.
+
+Asks made before the port arrives are queued, so a page never has to know about the handshake: the
+shim in the head defines `facetivo` before the page's first line runs.
 
 ## What is deliberately not done
 

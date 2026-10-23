@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { api } from '@console/lib/api'
 import type { ThemeChoice } from '@console/state/theme'
+import { FRAME_BRIDGE, openBridge } from './frameBridge'
 
 // A page read *as written*: its scripts run, its stylesheets apply, and none of it touches this
 // application.
@@ -159,16 +161,21 @@ export default function ScriptedDocument({
   theme: ThemeChoice
 }) {
   const frame = useRef<HTMLIFrameElement>(null)
+  const unlink = useRef<(() => void) | null>(null)
   const [height, setHeight] = useState(320)
 
   const page = useMemo(
     () =>
       `<!doctype html><html><head><meta charset="utf-8">` +
       `<meta http-equiv="Content-Security-Policy" content="${CSP}">` +
-      `<style>${skin(theme)}</style><script>${BOOTSTRAP}</script>` +
+      `<style>${skin(theme)}</style><script>${BOOTSTRAP}${FRAME_BRIDGE}</script>` +
       `</head><body>${text}</body></html>`,
     [text, theme],
   )
+
+  // A reloaded page is a new document with a new channel: the one from the page before it belongs
+  // to a window that no longer exists, and is closed rather than left open.
+  useEffect(() => () => unlink.current?.(), [])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -191,7 +198,24 @@ export default function ScriptedDocument({
       referrerPolicy="no-referrer"
       // The frame reports on its own; this is the half of the handshake that survives a first
       // report the pane was not yet listening for.
-      onLoad={() => frame.current?.contentWindow?.postMessage({ facetivoAskHeight: true }, '*')}
+      onLoad={() => {
+        const element = frame.current
+        if (!element) return
+        element.contentWindow?.postMessage({ facetivoAskHeight: true }, '*')
+        unlink.current?.()
+        unlink.current = openBridge(element, async (dataset, question) => {
+          // The reader's own credentials, through the same request a chart fence makes: a page
+          // asks, and what it is allowed to see is answered by what the reader is allowed to see.
+          const answer = await api.askDataset(dataset, question)
+          return {
+            columns: answer.columns,
+            rows: answer.rows,
+            rowCount: answer.rowCount,
+            truncated: answer.truncated,
+            elapsedMs: answer.elapsedMs,
+          }
+        })
+      }}
       style={{ height }}
     />
   )
