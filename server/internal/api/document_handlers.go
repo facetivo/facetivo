@@ -33,13 +33,21 @@ func (a *API) handleCreateDocument(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusCreated, map[string]any{"document": item})
 }
 
+// handleGetDocument returns the page as published, and — if this reader is also its writer and has
+// something unfinished — the draft beside it. One request, because the editor cannot open without
+// knowing which of the two it is showing.
 func (a *API) handleGetDocument(w http.ResponseWriter, r *http.Request) {
 	item, err := a.documents.Get(r.Context(), actorFrom(r.Context()), r.PathValue("slug"))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"document": item})
+	draft, err := a.documents.DraftOf(r.Context(), actorFrom(r.Context()), r.PathValue("slug"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"document": item, "draft": draft})
 }
 
 func (a *API) handleUpdateDocument(w http.ResponseWriter, r *http.Request) {
@@ -70,6 +78,31 @@ func (a *API) handleMoveDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"document": item})
+}
+
+// handleSaveDraft writes the unfinished copy. It is called every couple of seconds while somebody
+// types, so it does the least that can be called saving: one row, no history, no version check.
+func (a *API) handleSaveDraft(w http.ResponseWriter, r *http.Request) {
+	var body service.DocumentInput
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	draft, err := a.documents.SaveDraft(r.Context(), actorFrom(r.Context()), r.PathValue("slug"), body)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"draft": draft})
+}
+
+func (a *API) handleDiscardDraft(w http.ResponseWriter, r *http.Request) {
+	if err := a.documents.DiscardDraft(r.Context(), actorFrom(r.Context()),
+		r.PathValue("slug")); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *API) handleDeleteDocument(w http.ResponseWriter, r *http.Request) {

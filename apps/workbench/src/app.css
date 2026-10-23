@@ -443,6 +443,10 @@ body {
   flex-shrink: 0;
   align-items: center;
   gap: 0.5rem;
+  /* One height in both rooms, and one height whether or not the page carries its own title: the
+     header is the one thing that must not move when the reader switches, or the page under the
+     cursor jumps by a few pixels every time. */
+  min-height: 2.9375rem;
   padding: 0.5rem 1rem;
   border-bottom: 1px solid rgb(var(--border-light));
 }
@@ -468,22 +472,29 @@ body {
   font-weight: 400;
 }
 
-/* Two formats, one text. The switch says how the body is read, so it belongs beside the title
-   rather than behind a settings panel: declaring a page markdown or html is as much a part of
-   writing it as the title is. */
-.wb-doc-format {
+/* The format was decided when the page was made, so it is a fact rather than a control. A chip
+   spelling out "Markdown" spends 70px of a row on something the tree already says with an icon. */
+.wb-doc-kind {
   display: inline-flex;
   flex-shrink: 0;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--theme-radius);
-  background: rgb(var(--surface-secondary));
+  align-items: center;
+  /* A page that opens with its own heading has no title in the header, and then nothing is holding
+     the row's right end: this is what keeps the facts where they were in the other two rooms. */
+  margin-left: auto;
+  color: rgb(var(--text-tertiary));
 }
 
-.wb-doc-format-btn {
-  padding: 0.125rem 0.5rem;
+.wb-doc-kind svg {
+  flex-shrink: 0;
+}
+
+/* Giving up the edit, not the draft: a quiet way out of writing, so it never competes with
+   publishing for the same glance. */
+.wb-doc-quit {
+  flex-shrink: 0;
+  padding: 0.1875rem 0.375rem;
   border: 0;
-  border-radius: calc(var(--theme-radius) - 2px);
+  border-radius: var(--theme-radius);
   background: transparent;
   color: rgb(var(--text-tertiary));
   font: inherit;
@@ -491,9 +502,89 @@ body {
   cursor: pointer;
 }
 
-.wb-doc-format-btn[aria-pressed='true'] {
-  background: rgb(var(--surface-primary));
+.wb-doc-quit:hover {
+  background: rgb(var(--surface-secondary));
   color: rgb(var(--text-primary));
+}
+
+/* One control for both rooms, in one shape: it names where it takes you. */
+.wb-doc-mode {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  /* One width in both rooms and in both languages: the label changes with the room, and a button
+     that grows when it does pushes everything to its left. 5rem is "Preview" with an icon in it. */
+  min-width: 5rem;
+  margin-left: auto;
+  padding: 0.1875rem 0.5rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-radius);
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.wb-doc-mode:hover {
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-primary));
+}
+
+/* A draft has to be visible, and a draft that is not saved is the one thing a person will look for
+   after typing a paragraph. */
+.wb-doc-save {
+  flex-shrink: 0;
+  padding: 0.1875rem 0.625rem;
+  border: 0;
+  border-radius: var(--theme-radius);
+  background: rgb(var(--button-primary));
+  color: rgb(var(--text-inverted));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.wb-doc-save:hover:not(:disabled) {
+  background: rgb(var(--button-primary-hover));
+}
+
+.wb-doc-save:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* Publishing is the decision; throwing the draft away is the other half of having one. It sits
+   beside Publish in the quieter weight, because it is the rarer and more destructive of the two. */
+.wb-doc-discard {
+  flex-shrink: 0;
+  padding: 0.1875rem 0.5rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-radius);
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.wb-doc-discard:hover:not(:disabled) {
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-primary));
+}
+
+.wb-doc-discard:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* Armed: the same button, in the colour of the thing it is about to do. */
+.wb-doc-discard[data-confirming] {
+  background: rgb(var(--status-error-subtle));
+  border-color: rgb(var(--status-error-border));
+  color: rgb(var(--text-destructive));
 }
 
 /* What the reading pane is doing with the page, at the top of the page itself. Two states: drawn as
@@ -547,11 +638,132 @@ body {
   flex-shrink: 0;
   color: rgb(var(--text-tertiary));
   font-size: var(--font-size-xs);
+  /* It is read at a glance beside the title, so it keeps its width and gives way last. */
+  font-variant-numeric: tabular-nums;
 }
 
 .wb-doc-state[data-state='conflict'],
 .wb-doc-state[data-state='failed'] {
   color: rgb(var(--text-destructive));
+}
+
+/* Reading is a page, not a workspace: the editor, the seam and every control that belongs to
+   writing are gone, and what is left is the text at a comfortable measure. A markdown page is read
+   in a column; an HTML page is a report and keeps the width it was designed for. */
+.wb-doc-reading {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2.5rem 2rem 4rem;
+}
+
+.wb-doc-reading-text {
+  margin: 0 auto;
+  max-width: 44rem;
+}
+
+.wb-doc-reading[data-format='html'] .wb-doc-reading-text {
+  max-width: none;
+}
+
+/* The page opens with a heading that is its title, and the header already says it. The header keeps
+   it because that is the copy that does not move between rooms; this one gives way. */
+.wb-doc-reading[data-self-titled] .wb-markdown > h1:first-child {
+  display: none;
+}
+
+/* Slightly larger and airier than a reply: a page is read at length, not skimmed in a thread. */
+.wb-doc-reading .wb-markdown {
+  font-size: 1.0625rem;
+  line-height: 1.78;
+}
+
+.wb-doc-read-title {
+  min-width: 0;
+  flex: 1;
+  /* The same box as the editable title, down to the padding: swapping a form control for a heading
+     must not move the first letter by four pixels. */
+  margin: 0;
+  padding: 0.125rem 0.25rem;
+  overflow: hidden;
+  color: rgb(var(--text-primary));
+  font-size: 1.0625rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The panel's "+" and the row's "+" are menus now — a page is created in a format — so the
+   trigger takes the square the button had, and the row's one still waits for the row to be
+   pointed at. */
+.wb-section-head .menu-trigger {
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 0.5rem;
+  color: rgb(var(--text-secondary));
+}
+
+.wb-section-head .menu-trigger:hover {
+  background: rgb(var(--surface-nav-hover));
+}
+
+/* A row whose title did not fit shows the rest of it above the row: sideways it would cover the
+   column's own neighbours, and the tree is what somebody is reading. The side is measured rather
+   than assumed — the first row has no room above it, so it shows below. */
+.doc-peek {
+  position: fixed;
+  z-index: 60;
+  max-width: min(22rem, calc(100vw - 2rem));
+  padding: 0.3125rem 0.5rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.5rem;
+  background: rgb(var(--surface-popover));
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.14);
+  color: rgb(var(--text-primary));
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  transform: translateY(-100%);
+}
+
+.doc-peek[data-side='below'] {
+  transform: none;
+}
+
+/* A row menu beside a 280px column, not over it: it opens to the right of the dots, so the list
+   somebody is navigating stays readable while the menu is open. It is as wide as its items, because
+   a panel wider than its words is a panel that looks like it belongs to something else. */
+.doc-menu {
+  width: max-content;
+  min-width: 0;
+  max-width: 15rem;
+}
+
+/* The row's own menu keeps its place whether or not it is showing: a control that appears on hover
+   and takes width with it re-truncates the title it just made you read. It is the generic icon
+   button (three dots) shrunk to a row, because a 28px target in a 26px row is a row of buttons. */
+.doc-row > .icon-btn,
+.doc-row .menu-trigger {
+  width: auto;
+  height: auto;
+  padding: 3px;
+  border-radius: 0.375rem;
+  color: rgb(var(--text-tertiary));
+  visibility: hidden;
+}
+
+.doc-row:hover > .icon-btn,
+.doc-row:hover .menu-trigger,
+.doc-row-active > .icon-btn,
+.doc-row-active .menu-trigger {
+  visibility: visible;
+}
+
+.doc-row > .icon-btn:hover,
+.doc-row .menu-trigger:hover {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--text-primary));
 }
 
 /* Edited as `gridTemplateColumns: <split>fr 5px <rest>fr` from the component, because how much of
@@ -614,6 +826,14 @@ body {
   font-size: var(--font-size-sm);
 }
 
+/* What a delete costs, in the dialog that asks: the page, and — if it has any — the pages inside. */
+.doc-delete-text {
+  margin: 0;
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+}
+
 /* The tree: one row per page, indented by depth, with the twist and the "add inside" control only
    where they mean something. */
 .doc-row {
@@ -666,6 +886,9 @@ body {
   flex: 1;
   align-items: center;
   gap: 0.3125rem;
+  /* The icon is a glyph, not elastic: without this it is the first thing to give way when the row
+     runs out of space, and the row reads as if the page had no icon at all. */
+  flex-shrink: 0;
   padding: 0.3rem 0.25rem 0.3rem 0;
   border: 0;
   background: transparent;
@@ -676,31 +899,14 @@ body {
   cursor: pointer;
 }
 
+.doc-row-main > svg {
+  flex-shrink: 0;
+}
+
 .doc-row-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.doc-row-add {
-  display: none;
-  flex-shrink: 0;
-  padding: 0.125rem;
-  border: 0;
-  border-radius: 0.375rem;
-  background: transparent;
-  color: rgb(var(--text-tertiary));
-  cursor: pointer;
-}
-
-.doc-row:hover .doc-row-add,
-.doc-row-active .doc-row-add {
-  display: inline-flex;
-}
-
-.doc-row-add:hover {
-  background: rgb(var(--surface-hover));
-  color: rgb(var(--text-primary));
 }
 
 /* A drag says three things: where the page came from, and — at the edge or the middle of a row —

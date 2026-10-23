@@ -44,6 +44,8 @@ import { useTheme, type ThemeChoice } from '@console/state/theme'
 import type {
   ChatMessage,
   Conversation,
+  DocumentFormat,
+  DocumentNode,
   PendingQuestion,
   ProviderModel,
   ReasoningEffort,
@@ -190,10 +192,17 @@ export function WorkbenchPage() {
     await api.moveDocument(slug, { parentId, beforeId })
     void queryClient.invalidateQueries({ queryKey: ['documents'] })
   }
-  const createDocument = async (parentId: string | null) => {
-    const { document: created } = await api.createDocument({ title: '', parentId })
+  const createDocument = async (parentId: string | null, format: DocumentFormat) => {
+    const { document: created } = await api.createDocument({ title: '', parentId, format })
     void queryClient.invalidateQueries({ queryKey: ['documents'] })
     openDocument(created.slug)
+  }
+  // Deleting belongs to the tree, so this has to answer the question the tree cannot: where the
+  // page in front of the reader goes when the page itself is gone.
+  const deleteDocument = async (node: DocumentNode) => {
+    await api.deleteDocument(node.slug, node.version)
+    void queryClient.invalidateQueries({ queryKey: ['documents'] })
+    if (node.slug === routedSlug) navigate('/doc')
   }
   const [draft, setDraft] = useState('')
   const [scratchOpen, setScratchOpen] = useState(false)
@@ -998,8 +1007,9 @@ export function WorkbenchPage() {
               loading={documentsQuery.isPending}
               activeSlug={routedSlug ?? null}
               onSelect={openDocument}
-              onNew={(parentId) => void createDocument(parentId)}
+              onNew={(parentId, format) => void createDocument(parentId, format)}
               onMove={(slug, parentId, beforeId) => void moveDocument(slug, parentId, beforeId)}
+              onDelete={deleteDocument}
               onCollapse={() => setNavCollapsed((collapsed) => !collapsed)}
             />
           </div>
@@ -1094,12 +1104,7 @@ export function WorkbenchPage() {
 
       {docsMode ? (
         routedSlug ? (
-          <DocumentEditor
-            key={routedSlug}
-            slug={routedSlug}
-            onSaved={() => undefined}
-            onDeleted={() => navigate('/doc')}
-          />
+          <DocumentEditor key={routedSlug} slug={routedSlug} onSaved={() => undefined} />
         ) : (
           <div className="ag-empty-main">
             <span className="ag-empty-glyph">
@@ -1110,7 +1115,7 @@ export function WorkbenchPage() {
             <Button
               variant="primary"
               icon={<PlusIcon size={14} />}
-              onClick={() => void createDocument(null)}
+              onClick={() => void createDocument(null, 'markdown')}
             >
               {t('docs.new')}
             </Button>

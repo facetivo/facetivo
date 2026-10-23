@@ -460,6 +460,16 @@ export interface Document {
   updatedAt: string
 }
 
+/** The page as its writer is writing it, before it is published. */
+export interface DocumentDraft {
+  documentId: string
+  ownerId: string
+  title: string
+  body: string
+  baseVersion: number
+  updatedAt: string
+}
+
 /**
  * What one save sends. Everything but the version is optional: the editor may save the body
  * without touching the title, and a save that sent "" for an absent title would rename the page.

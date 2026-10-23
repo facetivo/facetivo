@@ -134,6 +134,64 @@ func (s *DocumentService) Create(ctx context.Context, actor *domain.User, in Doc
 	return nil, fmt.Errorf("no free slug for %q after %d attempts", base, maxSlugAttempts)
 }
 
+// DraftOf is the caller's unfinished copy of a page, or nil. Nil is the ordinary answer: most pages
+// are read the way they were published.
+func (s *DocumentService) DraftOf(ctx context.Context, actor *domain.User,
+	slug string) (*domain.DocumentDraft, error) {
+	doc, err := s.Get(ctx, actor, slug)
+	if err != nil {
+		return nil, err
+	}
+	draft, err := s.store.GetDocumentDraft(ctx, doc.ID, actor.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	return draft, translateDocument(err)
+}
+
+// SaveDraft writes the copy somebody is working on, over and over, without touching the page. It
+// deliberately has no version check: it is one writer's own row, and the only thing a conflict
+// could mean here is that this writer typed twice.
+func (s *DocumentService) SaveDraft(ctx context.Context, actor *domain.User, slug string,
+	in DocumentInput) (*domain.DocumentDraft, error) {
+	doc, err := s.Get(ctx, actor, slug)
+	if err != nil {
+		return nil, err
+	}
+	title := doc.Title
+	if in.Title != nil {
+		title = strings.TrimSpace(*in.Title)
+	}
+	if len([]rune(title)) > maxDocumentTitleRunes {
+		return nil, httpx.ValidationError(map[string]string{
+			"title": fmt.Sprintf("a title is at most %d characters", maxDocumentTitleRunes),
+		})
+	}
+	body := doc.Body
+	if in.Body != nil {
+		body = *in.Body
+	}
+	if len([]rune(body)) > maxDocumentBodyRunes {
+		return nil, httpx.ValidationError(map[string]string{
+			"body": fmt.Sprintf("a page is at most %d characters", maxDocumentBodyRunes),
+		})
+	}
+	draft, err := s.store.SaveDocumentDraft(ctx, doc.ID, actor.ID, title, body, doc.Version)
+	if err != nil {
+		return nil, translateDocument(err)
+	}
+	return draft, nil
+}
+
+// DiscardDraft throws away the unfinished copy and leaves the page as it was published.
+func (s *DocumentService) DiscardDraft(ctx context.Context, actor *domain.User, slug string) error {
+	doc, err := s.Get(ctx, actor, slug)
+	if err != nil {
+		return err
+	}
+	return translateDocument(s.store.DeleteDocumentDraft(ctx, doc.ID, actor.ID))
+}
+
 func (s *DocumentService) Update(ctx context.Context, actor *domain.User, slug string,
 	in DocumentInput) (*domain.Document, error) {
 	doc, err := s.Get(ctx, actor, slug)
@@ -156,19 +214,28 @@ func (s *DocumentService) Update(ctx context.Context, actor *domain.User, slug s
 			"body": fmt.Sprintf("a page is at most %d characters", maxDocumentBodyRunes),
 		})
 	}
-	// Changing the format changes how the same text is read, never the text itself: a page pasted
-	// as markup and then declared markdown keeps every character it arrived with, so declaring it
-	// back costs nothing.
-	format, err := documentFormat(in.Format)
-	if err != nil {
-		return nil, err
+	// The format is decided once, when the page is made. Switching it later does not convert the
+	// text — it only changes what the same characters are read as — so a page written as markdown
+	// and declared html afterwards renders its own paragraphs as one blob. Refusing the change is
+	// the honest answer: make the page you want, or keep the one you have.
+	if in.Format != nil {
+		if parsed, err := documentFormat(in.Format); err != nil {
+			return nil, err
+		} else if parsed != nil && *parsed != doc.Format {
+			return nil, httpx.ValidationError(map[string]string{
+				"format": "a page is written in the format it was created in",
+			})
+		}
 	}
 
 	updated, err := s.store.UpdateDocument(ctx, doc.ID,
-		store.DocumentWrite{Title: title, Body: in.Body, Format: format}, in.ExpectedVersion)
+		store.DocumentWrite{Title: title, Body: in.Body}, in.ExpectedVersion)
 	if err != nil {
 		return nil, translateDocument(err)
 	}
+	// The draft was this edit. Keeping it would mean opening the page afterwards and being shown
+	// the version that was just published, as if it had never been saved.
+	_ = s.store.DeleteDocumentDraft(ctx, doc.ID, actor.ID)
 	return updated, nil
 }
 
