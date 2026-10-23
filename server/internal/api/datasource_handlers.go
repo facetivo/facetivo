@@ -41,6 +41,17 @@ func (a *API) handleGetDataSource(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"dataSource": item})
 }
 
+// handleListDataSourceTables is the catalogue a dataset form offers, so schema and table are picked
+// from what the engine has rather than typed from memory.
+func (a *API) handleListDataSourceTables(w http.ResponseWriter, r *http.Request) {
+	items, err := a.datasources.Tables(r.Context(), actorFrom(r.Context()), r.PathValue("slug"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
 func (a *API) handleCreateDataSource(w http.ResponseWriter, r *http.Request) {
 	var body service.CreateDataSourceInput
 	if err := httpx.DecodeJSON(r, &body); err != nil {

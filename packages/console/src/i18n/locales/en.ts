@@ -777,6 +777,8 @@ export const en = {
   'datasets.kindPhysical': "Table",
   'datasets.kindVirtual': "Query",
   'datasets.schema': "Schema",
+  'datasets.schemaDefault': 'Default',
+  'datasets.tableDefault': 'Choose a table',
   'datasets.table': "Table",
   'datasets.statement': "Query",
   'datasets.description': "Description",
