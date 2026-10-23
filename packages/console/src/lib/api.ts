@@ -98,21 +98,10 @@ function acceptLanguage(): string {
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers)
-  if (init.body && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json')
-  }
-  if (!headers.has('Accept-Language')) {
-    headers.set('Accept-Language', acceptLanguage())
-  }
-
-  const response = await fetch(`/api${path}`, {
-    ...init,
-    headers,
-    credentials: 'include',
-  })
-
+// One way to read a response: 204 is nothing, a failed status becomes an ApiError carrying the
+// server's envelope, and everything else is the JSON that was sent. Shared by the plain calls and by
+// the conditional one, so a new error shape reaches both.
+async function parsed<T>(response: Response): Promise<T> {
   if (response.status === 204) {
     return undefined as T
   }
@@ -137,6 +126,126 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return payload as T
 }
 
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers)
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json')
+  }
+  if (!headers.has('Accept-Language')) {
+    headers.set('Accept-Language', acceptLanguage())
+  }
+
+  const response = await fetch(`/api${path}`, {
+    ...init,
+    headers,
+    credentials: 'include',
+  })
+  return parsed<T>(response)
+}
+
+// What the metadata endpoint answers with: everything a page is except the words.
+type DocumentWire = Omit<Document, 'body'>
+type DraftWire = Omit<DocumentDraft, 'body'>
+
+interface Held<T> {
+  etag: string
+  value: T
+}
+
+interface HeldBody {
+  sha: string
+  text: string
+}
+
+// A page is three resources, and this tab keeps one copy of each: the metadata with the validator it
+// arrived with, and the two texts with the digest that said which text they are.
+//
+// A conditional request is standard HTTP, but only per resource — "unchanged" is a claim about one
+// representation. That is the whole reason the text is a resource of its own: while the two shared a
+// response, the only thing a validator could answer for was the pair.
+const heldMeta = new Map<string, Held<{ document: DocumentWire; draft: DraftWire | null }>>()
+const heldText = new Map<string, { document: HeldBody; draft?: HeldBody }>()
+
+async function metadataOf(slug: string): Promise<{ document: DocumentWire; draft: DraftWire | null }> {
+  const path = `/documents/${encodeURIComponent(slug)}`
+  const prior = heldMeta.get(slug)
+  const headers = new Headers({ 'Accept-Language': acceptLanguage() })
+  if (prior) headers.set('If-None-Match', prior.etag)
+
+  const response = await fetch(`/api${path}`, { credentials: 'include', headers })
+  // The one thing this call does that a plain request cannot: 304 is not an error, it is the answer
+  // "nothing changed", and the copy that came with the validator is what it means.
+  if (response.status === 304 && prior) return prior.value
+
+  const value = await parsed<{ document: DocumentWire; draft: DraftWire | null }>(response)
+  const etag = response.headers.get('ETag')
+  if (etag) heldMeta.set(slug, { etag, value })
+  else heldMeta.delete(slug)
+  return value
+}
+
+// The text, asked for only when its digest moved. No `If-None-Match` and no browser cache: the
+// digest is the decision, and a conditional request sent for a text this tab does not hold would ask
+// the server to withhold the very thing being fetched.
+async function bodyOf(path: string, sha: string, prior: HeldBody | undefined): Promise<string> {
+  if (prior && prior.sha === sha) return prior.text
+  const response = await fetch(`/api${path}/body`, {
+    credentials: 'include',
+    cache: 'no-store',
+  })
+  // A draft can be deleted between the metadata that said it existed and this request. That is a
+  // race, not a failure; the next poll a few seconds later will say so on its own.
+  if (response.status === 404) return prior?.text ?? ''
+  if (!response.ok) {
+    throw new ApiError(response.status, {
+      code: 'body_unavailable',
+      message: `Could not read the page's text (status ${response.status}).`,
+    })
+  }
+  return response.text()
+}
+
+async function getDocument(slug: string): Promise<{ document: Document; draft: DocumentDraft | null }> {
+  const meta = await metadataOf(slug)
+  const prior = heldText.get(slug)
+  const path = `/documents/${encodeURIComponent(slug)}`
+
+  // One request for the poll, and a text request only when its digest moved — in parallel when both
+  // did, which is what happens on the first open.
+  const [documentBody, draftBody] = await Promise.all([
+    bodyOf(path, meta.document.bodySha256, prior?.document),
+    meta.draft ? bodyOf(`${path}/draft`, meta.draft.bodySha256, prior?.draft) : Promise.resolve(''),
+  ])
+
+  heldText.set(slug, {
+    document: { sha: meta.document.bodySha256, text: documentBody },
+    draft: meta.draft ? { sha: meta.draft.bodySha256, text: draftBody } : undefined,
+  })
+
+  return {
+    document: { ...meta.document, body: documentBody },
+    draft: meta.draft ? { ...meta.draft, body: draftBody } : null,
+  }
+}
+
+// A write answers with the row it wrote, digest included, so the poll after it does not ask for the
+// text this tab has just sent.
+function rememberText(slug: string, which: 'document' | 'draft', sha: string, text: string): void {
+  const held = heldText.get(slug)
+  if (!held) return
+  if (which === 'document') {
+    held.document = { sha, text }
+    return
+  }
+  held.draft = { sha, text }
+}
+
+// A write also invalidates the metadata this tab holds: the next poll must not be answered from a
+// copy that predates it.
+function forgetMeta(slug: string): void {
+  heldMeta.delete(slug)
+}
+
 export const api = {
   // Which door this deployment shows. Public: the login page asks before anyone
   // is signed in.
@@ -145,13 +254,22 @@ export const api = {
   // The standalone door. The session comes back as a cookie the API sets, so
   // nothing here keeps a token: the browser already has it and scripts cannot
   // read it.
-  login: (identifier: string, password: string) =>
-    request<{ user: User }>('/auth/login', {
+  // The cached copies belong to one reader, so the moment the reader changes they stop being true.
+  login: async (identifier: string, password: string) => {
+    const signed = await request<{ user: User }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ identifier, password }),
-    }),
+    })
+    heldText.clear()
+    heldMeta.clear()
+    return signed
+  },
 
-  logout: () => request<void>('/auth/logout', { method: 'POST' }),
+  logout: async () => {
+    await request<void>('/auth/logout', { method: 'POST' })
+    heldText.clear()
+    heldMeta.clear()
+  },
 
   changePassword: (currentPassword: string, newPassword: string) =>
     request<void>('/auth/me/password', {
@@ -424,19 +542,20 @@ export const api = {
   // decides — and a nested reply would have to answer what happens to a page whose parent is gone.
   listDocuments: () => request<{ items: DocumentNode[] }>('/documents'),
 
-  // One request returns both, because the editor cannot open without knowing which of the two it
-  // is showing: the page as published, or the copy its writer still has open.
-  getDocument: (slug: string) =>
-    request<{ document: Document; draft: DocumentDraft | null }>(
-      `/documents/${encodeURIComponent(slug)}`,
-    ),
+  // One call, and the polled one: the metadata every few seconds, the text only when its digest
+  // moved. See `getDocument` above.
+  getDocument,
 
   // Written every couple of seconds while typing. No version check: it is one writer's own row.
-  saveDraft: (slug: string, payload: { title: string; body: string }) =>
-    request<{ draft: DocumentDraft }>(`/documents/${encodeURIComponent(slug)}/draft`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    }),
+  saveDraft: async (slug: string, payload: { title: string; body: string }) => {
+    const saved = await request<{ draft: DocumentDraft }>(
+      `/documents/${encodeURIComponent(slug)}/draft`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+    )
+    rememberText(slug, 'draft', saved.draft.bodySha256, payload.body)
+    forgetMeta(slug)
+    return saved
+  },
 
   discardDraft: (slug: string) =>
     request<void>(`/documents/${encodeURIComponent(slug)}/draft`, { method: 'DELETE' }),
@@ -457,11 +576,15 @@ export const api = {
 
   // One save, and the version it was made against: a second tab that saves on top of an edit it
   // never saw is told so rather than silently winning.
-  updateDocument: (slug: string, payload: DocumentPayload) =>
-    request<{ document: Document }>(`/documents/${encodeURIComponent(slug)}`, {
+  updateDocument: async (slug: string, payload: DocumentPayload) => {
+    const saved = await request<{ document: Document }>(`/documents/${encodeURIComponent(slug)}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
-    }),
+    })
+    rememberText(slug, 'document', saved.document.bodySha256, saved.document.body)
+    forgetMeta(slug)
+    return saved
+  },
 
   // Both gestures of a drag: a new parent, and a place among that parent's children. Children
   // follow their parent, so moving a page moves its subtree.

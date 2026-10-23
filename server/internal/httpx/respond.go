@@ -69,6 +69,49 @@ func JSON(w http.ResponseWriter, status int, payload any) {
 
 func NoContent(w http.ResponseWriter) { w.WriteHeader(http.StatusNoContent) }
 
+// Text answers with a body that is the page's own words rather than a JSON envelope. A document's
+// text is what it is — markdown or markup — and wrapping it in JSON would escape every newline and
+// every quote to say nothing.
+func Text(w http.ResponseWriter, body string) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, body)
+}
+
+// NotModified sets a resource's validator and answers 304 when the request already holds it, so a
+// caller can stop there. It reports whether it wrote a response.
+//
+// `private` keeps a shared cache out — these are somebody's pages — and `no-cache` lets a browser
+// keep a copy but requires it to ask every time, which is the deal an ETag is for.
+func NotModified(w http.ResponseWriter, r *http.Request, etag string) bool {
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "private, no-cache")
+	if !noneMatch(r, etag) {
+		return false
+	}
+	w.WriteHeader(http.StatusNotModified)
+	return true
+}
+
+// noneMatch is the weak comparison of RFC 9110 §13.1.2: `W/` is a claim about meaning rather than
+// about bytes, so the prefix is stripped from both sides before they are compared. The list form and
+// `*` are both legal in the header a client sends.
+func noneMatch(r *http.Request, etag string) bool {
+	header := strings.TrimSpace(r.Header.Get("If-None-Match"))
+	if header == "" {
+		return false
+	}
+	if header == "*" {
+		return true
+	}
+	for _, candidate := range strings.Split(header, ",") {
+		if strings.TrimPrefix(strings.TrimSpace(candidate), "W/") == strings.TrimPrefix(etag, "W/") {
+			return true
+		}
+	}
+	return false
+}
+
 func Fail(w http.ResponseWriter, r *http.Request, err error) {
 	var apiErr *Error
 	if !errors.As(err, &apiErr) {

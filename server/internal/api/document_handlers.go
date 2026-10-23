@@ -1,8 +1,11 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
+	"time"
 
+	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/httpx"
 	"github.com/facetivo/facetivo/server/internal/service"
 )
@@ -34,8 +37,12 @@ func (a *API) handleCreateDocument(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleGetDocument returns the page as published, and — if this reader is also its writer and has
-// something unfinished — the draft beside it. One request, because the editor cannot open without
-// knowing which of the two it is showing.
+// something unfinished — the draft beside it: the pane cannot open without knowing which of the two
+// it is showing.
+//
+// It answers with no text. A page is kilobytes of words beside a few hundred bytes of metadata, and
+// the pane asks this every few seconds, so the words are a resource of their own — `GET .../body` —
+// and this one carries a validator that a poll can be answered from with a 304.
 func (a *API) handleGetDocument(w http.ResponseWriter, r *http.Request) {
 	item, err := a.documents.Get(r.Context(), actorFrom(r.Context()), r.PathValue("slug"))
 	if err != nil {
@@ -47,8 +54,117 @@ func (a *API) handleGetDocument(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"document": item, "draft": draft})
+	if httpx.NotModified(w, r, documentTag(item, draft)) {
+		return
+	}
+	answer := map[string]any{"document": metaOf(item), "draft": nil}
+	if draft != nil {
+		answer["draft"] = draftMetaOf(draft)
+	}
+	httpx.JSON(w, http.StatusOK, answer)
 }
+
+// handleGetDocumentBody is the published page's text, and nothing else. Plain text rather than a
+// JSON envelope: the body is somebody's markdown or markup, and quoting it would pay for escaping
+// characters that mean exactly what they say.
+func (a *API) handleGetDocumentBody(w http.ResponseWriter, r *http.Request) {
+	item, err := a.documents.Get(r.Context(), actorFrom(r.Context()), r.PathValue("slug"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	if item.BodySHA256 != "" && httpx.NotModified(w, r, bodyTag(item.BodySHA256)) {
+		return
+	}
+	httpx.Text(w, item.Body)
+}
+
+// handleGetDraftBody is the unfinished page's text. A draft that is not there is a 404 rather than
+// an empty 200: "nobody is writing this" and "somebody is writing nothing" are different answers,
+// and the reader's own pane has to tell them apart.
+func (a *API) handleGetDraftBody(w http.ResponseWriter, r *http.Request) {
+	draft, err := a.documents.DraftOf(r.Context(), actorFrom(r.Context()), r.PathValue("slug"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	if draft == nil {
+		httpx.Fail(w, r, httpx.ErrNotFound)
+		return
+	}
+	if draft.BodySHA256 != "" && httpx.NotModified(w, r, bodyTag(draft.BodySHA256)) {
+		return
+	}
+	httpx.Text(w, draft.Body)
+}
+
+// A page without its text. Every field the pane reads, none of the weight — and the digest of the
+// text, which is how the pane knows whether the copy it holds is still the right one.
+type documentMeta struct {
+	ID         string                `json:"id"`
+	OwnerID    string                `json:"ownerId"`
+	GroupID    *string               `json:"groupId"`
+	ParentID   *string               `json:"parentId"`
+	Position   int                   `json:"position"`
+	Title      string                `json:"title"`
+	Slug       string                `json:"slug"`
+	Format     domain.DocumentFormat `json:"format"`
+	BodySHA256 string                `json:"bodySha256"`
+	Version    int64                 `json:"version"`
+	CreatedAt  time.Time             `json:"createdAt"`
+	UpdatedAt  time.Time             `json:"updatedAt"`
+}
+
+func metaOf(item *domain.Document) documentMeta {
+	return documentMeta{
+		ID: item.ID, OwnerID: item.OwnerID, GroupID: item.GroupID, ParentID: item.ParentID,
+		Position: item.Position, Title: item.Title, Slug: item.Slug, Format: item.Format,
+		BodySHA256: item.BodySHA256, Version: item.Version,
+		CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt,
+	}
+}
+
+type draftMeta struct {
+	DocumentID  string    `json:"documentId"`
+	OwnerID     string    `json:"ownerId"`
+	Title       string    `json:"title"`
+	BodySHA256  string    `json:"bodySha256"`
+	BaseVersion int64     `json:"baseVersion"`
+	Seq         int64     `json:"seq"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+func draftMetaOf(draft *domain.DocumentDraft) draftMeta {
+	return draftMeta{
+		DocumentID: draft.DocumentID, OwnerID: draft.OwnerID, Title: draft.Title,
+		BodySHA256: draft.BodySHA256, BaseVersion: draft.BaseVersion, Seq: draft.Seq,
+		UpdatedAt: draft.UpdatedAt,
+	}
+}
+
+// documentTag is the validator for that metadata: which row, which version, where it sits in the
+// tree, and which draft the reader has. Every one of those is something the answer says, so a tag
+// that matches is an answer that would say nothing new.
+//
+// The row's id is in it because a slug is reusable; the draft's owner is in it because a draft
+// belongs to one person, and two people with this page open hold different unfinished text under the
+// same slug. Position is in it for the pages a move *displaces*: the page that moves gets a new
+// version, but its siblings are renumbered without one.
+func documentTag(item *domain.Document, draft *domain.DocumentDraft) string {
+	parent := "top"
+	if item.ParentID != nil {
+		parent = *item.ParentID
+	}
+	if draft == nil {
+		return fmt.Sprintf(`W/"%s-v%d-%s-%d"`, item.ID, item.Version, parent, item.Position)
+	}
+	return fmt.Sprintf(`W/"%s-v%d-%s-%d-d%s-%d"`,
+		item.ID, item.Version, parent, item.Position, draft.OwnerID, draft.Seq)
+}
+
+// A body's validator is its digest. Two bodies with the same digest are the same text, which is the
+// only claim a conditional request has to make.
+func bodyTag(digest string) string { return `"` + digest + `"` }
 
 func (a *API) handleUpdateDocument(w http.ResponseWriter, r *http.Request) {
 	var body service.DocumentInput

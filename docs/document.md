@@ -324,6 +324,27 @@ For the pane, a run's write is an ordinary draft:
 - Undone text is a change like any other: it autosaves as a draft, and publishing is what makes it
   the page again.
 
+The poll is cheap because the text is not part of it. A page is kilobytes of words beside a few
+hundred bytes of metadata, so the two are two resources:
+
+| | |
+| --- | --- |
+| `GET /api/documents/{slug}` | what the page is — title, format, version, the draft's `seq`, where it sits — and the digest of each text |
+| `GET /api/documents/{slug}/body` | the published text, plain, validated by its digest |
+| `GET /api/documents/{slug}/draft/body` | the unfinished text, plain, 404 when there is none |
+
+The pane asks for the metadata every few seconds, and the metadata has an ETag, so a page that has not
+moved costs a 304 and no body. The text is asked for only when its digest moves — the digest doing a
+validator's work *before* the request rather than after it. Both text resources carry an ETag all the
+same: a conditional request for one is answered 304 like any other resource, which is what a client
+that does not track digests would use. A save answers with the row it wrote, digest included, so the
+poll after it does not fetch back the text this tab has just sent.
+
+Why not one response with a private header saying "I already have this body"? It saves the same bytes
+and it was built first, but it made *left out* and *empty* the same string, needed a field to tell
+them apart, and invented a grammar for something HTTP already has. A conditional request is all or
+nothing **per resource** — which is the whole reason the expensive thing has to be its own resource.
+
 If somebody is typing when the draft changes underneath them, nothing is overwritten. Their text
 stays, the newer draft is not hidden, and the pane says the page changed elsewhere — which is a
 conflict with a way out in each direction.
