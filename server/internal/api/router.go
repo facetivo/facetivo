@@ -163,6 +163,10 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/documents", a.requireAuth(a.handleListDocuments))
 	mux.Handle("POST /api/documents", a.requireAuth(a.handleCreateDocument))
 	mux.Handle("GET /api/documents/{slug}", a.requireAuth(a.handleGetDocument))
+	// The text, on its own resource: a page is kilobytes of words beside a few hundred bytes of
+	// metadata, and only the words are worth a conditional request.
+	mux.Handle("GET /api/documents/{slug}/body", a.requireAuth(a.handleGetDocumentBody))
+	mux.Handle("GET /api/documents/{slug}/draft/body", a.requireAuth(a.handleGetDraftBody))
 	mux.Handle("PATCH /api/documents/{slug}", a.requireAuth(a.handleUpdateDocument))
 	mux.Handle("PUT /api/documents/{slug}/draft", a.requireAuth(a.handleSaveDraft))
 	mux.Handle("DELETE /api/documents/{slug}/draft", a.requireAuth(a.handleDiscardDraft))

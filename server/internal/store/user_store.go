@@ -14,13 +14,13 @@ import (
 )
 
 var (
-	ErrNotFound       = errors.New("not found")
-	ErrConflict       = errors.New("record version conflict")
-	ErrEmailTaken     = errors.New("email already in use")
-	ErrUsernameTaken  = errors.New("username already in use")
-	ErrSubjectTaken   = errors.New("subject already belongs to an account")
-	ErrGroupNameTaken = errors.New("group name already in use")
-	ErrAgentNameTaken = errors.New("agent name already in use")
+	ErrNotFound          = errors.New("not found")
+	ErrConflict          = errors.New("record version conflict")
+	ErrEmailTaken        = errors.New("email already in use")
+	ErrUsernameTaken     = errors.New("username already in use")
+	ErrSubjectTaken      = errors.New("subject already belongs to an account")
+	ErrGroupNameTaken    = errors.New("group name already in use")
+	ErrAgentNameTaken    = errors.New("agent name already in use")
 	ErrDocumentSlugTaken = errors.New("document slug already in use")
 )
 
