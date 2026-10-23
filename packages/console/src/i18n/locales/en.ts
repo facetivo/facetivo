@@ -751,7 +751,7 @@ export const en = {
   'datasets.typeBoolean': "Boolean",
   'datasets.typeDate': "Date",
   'datasets.typeTime': "Time",
-  'datasets.typeDatetime': "Date & time",
+  'datasets.typeDatetime': "Datetime",
   'datasets.typeArray': "Array",
   'datasets.typeJson': "JSON",
   'datasets.typeBitmap': "Bitmap",

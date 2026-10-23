@@ -20,7 +20,7 @@ type Question struct {
 	// and the key it goes under; that key is what a group position, an order and a drawing point at.
 	Select []Select `json:"select" desc:"What the answer carries, in order. Each entry is an expression and the key it goes under."`
 	// From is where the rows come from: a dataset, or another question read as a subquery.
-	From Source `json:"from" desc:"Where the rows come from."`
+	From Source `json:"from" desc:"Where the rows come from: a dataset, or a question nested under query."`
 	// Joins are answers looked up from this one. Each must contribute at most one row per row here,
 	// which is checked against the other question's grouping — a join that multiplied rows would
 	// multiply every measure over them, silently.

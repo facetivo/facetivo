@@ -13,6 +13,27 @@ import (
 // the one that was needed.
 type datasetListIn struct{}
 
+// datasetBrief is what picking one takes: the slug to name it by, what it is for, and how much is in
+// it. Not the kind or the connection — a question may name neither, and a list that carries them is
+// a list a model copies back into `from` as though the question had to repeat them.
+type datasetBrief struct {
+	Slug         string `json:"slug"`
+	Name         string `json:"name"`
+	Description  string `json:"description,omitempty"`
+	ColumnCount  int    `json:"columnCount"`
+	MeasureCount int    `json:"measureCount"`
+}
+
+func briefOf(one domain.DatasetSummary) datasetBrief {
+	return datasetBrief{
+		Slug:         one.Slug,
+		Name:         one.Name,
+		Description:  one.Description,
+		ColumnCount:  one.ColumnCount,
+		MeasureCount: one.MeasureCount,
+	}
+}
+
 // NewDatasetListTool is where a run over the semantic layer starts: what there is to ask, under the
 // slugs every other dataset tool takes.
 func NewDatasetListTool(datasets *DatasetService) agent.Tool {
@@ -29,7 +50,11 @@ func NewDatasetListTool(datasets *DatasetService) agent.Tool {
 			if err != nil {
 				return nil, err
 			}
-			return map[string]any{"datasets": items}, nil
+			listed := make([]datasetBrief, 0, len(items))
+			for _, one := range items {
+				listed = append(listed, briefOf(one))
+			}
+			return map[string]any{"datasets": listed}, nil
 		},
 		agent.Appearance{Icon: "schema"})
 }
