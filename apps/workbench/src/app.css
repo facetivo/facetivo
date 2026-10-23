@@ -449,6 +449,39 @@ body {
   max-width: none;
 }
 
+/* The tree is one section per home — a person's pages, then each group's. The heading is what says
+   whose the pages under it are; without it the two trees would read as one list with a gap. */
+.doc-home {
+  display: flex;
+  flex-direction: column;
+  padding: 0.125rem 0 0.375rem;
+}
+
+.doc-home + .doc-home {
+  border-top: 1px solid rgb(var(--border-light));
+  margin-top: 0.25rem;
+  padding-top: 0.375rem;
+}
+
+.doc-home-head {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.5rem 0.25rem 0.75rem;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.doc-home-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* A page: a title row, then the editor beside its own preview. The panes are equal because the
    preview is not a helper — it is the thing being written, rendered. */
 .wb-doc {

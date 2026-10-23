@@ -10,8 +10,8 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
-const documentColumns = `id, owner_id, parent_id, position, title, slug, format, body, version,
-	created_at, updated_at`
+const documentColumns = `id, owner_id, group_id, parent_id, position, title, slug, format, body,
+	version, created_at, updated_at`
 
 // DocumentWrite is what one save carries. Pointers are what the caller left out rather than what
 // they set to empty: clearing a title and not mentioning it are different edits, and a save that
@@ -27,19 +27,23 @@ type DocumentWrite struct {
 	ParentID *string
 }
 
-// ListDocumentNodes is the caller's own pages, in the order a tree paints them: by parent, then by
-// the position somebody gave them.
+// ListDocumentNodes is every page the reader may see: their own, and the pages of the groups they
+// are in. Each node says which tree it belongs to, because the panel draws one tree per home rather
+// than one mixed list.
 //
 // Flat rather than nested, because the tree is the page's to assemble and a server that decided a
 // nesting shape would have to decide what happens to an orphan. Nothing here is recursive: a page
 // appears once, under its parent, and the client walks it.
-func (s *Store) ListDocumentNodes(ctx context.Context, ownerID string) ([]domain.DocumentNode, error) {
+func (s *Store) ListDocumentNodes(ctx context.Context, userID string) ([]domain.DocumentNode, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, parent_id, position, title, slug, format, version, updated_at
-		FROM documents
-		WHERE owner_id = $1
-		ORDER BY position, created_at, id
-		LIMIT 500`, ownerID)
+		SELECT id, group_id, parent_id, position, title, slug, format, version, updated_at
+		FROM documents d
+		WHERE (d.group_id IS NULL AND d.owner_id = $1)
+		   OR (d.group_id IS NOT NULL AND EXISTS (
+		        SELECT 1 FROM group_members m
+		        WHERE m.group_id = d.group_id AND m.user_id = $1))
+		ORDER BY d.group_id NULLS FIRST, d.position, d.created_at, d.id
+		LIMIT 500`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list documents: %w", err)
 	}
@@ -48,8 +52,8 @@ func (s *Store) ListDocumentNodes(ctx context.Context, ownerID string) ([]domain
 	nodes := make([]domain.DocumentNode, 0, 32)
 	for rows.Next() {
 		var node domain.DocumentNode
-		if err := rows.Scan(&node.ID, &node.ParentID, &node.Position, &node.Title, &node.Slug,
-			&node.Format, &node.Version, &node.UpdatedAt); err != nil {
+		if err := rows.Scan(&node.ID, &node.GroupID, &node.ParentID, &node.Position, &node.Title,
+			&node.Slug, &node.Format, &node.Version, &node.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan document node: %w", err)
 		}
 		node.UpdatedAt = node.UpdatedAt.UTC()
@@ -66,19 +70,24 @@ func (s *Store) GetDocumentBySlug(ctx context.Context, slug string) (*domain.Doc
 
 // NextDocumentPosition puts a new page after its siblings rather than in front of them: a page
 // somebody just made is the one they are about to open, not the one at the top of the tree.
-func (s *Store) NextDocumentPosition(ctx context.Context, ownerID string, parentID *string) (int, error) {
+func (s *Store) NextDocumentPosition(ctx context.Context, ownerID string, groupID *string,
+	parentID *string) (int, error) {
 	var next int
+	// The sibling set is the home's, not the account's: pages under a group belong to the group's
+	// tree, and a page's position only means something among the pages beside it.
 	err := s.db.QueryRowContext(ctx, `
 		SELECT COALESCE(MAX(position), -1) + 1 FROM documents
-		WHERE owner_id = $1 AND parent_id IS NOT DISTINCT FROM $2`, ownerID, parentID).Scan(&next)
+		WHERE parent_id IS NOT DISTINCT FROM $3
+		  AND group_id IS NOT DISTINCT FROM $2
+		  AND ($2 IS NOT NULL OR owner_id = $1)`, ownerID, groupID, parentID).Scan(&next)
 	if err != nil {
 		return 0, fmt.Errorf("next document position: %w", err)
 	}
 	return next, nil
 }
 
-func (s *Store) CreateDocument(ctx context.Context, ownerID, slug string, position int,
-	in DocumentWrite) (*domain.Document, error) {
+func (s *Store) CreateDocument(ctx context.Context, ownerID string, groupID *string, slug string,
+	position int, in DocumentWrite) (*domain.Document, error) {
 	id := newID()
 	now := time.Now().UTC()
 	format := domain.DocumentMarkdown
@@ -86,10 +95,10 @@ func (s *Store) CreateDocument(ctx context.Context, ownerID, slug string, positi
 		format = *in.Format
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO documents (id, owner_id, parent_id, position, title, slug, format, body,
+		INSERT INTO documents (id, owner_id, group_id, parent_id, position, title, slug, format, body,
 			version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, $9, $9)`,
-		id, ownerID, in.ParentID, position, textOr(in.Title), slug, string(format),
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1, $10, $10)`,
+		id, ownerID, groupID, in.ParentID, position, textOr(in.Title), slug, string(format),
 		textOr(in.Body), now)
 	if err != nil {
 		switch {
@@ -131,6 +140,20 @@ func (s *Store) UpdateDocument(ctx context.Context, id string, in DocumentWrite,
 		return nil, ErrConflict
 	}
 	return s.GetDocumentByID(ctx, id)
+}
+
+// IsGroupMember is the one question a group page asks before it is shown or written: is this person
+// in the group that owns it. Groups are flat, so there is no second question about the role.
+func (s *Store) IsGroupMember(ctx context.Context, groupID, userID string) (bool, error) {
+	var member bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+		  SELECT 1 FROM group_members WHERE group_id = $1 AND user_id = $2)`,
+		groupID, userID).Scan(&member)
+	if err != nil {
+		return false, fmt.Errorf("read group membership: %w", err)
+	}
+	return member, nil
 }
 
 func (s *Store) GetDocumentByID(ctx context.Context, id string) (*domain.Document, error) {
@@ -189,8 +212,9 @@ func (s *Store) DeleteDocument(ctx context.Context, id string, expectedVersion i
 
 func scanDocument(row scanner) (*domain.Document, error) {
 	var item domain.Document
-	err := row.Scan(&item.ID, &item.OwnerID, &item.ParentID, &item.Position, &item.Title,
-		&item.Slug, &item.Format, &item.Body, &item.Version, &item.CreatedAt, &item.UpdatedAt)
+	err := row.Scan(&item.ID, &item.OwnerID, &item.GroupID, &item.ParentID, &item.Position,
+		&item.Title, &item.Slug, &item.Format, &item.Body, &item.Version, &item.CreatedAt,
+		&item.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

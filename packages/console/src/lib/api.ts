@@ -442,6 +442,8 @@ export const api = {
     body?: string
     format?: DocumentFormat
     parentId?: string | null
+    /** The group whose tree the page is created in; null or absent is the caller's own. */
+    groupId?: string | null
   }) =>
     request<{ document: Document }>('/documents', {
       method: 'POST',

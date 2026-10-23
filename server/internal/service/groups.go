@@ -64,6 +64,11 @@ func (s *GroupService) Create(ctx context.Context, actor *domain.User, in Create
 	if err != nil {
 		return nil, err
 	}
+	// Whoever makes a group is in it. A group is also a home for pages now, and one its own creator
+	// is locked out of is a group that has to be debugged before it can be used.
+	if err := s.store.AddGroupMember(ctx, group.ID, actor.ID); err != nil {
+		return nil, err
+	}
 	httpx.Logger(ctx).Info("group created", "actor_id", actor.ID, "group_id", group.ID)
 	return group, nil
 }

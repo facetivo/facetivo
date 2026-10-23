@@ -139,6 +139,30 @@ Two consequences of a frame whose own URL is `about:srcdoc` are worth naming:
 the sandbox is about what a page can touch in *this* application, not about the network the page was
 written against.
 
+## Whose page it is
+
+A page has a **home**: a person, or a group. `documents.group_id` is null for a personal page and the
+group's id for a team one.
+
+Personal is private — its owner and nobody else. A group's page is readable and writable by every
+member of that group, because groups are flat: `group_members` has no role, so there is no second
+question about who may edit.
+
+The tree is one tree per home. `GET /documents` returns every page the reader may see, each node
+saying which home it belongs to, and the panel draws a section per home rather than one mixed list
+with badges. A page's parent has to be in the same home: moving one into another tree would publish
+or hide it without saying so, so `Move` refuses it.
+
+Whoever creates a group is a member of it. A group is also a home for pages, and one its own creator
+is locked out of is a group that has to be debugged before it can be used.
+
+Nothing else is shared: no per-page grant, no link sharing, no cross-group visibility. A page written
+by a run lands in the home the run was in — the conversation owner's own tree, unless it was written
+into a group.
+
+Deleting a group that still has pages is refused (`ON DELETE RESTRICT`). A page is text somebody
+wrote, and a deleted group is not a reason to lose it.
+
 ## Asking for data
 
 A page that has been confirmed may ask for live data:

@@ -132,6 +132,7 @@ export const zh: Record<MessageKey, string> = {
   'workbench.renameTitle': '重命名这个对话',
   'nav.access': '访问控制',
 
+  'docs.mine': '我的',
   'docs.title': '文档',
   'docs.new': '新建页面',
   'docs.untitled': '无标题',

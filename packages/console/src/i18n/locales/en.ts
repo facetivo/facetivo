@@ -139,6 +139,7 @@ export const en = {
   // Agents: a saved way of working. The sections follow LibreChat's builder — identity, model,
   // instructions, tools, starters, advanced — but the navigation is a routed master-detail list
   // rather than a panel that swaps the chat sidebar out.
+  'docs.mine': 'Mine',
   'docs.title': 'Documents',
   'docs.new': 'New page',
   'docs.untitled': 'Untitled',

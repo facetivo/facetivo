@@ -436,6 +436,8 @@ export type DocumentFormat = 'markdown' | 'html'
 export interface DocumentNode {
   id: string
   parentId: string | null
+  /** The group that owns this page, or null for a personal one. */
+  groupId: string | null
   position: number
   title: string
   slug: string
@@ -449,6 +451,8 @@ export interface DocumentNode {
 export interface Document {
   id: string
   ownerId: string
+  /** The group that owns this page, or null for a personal one. */
+  groupId: string | null
   parentId: string | null
   position: number
   title: string
