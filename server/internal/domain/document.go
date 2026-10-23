@@ -49,11 +49,14 @@ type Document struct {
 	// somebody already has.
 	Slug string `json:"slug"`
 	// Format is how the body is read, not what it is stored as: both formats are text.
-	Format    DocumentFormat `json:"format"`
-	Body      string         `json:"body"`
-	Version   int64          `json:"version"`
-	CreatedAt time.Time      `json:"createdAt"`
-	UpdatedAt time.Time      `json:"updatedAt"`
+	Format DocumentFormat `json:"format"`
+	Body   string         `json:"body"`
+	// BodySHA256 is the digest of Body, written with it. A page is allowed to run by body, not by
+	// address: the same slug can be rewritten by a run and still be the page somebody was reading.
+	BodySHA256 string    `json:"bodySha256"`
+	Version    int64     `json:"version"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
 // DocumentNode is a page as a tree draws it: everything except the body, which no list reads and
@@ -85,6 +88,9 @@ type DocumentDraft struct {
 	OwnerID    string `json:"ownerId"`
 	Title      string `json:"title"`
 	Body       string `json:"body"`
+	// BodySHA256 is the digest of Body, so a reader who allowed one draft is asked again about the
+	// next one even when nobody published in between.
+	BodySHA256 string `json:"bodySha256"`
 	// BaseVersion is the published version this draft was started from, so publishing can tell an
 	// edit that sat on top of an old page from one that is current.
 	BaseVersion int64 `json:"baseVersion"`

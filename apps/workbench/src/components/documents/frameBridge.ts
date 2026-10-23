@@ -68,8 +68,13 @@ export const FRAME_BRIDGE = `
 
   window.facetivo = {
     version: 1,
-    // ask('shop-orders-pg', { select: [...] }) -> Promise<{ columns, rows, rowCount, truncated, elapsedMs }>
-    ask: function (dataset, question) {
+    // ask('shop-orders-pg', { select: [...] }, { label: 'region filter' })
+    //   -> Promise<{ columns, rows, rowCount, truncated, elapsedMs }>
+    //
+    // The third argument names what is being read — the control, the card, the table. It travels
+    // nowhere on success; when the ask is refused it is what turns "the page could not read its
+    // data" into "the region filter could not read its data".
+    ask: function (dataset, question, options) {
       return new Promise(function (resolve, reject) {
         var id = 'a' + ++seq;
         waiting[id] = {
@@ -80,7 +85,8 @@ export const FRAME_BRIDGE = `
             reject(new Error('no answer came back'));
           }, 20000)
         };
-        var item = { type: 'ask', id: id, dataset: dataset, question: question };
+        var label = options && typeof options.label === 'string' ? options.label : '';
+        var item = { type: 'ask', id: id, dataset: dataset, question: question, label: label };
         if (port) port.postMessage(item);
         else queue.push(item);
       });
@@ -94,6 +100,8 @@ interface AskMessage {
   id: string
   dataset: string
   question: Record<string, unknown>
+  /** What the page calls the thing it is reading. Page-authored, and capped before it is used. */
+  label?: string
 }
 
 function isAsk(value: unknown): value is AskMessage {
@@ -108,12 +116,16 @@ function isAsk(value: unknown): value is AskMessage {
   )
 }
 
+// A page names its own controls, and the name ends up in a report a person reads: it is capped
+// here rather than trusted, because a page in a loop can put anything in it.
+const LABEL_LIMIT = 60
+
 // The frame is handed a port and answers arrive on it. Whatever the page sends is data from
 // arbitrary code, so it is checked before it becomes a request: a dataset name, a question object,
 // and nothing else — the token, the actor and the limits are decided on this side.
 export function openBridge(
   frame: HTMLIFrameElement,
-  ask: (dataset: string, question: Record<string, unknown>) => Promise<FrameAnswer>,
+  ask: (dataset: string, question: Record<string, unknown>, label: string) => Promise<FrameAnswer>,
 ): () => void {
   const channel = new MessageChannel()
   const port = channel.port1
@@ -121,9 +133,10 @@ export function openBridge(
   port.onmessage = (event: MessageEvent) => {
     const message = event.data
     if (!isAsk(message)) return
+    const label = typeof message.label === 'string' ? message.label.slice(0, LABEL_LIMIT) : ''
     void (async () => {
       try {
-        const answer = await ask(message.dataset, message.question)
+        const answer = await ask(message.dataset, message.question, label)
         port.postMessage({ type: 'answer', id: message.id, ok: true, answer })
       } catch (error) {
         const failure = error as { code?: string; message?: string; fields?: Record<string, string> }

@@ -336,8 +336,15 @@ and in the conversation both.
 
 An html page can ask for live data while its reader has it running:
 
-    const answer = await facetivo.ask('shop-orders-pg', { select: [...] })
+    const answer = await facetivo.ask('shop-orders-pg',
+      { select: [...] }, { label: 'region filter' })
     // { columns, rows, rowCount, truncated, elapsedMs }
+
+The third argument is not part of the question. ` + "`label`" + ` is the name of the thing being read — the
+control, the card, the table — and it is what a refusal is reported under. On success it goes
+nowhere; on failure it is the difference between "the page could not read its data" and "the region
+filter could not read its data", which is what makes the failure something its reader can describe
+back to you.
 
 The question is the tree a ` + "`chart`" + ` fence carries and the answer is the answer that fence gets, which
 is what lets a page do what a fence cannot: a filter that asks again when it changes, rather than a

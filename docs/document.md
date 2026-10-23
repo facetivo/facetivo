@@ -104,10 +104,29 @@ carries its data; reaching a server is what a dataset is for, not what a page's 
 data arrives through the window that hosts the frame, and only that way — see *Asking for data*.
 
 **The prompt is not the boundary.** The prompt says what is about to happen — this page will run code
-— and it is asked per page and remembered for the session, because saying yes once should not be a
-standing permission on a body that can change afterwards. What it does *not* do is grant anything: the
-frame could reach nothing before the click and can reach nothing after it. The reader is being
+— and what it records is the digests of the bodies that were on screen, not the page they belong to. A slug
+is an address, and an address is not what runs: the same page can be rewritten by a run, by another
+tab, or by the person editing it, and each of those is a body nobody has agreed to yet. So a page
+that changed asks again, in the words that say it changed. What the click does *not* do is grant
+anything: the frame could reach nothing before it and can reach nothing after it. The reader is being
 informed, not trusted.
+
+The digest is written by the server, in the same statement that writes the body (`documents.body_sha256`,
+`document_drafts.body_sha256`), so there is one way to produce the pair and no way for them to
+disagree: one hash per write rather than one per keystroke, and the number belongs to the stored
+page rather than to whichever window happens to be looking at it. It is SHA-256 and not a cheap
+hash because the thing being defended against can compute — a body shaped to collide with an allowed
+one would inherit its consent.
+
+The reader's own typing is the one exception, and not really one: the source is on screen beside the
+preview, so body that has not been stored yet is text its author is looking at — and what they send
+is allowed as it is stored, so the page does not stop three seconds after they typed. Anything that
+arrives from somewhere else — a run, another tab — is a stored body with a digest, and has to be
+allowed on its own.
+
+A page keeps a short list of the digests it has been allowed at rather than only the last one: what
+was published and what is being drafted are two bodies, and discarding a draft goes back to one that
+was already allowed rather than asking about a page nobody changed.
 
 What the frame gives up with the permission: forms do not submit, windows do not open, the application
 cannot be navigated, nothing downloads, and `alert`/`confirm` are ignored. What it keeps: it draws, it
@@ -115,7 +134,7 @@ computes, and it can take as long as it likes.
 
 There is no stop control, and none is missing. Stopping would take back the picture and leave the
 execution — the code has run, and nothing in this pane can un-run it. A button that looked like an
-undo would be a promise the pane cannot keep, so the answer stands: a page that has been confirmed
+undo would be a promise the pane cannot keep, so the answer stands: a body that has been confirmed
 reads as written for the rest of the session, and a new session asks again.
 
 Its height is reported back to the pane with `postMessage`, measured from the page's **body** rather
@@ -170,9 +189,13 @@ A page that has been confirmed may ask for live data:
 ```js
 const answer = await facetivo.ask('shop-orders-pg', {
   select: [{ expr: { kind: 'call', fn: 'count', args: [{ kind: 'column', name: 'order_id' }] }, as: 'orders' }]
-})
+}, { label: 'region filter' })
 // { columns: ['orders'], rows: [[600]], rowCount: 1, truncated: false, elapsedMs: 12 }
 ```
+
+The third argument names what is being read, in the page's own words. It goes nowhere on success;
+it is what a refusal is reported under, because "some fields need attention" does not say which
+part of the page is broken.
 
 The question is the same tree a `chart` fence carries, and the answer is the same answer a chart
 receives. A rejected ask throws an `Error` carrying `code` — `dataset_not_found`, `forbidden`, and so
@@ -197,6 +220,17 @@ handle, and no other frame can reach it.
 
 Asks made before the port arrives are queued, so a page never has to know about the handshake: the
 shim in the head defines `facetivo` before the page's first line runs.
+
+**What a failure is worth handing on.** The pane sees every ask, including the ones a page catches
+and swallows, so the pane — not the page — is what reports a refusal. It reports two kinds of line
+and keeps them apart: the code, the sentence and the refused paths are the server's; the label and
+the clipped question are the page's, and say so. A report that mixes evidence with a description is
+one a model believes whole.
+
+The bar's one action is copy. There is no "send to the agent", and that is deliberate on both
+counts: a page that could put words in a conversation would be a page speaking to the model in
+somebody else's voice, and the reader is the one who knows whether a failure is worth reporting at
+all. Copying keeps the decision — and the description of what happened — with the person who saw it.
 
 ## What is deliberately not done
 
