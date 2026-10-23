@@ -175,6 +175,9 @@ call → look up by name → validate arguments against schema
 ```
 
 - An unknown or disabled tool is a result: `{"error": "unknown tool"}`.
+- A refusal that names fields keeps them: `{"error": "…", "fields": {"where[2]": "…"}}`. The
+  sentence says what is wrong, the paths say where, and a model repairing a tree — or a page
+  repairing its own query — needs both to act on it.
 - A timeout is a result with a distinguishable reason, not a thrown exception.
 - Results are truncated by size before they reach the model; the full result is still
   recorded.

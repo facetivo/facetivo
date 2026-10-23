@@ -152,7 +152,11 @@ const answer = await facetivo.ask('shop-orders-pg', {
 
 The question is the same tree a `chart` fence carries, and the answer is the same answer a chart
 receives. A rejected ask throws an `Error` carrying `code` — `dataset_not_found`, `forbidden`, and so
-on. Nothing else is exposed: no SQL, no connection, no record of who else asked.
+on — and, when the refusal is about the question itself, `fields`: the paths that were refused
+(`where[2]`), repeated into `message` as well, so a page that only logs that still reads them. The
+page is the only thing that knows what it built, so those paths are what let it point at the clause
+instead of reporting that something went wrong. Nothing else is exposed: no SQL, no connection, no
+record of who else asked.
 
 **It runs as the reader.** The frame asks the window; the window makes the request the reader's own
 session would make, which is the request a chart fence in a markdown page already makes. So what the

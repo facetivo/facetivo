@@ -26,6 +26,7 @@
   --gray-850: 23 23 23;
   --gray-875: 18 18 18;
   --gray-900: 13 13 13;
+  --green-500: 16 185 129;
   --green-700: 4 120 87;
   --green-800: 6 95 70;
   --red-300: 252 165 165;
@@ -37,11 +38,13 @@
   --blue-400: 96 165 250;
   --blue-600: 37 99 235;
 
-  /* Every size is in rem so one root font-size scales the whole interface. */
+  /* Every size is in rem so one root font-size scales the whole interface. The reading size is a
+     notch under the base: a transcript is skimmed in a column beside other panes, not read at
+     length, and 16px in a 480px column wraps every third word. */
   --font-size-xs: 0.75rem;
   --font-size-sm: 0.875rem;
   --font-size-base: 1rem;
-  --markdown-font-size: 1rem;
+  --markdown-font-size: 0.875rem;
   --ui-scale: 1;
 
   /* rounded-theme-control / rounded-theme-surface / rounded-theme-surface-lg */
@@ -113,6 +116,9 @@
   --surface-sidebar: var(--surface-primary-alt);
   --surface-submit: var(--green-700);
   --surface-submit-hover: var(--green-800);
+  /* Green on a light page is dark green; the same green on a dark page has to be a light one, or
+     the mark it makes is a mark nobody can see. */
+  --status-positive: var(--green-700);
   --status-error: var(--red-700);
   --status-error-subtle: 254 242 242;
   --status-error-border: var(--red-300);
@@ -160,6 +166,7 @@
   --surface-sidebar: var(--surface-primary-alt);
   --surface-submit: var(--green-700);
   --surface-submit-hover: var(--green-800);
+  --status-positive: var(--green-500);
   --status-error: var(--red-700);
   --status-error-subtle: 69 10 10;
   --status-error-border: var(--red-300);
@@ -649,6 +656,60 @@ body {
   background: transparent;
 }
 
+/* A page that could not read its data says so, on the page: the reader is the only one who can see
+   this happen, so this bar is also the only route from that failure to anything that can fix it.
+   Sticky rather than fixed — it belongs to this page and leaves with it. */
+.wb-doc-askfail {
+  position: sticky;
+  bottom: 0.5rem;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin-top: 0.75rem;
+  padding: 0.4375rem 0.5rem 0.4375rem 0.6875rem;
+  border: 1px solid rgb(var(--status-error-border));
+  border-radius: var(--theme-control-radius);
+  background: rgb(var(--status-error-subtle));
+  font-size: var(--font-size-xs);
+}
+
+.wb-doc-askfail-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: rgb(var(--text-secondary));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-doc-askfail button {
+  flex-shrink: 0;
+  padding: 0.125rem 0.375rem;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wb-doc-askfail button:hover {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--text-primary));
+}
+
+.wb-doc-askfail .wb-doc-askfail-send {
+  color: rgb(var(--link));
+}
+
+.wb-doc-askfail .wb-doc-askfail-close {
+  padding: 0 0.25rem;
+  font-size: 0.875rem;
+  line-height: 1;
+}
+
 .wb-doc-state {
   flex-shrink: 0;
   color: rgb(var(--text-tertiary));
@@ -1009,7 +1070,7 @@ body {
   max-width: var(--thread-max-width);
   min-width: 0;
   flex-direction: column;
-  gap: 2rem;
+  gap: 1.25rem;
   margin: 0 auto;
   /* A gutter wide enough to read against on a phone, where the message column is the whole
      window: six pixels of padding is text touching the edge. */
@@ -1036,7 +1097,7 @@ body {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 0.75rem;
 }
 
 .wb-msg {
@@ -1085,10 +1146,10 @@ body {
   width: fit-content;
   max-width: 100%;
   border-radius: var(--theme-surface-radius);
-  padding: 0.5rem 0.875rem;
+  padding: 0.375rem 0.75rem;
   background: rgb(var(--surface-user-message));
   font-size: var(--markdown-font-size);
-  line-height: 1.5;
+  line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -1115,7 +1176,7 @@ body {
   flex-wrap: wrap;
   gap: 0.375rem;
   row-gap: 0.25rem;
-  margin-top: 0.25rem;
+  margin-top: 0.125rem;
   /* The row is not part of the sentence: it sizes itself, so a two-word reply does not wrap the
      tools, the pill and the time onto a second line. `100%` is the message column, so a narrow
      window wraps the row rather than pushing the time out of view. */
@@ -1132,6 +1193,13 @@ body {
 .wb-msg-actions[data-latest],
 .wb-msg:hover .wb-msg-actions,
 .wb-msg:focus-within .wb-msg-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* A reply that has been rated keeps its row on screen: the rating is a fact about the page, and
+   one that only appears while the pointer happens to be over it is a fact the page is hiding. */
+.wb-msg-actions:has(.wb-msg-action[data-active]) {
   opacity: 1;
   pointer-events: auto;
 }
@@ -1174,10 +1242,24 @@ body {
   color: rgb(var(--text-primary));
 }
 
-/* A rating already given stays visible: an opinion the page forgets is one it asked for
-   twice. */
-.wb-msg-action[data-active] {
-  color: rgb(var(--text-primary));
+/* A rating already given stays visible, and says which way it went: the thumb is filled in the
+   colour of the opinion and sits on a wash of the same colour. An opinion the page forgets is one
+   it has to ask for twice — and the state has to be readable on the page it was given on, not only
+   while the pointer is on it. */
+.wb-msg-action[data-active] svg,
+.wb-msg-action[data-active]:hover svg {
+  fill: currentColor;
+  fill-opacity: 0.22;
+}
+
+.wb-msg-action[data-active='up'] {
+  color: rgb(var(--status-positive));
+  background: rgb(var(--status-positive) / 0.12);
+}
+
+.wb-msg-action[data-active='down'] {
+  color: rgb(var(--text-destructive));
+  background: rgb(var(--text-destructive) / 0.12);
 }
 
 .wb-msg-action[data-copied] {
@@ -1990,13 +2072,13 @@ body {
   display: flex;
   width: 100%;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.2rem 0;
+  gap: 0.35rem;
+  padding: 0.1rem 0;
   border: 0;
   background: transparent;
   color: rgb(var(--text-tertiary));
   font: inherit;
-  font-size: var(--font-size-sm);
+  font-size: 0.8125rem;
   text-align: left;
   cursor: pointer;
   transition: color var(--theme-motion-fast) ease;
@@ -2058,14 +2140,14 @@ body {
   width: 1rem;
   flex-shrink: 0;
   justify-content: flex-end;
-  color: rgb(var(--green-700));
+  color: rgb(var(--status-positive));
 }
 
 /* Indented to the name rather than to the chevron: the panel is that call's payload, and a block
    whose left edge lands between two columns reads as belonging to neither. */
 .wb-call-panel {
-  margin: 0.2rem 0 0.45rem 2.4rem;
-  padding: 0.55rem 0.7rem;
+  margin: 0.15rem 0 0.35rem 2.2rem;
+  padding: 0.45rem 0.6rem;
   border: 1px solid rgb(var(--border-light));
   border-radius: var(--theme-control-radius);
   background: rgb(var(--surface-secondary));
@@ -2132,13 +2214,13 @@ body {
 .wb-steps-head {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.2rem 0;
+  gap: 0.35rem;
+  padding: 0.1rem 0;
   border: 0;
   background: transparent;
   color: rgb(var(--text-tertiary));
   font: inherit;
-  font-size: var(--font-size-xs);
+  font-size: 0.6875rem;
   cursor: pointer;
   transition: color var(--theme-motion-fast) ease;
 }
@@ -2187,32 +2269,32 @@ body {
 .wb-markdown table,
 .wb-markdown blockquote,
 .wb-markdown .wb-code {
-  margin: 0 0 0.75rem;
+  margin: 0 0 0.5rem;
 }
 
 .wb-markdown h1,
 .wb-markdown h2,
 .wb-markdown h3,
 .wb-markdown h4 {
-  margin: 1.25rem 0 0.5rem;
+  margin: 1rem 0 0.4rem;
   line-height: 1.3;
   font-weight: 600;
 }
 
 .wb-markdown h1 {
-  font-size: 1.375rem;
+  font-size: 1.25rem;
 }
 
 .wb-markdown h2 {
-  font-size: 1.175rem;
+  font-size: 1.125rem;
 }
 
 .wb-markdown h3 {
-  font-size: 1.025rem;
+  font-size: 1rem;
 }
 
 .wb-markdown h4 {
-  font-size: 1rem;
+  font-size: 0.9375rem;
 }
 
 .wb-markdown ul,
@@ -2874,20 +2956,20 @@ body {
   display: flex;
   max-width: 100%;
   flex-direction: column;
-  gap: 0.35rem;
-  margin-bottom: 0.5rem;
+  gap: 0.25rem;
+  margin-bottom: 0.375rem;
 }
 
 .wb-think-head {
   display: flex;
   width: fit-content;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.375rem;
   padding: 0;
   border: 0;
   background: none;
   color: rgb(var(--text-tertiary));
-  font-size: 0.8125rem;
+  font-size: 0.75rem;
   cursor: pointer;
 }
 
@@ -2956,13 +3038,13 @@ body {
 }
 
 .wb-think-body {
-  max-height: 16rem;
+  max-height: 14rem;
   overflow-y: auto;
-  padding: 0.6rem 0.75rem;
+  padding: 0.45rem 0.6rem;
   border-left: 2px solid rgb(var(--border-heavy));
   color: rgb(var(--text-secondary));
-  font-size: 0.875rem;
-  line-height: 1.6;
+  font-size: 0.8125rem;
+  line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

@@ -594,6 +594,15 @@ export interface PendingQuestion {
   multiple?: boolean
 }
 
+/**
+ * What a conversation is doing: between turns, producing one, or parked on a question.
+ *
+ * Not derivable from the transcript — each finished step is a settled row of its own, so a turn in
+ * progress and a turn that ended look alike. Anything drawn per reply (its actions, its rating)
+ * needs this rather than the last row's status.
+ */
+export type TurnState = 'idle' | 'running' | 'parked'
+
 export interface CreateConversationPayload {
   title?: string
   providerId: string

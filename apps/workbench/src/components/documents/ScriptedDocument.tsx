@@ -1,7 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '@console/lib/api'
+import { useI18n } from '@console/i18n'
 import type { ThemeChoice } from '@console/state/theme'
 import { FRAME_BRIDGE, openBridge } from './frameBridge'
+import { copyText } from '../../clipboard'
+
+// What a failed ask leaves behind: the code, the sentence, and the paths that were refused.
+interface AskFailure {
+  code: string
+  message: string
+  fields: Record<string, string>
+}
 
 // A page read *as written*: its scripts run, its stylesheets apply, and none of it touches this
 // application.
@@ -155,14 +164,24 @@ export default function ScriptedDocument({
   text,
   title,
   theme,
+  slug,
+  onSendToAgent,
 }: {
   text: string
   title: string
   theme: ThemeChoice
+  /** The page's address, so a failure can name what it was reading. */
+  slug?: string
+  /** Where a failed ask goes when the reader decides the agent should hear about it. */
+  onSendToAgent?: (text: string) => void
 }) {
+  const { t } = useI18n()
   const frame = useRef<HTMLIFrameElement>(null)
   const unlink = useRef<(() => void) | null>(null)
   const [height, setHeight] = useState(320)
+  // The pane sees every ask the page makes, including the ones the page decides to swallow: a page
+  // that catches its own error and draws an empty chart is a page whose failure nobody can see.
+  const [failure, setFailure] = useState<AskFailure | null>(null)
 
   const page = useMemo(
     () =>
@@ -188,35 +207,95 @@ export default function ScriptedDocument({
     return () => window.removeEventListener('message', onMessage)
   }, [])
 
+  // What a failure is worth handing on: the code, the sentence, and the paths that were refused.
+  // The paths are the half a model can act on — "some fields need attention" is not a bug report.
+  const report = failure
+    ? t('docs.askFailureMessage', {
+        page: slug || title,
+        detail: [
+          `${failure.code}: ${failure.message}`,
+          ...Object.entries(failure.fields).map(([at, why]) => `${at}: ${why}`),
+        ].join('\n'),
+      })
+    : ''
+
   return (
-    <iframe
-      ref={frame}
-      className="wb-doc-frame"
-      title={title}
-      sandbox="allow-scripts"
-      srcDoc={page}
-      referrerPolicy="no-referrer"
-      // The frame reports on its own; this is the half of the handshake that survives a first
-      // report the pane was not yet listening for.
-      onLoad={() => {
-        const element = frame.current
-        if (!element) return
-        element.contentWindow?.postMessage({ facetivoAskHeight: true }, '*')
-        unlink.current?.()
-        unlink.current = openBridge(element, async (dataset, question) => {
-          // The reader's own credentials, through the same request a chart fence makes: a page
-          // asks, and what it is allowed to see is answered by what the reader is allowed to see.
-          const answer = await api.askDataset(dataset, question)
-          return {
-            columns: answer.columns,
-            rows: answer.rows,
-            rowCount: answer.rowCount,
-            truncated: answer.truncated,
-            elapsedMs: answer.elapsedMs,
-          }
-        })
-      }}
-      style={{ height }}
-    />
+    <>
+      <iframe
+        ref={frame}
+        className="wb-doc-frame"
+        title={title}
+        sandbox="allow-scripts"
+        srcDoc={page}
+        referrerPolicy="no-referrer"
+        // The frame reports on its own; this is the half of the handshake that survives a first
+        // report the pane was not yet listening for.
+        onLoad={() => {
+          const element = frame.current
+          if (!element) return
+          element.contentWindow?.postMessage({ facetivoAskHeight: true }, '*')
+          unlink.current?.()
+          unlink.current = openBridge(element, async (dataset, question) => {
+            // The reader's own credentials, through the same request a chart fence makes: a page
+            // asks, and what it is allowed to see is answered by what the reader is allowed to see.
+            try {
+              const answer = await api.askDataset(dataset, question)
+              setFailure(null)
+              return {
+                columns: answer.columns,
+                rows: answer.rows,
+                rowCount: answer.rowCount,
+                truncated: answer.truncated,
+                elapsedMs: answer.elapsedMs,
+              }
+            } catch (error) {
+              const refused = error as {
+                code?: string
+                message?: string
+                fields?: Record<string, string>
+              }
+              setFailure({
+                code: refused.code ?? 'failed',
+                message: refused.message ?? String(error),
+                fields: refused.fields ?? {},
+              })
+              // The page still gets its rejection: this is a second reader of the same failure,
+              // not a replacement for the one the page asked for.
+              throw error
+            }
+          })
+        }}
+        style={{ height }}
+      />
+      {/* Sticky rather than fixed: it belongs to this page, and it is only in the way while the
+          page it describes is on screen. */}
+      {failure ? (
+        <div className="wb-doc-askfail" role="status">
+          <span className="wb-doc-askfail-text">
+            {t('docs.askFailed', { code: failure.code })}
+          </span>
+          {onSendToAgent ? (
+            <button
+              type="button"
+              className="wb-doc-askfail-send"
+              onClick={() => onSendToAgent(report)}
+            >
+              {t('docs.askFailedSend')}
+            </button>
+          ) : null}
+          <button type="button" onClick={() => void copyText(report)}>
+            {t('docs.askFailedCopy')}
+          </button>
+          <button
+            type="button"
+            className="wb-doc-askfail-close"
+            aria-label={t('docs.askFailedDismiss')}
+            onClick={() => setFailure(null)}
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
+    </>
   )
 }

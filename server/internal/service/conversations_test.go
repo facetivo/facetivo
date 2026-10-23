@@ -1,9 +1,13 @@
 package service
 
 import (
+	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/httpx"
 )
 
 // Earlier turns are answered without their working-out. It stays on the row — the page reads it
@@ -85,5 +89,45 @@ func TestWithNothingSaidEveryTurnIsEarlier(t *testing.T) {
 
 	if got := messages[2].Reasoning; got != "" {
 		t.Fatalf("reasoning = %q, want it dropped", got)
+	}
+}
+
+// A refused question comes back with the paths that were refused, not only the sentence: a model
+// repairing a tree needs to know which clause, and three identical sentences say nothing about
+// where. The map is the same one a form gets — the failure is the same failure.
+func TestAFailedCallCarriesItsFields(t *testing.T) {
+	refused := httpx.ValidationError(map[string]string{
+		"where[2]": `"or" takes two sides`,
+		"where[3]": `"or" takes two sides`,
+	})
+
+	content, err := toolFailure(refused)
+	if err != nil {
+		t.Fatalf("the failure could not be written: %v", err)
+	}
+
+	var payload struct {
+		Error  string            `json:"error"`
+		Fields map[string]string `json:"fields"`
+	}
+	if err := json.Unmarshal(content, &payload); err != nil {
+		t.Fatalf("the failure is not JSON a model can read: %v (%s)", err, content)
+	}
+	if payload.Fields["where[2]"] != `"or" takes two sides` {
+		t.Fatalf("the position was dropped: %q", content)
+	}
+	if !strings.Contains(payload.Error, "takes two sides") {
+		t.Fatalf("the sentence lost its reason: %q", payload.Error)
+	}
+}
+
+// A failure with nothing to point at stays a sentence: an `error` field is the whole shape.
+func TestAPlainFailureStaysASentence(t *testing.T) {
+	content, err := toolFailure(errors.New("no such dataset"))
+	if err != nil {
+		t.Fatalf("the failure could not be written: %v", err)
+	}
+	if string(content) != `{"error":"no such dataset"}` {
+		t.Fatalf("a plain failure grew a shape: %s", content)
 	}
 }
