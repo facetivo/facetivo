@@ -111,6 +111,28 @@ func TestTheAskSchemaRequiresWhatAQuestionNeeds(t *testing.T) {
 // the words a question uses, not the column names a dataset happens to store. A description is
 // authored per language and a model reads one, so the shape carries the default language's — or
 // the only one written, when the default has nothing.
+// TestAListedDatasetSaysNothingAboutWhereItLives keeps the list to what picking one takes. A kind or
+// a connection in it is a field a question has no use for, and the one place it can go is `from`,
+// where it is refused — so the summary is where it must not be offered.
+func TestAListedDatasetSaysNothingAboutWhereItLives(t *testing.T) {
+	brief := briefOf(domain.DatasetSummary{
+		Slug: "orders", Name: "Orders", Description: "One row per order.",
+		Kind: domain.DatasetPhysical, DataSource: "warehouse",
+		ColumnCount: 12, MeasureCount: 3,
+	})
+	shape := reflect.TypeOf(brief)
+	for index := 0; index < shape.NumField(); index++ {
+		field := shape.Field(index)
+		if name := field.Tag.Get("json"); strings.HasPrefix(name, "kind") ||
+			strings.HasPrefix(name, "dataSource") {
+			t.Fatalf("a brief carries %s", name)
+		}
+	}
+	if brief.Slug != "orders" || brief.ColumnCount != 12 || brief.MeasureCount != 3 {
+		t.Errorf("brief = %+v", brief)
+	}
+}
+
 func TestADatasetIsDescribedByWhatItIsFor(t *testing.T) {
 	item := &domain.Dataset{
 		Slug: "orders", Name: "Orders", Description: "One row per order.",

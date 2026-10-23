@@ -102,7 +102,19 @@ func (s *DatasetService) prepare(ctx context.Context, actor *domain.User,
 	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsQuery); err != nil {
 		return nil, err
 	}
-	item, err := s.loadDataset(ctx, actor, question.From.Dataset)
+	if question.From.Dataset != "" && question.From.Query != nil {
+		return nil, httpx.ValidationError(map[string]string{
+			"from": "A source is a dataset or a question, not both: drop one of `dataset` and `query`.",
+		})
+	}
+	slug := rootOf(question.From)
+	if slug == "" {
+		return nil, httpx.ValidationError(map[string]string{
+			"from.dataset": "A question starts from a dataset. Name one here, or put the question it " +
+				"starts from under `from.query`.",
+		})
+	}
+	item, err := s.loadDataset(ctx, actor, slug)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +128,13 @@ func (s *DatasetService) prepare(ctx context.Context, actor *domain.User,
 			fmt.Sprintf("this build cannot write %s", source.Engine))
 	}
 	scope := newScope()
-	asked, axis, fields := s.resolveQuestion(ctx, actor, &question, item, written, 1, nil, scope)
+	// A question that starts from another one is resolved from that one; the dataset found above is
+	// here only to say which connection the statement runs on.
+	seed := item
+	if question.From.Dataset == "" {
+		seed = nil
+	}
+	asked, axis, fields := s.resolveQuestion(ctx, actor, &question, seed, written, 1, nil, scope)
 	if len(fields) > 0 {
 		return nil, httpx.ValidationError(fields)
 	}
@@ -272,7 +290,6 @@ type resolver struct {
 	// source is under `own`; a joined answer is under its `as`.
 	sources map[string]map[string]name
 	own     string
-	columns map[string]domain.DatasetColumn
 	outer   *resolver
 	// axis is what this question declared a range may be cut along. Only the question that is asked
 	// can have one: a question nested inside it reads a window, it does not define one.
@@ -313,16 +330,30 @@ func (s *DatasetService) resolveQuestion(ctx context.Context, actor *domain.User
 	if depth > askMaxDepth {
 		return dialect.Asked{}, nil, map[string]string{"": "this question is written out of too many others"}
 	}
+	// A question may start from another question rather than from a dataset: what that one selects
+	// stands where a table would, and the name it is read under is the one this question gave it.
+	var nested *dialect.Asked
 	if item == nil {
-		loaded, err := s.reach(ctx, actor, question.From.Dataset)
-		if err != nil {
-			return dialect.Asked{}, nil, map[string]string{"from": err.Error()}
+		if question.From.Query != nil {
+			inner, _, innerFields := s.resolveQuestion(ctx, actor, question.From.Query, nil,
+				written, depth+1, nil, scope)
+			if len(innerFields) > 0 {
+				return dialect.Asked{}, nil, atSource(innerFields)
+			}
+			nested = &inner
+		} else {
+			loaded, err := s.reach(ctx, actor, question.From.Dataset)
+			if err != nil {
+				return dialect.Asked{}, nil, map[string]string{"from": err.Error()}
+			}
+			item = loaded
 		}
-		item = loaded
 	}
 	// Every dataset a question reads is part of what it means, so each one is recorded as it is
 	// loaded — the root here, the rest as a join or a subquery reaches for them.
-	scope.add(item)
+	if item != nil {
+		scope.add(item)
+	}
 
 	// The question's own source is named only if the question named it. One source needs no name —
 	// a bare column is unambiguous — but two do, and then the platform will not invent one: a name
@@ -355,26 +386,36 @@ func (s *DatasetService) resolveQuestion(ctx context.Context, actor *domain.User
 		outer:   outer,
 		scope:   scope,
 	}
-	r.columns = make(map[string]domain.DatasetColumn, len(item.Columns))
-	for _, one := range item.Columns {
-		column := one
-		r.columns[column.Name] = column
-		r.sources[own][column.Name] = name{
-			sql:    write(column),
-			column: &column,
-			// A computed column is written as its own expression, so it is never qualified — which
-			// is why it cannot be read from an enclosing question.
-			qualified: own != "" && column.Expression == "",
-			returns:   column.DataType,
+	if nested != nil {
+		// What a question started from offers is exactly what it selected: the dataset underneath is
+		// out of reach from here, the same way the other side of a join is.
+		for _, one := range nested.Select {
+			sql := written.Quote(one.Alias)
+			if own != "" {
+				sql = written.Quote(own) + "." + written.Quote(one.Alias)
+			}
+			r.sources[own][one.Alias] = name{sql: sql, returns: one.Returns, qualified: own != ""}
 		}
-	}
-	for _, one := range item.Measures {
-		// A measure is an expression somebody wrote against this dataset's own columns, so it is
-		// trusted as written; what it is *for* — a number, not a label — is what it declares here.
-		r.sources[own][one.Name] = name{
-			sql:        one.Expression,
-			aggregates: true,
-			returns:    datasource.TypeNumber,
+	} else {
+		for _, one := range item.Columns {
+			column := one
+			r.sources[own][column.Name] = name{
+				sql:    write(column),
+				column: &column,
+				// A computed column is written as its own expression, so it is never qualified — which
+				// is why it cannot be read from an enclosing question.
+				qualified: own != "" && column.Expression == "",
+				returns:   column.DataType,
+			}
+		}
+		for _, one := range item.Measures {
+			// A measure is an expression somebody wrote against this dataset's own columns, so it is
+			// trusted as written; what it is *for* — a number, not a label — is what it declares here.
+			r.sources[own][one.Name] = name{
+				sql:        one.Expression,
+				aggregates: true,
+				returns:    datasource.TypeNumber,
+			}
 		}
 	}
 
@@ -386,9 +427,16 @@ func (s *DatasetService) resolveQuestion(ctx context.Context, actor *domain.User
 			"limit": "a nested question is read whole; a limit or an offset belongs to the question that asks",
 		}
 	}
-	asked := dialect.Asked{
-		From:      baseOf(item),
-		FromAlias: own,
+	asked := dialect.Asked{FromAlias: own}
+	if nested != nil {
+		sql, err := dialect.Render(*nested, written)
+		if err != nil {
+			fields["from.query"] = err.Error()
+			return asked, nil, fields
+		}
+		asked.From = dialect.Base{SQL: sql}
+	} else {
+		asked.From = baseOf(item)
 	}
 	if depth == 1 {
 		asked.Limit = clampLimit(question.Limit)
@@ -1164,6 +1212,29 @@ var operatorSymbols = map[string]string{
 	domain.OpMod: "%",
 	domain.OpAnd: "AND",
 	domain.OpOr:  "OR",
+}
+
+// rootOf is the dataset a question ultimately reads. A question that starts from another one reads
+// through it, and it is the dataset at the bottom that says which connection the statement runs on.
+func rootOf(source domain.Source) string {
+	for steps := 0; source.Dataset == "" && source.Query != nil && steps <= askMaxDepth; steps++ {
+		source = source.Query.From
+	}
+	return source.Dataset
+}
+
+// atSource puts a nested question's complaints under the path it was written at, so what a caller is
+// told to fix is `from.query.select[0].key` and not a path that could be anywhere in the tree.
+func atSource(fields map[string]string) map[string]string {
+	at := make(map[string]string, len(fields))
+	for path, message := range fields {
+		if path == "" {
+			at["from.query"] = message
+			continue
+		}
+		at["from.query."+path] = message
+	}
+	return at
 }
 
 // baseOf is where the rows come from. A physical dataset names a table; a virtual one is read through

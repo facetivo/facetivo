@@ -3411,7 +3411,7 @@ select:focus-visible {
 }
 
 /* A fixed grid: the flags are the columns a reader scans down, so their widths must not depend on
-   how long a column's name happens to be. The expression column takes whatever is left. */
+   how long a column's name happens to be. The name takes whatever is left. */
 .table-columns {
   /* A floor width, so a narrow window scrolls the grid instead of squeezing eight columns into
      three hundred pixels. The card's `.table-scroll` does the scrolling. */
@@ -3419,15 +3419,10 @@ select:focus-visible {
   table-layout: fixed;
 }
 
-.table-columns th:nth-child(1),
-.table-columns td:nth-child(1) {
-  width: 9rem;
-}
-
-/* The type is what the engine calls the column, and it is short: timestamptz, varchar, int8. */
+/* The kind is one word — Text, Number, Datetime — and the select that picks it is no wider. */
 .table-columns th:nth-child(2),
 .table-columns td:nth-child(2) {
-  width: 9rem;
+  width: 7rem;
 }
 
 .table-columns td {

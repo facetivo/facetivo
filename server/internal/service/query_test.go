@@ -1256,6 +1256,83 @@ func TestExists(t *testing.T) {
 	})
 }
 
+// --- a question that starts from another -------------------------------------------------------
+
+func TestQuestionStartingFromAnother(t *testing.T) {
+	t.Run("the answer stands where a table would", func(t *testing.T) {
+		got := statement(t, domain.Question{
+			From: domain.Source{As: "t", Query: &domain.Question{
+				Select: selectOne(column("status"), "status"),
+				From:   domain.Source{Dataset: "orders"},
+			}},
+			Select: selectOne(column("status"), "status"),
+		})
+		want := "SELECT t.status AS status FROM (SELECT status AS status FROM public.orders) AS t " +
+			"LIMIT 1000"
+		if got != want {
+			t.Errorf("got\n  %s\nwant\n  %s", got, want)
+		}
+	})
+
+	t.Run("unnamed, it is read under the name the dialect falls back to", func(t *testing.T) {
+		got := statement(t, domain.Question{
+			From: domain.Source{Query: &domain.Question{
+				Select: selectOne(column("status"), "status"),
+				From:   domain.Source{Dataset: "orders"},
+			}},
+			Select: selectOne(column("status"), "status"),
+		})
+		want := "SELECT status AS status FROM (SELECT status AS status FROM public.orders) AS data " +
+			"LIMIT 1000"
+		if got != want {
+			t.Errorf("got\n  %s\nwant\n  %s", got, want)
+		}
+	})
+
+	t.Run("what it did not select is out of reach", func(t *testing.T) {
+		expects(t, domain.Question{
+			From: domain.Source{As: "t", Query: &domain.Question{
+				Select: selectOne(column("status"), "status"),
+				From:   domain.Source{Dataset: "orders"},
+			}},
+			Select: selectOne(column("amount"), "amount"),
+		}, "select[0]", "no column or measure named")
+	})
+
+	t.Run("a complaint inside it is reported where it was written", func(t *testing.T) {
+		expects(t, domain.Question{
+			From: domain.Source{As: "t", Query: &domain.Question{
+				Select: selectOne(column("nope"), "n"),
+				From:   domain.Source{Dataset: "orders"},
+			}},
+			Select: selectOne(column("n"), "n"),
+		}, "from.query.select[0]", "no column or measure named")
+	})
+
+	t.Run("counting what it counted", func(t *testing.T) {
+		got := statement(t, domain.Question{
+			From: domain.Source{As: "t", Query: &domain.Question{
+				Select: selectOne(call("count"), "n"),
+				From:   domain.Source{Dataset: "orders"},
+			}},
+			Select: selectOne(call("count"), "n"),
+		})
+		want := "SELECT count(*) AS n FROM (SELECT count(*) AS n FROM public.orders) AS t LIMIT 1000"
+		if got != want {
+			t.Errorf("got\n  %s\nwant\n  %s", got, want)
+		}
+	})
+
+	t.Run("the dataset at the bottom is the one that answers", func(t *testing.T) {
+		q := domain.Question{From: domain.Source{Query: &domain.Question{
+			From: domain.Source{Query: &domain.Question{From: domain.Source{Dataset: "cohorts"}}},
+		}}}
+		if got := rootOf(q.From); got != "cohorts" {
+			t.Errorf("got %q, want cohorts", got)
+		}
+	})
+}
+
 // nested is a question whose where holds another, `depth` times over. The innermost reads a dataset
 // of its own; the rest are about orders.
 func nested(depth int) domain.Question {
