@@ -459,6 +459,8 @@ export interface Document {
   slug: string
   format: DocumentFormat
   body: string
+  /** The digest of `body`, written with it: what "this page, this text" means to a run consent. */
+  bodySha256: string
   version: number
   createdAt: string
   updatedAt: string
@@ -470,6 +472,8 @@ export interface DocumentDraft {
   ownerId: string
   title: string
   body: string
+  /** The digest of `body`, written with it. A page is allowed to run by body, not by address. */
+  bodySha256: string
   baseVersion: number
   /** The order of the writes to this draft, counting from 1: a newer number is newer text. */
   seq: number

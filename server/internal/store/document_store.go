@@ -10,8 +10,14 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
+// The digest is computed by the statement that writes the text, not by the caller: a body and its
+// digest are one fact, and two ways of producing them are two facts that can disagree.
+func bodyDigestSQL(column string) string {
+	return `encode(sha256(convert_to(` + column + `, 'UTF8')), 'hex')`
+}
+
 const documentColumns = `id, owner_id, group_id, parent_id, position, title, slug, format, body,
-	version, created_at, updated_at`
+	body_sha256, version, created_at, updated_at`
 
 // DocumentWrite is what one save carries. Pointers are what the caller left out rather than what
 // they set to empty: clearing a title and not mentioning it are different edits, and a save that
@@ -96,8 +102,8 @@ func (s *Store) CreateDocument(ctx context.Context, ownerID string, groupID *str
 	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO documents (id, owner_id, group_id, parent_id, position, title, slug, format, body,
-			version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1, $10, $10)`,
+			body_sha256, version, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, `+bodyDigestSQL("$9")+`, 1, $10, $10)`,
 		id, ownerID, groupID, in.ParentID, position, textOr(in.Title), slug, string(format),
 		textOr(in.Body), now)
 	if err != nil {
@@ -119,11 +125,13 @@ func (s *Store) UpdateDocument(ctx context.Context, id string, in DocumentWrite,
 	expectedVersion int64) (*domain.Document, error) {
 	result, err := s.db.ExecContext(ctx, `
 		UPDATE documents SET
-			title      = COALESCE($1, title),
-			body       = COALESCE($2, body),
-			format     = COALESCE($3, format),
-			version    = version + 1,
-			updated_at = $4
+			title       = COALESCE($1, title),
+			body        = COALESCE($2, body),
+			body_sha256 = CASE WHEN $2::text IS NULL THEN body_sha256
+			                   ELSE `+bodyDigestSQL("$2::text")+` END,
+			format      = COALESCE($3, format),
+			version     = version + 1,
+			updated_at  = $4
 		WHERE id = $5 AND version = $6`,
 		in.Title, in.Body, in.Format, time.Now().UTC(), id, expectedVersion)
 	if err != nil {
@@ -213,8 +221,8 @@ func (s *Store) DeleteDocument(ctx context.Context, id string, expectedVersion i
 func scanDocument(row scanner) (*domain.Document, error) {
 	var item domain.Document
 	err := row.Scan(&item.ID, &item.OwnerID, &item.GroupID, &item.ParentID, &item.Position,
-		&item.Title, &item.Slug, &item.Format, &item.Body, &item.Version, &item.CreatedAt,
-		&item.UpdatedAt)
+		&item.Title, &item.Slug, &item.Format, &item.Body, &item.BodySHA256, &item.Version,
+		&item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -233,7 +241,7 @@ func textOr(value *string) string {
 	return *value
 }
 
-const draftColumns = `document_id, owner_id, title, body, base_version, seq, updated_at`
+const draftColumns = `document_id, owner_id, title, body, body_sha256, base_version, seq, updated_at`
 
 func (s *Store) GetDocumentDraft(ctx context.Context, documentID, ownerID string) (*domain.DocumentDraft, error) {
 	row := s.db.QueryRowContext(ctx,
@@ -256,11 +264,13 @@ func (s *Store) SaveDocumentDraft(ctx context.Context, documentID, ownerID, titl
 		expect = *expected
 	}
 	result, err := s.db.ExecContext(ctx, `
-		INSERT INTO document_drafts (document_id, owner_id, title, body, base_version, seq, updated_at)
-		VALUES ($1, $2, $3, $4, $5, 1, $6)
+		INSERT INTO document_drafts (document_id, owner_id, title, body, body_sha256, base_version,
+			seq, updated_at)
+		VALUES ($1, $2, $3, $4, `+bodyDigestSQL("$4")+`, $5, 1, $6)
 		ON CONFLICT (document_id, owner_id) DO UPDATE SET
 			title        = EXCLUDED.title,
 			body         = EXCLUDED.body,
+			body_sha256  = EXCLUDED.body_sha256,
 			seq          = document_drafts.seq + 1,
 			updated_at   = EXCLUDED.updated_at
 		WHERE $7::bigint IS NULL OR document_drafts.seq = $7`,
@@ -309,8 +319,8 @@ func (s *Store) DeleteDocumentDraft(ctx context.Context, documentID, ownerID str
 
 func scanDraft(row scanner) (*domain.DocumentDraft, error) {
 	var item domain.DocumentDraft
-	err := row.Scan(&item.DocumentID, &item.OwnerID, &item.Title, &item.Body, &item.BaseVersion,
-		&item.Seq, &item.UpdatedAt)
+	err := row.Scan(&item.DocumentID, &item.OwnerID, &item.Title, &item.Body, &item.BodySHA256,
+		&item.BaseVersion, &item.Seq, &item.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

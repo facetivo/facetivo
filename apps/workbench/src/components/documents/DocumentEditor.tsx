@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
@@ -6,6 +6,10 @@ import type { Document, DocumentFormat } from '@console/types'
 import { CodeIcon, MaximizeIcon, NotePenIcon } from '@console/components/icons'
 import Markdown from '../Markdown'
 import { useTheme } from '@console/state/theme'
+import { copyText } from '../../clipboard'
+import { allow, allowedBy } from './runConsent'
+import { inspectMarkup, needsFrame } from './inspectMarkup'
+import type { AskFailure } from './ScriptedDocument'
 
 // The editor is a dependency the size of a small application, and it is only needed on this page.
 const SourceEditor = lazy(() => import('./SourceEditor'))
@@ -40,7 +44,6 @@ export default function DocumentEditor({
   slug,
   onSaved,
   variant = 'page',
-  onSendToAgent,
 }: {
   slug: string
   onSaved: (doc: Document) => void
@@ -48,8 +51,6 @@ export default function DocumentEditor({
   // column beside a conversation. It changes the chrome's padding and nothing else — how many
   // surfaces fit is measured, because a panel can be dragged and maximized.
   variant?: 'page' | 'panel'
-  /** Where a page's runtime failure goes, when its reader decides the agent should see it. */
-  onSendToAgent?: (text: string) => void
 }) {
   const { t, relative, dateTime } = useI18n()
   const { choice } = useTheme()
@@ -96,9 +97,17 @@ export default function DocumentEditor({
   // in a half-width preview is a chart nobody can read — so the split is the reader's to set, and
   // is remembered because it is a preference rather than a state.
   const [split, setSplit] = useState(() => storedSplit())
-  // Opening a page is reading it. Editing is a thing somebody asks for, not a place a link lands;
-  // the mode lives for as long as this page is open.
+  // Opening a page is reading it. Editing is a thing somebody asks for, not a place a link lands:
+  // remembering the last mode meant clicking a page could put you in an editor because you happened
+  // to have edited something else earlier. The mode lives for as long as this page is open.
   const [mode, setMode] = useState<DocMode>('read')
+  // A page that could not read its data says so here, on the pane's own edge. It is the
+  // application's notice about somebody's document, so it sits outside the document: inside it, it
+  // would cover the text it is describing and read as part of the page.
+  const [askFailure, setAskFailure] = useState<AskFailure | null>(null)
+  // Storage is the answer for "may this page run"; this is what makes the render after an answer
+  // happen now rather than at the next keystroke.
+  const [, bump] = useState(0)
   const reading = mode === 'read'
   const previewing = mode === 'preview'
   // Both of the wider rooms drop the source pane; they differ in which copy of the page they show.
@@ -184,6 +193,10 @@ export default function DocumentEditor({
       }
       setDraftAt(draft.updatedAt)
       setHasDraft(true)
+      // What was just written is what the reader wrote, so its stored digest is allowed: without
+      // this the page they are looking at would stop, three seconds after they typed, because the
+      // round trip turned their own edit into "this page has changed".
+      if (draft.bodySha256) allow(slug, draft.bodySha256)
     } catch (error) {
       setState('failed')
       setProblem(error instanceof Error ? error.message : String(error))
@@ -351,6 +364,41 @@ export default function DocumentEditor({
     chooseMode('read')
   }
 
+  // Reading shows the page as it is stored; the editor and its preview show what is being written.
+  // Three rooms, two copies of the text, and which one is on screen is the mode.
+  //
+  // Everything below is computed before the loading and error branches on purpose: the notice band's
+  // answer is a hook, and a hook after an early return is a hook that runs on some renders and not
+  // others. `shown` and `stored` read the query defensively for the same reason — while the page is
+  // loading there is no row yet, and that state says nothing about running it.
+  const shown = reading ? (page.data?.document.body ?? '') : preview
+  // What the server holds for this page right now: the draft if there is one, else what was
+  // published. The digest travels with it, so the pane compares two strings instead of hashing.
+  const stored = page.data?.draft ?? page.data?.document ?? null
+  const authoring = !reading && stored !== null && shown !== stored.body
+
+  // What this body needs the browser to do, and whether it may do it. Both are decided here rather
+  // than in the pane, because the answer is a row in the notice band above the document — and a row
+  // that scrolls with the text it is about is a row that ends up mixed into it.
+  const needs = useMemo(() => (format === 'html' ? inspectMarkup(shown) : null), [format, shown])
+  const wantsFrame = needs !== null && needsFrame(needs)
+  const allowed = allowedBy(slug)
+  const digest = stored?.bodySha256 ?? ''
+  const running = wantsFrame && (authoring || (digest !== '' && allowed.includes(digest)))
+  // A body of this page was allowed, but not this one: the row says so rather than pretending to be
+  // the first time.
+  const changed = !running && allowed.length > 0 && !allowed.includes(digest)
+  // A handler is code, so it is disclosed as code. Styling is not, and saying "runs code" about a
+  // page that only wanted its own colours would be a warning about nothing.
+  const offer =
+    wantsFrame && !running
+      ? needs.script || needs.handler
+        ? changed
+          ? t('docs.scriptsChanged')
+          : t('docs.scriptsNotice')
+        : t('docs.stylesNotice')
+      : null
+
   if (page.isPending) return <main className="wb-doc" ref={attachRoot} />
   if (page.isError) {
     return (
@@ -359,10 +407,6 @@ export default function DocumentEditor({
       </main>
     )
   }
-
-  // Reading shows the page as it is stored; the editor and its preview show what is being written.
-  // Three rooms, two copies of the text, and which one is on screen is the mode.
-  const shown = reading ? (page.data.document.body ?? '') : preview
 
   // The time belongs to whatever is on screen: the draft while it is being written, the published
   // page while it is being read. Whether that copy is published is not written in words — the
@@ -383,7 +427,12 @@ export default function DocumentEditor({
   const content = (
     <Suspense fallback={null}>
       {format === 'html' ? (
-        <HtmlPane slug={slug} text={shown} onSendToAgent={onSendToAgent} />
+        <HtmlPane
+          text={shown}
+          wanted={wantsFrame}
+          running={running}
+          onFailure={setAskFailure}
+        />
       ) : (
         <Markdown text={shown} />
       )}
@@ -487,6 +536,73 @@ export default function DocumentEditor({
         </button>
       </header>
 
+      {/* The pane's notice band: everything the application has to say about this page, above the
+          page and outside its scroller. A row here does not move with the text, does not sit inside
+          the document, and reads as a state — which is what makes it distinguishable from what the
+          page itself drew. */}
+      <div className="wb-doc-notice">
+        {offer ? (
+          <p className="wb-doc-offer">
+            <span>{offer}</span>
+            <button
+              type="button"
+              disabled={digest === ''}
+              onClick={() => {
+                if (digest === '') return
+                allow(slug, digest)
+                bump((count) => count + 1)
+              }}
+            >
+              {t('docs.scriptsRun')}
+            </button>
+          </p>
+        ) : null}
+
+        {/* Two of these lines are the server's — the code, the sentence, the refused paths — and two
+            are the page's: the name it gave the control, and the question it built. The page's are
+            marked as its own, because a report that mixes evidence with a description is one a model
+            believes whole. */}
+        {askFailure ? (
+          <div className="wb-doc-askfail" role="status">
+            <span className="wb-doc-askfail-text">
+              {askFailure.label
+                ? t('docs.askFailedAt', { label: askFailure.label, code: askFailure.code })
+                : t('docs.askFailed', { code: askFailure.code })}
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                void copyText(
+                  t('docs.askFailureMessage', {
+                    page: slug,
+                    detail: [
+                      askFailure.label ? t('docs.askFailureAt', { label: askFailure.label }) : '',
+                      `${askFailure.code}: ${askFailure.message}`,
+                      ...Object.entries(askFailure.fields).map(([at, why]) => `${at}: ${why}`),
+                      askFailure.query
+                        ? t('docs.askFailureQuery', { query: askFailure.query })
+                        : '',
+                    ]
+                      .filter(Boolean)
+                      .join('\n'),
+                  }),
+                )
+              }
+            >
+              {t('docs.askFailedCopy')}
+            </button>
+            <button
+              type="button"
+              className="wb-doc-askfail-close"
+              aria-label={t('docs.askFailedDismiss')}
+              onClick={() => setAskFailure(null)}
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
+      </div>
+
       {roomy ? (
         <div
           className="wb-doc-reading"
@@ -528,6 +644,7 @@ export default function DocumentEditor({
           {roomForTwo ? <div className="wb-doc-preview">{content}</div> : null}
         </div>
       )}
+
     </main>
   )
 }
