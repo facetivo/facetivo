@@ -1,0 +1,349 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/facetivo/facetivo/server/internal/agent"
+	"github.com/facetivo/facetivo/server/internal/domain"
+)
+
+// Pages, as tools.
+//
+// A page is where a conversation's work becomes something somebody keeps: a report, a weekly note, a
+// dashboard laid out by hand. The tools here are the same service the editor and the API call, so a
+// run can only do what its reader could do in the pane — no second door, no wider key.
+//
+// Writing is immediate rather than proposed. A draft shown to the person for approval is a second
+// editor with its own state; what the pane offers instead is the undo every editor already has, and
+// an edit that arrives as an edit is one Ctrl+Z away.
+type documentListIn struct{}
+
+type documentReadIn struct {
+	Slug string `json:"slug" desc:"The page, by the slug document_list returned."`
+}
+
+type documentWriteIn struct {
+	Slug  string `json:"slug,omitempty" desc:"The page to rewrite. Leave it out to create a page."`
+	Title string `json:"title,omitempty" desc:"What the page is called. Required when creating one."`
+	Body  string `json:"body" desc:"The whole body, as it should read when written."`
+	// The format is how the page is read, chosen once: the same characters as markdown and as html
+	// are two different pages.
+	Format string `json:"format,omitempty" desc:"markdown (default) or html. Fixed when the page is created."`
+}
+
+type documentInsertIn struct {
+	Slug string `json:"slug" desc:"The page to add to, by its slug."`
+	// The anchor is text, not a line number: a page is edited by somebody else between the read
+	// and the write, and a line number would point at whatever moved into it.
+	After string `json:"after,omitempty" desc:"Insert directly after this text, copied from document_read. Leave it out to add to the end of the page."`
+	Text  string `json:"text" desc:"What to insert, exactly as it should read — newlines included."`
+}
+
+type documentEditIn struct {
+	Slug    string `json:"slug" desc:"The page to change, by its slug."`
+	Find    string `json:"find" desc:"The exact text to replace, copied from document_read."`
+	Replace string `json:"replace" desc:"What to put in its place. An empty string deletes it."`
+	All     bool   `json:"all,omitempty" desc:"Replace every occurrence, not just the one."`
+}
+
+func NewDocumentListTool(d *DocumentService) agent.Tool {
+	return agent.Define("document_list",
+		"List every page, with its slug, title, format and where it sits in the tree. Call it before "+
+			"reading or writing one whose slug you do not already have.",
+		func(ctx context.Context, _ documentListIn) (any, error) {
+			rt, ok := runtimeFrom(ctx)
+			if !ok {
+				return nil, errors.New("pages work inside a run")
+			}
+			nodes, err := d.List(ctx, rt.Actor)
+			if err != nil {
+				return nil, err
+			}
+			if len(nodes) == 0 {
+				return map[string]any{"pages": []any{}, "note": "There are no pages yet."}, nil
+			}
+			// A page with an unfinished copy reads as that copy, so the list says so: otherwise a
+			// run reads a page, then edits it, and cannot tell why the text it just wrote is back.
+			drafts, err := d.DraftsOf(ctx, rt.Actor)
+			if err != nil {
+				return nil, err
+			}
+			parentOf := make(map[string]string, len(nodes))
+			for _, node := range nodes {
+				parentOf[node.ID] = node.Slug
+			}
+			pages := make([]map[string]any, 0, len(nodes))
+			for _, node := range nodes {
+				page := map[string]any{
+					"slug":    node.Slug,
+					"title":   node.Title,
+					"format":  string(node.Format),
+					"updated": node.UpdatedAt.Format("2006-01-02 15:04"),
+				}
+				if node.ParentID != nil {
+					if parent, ok := parentOf[*node.ParentID]; ok {
+						page["inside"] = parent
+					}
+				}
+				if drafts[node.ID] {
+					page["draft"] = true
+				}
+				pages = append(pages, page)
+			}
+			return map[string]any{"pages": pages}, nil
+		},
+		agent.Appearance{Icon: "note"})
+}
+
+func NewDocumentReadTool(d *DocumentService) agent.Tool {
+	return agent.Define("document_read",
+		"Read one page: its title, format, and the whole body. Read before editing, and read again "+
+			"after somebody else may have written to it.",
+		func(ctx context.Context, in documentReadIn) (any, error) {
+			rt, ok := runtimeFrom(ctx)
+			if !ok {
+				return nil, errors.New("pages work inside a run")
+			}
+			slug := strings.TrimSpace(in.Slug)
+			if slug == "" {
+				return nil, errors.New("name the page: call document_list first")
+			}
+			// What is being worked on, not what was published: a page with an unfinished copy
+			// reads as that copy, and the answer says which one it gave.
+			working, err := d.WorkingCopy(ctx, rt.Actor, slug)
+			if err != nil {
+				return nil, err
+			}
+			state := "published"
+			if working.Draft {
+				state = "draft"
+			}
+			return map[string]any{
+				"slug":    working.Slug,
+				"title":   working.Title,
+				"format":  string(working.Format),
+				"state":   state,
+				"version": working.Version,
+				"seq":     working.Seq,
+				"body":    working.Body,
+			}, nil
+		},
+		agent.Appearance{Icon: "note", Summary: []string{"slug"}})
+}
+
+func NewDocumentWriteTool(d *DocumentService) agent.Tool {
+	return agent.Define("document_write",
+		"Write a whole page: create one, or replace the body of one that exists. Use document_edit "+
+			"for a change to part of a page — this replaces everything in it.",
+		func(ctx context.Context, in documentWriteIn) (any, error) {
+			rt, ok := runtimeFrom(ctx)
+			if !ok {
+				return nil, errors.New("pages work inside a run")
+			}
+			slug := strings.TrimSpace(in.Slug)
+			title := strings.TrimSpace(in.Title)
+
+			// A page made by a run is a page with a draft on it: the body nobody has read yet is
+			// not what other people see until its owner publishes it.
+			if slug == "" {
+				if title == "" {
+					return nil, errors.New("a new page needs a title")
+				}
+				format := strings.TrimSpace(in.Format)
+				if format == "" {
+					format = string(domain.DocumentMarkdown)
+				}
+				page, err := d.Create(ctx, rt.Actor, DocumentInput{Title: &title, Format: &format})
+				if err != nil {
+					return nil, err
+				}
+				working, err := d.WriteWorkingCopy(ctx, rt.Actor, page.Slug, title, in.Body, 0)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{
+					"slug":   working.Slug,
+					"title":  working.Title,
+					"format": string(working.Format),
+					"state":  "draft",
+					"seq":    working.Seq,
+					"note":   "Created, as a draft. Its owner publishes it.",
+				}, nil
+			}
+
+			// The seq is read rather than remembered: a run that writes twice must not fail on its
+			// own second write, and one that writes after somebody else gets a conflict to report
+			// instead of a silent overwrite.
+			working, err := d.WorkingCopy(ctx, rt.Actor, slug)
+			if err != nil {
+				return nil, err
+			}
+			if title == "" {
+				title = working.Title
+			}
+			saved, err := d.WriteWorkingCopy(ctx, rt.Actor, slug, title, in.Body, working.Seq)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{
+				"slug":   saved.Slug,
+				"title":  saved.Title,
+				"format": string(saved.Format),
+				"state":  "draft",
+				"seq":    saved.Seq,
+				"note":   "Written to the draft. Its owner publishes it.",
+			}, nil
+		},
+		agent.Appearance{Icon: "note", Summary: []string{"slug", "title"}})
+}
+
+func NewDocumentEditTool(d *DocumentService) agent.Tool {
+	return agent.Define("document_edit",
+		"Change part of a page: replace one exact piece of text with another. The text has to be "+
+			"copied from document_read, and it has to occur once — pass all=true to replace every "+
+			"occurrence.",
+		func(ctx context.Context, in documentEditIn) (any, error) {
+			rt, ok := runtimeFrom(ctx)
+			if !ok {
+				return nil, errors.New("pages work inside a run")
+			}
+			slug := strings.TrimSpace(in.Slug)
+			if slug == "" {
+				return nil, errors.New("name the page: call document_list first")
+			}
+			if in.Find == "" {
+				return nil, errors.New("nothing to find: copy the text to change from document_read")
+			}
+			working, err := d.WorkingCopy(ctx, rt.Actor, slug)
+			if err != nil {
+				return nil, err
+			}
+
+			// Ambiguity is a question, not a guess: replacing the first of three identical
+			// sentences is how a page ends up saying something nobody wrote.
+			found := strings.Count(working.Body, in.Find)
+			if found == 0 {
+				return nil, fmt.Errorf("that text is not in %q; read the page again and copy it exactly", working.Slug)
+			}
+			if found > 1 && !in.All {
+				return nil, fmt.Errorf("that text appears %d times in %q; give more of the surrounding text, or pass all", found, working.Slug)
+			}
+
+			body := strings.Replace(working.Body, in.Find, in.Replace, 1)
+			replaced := 1
+			if in.All {
+				body = strings.ReplaceAll(working.Body, in.Find, in.Replace)
+				replaced = found
+			}
+			saved, err := d.WriteWorkingCopy(ctx, rt.Actor, slug, working.Title, body, working.Seq)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{
+				"slug":     saved.Slug,
+				"state":    "draft",
+				"seq":      saved.Seq,
+				"replaced": replaced,
+				"note":     "Changed in the draft. Its owner publishes it.",
+			}, nil
+		},
+		agent.Appearance{Icon: "note", Summary: []string{"slug", "find"}})
+}
+
+func NewDocumentInsertTool(d *DocumentService) agent.Tool {
+	return agent.Define("document_insert",
+		"Add text to a page without touching what is already there: after a heading or a line you "+
+			"copy from document_read, or at the end. The text goes in exactly as given, newlines "+
+			"included, so write the blank line you want.",
+		func(ctx context.Context, in documentInsertIn) (any, error) {
+			rt, ok := runtimeFrom(ctx)
+			if !ok {
+				return nil, errors.New("pages work inside a run")
+			}
+			slug := strings.TrimSpace(in.Slug)
+			if slug == "" {
+				return nil, errors.New("name the page: call document_list first")
+			}
+			if strings.TrimSpace(in.Text) == "" {
+				return nil, errors.New("nothing to insert")
+			}
+			working, err := d.WorkingCopy(ctx, rt.Actor, slug)
+			if err != nil {
+				return nil, err
+			}
+
+			// No anchor means the end of the page, which is where a new section goes nine times in
+			// ten. An anchor means exactly one place: two identical headings are two pages the
+			// model cannot tell apart from here, so it is asked to say which.
+			body := ""
+			after := strings.TrimSpace(in.After)
+			if after == "" {
+				body = working.Body
+				if body != "" && !strings.HasSuffix(body, "\n") {
+					body += "\n"
+				}
+				body += in.Text
+			} else {
+				found := strings.Count(working.Body, in.After)
+				if found == 0 {
+					return nil, fmt.Errorf("that text is not in %q; read the page again and copy it exactly", working.Slug)
+				}
+				if found > 1 {
+					return nil, fmt.Errorf("that text appears %d times in %q; copy more of the line you mean", found, working.Slug)
+				}
+				at := strings.Index(working.Body, in.After) + len(in.After)
+				body = working.Body[:at] + in.Text + working.Body[at:]
+			}
+
+			saved, err := d.WriteWorkingCopy(ctx, rt.Actor, slug, working.Title, body, working.Seq)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{
+				"slug":  saved.Slug,
+				"state": "draft",
+				"seq":   saved.Seq,
+				"note":  "Added to the draft. Its owner publishes it.",
+			}, nil
+		},
+		agent.Appearance{Icon: "note", Summary: []string{"slug", "text"}})
+}
+
+// documentInstructions is the pages domain's section. What a page is, which of these four to reach
+// for, and the one thing a model gets wrong about them: a page is not a chat reply.
+const documentInstructions = `## Pages
+
+A page is a document somebody keeps: a report, a weekly note, a dashboard. ` + "`document_list`" + ` shows
+the tree, ` + "`document_read`" + ` reads one in full, and ` + "`document_write`" + ` creates or replaces one.
+` + "`document_edit`" + ` replaces a piece of one and ` + "`document_insert`" + ` adds a piece to it — prefer those
+two over a rewrite, because they keep the rest of the page byte for byte what its author wrote. An
+insert goes after a line you copied, or at the end when you leave the anchor out, and the text lands
+exactly as written: include the blank lines a markdown section needs.
+
+Every write here lands in the page's **draft**, never in what its owner published: they read it and
+publish it, and until they do, nobody else sees it. ` + "`document_read`" + ` gives you the draft when there
+is one and says so (` + "`state`" + `, ` + "`seq`" + `), and the ` + "`seq`" + ` is what the write sends back — if the
+page moved in between, the write is refused instead of undoing somebody's typing. When that happens,
+read it again rather than retrying the same text.
+
+A page is written in markdown or html, and the format is chosen when the page is created and never
+after: the same characters read the two ways are two different pages. A markdown page can carry a
+` + "```chart" + ` fence — a question for a dataset, with the drawing named — and it is drawn in the page
+and in the conversation both.
+
+What you write happens immediately — there is no proposal to accept. It lands in the page's own
+editor as an edit, so its owner can take it back with Ctrl+Z the way they take back typing, and it
+stays a draft until they publish it. Ask when a page could reasonably go two ways: one question costs
+less than an edit somebody has to notice and unwind.`
+
+// DocumentTools is the pages domain as a provider: four tools, and the section that says what a page
+// is for.
+func DocumentTools(d *DocumentService) agent.Provider {
+	return toolProvider{name: "documents", instructions: documentInstructions, tools: []agent.Tool{
+		NewDocumentListTool(d), NewDocumentReadTool(d), NewDocumentWriteTool(d),
+		NewDocumentEditTool(d), NewDocumentInsertTool(d),
+	}}
+}

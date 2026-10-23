@@ -10,8 +10,6 @@ import {
   ChevronRightIcon,
   ChevronUpIcon,
   LogOutIcon,
-  MaximizeIcon,
-  MinimizeIcon,
   NotePenIcon,
   PanelRightIcon,
   PlusIcon,
@@ -36,6 +34,8 @@ import Thinking from '../components/Thinking'
 import MessageActions from '../components/MessageActions'
 import AgentsPanel from '../components/agents/AgentsPanel'
 import AgentEditor from '../components/agents/AgentEditor'
+import ArtifactsPanel, { type ArtifactTab } from '../components/artifacts/ArtifactsPanel'
+import PagePicker from '../components/artifacts/PagePicker'
 import DocumentsPanel from '../components/documents/DocumentsPanel'
 import DocumentEditor from '../components/documents/DocumentEditor'
 import { useAuth } from '@console/state/auth'
@@ -201,11 +201,69 @@ export function WorkbenchPage() {
     enabled: agentsMode,
   })
 
-  // Pages are fetched only in that mode: a list nobody is looking at is a request nobody asked for.
+  // The tabs beside a conversation, remembered across reloads: what somebody was working on does not
+  // disappear because the tab was refreshed, and neither does the column they opened it in.
+  const [tabs, setTabs] = useState<OpenTab[]>(() => restoreArtifacts().tabs)
+  const [activeTab, setActiveTab] = useState<string | null>(() => restoreArtifacts().active)
+  const [artifactsOpen, setArtifactsOpen] = useState(() => restoreArtifacts().tabs.length > 0)
+  const [artifactsExpanded, setArtifactsExpanded] = useState(false)
+  const [artifactsWidth, setArtifactsWidth] = useState(480)
+  const openTab = tabs.find((tab) => tab.id === activeTab) ?? tabs[0] ?? null
+
+  useEffect(() => {
+    rememberArtifacts(tabs, activeTab)
+  }, [tabs, activeTab])
+
+  // Opening a page is opening a tab: the one it is already in, the empty one if there is one, and a
+  // new one after that. A page never opens twice side by side — the strip is what is open, not a
+  // history of what was looked at.
+  const openArtifact = (slug: string) => {
+    setArtifactsOpen(true)
+    // A page a run just created is not in the list yet, and a tab with a slug where its name
+    // belongs is a tab nobody can pick out of a strip.
+    void queryClient.invalidateQueries({ queryKey: ['documents'] })
+    const existing = tabs.find((tab) => tab.slug === slug)
+    if (existing) {
+      setActiveTab(existing.id)
+      return
+    }
+    const blank = tabs.find((tab) => tab.slug === null)
+    if (blank) {
+      setTabs(tabs.map((tab) => (tab.id === blank.id ? { ...tab, slug } : tab)))
+      setActiveTab(blank.id)
+      return
+    }
+    const id = `tab-${Date.now()}`
+    setTabs([...tabs, { id, slug }])
+    setActiveTab(id)
+  }
+  const newTab = () => {
+    const id = `tab-${Date.now()}`
+    setTabs([...tabs, { id, slug: null }])
+    setActiveTab(id)
+    setArtifactsOpen(true)
+  }
+  const closeTab = (id: string) => {
+    const rest = tabs.filter((tab) => tab.id !== id)
+    setTabs(rest)
+    if (activeTab === id) setActiveTab(rest.at(-1)?.id ?? null)
+    // Nothing left to show: the column was the tabs.
+    if (rest.length === 0) {
+      setArtifactsOpen(false)
+      setArtifactsExpanded(false)
+    }
+  }
+  const closeArtifacts = () => {
+    setArtifactsOpen(false)
+    setArtifactsExpanded(false)
+  }
+
+  // Pages are fetched when the tree is on screen or when the column can open one.
   const documentsQuery = useQuery({
     queryKey: ['documents'],
     queryFn: api.listDocuments,
-    enabled: docsMode,
+    // The column can open a page too, and a tab strip is unreadable without the titles.
+    enabled: docsMode || artifactsOpen,
   })
   const openDocument = (slug: string) => navigate(`/doc/${encodeURIComponent(slug)}`)
   // A page is created before it is named. The name is typed in the editor, so the tree never
@@ -263,9 +321,6 @@ export function WorkbenchPage() {
     if (agentsMode && (routedAgentId || creatingAgent)) return
     setAgentDirty(false)
   }, [agentsMode, routedAgentId, creatingAgent])
-  const [artifactsOpen, setArtifactsOpen] = useState(false)
-  const [artifactsExpanded, setArtifactsExpanded] = useState(false)
-  const [artifactsWidth, setArtifactsWidth] = useState(480)
   const [composerHeight, setComposerHeight] = useState<number | null>(null)
   // A new chat is a blank page that owns no row yet: the model is picked before the
   // first message and only then does the conversation exist, the way LibreChat's
@@ -576,6 +631,41 @@ export function WorkbenchPage() {
     setNavCollapsed(false)
     if (!agentsMode) navigate('/agents')
   }
+
+  // A run that wrote a page hands it to the column. Only writes: a read is a question the run asked
+  // itself, and opening the page it read would move what somebody is looking at for no reason.
+  const lastCall = useRef<{ conversation: string | null; id: string | null }>({
+    conversation: null,
+    id: null,
+  })
+  // What the strip calls each tab: the page's title, or the last thing known about it while the
+  // list is loading. A slug is not a name.
+  const titles = new Map((documentsQuery.data?.items ?? []).map((page) => [page.slug, page.title]))
+  const strip: ArtifactTab[] = tabs.map((tab) => ({
+    id: tab.id,
+    label: tab.slug ? (titles.get(tab.slug) ?? tab.slug) : null,
+  }))
+
+  const said = messages.data?.items
+  useEffect(() => {
+    if (!activeId) return
+    const last = said?.length
+      ? [...said].reverse().find((item) => item.call?.name?.startsWith('document_'))
+      : undefined
+    const seen = lastCall.current
+    if (seen.conversation !== activeId) {
+      // Opening a conversation is not a run: whatever it already did is history. What it has not
+      // done yet is a call this effect never saw, which is why a conversation with no calls still
+      // has to be recorded — otherwise its first call is mistaken for history and never opens.
+      lastCall.current = { conversation: activeId, id: last?.id ?? null }
+      return
+    }
+    if (!last || seen.id === last.id) return
+    lastCall.current = { conversation: activeId, id: last.id }
+    if (!last.call || !WRITES.has(last.call.name)) return
+    const slug = writtenPage(last.content)
+    if (slug) openArtifact(slug)
+  }, [activeId, said])
 
   const openChatWorkspace = () => {
     if (agentsMode && agentDirty) {
@@ -1001,6 +1091,7 @@ export function WorkbenchPage() {
               aria-pressed={!agentsMode && !docsMode}
               onClick={() => {
                 if (agentsMode) openChatWorkspace()
+                else if (docsMode) navigate('/')
                 else setNavCollapsed(false)
               }}
             >
@@ -1330,9 +1421,17 @@ export function WorkbenchPage() {
                           // paragraph of machinery between a question and its answer.
                           <article key={segment[0].id} className="wb-msg wb-msg-tool">
                             {segment.length > 1 ? (
-                              <ToolTimeline messages={segment} pendingCallId={pending?.id} />
+                              <ToolTimeline
+                                messages={segment}
+                                pendingCallId={pending?.id}
+                                onOpenPage={openArtifact}
+                              />
                             ) : (
-                              <ToolCall message={segment[0]} pendingCallId={pending?.id} />
+                              <ToolCall
+                                message={segment[0]}
+                                pendingCallId={pending?.id}
+                                onOpenPage={openArtifact}
+                              />
                             )}
                           </article>
                         ) : segment.replacesThrough ? (
@@ -1500,7 +1599,7 @@ export function WorkbenchPage() {
         initialScope={scratchScope}
       />
 
-      {!agentsMode && artifactsOpen ? (
+      {!agentsMode && !docsMode && artifactsOpen ? (
         <>
           <div
             className="wb-resize"
@@ -1518,39 +1617,40 @@ export function WorkbenchPage() {
               )
             }}
           />
-          <aside
-            className="wb-artifacts"
-            style={artifactsExpanded ? undefined : { width: artifactsWidth }}
-          >
-            <div className="wb-artifacts-head">
-              <span className="wb-artifacts-title">{t('workbench.artifacts')}</span>
-              <div className="wb-artifacts-actions">
-                <IconButton
-                  label={
-                    artifactsExpanded
-                      ? t('workbench.restoreArtifacts')
-                      : t('workbench.maximizeArtifacts')
+          <ArtifactsPanel
+            width={artifactsWidth}
+            expanded={artifactsExpanded}
+            tabs={strip}
+            activeId={openTab?.id ?? null}
+            onActivate={setActiveTab}
+            onCloseTab={closeTab}
+            onNewTab={newTab}
+            onToggleExpanded={() => setArtifactsExpanded((expanded) => !expanded)}
+            onClose={closeArtifacts}
+            onOpenFull={
+              openTab?.slug
+                ? () => {
+                    // The page takes the window; the column was a way of looking at it from here.
+                    navigate(`/doc/${encodeURIComponent(openTab.slug!)}`)
                   }
-                  aria-pressed={artifactsExpanded}
-                  onClick={() => setArtifactsExpanded((expanded) => !expanded)}
-                >
-                  {artifactsExpanded ? <MinimizeIcon size={16} /> : <MaximizeIcon size={16} />}
-                </IconButton>
-                <IconButton
-                  label={t('workbench.collapseArtifacts')}
-                  onClick={() => {
-                    setArtifactsOpen(false)
-                    setArtifactsExpanded(false)
-                  }}
-                >
-                  <PanelRightIcon size={16} />
-                </IconButton>
-              </div>
-            </div>
-            <div className="wb-artifacts-body">
-              <p className="wb-hint">{t('workbench.artifactsEmpty')}</p>
-            </div>
-          </aside>
+                : undefined
+            }
+          >
+            {openTab?.slug ? (
+              <DocumentEditor
+                key={openTab.slug}
+                slug={openTab.slug}
+                variant="panel"
+                onSaved={() => undefined}
+              />
+            ) : (
+              <PagePicker
+                pages={documentsQuery.data?.items ?? []}
+                loading={documentsQuery.isPending}
+                onPick={openArtifact}
+              />
+            )}
+          </ArtifactsPanel>
         </>
       ) : null}
 
@@ -1928,4 +2028,61 @@ function ModelPicker({
         : null}
     </div>
   )
+}
+
+// The tabs beside a conversation survive a reload: what somebody was working on is not a transient,
+// and neither is which of the things they had open they were looking at.
+//
+// The value used to be a single slug. It is read as one when it does not parse as this shape, so a
+// browser that was open before tabs existed still finds its page.
+const ARTIFACT_KEY = 'facetivo.artifact'
+
+// What a tab holds on this side: a page, or nothing yet. The panel is handed a label instead,
+// because the strip should not have to know that a tab is a page.
+interface OpenTab {
+  id: string
+  slug: string | null
+}
+
+interface ArtifactState {
+  tabs: OpenTab[]
+  active: string | null
+}
+
+function restoreArtifacts(): ArtifactState {
+  try {
+    const stored = localStorage.getItem(ARTIFACT_KEY)
+    if (!stored) return { tabs: [], active: null }
+    if (!stored.startsWith('{')) return { tabs: [{ id: 'tab-0', slug: stored }], active: 'tab-0' }
+    const state = JSON.parse(stored) as Partial<ArtifactState>
+    const tabs = Array.isArray(state.tabs)
+      ? state.tabs.filter((tab): tab is OpenTab => Boolean(tab) && typeof tab.id === 'string')
+      : []
+    const active = tabs.some((tab) => tab.id === state.active) ? (state.active ?? null) : null
+    return { tabs, active: active ?? tabs[0]?.id ?? null }
+  } catch {
+    return { tabs: [], active: null }
+  }
+}
+
+function rememberArtifacts(tabs: OpenTab[], active: string | null): void {
+  try {
+    if (tabs.length === 0) localStorage.removeItem(ARTIFACT_KEY)
+    else localStorage.setItem(ARTIFACT_KEY, JSON.stringify({ tabs, active }))
+  } catch {
+    // A browser that refuses storage simply forgets; nothing here is a source of truth.
+  }
+}
+
+// The page tools that change a page, as opposed to the ones that only look at one.
+const WRITES = new Set(['document_write', 'document_edit', 'document_insert'])
+
+/** The slug a write answered with. A page created by a run was called without one. */
+function writtenPage(content: string): string | null {
+  try {
+    const payload = JSON.parse(content) as { slug?: unknown }
+    return typeof payload.slug === 'string' && payload.slug ? payload.slug : null
+  } catch {
+    return null
+  }
 }

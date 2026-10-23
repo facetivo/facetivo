@@ -18,10 +18,12 @@ import ToolCall from './ToolCall'
 export default function ToolTimeline({
   messages,
   pendingCallId,
+  onOpenPage,
 }: {
   messages: ChatMessage[]
   /** The parked call, if one of these is waiting on a person. */
   pendingCallId?: string | null
+  onOpenPage?: (slug: string) => void
 }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(true)
@@ -42,7 +44,12 @@ export default function ToolTimeline({
       {open ? (
         <div className="wb-steps-body">
           {messages.map((message) => (
-            <ToolCall key={message.id} message={message} pendingCallId={pendingCallId} />
+            <ToolCall
+              key={message.id}
+              message={message}
+              pendingCallId={pendingCallId}
+              onOpenPage={onOpenPage}
+            />
           ))}
         </div>
       ) : null}

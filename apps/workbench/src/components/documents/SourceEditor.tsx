@@ -109,14 +109,19 @@ export default function SourceEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // A change from outside — a discard, or a reload after a conflict — replaces the text without
-  // reporting it back, or the page would save what it had just loaded.
+  // A change from outside — a discard, a reload after a conflict, or a run editing the page —
+  // replaces the text without reporting it back, or the page would save what it had just loaded.
+  //
+  // It is applied as an *edit* rather than as `setValue`, and that is the whole difference Ctrl+Z
+  // cares about: `setValue` clears the undo stack, so a page rewritten while somebody was reading
+  // it would be a page they could not rewind. One edit of the whole document is one undo.
   useEffect(() => {
-    const model = editor.current?.getModel()
-    if (!model || model.getValue() === value) return
+    const instance = editor.current
+    const model = instance?.getModel()
+    if (!instance || !model || model.getValue() === value) return
     ours.current = true
-    model.setValue(value)
-    // The event is dispatched inside `setValue`, but a flag that survives one turn of the loop is
+    instance.executeEdits('external', [{ range: model.getFullModelRange(), text: value }])
+    // The event is dispatched inside the call, but a flag that survives one turn of the loop is
     // cheaper than betting on it.
     queueMicrotask(() => {
       ours.current = false

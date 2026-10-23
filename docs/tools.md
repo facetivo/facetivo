@@ -234,10 +234,14 @@ guess, and a result row is the one place that already knows what was called.
 
 The protocol exists end to end: schemas derived from each tool's Go input struct rather than
 hand-written, `tool_calls` reassembled from stream fragments, dispatch, a recorded row per call,
-and the result re-entering the transcript as a `tool` message. A turn runs up to eight steps.
+and the result re-entering the transcript as a `tool` message. A turn runs up to a thousand steps —
+model calls, not tool calls; one step can carry every call a model asked for at once. The number is
+a guard against a model that loops and sits far above what a question needs, because a limit a real
+question can reach is a limit that turns work away. A turn that spends it says so (`tool_budget`)
+rather than ending with its tool calls and no answer.
 
 `builtin` and `domain` are the two sources that exist. The harness brings `ask_user` and
-`tool_schema` always; the builtin context provider adds one optional tool, and four domains bring
+`tool_schema` always; the builtin context provider adds one optional tool, and five domains bring
 the rest:
 
 | Provider | Tools |
@@ -246,14 +250,26 @@ the rest:
 | `notes` | `note_put`, `note_search`, `note_forget` |
 | `datasources` | `datasource_list`, `datasource_schema`, `datasource_query` |
 | `datasets` | `dataset_list`, `dataset_describe`, `dataset_ask` |
+| `documents` | `document_list`, `document_read`, `document_write`, `document_edit`, `document_insert` |
 | `context` (builtin) | `context` |
+
+Pages are the domain where a run changes something a person keeps rather than answers a question.
+It is five verbs and no delete: what an editor does is look, read, write, correct and add, and a run
+that could remove a page or move one would be a run deciding the shape of somebody's tree.
+
+The verbs write the page's **draft**, not what it published: a run's text is text nobody has read
+yet, and the person it belongs to is the one who publishes it. The draft carries a write order
+(`seq`), and a write computed from an older number is refused instead of applied — so two writers
+never overwrite each other silently, and a page a run creates is created with an empty body and its
+content in the draft. For the pane, that arrival is an ordinary draft change, which is why an agent's
+edit is one Ctrl+Z. See `docs/document.md`.
 
 A name claimed twice is refused where it is claimed: the registry panics at registration rather
 than letting the later provider win, because a collision means two providers wrote the same verb.
 
 The deferred catalogue therefore has members and is used the way it was designed: `context`,
-`memory_*`, `note_*`, `datasource_*` and `dataset_*` are named by the prompt, made callable by one
-`tool_schema` read, and stay resident for eight turns — a conversation doing data work keeps the
+`memory_*`, `note_*`, `datasource_*`, `dataset_*` and `document_*` are named by the prompt, made
+callable by one `tool_schema` read, and stay resident for eight turns — a conversation doing data work keeps the
 data schemas and drops the note ones. Only the harness's two are offered with arguments from the
 first step.
 

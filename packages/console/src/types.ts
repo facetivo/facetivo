@@ -467,6 +467,8 @@ export interface DocumentDraft {
   title: string
   body: string
   baseVersion: number
+  /** The order of the writes to this draft, counting from 1: a newer number is newer text. */
+  seq: number
   updatedAt: string
 }
 

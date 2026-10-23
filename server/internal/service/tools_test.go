@@ -17,6 +17,7 @@ func testRegistry(t *testing.T) *ToolRegistry {
 		NoteTools(NewNoteService(nil)),
 		DataSourceTools(NewDataSourceService(nil, nil, nil)),
 		DatasetTools(NewDatasetService(nil, nil)),
+		DocumentTools(NewDocumentService(nil)),
 		ContextTools(),
 	)
 }
@@ -213,7 +214,7 @@ func TestTheToolListingIsInSourceOrder(t *testing.T) {
 	if len(listing) == 0 {
 		t.Fatal("the listing is empty")
 	}
-	providers := make([]string, 0, 5)
+	providers := make([]string, 0, 6)
 	seen := map[string]bool{}
 	for _, item := range listing {
 		if item.Name == "ask_user" || item.Name == "tool_schema" {
@@ -227,7 +228,7 @@ func TestTheToolListingIsInSourceOrder(t *testing.T) {
 			providers = append(providers, item.Provider)
 		}
 	}
-	if got := strings.Join(providers, ","); got != "memory,notes,datasources,datasets,context" {
+	if got := strings.Join(providers, ","); got != "memory,notes,datasources,datasets,documents,context" {
 		t.Fatalf("providers listed %s, want the registration order", got)
 	}
 	if !registry.SelectableTool("context") {

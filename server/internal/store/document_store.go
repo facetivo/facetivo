@@ -209,7 +209,7 @@ func textOr(value *string) string {
 	return *value
 }
 
-const draftColumns = `document_id, owner_id, title, body, base_version, updated_at`
+const draftColumns = `document_id, owner_id, title, body, base_version, seq, updated_at`
 
 func (s *Store) GetDocumentDraft(ctx context.Context, documentID, ownerID string) (*domain.DocumentDraft, error) {
 	row := s.db.QueryRowContext(ctx,
@@ -220,20 +220,58 @@ func (s *Store) GetDocumentDraft(ctx context.Context, documentID, ownerID string
 
 // SaveDocumentDraft is an upsert, not an insert: a draft is written over and over while somebody
 // types, and only the latest one is worth anything.
+//
+// `expected` is how the second writer is kept honest. Nil means "nobody else is writing this" — the
+// editor, where the person's keystrokes are the truth. Zero means "I read a page with no draft on
+// it": the insert only lands if that is still true. A number means "I read the draft at this seq",
+// and a write that arrives after another one is refused rather than applied over it.
 func (s *Store) SaveDocumentDraft(ctx context.Context, documentID, ownerID, title, body string,
-	baseVersion int64) (*domain.DocumentDraft, error) {
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO document_drafts (document_id, owner_id, title, body, base_version, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6)
+	baseVersion int64, expected *int64) (*domain.DocumentDraft, error) {
+	var expect any
+	if expected != nil {
+		expect = *expected
+	}
+	result, err := s.db.ExecContext(ctx, `
+		INSERT INTO document_drafts (document_id, owner_id, title, body, base_version, seq, updated_at)
+		VALUES ($1, $2, $3, $4, $5, 1, $6)
 		ON CONFLICT (document_id, owner_id) DO UPDATE SET
 			title        = EXCLUDED.title,
 			body         = EXCLUDED.body,
-			updated_at   = EXCLUDED.updated_at`,
-		documentID, ownerID, title, body, baseVersion, time.Now().UTC())
+			seq          = document_drafts.seq + 1,
+			updated_at   = EXCLUDED.updated_at
+		WHERE $7::bigint IS NULL OR document_drafts.seq = $7`,
+		documentID, ownerID, title, body, baseVersion, time.Now().UTC(), expect)
 	if err != nil {
 		return nil, fmt.Errorf("save draft: %w", err)
 	}
+	if affected, err := result.RowsAffected(); err == nil && affected == 0 {
+		return nil, ErrConflict
+	}
 	return s.GetDocumentDraft(ctx, documentID, ownerID)
+}
+
+// DocumentDraftsOf says which pages this person has an unfinished copy of. The tree marks them, and
+// a run asks before it reads a page: a page with a draft reads as the draft, not as what was
+// published.
+func (s *Store) DocumentDraftsOf(ctx context.Context, ownerID string) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT document_id FROM document_drafts WHERE owner_id = $1`, ownerID)
+	if err != nil {
+		return nil, fmt.Errorf("list drafts: %w", err)
+	}
+	defer rows.Close()
+	drafts := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan draft id: %w", err)
+		}
+		drafts[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list drafts: %w", err)
+	}
+	return drafts, nil
 }
 
 func (s *Store) DeleteDocumentDraft(ctx context.Context, documentID, ownerID string) error {
@@ -248,7 +286,7 @@ func (s *Store) DeleteDocumentDraft(ctx context.Context, documentID, ownerID str
 func scanDraft(row scanner) (*domain.DocumentDraft, error) {
 	var item domain.DocumentDraft
 	err := row.Scan(&item.DocumentID, &item.OwnerID, &item.Title, &item.Body, &item.BaseVersion,
-		&item.UpdatedAt)
+		&item.Seq, &item.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

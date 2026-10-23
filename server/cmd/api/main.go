@@ -111,14 +111,16 @@ func main() {
 	// boundary: this line is the inventory, and no tool reaches the model by being named in the
 	// prompt instead.
 	memory, notes := service.NewMemoryService(userStore), service.NewNoteService(userStore)
+	// Pages are built before the catalogue because a run may write one: the tools are the same
+	// service the editor calls, so what a conversation can change is what its reader could change.
+	documents := service.NewDocumentService(userStore)
 	toolset := service.NewToolRegistry(service.HarnessTools(),
 		service.MemoryTools(memory), service.NoteTools(notes),
 		service.DataSourceTools(datasources), service.DatasetTools(datasets),
-		service.ContextTools())
+		service.DocumentTools(documents), service.ContextTools())
 
 	conversations := service.NewConversationService(userStore, providers, toolset)
 	agents := service.NewAgentService(userStore, providers, toolset)
-	documents := service.NewDocumentService(userStore)
 
 
 	// A stream that dies leaves its reply half-written: the row was reserved when the

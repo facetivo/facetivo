@@ -545,6 +545,87 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
             self.wfile.flush()
             time.sleep(self.delay / 2)
+        elif (offers_tools and last_user.lower().startswith('page ')
+              and this_turn_wants_a_call(messages)):
+            # "page <title>" is a run writing a page: the deferred catalogue costs the schema call
+            # first, and the write is the same service the editor uses.
+            title = last_user[5:].strip() or 'Untitled page'
+            offered = {tool.get('function', {}).get('name') for tool in (body.get('tools') or [])}
+            if 'document_write' in offered:
+                # A model usually says what it is about to do before doing it, which is how one
+                # turn comes to have several pieces of text — the shape the client has to keep
+                # apart.
+                for piece in ['Writing the page. ']:
+                    chunk = {'choices': [{'delta': {'content': piece}}]}
+                    self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
+                    self.wfile.flush()
+                    time.sleep(self.delay)
+                call = {'name': 'document_write', 'arguments': json.dumps({
+                    'title': title,
+                    'body': '# %s\n\nWritten by a run, through a tool.\n' % title,
+                })}
+            else:
+                call = {'name': 'tool_schema', 'arguments': json.dumps({'name': 'document_write'})}
+            fragment = {
+                'index': 0,
+                'id': 'call_mock_' + call['name'],
+                'type': 'function',
+                'function': call,
+            }
+            chunk = {'choices': [{'delta': {'tool_calls': [fragment]}}]}
+            self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
+            self.wfile.flush()
+            time.sleep(self.delay)
+        elif (offers_tools and last_user.lower().startswith('edit ')
+              and this_turn_wants_a_call(messages)):
+            # "edit <slug>|<find>|<replace>": the surgical tool, written out rather than guessed,
+            # so the smoke test can say exactly what a replacement should do.
+            parts = last_user[5:].split('|')
+            slug = parts[0].strip()
+            find = parts[1] if len(parts) > 1 else ''
+            replacement = parts[2] if len(parts) > 2 else ''
+            offered = {tool.get('function', {}).get('name') for tool in (body.get('tools') or [])}
+            if 'document_edit' in offered:
+                call = {'name': 'document_edit', 'arguments': json.dumps({
+                    'slug': slug, 'find': find, 'replace': replacement})}
+            else:
+                call = {'name': 'tool_schema', 'arguments': json.dumps({'name': 'document_edit'})}
+            fragment = {
+                'index': 0,
+                'id': 'call_mock_' + call['name'],
+                'type': 'function',
+                'function': call,
+            }
+            chunk = {'choices': [{'delta': {'tool_calls': [fragment]}}]}
+            self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
+            self.wfile.flush()
+            time.sleep(self.delay)
+        elif (offers_tools and last_user.lower().startswith('insert ')
+              and this_turn_wants_a_call(messages)):
+            # "insert <slug>|<after>|<text>": an empty anchor is the end of the page, which is the
+            # other half of the tool and the half a model reaches for most.
+            parts = last_user[7:].split('|')
+            slug = parts[0].strip()
+            after = parts[1] if len(parts) > 1 else ''
+            text = '|'.join(parts[2:]) if len(parts) > 2 else ''
+            args = {'slug': slug, 'text': text}
+            if after.strip():
+                args['after'] = after
+            offered = {tool.get('function', {}).get('name') for tool in (body.get('tools') or [])}
+            if 'document_insert' in offered:
+                call = {'name': 'document_insert', 'arguments': json.dumps(args)}
+            else:
+                call = {'name': 'tool_schema', 'arguments': json.dumps({'name': 'document_insert'})}
+            fragment = {
+                'index': 0,
+                'id': 'call_mock_' + call['name'],
+                'type': 'function',
+                'function': call,
+            }
+            chunk = {'choices': [{'delta': {'tool_calls': [fragment]}}]}
+            self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
+            self.wfile.flush()
+            time.sleep(self.delay)
         elif (offers_tools and last_user.lower().startswith('db ')
               and this_turn_wants_a_call(messages)):
             # A statement somebody typed after "db": the model would write its own, and this is

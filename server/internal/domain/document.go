@@ -82,6 +82,10 @@ type DocumentDraft struct {
 	Body       string `json:"body"`
 	// BaseVersion is the published version this draft was started from, so publishing can tell an
 	// edit that sat on top of an old page from one that is current.
-	BaseVersion int64     `json:"baseVersion"`
-	UpdatedAt   time.Time `json:"updatedAt"`
+	BaseVersion int64 `json:"baseVersion"`
+	// Seq is the order of the writes to this draft, counting from 1. A writer that read the draft
+	// at one number and writes at a later one is writing over somebody else's change, so it is
+	// refused instead of applied.
+	Seq       int64     `json:"seq"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
