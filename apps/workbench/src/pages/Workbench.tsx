@@ -339,6 +339,10 @@ export function WorkbenchPage() {
   // question id, which reopens the panel by itself when a different question arrives.
   const [hiddenQuestion, setHiddenQuestion] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  // Whether the transcript is pinned to its newest line. A reader at the bottom is reading what is
+  // arriving and should be carried along with it; a reader who has scrolled up is reading something
+  // else, and moving their page out from under them is the one thing an arriving reply must not do.
+  const atBottom = useRef(true)
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const composerBoxRef = useRef<HTMLDivElement>(null)
   const abortRef = useRef<AbortController | null>(null)
@@ -499,10 +503,20 @@ export function WorkbenchPage() {
     setDraftEffort(pick.model.reasoningEfforts[0] ?? '')
   }, [activeId, choices, conversations.data, draftModel])
 
+  // The transcript follows the reply while the reply is being written, and only while the reader is
+  // at the bottom of it. Keyed on `liveSteps` rather than on the answer's text because a step can
+  // spend a minute thinking before it says anything: the height grows on the working-out too, and a
+  // reader left behind by it is watching a frozen screen with a caret somewhere below the fold.
   useEffect(() => {
     const node = scrollRef.current
-    if (node) node.scrollTop = node.scrollHeight
-  }, [messages.data, streaming])
+    if (!node || !atBottom.current) return
+    node.scrollTop = node.scrollHeight
+  }, [messages.data, liveSteps])
+
+  // Another conversation opens at its own end, whatever the last one was being read at.
+  useEffect(() => {
+    atBottom.current = true
+  }, [activeId])
 
   // A narrow window must not leave the panel wider than its share allows.
   useEffect(() => {
@@ -717,6 +731,9 @@ export function WorkbenchPage() {
     conversationId: string,
     run: (onEvent: (event: StreamEvent) => void, signal: AbortSignal) => Promise<void>,
   ) => {
+    // Sending is the reader asking for what comes next, so it wins over having scrolled up: the
+    // answer they asked for is the one thing they are waiting to see.
+    atBottom.current = true
     setLiveSteps([{ reasoning: '', text: '' }])
     setReasoningSeconds(0)
     setCompacting(false)
@@ -949,6 +966,11 @@ export function WorkbenchPage() {
   const latestReply = [...transcript].reverse().find((message) => message.role === 'assistant')?.id
 
   const pending = messages.data?.pending ?? null
+  // Whether the turn is over is the server's answer, not the client's guess: `turn` is `idle` only
+  // when nothing is being written and nothing is waiting on a person. `sending` covers the one
+  // window the server cannot see from here — a request that has left this tab but has not opened a
+  // row yet — and nothing else.
+  const turnInFlight = sending || (messages.data?.turn ?? 'idle') !== 'idle'
   const composerReady = Boolean(current?.model)
 
   // A textarea does not grow with its text on its own: past `rows` it scrolls, which leaves the
@@ -1372,7 +1394,16 @@ export function WorkbenchPage() {
 
         {activeId ? (
           <>
-            <div className="wb-scroll" ref={scrollRef}>
+            <div
+              className="wb-scroll"
+              ref={scrollRef}
+              onScroll={(event) => {
+                const node = event.currentTarget
+                // A line of slack: a rounding error or a trackpad that stopped a pixel short is
+                // still the bottom as far as the reader is concerned.
+                atBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 32
+              }}
+            >
               <div className="wb-thread">
                 {messages.isPending ? (
                   <div className="wb-blank">
@@ -1479,7 +1510,8 @@ export function WorkbenchPage() {
                                 squeezed into a two-word bubble. */}
                             {segment.role === 'assistant' &&
                             segment.content.trim() &&
-                            segment === replyOf(pair) ? (
+                            segment === replyOf(pair) &&
+                            !(index === pairs.length - 1 && turnInFlight) ? (
                               <MessageActions
                                 message={segment}
                                 latest={segment.id === latestReply}
@@ -1642,6 +1674,13 @@ export function WorkbenchPage() {
                 slug={openTab.slug}
                 variant="panel"
                 onSaved={() => undefined}
+                // A page that failed to read its data is the one thing the agent cannot see for
+                // itself. The reader can: the failure lands in the composer as a message they
+                // send, so it is their report and their decision, not telemetry.
+                onSendToAgent={(text) => {
+                  setDraft(text)
+                  requestAnimationFrame(() => composerRef.current?.focus())
+                }}
               />
             ) : (
               <PagePicker

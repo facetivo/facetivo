@@ -94,8 +94,17 @@ func (a *API) handleListMessages(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
+	// Whether the turn is still open is not in the rows: every finished step is `complete`, so the
+	// transcript of a turn in progress reads like a turn that ended. The client needs the fact
+	// itself — a rating row belongs under the reply, and a reply that is still being written has no
+	// end to put it under.
+	turn, err := a.conversations.TurnState(r.Context(), actorFrom(r.Context()), conversationID)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
 	httpx.JSON(w, http.StatusOK, map[string]any{
-		"items": items, "pending": pending, "context": context,
+		"items": items, "pending": pending, "context": context, "turn": turn,
 	})
 }
 

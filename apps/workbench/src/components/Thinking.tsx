@@ -28,6 +28,7 @@ const Thinking = ({ text, active, elapsed, stalled }: ThinkingProps) => {
   const { t } = useI18n()
   const [open, setOpen] = useState(true)
   const touched = useRef(false)
+  const body = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     // It follows the answer, not the clock: open while the work is still arriving, shut the
@@ -37,6 +38,15 @@ const Thinking = ({ text, active, elapsed, stalled }: ThinkingProps) => {
     if (touched.current) return
     setOpen(active)
   }, [active])
+
+  useEffect(() => {
+    // The block is capped and scrolls inside itself, so the transcript cannot carry the reader
+    // along: while the work is arriving, the newest line is the one being written, and it has to
+    // be the one on screen. Once it has stopped it is history, and the block stays where it was.
+    const node = body.current
+    if (!node || !active) return
+    node.scrollTop = node.scrollHeight
+  }, [text, active])
 
   if (!text.trim()) return null
 
@@ -65,7 +75,11 @@ const Thinking = ({ text, active, elapsed, stalled }: ThinkingProps) => {
         ) : null}
         <ChevronRightIcon size={13} />
       </button>
-      {open ? <div className="wb-think-body">{text}</div> : null}
+      {open ? (
+        <div className="wb-think-body" ref={body}>
+          {text}
+        </div>
+      ) : null}
     </div>
   )
 }

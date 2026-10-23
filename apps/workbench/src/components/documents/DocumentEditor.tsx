@@ -40,6 +40,7 @@ export default function DocumentEditor({
   slug,
   onSaved,
   variant = 'page',
+  onSendToAgent,
 }: {
   slug: string
   onSaved: (doc: Document) => void
@@ -47,6 +48,8 @@ export default function DocumentEditor({
   // column beside a conversation. It changes the chrome's padding and nothing else — how many
   // surfaces fit is measured, because a panel can be dragged and maximized.
   variant?: 'page' | 'panel'
+  /** Where a page's runtime failure goes, when its reader decides the agent should see it. */
+  onSendToAgent?: (text: string) => void
 }) {
   const { t, relative, dateTime } = useI18n()
   const { choice } = useTheme()
@@ -379,7 +382,11 @@ export default function DocumentEditor({
   // rendering and two rooms to put it in.
   const content = (
     <Suspense fallback={null}>
-      {format === 'html' ? <HtmlPane slug={slug} text={shown} /> : <Markdown text={shown} />}
+      {format === 'html' ? (
+        <HtmlPane slug={slug} text={shown} onSendToAgent={onSendToAgent} />
+      ) : (
+        <Markdown text={shown} />
+      )}
     </Suspense>
   )
 

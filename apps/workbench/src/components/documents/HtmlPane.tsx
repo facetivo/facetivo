@@ -45,7 +45,16 @@ function allow(slug: string): void {
   }
 }
 
-export default function HtmlPane({ slug, text }: { slug: string; text: string }) {
+export default function HtmlPane({
+  slug,
+  text,
+  onSendToAgent,
+}: {
+  slug: string
+  text: string
+  /** Where a failure of this page goes when the reader decides the agent should hear about it. */
+  onSendToAgent?: (text: string) => void
+}) {
   const { t } = useI18n()
   const { choice } = useTheme()
   const needs = useMemo(() => inspectMarkup(text), [text])
@@ -59,7 +68,15 @@ export default function HtmlPane({ slug, text }: { slug: string; text: string })
   }, [slug])
 
   if (live) {
-    return <ScriptedDocument text={text} title={t('docs.scriptsFrame')} theme={choice} />
+    return (
+      <ScriptedDocument
+        text={text}
+        title={t('docs.scriptsFrame')}
+        theme={choice}
+        slug={slug}
+        onSendToAgent={onSendToAgent}
+      />
+    )
   }
 
   // A handler is code, so it is disclosed as code. Styling is not, and saying "runs code" about a

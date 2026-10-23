@@ -334,6 +334,21 @@ after: the same characters read the two ways are two different pages. A markdown
 ` + "```chart" + ` fence — a question for a dataset, with the drawing named — and it is drawn in the page
 and in the conversation both.
 
+An html page can ask for live data while its reader has it running:
+
+    const answer = await facetivo.ask('shop-orders-pg', { select: [...] })
+    // { columns, rows, rowCount, truncated, elapsedMs }
+
+The question is the tree a ` + "`chart`" + ` fence carries and the answer is the answer that fence gets, which
+is what lets a page do what a fence cannot: a filter that asks again when it changes, rather than a
+drawing of what the numbers were on the day the page was written. It runs as whoever is reading —
+the page holds no credential, and an ask for what they may not see comes back as an ` + "`Error`" + ` carrying a
+` + "`code`" + `. The frame is sealed the same way: it may load a script from a CDN, and it cannot fetch
+anything else, submit a form, open a window, or reach the application it sits in.
+
+Only a page its reader has let run can ask, and the first look at an html page is its markup: write
+it so the page already says something before the first answer arrives.
+
 What you write happens immediately — there is no proposal to accept. It lands in the page's own
 editor as an edit, so its owner can take it back with Ctrl+Z the way they take back typing, and it
 stays a draft until they publish it. Ask when a page could reasonably go two ways: one question costs

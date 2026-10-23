@@ -44,6 +44,7 @@ import type {
   RoleInfo,
   TestDataSourcePayload,
   ToolInfo,
+  TurnState,
   UpdateDataSourcePayload,
   UpdateGroupPayload,
   UpdateProviderPayload,
@@ -500,9 +501,12 @@ export const api = {
     request<void>(`/conversations/${id}${toQuery({ version })}`, { method: 'DELETE' }),
 
   listMessages: (id: string) =>
-    request<{ items: ChatMessage[]; pending: PendingQuestion | null; context: ChatContext }>(
-      `/conversations/${id}/messages`,
-    ),
+    request<{
+      items: ChatMessage[]
+      pending: PendingQuestion | null
+      context: ChatContext
+      turn: TurnState
+    }>(`/conversations/${id}/messages`),
 
   // 1 up, -1 down, 0 withdrawn. The response is empty: the page already drew the choice.
   rateMessage: (id: string, rating: number) =>

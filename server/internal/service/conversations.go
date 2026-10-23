@@ -386,6 +386,20 @@ func ErrorCode(err error) string {
 	return upstreamCode(err)
 }
 
+// TurnState says whether this conversation is between turns, producing, or parked on a question.
+//
+// It travels with the transcript because the transcript cannot answer it: a step that finished
+// leaves a `complete` row, so a turn in its fifth step and a turn that is over look the same from
+// the rows a reader is shown. A client that guesses from what it can see puts a rating row under a
+// step that turned out not to be the reply — which is what a resumed turn looks like.
+func (s *ConversationService) TurnState(ctx context.Context, actor *domain.User, id string) (string, error) {
+	conversation, err := s.Get(ctx, actor, id)
+	if err != nil {
+		return "", err
+	}
+	return s.store.TurnState(ctx, conversation.ID)
+}
+
 // PendingQuestion is the question a conversation is waiting on, in the shape the tool
 // returned. The client renders it; the answer arrives as the next message.
 func (s *ConversationService) PendingQuestion(ctx context.Context, actor *domain.User,
@@ -946,7 +960,7 @@ func (s *ConversationService) runTool(ctx context.Context, rt ToolRuntime, conve
 	value, err := tool.Invoke(withRuntime(ctx, rt), json.RawMessage(call.Arguments))
 	if err != nil {
 		// The model asked for something the tool does not do; it gets to read that and retry.
-		content, _ := json.Marshal(map[string]string{"error": err.Error()})
+		content, _ := toolFailure(err)
 		return s.finishTool(ctx, conversationID, recorded.ID, string(content),
 			domain.ToolFailed, "tool_error")
 	}
@@ -996,6 +1010,23 @@ func (s *ConversationService) discard(ctx context.Context, assistant *domain.Mes
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	_ = s.store.DeleteStreamingMessage(ctx, assistant.ID, assistant.Version)
+}
+
+// toolFailure is what a failed call hands back, in the shape the model can act on.
+//
+// The sentence alone answers "what is wrong" and loses "where": a question refused in three places
+// comes back as the same sentence three times, and the paths — `where[2]` — are the half that says
+// which clause to fix. They travel as `fields`, the same map a form gets, because a model repairing
+// a tree needs the position and not only the rule.
+func toolFailure(err error) ([]byte, error) {
+	var apiErr *httpx.Error
+	if errors.As(err, &apiErr) && len(apiErr.Fields) > 0 {
+		return json.Marshal(struct {
+			Error  string            `json:"error"`
+			Fields map[string]string `json:"fields"`
+		}{Error: err.Error(), Fields: apiErr.Fields})
+	}
+	return json.Marshal(map[string]string{"error": err.Error()})
 }
 
 // upstreamCode maps a provider failure onto the protocol's stable code, so a client

@@ -264,7 +264,7 @@ export default function MessageActions({
         <button
           type="button"
           className="wb-msg-action"
-          data-active={message.feedback === 1 ? true : undefined}
+          data-active={message.feedback === 1 ? 'up' : undefined}
           aria-pressed={message.feedback === 1}
           title={t('workbench.rateUp')}
           aria-label={t('workbench.rateUp')}
@@ -275,7 +275,7 @@ export default function MessageActions({
         <button
           type="button"
           className="wb-msg-action"
-          data-active={message.feedback === -1 ? true : undefined}
+          data-active={message.feedback === -1 ? 'down' : undefined}
           aria-pressed={message.feedback === -1}
           title={t('workbench.rateDown')}
           aria-label={t('workbench.rateDown')}

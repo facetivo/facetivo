@@ -38,8 +38,18 @@ export const FRAME_BRIDGE = `
       slot.resolve(message.answer);
       return;
     }
-    var error = new Error(message.message || 'that data could not be read');
+    // A refusal says where as well as what: telling a page that some fields need attention leaves
+    // it pointing at nothing, while naming the clause it built wrong is something it can show.
+    // The paths ride on the error too, so a page that only logs err.message still reads them.
+    var fields = message.fields || {};
+    var reasons = Object.keys(fields).sort().map(function (at) {
+      return at + ': ' + fields[at];
+    });
+    var text = message.message || 'that data could not be read';
+    if (reasons.length) text += ' ' + reasons.join('; ');
+    var error = new Error(text);
     error.code = message.code || 'failed';
+    error.fields = fields;
     slot.reject(error);
   }
 
@@ -116,12 +126,16 @@ export function openBridge(
         const answer = await ask(message.dataset, message.question)
         port.postMessage({ type: 'answer', id: message.id, ok: true, answer })
       } catch (error) {
+        const failure = error as { code?: string; message?: string; fields?: Record<string, string> }
         port.postMessage({
           type: 'answer',
           id: message.id,
           ok: false,
-          code: (error as { code?: string }).code ?? 'failed',
-          message: error instanceof Error ? error.message : String(error),
+          code: failure.code ?? 'failed',
+          message: failure.message ?? String(error),
+          // The per-field reasons travel with the refusal: they name the clause, and the page is
+          // the only thing that knows what it built.
+          fields: failure.fields ?? {},
         })
       }
     })()

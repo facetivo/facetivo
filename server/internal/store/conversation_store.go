@@ -191,6 +191,27 @@ func (s *Store) Messages(ctx context.Context, conversationID string) ([]domain.M
 	return items, rows.Err()
 }
 
+// TurnState is what this conversation is doing right now. It cannot be read off the transcript:
+// every finished step leaves a `complete` row of its own, so a turn in its fifth step looks as
+// settled as one that is over, and the step still running is exactly the row the transcript leaves
+// out. Only the two things that are not rows — a reply being written, a call waiting on a person —
+// say that the turn is still open.
+func (s *Store) TurnState(ctx context.Context, conversationID string) (string, error) {
+	var state string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT CASE
+		         WHEN EXISTS (SELECT 1 FROM messages
+		                      WHERE conversation_id = $1 AND status = 'streaming') THEN 'running'
+		         WHEN EXISTS (SELECT 1 FROM tool_calls
+		                      WHERE conversation_id = $1 AND status = 'awaiting_input') THEN 'parked'
+		         ELSE 'idle'
+		       END`, conversationID).Scan(&state)
+	if err != nil {
+		return "", fmt.Errorf("read turn state: %w", err)
+	}
+	return state, nil
+}
+
 func (s *Store) GetMessage(ctx context.Context, id string) (*domain.Message, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT `+messageColumns+` FROM messages WHERE id = $1`, id)
 	return scanMessage(row)

@@ -60,9 +60,10 @@ data: <single-line JSON>\n
 - `data` is always **one line** of JSON. Multi-line `data:` joining is not used and
   clients need not implement it.
 - `id:` is not sent, but clients must tolerate it (ignore unknown fields).
-- A comment frame `: ping` is the heartbeat and **is not an event**; clients must skip
-  every line starting with `:`. Nothing sends one yet — a long tool call is the case that
-  will need it, since a reverse proxy idles out around 60 seconds.
+- A comment frame `: keep-alive` is the heartbeat and **is not an event**; clients must skip
+  every line starting with `:`. The server writes one every 15 seconds while a turn is open,
+  because a reverse proxy idles a connection out around 60 seconds and a model that is
+  thinking says nothing for longer than that.
 
 ## 4. Events
 
@@ -278,7 +279,22 @@ Note the semantic edge: the sweeper finalises a reply after 2 minutes of silence
 stream that really stopped that long reconnects to a finalised `partial`, not to a
 draft that can still be appended to.
 
-## 12. Client state machine
+## 12. Reading whether the turn is open
+
+`GET /conversations/{id}/messages` answers with `{ items, pending, context, turn }`.
+
+`turn` is `idle`, `running`, or `parked`, and it is not derivable from `items`: every finished
+step leaves a `complete` row of its own, so a turn in its fifth step looks as settled as a turn
+that ended — and the step that is still running is exactly the row the transcript leaves out.
+
+Anything drawn per reply needs it. A rating row belongs under the answer, and while the run is
+still going the last row is a step, not the answer: a client that guesses from what it can see
+puts that row in the middle of a reply. A resumed turn is where the guess fails visibly, because
+the step before the answer stays last for the whole time the rest is streaming.
+
+`pending` is the same fact with the question attached: it is what `parked` means.
+
+## 13. Client state machine
 
 ```
 idle ──send──▶ pending ──message.start──▶ streaming ──done──▶ settled
@@ -297,7 +313,7 @@ idle ──send──▶ pending ──message.start──▶ streaming ──do
   `error.message`, and refetch the transcript in the background.
 - User abort: takes the `failed` branch without the error toast, and refetches too.
 
-## 13. Wire examples
+## 14. Wire examples
 
 A reply:
 
@@ -332,7 +348,7 @@ event: error
 data: {"code":"upstream_unavailable","message":"dial tcp 127.0.0.1:9911: connect: connection refused","retryable":true}
 ```
 
-## 14. Today
+## 15. Today
 
 What a reply is: offsets handed out in one transaction (`BeginTurn`), text flushed to
 `message_chunks` every 250ms/2KB, then compacted into the row. `messages.version` is the
@@ -349,11 +365,11 @@ Two entry points, one shape: `handleSendMessage` and `handleSkipQuestion` both h
 Usage is stored rather than streamed — the endpoint's `usage` chunk becomes columns on the
 reply row and the client reads them back with the message.
 
-Not yet: `message.start`, the `usage` event, the heartbeat, cancelling by message id,
-`client_message_id` (idempotency, §10), and the §12 client state machine separating `pending`
+Not yet: `message.start`, the `usage` event, cancelling by message id,
+`client_message_id` (idempotency, §10), and the §13 client state machine separating `pending`
 from `streaming`.
 
-## 15. Non-goals for v1
+## 16. Non-goals for v1
 
 - Streaming structures for tool calls / function calling
 - More than one candidate reply per user message (`n > 1`) and branching
