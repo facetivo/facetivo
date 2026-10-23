@@ -39,14 +39,26 @@ const DRAFT_MS = 1200
 export default function DocumentEditor({
   slug,
   onSaved,
+  variant = 'page',
 }: {
   slug: string
   onSaved: (doc: Document) => void
+  // Where the page is being shown, not what it is: `page` is the whole window, `panel` is the
+  // column beside a conversation. It changes the chrome's padding and nothing else — how many
+  // surfaces fit is measured, because a panel can be dragged and maximized.
+  variant?: 'page' | 'panel'
 }) {
   const { t, relative, dateTime } = useI18n()
   const { choice } = useTheme()
   const client = useQueryClient()
-  const page = useQuery({ queryKey: ['document', slug], queryFn: () => api.getDocument(slug) })
+  // Polled rather than pushed: a page can be written from somewhere else — a run editing it, another
+  // tab — and a pane that shows a copy of what the page was when it was opened is a pane that lies.
+  // The day this is too much traffic, this line becomes an event stream and nothing else changes.
+  const page = useQuery({
+    queryKey: ['document', slug],
+    queryFn: () => api.getDocument(slug),
+    refetchInterval: 3000,
+  })
 
   const [title, setTitle] = useState('')
   // How the body is read. It is decided when the page is made and never afterwards: the same
@@ -89,15 +101,62 @@ export default function DocumentEditor({
   // Both of the wider rooms drop the source pane; they differ in which copy of the page they show.
   const roomy = reading || previewing
   const panes = useRef<HTMLDivElement>(null)
+  const watch = useRef<ResizeObserver | null>(null)
   const dragging = useRef(false)
+  // Two surfaces need two readable columns. Below this the editor gets the whole box and the
+  // preview is one click away, which is the only honest layout for a 480px column — and a column
+  // that has been dragged wider gets the split back on its own.
+  const [roomForTwo, setRoomForTwo] = useState(true)
+
+  // What the editor last took from the server. Polling hands back the same page over and over, and
+  // an effect keyed on the object would reset what somebody is typing every three seconds.
+  //
+  // A draft has its own order (`seq`) because a run writes there rather than publishing: a page that
+  // only ever changed in its draft would look unchanged by `version` alone, and the pane would sit
+  // on text nobody is writing any more.
+  const applied = useRef<{ id: string; version: number; draftSeq: number } | null>(null)
+
+  // A callback ref, not an effect: the first render is the loading shell, and a `useEffect` would
+  // have attached the watcher to a node that is replaced the moment the page arrives — leaving the
+  // layout stuck on whatever it guessed. Whichever `<main>` is on screen is watched.
+  const attachRoot = useCallback((node: HTMLElement | null) => {
+    watch.current?.disconnect()
+    if (!node) return
+    const observer = new ResizeObserver(([entry]) => {
+      setRoomForTwo(entry.contentRect.width >= 720)
+    })
+    observer.observe(node)
+    watch.current = observer
+  }, [])
+
+  useEffect(() => () => watch.current?.disconnect(), [])
 
   useEffect(() => {
     const loaded = page.data?.document
     if (!loaded) return
+    const draftSeq = page.data?.draft?.seq ?? 0
+    const seen = applied.current
+    // Nothing moved. Versions and seqs only go up, so an answer that is older than what is on
+    // screen is a poll that started before the write it would undo.
+    if (seen && seen.id === loaded.id && loaded.version === seen.version && draftSeq === seen.draftSeq) {
+      return
+    }
+    if (seen && seen.id === loaded.id && loaded.version < seen.version) return
+
+    // Somebody is typing this page and it changed underneath them. Their text is not thrown away
+    // and the newer text is not hidden either: it is a conflict, which has a way out in each
+    // direction. (The server arbitrates the writes; this is about what the pane shows.)
+    if (seen && seen.id === loaded.id && dirty.current) {
+      applied.current = { id: loaded.id, version: loaded.version, draftSeq }
+      setState('conflict')
+      return
+    }
+
     // An unfinished copy wins: opening a page is coming back to where you were, not to the last
     // thing you published.
     const unfinished = page.data?.draft ?? null
     const shown = unfinished ?? loaded
+    applied.current = { id: loaded.id, version: loaded.version, draftSeq }
     setTitle(shown.title)
     setPreview(shown.body)
     text.current = shown.body
@@ -289,10 +348,10 @@ export default function DocumentEditor({
     chooseMode('read')
   }
 
-  if (page.isPending) return <main className="wb-doc" />
+  if (page.isPending) return <main className="wb-doc" ref={attachRoot} />
   if (page.isError) {
     return (
-      <main className="wb-doc">
+      <main className="wb-doc" ref={attachRoot}>
         <p className="wb-doc-missing">{t('docs.missing')}</p>
       </main>
     )
@@ -325,7 +384,7 @@ export default function DocumentEditor({
   )
 
   return (
-    <main className="wb-doc">
+    <main className="wb-doc" data-variant={variant} ref={attachRoot}>
       <header className="wb-doc-head" data-mode={mode}>
         {roomy ? (
           <h1 className="wb-doc-read-title">{title || t('docs.untitled')}</h1>
@@ -396,7 +455,7 @@ export default function DocumentEditor({
         {/* Giving up the edit keeps the draft; it only stops being the thing in front of you.
             Without it the reading room would be reachable only by publishing, which would make
             "let me look at the published page" a decision about the draft. */}
-        {reading ? null : (
+        {reading || !roomForTwo ? null : (
           <button
             type="button"
             className="wb-doc-quit"
@@ -433,7 +492,7 @@ export default function DocumentEditor({
         <div
           className="wb-doc-panes"
           ref={panes}
-          style={{ gridTemplateColumns: `${split}fr 5px ${100 - split}fr` }}
+          style={{ gridTemplateColumns: roomForTwo ? `${split}fr 5px ${100 - split}fr` : '1fr' }}
         >
           <Suspense fallback={<div className="wb-doc-editor" />}>
             <SourceEditor
@@ -444,20 +503,22 @@ export default function DocumentEditor({
               format={format}
             />
           </Suspense>
-          <div
-            className="wb-doc-split"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={t('docs.split')}
-            aria-valuenow={split}
-            aria-valuemin={20}
-            aria-valuemax={80}
-            onPointerDown={startSplit}
-            onPointerMove={moveSplit}
-            onPointerUp={endSplit}
-            onPointerCancel={endSplit}
-          />
-          <div className="wb-doc-preview">{content}</div>
+          {roomForTwo ? (
+            <div
+              className="wb-doc-split"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t('docs.split')}
+              aria-valuenow={split}
+              aria-valuemin={20}
+              aria-valuemax={80}
+              onPointerDown={startSplit}
+              onPointerMove={moveSplit}
+              onPointerUp={endSplit}
+              onPointerCancel={endSplit}
+            />
+          ) : null}
+          {roomForTwo ? <div className="wb-doc-preview">{content}</div> : null}
         </div>
       )}
     </main>

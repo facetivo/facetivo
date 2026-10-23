@@ -176,11 +176,87 @@ func (s *DocumentService) SaveDraft(ctx context.Context, actor *domain.User, slu
 			"body": fmt.Sprintf("a page is at most %d characters", maxDocumentBodyRunes),
 		})
 	}
-	draft, err := s.store.SaveDocumentDraft(ctx, doc.ID, actor.ID, title, body, doc.Version)
+	draft, err := s.store.SaveDocumentDraft(ctx, doc.ID, actor.ID, title, body, doc.Version, nil)
 	if err != nil {
 		return nil, translateDocument(err)
 	}
 	return draft, nil
+}
+
+// WorkingCopy is the text a page is being read or written *now*: the draft when there is one, and
+// what was published when there is not. A run works here rather than on the page, because a change
+// nobody has read yet is a draft — the person it belongs to is the one who publishes.
+type WorkingCopy struct {
+	Slug   string
+	Title  string
+	Body   string
+	Format domain.DocumentFormat
+	// Version is the published version this copy sits on top of.
+	Version int64
+	// Seq is the draft's write order, or 0 when the copy is the published page — which is also the
+	// number a writer sends back to say "I read a page that had no draft on it".
+	Seq   int64
+	Draft bool
+}
+
+func (s *DocumentService) WorkingCopy(ctx context.Context, actor *domain.User,
+	slug string) (*WorkingCopy, error) {
+	doc, err := s.Get(ctx, actor, slug)
+	if err != nil {
+		return nil, err
+	}
+	working := &WorkingCopy{
+		Slug:    doc.Slug,
+		Title:   doc.Title,
+		Body:    doc.Body,
+		Format:  doc.Format,
+		Version: doc.Version,
+	}
+	draft, err := s.store.GetDocumentDraft(ctx, doc.ID, actor.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return working, nil
+	}
+	if err != nil {
+		return nil, translateDocument(err)
+	}
+	working.Title, working.Body, working.Seq, working.Draft = draft.Title, draft.Body, draft.Seq, true
+	return working, nil
+}
+
+// WriteWorkingCopy writes the draft, not the page. `expectSeq` is the number the caller read: 0 for
+// "there was no draft", the draft's seq otherwise. A write that arrives after another one is a
+// conflict rather than an overwrite, so a run that read a page and then lost a race is told, instead
+// of quietly reverting what somebody typed in between.
+func (s *DocumentService) WriteWorkingCopy(ctx context.Context, actor *domain.User, slug,
+	title, body string, expectSeq int64) (*WorkingCopy, error) {
+	doc, err := s.Get(ctx, actor, slug)
+	if err != nil {
+		return nil, err
+	}
+	title = strings.TrimSpace(title)
+	if len([]rune(title)) > maxDocumentTitleRunes {
+		return nil, httpx.ValidationError(map[string]string{
+			"title": fmt.Sprintf("a title is at most %d characters", maxDocumentTitleRunes),
+		})
+	}
+	if len([]rune(body)) > maxDocumentBodyRunes {
+		return nil, httpx.ValidationError(map[string]string{
+			"body": fmt.Sprintf("a page is at most %d characters", maxDocumentBodyRunes),
+		})
+	}
+	draft, err := s.store.SaveDocumentDraft(ctx, doc.ID, actor.ID, title, body, doc.Version, &expectSeq)
+	if err != nil {
+		return nil, translateDocument(err)
+	}
+	return &WorkingCopy{
+		Slug: doc.Slug, Title: draft.Title, Body: draft.Body, Format: doc.Format,
+		Version: doc.Version, Seq: draft.Seq, Draft: true,
+	}, nil
+}
+
+// DraftsOf says which pages this person has an unfinished copy of, by page id.
+func (s *DocumentService) DraftsOf(ctx context.Context, actor *domain.User) (map[string]bool, error) {
+	return s.store.DocumentDraftsOf(ctx, actor.ID)
 }
 
 // DiscardDraft throws away the unfinished copy and leaves the page as it was published.

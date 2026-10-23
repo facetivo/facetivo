@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CheckIcon, ChevronRightIcon } from '@console/components/icons'
+import { ArrowUpRightIcon, CheckIcon, ChevronRightIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { ChatMessage } from '@console/types'
 import ToolGlyph from './ToolGlyph'
@@ -15,16 +15,22 @@ import ToolGlyph from './ToolGlyph'
 export default function ToolCall({
   message,
   pendingCallId,
+  onOpenPage,
 }: {
   message: ChatMessage
   /** The parked call, if this is the one waiting on a person: its row is not finished. */
   pendingCallId?: string | null
+  /** A call that wrote a page can hand it to the column beside this conversation. */
+  onOpenPage?: (slug: string) => void
 }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const call = message.call
   const summary = call?.summary?.join(' · ') ?? ''
   const done = message.toolCallId !== pendingCallId
+  // A page tool names the page it touched in its result; that is the handle to open it, and the
+  // reason the panel does not need a file browser of its own.
+  const page = onOpenPage ? pageOf(call?.name, message.content) : null
 
   return (
     <div className="wb-call" data-open={open || undefined}>
@@ -48,10 +54,37 @@ export default function ToolCall({
           <div className="wb-call-rule" />
           <p className="wb-call-label">{t('workbench.result')}</p>
           <pre className="wb-call-pre">{pretty(message.content)}</pre>
+          {page ? (
+            <div className="wb-call-actions">
+              <button
+                type="button"
+                className="wb-call-open"
+                onClick={() => onOpenPage?.(page)}
+              >
+                <ArrowUpRightIcon size={13} />
+                {t('workbench.openInArtifacts')}
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>
   )
+}
+
+/**
+ * The page a document call touched, if any. Read from the result rather than from the arguments:
+ * a write that created a page was called without a slug, and the slug in the answer is the only
+ * place that knows what it became.
+ */
+function pageOf(name: string | undefined, content: string): string | null {
+  if (!name?.startsWith('document_')) return null
+  try {
+    const payload = JSON.parse(content) as { slug?: unknown }
+    return typeof payload.slug === 'string' && payload.slug ? payload.slug : null
+  } catch {
+    return null
+  }
 }
 
 /**

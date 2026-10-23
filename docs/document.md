@@ -190,3 +190,53 @@ The editor tokenises the body in the format's own language, and the pane beside 
 text with the same renderer the rest of the product uses — one typographic system, so a page and an
 answer are not two products wearing one name. The width of the split is a preference and is
 remembered in the browser; the format is not a preference and is saved with the page.
+
+The page is also read in the column beside a conversation, which is where a run's edit can be
+watched and answered. That is the same component: it measures its own width rather than asking
+where it is, so it shows the editor beside the preview when there is room for two readable columns
+and one surface at a time when there is not — and a column that is dragged or maximized changes its
+mind on its own.
+
+The column holds tabs, because a conversation is often about more than one page and closing one to
+look at another loses the place somebody was reading. A new tab is a list to pick from rather than a
+file tree: the tree is what a person browses when they are looking for something, and a tab is what
+they are already holding. A page opens in the tab it is already in, never twice side by side, and a
+run that writes a page gives it a tab of its own. Tabs are not a document feature either — the strip
+is part of the frame, so the next surface that belongs beside a conversation joins it.
+
+## A run writes here too
+
+Five tools, and no delete: `document_list`, `document_read`, `document_write`, `document_edit`,
+`document_insert`. What a run can do to a page is what an editor does to one — look at the tree, read
+it, write it, correct part of it, add to it. Removing a page or moving one is not on the list, because
+a conversation is not the place where somebody's outline is decided.
+
+`document_edit` and `document_insert` are the pair worth learning: an edit replaces one exact piece of
+text, an insert adds after one. Both refuse an anchor that is not there, and both refuse one that is
+there twice — the second occurrence is a question only the model can answer, and guessing is how a page
+ends up saying something nobody wrote. An insert with no anchor appends to the end, which is where a
+new section usually goes.
+
+**A run writes the draft, never the page.** What it produced is text nobody has read yet, and the
+person who owns the page is the one who publishes it; a page a run creates is created with an empty
+body and its content as the draft. So `document_read` answers with the draft when there is one and
+says which it gave (`state`), and two writers never fight over the published row.
+
+The draft has its own write order, `seq`: every write takes the next number, and a writer that
+computed its change from an older number is refused rather than applied. That is the whole
+concurrency story — no locks, no merge. A run that read a page and lost the race is told to read it
+again, which is true; and a person typing is never refused, because their keystrokes are the truth
+about what they see.
+
+For the pane, a run's write is an ordinary draft:
+
+- It polls, so a page written while it is open arrives on its own — a draft that changed and a page
+  that was published are two different kinds of news, so the pane watches both.
+- The change is applied **as an edit**, through the editor rather than over it, so Ctrl+Z takes it
+  back in one step — the same undo a keystroke gets.
+- Undone text is a change like any other: it autosaves as a draft, and publishing is what makes it
+  the page again.
+
+If somebody is typing when the draft changes underneath them, nothing is overwritten. Their text
+stays, the newer draft is not hidden, and the pane says the page changed elsewhere — which is a
+conflict with a way out in each direction.
