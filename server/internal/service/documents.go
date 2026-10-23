@@ -40,10 +40,30 @@ type DocumentInput struct {
 	Body  *string `json:"body"`
 	// Format is how the page is read rather than what it is stored as — both formats are the same
 	// column. Absent leaves it as it was, for the same reason the title is absent most of the time.
-	Format   *string `json:"format"`
+	Format *string `json:"format"`
+	// GroupID is the home the page is created in. Absent means the caller's own tree; a group means
+	// that group's, which they have to be a member of.
+	GroupID  *string `json:"groupId"`
 	ParentID *string `json:"parentId"`
 
 	ExpectedVersion int64 `json:"expectedVersion"`
+}
+
+// home resolves where a page lives. Nil is the caller's own tree; a group is that group's tree, and
+// asking for one you are not in is refused as not found rather than forbidden: a group you cannot
+// see should not become visible by being named.
+func (s *DocumentService) home(ctx context.Context, actor *domain.User, groupID *string) (*string, error) {
+	if groupID == nil || *groupID == "" {
+		return nil, nil
+	}
+	member, err := s.store.IsGroupMember(ctx, *groupID, actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !member {
+		return nil, httpx.ErrNotFound
+	}
+	return groupID, nil
 }
 
 // documentFormat reads the format a caller asked for. One this build cannot render is refused by
@@ -70,8 +90,8 @@ func (s *DocumentService) Get(ctx context.Context, actor *domain.User, slug stri
 	if err != nil {
 		return nil, translateDocument(err)
 	}
-	if doc.OwnerID != actor.ID {
-		return nil, httpx.ErrNotFound
+	if err := s.readable(ctx, actor, doc); err != nil {
+		return nil, err
 	}
 	return doc, nil
 }
@@ -102,12 +122,17 @@ func (s *DocumentService) Create(ctx context.Context, actor *domain.User, in Doc
 		return nil, err
 	}
 
-	parent, err := s.parent(ctx, actor, in.ParentID)
+	group, err := s.home(ctx, actor, in.GroupID)
 	if err != nil {
 		return nil, err
 	}
 
-	position, err := s.store.NextDocumentPosition(ctx, actor.ID, parent)
+	parent, err := s.parent(ctx, actor, in.ParentID, group)
+	if err != nil {
+		return nil, err
+	}
+
+	position, err := s.store.NextDocumentPosition(ctx, actor.ID, group, parent)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +147,7 @@ func (s *DocumentService) Create(ctx context.Context, actor *domain.User, in Doc
 		if attempt > 1 {
 			candidate = fmt.Sprintf("%s-%d", base, attempt)
 		}
-		created, err = s.store.CreateDocument(ctx, actor.ID, candidate, position,
+		created, err = s.store.CreateDocument(ctx, actor.ID, group, candidate, position,
 			store.DocumentWrite{Title: &title, Body: in.Body, Format: format, ParentID: parent})
 		if err == nil {
 			return created, nil
@@ -344,9 +369,11 @@ func (s *DocumentService) Move(ctx context.Context, actor *domain.User, slug str
 	}
 	// One read is the whole tree, so the checks below are map lookups rather than a walk of queries.
 	parentOf := make(map[string]*string, len(nodes))
+	groupOf := make(map[string]*string, len(nodes))
 	childrenOf := make(map[string][]string, len(nodes))
 	for _, node := range nodes {
 		parentOf[node.ID] = node.ParentID
+		groupOf[node.ID] = node.GroupID
 		key := ""
 		if node.ParentID != nil {
 			key = *node.ParentID
@@ -367,6 +394,13 @@ func (s *DocumentService) Move(ctx context.Context, actor *domain.User, slug str
 		if insideSubtree(parentOf, doc.ID, *target) {
 			return nil, httpx.ValidationError(map[string]string{
 				"parentId": "a page cannot go inside itself or its own children",
+			})
+		}
+		// A tree is one home: dragging a personal page into a group's folder would publish it to
+		// everybody in that group without saying so, and the other direction would hide it.
+		if !sameHome(groupOf[*target], doc.GroupID) {
+			return nil, httpx.ValidationError(map[string]string{
+				"parentId": "that page is in a different tree",
 			})
 		}
 	}
@@ -430,8 +464,8 @@ func (s *DocumentService) Delete(ctx context.Context, actor *domain.User, slug s
 
 // parent checks that the page a new one goes under exists and is the caller's. A page under
 // somebody else's would be a tree with a branch the owner cannot open.
-func (s *DocumentService) parent(ctx context.Context, actor *domain.User,
-	id *string) (*string, error) {
+func (s *DocumentService) parent(ctx context.Context, actor *domain.User, id *string,
+	group *string) (*string, error) {
 	if id == nil || *id == "" {
 		return nil, nil
 	}
@@ -439,12 +473,44 @@ func (s *DocumentService) parent(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return nil, translateDocument(err)
 	}
-	if doc.OwnerID != actor.ID {
+	// A page and its children are one tree: a personal page cannot hang under a group's, and a
+	// group's cannot hang under somebody's own.
+	if !sameHome(doc.GroupID, group) {
+		return nil, httpx.ValidationError(map[string]string{
+			"parentId": "that page is in a different tree",
+		})
+	}
+	if err := s.readable(ctx, actor, doc); err != nil {
 		return nil, httpx.ValidationError(map[string]string{
 			"parentId": "that page is not one of yours",
 		})
 	}
 	return &doc.ID, nil
+}
+
+// readable is the whole access rule for a page: your own, or a group's you are in.
+func (s *DocumentService) readable(ctx context.Context, actor *domain.User, doc *domain.Document) error {
+	if doc.OwnerID == actor.ID {
+		return nil
+	}
+	if doc.GroupID == nil {
+		return httpx.ErrNotFound
+	}
+	member, err := s.store.IsGroupMember(ctx, *doc.GroupID, actor.ID)
+	if err != nil {
+		return err
+	}
+	if !member {
+		return httpx.ErrNotFound
+	}
+	return nil
+}
+
+func sameHome(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 func translateDocument(err error) error {

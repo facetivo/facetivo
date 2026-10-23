@@ -17,8 +17,11 @@ interface Props {
   items: DocumentNode[]
   loading: boolean
   activeSlug: string | null
+  /** The groups this reader is in: each one owns its own tree, and an empty one is still somewhere
+   *  to put the first page. */
+  groups: { id: string; name: string }[]
   onSelect: (slug: string) => void
-  onNew: (parentId: string | null, format: DocumentFormat) => void
+  onNew: (parentId: string | null, format: DocumentFormat, groupId: string | null) => void
   onMove: (slug: string, parentId: string | null, beforeId: string | null) => void
   onDelete: (node: DocumentNode) => Promise<void>
   onCollapse: () => void
@@ -40,6 +43,7 @@ export default function DocumentsPanel({
   items,
   loading,
   activeSlug,
+  groups,
   onSelect,
   onNew,
   onMove,
@@ -73,12 +77,17 @@ export default function DocumentsPanel({
     return map
   }, [items])
 
+  // Sibling sets are per tree: a page's parent only means something inside its own home, and two
+  // homes both having a root is two lists, not one.
+  const homeOf = (node: DocumentNode) => node.groupId ?? ''
+  const siblingsOf = (home: string, parentId: string | null) => `${home}|${parentId ?? ''}`
   const children = useMemo(() => {
-    const map = new Map<string | null, DocumentNode[]>()
+    const map = new Map<string, DocumentNode[]>()
     for (const node of items) {
-      const siblings = map.get(node.parentId) ?? []
+      const key = `${node.groupId ?? ''}|${node.parentId ?? ''}`
+      const siblings = map.get(key) ?? []
       siblings.push(node)
-      map.set(node.parentId, siblings)
+      map.set(key, siblings)
     }
     return map
   }, [items])
@@ -118,7 +127,7 @@ export default function DocumentsPanel({
       onMove(source.slug, target.id, null)
       return
     }
-    const siblings = children.get(target.parentId) ?? []
+    const siblings = children.get(siblingsOf(homeOf(target), target.parentId)) ?? []
     if (zone === 'before') {
       onMove(source.slug, target.parentId, target.id)
       return
@@ -130,28 +139,31 @@ export default function DocumentsPanel({
 
   // How many pages a delete would take with it. It is the tree's own answer, and the dialog has to
   // give it before somebody finds out afterwards.
-  const countInside = (id: string): number =>
-    (children.get(id) ?? []).reduce((total, kid) => total + 1 + countInside(kid.id), 0)
+  const countInside = (node: DocumentNode): number =>
+    (children.get(siblingsOf(homeOf(node), node.id)) ?? []).reduce(
+      (total, kid) => total + 1 + countInside(kid),
+      0,
+    )
 
   // A page's format is decided once, when it is made, so the new-page control has to ask before it
   // creates anything. Two items, because there are two answers.
-  const newMenu = (parentId: string | null) => [
+  const newMenu = (parentId: string | null, groupId: string | null) => [
     {
       label: t('docs.newMarkdown'),
       icon: <NotePenIcon size={13} />,
-      onSelect: () => onNew(parentId, 'markdown'),
+      onSelect: () => onNew(parentId, 'markdown', groupId),
     },
     {
       label: t('docs.newHtml'),
       icon: <SchemaIcon size={13} />,
-      onSelect: () => onNew(parentId, 'html'),
+      onSelect: () => onNew(parentId, 'html', groupId),
     },
   ]
 
-  const draw = (parentId: string | null, depth: number): React.ReactNode => {
-    const nodes = children.get(parentId) ?? []
+  const draw = (home: string, parentId: string | null, depth: number): React.ReactNode => {
+    const nodes = children.get(siblingsOf(home, parentId)) ?? []
     return nodes.map((node) => {
-      const kids = children.get(node.id) ?? []
+      const kids = children.get(siblingsOf(home, node.id)) ?? []
       const shut = closed.has(node.id)
       const mark = drop?.id === node.id && !forbidden(node) ? drop.zone : null
       return (
@@ -238,17 +250,17 @@ export default function DocumentsPanel({
               panelClassName="doc-menu"
               side="right"
               items={[
-                ...newMenu(node.id),
+                ...newMenu(node.id, node.groupId ?? null),
                 {
                   label: t('docs.delete'),
                   icon: <TrashIcon size={13} />,
                   tone: 'danger' as const,
-                  onSelect: () => setDeleting({ node, inside: countInside(node.id) }),
+                  onSelect: () => setDeleting({ node, inside: countInside(node) }),
                 },
               ]}
             />
           </div>
-          {!shut && kids.length > 0 ? draw(node.id, depth + 1) : null}
+          {!shut && kids.length > 0 ? draw(home, node.id, depth + 1) : null}
         </div>
       )
     })
@@ -265,7 +277,7 @@ export default function DocumentsPanel({
           label={t('docs.new')}
           panelWidth={180}
           trigger={<PlusIcon size={14} />}
-          items={newMenu(null)}
+          items={newMenu(null, null)}
         />
       </div>
       {peek
@@ -283,8 +295,38 @@ export default function DocumentsPanel({
         : null}
       <div className="wb-panel-scroll">
         {loading ? <p className="wb-nav-empty">{t('docs.loading')}</p> : null}
-        {!loading && items.length === 0 ? <p className="wb-nav-empty">{t('docs.empty')}</p> : null}
-        {draw(null, 0)}
+        {!loading ? (
+          <section className="doc-home">
+            <div className="doc-home-head">
+              <span className="doc-home-name">{t('docs.mine')}</span>
+              <Menu
+                label={t('docs.new')}
+                panelWidth={180}
+                trigger={<PlusIcon size={13} />}
+                items={newMenu(null, null)}
+              />
+            </div>
+            {draw('', null, 0)}
+          </section>
+        ) : null}
+        {/* A group is a tree of its own, not a label on somebody's list: this is the whole reason
+            pages belong to a group rather than to a person plus a share. */}
+        {!loading
+          ? groups.map((group) => (
+              <section className="doc-home" key={group.id}>
+                <div className="doc-home-head">
+                  <span className="doc-home-name">{group.name}</span>
+                  <Menu
+                    label={t('docs.new')}
+                    panelWidth={180}
+                    trigger={<PlusIcon size={13} />}
+                    items={newMenu(null, group.id)}
+                  />
+                </div>
+                {draw(group.id, null, 0)}
+              </section>
+            ))
+          : null}
       </div>
       <Modal
         open={deleting !== null}

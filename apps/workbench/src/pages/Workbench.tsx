@@ -265,6 +265,12 @@ export function WorkbenchPage() {
     // The column can open a page too, and a tab strip is unreadable without the titles.
     enabled: docsMode || artifactsOpen,
   })
+  // The tree is one section per group, so it needs the names of the groups the reader is in.
+  const groupsQuery = useQuery({
+    queryKey: ['groups', 'mine'],
+    queryFn: () => api.listGroups({ pageSize: 100 }),
+    enabled: docsMode,
+  })
   const openDocument = (slug: string) => navigate(`/doc/${encodeURIComponent(slug)}`)
   // A page is created before it is named. The name is typed in the editor, so the tree never
   // interrupts anybody with a dialog asking what to call it.
@@ -274,8 +280,12 @@ export function WorkbenchPage() {
     await api.moveDocument(slug, { parentId, beforeId })
     void queryClient.invalidateQueries({ queryKey: ['documents'] })
   }
-  const createDocument = async (parentId: string | null, format: DocumentFormat) => {
-    const { document: created } = await api.createDocument({ title: '', parentId, format })
+  const createDocument = async (
+    parentId: string | null,
+    format: DocumentFormat,
+    groupId: string | null,
+  ) => {
+    const { document: created } = await api.createDocument({ title: '', parentId, format, groupId })
     void queryClient.invalidateQueries({ queryKey: ['documents'] })
     openDocument(created.slug)
   }
@@ -1188,8 +1198,12 @@ export function WorkbenchPage() {
               items={documentsQuery.data?.items ?? []}
               loading={documentsQuery.isPending}
               activeSlug={routedSlug ?? null}
+              groups={(groupsQuery.data?.items ?? []).map((group) => ({
+                id: group.id,
+                name: group.name,
+              }))}
               onSelect={openDocument}
-              onNew={(parentId, format) => void createDocument(parentId, format)}
+              onNew={(parentId, format, groupId) => void createDocument(parentId, format, groupId)}
               onMove={(slug, parentId, beforeId) => void moveDocument(slug, parentId, beforeId)}
               onDelete={deleteDocument}
               onCollapse={() => setNavCollapsed((collapsed) => !collapsed)}
@@ -1297,7 +1311,7 @@ export function WorkbenchPage() {
             <Button
               variant="primary"
               icon={<PlusIcon size={14} />}
-              onClick={() => void createDocument(null, 'markdown')}
+              onClick={() => void createDocument(null, 'markdown', null)}
             >
               {t('docs.new')}
             </Button>
@@ -1674,13 +1688,6 @@ export function WorkbenchPage() {
                 slug={openTab.slug}
                 variant="panel"
                 onSaved={() => undefined}
-                // A page that failed to read its data is the one thing the agent cannot see for
-                // itself. The reader can: the failure lands in the composer as a message they
-                // send, so it is their report and their decision, not telemetry.
-                onSendToAgent={(text) => {
-                  setDraft(text)
-                  requestAnimationFrame(() => composerRef.current?.focus())
-                }}
               />
             ) : (
               <PagePicker

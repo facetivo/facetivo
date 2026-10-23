@@ -42,6 +42,9 @@ type Document struct {
 	// Position orders the siblings a reader sees under one parent.
 	Position int    `json:"position"`
 	Title    string `json:"title"`
+	// GroupID is the page's home when it is not a person's: a group's pages are readable and
+	// writable by every member of that group. Nil is personal, and personal is private.
+	GroupID *string `json:"groupId"`
 	// Slug is what a URL carries. It is fixed at creation: renaming a page must not break a link
 	// somebody already has.
 	Slug string `json:"slug"`
@@ -60,7 +63,9 @@ type Document struct {
 // a different kind of page in a list, and a tree that drew both with the same icon would be telling
 // the reader they can be opened the same way.
 type DocumentNode struct {
-	ID        string         `json:"id"`
+	ID string `json:"id"`
+	// GroupID says whose tree this node is in: nil is the reader's own, a value is that group's.
+	GroupID   *string        `json:"groupId"`
 	ParentID  *string        `json:"parentId"`
 	Position  int            `json:"position"`
 	Title     string         `json:"title"`
