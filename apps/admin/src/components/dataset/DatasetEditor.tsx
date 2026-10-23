@@ -357,7 +357,7 @@ export function DatasetEditor({
       <Modal
         open={open}
         onClose={onClose}
-        size="lg"
+        size="xl"
         title={dataset ? name || dataset.name : t('datasets.new')}
         description={
           dataset
