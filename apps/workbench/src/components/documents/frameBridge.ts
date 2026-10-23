@@ -1,0 +1,132 @@
+// The one wire between a page running in a frame and this application.
+//
+// A frame with `allow-scripts` and no `allow-same-origin` has an opaque origin: no cookie, no
+// storage, and `connect-src 'none'` — it cannot reach the network at all, and that is the property
+// the whole sandbox rests on. So a page that wants live data cannot fetch it; it can only ask the
+// window that hosts it. That window runs the query as the *reader*, through the same service a
+// chart fence uses, and nothing the page says can raise that ceiling.
+//
+// The ask does not travel over `window`: an opaque origin reports `event.origin === 'null'`, which
+// is no origin at all, so a message on `window` cannot be attributed to the frame that sent it —
+// two frames on one page would be indistinguishable. The channel below is opened once, per frame,
+// and its far end is transferred in: the port is a private handle, and no other frame can reach it.
+
+export interface FrameAnswer {
+  columns: string[]
+  rows: unknown[][]
+  rowCount: number
+  truncated: boolean
+  elapsedMs: number
+}
+
+// Runs inside the frame, in the head, before the page's own scripts: `facetivo` has to exist by the
+// time a page reaches its first line, and the port it needs has not arrived yet. Asks queue until
+// it does, so a page never has to know about the handshake.
+export const FRAME_BRIDGE = `
+(function () {
+  var port = null;
+  var queue = [];
+  var waiting = {};
+  var seq = 0;
+
+  function settle(id, message) {
+    var slot = waiting[id];
+    if (!slot) return;
+    delete waiting[id];
+    clearTimeout(slot.timer);
+    if (message.ok) {
+      slot.resolve(message.answer);
+      return;
+    }
+    var error = new Error(message.message || 'that data could not be read');
+    error.code = message.code || 'failed';
+    slot.reject(error);
+  }
+
+  addEventListener('message', function (event) {
+    var data = event.data;
+    if (!data || !data.facetivoBridge) return;
+    var transferred = event.ports && event.ports[0];
+    if (!transferred) return;
+    port = transferred;
+    port.onmessage = function (message) {
+      var body = message.data;
+      if (body && body.type === 'answer' && typeof body.id === 'string') settle(body.id, body);
+    };
+    while (queue.length) port.postMessage(queue.shift());
+  });
+
+  window.facetivo = {
+    version: 1,
+    // ask('shop-orders-pg', { select: [...] }) -> Promise<{ columns, rows, rowCount, truncated, elapsedMs }>
+    ask: function (dataset, question) {
+      return new Promise(function (resolve, reject) {
+        var id = 'a' + ++seq;
+        waiting[id] = {
+          resolve: resolve,
+          reject: reject,
+          timer: setTimeout(function () {
+            delete waiting[id];
+            reject(new Error('no answer came back'));
+          }, 20000)
+        };
+        var item = { type: 'ask', id: id, dataset: dataset, question: question };
+        if (port) port.postMessage(item);
+        else queue.push(item);
+      });
+    }
+  };
+})();
+`
+
+interface AskMessage {
+  type: 'ask'
+  id: string
+  dataset: string
+  question: Record<string, unknown>
+}
+
+function isAsk(value: unknown): value is AskMessage {
+  if (!value || typeof value !== 'object') return false
+  const message = value as Partial<AskMessage>
+  return (
+    message.type === 'ask' &&
+    typeof message.id === 'string' &&
+    typeof message.dataset === 'string' &&
+    Boolean(message.question) &&
+    typeof message.question === 'object'
+  )
+}
+
+// The frame is handed a port and answers arrive on it. Whatever the page sends is data from
+// arbitrary code, so it is checked before it becomes a request: a dataset name, a question object,
+// and nothing else — the token, the actor and the limits are decided on this side.
+export function openBridge(
+  frame: HTMLIFrameElement,
+  ask: (dataset: string, question: Record<string, unknown>) => Promise<FrameAnswer>,
+): () => void {
+  const channel = new MessageChannel()
+  const port = channel.port1
+
+  port.onmessage = (event: MessageEvent) => {
+    const message = event.data
+    if (!isAsk(message)) return
+    void (async () => {
+      try {
+        const answer = await ask(message.dataset, message.question)
+        port.postMessage({ type: 'answer', id: message.id, ok: true, answer })
+      } catch (error) {
+        port.postMessage({
+          type: 'answer',
+          id: message.id,
+          ok: false,
+          code: (error as { code?: string }).code ?? 'failed',
+          message: error instanceof Error ? error.message : String(error),
+        })
+      }
+    })()
+  }
+
+  frame.contentWindow?.postMessage({ facetivoBridge: 1 }, '*', [channel.port2])
+  return () => port.close()
+}
