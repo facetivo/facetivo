@@ -14,6 +14,12 @@ export type StreamEvent =
   // The turn is parked on a question, not finished: the next message is the answer.
   | { event: 'awaiting'; message: ChatMessage | null }
   | { event: 'error'; message: string; code: string }
+  // Nothing was said, but the connection is alive: the server writes a comment line every so
+  // often so a silent turn (a model thinking, a slow query) can be told apart from a dead one.
+  | { event: 'tick' }
+  // A new model call inside the same turn. Each step has its own working-out, and a client that
+  // is not told where one ends glues two thoughts into one block.
+  | { event: 'step'; index: number }
 
 // One SSE frame is a pair of lines; the server never sends data without an event.
 //
@@ -50,6 +56,12 @@ async function post(
       buffer = buffer.slice(boundary + 2)
       boundary = buffer.indexOf('\n\n')
 
+      // A comment line is a heartbeat, not an event: it carries nothing and says everything
+      // about whether the pipe is still there.
+      if (frame.startsWith(':')) {
+        onEvent({ event: 'tick' })
+        continue
+      }
       const name = /^event: (.+)$/m.exec(frame)?.[1]
       const data = /^data: (.+)$/m.exec(frame)?.[1]
       if (!name || !data) continue
@@ -61,6 +73,7 @@ async function post(
       else if (name === 'compacted') onEvent({ event: 'compacted', message: payload })
       else if (name === 'done') onEvent({ event: 'done', message: payload })
       else if (name === 'awaiting') onEvent({ event: 'awaiting', message: payload })
+      else if (name === 'step') onEvent({ event: 'step', index: payload.index ?? 0 })
       else if (name === 'error')
         onEvent({ event: 'error', message: payload.message, code: payload.code ?? 'internal' })
     }

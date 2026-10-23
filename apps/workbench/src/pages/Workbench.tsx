@@ -98,9 +98,23 @@ const forDisplay = (messages: ChatMessage[]) => {
 
 
 /**
+ * A turn as the pieces it is drawn in: a message, or a step — the working-out that led to a tool
+ * call, and the calls themselves.
+ *
+ * A step is one piece rather than two because it is one event: a row that says nothing but what it
+ * thought, followed by the tools it thought about, reads as a heading over its own body. Drawn as
+ * two rows it is a label, a gap, and then the thing the label was about.
+ *
+ * Consecutive results become one piece because they are one step's work — a model that reached for
+ * two tools at once did one thing, and drawing it as two rows says it did two.
+ */
+/**
  * A turn as the pieces it is drawn in: a message, or the run of tool results one step left
  * behind. Consecutive results become one piece because they are one step's work — a model that
  * reached for two tools at once did one thing, and drawing it as two rows says it did two.
+ *
+ * A step's working-out is a message of its own. It is not part of the call it led to: it is what
+ * the model thought, and the call is what it did about it.
  */
 const segmentsOf = (pair: ChatMessage[]): (ChatMessage | ChatMessage[])[] => {
   const pieces: (ChatMessage | ChatMessage[])[] = []
@@ -115,6 +129,16 @@ const segmentsOf = (pair: ChatMessage[]): (ChatMessage | ChatMessage[])[] => {
   }
   return pieces
 }
+
+/**
+ * The sentence a turn ends on — the one the reader is answering back to.
+ *
+ * A step that said something and then went on to call a tool is part of that turn, not its end:
+ * it carries no rating row, because a rating row under a sentence nobody has finished reading is
+ * a row in the middle of a paragraph, and its reserved height reads as a blank line.
+ */
+const replyOf = (pair: ChatMessage[]) =>
+  [...pair].reverse().find((message) => message.role === 'assistant')
 
 // A message the user has sent but the server has not echoed back yet. Its id is not a uuid on
 // purpose: nothing may confuse it for a row that exists.
@@ -208,10 +232,21 @@ export function WorkbenchPage() {
   const [scratchOpen, setScratchOpen] = useState(false)
   const [scratchScope, setScratchScope] = useState<'memory' | 'note'>('memory')
   const [titleDraft, setTitleDraft] = useState('')
-  const [streaming, setStreaming] = useState('')
+  // The turn that is running, one entry per model call. A model that calls a tool twice says two
+  // things in two steps, and gluing them into one string makes a paragraph nobody wrote — the same
+  // mistake the working-out had.
+  const [liveSteps, setLiveSteps] = useState<{ reasoning: string; text: string }[]>([
+    { reasoning: '', text: '' },
+  ])
   // The model's working-out, kept apart from the answer: it is not what it said.
-  const [reasoning, setReasoning] = useState('')
+  const live = liveSteps[liveSteps.length - 1]
+  const streaming = live.text
+  const reasoning = live.reasoning
   const [reasoningSeconds, setReasoningSeconds] = useState(0)
+  // The turn has said nothing for long enough that the reader should stop waiting quietly. It is
+  // not the same as a dead connection — a keep-alive resets this — but a stream that produces
+  // neither is the case worth naming.
+  const [stalled, setStalled] = useState(false)
   const [sending, setSending] = useState(false)
   // A compaction is running: the turn is spending a model call on replacing its own older
   // half, and nothing has been asked of the model yet.
@@ -502,7 +537,7 @@ export function WorkbenchPage() {
   const newChat = () => {
     setActiveId(null)
     setDraft('')
-    setStreaming('')
+    setLiveSteps([{ reasoning: '', text: '' }])
     setDraftModel(current && current.model ? current : choices[0] ?? null)
     setDraftContext(current?.model?.contextWindows.at(-1)?.value ?? 0)
     setDraftEffort(current?.model?.reasoningEfforts[0] ?? '')
@@ -580,6 +615,11 @@ export function WorkbenchPage() {
     return result.conversation.id
   }
 
+  // How long a turn may produce nothing before the reader is told it is not producing anything.
+  // The server's own guard on a silent upstream is shorter; this is what covers a connection that
+  // died without a word.
+  const STALL_MS = 150_000
+
   // Every way a turn can run — a message, an answer, a skip — streams the same way and
   // ends the same way. Only the call that starts the run differs, so the reader's side
   // of it (deltas, parked, failures, refetch on either) lives here once.
@@ -587,17 +627,42 @@ export function WorkbenchPage() {
     conversationId: string,
     run: (onEvent: (event: StreamEvent) => void, signal: AbortSignal) => Promise<void>,
   ) => {
-    setStreaming('')
-    setReasoning('')
+    setLiveSteps([{ reasoning: '', text: '' }])
     setReasoningSeconds(0)
     setCompacting(false)
     setSending(true)
+    setStalled(false)
     const controller = new AbortController()
     abortRef.current = controller
+    // Anything at all — a delta, a heartbeat — is the turn being alive. The server gives up on a
+    // silent upstream after two minutes; this only has to outlast that, as the last resort for a
+    // connection that died without saying so.
+    let quiet = window.setTimeout(() => setStalled(true), STALL_MS)
+    const alive = () => {
+      window.clearTimeout(quiet)
+      quiet = window.setTimeout(() => setStalled(true), STALL_MS)
+    }
     try {
       await run((event) => {
-        if (event.event === 'delta') setStreaming((text) => text + event.text)
-        if (event.event === 'reasoning') setReasoning((text) => text + event.text)
+        alive()
+        if (event.event === 'delta' || event.event === 'reasoning') {
+          const field = event.event === 'delta' ? 'text' : 'reasoning'
+          setLiveSteps((steps) => {
+            const next = steps.slice()
+            const last = next[next.length - 1]
+            next[next.length - 1] = { ...last, [field]: last[field] + event.text }
+            return next
+          })
+        }
+        // A new model call: whatever the last one said is finished, and the next starts empty.
+        if (event.event === 'step') {
+          setLiveSteps((steps) => {
+            const last = steps[steps.length - 1]
+            if (!last.reasoning && !last.text) return steps
+            return [...steps, { reasoning: '', text: '' }]
+          })
+          setReasoningSeconds(0)
+        }
         // The summary is put in the transcript the moment it is written rather than with the
         // next refetch: a compaction that happens between two tool calls would otherwise show
         // up after the answer it made room for.
@@ -616,13 +681,16 @@ export function WorkbenchPage() {
           }
         }
         if (event.event === 'error' && event.code !== 'user_cancelled') {
-          push('error', t('workbench.thinking'), event.message)
+          push('error', t('workbench.turnFailed'), event.message)
+          // A turn can fail after it has done work — a budget spent, an upstream refusal at the
+          // fourth step — and what it did is in the transcript whether or not the stream reached
+          // its end. Without this the rows only appear on the next reload, which reads as loss.
+          queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
         }
         if (event.event === 'awaiting' || event.event === 'done') {
-          setStreaming('')
-          // The row that is about to arrive carries the same notes; keeping both for a frame
+          // The rows that are about to arrive carry the same words; keeping both for a frame
           // would flash two blocks where there is one.
-          setReasoning('')
+          setLiveSteps([{ reasoning: '', text: '' }])
           queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
           queryClient.invalidateQueries({ queryKey: ['conversations'] })
         }
@@ -634,11 +702,12 @@ export function WorkbenchPage() {
         push('error', t('workbench.thinking'), errorText(err))
       }
     } finally {
+      window.clearTimeout(quiet)
+      setStalled(false)
       abortRef.current = null
       setSending(false)
       setStopping(false)
-      setStreaming('')
-      setReasoning('')
+      setLiveSteps([{ reasoning: '', text: '' }])
       setCompacting(false)
       // Aborting leaves the local text unverified; an interrupted turn is stored as
       // `partial`, and only a refetch shows what that turned out to be.
@@ -756,11 +825,11 @@ export function WorkbenchPage() {
   }
 
   const items = threads
-  // A step that only asked for a tool leaves an empty assistant row; the tool result that
-  // follows is what a reader wants to see, so the empty turn is not drawn.
-  const transcript = (messages.data?.items ?? []).filter(
-    (message) => message.role !== 'assistant' || message.content.trim() !== '',
-  )
+  // What is drawn is `forDisplay`'s decision and nobody else's: it drops a step that left nothing
+  // behind, and keeps one that left only its working-out. Filtering here as well dropped the
+  // thinking of every step that called a tool — the row looks empty until you look for the other
+  // channel.
+  const transcript = messages.data?.items ?? []
   // The reader's own message goes in before the server has echoed it. Waiting for the reply
   // to start before showing what was asked spends the whole turn looking at "Thinking…".
   //
@@ -1279,6 +1348,13 @@ export function WorkbenchPage() {
                             className={`wb-msg ${
                               segment.role === 'user' ? 'wb-msg-user' : 'wb-msg-agent'
                             }`}
+                            // A step that called a tool said nothing: its row is the working-out
+                            // and nothing else, which is a different shape from a reply.
+                            data-sole={
+                              segment.role === 'assistant' && !segment.content.trim()
+                                ? 'reasoning'
+                                : undefined
+                            }
                           >
                             <div className="wb-turn">
                               {segment.role === 'user' ? (
@@ -1291,30 +1367,53 @@ export function WorkbenchPage() {
                               ) : (
                                 <>
                                   <Thinking text={segment.reasoning ?? ''} active={false} />
-                                  <div className="wb-bubble">
-                                    <Markdown text={segment.content} />
-                                  </div>
-                                  <MessageActions
-                                    message={segment}
-                                    latest={segment.id === latestReply}
-                                    onRate={(rating) => rate(segment.id, rating)}
-                                  />
+                                  {segment.content.trim() ? (
+                                    <div className="wb-bubble">
+                                      <Markdown text={segment.content} />
+                                    </div>
+                                  ) : null}
                                 </>
                               )}
                             </div>
+                            {/* Outside the turn on purpose: the row belongs to the reply, not to
+                                the sentence, so it takes the column's width instead of being
+                                squeezed into a two-word bubble. */}
+                            {segment.role === 'assistant' &&
+                            segment.content.trim() &&
+                            segment === replyOf(pair) ? (
+                              <MessageActions
+                                message={segment}
+                                latest={segment.id === latestReply}
+                                onRate={(rating) => rate(segment.id, rating)}
+                              />
+                            ) : null}
                           </article>
                         ),
                       )}
                       {/* The reply still arriving is the other half of its own turn, so it
                           sits inside the pair rather than below the whole transcript. */}
                       {index === pairs.length - 1 &&
-                      (streaming || reasoning || (sending && !compacting)) ? (
+                      (streaming ||
+                        reasoning ||
+                        liveSteps.length > 1 ||
+                        (sending && !compacting)) ? (
                         <article className="wb-msg wb-msg-agent">
                           <div className="wb-turn">
+                            {liveSteps.slice(0, -1).map((step, at) => (
+                              <div key={at} className="wb-live-step">
+                                <Thinking text={step.reasoning} active={false} />
+                                {step.text ? (
+                                  <div className="wb-bubble">
+                                    <Markdown text={step.text} />
+                                  </div>
+                                ) : null}
+                              </div>
+                            ))}
                             <Thinking
                               text={reasoning}
                               active={thinkingActive}
                               elapsed={reasoningSeconds}
+                              stalled={stalled}
                             />
                             {streaming ? (
                               <div className="wb-bubble">

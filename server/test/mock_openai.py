@@ -40,7 +40,12 @@ SUMMARY_REPLY = """这次会话确定下来的：
 PIECES = ['Understood', ' — ', 'noted', '.']
 
 THINKING = False
-REASONING_PIECES = ['The user wants me to call a tool. ', 'I will pick the one that fits. ']
+# Enough pieces that the client can see whether they arrive one frame per token or batched: a
+# real model streams its working-out in dozens of short deltas, and that is the shape to copy.
+REASONING_PIECES = (
+    ['The user wants me to call a tool. ', 'I will pick the one that fits. ']
+    + ['Considering the options. '] * 28
+)
 
 # The slug the data tools are called with when nothing better is known. A run that has read
 # `datasource_list` uses what it was told; this is only for a turn that asks for data without
@@ -524,6 +529,22 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
             self.wfile.flush()
             time.sleep(self.delay)
+        elif offers_tools and last_user.lower().startswith('loop'):
+            # A model that keeps reaching for a tool and never answers: the thing a step budget is
+            # for. It calls the same tool every step, so the turn ends where the budget is.
+            offered = {tool.get('function', {}).get('name') for tool in (body.get('tools') or [])}
+            call = ({'name': 'dataset_list', 'arguments': '{}'} if 'dataset_list' in offered
+                    else {'name': 'tool_schema', 'arguments': json.dumps({'name': 'dataset_list'})})
+            fragment = {
+                'index': 0,
+                'id': 'call_mock_' + call['name'],
+                'type': 'function',
+                'function': call,
+            }
+            chunk = {'choices': [{'delta': {'tool_calls': [fragment]}}]}
+            self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
+            self.wfile.flush()
+            time.sleep(self.delay / 2)
         elif (offers_tools and last_user.lower().startswith('db ')
               and this_turn_wants_a_call(messages)):
             # A statement somebody typed after "db": the model would write its own, and this is

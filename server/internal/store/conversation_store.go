@@ -273,7 +273,7 @@ func (s *Store) BeginTurn(ctx context.Context, user domain.Message) (*domain.Mes
 	var provider string
 	err = tx.QueryRowContext(ctx, `
 		UPDATE conversations
-		SET next_message_seq = next_message_seq + 2, updated_at = now()
+		SET next_message_seq = next_message_seq + 1, updated_at = now()
 		WHERE id = $1
 		RETURNING next_message_seq,
 		          COALESCE((SELECT name FROM providers WHERE id = conversations.provider_id), '')`,
@@ -287,27 +287,13 @@ func (s *Store) BeginTurn(ctx context.Context, user domain.Message) (*domain.Mes
 
 	now := time.Now().UTC()
 	user.ID = newID()
-	user.Seq = next - 1
+	user.Seq = next
 	user.Status = domain.MessageComplete
 	user.Provider = provider
 	user.Version = 1
 	user.CreatedAt = now
 
-	assistant := domain.Message{
-		ID:              newID(),
-		ConversationID:  user.ConversationID,
-		Role:            domain.RoleAssistant,
-		Seq:             next,
-		Status:          domain.MessageStreaming,
-		Provider:        provider,
-		ModelID:         user.ModelID,
-		ReasoningEffort: user.ReasoningEffort,
-		ContextWindow:   user.ContextWindow,
-		Version:         1,
-		CreatedAt:       now,
-	}
-
-	for _, item := range []*domain.Message{&user, &assistant} {
+	for _, item := range []*domain.Message{&user} {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO messages (id, conversation_id, role, seq, content, status, provider,
 				model_id, reasoning_effort, context_window, version, created_at)
@@ -322,7 +308,7 @@ func (s *Store) BeginTurn(ctx context.Context, user domain.Message) (*domain.Mes
 	if err := tx.Commit(); err != nil {
 		return nil, nil, fmt.Errorf("commit turn: %w", err)
 	}
-	return &user, &assistant, nil
+	return &user, nil, nil
 }
 
 // AppendPart stores one flush of a reply. The primary key (message_id, ordinal) is the
@@ -419,11 +405,11 @@ func (s *Store) CompactMessage(ctx context.Context, id string, in Compact,
 // The model is read off the conversation in the same statement: every step records what
 // actually answered, so switching models mid-thread leaves each reply attributable to the
 // one that wrote it.
-func (s *Store) ReserveReply(ctx context.Context, conversationID string) (*domain.Message, error) {
+func (s *Store) OpenSegment(ctx context.Context, conversationID string, role domain.MessageRole) (*domain.Message, error) {
 	reply := domain.Message{
 		ID:             newID(),
 		ConversationID: conversationID,
-		Role:           domain.RoleAssistant,
+		Role:           role,
 		Status:         domain.MessageStreaming,
 		Version:        1,
 		CreatedAt:      time.Now().UTC(),
@@ -448,8 +434,8 @@ func (s *Store) ReserveReply(ctx context.Context, conversationID string) (*domai
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO messages (id, conversation_id, role, seq, content, status, provider,
 			model_id, reasoning_effort, context_window, version, created_at)
-		VALUES ($1, $2, 'assistant', $3, '', 'streaming', $4, $5, $6, $7, 1, $8)`,
-		reply.ID, reply.ConversationID, reply.Seq, reply.Provider, reply.ModelID, effort,
+		VALUES ($1, $2, $3, $4, '', 'streaming', $5, $6, $7, $8, 1, $9)`,
+		reply.ID, reply.ConversationID, string(reply.Role), reply.Seq, reply.Provider, reply.ModelID, effort,
 		reply.ContextWindow, reply.CreatedAt); err != nil {
 		return nil, fmt.Errorf("reserve reply: %w", err)
 	}
@@ -510,6 +496,19 @@ func (s *Store) RequestCancel(ctx context.Context, conversationID string) error 
 
 // CancelRequested is what the writer polls. It is a primary-key lookup, so asking
 // every half second costs nothing.
+// CancelConversation says whether the reader asked this conversation's open reply to stop.
+func (s *Store) CancelConversation(ctx context.Context, conversationID string) (bool, error) {
+	var requested bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM messages
+		               WHERE conversation_id = $1 AND status = 'streaming'
+		                 AND cancel_requested_at IS NOT NULL)`, conversationID).Scan(&requested)
+	if err != nil {
+		return false, fmt.Errorf("read cancel request: %w", err)
+	}
+	return requested, nil
+}
+
 func (s *Store) CancelRequested(ctx context.Context, id string) (bool, error) {
 	var requested bool
 	err := s.db.QueryRowContext(ctx,

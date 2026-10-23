@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '@console/i18n'
-import { ChevronDownIcon } from '@console/components/icons'
+import { ChevronRightIcon } from '@console/components/icons'
 
 interface ThinkingProps {
   /** The working-out so far. Empty means the model has not said anything on that channel. */
@@ -9,6 +9,8 @@ interface ThinkingProps {
   active: boolean
   /** Seconds, counted by the caller while `active`. */
   elapsed?: number
+  /** Nothing has arrived for long enough that waiting quietly would be a lie. */
+  stalled?: boolean
 }
 
 // A thinking model works before it answers, and that work is worth showing rather than
@@ -22,21 +24,27 @@ interface ThinkingProps {
 //
 // The shut/open choice is the reader's after the first answer text, so their toggle is not
 // overruled by the next delta.
-const Thinking = ({ text, active, elapsed }: ThinkingProps) => {
+const Thinking = ({ text, active, elapsed, stalled }: ThinkingProps) => {
   const { t } = useI18n()
   const [open, setOpen] = useState(true)
   const touched = useRef(false)
 
   useEffect(() => {
-    // The answer beginning is the moment to get out of the way — once. After that the
-    // reader's own choice wins.
-    if (active || touched.current) return
-    setOpen(false)
+    // It follows the answer, not the clock: open while the work is still arriving, shut the
+    // moment the answer starts — and once the reader has chosen, their choice stands. A block
+    // that is decided at mount and never revisited would stay shut through the whole wait, since
+    // the first frame of a reply has no working-out in it yet.
+    if (touched.current) return
+    setOpen(active)
   }, [active])
 
   if (!text.trim()) return null
 
-  const label = active ? t('workbench.reasoningActive') : t('workbench.reasoning')
+  const label = stalled
+    ? t('workbench.reasoningStalled')
+    : active
+      ? t('workbench.reasoningActive')
+      : t('workbench.reasoning')
   return (
     <div className="wb-think" data-open={open || undefined}>
       <button
@@ -55,7 +63,7 @@ const Thinking = ({ text, active, elapsed }: ThinkingProps) => {
         {active && elapsed ? (
           <span className="wb-think-elapsed">{elapsed}s</span>
         ) : null}
-        <ChevronDownIcon size={13} />
+        <ChevronRightIcon size={13} />
       </button>
       {open ? <div className="wb-think-body">{text}</div> : null}
     </div>
