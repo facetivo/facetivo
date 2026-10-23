@@ -14,6 +14,14 @@ var (
 	inList    = regexp.MustCompile(`^[A-Za-z0-9_$-]+$`)
 )
 
+// Table is one entry in a catalogue: the schema it lives in, what it is called, and what kind of
+// object it is.
+type Table struct {
+	Schema string `json:"schema"`
+	Name   string `json:"name"`
+	Type   string `json:"type"`
+}
+
 // SchemaStatement is what to ask an engine to describe itself.
 //
 // It lives here rather than in the prompt because the answer is not one query: Postgres keeps

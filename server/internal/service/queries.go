@@ -116,6 +116,38 @@ func (s *DataSourceService) TableColumns(ctx context.Context, actor *domain.User
 	return columns, nil
 }
 
+// Tables is the catalogue a dataset form offers: which schemas this connection has, and the tables
+// inside them. The same dialect statement as Schema with no table named, read as names rather than
+// as a result a model sees.
+func (s *DataSourceService) Tables(ctx context.Context, actor *domain.User,
+	slug string) ([]datasource.Table, error) {
+	item, db, err := s.connect(ctx, actor, slug)
+	if err != nil {
+		return nil, err
+	}
+	statement, err := datasource.SchemaStatement(datasource.Engine(item.Engine), "")
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.execute(ctx, actor, "", sourceSchema, item, db, statement,
+		datasource.Limits{MaxRows: 20000, Timeout: queryTimeout})
+	if err != nil {
+		return nil, err
+	}
+	tables := make([]datasource.Table, 0, len(result.Rows))
+	for _, row := range result.Rows {
+		if len(row) < 2 {
+			continue
+		}
+		table := datasource.Table{Schema: text(row[0]), Name: text(row[1])}
+		if len(row) > 2 {
+			table.Type = text(row[2])
+		}
+		tables = append(tables, table)
+	}
+	return tables, nil
+}
+
 // StatementColumns asks a statement what it returns, without reading it: a virtual dataset has no
 // catalogue entry to look up, so the only honest answer comes from the query itself.
 func (s *DataSourceService) StatementColumns(ctx context.Context, actor *domain.User, slug,

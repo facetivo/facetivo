@@ -101,3 +101,35 @@ func datasetInput(defaultLocale string) DatasetInput {
 		},
 	}
 }
+
+// The slug a dataset is called by comes from a table name, so underscores are part of the alphabet
+// and the bound in the message is the bound the pattern enforces.
+func TestDatasetSlugPattern(t *testing.T) {
+	valid := []string{
+		"abc",
+		"orders_2024",
+		"orders-2024",
+		"a1b",
+		strings.Repeat("a", 40),
+	}
+	for _, slug := range valid {
+		if !datasetSlugPattern.MatchString(slug) {
+			t.Errorf("%q should be a slug", slug)
+		}
+	}
+
+	invalid := []string{
+		"ab",
+		strings.Repeat("a", 41),
+		"_orders",
+		"orders_",
+		"Orders",
+		"orders 2024",
+		"",
+	}
+	for _, slug := range invalid {
+		if datasetSlugPattern.MatchString(slug) {
+			t.Errorf("%q should not be a slug", slug)
+		}
+	}
+}

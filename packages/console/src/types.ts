@@ -238,6 +238,13 @@ export interface ProbeResult {
  * is the dialect, not the driver: StarRocks and Doris are opened with the MySQL
  * driver but are not MySQL, and what differs between them lives server-side.
  */
+/** One entry in a connection's catalogue: the schema it lives in, its name, and its kind. */
+export interface DataSourceTable {
+  schema: string
+  name: string
+  type: string
+}
+
 export interface DataSource {
   id: string
   slug: string

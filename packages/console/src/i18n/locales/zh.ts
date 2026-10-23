@@ -754,6 +754,8 @@ export const zh: Record<MessageKey, string> = {
   'datasets.kindPhysical': "表",
   'datasets.kindVirtual': "查询",
   'datasets.schema': "Schema",
+  'datasets.schemaDefault': '默认',
+  'datasets.tableDefault': '选择表',
   'datasets.table': "表名",
   'datasets.statement': "查询",
   'datasets.description': "说明",

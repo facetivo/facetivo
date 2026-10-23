@@ -11,6 +11,7 @@ import type {
   CreateUserPayload,
   DataSource,
   DataSourceProbe,
+  DataSourceTable,
   Document,
   DocumentDraft,
   DocumentFormat,
@@ -454,6 +455,11 @@ export const api = {
   // question writes, and the display name each carries. The answer only carries keys.
   datasetShape: (slug: string) =>
     request<{ dataset: DatasetShape }>(`/datasets/${encodeURIComponent(slug)}/shape`),
+
+  // What a dataset form offers instead of asking somebody to type a table name: the schemas this
+  // connection has, and the tables inside them.
+  dataSourceTables: (slug: string) =>
+    request<{ items: DataSourceTable[] }>(`/datasources/${encodeURIComponent(slug)}/tables`),
 
   datasetGrants: (id: string) => request<{ grants: DatasourceGrant[] }>(`/datasets/${id}/grants`),
   setDatasetGrants: (id: string, grants: DatasourceGrant[]) =>

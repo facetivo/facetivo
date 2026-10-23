@@ -95,6 +95,26 @@ export function DatasetEditor({
   const [grants, setGrants] = useState<DatasourceGrant[]>([])
   const [grantsTouched, setGrantsTouched] = useState(false)
 
+  // The catalogue comes from the connection rather than from memory: a schema nobody can spell is a
+  // schema that gets typed wrong. A failed read leaves both fields as text instead of emptying them.
+  const origin = sources.find((source) => source.id === dataSourceId)
+  const catalogue = useQuery({
+    queryKey: ['datasource-tables', origin?.slug ?? ''],
+    queryFn: () => api.dataSourceTables(origin!.slug),
+    enabled: Boolean(origin?.slug),
+    staleTime: 60_000,
+    retry: false,
+  })
+  const catalogued = useMemo(() => catalogue.data?.items ?? [], [catalogue.data])
+  const schemas = useMemo(
+    () => [...new Set(catalogued.map((entry) => entry.schema))].sort(),
+    [catalogued],
+  )
+  const tablesInSchema = useMemo(
+    () => catalogued.filter((entry) => (schema ? entry.schema === schema : true)),
+    [catalogued, schema],
+  )
+
   const [fields, setFields] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -421,7 +441,11 @@ export function DatasetEditor({
                     id="dataset-source"
                     value={dataSourceId}
                     invalid={Boolean(fields.dataSourceId)}
-                    onChange={(event) => setDataSourceId(event.target.value)}
+                    onChange={(event) => {
+                      setDataSourceId(event.target.value)
+                      setSchema('')
+                      setTable('')
+                    }}
                   >
                     {sources.map((source) => (
                       <option key={source.id} value={source.id}>
@@ -445,25 +469,70 @@ export function DatasetEditor({
               {kind === 'physical' ? (
                 <div className="form-row">
                   <Field label={t('datasets.schema')} htmlFor="dataset-schema">
-                    <Input
-                      id="dataset-schema"
-                      value={schema}
-                      placeholder="public"
-                      onChange={(event) => setSchema(event.target.value)}
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
+                    {schemas.length ? (
+                      <Select
+                        id="dataset-schema"
+                        value={schema}
+                        onChange={(event) => {
+                          setSchema(event.target.value)
+                          setTable('')
+                        }}
+                      >
+                        <option value="">{t('datasets.schemaDefault')}</option>
+                        {schema && !schemas.includes(schema) ? (
+                          <option value={schema}>{schema}</option>
+                        ) : null}
+                        {schemas.map((entry) => (
+                          <option key={entry} value={entry}>
+                            {entry}
+                          </option>
+                        ))}
+                      </Select>
+                    ) : (
+                      <Input
+                        id="dataset-schema"
+                        value={schema}
+                        placeholder="public"
+                        onChange={(event) => setSchema(event.target.value)}
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                    )}
                   </Field>
                   <Field label={t('datasets.table')} htmlFor="dataset-table" error={fields.table}>
-                    <Input
-                      id="dataset-table"
-                      value={table}
-                      invalid={Boolean(fields.table)}
-                      placeholder="orders"
-                      onChange={(event) => setTable(event.target.value)}
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
+                    {tablesInSchema.length ? (
+                      <Select
+                        id="dataset-table"
+                        value={table}
+                        invalid={Boolean(fields.table)}
+                        onChange={(event) => {
+                          const picked = tablesInSchema.find((entry) => entry.name === event.target.value)
+                          if (!picked) return
+                          setSchema(picked.schema)
+                          setTable(picked.name)
+                        }}
+                      >
+                        <option value="">{t('datasets.tableDefault')}</option>
+                        {table && !tablesInSchema.some((entry) => entry.name === table) ? (
+                          <option value={table}>{table}</option>
+                        ) : null}
+                        {tablesInSchema.map((entry) => (
+                          <option key={`${entry.schema}.${entry.name}`} value={entry.name}>
+                            {schema ? entry.name : `${entry.schema}.${entry.name}`}
+                          </option>
+                        ))}
+                      </Select>
+                    ) : (
+                      <Input
+                        id="dataset-table"
+                        value={table}
+                        invalid={Boolean(fields.table)}
+                        placeholder="orders"
+                        onChange={(event) => setTable(event.target.value)}
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                    )}
                   </Field>
                 </div>
               ) : (
