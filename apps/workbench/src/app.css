@@ -692,6 +692,18 @@ body {
   cursor: default;
 }
 
+/* A page with nothing published: the draft is what there is to read, and the row is the difference
+   between "this is the page" and "this is what would become the page". Same band, no action. */
+.wb-doc-unpublished {
+  margin: 0;
+  padding: 0.4375rem 0.75rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+
 /* A note about how a page is being read, rather than a state the reader decides: it belongs with
    the text, so it stays in it. */
 .wb-doc-note {

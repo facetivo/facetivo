@@ -18,6 +18,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/facetivo/facetivo/server/internal/datasource"
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -96,6 +97,52 @@ func standardLiteral(dataType, value string) (string, bool) {
 		return value, true
 	}
 	return quote(value), true
+}
+
+// Instant writes a moment the way a column of this kind holds one, in the zone its days are cut in.
+//
+// A window is compared against the column itself, so the bound has to be the same kind of thing the
+// column is: a date for a date, the text a column writes its days in for a text column, a count for
+// one that counts. Writing every bound as a timestamp works right up until it does not — a text
+// column compares as text, where `'2026-09-30' >= '2026-09-01 00:00:00'` is true by luck and
+// `'2026-09-30' <= '2026-10-01'` is a different question entirely.
+//
+// The zone matters for the kinds that hold wall clock time: the first day of a month in +08:00 is the
+// first of the month written there, and the same instant in UTC is nine hours into the last day of
+// the month before. A column that counts an epoch is an instant through and through, so its zone has
+// already been folded into the number.
+func Instant(when time.Time, at Moment, loc *time.Location) (string, bool) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	switch at.DataType {
+	case datasource.TypeDate:
+		return quote(when.In(loc).Format("2006-01-02")), true
+	case datasource.TypeDateTime:
+		return quote(when.In(loc).Format("2006-01-02 15:04:05")), true
+	case datasource.TypeText:
+		if at.Layout == "" {
+			return "", false
+		}
+		return quote(when.In(loc).Format(at.Layout)), true
+	case datasource.TypeNumber:
+		return strconv.FormatInt(epochOf(when, at.EpochUnit), 10), true
+	}
+	// A time of day is not a moment: there is no date in it to be inside a window.
+	return "", false
+}
+
+// epochOf is a moment as the count a column stores, in whatever unit it counts.
+func epochOf(when time.Time, unit string) int64 {
+	switch unit {
+	case "ms":
+		return when.UnixMilli()
+	case "us":
+		return when.UnixMicro()
+	case "ns":
+		return when.UnixNano()
+	}
+	return when.Unix()
 }
 
 // dateTrunc rounds a moment that is already one: a unit and the moment, which is what every engine

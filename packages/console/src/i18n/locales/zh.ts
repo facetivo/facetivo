@@ -158,6 +158,7 @@ export const zh: Record<MessageKey, string> = {
     '这一页含可执行脚本，运行会执行它携带的代码，你看到的将是它画出来的内容；它被隔离在独立 frame 里，碰不到你的会话。',
   'docs.stylesNotice': '这一页自带样式，运行后才生效；页里没有脚本。',
   'docs.scriptsChanged': '这一页在上次确认之后改过了，再执行一次才是新的版本。',
+  'docs.neverPublished': '这一页还没发布，看到的是草稿。',
   'docs.scriptsRun': '确认执行',
   'docs.scriptsFrame': '按原样运行的页面',
   'docs.askFailed': '页面取数失败：{code}',

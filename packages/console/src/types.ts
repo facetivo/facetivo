@@ -707,9 +707,40 @@ export interface DatasetPreview {
   elapsedMs: number
 }
 
+/**
+ * The window a question is asked over, one bucket at a time.
+ *
+ * Beside the question, never inside it: the tree says what is asked, the window says which slices of
+ * it are read — and a window inside the tree would make every day a different question.
+ */
+export interface DatasetRange {
+  from: string
+  to: string
+  /** The zone the window's slices are cut in; left out means UTC. */
+  zone?: string
+}
+
+/** One bucket of a range, and when it was read. */
+export interface DatasetSlice {
+  start: string
+  computedAt: string
+  /** The statement that read it — set only for a bucket this request read. */
+  queryId?: string
+}
+
 /** What a question answers with: the preview plus the record it left behind. */
 export interface DatasetAnswer extends DatasetPreview {
-  queryId: string
+  /**
+   * Empty for a range, which is one statement per run of buckets: each slice names the one that
+   * read it, and there is no single statement the whole answer came from.
+   */
+  queryId?: string
+  /** When these numbers were read, which is not now when they came from an earlier read. */
+  computedAt?: string
+  /** Whether the numbers were reused rather than read again. */
+  cached?: boolean
+  /** One entry per bucket of a range, in the order the buckets cover the window. */
+  slices?: DatasetSlice[]
 }
 
 export interface DatasetPayload {

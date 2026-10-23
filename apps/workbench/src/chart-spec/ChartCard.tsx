@@ -26,7 +26,7 @@ export default function ChartCard({ panel }: { panel: ChartPanel }) {
   const asked = useMemo(() => JSON.stringify(panel.question), [panel.question])
   const answer = useQuery({
     queryKey: ['chart', panel.dataset, asked],
-    queryFn: () => api.askDataset(panel.dataset, panel.question),
+    queryFn: () => api.askDataset(panel.dataset, panel.question, panel.range),
     staleTime: Infinity,
     retry: false,
     refetchOnWindowFocus: false,

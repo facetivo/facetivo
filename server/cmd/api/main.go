@@ -144,6 +144,20 @@ func main() {
 				if closed := sourcePool.Sweep(); closed > 0 {
 					logger.Info("closed idle data source connections", "count", closed)
 				}
+				// The answer cache is a cache: rows are deleted for being old, not for being
+				// wrong, and nothing reads them by name afterwards.
+				if pruned, err := userStore.PruneAnswers(ctx); err != nil {
+					logger.Warn("could not prune cached answers", "error", err)
+				} else if pruned > 0 {
+					logger.Info("pruned cached answers", "count", pruned)
+				}
+				// Slices do not expire, so this is not what keeps them honest — it is what keeps a
+				// window nobody reads any more from staying forever.
+				if pruned, err := userStore.PruneSlices(ctx); err != nil {
+					logger.Warn("could not prune slices", "error", err)
+				} else if pruned > 0 {
+					logger.Info("pruned slices", "count", pruned)
+				}
 			}
 		}
 	}()

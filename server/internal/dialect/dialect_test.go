@@ -3,6 +3,7 @@ package dialect
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/facetivo/facetivo/server/internal/datasource"
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -477,5 +478,45 @@ func TestStandardSlotsAreTheStandard(t *testing.T) {
 			got != "count(distinct x)" {
 			t.Errorf("%s: distinct count = %q, %v", engine, got, ok)
 		}
+	}
+}
+
+// A window bound is written the way the column holds a moment, so the comparison is between two of
+// the same kind of thing. Every case here is a column that would be read wrongly by a timestamp.
+func TestInstant(t *testing.T) {
+	when := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		at    Moment
+		want  string
+		known bool
+	}{
+		{Moment{DataType: datasource.TypeDate}, "'2026-09-01'", true},
+		{Moment{DataType: datasource.TypeDateTime}, "'2026-09-01 00:00:00'", true},
+		// A text column compares as text, so the bound is the text that column writes.
+		{Moment{DataType: datasource.TypeText, Layout: "2006-01-02"}, "'2026-09-01'", true},
+		{Moment{DataType: datasource.TypeText, Layout: "2006-01"}, "'2026-09'", true},
+		{Moment{DataType: datasource.TypeNumber, EpochUnit: "s"}, "1788220800", true},
+		{Moment{DataType: datasource.TypeNumber, EpochUnit: "ms"}, "1788220800000", true},
+		// Not a moment: a text column with no layout cannot say which day it means, and a time of day
+		// has no date to be inside a window.
+		{Moment{DataType: datasource.TypeText}, "", false},
+		{Moment{DataType: datasource.TypeTime}, "", false},
+	}
+	for _, one := range cases {
+		got, ok := Instant(when, one.at, time.UTC)
+		if ok != one.known || got != one.want {
+			t.Errorf("Instant(%s, %+v) = %q, %v; want %q, %v",
+				when.Format(time.RFC3339), one.at, got, ok, one.want, one.known)
+		}
+	}
+	// The same instant in a window cut in +08:00: a column that stores wall clock time says eight
+	// hours later there, and a column that counts says the number it always did — the zone moves the
+	// wall clock, not the instant.
+	shanghai := time.FixedZone("+08:00", 8*3600)
+	if got, _ := Instant(when, Moment{DataType: datasource.TypeDateTime}, shanghai); got != "'2026-09-01 08:00:00'" {
+		t.Errorf("a datetime in +08:00 was written as %q", got)
+	}
+	if got, _ := Instant(when, Moment{DataType: datasource.TypeNumber, EpochUnit: "s"}, shanghai); got != "1788220800" {
+		t.Errorf("an epoch in +08:00 was written as %q", got)
 	}
 }

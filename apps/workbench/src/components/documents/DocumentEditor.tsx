@@ -371,10 +371,21 @@ export default function DocumentEditor({
   // answer is a hook, and a hook after an early return is a hook that runs on some renders and not
   // others. `shown` and `stored` read the query defensively for the same reason — while the page is
   // loading there is no row yet, and that state says nothing about running it.
-  const shown = reading ? (page.data?.document.body ?? '') : preview
-  // What the server holds for this page right now: the draft if there is one, else what was
-  // published. The digest travels with it, so the pane compares two strings instead of hashing.
-  const stored = page.data?.draft ?? page.data?.document ?? null
+  const published = page.data?.document ?? null
+  const draft = page.data?.draft ?? null
+  // A page that was never published has no published body, so reading it would show an empty room and
+  // offer nothing to run — which is not a reading of anything. The draft is what exists; the band says
+  // so, because the alternative is a page that looks published and is not.
+  const unpublished = reading && published !== null && published.body === '' && draft !== null
+  const shown = reading
+    ? unpublished
+      ? (draft?.body ?? '')
+      : (published?.body ?? '')
+    : preview
+  // The copy on screen, and the digest that goes with it. Consent is about a body, so the digest has to
+  // belong to the text the reader is looking at — not to a draft they cannot see, which would let one
+  // body's answer run another.
+  const stored = reading ? (unpublished ? draft : published) : (draft ?? published)
   const authoring = !reading && stored !== null && shown !== stored.body
 
   // What this body needs the browser to do, and whether it may do it. Both are decided here rather
@@ -412,7 +423,11 @@ export default function DocumentEditor({
   // page while it is being read. Whether that copy is published is not written in words — the
   // Publish button appearing is the whole statement, and a word beside a time is a word nobody
   // reads twice.
-  const lastSavedAt = !reading && hasDraft ? draftAt : page.data.document.updatedAt
+  const lastSavedAt = unpublished
+    ? (draft?.updatedAt ?? page.data.document.updatedAt)
+    : !reading && hasDraft
+      ? draftAt
+      : page.data.document.updatedAt
 
   // A page that begins with its own title does not need the header to say it again. The check is
   // literal — the first thing written is a `# ` heading whose text is the title — because guessing
@@ -541,6 +556,9 @@ export default function DocumentEditor({
           the document, and reads as a state — which is what makes it distinguishable from what the
           page itself drew. */}
       <div className="wb-doc-notice">
+        {unpublished ? (
+          <p className="wb-doc-unpublished">{t('docs.neverPublished')}</p>
+        ) : null}
         {offer ? (
           <p className="wb-doc-offer">
             <span>{offer}</span>

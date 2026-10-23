@@ -166,6 +166,7 @@ export const en = {
   'docs.stylesNotice': 'This page brings its own styling, which applies once it is run; it carries no scripts.',
   'docs.scriptsChanged':
     'This page has changed since you allowed it to run. Running it again runs the new version.',
+  'docs.neverPublished': 'This page has not been published yet; what is here is the draft.',
   'docs.scriptsRun': 'Run it',
   'docs.scriptsFrame': 'Page running as written',
   'docs.askFailed': 'The page could not read its data: {code}',

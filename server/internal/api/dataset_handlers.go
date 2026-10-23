@@ -84,16 +84,32 @@ func (a *API) handleUpdateDataset(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"dataset": item})
 }
 
+// askBody is one question, and optionally the window it is asked over.
+//
+// The window is beside the question rather than inside it on purpose: a question asked over a window
+// that moves with the clock would be a different question every day, and then nothing computed
+// yesterday could be reused today.
+type askBody struct {
+	domain.Question
+	Range *domain.Range `json:"range,omitempty"`
+}
+
 // handleAskDataset answers one question about one dataset. The spec names things; the SQL it turns
 // into is the platform's, and the statement is recorded with `dataset` as its source so that a number
 // can be traced back to the question somebody asked for it.
 func (a *API) handleAskDataset(w http.ResponseWriter, r *http.Request) {
-	var question domain.Question
-	if err := httpx.DecodeJSON(r, &question); err != nil {
+	var body askBody
+	if err := httpx.DecodeJSON(r, &body); err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	result, err := a.datasets.Ask(r.Context(), actorFrom(r.Context()), question)
+	var result *domain.QueryResult
+	var err error
+	if body.Range != nil {
+		result, err = a.datasets.AskRange(r.Context(), actorFrom(r.Context()), body.Question, *body.Range)
+	} else {
+		result, err = a.datasets.Ask(r.Context(), actorFrom(r.Context()), body.Question)
+	}
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

@@ -21,6 +21,7 @@ import type {
   DatasetKind,
   DatasetPreview,
   DatasetAnswer,
+  DatasetRange,
   DatasetPayload,
   DatasetShape,
   DatasourceGrant,
@@ -316,7 +317,7 @@ export const api = {
 
   // One question about one dataset, written as a tree rather than as SQL. A chart fence in a
   // markdown block and the tool that answers a conversation both arrive here.
-  askDataset: (dataset: string, question: Record<string, unknown>) =>
+  askDataset: (dataset: string, question: Record<string, unknown>, range?: DatasetRange) =>
     request<DatasetAnswer>('/datasets/ask', {
       method: 'POST',
       body: JSON.stringify({
@@ -324,6 +325,10 @@ export const api = {
         // The fence names the dataset; a `from` inside the question would be a second opinion
         // about which one it is.
         from: { dataset },
+        // And the window sits beside the question for the same reason the dataset does: it is not
+        // part of what is asked. Sent only when there is one, so a plain question stays a plain
+        // question on the wire.
+        ...(range ? { range } : {}),
       }),
     }),
 
