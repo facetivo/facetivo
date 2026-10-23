@@ -164,6 +164,8 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("POST /api/documents", a.requireAuth(a.handleCreateDocument))
 	mux.Handle("GET /api/documents/{slug}", a.requireAuth(a.handleGetDocument))
 	mux.Handle("PATCH /api/documents/{slug}", a.requireAuth(a.handleUpdateDocument))
+	mux.Handle("PUT /api/documents/{slug}/draft", a.requireAuth(a.handleSaveDraft))
+	mux.Handle("DELETE /api/documents/{slug}/draft", a.requireAuth(a.handleDiscardDraft))
 	mux.Handle("POST /api/documents/{slug}/move", a.requireAuth(a.handleMoveDocument))
 	mux.Handle("DELETE /api/documents/{slug}", a.requireAuth(a.handleDeleteDocument))
 

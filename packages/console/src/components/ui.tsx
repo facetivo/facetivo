@@ -289,6 +289,8 @@ export function Menu({
   trigger,
   header,
   panelWidth = 184,
+  panelClassName,
+  side = 'below',
 }: {
   label: string
   items: MenuItem[]
@@ -296,6 +298,14 @@ export function Menu({
   trigger?: ReactNode
   header?: ReactNode
   panelWidth?: number
+  /** For a menu that belongs to a dense surface: the row it hangs off sets its own scale. */
+  panelClassName?: string
+  /**
+   * Where the panel goes. `below` is the default and right-aligns to the trigger, which is right
+   * for a toolbar at the top of a page. `right` puts it beside the trigger, for a trigger at the
+   * end of a narrow column: a panel that opens inward covers the very list it belongs to.
+   */
+  side?: 'below' | 'right'
 }) {
   const [open, setOpen] = useState(false)
   const [position, setPosition] = useState({ top: 0, left: 0 })
@@ -316,6 +326,15 @@ export function Menu({
       if (!rect) return
       const width = menuRef.current?.offsetWidth ?? panelWidth
       const height = menuRef.current?.offsetHeight ?? 160
+      if (side === 'right') {
+        const left = rect.right + 6
+        const flip = left + width > window.innerWidth - 8
+        setPosition({
+          top: Math.max(8, Math.min(rect.top - 4, window.innerHeight - 8 - height)),
+          left: flip ? Math.max(8, rect.left - 6 - width) : left,
+        })
+        return
+      }
       const below = rect.bottom + 4 + height <= window.innerHeight - 8
       setPosition({
         top: below ? rect.bottom + 4 : Math.max(8, rect.top - 4 - height),
@@ -343,7 +362,7 @@ export function Menu({
       window.removeEventListener('scroll', place, true)
       window.removeEventListener('resize', place)
     }
-  }, [open])
+  }, [open, panelWidth, side])
 
   return (
     <>
@@ -368,7 +387,7 @@ export function Menu({
         ? createPortal(
             <div
               ref={menuRef}
-              className="menu-panel menu-panel-floating"
+              className={cn('menu-panel menu-panel-floating', panelClassName)}
               role="menu"
               id={menuId}
               style={{ top: position.top, left: position.left }}

@@ -69,3 +69,19 @@ type DocumentNode struct {
 	Version   int64          `json:"version"`
 	UpdatedAt time.Time      `json:"updatedAt"`
 }
+
+// DocumentDraft is the page as one writer is writing it, before it is published.
+//
+// It is not a revision: publishing deletes it, and there is no history of what it said before. What
+// it is for is surviving — a crash, a refresh, another device — without putting half a sentence in
+// front of a reader.
+type DocumentDraft struct {
+	DocumentID string `json:"documentId"`
+	OwnerID    string `json:"ownerId"`
+	Title      string `json:"title"`
+	Body       string `json:"body"`
+	// BaseVersion is the published version this draft was started from, so publishing can tell an
+	// edit that sat on top of an old page from one that is current.
+	BaseVersion int64     `json:"baseVersion"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}

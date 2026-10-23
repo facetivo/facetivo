@@ -62,6 +62,10 @@ export default function SourceEditor({
   // one that existed at creation time.
   const report = useRef(onChange)
   report.current = onChange
+  // A change this component made itself, on its way in or out of the editor. `setValue` fires the
+  // same event a keystroke does, and a page that reported it back would call a discarded draft an
+  // edit and write it again a second later.
+  const ours = useRef(false)
 
   useEffect(() => {
     const element = host.current
@@ -92,7 +96,10 @@ export default function SourceEditor({
       padding: { top: 16, bottom: 24 },
     })
     editor.current = created
-    const subscription = created.onDidChangeModelContent(() => report.current(created.getValue()))
+    const subscription = created.onDidChangeModelContent(() => {
+      if (ours.current) return
+      report.current(created.getValue())
+    })
     return () => {
       subscription.dispose()
       created.dispose()
@@ -102,11 +109,18 @@ export default function SourceEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // A change from outside — a reload after a conflict — replaces the text without reporting it
-  // back, or the page would save what it had just loaded.
+  // A change from outside — a discard, or a reload after a conflict — replaces the text without
+  // reporting it back, or the page would save what it had just loaded.
   useEffect(() => {
     const model = editor.current?.getModel()
-    if (model && model.getValue() !== value) model.setValue(value)
+    if (!model || model.getValue() === value) return
+    ours.current = true
+    model.setValue(value)
+    // The event is dispatched inside `setValue`, but a flag that survives one turn of the loop is
+    // cheaper than betting on it.
+    queueMicrotask(() => {
+      ours.current = false
+    })
   }, [value])
 
   // Declaring a page the other format re-tokenises the same text: nothing is converted, so nothing

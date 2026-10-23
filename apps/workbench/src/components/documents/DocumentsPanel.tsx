@@ -1,21 +1,26 @@
 import { useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   ChevronDownIcon,
   ChevronRightIcon,
   CodeIcon,
   NotePenIcon,
   PlusIcon,
+  SchemaIcon,
+  TrashIcon,
 } from '@console/components/icons'
+import { Button, Menu, Modal } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
-import type { DocumentNode } from '@console/types'
+import type { DocumentFormat, DocumentNode } from '@console/types'
 
 interface Props {
   items: DocumentNode[]
   loading: boolean
   activeSlug: string | null
   onSelect: (slug: string) => void
-  onNew: (parentId: string | null) => void
+  onNew: (parentId: string | null, format: DocumentFormat) => void
   onMove: (slug: string, parentId: string | null, beforeId: string | null) => void
+  onDelete: (node: DocumentNode) => Promise<void>
   onCollapse: () => void
 }
 
@@ -38,6 +43,7 @@ export default function DocumentsPanel({
   onSelect,
   onNew,
   onMove,
+  onDelete,
   onCollapse,
 }: Props) {
   const { t } = useI18n()
@@ -46,7 +52,20 @@ export default function DocumentsPanel({
   // handler runs in the same burst as the start of the gesture and cannot wait for a render.
   const dragged = useRef<DocumentNode | null>(null)
   const [dragging, setDragging] = useState<DocumentNode | null>(null)
+  // The full title of a row whose title the column had to cut. It is drawn here rather than left to
+  // the browser's `title`, which arrives a second late and looks like the operating system rather
+  // than like this application.
+  const [peek, setPeek] = useState<{
+    text: string
+    top: number
+    left: number
+    side: 'above' | 'below'
+  } | null>(null)
   const [drop, setDrop] = useState<{ id: string; zone: Zone } | null>(null)
+  // Deleting is the one thing here that cannot be undone, and the row it starts from is 30px tall:
+  // so it asks in a dialog that can also say how much goes with it.
+  const [deleting, setDeleting] = useState<{ node: DocumentNode; inside: number } | null>(null)
+  const [removing, setRemoving] = useState(false)
 
   const byID = useMemo(() => {
     const map = new Map<string, DocumentNode>()
@@ -109,6 +128,26 @@ export default function DocumentsPanel({
     onMove(source.slug, target.parentId, next?.id ?? null)
   }
 
+  // How many pages a delete would take with it. It is the tree's own answer, and the dialog has to
+  // give it before somebody finds out afterwards.
+  const countInside = (id: string): number =>
+    (children.get(id) ?? []).reduce((total, kid) => total + 1 + countInside(kid.id), 0)
+
+  // A page's format is decided once, when it is made, so the new-page control has to ask before it
+  // creates anything. Two items, because there are two answers.
+  const newMenu = (parentId: string | null) => [
+    {
+      label: t('docs.newMarkdown'),
+      icon: <NotePenIcon size={13} />,
+      onSelect: () => onNew(parentId, 'markdown'),
+    },
+    {
+      label: t('docs.newHtml'),
+      icon: <SchemaIcon size={13} />,
+      onSelect: () => onNew(parentId, 'html'),
+    },
+  ]
+
   const draw = (parentId: string | null, depth: number): React.ReactNode => {
     const nodes = children.get(parentId) ?? []
     return nodes.map((node) => {
@@ -164,19 +203,50 @@ export default function DocumentsPanel({
             ) : (
               <span className="doc-twist" />
             )}
-            <button type="button" className="doc-row-main" onClick={() => onSelect(node.slug)}>
+            <button
+              type="button"
+              className="doc-row-main"
+              onClick={() => onSelect(node.slug)}
+              onMouseEnter={(event) => {
+                const label = event.currentTarget.querySelector('.doc-row-title')
+                // Only what was cut: a tooltip over a title nobody had to shorten is noise that
+                // teaches people to ignore tooltips.
+                if (!label || label.scrollWidth <= label.clientWidth + 1) return
+                const rect = event.currentTarget.getBoundingClientRect()
+                // Above the row, unless there is no room above it: the first row of a scrolled-to
+                // top column has the panel's own header over it, and a bubble clipped by the
+                // window edge says nothing.
+                const side = rect.top < 56 ? 'below' : 'above'
+                setPeek({
+                  text: node.title || t('docs.untitled'),
+                  top: side === 'below' ? rect.bottom + 6 : rect.top - 6,
+                  left: Math.max(8, Math.min(rect.left, window.innerWidth - 340)),
+                  side,
+                })
+              }}
+              onMouseLeave={() => setPeek(null)}
+            >
               {node.format === 'html' ? <CodeIcon size={15} /> : <NotePenIcon size={15} />}
               <span className="doc-row-title">{node.title || t('docs.untitled')}</span>
             </button>
-            <button
-              type="button"
-              className="doc-row-add"
-              aria-label={t('docs.newChild')}
-              title={t('docs.newChild')}
-              onClick={() => onNew(node.id)}
-            >
-              <PlusIcon size={12} />
-            </button>
+            {/* One menu for the row, not two icons: a title column already gives up width to the
+                twist and the mark, and a second control on hover re-cuts the text under the
+                pointer. The menu is what the row does to the page it names. */}
+            <Menu
+              label={t('docs.rowMenu')}
+              panelWidth={168}
+              panelClassName="doc-menu"
+              side="right"
+              items={[
+                ...newMenu(node.id),
+                {
+                  label: t('docs.delete'),
+                  icon: <TrashIcon size={13} />,
+                  tone: 'danger' as const,
+                  onSelect: () => setDeleting({ node, inside: countInside(node.id) }),
+                },
+              ]}
+            />
           </div>
           {!shut && kids.length > 0 ? draw(node.id, depth + 1) : null}
         </div>
@@ -191,21 +261,68 @@ export default function DocumentsPanel({
           <span>{t('docs.title')}</span>
           <ChevronDownIcon size={12} />
         </button>
-        <button
-          type="button"
-          className="ag-panel-new"
-          aria-label={t('docs.new')}
-          title={t('docs.new')}
-          onClick={() => onNew(null)}
-        >
-          <PlusIcon size={14} />
-        </button>
+        <Menu
+          label={t('docs.new')}
+          panelWidth={180}
+          trigger={<PlusIcon size={14} />}
+          items={newMenu(null)}
+        />
       </div>
+      {peek
+        ? createPortal(
+            <div
+              className="doc-peek"
+              data-side={peek.side}
+              style={{ top: peek.top, left: peek.left }}
+              role="tooltip"
+            >
+              {peek.text}
+            </div>,
+            document.body,
+          )
+        : null}
       <div className="wb-panel-scroll">
         {loading ? <p className="wb-nav-empty">{t('docs.loading')}</p> : null}
         {!loading && items.length === 0 ? <p className="wb-nav-empty">{t('docs.empty')}</p> : null}
         {draw(null, 0)}
       </div>
+      <Modal
+        open={deleting !== null}
+        onClose={() => setDeleting(null)}
+        size="sm"
+        title={t('docs.deleteTitle')}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDeleting(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              loading={removing}
+              onClick={() => {
+                const target = deleting
+                if (!target) return
+                setRemoving(true)
+                void onDelete(target.node).finally(() => {
+                  setRemoving(false)
+                  setDeleting(null)
+                })
+              }}
+            >
+              {t('docs.deleteConfirm')}
+            </Button>
+          </>
+        }
+      >
+        {deleting ? (
+          <p className="doc-delete-text">
+            {t(deleting.inside > 0 ? 'docs.deleteTree' : 'docs.deleteLeaf', {
+              title: deleting.node.title || t('docs.untitled'),
+              n: deleting.inside,
+            })}
+          </p>
+        ) : null}
+      </Modal>
     </>
   )
 }

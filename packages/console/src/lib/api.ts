@@ -12,6 +12,7 @@ import type {
   DataSource,
   DataSourceProbe,
   Document,
+  DocumentDraft,
   DocumentFormat,
   DocumentNode,
   DocumentPayload,
@@ -417,8 +418,22 @@ export const api = {
   // decides — and a nested reply would have to answer what happens to a page whose parent is gone.
   listDocuments: () => request<{ items: DocumentNode[] }>('/documents'),
 
+  // One request returns both, because the editor cannot open without knowing which of the two it
+  // is showing: the page as published, or the copy its writer still has open.
   getDocument: (slug: string) =>
-    request<{ document: Document }>(`/documents/${encodeURIComponent(slug)}`),
+    request<{ document: Document; draft: DocumentDraft | null }>(
+      `/documents/${encodeURIComponent(slug)}`,
+    ),
+
+  // Written every couple of seconds while typing. No version check: it is one writer's own row.
+  saveDraft: (slug: string, payload: { title: string; body: string }) =>
+    request<{ draft: DocumentDraft }>(`/documents/${encodeURIComponent(slug)}/draft`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  discardDraft: (slug: string) =>
+    request<void>(`/documents/${encodeURIComponent(slug)}/draft`, { method: 'DELETE' }),
 
   // A page may be created with its first draft in the same request; a body left out starts it empty.
   createDocument: (payload: {

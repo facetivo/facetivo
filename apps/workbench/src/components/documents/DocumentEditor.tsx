@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import type { Document, DocumentFormat } from '@console/types'
-import { TrashIcon } from '@console/components/icons'
+import { CodeIcon, MaximizeIcon, NotePenIcon } from '@console/components/icons'
 import Markdown from '../Markdown'
 import { useTheme } from '@console/state/theme'
 
@@ -17,10 +17,19 @@ const HtmlPane = lazy(() => import('./HtmlPane'))
 
 type SaveState = 'clean' | 'saving' | 'conflict' | 'failed'
 
+// Three rooms, one text. Editing is a workspace — a source pane, a preview, a seam to drag.
+// Preview looks at what is being written, full width. Reading looks at what was published, and is
+// reached only by giving up the edit: a page somebody is still working on is not a page to read.
+// Which room a page opens in is not a preference: it is where you are right now, and a page opens
+// in the room a reader asked for by clicking it.
+type DocMode = 'edit' | 'preview' | 'read'
+
 const SPLIT_KEY = 'facetivo.docSplit'
-const AUTOSAVE_MS = 800
 // How long typing has to pause before the preview catches up.
 const PREVIEW_MS = 180
+// How often the draft is written to the server. Short enough that closing the tab costs a sentence
+// at most, long enough that a paragraph is one write rather than two hundred.
+const DRAFT_MS = 1200
 
 // One page: a title, a body, and the preview of that body.
 //
@@ -30,24 +39,20 @@ const PREVIEW_MS = 180
 export default function DocumentEditor({
   slug,
   onSaved,
-  onDeleted,
 }: {
   slug: string
   onSaved: (doc: Document) => void
-  onDeleted: () => void
 }) {
-  const { t } = useI18n()
+  const { t, relative, dateTime } = useI18n()
   const { choice } = useTheme()
   const client = useQueryClient()
   const page = useQuery({ queryKey: ['document', slug], queryFn: () => api.getDocument(slug) })
 
   const [title, setTitle] = useState('')
-  // How the body is to be read. It is saved with the page rather than kept in the browser, because
-  // it is what the text means rather than how somebody likes to look at it.
+  // How the body is read. It is decided when the page is made and never afterwards: the same
+  // characters read as markdown and read as html are two different pages, and switching between
+  // them is not a conversion.
   const [format, setFormat] = useState<DocumentFormat>('markdown')
-  // The same value in a ref, for the same reason the body is in one: a save runs from a timer, and
-  // by then the state is not what the closure captured.
-  const chosen = useRef<DocumentFormat>('markdown')
   // The text the editor holds, and the text the preview draws. They are apart because a keystroke
   // must not re-render a page: parsing the whole document — fences and charts included — on every
   // character is work that starves the editor itself and, at speed, scrambles what it receives.
@@ -56,61 +61,115 @@ export default function DocumentEditor({
   const [version, setVersion] = useState(0)
   const [state, setState] = useState<SaveState>('clean')
   const [problem, setProblem] = useState('')
-  const [confirming, setConfirming] = useState(false)
-  // What the server last confirmed, so "is this dirty" compares against the last save rather than
-  // against the last keystroke.
-  const mirrored = useRef<{ title: string; body: string; format: DocumentFormat }>({
-    title: '',
-    body: '',
-    format: 'markdown',
-  })
+  // A draft is a real row on the server, written while somebody types and deleted when they
+  // publish. What is on screen is not what the page says until then — a page nobody should see
+  // changing does not change under them while its author is halfway through a sentence.
+  const [hasDraft, setHasDraft] = useState(false)
+  // When the copy on screen was last written. "Draft" as a word says nothing a person cannot see
+  // from the two buttons beside it; the time says the one thing they came to the header to find out.
+  const [draftAt, setDraftAt] = useState('')
+  // Discarding is the one action here that cannot be undone, so the button asks once.
+  const [discarding, setDiscarding] = useState(false)
+  const draftTimer = useRef(0)
+  // What the editor holds, kept where a cleanup can still read it. Leaving the page is a cancel:
+  // the timer that would have written the last paragraph is thrown away with the component, so the
+  // paragraph has to be written on the way out or it is gone.
+  const latest = useRef({ title: '', body: '' })
+  const dirty = useRef(false)
   const previewTimer = useRef(0)
-  const saveTimer = useRef(0)
   // How much of the page the editor gets. A document is read as much as it is written, and a chart
   // in a half-width preview is a chart nobody can read — so the split is the reader's to set, and
   // is remembered because it is a preference rather than a state.
   const [split, setSplit] = useState(() => storedSplit())
+  // Opening a page is reading it. Editing is a thing somebody asks for, not a place a link lands;
+  // the mode lives for as long as this page is open.
+  const [mode, setMode] = useState<DocMode>('read')
+  const reading = mode === 'read'
+  const previewing = mode === 'preview'
+  // Both of the wider rooms drop the source pane; they differ in which copy of the page they show.
+  const roomy = reading || previewing
   const panes = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
 
   useEffect(() => {
     const loaded = page.data?.document
     if (!loaded) return
-    setTitle(loaded.title)
-    setPreview(loaded.body)
-    text.current = loaded.body
+    // An unfinished copy wins: opening a page is coming back to where you were, not to the last
+    // thing you published.
+    const unfinished = page.data?.draft ?? null
+    const shown = unfinished ?? loaded
+    setTitle(shown.title)
+    setPreview(shown.body)
+    text.current = shown.body
     setFormat(loaded.format)
-    chosen.current = loaded.format
     setVersion(loaded.version)
     setState('clean')
     setProblem('')
-    mirrored.current = { title: loaded.title, body: loaded.body, format: loaded.format }
+    setHasDraft(Boolean(unfinished))
+    setDraftAt(unfinished?.updatedAt ?? '')
+    latest.current = { title: shown.title, body: shown.body }
+    dirty.current = false
   }, [page.data])
 
-  const save = useCallback(async () => {
-    const body = text.current
-    const format = chosen.current
-    if (
-      title === mirrored.current.title &&
-      body === mirrored.current.body &&
-      format === mirrored.current.format
-    ) {
-      return
+  const writeDraft = useCallback(async () => {
+    const sent = { ...latest.current }
+    try {
+      const { draft } = await api.saveDraft(slug, sent)
+      // Only clean if nothing was typed while the write was in flight; otherwise the next timer
+      // still has work and leaving the page still has something to flush.
+      if (latest.current.title === sent.title && latest.current.body === sent.body) {
+        dirty.current = false
+      }
+      setDraftAt(draft.updatedAt)
+      setHasDraft(true)
+    } catch (error) {
+      setState('failed')
+      setProblem(error instanceof Error ? error.message : String(error))
     }
+  }, [slug])
+
+  const queueDraft = useCallback(() => {
+    dirty.current = true
+    window.clearTimeout(draftTimer.current)
+    draftTimer.current = window.setTimeout(() => void writeDraft(), DRAFT_MS)
+  }, [writeDraft])
+
+  // Leaving the page is not a reason to lose the last sentence: the pending write is sent on the
+  // way out, without waiting for an answer nobody is left to read.
+  useEffect(
+    () => () => {
+      window.clearTimeout(draftTimer.current)
+      window.clearTimeout(previewTimer.current)
+      if (!dirty.current) return
+      dirty.current = false
+      void api.saveDraft(slug, latest.current).catch(() => {})
+    },
+    [slug],
+  )
+
+  // Publishing is the only thing that changes the page: it writes the body and drops the draft in
+  // the same request, so a page cannot be published and still look unpublished to its own author.
+  const publish = useCallback(async () => {
+    if (!hasDraft) return
+    // A write that is still on its way would land after the publish and put the draft back.
+    window.clearTimeout(draftTimer.current)
+    dirty.current = false
+    const { title: nextTitle, body } = latest.current
     setState('saving')
     try {
       const { document: saved } = await api.updateDocument(slug, {
-        title,
+        title: nextTitle,
         body,
-        format,
         expectedVersion: version,
       })
       setVersion(saved.version)
-      mirrored.current = { title: saved.title, body: saved.body, format: saved.format }
-      client.setQueryData(['document', slug], { document: saved })
-      // The tree shows titles and formats, so a rename or a declaration is the list's business too.
+      latest.current = { title: saved.title, body: saved.body }
+      client.setQueryData(['document', slug], { document: saved, draft: null })
+      // The tree shows titles, so a rename is the list's business too.
       void client.invalidateQueries({ queryKey: ['documents'] })
       setState('clean')
+      setHasDraft(false)
+      setDraftAt('')
       onSaved(saved)
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
@@ -120,37 +179,59 @@ export default function DocumentEditor({
       setState('failed')
       setProblem(error instanceof Error ? error.message : String(error))
     }
-  }, [client, onSaved, slug, title, version])
+  }, [client, hasDraft, onSaved, slug, version])
 
-  // Typing pauses, the page saves. An explicit Save button on a page somebody is writing is a
-  // button they will forget, and the version check is what makes saving without asking safe.
-  const queueSave = useCallback(() => {
-    if (state === 'conflict') return
-    window.clearTimeout(saveTimer.current)
-    saveTimer.current = window.setTimeout(() => void save(), AUTOSAVE_MS)
-  }, [save, state])
-
-  useEffect(() => () => window.clearTimeout(saveTimer.current), [])
+  // The keyboard is where the hand already is: nobody writing a page reaches for a mouse to save
+  // one. It works in both rooms, because a draft can outlive the switch.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        void publish()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [publish])
 
   const onBody = (next: string) => {
     text.current = next
+    latest.current.body = next
+    setHasDraft(true)
     window.clearTimeout(previewTimer.current)
     previewTimer.current = window.setTimeout(() => setPreview(next), PREVIEW_MS)
-    queueSave()
+    queueDraft()
   }
 
   const onTitle = (next: string) => {
     setTitle(next)
-    queueSave()
+    latest.current.title = next
+    setHasDraft(true)
+    queueDraft()
   }
 
-  // Declaring the other format re-reads the same text. Nothing is converted and nothing is thrown
-  // away, so being wrong about which one a page is costs one click to say so again.
-  const declare = (next: DocumentFormat) => {
-    if (next === format) return
-    setFormat(next)
-    chosen.current = next
-    queueSave()
+  // Throwing the draft away is the other half of having one: publishing is a decision, and so is
+  // deciding the paragraph was not worth keeping. It is asked twice, because a draft is the only
+  // copy of what was just typed.
+  const discard = async () => {
+    if (!discarding) {
+      setDiscarding(true)
+      window.setTimeout(() => setDiscarding(false), 4000)
+      return
+    }
+    window.clearTimeout(draftTimer.current)
+    dirty.current = false
+    setDiscarding(false)
+    await api.discardDraft(slug)
+    const fresh = await api.getDocument(slug)
+    client.setQueryData(['document', slug], fresh)
+    setTitle(fresh.document.title)
+    setPreview(fresh.document.body)
+    text.current = fresh.document.body
+    latest.current = { title: fresh.document.title, body: fresh.document.body }
+    setHasDraft(false)
+    setDraftAt('')
+    setState('clean')
   }
 
   const startSplit = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -176,21 +257,36 @@ export default function DocumentEditor({
     }
   }
 
+  const chooseMode = (next: DocMode) => setMode(next)
+
+  // Escape leaves editing, in the direction a way out should point: out. From the editor it goes to
+  // the preview of what is being written; from there, to what is published.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (mode === 'edit') chooseMode('preview')
+      else if (mode === 'preview') chooseMode('read')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [mode])
+
   const reload = async () => {
-    const { document: fresh } = await api.getDocument(slug)
-    client.setQueryData(['document', slug], { document: fresh })
+    const fresh = await api.getDocument(slug)
+    client.setQueryData(['document', slug], fresh)
     setState('clean')
   }
 
-  const remove = async () => {
-    if (!confirming) {
-      setConfirming(true)
-      window.setTimeout(() => setConfirming(false), 4000)
-      return
+  // Giving up the edit is not throwing it away: what was typed is kept as the draft, and the page
+  // goes back to being what was published. It is the only way to the reading room, because a page
+  // somebody is halfway through is not a page to read.
+  const leaveEditing = async () => {
+    if (dirty.current) {
+      window.clearTimeout(draftTimer.current)
+      dirty.current = false
+      await api.saveDraft(slug, latest.current).catch(() => {})
     }
-    await api.deleteDocument(slug, version)
-    void client.invalidateQueries({ queryKey: ['documents'] })
-    onDeleted()
+    chooseMode('read')
   }
 
   if (page.isPending) return <main className="wb-doc" />
@@ -202,90 +298,168 @@ export default function DocumentEditor({
     )
   }
 
+  // Reading shows the page as it is stored; the editor and its preview show what is being written.
+  // Three rooms, two copies of the text, and which one is on screen is the mode.
+  const shown = reading ? (page.data.document.body ?? '') : preview
+
+  // The time belongs to whatever is on screen: the draft while it is being written, the published
+  // page while it is being read. Whether that copy is published is not written in words — the
+  // Publish button appearing is the whole statement, and a word beside a time is a word nobody
+  // reads twice.
+  const lastSavedAt = !reading && hasDraft ? draftAt : page.data.document.updatedAt
+
+  // A page that begins with its own title does not need the header to say it again. The check is
+  // literal — the first thing written is a `# ` heading whose text is the title — because guessing
+  // any further would sometimes drop a header that was the only title there was.
+  const titled = shown.split('\n').find((line) => line.trim() !== '')
+  const heading = titled ? /^#\s+(.*)$/.exec(titled.trim()) : null
+  const speaksForItself =
+    format === 'markdown' && heading !== null && heading[1].trim() === title.trim()
+
+  // A markdown page and an HTML page are the same column of text read two ways, so there is one
+  // rendering and two rooms to put it in.
+  const content = (
+    <Suspense fallback={null}>
+      {format === 'html' ? <HtmlPane slug={slug} text={shown} /> : <Markdown text={shown} />}
+    </Suspense>
+  )
+
   return (
     <main className="wb-doc">
-      <header className="wb-doc-head">
-        <input
-          className="wb-doc-title"
-          value={title}
-          placeholder={t('docs.untitled')}
-          aria-label={t('docs.titleLabel')}
-          spellCheck={false}
-          onChange={(event) => onTitle(event.target.value)}
-        />
-        <div className="wb-doc-format" role="group" aria-label={t('docs.format')}>
-          {(['markdown', 'html'] as const).map((option) => (
-            <button
-              key={option}
-              type="button"
-              className="wb-doc-format-btn"
-              aria-pressed={format === option}
-              onClick={() => declare(option)}
-            >
-              {option === 'html' ? t('docs.formatHtml') : t('docs.formatMarkdown')}
-            </button>
-          ))}
-        </div>
-        <span className="wb-doc-state" data-state={state}>
-          {state === 'saving'
-            ? t('docs.saving')
-            : state === 'conflict'
-              ? t('docs.conflict')
-              : state === 'failed'
-                ? (problem || t('docs.failed'))
-                : t('docs.saved')}
+      <header className="wb-doc-head" data-mode={mode}>
+        {roomy ? (
+          <h1 className="wb-doc-read-title">{title || t('docs.untitled')}</h1>
+        ) : (
+          <input
+            className="wb-doc-title"
+            value={title}
+            placeholder={t('docs.untitled')}
+            aria-label={t('docs.titleLabel')}
+            spellCheck={false}
+            onChange={(event) => onTitle(event.target.value)}
+          />
+        )}
+
+        {/* What the page is, then when it was last written. Both are facts about the text on
+            screen, so they sit together at the end of the row: the format as the icon the tree
+            already uses, because a chip spelling out "Markdown" spends 70px on nothing. */}
+        <span
+          className="wb-doc-kind"
+          title={format === 'html' ? t('docs.formatHtml') : t('docs.formatMarkdown')}
+        >
+          {format === 'html' ? <CodeIcon size={14} /> : <NotePenIcon size={14} />}
         </span>
+        <span className="wb-doc-state" data-state={state} title={dateTime(lastSavedAt)}>
+          {state === 'conflict'
+            ? t('docs.conflict')
+            : state === 'failed'
+              ? (problem || t('docs.failed'))
+              : lastSavedAt
+                ? t('docs.savedAt', { when: relative(lastSavedAt) })
+                : ''}
+        </span>
+
         {state === 'conflict' ? (
           <button type="button" className="btn btn-ghost" onClick={() => void reload()}>
             {t('docs.reload')}
           </button>
         ) : null}
+
+        {/* The row is the same in every room: the actions that exist do not appear and disappear as
+            somebody types. An editor with no publish button in it is an editor that answers "can I
+            publish this?" with silence; a disabled one answers "not yet". */}
+        {reading && !hasDraft ? null : (
+          <button
+            type="button"
+            className="wb-doc-save"
+            onClick={() => void publish()}
+            disabled={!hasDraft || state === 'saving'}
+            title={hasDraft ? t('docs.publishHint') : t('docs.publishNothing')}
+          >
+            {state === 'saving' ? t('docs.saving') : t('docs.publish')}
+          </button>
+        )}
+
+        {reading ? null : (
+          <button
+            type="button"
+            className="wb-doc-discard"
+            onClick={() => void discard()}
+            disabled={!hasDraft || state === 'saving'}
+            data-confirming={discarding ? true : undefined}
+            title={discarding ? t('docs.discardHint') : undefined}
+          >
+            {discarding ? t('docs.confirmDiscard') : t('docs.discardDraft')}
+          </button>
+        )}
+
+        {/* Giving up the edit keeps the draft; it only stops being the thing in front of you.
+            Without it the reading room would be reachable only by publishing, which would make
+            "let me look at the published page" a decision about the draft. */}
+        {reading ? null : (
+          <button
+            type="button"
+            className="wb-doc-quit"
+            onClick={() => void leaveEditing()}
+            title={t('docs.quitHint')}
+          >
+            {t('docs.quitEditing')}
+          </button>
+        )}
+
+        {/* One control in both rooms, always the last thing in the row: it says where it takes
+            you, in the same place, in the same shape. A switch that changes form with its own
+            state is a switch nobody can learn. */}
         <button
           type="button"
-          className="icon-btn"
-          aria-label={confirming ? t('docs.confirmDelete') : t('docs.delete')}
-          title={confirming ? t('docs.confirmDelete') : t('docs.delete')}
-          data-confirming={confirming ? true : undefined}
-          onClick={() => void remove()}
+          className="wb-doc-mode"
+          onClick={() => (roomy ? chooseMode('edit') : chooseMode('preview'))}
+          title={roomy ? t('docs.backToEdit') : t('docs.previewHint')}
         >
-          <TrashIcon size={14} />
+          {roomy ? <NotePenIcon size={13} /> : <MaximizeIcon size={13} />}
+          {roomy ? t('docs.modeEdit') : t('docs.modePreview')}
         </button>
       </header>
-      <div
-        className="wb-doc-panes"
-        ref={panes}
-        style={{ gridTemplateColumns: `${split}fr 5px ${100 - split}fr` }}
-      >
-        <Suspense fallback={<div className="wb-doc-editor" />}>
-          <SourceEditor
-            value={text.current}
-            onChange={onBody}
-            theme={choice}
-            label={format === 'html' ? t('docs.bodyLabelHtml') : t('docs.bodyLabel')}
-            format={format}
-          />
-        </Suspense>
+
+      {roomy ? (
         <div
-          className="wb-doc-split"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label={t('docs.split')}
-          aria-valuenow={split}
-          aria-valuemin={20}
-          aria-valuemax={80}
-          onPointerDown={startSplit}
-          onPointerMove={moveSplit}
-          onPointerUp={endSplit}
-          onPointerCancel={endSplit}
-        />
-        <div className="wb-doc-preview">
-          {/* A markdown page and an HTML page are the same column of text read two ways, so the
-              reading pane is one pane with two renderers rather than two panes. */}
-          <Suspense fallback={null}>
-            {format === 'html' ? <HtmlPane slug={slug} text={preview} /> : <Markdown text={preview} />}
-          </Suspense>
+          className="wb-doc-reading"
+          data-format={format}
+          data-self-titled={speaksForItself || undefined}
+        >
+          <div className="wb-doc-reading-text">{content}</div>
         </div>
-      </div>
+      ) : (
+        <div
+          className="wb-doc-panes"
+          ref={panes}
+          style={{ gridTemplateColumns: `${split}fr 5px ${100 - split}fr` }}
+        >
+          <Suspense fallback={<div className="wb-doc-editor" />}>
+            <SourceEditor
+              value={text.current}
+              onChange={onBody}
+              theme={choice}
+              label={format === 'html' ? t('docs.bodyLabelHtml') : t('docs.bodyLabel')}
+              format={format}
+            />
+          </Suspense>
+          <div
+            className="wb-doc-split"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t('docs.split')}
+            aria-valuenow={split}
+            aria-valuemin={20}
+            aria-valuemax={80}
+            onPointerDown={startSplit}
+            onPointerMove={moveSplit}
+            onPointerUp={endSplit}
+            onPointerCancel={endSplit}
+          />
+          <div className="wb-doc-preview">{content}</div>
+        </div>
+      )}
     </main>
   )
 }

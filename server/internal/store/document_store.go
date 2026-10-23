@@ -208,3 +208,53 @@ func textOr(value *string) string {
 	}
 	return *value
 }
+
+const draftColumns = `document_id, owner_id, title, body, base_version, updated_at`
+
+func (s *Store) GetDocumentDraft(ctx context.Context, documentID, ownerID string) (*domain.DocumentDraft, error) {
+	row := s.db.QueryRowContext(ctx,
+		`SELECT `+draftColumns+` FROM document_drafts WHERE document_id = $1 AND owner_id = $2`,
+		documentID, ownerID)
+	return scanDraft(row)
+}
+
+// SaveDocumentDraft is an upsert, not an insert: a draft is written over and over while somebody
+// types, and only the latest one is worth anything.
+func (s *Store) SaveDocumentDraft(ctx context.Context, documentID, ownerID, title, body string,
+	baseVersion int64) (*domain.DocumentDraft, error) {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO document_drafts (document_id, owner_id, title, body, base_version, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (document_id, owner_id) DO UPDATE SET
+			title        = EXCLUDED.title,
+			body         = EXCLUDED.body,
+			updated_at   = EXCLUDED.updated_at`,
+		documentID, ownerID, title, body, baseVersion, time.Now().UTC())
+	if err != nil {
+		return nil, fmt.Errorf("save draft: %w", err)
+	}
+	return s.GetDocumentDraft(ctx, documentID, ownerID)
+}
+
+func (s *Store) DeleteDocumentDraft(ctx context.Context, documentID, ownerID string) error {
+	if _, err := s.db.ExecContext(ctx,
+		`DELETE FROM document_drafts WHERE document_id = $1 AND owner_id = $2`,
+		documentID, ownerID); err != nil {
+		return fmt.Errorf("delete draft: %w", err)
+	}
+	return nil
+}
+
+func scanDraft(row scanner) (*domain.DocumentDraft, error) {
+	var item domain.DocumentDraft
+	err := row.Scan(&item.DocumentID, &item.OwnerID, &item.Title, &item.Body, &item.BaseVersion,
+		&item.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("scan draft: %w", err)
+	}
+	item.UpdatedAt = item.UpdatedAt.UTC()
+	return &item, nil
+}
