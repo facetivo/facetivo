@@ -260,6 +260,14 @@ export interface UpdateProviderPayload {
   expectedVersion: number
 }
 
+// Which model names a conversation, as a platform setting. Both ids empty means
+// titles are not generated at all; a version guards the write.
+export interface TitleModel {
+  providerId: string
+  modelId: string
+  version: number
+}
+
 export interface ProbeResult {
   ok: boolean
   model: string

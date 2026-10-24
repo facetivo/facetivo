@@ -672,6 +672,15 @@ export const zh: Record<MessageKey, string> = {
   'providers.deleteBody': '端点及其模型列表会被移除，已存的密钥随之销毁。',
   'providers.saveFailed': '无法保存供应商',
 
+  'admin.titleModel.title': '会话标题',
+  'admin.titleModel.description': '由另一个模型根据首轮对话为会话命名；选择「不生成」则保持现有标题。',
+  'admin.titleModel.selectProvider': '供应商',
+  'admin.titleModel.selectModel': '模型',
+  'admin.titleModel.none': '不生成',
+  'admin.titleModel.save': '保存',
+  'admin.titleModel.saved': '已保存',
+  'admin.titleModel.saveFailed': '无法保存会话标题',
+
   'provider.tabConnection': '连接',
   'provider.tabModels': '模型',
   'provider.name': '名称',

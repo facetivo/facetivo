@@ -114,6 +114,8 @@ const (
 	PermRolesDelete      = "platform:roles:delete"
 	PermRolesPermissions = "platform:roles:permissions"
 
+	PermSettingsUpdate = "platform:settings:update"
+
 	PermProvidersCreate = "ai:providers:create"
 	PermProvidersUpdate = "ai:providers:update"
 	PermProvidersDelete = "ai:providers:delete"
