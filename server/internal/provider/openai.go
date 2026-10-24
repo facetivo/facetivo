@@ -17,10 +17,9 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
-// Client talks to one OpenAI-compatible endpoint. Every vendor the platform
-// supports speaks this shape, so there is no protocol switch here: a different
-// upstream is a different base URL, not a different implementation.
-type Client struct {
+// OpenAI talks to one OpenAI-compatible endpoint. Every vendor that speaks this shape needs nothing
+// more than a base URL and a key: a different upstream is a different URL, not a different client.
+type OpenAI struct {
 	BaseURL string
 	APIKey  string
 	Timeout time.Duration
@@ -67,7 +66,7 @@ func IsAuthFailure(err error) bool {
 
 // Models lists what the endpoint serves. It doubles as the connectivity check:
 // if the key and the URL are right, this returns.
-func (c Client) Models(ctx context.Context) ([]domain.RemoteModel, error) {
+func (c OpenAI) Models(ctx context.Context) ([]domain.RemoteModel, error) {
 	url := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/") + "/models"
 
 	timeout := c.Timeout
@@ -129,7 +128,7 @@ func truncate(body []byte, limit int) string {
 // Chat sends the smallest possible completion. It is the only call that proves the
 // credential, the URL and the model id together — /models can succeed while the
 // chat path is wrong, and a model id can be typed wrong without anything noticing.
-func (c Client) Chat(ctx context.Context, model, prompt string, maxTokens int) (string, error) {
+func (c OpenAI) Chat(ctx context.Context, model, prompt string, maxTokens int) (string, error) {
 	url := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/") + "/chat/completions"
 	if maxTokens <= 0 {
 		maxTokens = 16
@@ -193,11 +192,14 @@ func (c Client) Chat(ctx context.Context, model, prompt string, maxTokens int) (
 // It is not what goes on the wire — see encodeMessages — because the wire spells a call
 // as an object around a function and an endpoint rejects anything else.
 type ChatMessage struct {
-	Role       string
-	Content    string
-	Reasoning  string
-	ToolCalls  []domain.ToolCall
-	ToolCallID string
+	Role      string
+	Content   string
+	Reasoning string
+	// ReasoningSignature is what the vendor signed the working-out with. OpenAI-shaped endpoints
+	// neither send nor want one; Bedrock refuses a turn that hands reasoning back without it.
+	ReasoningSignature string
+	ToolCalls          []domain.ToolCall
+	ToolCallID         string
 }
 
 // wireMessage is one entry of the `messages` array. `content` is omitted rather than sent
@@ -293,8 +295,11 @@ type ChatOptions struct {
 type StreamResult struct {
 	Text      string
 	Reasoning string
-	ToolCalls []domain.ToolCall
-	Usage     domain.Usage
+	// ReasoningSignature is the vendor's signature over Reasoning, empty for the vendors that do not
+	// sign it. It is kept so the next turn can hand the working-out back the way it came.
+	ReasoningSignature string
+	ToolCalls          []domain.ToolCall
+	Usage              domain.Usage
 }
 
 // Delta is one piece of what a model produced, and which channel it came on. Text is what
@@ -309,7 +314,7 @@ type Delta struct {
 // Stream sends a completion and reports each delta as it arrives. The caller decides what
 // to do with them — the workbench forwards text to the browser and accumulates the same text
 // for storage, and shows the reasoning without storing it per piece.
-func (c Client) Stream(ctx context.Context, model string, messages []ChatMessage, opts ChatOptions, emit func(Delta) error) (StreamResult, error) {
+func (c OpenAI) Stream(ctx context.Context, model string, messages []ChatMessage, opts ChatOptions, emit func(Delta) error) (StreamResult, error) {
 	url := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/") + "/chat/completions"
 
 	payload := map[string]any{

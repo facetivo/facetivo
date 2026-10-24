@@ -14,8 +14,9 @@ import (
 
 var ErrProviderSlugTaken = errors.New("provider slug already in use")
 
-const providerColumns = `p.id, p.slug, p.name, p.base_url, p.credential IS NOT NULL,
-	p.credential_hint, p.models, p.enabled, p.version, p.created_at, p.updated_at`
+const providerColumns = `p.id, p.slug, p.name, p.kind, p.reasoning, p.cache, p.base_url, p.region,
+	p.credential IS NOT NULL, p.credential_hint, p.models, p.enabled, p.version,
+	p.created_at, p.updated_at`
 
 type ProviderListParams struct {
 	Query    string
@@ -33,9 +34,13 @@ type ProviderListResult struct {
 // ProviderWrite is the full desired state; the service resolves every optional
 // field first so the store never guesses whether "empty" means "leave alone".
 type ProviderWrite struct {
-	Slug    string
-	Name    string
-	BaseURL string
+	Slug      string
+	Name      string
+	Kind      domain.ProviderKind
+	Reasoning domain.Reasoning
+	Cache     bool
+	BaseURL   string
+	Region    string
 
 	// SetCredential distinguishes "keep what is stored" from "replace it". When
 	// true, Credential holds the sealed bytes (nil clears it) and Hint the mask.
@@ -119,11 +124,12 @@ func (s *Store) CreateProvider(ctx context.Context, in ProviderWrite) (*domain.P
 		return nil, err
 	}
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO providers (id, slug, name, base_url, credential, credential_hint,
-			models, enabled, version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, $9, $9)`,
-		id, strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), strings.TrimRight(strings.TrimSpace(in.BaseURL), "/"),
-		nullableBytes(in.Credential), in.Hint, models, in.Enabled, now)
+		INSERT INTO providers (id, slug, name, kind, reasoning, cache, base_url, region, credential,
+			credential_hint, models, enabled, version, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, $13, $13)`,
+		id, strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), string(in.Kind),
+		string(in.Reasoning), in.Cache, strings.TrimRight(strings.TrimSpace(in.BaseURL), "/"),
+		strings.TrimSpace(in.Region), nullableBytes(in.Credential), in.Hint, models, in.Enabled, now)
 	if err != nil {
 		if uniqueViolationConstraint(err) == "providers_slug_lower_uniq" {
 			return nil, ErrProviderSlugTaken
@@ -142,17 +148,21 @@ func (s *Store) UpdateProvider(ctx context.Context, id string, in ProviderWrite,
 		UPDATE providers SET
 			slug            = $1,
 			name            = $2,
-			base_url        = $3,
-			credential      = CASE WHEN $4 THEN $5 ELSE credential END,
-			credential_hint = CASE WHEN $4 THEN $6 ELSE credential_hint END,
-			models          = $7,
-			enabled         = $8,
+			kind            = $3,
+			reasoning       = $4,
+			cache           = $5,
+			base_url        = $6,
+			region          = $7,
+			credential      = CASE WHEN $8 THEN $9 ELSE credential END,
+			credential_hint = CASE WHEN $8 THEN $10 ELSE credential_hint END,
+			models          = $11,
+			enabled         = $12,
 			version         = version + 1,
-			updated_at      = $9
-		WHERE id = $10 AND version = $11`,
-		strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name),
-		strings.TrimRight(strings.TrimSpace(in.BaseURL), "/"),
-		in.SetCredential, nullableBytes(in.Credential), in.Hint,
+			updated_at      = $13
+		WHERE id = $14 AND version = $15`,
+		strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), string(in.Kind),
+		string(in.Reasoning), in.Cache, strings.TrimRight(strings.TrimSpace(in.BaseURL), "/"),
+		strings.TrimSpace(in.Region), in.SetCredential, nullableBytes(in.Credential), in.Hint,
 		models, in.Enabled, time.Now().UTC(), id, expectedVersion)
 	if err != nil {
 		if uniqueViolationConstraint(err) == "providers_slug_lower_uniq" {
@@ -206,18 +216,22 @@ func encodeModels(models []domain.ProviderModel) ([]byte, error) {
 
 func scanProvider(row scanner) (*domain.Provider, error) {
 	var (
-		item   domain.Provider
-		models []byte
+		item      domain.Provider
+		kind      string
+		reasoning string
+		models    []byte
 	)
-	err := row.Scan(&item.ID, &item.Slug, &item.Name, &item.BaseURL, &item.HasCredential,
-		&item.CredentialHint, &models, &item.Enabled, &item.Version,
-		&item.CreatedAt, &item.UpdatedAt)
+	err := row.Scan(&item.ID, &item.Slug, &item.Name, &kind, &reasoning, &item.Cache,
+		&item.BaseURL, &item.Region, &item.HasCredential, &item.CredentialHint, &models,
+		&item.Enabled, &item.Version, &item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("scan provider: %w", err)
 	}
+	item.Kind = domain.ProviderKind(kind)
+	item.Reasoning = domain.Reasoning(reasoning)
 
 	item.Models = []domain.ProviderModel{}
 	if len(models) > 0 {

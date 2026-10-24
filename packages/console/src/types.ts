@@ -191,7 +191,14 @@ export interface Provider {
   id: string
   slug: string
   name: string
+  kind: ProviderKind
+  // A YAML fragment merged into the request's extra fields, `{{effort}}` standing where the chosen
+  // effort goes. Empty means nothing is sent.
+  reasoning: string
+  // Whether the request prefix is marked worth keeping. Bedrock only.
+  cache: boolean
   baseUrl: string
+  region?: string
   enabled: boolean
   version: number
   models: ProviderModel[]
@@ -236,6 +243,10 @@ export interface PresetPayload {
   expectedVersion?: number
 }
 
+// What an endpoint speaks. `openai` is any endpoint on the OpenAI wire; `bedrock` is AWS Bedrock,
+// which names a region instead of a URL and takes its credential from the AWS chain.
+export type ProviderKind = 'openai' | 'bedrock'
+
 export interface RemoteModel {
   id: string
   ownedBy?: string
@@ -244,7 +255,13 @@ export interface RemoteModel {
 export interface CreateProviderPayload {
   slug: string
   name: string
+  kind: ProviderKind
+  // A YAML fragment merged into the request's extra fields, `{{effort}}` standing where the chosen
+  // effort goes. Empty means nothing is sent.
+  reasoning: string
+  cache: boolean
   baseUrl: string
+  region?: string
   apiKey: string
   models: ProviderModel[]
   enabled: boolean
@@ -253,7 +270,11 @@ export interface CreateProviderPayload {
 export interface UpdateProviderPayload {
   slug?: string
   name?: string
+  kind?: ProviderKind
+  reasoning?: string
+  cache?: boolean
   baseUrl?: string
+  region?: string
   apiKey?: string
   models?: ProviderModel[]
   enabled?: boolean

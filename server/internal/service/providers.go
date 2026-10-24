@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/httpx"
 	"github.com/facetivo/facetivo/server/internal/provider"
@@ -31,23 +33,31 @@ func NewProviderService(s *store.Store, c *secret.Cipher) *ProviderService {
 }
 
 type CreateProviderInput struct {
-	Slug    string                 `json:"slug"`
-	Name    string                 `json:"name"`
-	BaseURL string                 `json:"baseUrl"`
-	APIKey  string                 `json:"apiKey"`
-	Models  []domain.ProviderModel `json:"models"`
-	Enabled *bool                  `json:"enabled"`
+	Slug      string                 `json:"slug"`
+	Name      string                 `json:"name"`
+	Kind      string                 `json:"kind"`
+	Reasoning string                 `json:"reasoning"`
+	Cache     bool                   `json:"cache"`
+	BaseURL   string                 `json:"baseUrl"`
+	Region    string                 `json:"region"`
+	APIKey    string                 `json:"apiKey"`
+	Models    []domain.ProviderModel `json:"models"`
+	Enabled   *bool                  `json:"enabled"`
 }
 
 // UpdateProviderInput keeps "absent" and "set to empty" apart. apiKey is
 // three-state: absent keeps the stored credential, "" clears it, a value replaces.
 type UpdateProviderInput struct {
-	Slug    *string                 `json:"slug"`
-	Name    *string                 `json:"name"`
-	BaseURL *string                 `json:"baseUrl"`
-	APIKey  *string                 `json:"apiKey"`
-	Models  *[]domain.ProviderModel `json:"models"`
-	Enabled *bool                   `json:"enabled"`
+	Slug      *string                 `json:"slug"`
+	Name      *string                 `json:"name"`
+	Kind      *string                 `json:"kind"`
+	Reasoning *string                 `json:"reasoning"`
+	Cache     *bool                   `json:"cache"`
+	BaseURL   *string                 `json:"baseUrl"`
+	Region    *string                 `json:"region"`
+	APIKey    *string                 `json:"apiKey"`
+	Models    *[]domain.ProviderModel `json:"models"`
+	Enabled   *bool                   `json:"enabled"`
 
 	ExpectedVersion int64 `json:"expectedVersion"`
 }
@@ -71,22 +81,30 @@ func (s *ProviderService) Create(ctx context.Context, actor *domain.User, in Cre
 
 	slug := strings.TrimSpace(in.Slug)
 	name := strings.TrimSpace(in.Name)
+	kind := kindOf(in.Kind)
+	reasoning := domain.Reasoning(strings.TrimSpace(in.Reasoning))
 	baseURL := strings.TrimRight(strings.TrimSpace(in.BaseURL), "/")
+	region := strings.TrimSpace(in.Region)
 	apiKey := strings.TrimSpace(in.APIKey)
 
 	fields := map[string]string{}
-	validateProvider(fields, slug, name, baseURL)
+	validateProvider(fields, slug, name, kind, reasoning, baseURL, region)
 	models := normalizeModels(fields, in.Models)
-	if apiKey == "" {
+	if kind == domain.ProviderOpenAI && apiKey == "" {
 		fields["apiKey"] = "An API key is required."
 	}
 	if len(fields) > 0 {
 		return nil, httpx.ValidationError(fields)
 	}
 
-	sealed, hint, err := s.seal(apiKey)
-	if err != nil {
-		return nil, err
+	var sealed []byte
+	var hint string
+	if apiKey != "" {
+		written, mask, err := s.seal(apiKey)
+		if err != nil {
+			return nil, err
+		}
+		sealed, hint = written, mask
 	}
 
 	enabled := true
@@ -95,8 +113,9 @@ func (s *ProviderService) Create(ctx context.Context, actor *domain.User, in Cre
 	}
 
 	item, err := s.store.CreateProvider(ctx, store.ProviderWrite{
-		Slug: slug, Name: name, BaseURL: baseURL,
-		SetCredential: true, Credential: sealed, Hint: hint,
+		Slug: slug, Name: name, Kind: kind, Reasoning: reasoning, Cache: in.Cache,
+		BaseURL: baseURL, Region: region,
+		SetCredential: apiKey != "", Credential: sealed, Hint: hint,
 		Models: models, Enabled: enabled,
 	})
 	if errors.Is(err, store.ErrProviderSlugTaken) {
@@ -119,7 +138,8 @@ func (s *ProviderService) Update(ctx context.Context, actor *domain.User, id str
 	}
 
 	next := store.ProviderWrite{
-		Slug: current.Slug, Name: current.Name, BaseURL: current.BaseURL,
+		Slug: current.Slug, Name: current.Name, Kind: current.Kind, Reasoning: current.Reasoning,
+		Cache: current.Cache, BaseURL: current.BaseURL, Region: current.Region,
 		Models: current.Models, Enabled: current.Enabled,
 	}
 	if in.Slug != nil {
@@ -128,8 +148,20 @@ func (s *ProviderService) Update(ctx context.Context, actor *domain.User, id str
 	if in.Name != nil {
 		next.Name = strings.TrimSpace(*in.Name)
 	}
+	if in.Kind != nil {
+		next.Kind = kindOf(*in.Kind)
+	}
+	if in.Reasoning != nil {
+		next.Reasoning = domain.Reasoning(strings.TrimSpace(*in.Reasoning))
+	}
+	if in.Cache != nil {
+		next.Cache = *in.Cache
+	}
 	if in.BaseURL != nil {
 		next.BaseURL = strings.TrimRight(strings.TrimSpace(*in.BaseURL), "/")
+	}
+	if in.Region != nil {
+		next.Region = strings.TrimSpace(*in.Region)
 	}
 	if in.Models != nil {
 		next.Models = *in.Models
@@ -139,7 +171,7 @@ func (s *ProviderService) Update(ctx context.Context, actor *domain.User, id str
 	}
 
 	fields := map[string]string{}
-	validateProvider(fields, next.Slug, next.Name, next.BaseURL)
+	validateProvider(fields, next.Slug, next.Name, next.Kind, next.Reasoning, next.BaseURL, next.Region)
 	next.Models = normalizeModels(fields, next.Models)
 
 	if in.APIKey != nil {
@@ -228,21 +260,31 @@ func (s *ProviderService) Discover(ctx context.Context, actor *domain.User, id s
 }
 
 func (s *ProviderService) client(ctx context.Context, item *domain.Provider) (provider.Client, error) {
+	if item.Kind == domain.ProviderBedrock {
+		// The credential is the process's own: an environment pair, a profile, or the role the pod
+		// runs as. Nothing is read from, or written to, the credential column.
+		return provider.Bedrock{
+			Region:    item.Region,
+			Endpoint:  item.BaseURL,
+			Reasoning: item.Reasoning,
+			Cache:     item.Cache,
+		}, nil
+	}
 	sealed, err := s.store.ProviderCredential(ctx, item.ID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return provider.Client{}, err
+		return nil, err
 	}
 	var apiKey string
 	if len(sealed) > 0 {
 		plaintext, err := s.cipher.Open(sealed)
 		if err != nil {
-			return provider.Client{}, httpx.NewError(http.StatusInternalServerError,
+			return nil, httpx.NewError(http.StatusInternalServerError,
 				"credential_unreadable",
 				"Stored credential cannot be decrypted with the current APP_ENCRYPTION_KEY.")
 		}
 		apiKey = string(plaintext)
 	}
-	return provider.Client{BaseURL: item.BaseURL, APIKey: apiKey}, nil
+	return provider.OpenAI{BaseURL: item.BaseURL, APIKey: apiKey}, nil
 }
 
 func (s *ProviderService) seal(key string) ([]byte, string, error) {
@@ -253,7 +295,36 @@ func (s *ProviderService) seal(key string) ([]byte, string, error) {
 	return sealed, secret.Hint(key), nil
 }
 
-func validateProvider(fields map[string]string, slug, name, baseURL string) {
+// kindOf reads the wire an endpoint speaks, defaulting to the one every existing row is: an empty
+// field is a caller that predates the distinction, not a third kind.
+func kindOf(raw string) domain.ProviderKind {
+	switch kind := domain.ProviderKind(strings.TrimSpace(raw)); kind {
+	case "":
+		return domain.ProviderOpenAI
+	default:
+		return kind
+	}
+}
+
+// validateReasoning checks the fragment parses and has something in it. What the keys mean is the
+// endpoint's business: this layer only knows it has to be an object, because that is what gets merged
+// into a request body.
+func validateReasoning(fields map[string]string, reasoning domain.Reasoning) {
+	if reasoning.Empty() {
+		return
+	}
+	var fragment map[string]any
+	if err := yaml.Unmarshal([]byte(reasoning), &fragment); err != nil {
+		fields["reasoning"] = "This has to be a YAML object: " + err.Error()
+		return
+	}
+	if len(fragment) == 0 {
+		fields["reasoning"] = "An empty fragment adds nothing; leave the field blank instead."
+	}
+}
+
+func validateProvider(fields map[string]string, slug, name string, kind domain.ProviderKind,
+	reasoning domain.Reasoning, baseURL, region string) {
 	switch {
 	case slug == "":
 		fields["slug"] = "A slug is required."
@@ -265,6 +336,22 @@ func validateProvider(fields map[string]string, slug, name, baseURL string) {
 		fields["name"] = "A name is required."
 	case len([]rune(name)) > 80:
 		fields["name"] = "Keep the name under 80 characters."
+	}
+	if !kind.Valid() {
+		fields["kind"] = "Say what this endpoint speaks: `openai` or `bedrock`."
+		return
+	}
+	validateReasoning(fields, reasoning)
+	if kind == domain.ProviderBedrock {
+		// A region is what a Bedrock endpoint is; the URL is only an override — a VPC interface
+		// endpoint, or a local stand-in for one.
+		if region == "" {
+			fields["region"] = "A Bedrock endpoint needs the region it runs in, such as us-east-1."
+		}
+		if baseURL != "" && !strings.HasPrefix(baseURL, "http://") && !strings.HasPrefix(baseURL, "https://") {
+			fields["baseUrl"] = "The base URL must start with http:// or https://."
+		}
+		return
 	}
 	switch {
 	case baseURL == "":
@@ -430,7 +517,9 @@ func truncateText(text string, limit int) string {
 // configured before it is created: fill the URL and key, look at what is there,
 // pick a model, save once. The key is used for this request only and never stored.
 type DiscoverDraftInput struct {
+	Kind       string `json:"kind"`
 	BaseURL    string `json:"baseUrl"`
+	Region     string `json:"region"`
 	APIKey     string `json:"apiKey"`
 	ProviderID string `json:"providerId"`
 }
@@ -440,15 +529,27 @@ func (s *ProviderService) DiscoverDraft(ctx context.Context, actor *domain.User,
 		return nil, err
 	}
 
+	kind := kindOf(in.Kind)
 	baseURL := strings.TrimRight(strings.TrimSpace(in.BaseURL), "/")
+	region := strings.TrimSpace(in.Region)
+	apiKey := strings.TrimSpace(in.APIKey)
+
 	fields := map[string]string{}
-	if baseURL == "" {
-		fields["baseUrl"] = "A base URL is required."
-	} else if !strings.HasPrefix(baseURL, "http://") && !strings.HasPrefix(baseURL, "https://") {
-		fields["baseUrl"] = "The base URL must start with http:// or https://."
+	validateProvider(fields, "draft", "draft", kind, "", baseURL, region)
+	delete(fields, "slug")
+	delete(fields, "name")
+
+	if kind == domain.ProviderBedrock {
+		if len(fields) > 0 {
+			return nil, httpx.ValidationError(fields)
+		}
+		models, err := provider.Bedrock{Region: region, Endpoint: baseURL}.Models(ctx)
+		if err != nil {
+			return nil, upstreamFailure(err)
+		}
+		return models, nil
 	}
 
-	apiKey := strings.TrimSpace(in.APIKey)
 	// Editing an endpoint whose key is already stored: reuse it, because the form
 	// deliberately does not echo it back.
 	if apiKey == "" && in.ProviderID != "" {
@@ -472,7 +573,7 @@ func (s *ProviderService) DiscoverDraft(ctx context.Context, actor *domain.User,
 		return nil, httpx.ValidationError(fields)
 	}
 
-	client := provider.Client{BaseURL: baseURL, APIKey: apiKey}
+	client := provider.OpenAI{BaseURL: baseURL, APIKey: apiKey}
 	models, err := client.Models(ctx)
 	if err != nil {
 		return nil, upstreamFailure(err)

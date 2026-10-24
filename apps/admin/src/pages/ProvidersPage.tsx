@@ -252,7 +252,11 @@ export function ProvidersPage() {
                       <span className="access-chip">{t('providers.disabled')}</span>
                     )}
                   </span>
-                  <span className="access-row-meta">{provider.baseUrl}</span>
+                  <span className="access-row-meta">
+                    {provider.kind === 'bedrock'
+                      ? provider.region
+                      : provider.baseUrl}
+                  </span>
                 </button>
                 <span className="access-row-meta">
                   {t('providers.modelsCount', { count: provider.models.length })}

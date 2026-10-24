@@ -7,9 +7,11 @@ import type { MessageKey } from '@console/i18n/locales'
 import { ApiError, api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
+import { YamlEditor } from './YamlEditor'
 import type {
   ProbeResult,
   Provider,
+  ProviderKind,
   ProviderModel,
   ReasoningEffort,
   UpdateProviderPayload,
@@ -81,6 +83,10 @@ export function ProviderDialog({
   const [tab, setTab] = useState<Tab>('connection')
   const [slug, setSlug] = useState('')
   const [name, setName] = useState('')
+  const [kind, setKind] = useState<ProviderKind>('openai')
+  const [reasoning, setReasoning] = useState('')
+  const [cache, setCache] = useState(false)
+  const [region, setRegion] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [clearCredential, setClearCredential] = useState(false)
@@ -97,6 +103,10 @@ export function ProviderDialog({
     setTab('connection')
     setSlug(provider?.slug ?? '')
     setName(provider?.name ?? '')
+    setKind(provider?.kind ?? 'openai')
+    setReasoning(provider?.reasoning ?? '')
+    setCache(provider?.cache ?? false)
+    setRegion(provider?.region ?? '')
     setBaseUrl(provider?.baseUrl ?? '')
     setApiKey('')
     setClearCredential(false)
@@ -121,7 +131,9 @@ export function ProviderDialog({
   const discoverMutation = useMutation({
     mutationFn: () =>
       api.discoverDraft({
-        baseUrl: baseUrl,
+        kind,
+        baseUrl: baseUrl.trim(),
+        region: region.trim() || undefined,
         apiKey: apiKey.trim() || undefined,
         providerId: provider?.id,
       }),
@@ -151,8 +163,12 @@ export function ProviderDialog({
     const next: Record<string, string> = {}
     if (!slug.trim()) next.slug = t('drawer.nameRequired')
     if (!name.trim()) next.name = t('drawer.nameRequired')
-    if (!baseUrl.trim()) next.baseUrl = t('drawer.nameRequired')
-    if (!provider && !apiKey.trim()) next.apiKey = t('drawer.nameRequired')
+    if (kind === 'bedrock') {
+      if (!region.trim()) next.region = t('drawer.nameRequired')
+    } else {
+      if (!baseUrl.trim()) next.baseUrl = t('drawer.nameRequired')
+      if (!provider && !apiKey.trim()) next.apiKey = t('drawer.nameRequired')
+    }
     if (Object.keys(next).length > 0) {
       setFields(next)
       setTab('connection')
@@ -167,7 +183,11 @@ export function ProviderDialog({
         const payload: UpdateProviderPayload = { expectedVersion: provider.version }
         if (slug.trim() !== provider.slug) payload.slug = slug.trim()
         if (name.trim() !== provider.name) payload.name = name.trim()
+        if (kind !== provider.kind) payload.kind = kind
+        if (reasoning !== provider.reasoning) payload.reasoning = reasoning
+        if (cache !== provider.cache) payload.cache = cache
         if (baseUrl.trim() !== provider.baseUrl) payload.baseUrl = baseUrl.trim()
+        if (region.trim() !== (provider.region ?? '')) payload.region = region.trim()
         if (enabled !== provider.enabled) payload.enabled = enabled
         if (models !== provider.models) payload.models = models
         if (clearCredential) payload.apiKey = ''
@@ -178,7 +198,11 @@ export function ProviderDialog({
         await api.createProvider({
           slug: slug.trim(),
           name: name.trim(),
+          kind,
+          reasoning,
+          cache,
           baseUrl: baseUrl.trim(),
+          region: region.trim(),
           apiKey: apiKey.trim(),
           models,
           enabled,
@@ -274,10 +298,68 @@ export function ProviderDialog({
               </Field>
             </div>
 
+            <div className="form-row">
+              <Field label={t('provider.kind')} htmlFor="provider-kind" hint={t('provider.kindHint')}>
+                <Select
+                  id="provider-kind"
+                  value={kind}
+                  onChange={(event) => setKind(event.target.value as ProviderKind)}
+                >
+                  <option value="openai">{t('provider.kindOpenAI')}</option>
+                  <option value="bedrock">{t('provider.kindBedrock')}</option>
+                </Select>
+              </Field>
+              {kind === 'bedrock' ? (
+                <Field
+                  label={t('provider.region')}
+                  htmlFor="provider-region"
+                  hint={t('provider.regionHint')}
+                  error={fields.region}
+                >
+                  <Input
+                    id="provider-region"
+                    value={region}
+                    invalid={Boolean(fields.region)}
+                    placeholder="us-east-1"
+                    onChange={(event) => setRegion(event.target.value)}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </Field>
+              ) : (
+                <span />
+              )}
+            </div>
+
+            {kind === 'bedrock' ? (
+              <Field
+                label={t('provider.reasoningStyle')}
+                htmlFor="provider-reasoning"
+                hint={t('provider.reasoningStyleHint')}
+                error={fields.reasoning}
+              >
+                <YamlEditor
+                  value={reasoning}
+                  onChange={setReasoning}
+                  placeholder={'reasoningConfig:\n  type: enabled\n  maxReasoningEffort: "{{effort}}"'}
+                />
+              </Field>
+            ) : null}
+
+            {kind === 'bedrock' ? (
+              <Field
+                label={t('provider.cache')}
+                hint={t('provider.cacheHint')}
+                htmlFor="provider-cache"
+              >
+                <Toggle checked={cache} onChange={setCache} label={t('provider.cache')} />
+              </Field>
+            ) : null}
+
             <Field
-              label={t('provider.baseUrl')}
+              label={kind === 'bedrock' ? t('provider.endpoint') : t('provider.baseUrl')}
               htmlFor="provider-base"
-              hint={t('provider.baseUrlHint')}
+              hint={kind === 'bedrock' ? t('provider.endpointHint') : t('provider.baseUrlHint')}
               error={fields.baseUrl}
             >
               <Input
@@ -290,35 +372,37 @@ export function ProviderDialog({
               />
             </Field>
 
-            <Field
-              label={t('provider.apiKey')}
-              htmlFor="provider-key"
-              hint={credentialHint}
-              error={fields.apiKey}
-            >
-              <div className="input-with-action">
-                <Input
-                  id="provider-key"
-                  type="password"
-                  value={apiKey}
-                  invalid={Boolean(fields.apiKey)}
-                  placeholder={provider?.hasCredential ? '••••••••' : ''}
-                  onChange={(event) => setApiKey(event.target.value)}
-                  autoComplete="new-password"
-                  spellCheck={false}
-                />
-                {provider?.hasCredential ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    type="button"
-                    onClick={() => setClearCredential((value) => !value)}
-                  >
-                    {clearCredential ? t('common.cancel') : t('provider.clear')}
-                  </Button>
-                ) : null}
-              </div>
-            </Field>
+            {kind === 'openai' ? (
+              <Field
+                label={t('provider.apiKey')}
+                htmlFor="provider-key"
+                hint={credentialHint}
+                error={fields.apiKey}
+              >
+                <div className="input-with-action">
+                  <Input
+                    id="provider-key"
+                    type="password"
+                    value={apiKey}
+                    invalid={Boolean(fields.apiKey)}
+                    placeholder={provider?.hasCredential ? '••••••••' : ''}
+                    onChange={(event) => setApiKey(event.target.value)}
+                    autoComplete="new-password"
+                    spellCheck={false}
+                  />
+                  {provider?.hasCredential ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      type="button"
+                      onClick={() => setClearCredential((value) => !value)}
+                    >
+                      {clearCredential ? t('common.cancel') : t('provider.clear')}
+                    </Button>
+                  ) : null}
+                </div>
+              </Field>
+            ) : null}
 
             <div className="detail-row">
               <span>{t('providers.enabled')}</span>

@@ -94,9 +94,12 @@ type Message struct {
 	// Reasoning is the working-out some models keep on its own channel. It is part of the
 	// turn, not a separate answer: a vendor in thinking mode refuses to continue unless the
 	// assistant turns hand their own reasoning back, so it is stored next to the text.
-	Reasoning string        `json:"reasoning,omitempty"`
-	Status    MessageStatus `json:"status"`
-	ErrorCode string        `json:"errorCode,omitempty"`
+	Reasoning string `json:"reasoning,omitempty"`
+	// ReasoningSignature is what the vendor signed that working-out with. Bedrock refuses an
+	// assistant turn that hands its reasoning back without it, so the two travel together.
+	ReasoningSignature string        `json:"-"`
+	Status             MessageStatus `json:"status"`
+	ErrorCode          string        `json:"errorCode,omitempty"`
 	// Provider is who answered, copied at write time: two providers can serve the same model
 	// name, and a thread can be moved between them.
 	Provider        string          `json:"provider"`
