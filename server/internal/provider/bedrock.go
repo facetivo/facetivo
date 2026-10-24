@@ -377,6 +377,22 @@ func conversation(messages []ChatMessage, cache bool) []bedrocktypes.Message {
 	turns := make([]bedrocktypes.Message, 0, len(messages))
 	// Where the user turns ended up, so the breakpoints can be put back on them below.
 	asked := make([]int, 0, len(messages))
+	// A name the wire refuses poisons every turn it stays in the history, so the call is left out
+	// of the request together with its result. Both or neither: Converse refuses a result whose
+	// call is missing, exactly as it refuses the call whose name it cannot read.
+	usable := make(map[string]bool, len(messages))
+	for _, message := range messages {
+		for _, call := range message.ToolCalls {
+			if wireName(call.Name) != "" {
+				usable[call.ID] = true
+			}
+		}
+	}
+	// Converse reads one turn's answers together: an assistant message that asked four tools is
+	// followed by a single user message carrying four results, not by four messages. Splitting them
+	// is refused with "Expected toolResult blocks", because the second answer is not an answer to
+	// anything the turn before it asked.
+	answering := false
 	for _, message := range messages {
 		if message.Role == systemRole {
 			continue
@@ -400,6 +416,8 @@ func conversation(messages []ChatMessage, cache bool) []bedrocktypes.Message {
 			})
 		}
 		switch {
+		case message.ToolCallID != "" && !usable[message.ToolCallID]:
+			continue
 		case message.ToolCallID != "":
 			blocks = append(blocks, &bedrocktypes.ContentBlockMemberToolResult{
 				Value: bedrocktypes.ToolResultBlock{
@@ -413,10 +431,13 @@ func conversation(messages []ChatMessage, cache bool) []bedrocktypes.Message {
 			blocks = append(blocks, &bedrocktypes.ContentBlockMemberText{Value: message.Content})
 		}
 		for _, call := range message.ToolCalls {
+			if !usable[call.ID] {
+				continue
+			}
 			blocks = append(blocks, &bedrocktypes.ContentBlockMemberToolUse{
 				Value: bedrocktypes.ToolUseBlock{
 					ToolUseId: aws.String(call.ID),
-					Name:      aws.String(call.Name),
+					Name:      aws.String(wireName(call.Name)),
 					Input:     documentOf(call.Arguments),
 				},
 			})
@@ -424,7 +445,12 @@ func conversation(messages []ChatMessage, cache bool) []bedrocktypes.Message {
 		if len(blocks) == 0 {
 			continue
 		}
+		if answering && message.ToolCallID != "" && len(turns) > 0 {
+			turns[len(turns)-1].Content = append(turns[len(turns)-1].Content, blocks...)
+			continue
+		}
 		turns = append(turns, bedrocktypes.Message{Role: role, Content: blocks})
+		answering = message.ToolCallID != ""
 		if role == bedrocktypes.ConversationRoleUser {
 			asked = append(asked, len(turns)-1)
 		}
@@ -448,6 +474,36 @@ func conversation(messages []ChatMessage, cache bool) []bedrocktypes.Message {
 // documentOf is a tool's arguments as the document Converse wants. Broken JSON becomes an empty
 // object: a model that wrote nonsense asked for a call it cannot have, and losing the arguments is
 // smaller than losing the turn.
+// wireName is the name a call may be sent under, at either end of its life: read from the stream,
+// where a model may leak its own formatting into it, and written back into a history Converse will
+// validate before it reads a word of it. A model that leaks its own formatting into the
+// name ("dataset_list<|channel|>commentary") still gets its call run: the marker is dropped, and a
+// name that is nothing but marker is left unusable rather than sent as a broken one.
+func wireName(raw string) string {
+	name := raw
+	if at := strings.Index(name, "<|"); at >= 0 {
+		name = name[:at]
+	}
+	if at := strings.LastIndex(name, "to=functions."); at >= 0 {
+		name = name[at+len("to=functions."):]
+	}
+	name = strings.TrimSpace(name)
+	// What is left of a harmony header is the protocol's own vocabulary, not a tool.
+	switch name {
+	case "assistant", "user", "system", "tool", "commentary", "analysis":
+		return ""
+	}
+	for _, one := range name {
+		switch {
+		case one >= 'a' && one <= 'z', one >= 'A' && one <= 'Z',
+			one >= '0' && one <= '9', one == '_', one == '-':
+		default:
+			return ""
+		}
+	}
+	return name
+}
+
 func documentOf(arguments string) document.Interface {
 	var value any
 	if strings.TrimSpace(arguments) == "" || json.Unmarshal([]byte(arguments), &value) != nil {

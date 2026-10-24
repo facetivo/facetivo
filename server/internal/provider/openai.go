@@ -499,7 +499,9 @@ func (c OpenAI) Stream(ctx context.Context, model string, messages []ChatMessage
 				entry.ID = fragment.ID
 			}
 			if fragment.Function.Name != "" {
-				entry.Name = fragment.Function.Name
+				if name := wireName(fragment.Function.Name); name != "" {
+					entry.Name = name
+				}
 			}
 			entry.Arguments += fragment.Function.Arguments
 		}
