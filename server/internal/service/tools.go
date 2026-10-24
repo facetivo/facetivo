@@ -159,6 +159,16 @@ func (r *ToolRegistry) add(from string, tool agent.Tool) {
 // A name no longer in the registry is dropped rather than refused. A domain removed from a
 // deployment must not make every agent that mentioned it unusable; the call is impossible either
 // way, and the agent is still a valid set of instructions.
+// AlwaysVisible answers the same registry with every allowed tool already readable. It is what a
+// model that cannot follow progressive disclosure gets instead, and it costs the schemas this
+// design otherwise spends steps to avoid — a trade a small model wins by not wasting turns.
+func (r *ToolRegistry) AlwaysVisible() *ToolRegistry {
+	for _, name := range r.names {
+		r.always[name] = true
+	}
+	return r
+}
+
 func (r *ToolRegistry) For(names []string, asks bool) *ToolRegistry {
 	all := names == nil
 	wanted := make(map[string]bool, len(names))

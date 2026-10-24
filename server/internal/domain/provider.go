@@ -49,9 +49,13 @@ type ProviderModel struct {
 	// model has no reasoning mode.
 	ReasoningEfforts []ReasoningEffort `json:"reasoningEfforts"`
 
-	Tools   bool `json:"tools"`
-	Vision  bool `json:"vision"`
-	Enabled bool `json:"enabled"`
+	Tools bool `json:"tools"`
+	// ProgressiveTools is whether this model reads a tool's arguments before it may call it. Small
+	// models do not: they call, are refused, spend a step reading, and call again — three steps for a
+	// schema that costs a few hundred tokens. False means every allowed tool travels in the request.
+	ProgressiveTools *bool `json:"progressiveTools,omitempty"`
+	Vision           bool  `json:"vision"`
+	Enabled          bool  `json:"enabled"`
 }
 
 // Provider is one OpenAI-compatible endpoint. Everything else — the vendor, the
