@@ -40,6 +40,9 @@ import type {
   Conversation,
   CreateConversationPayload,
   ProbeResult,
+  Preset,
+  PresetAssembly,
+  PresetPayload,
   Provider,
   RemoteModel,
   Permission,
@@ -337,6 +340,40 @@ export const api = {
 
   deleteProvider: (id: string, version: number) =>
     request<void>(`/providers/${id}${toQuery({ version })}`, { method: 'DELETE' }),
+
+  // Presets live in a person's own space or their group's, and are installed into one conversation's
+  // context. No platform permission: who may write is answered by membership.
+  listPresets: () => request<{ items: Preset[] }>('/presets'),
+
+  // Where this person may write one: their groups. Their own space is not a row anywhere, so it is
+  // the page that draws it.
+  presetSpaces: () => request<{ items: Group[] }>('/presets/spaces'),
+
+  createPreset: (payload: PresetPayload) =>
+    request<{ preset: Preset }>('/presets', { method: 'POST', body: JSON.stringify(payload) }),
+
+  updatePreset: (id: string, payload: PresetPayload) =>
+    request<{ preset: Preset }>(`/presets/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+
+  deletePreset: (id: string, version: number) =>
+    request<void>(`/presets/${id}${toQuery({ version })}`, { method: 'DELETE' }),
+
+  conversationPresets: (conversationID: string) =>
+    request<{ assembly: PresetAssembly; installed: Preset[] }>(
+      `/conversations/${conversationID}/presets`,
+    ),
+
+  installPreset: (conversationID: string, key: string) =>
+    request<{ assembly: PresetAssembly; preset: Preset }>(
+      `/conversations/${conversationID}/presets/${encodeURIComponent(key)}`,
+      { method: 'PUT' },
+    ),
+
+  dropPreset: (conversationID: string, key: string) =>
+    request<{ assembly: PresetAssembly }>(
+      `/conversations/${conversationID}/presets/${encodeURIComponent(key)}`,
+      { method: 'DELETE' },
+    ),
 
   discoverProviderModels: (id: string) =>
     request<{ items: RemoteModel[] }>(`/providers/${id}/models`, { method: 'POST' }),

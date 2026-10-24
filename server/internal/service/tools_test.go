@@ -18,6 +18,7 @@ func testRegistry(t *testing.T) *ToolRegistry {
 		DataSourceTools(NewDataSourceService(nil, nil, nil)),
 		DatasetTools(NewDatasetService(nil, nil)),
 		DocumentTools(NewDocumentService(nil)),
+		PresetTools(NewPresetService(nil)),
 		ContextTools(),
 	)
 }
@@ -228,7 +229,7 @@ func TestTheToolListingIsInSourceOrder(t *testing.T) {
 			providers = append(providers, item.Provider)
 		}
 	}
-	if got := strings.Join(providers, ","); got != "memory,notes,datasources,datasets,documents,context" {
+	if got := strings.Join(providers, ","); got != "memory,notes,datasources,datasets,documents,presets,context" {
 		t.Fatalf("providers listed %s, want the registration order", got)
 	}
 	if !registry.SelectableTool("context") {

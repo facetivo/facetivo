@@ -201,6 +201,41 @@ export interface Provider {
   updatedAt: string
 }
 
+// A preset is a playbook (a flow; a context holds 0 or 1) or a guideline (a constraint; a context
+// holds any number). They are the same shape because they are the same thing — a titled piece of
+// text — and only the assembly rule differs.
+export type PresetKind = 'playbook' | 'guideline'
+
+export interface Preset {
+  id: string
+  ownerId: string
+  groupId?: string
+  key: string
+  kind: PresetKind
+  title: string
+  body: string
+  enabled: boolean
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+
+// What one conversation has installed, by preset id.
+export interface PresetAssembly {
+  playbook?: string
+  guidelines?: string[]
+}
+
+export interface PresetPayload {
+  key: string
+  kind: PresetKind
+  title: string
+  body: string
+  enabled?: boolean
+  groupId?: string
+  expectedVersion?: number
+}
+
 export interface RemoteModel {
   id: string
   ownedBy?: string
