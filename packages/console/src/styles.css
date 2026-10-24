@@ -3809,6 +3809,19 @@ select:focus-visible {
 }
 
 /* Multi-line fields share the input's skin, and grow downwards. */
+/* The YAML field. Monaco draws its own background, so the frame is what keeps it looking like the
+   inputs above it: same border, same radius, and the editor fills the rest. */
+.yaml-editor {
+  overflow: hidden;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: var(--cui-radii-sm);
+  transition: border-color 150ms ease;
+}
+
+.yaml-editor:focus-within {
+  border-color: var(--cui-color-brand);
+}
+
 .text-area {
   width: 100%;
   padding: 0.375rem 0.75rem;

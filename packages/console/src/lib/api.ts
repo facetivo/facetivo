@@ -44,6 +44,7 @@ import type {
   PresetAssembly,
   PresetPayload,
   Provider,
+  ProviderKind,
   RemoteModel,
   Permission,
   RoleInfo,
@@ -379,7 +380,13 @@ export const api = {
   discoverProviderModels: (id: string) =>
     request<{ items: RemoteModel[] }>(`/providers/${id}/models`, { method: 'POST' }),
 
-  discoverDraft: (payload: { baseUrl: string; apiKey?: string; providerId?: string }) =>
+  discoverDraft: (payload: {
+    kind: ProviderKind
+    baseUrl: string
+    region?: string
+    apiKey?: string
+    providerId?: string
+  }) =>
     request<{ items: RemoteModel[] }>('/providers/discover', {
       method: 'POST',
       body: JSON.stringify(payload),
