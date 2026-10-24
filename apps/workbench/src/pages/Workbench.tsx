@@ -13,6 +13,7 @@ import {
   NotePenIcon,
   PanelRightIcon,
   PlusIcon,
+  KeyIcon,
   RobotIcon,
   SendIcon,
   StopIcon,
@@ -28,6 +29,10 @@ import ToolCall from '../components/ToolCall'
 import ToolTimeline from '../components/ToolTimeline'
 import ContextRing from '../components/ContextRing'
 import MemoryMenu from '../components/MemoryMenu'
+import { usePresets, type CommandResult } from '../components/presets/usePresets'
+import { PresetCommands } from '../components/presets/PresetCommands'
+import PresetsPanel from '../components/presets/PresetsPanel'
+import PresetEditor from '../components/presets/PresetEditor'
 import ScratchpadDialog from '../components/ScratchpadDialog'
 import Markdown from '../components/Markdown'
 import Thinking from '../components/Thinking'
@@ -188,7 +193,45 @@ export function WorkbenchPage() {
   // Pages are the third mode of the same page: the rail, the account menu and the sidebar do not
   // change when somebody moves from a thread to a document.
   const docsMode = location.pathname === '/doc' || location.pathname.startsWith('/doc/')
+  // A preset is edited where the list points at, like an agent: `/presets/:key`. Creating has no
+  // address of its own — it is a blank form, and a blank form is not something to link to.
+  const presetsMode =
+    location.pathname === '/presets' || location.pathname.startsWith('/presets/')
+  const routedPresetKey = location.pathname.startsWith('/presets/')
+    ? decodeURIComponent(location.pathname.slice('/presets/'.length))
+    : null
   const activeId = routedId ?? null
+
+  // What may be installed into this thread's context, and the one line that changes it.
+  const presets = usePresets(activeId)
+
+  // The presets page reads the same query the composer does, so writing one makes it installable
+  // without a reload.
+  const presetsQuery = useQuery({
+    queryKey: ['presets'],
+    queryFn: () => api.listPresets(),
+    enabled: presetsMode,
+  })
+  // Where a new preset may be written: the reader's groups. Their own space is the page's own word,
+  // so it is not in this list.
+  const spacesQuery = useQuery({
+    queryKey: ['presets', 'spaces'],
+    queryFn: () => api.presetSpaces(),
+    enabled: presetsMode,
+    staleTime: 60_000,
+  })
+  const [creatingPreset, setCreatingPreset] = useState(false)
+  const editingPreset = routedPresetKey
+    ? ((presetsQuery.data?.items ?? []).find((one) => one.key === routedPresetKey) ?? null)
+    : null
+
+  // The list is the page: landing on it with nothing chosen would draw an empty panel beside an
+  // empty column, so the first preset opens itself. Creating is the one reason to arrive elsewhere.
+  useEffect(() => {
+    if (!presetsMode || routedPresetKey || creatingPreset) return
+    const first = presetsQuery.data?.items?.[0]
+    if (first) navigate(`/presets/${encodeURIComponent(first.key)}`, { replace: true })
+  }, [presetsMode, routedPresetKey, creatingPreset, presetsQuery.data, navigate])
   const setActiveId = (id: string | null) => navigate(id ? `/c/${id}` : '/')
   const [agentDirty, setAgentDirty] = useState(false)
   // What a dirty editor is waiting to do instead of losing its changes: open another agent, start
@@ -859,9 +902,46 @@ export function WorkbenchPage() {
     )
   }
 
+  const presetNotice = (answer: CommandResult): [string, string] => {
+    switch (answer.message) {
+      case 'installed':
+        return [t('workbench.presetInstalled'), answer.title]
+      case 'dropped':
+        return [t('workbench.presetDropped'), answer.title]
+      case 'unknown':
+        return [t('workbench.presetUnknown'), answer.key]
+      case 'noConversation':
+        return [t('workbench.presetNoConversation'), '']
+      default:
+        return [t('workbench.presetFailed'), answer.title]
+    }
+  }
+
+  // A line that is a command is answered here and never becomes a message: `/key` installs a preset
+  // into this thread's context, `/-key` takes it back.
+  const runCommand = async (line: string): Promise<boolean> => {
+    const answer = await presets.run(line)
+    if (!answer) return false
+    setDraft('')
+    const [title, detail] = presetNotice(answer)
+    push(answer.ok ? 'success' : 'error', title, detail)
+    return true
+  }
+
+  // The composer's chip for an installed preset. Same command as `/-key`, without touching what the
+  // person is in the middle of typing.
+  const dropInstalled = async (key: string) => {
+    const answer = await presets.run(`/-${key}`)
+    if (!answer) return
+    const [title, detail] = presetNotice(answer)
+    push(answer.ok ? 'success' : 'error', title, detail)
+  }
+
   const send = async (override?: string) => {
     const content = (override ?? draft).trim()
     if (!content || sending) return
+    // An override is a resend of something already said, so it is never read as a command.
+    if (override === undefined && (await runCommand(content))) return
     if (!activeId && !current?.model) {
       push('error', t('workbench.noModels'), t('workbench.noModels'))
       return
@@ -983,6 +1063,18 @@ export function WorkbenchPage() {
   const turnInFlight = sending || (messages.data?.turn ?? 'idle') !== 'idle'
   const composerReady = Boolean(current?.model)
 
+  // `/` opens the list; `/att` narrows it. A space ends the command, because that is where the line
+  // stops being a command and starts being a message about one.
+  const commandPrefix =
+    draft.startsWith('/') && !draft.includes(' ') && draft.length > 0 ? draft.slice(1) : null
+  const commandItems = commandPrefix === null
+    ? []
+    : presets.available.filter((one) => one.key.startsWith(commandPrefix))
+  const [commandIndex, setCommandIndex] = useState(0)
+  useEffect(() => {
+    setCommandIndex(0)
+  }, [commandPrefix])
+
   // A textarea does not grow with its text on its own: past `rows` it scrolls, which leaves the
   // line being typed below the fold and asks the reader to scroll a box they are already in.
   // So the height is set from the content each time it changes, up to a ceiling — past that the
@@ -1033,6 +1125,36 @@ export function WorkbenchPage() {
             compositionEndedAt.current = Date.now()
           }}
           onKeyDown={(event) => {
+            if (commandItems.length > 0) {
+              const at = Math.min(commandIndex, commandItems.length - 1)
+              if (event.key === 'ArrowDown') {
+                event.preventDefault()
+                setCommandIndex((index) => (index + 1) % commandItems.length)
+                return
+              }
+              if (event.key === 'ArrowUp') {
+                event.preventDefault()
+                setCommandIndex((index) => (index - 1 + commandItems.length) % commandItems.length)
+                return
+              }
+              if (event.key === 'Tab') {
+                event.preventDefault()
+                setDraft(`/${commandItems[at].key}`)
+                return
+              }
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                setDraft('')
+                return
+              }
+              if (event.key === 'Enter' && !event.shiftKey &&
+                  !composingRef.current && !event.nativeEvent.isComposing &&
+                  Date.now() - compositionEndedAt.current >= 50) {
+                event.preventDefault()
+                void runCommand(`/${commandItems[at].key}`)
+                return
+              }
+            }
             if (event.key !== 'Enter' || event.shiftKey) return
             // While composing, both the ref and the event say so. After it, Safari delivers
             // the committing Enter as a plain keydown with the composition already ended —
@@ -1045,6 +1167,13 @@ export function WorkbenchPage() {
             void send()
           }}
         />
+        <PresetCommands
+          open={commandItems.length > 0}
+          items={commandItems}
+          index={Math.min(commandIndex, Math.max(0, commandItems.length - 1))}
+          anchor={composerRef}
+          onPick={(preset) => void runCommand(`/${preset.key}`)}
+        />
         <div className="wb-composer-bar">
           {/* What the agent has been told to keep. The list opens upward: memory across
               threads, and the notes of the thread in hand. */}
@@ -1056,6 +1185,20 @@ export function WorkbenchPage() {
                 setScratchOpen(true)
               }}
             />
+            {/* What this thread has installed, in the order the prompt reads it. The composer is the
+                only place that can change it, so the state belongs next to it — and so does the way
+                to take one back: clicking it is the same command as `/-key`. */}
+            {presets.installed.map((one) => (
+              <button
+                key={one.id}
+                type="button"
+                className="wb-hint wb-preset-chip"
+                title={t('workbench.presetDropHint')}
+                onClick={() => void dropInstalled(one.key)}
+              >
+                {one.title}
+              </button>
+            ))}
           </div>
           <div className="wb-composer-actions">
             {composerReady ? null : <span className="wb-hint">{t('workbench.noModels')}</span>}
@@ -1141,6 +1284,14 @@ export function WorkbenchPage() {
             <button
               type="button"
               className="wb-rail-btn"
+              aria-label={t('presets.title')}
+              onClick={() => navigate('/presets')}
+            >
+              <KeyIcon size={18} />
+            </button>
+            <button
+              type="button"
+              className="wb-rail-btn"
               aria-label={t('agents.title')}
               aria-pressed={agentsMode}
               onClick={openAgentList}
@@ -1192,7 +1343,25 @@ export function WorkbenchPage() {
           </div>
         </div>
 
-        {docsMode ? (
+        {presetsMode ? (
+          <div className="wb-panel">
+            <PresetsPanel
+              items={presetsQuery.data?.items ?? []}
+              loading={presetsQuery.isPending}
+              activeKey={routedPresetKey}
+              spaces={spacesQuery.data?.items ?? []}
+              onSelect={(one) => {
+                setCreatingPreset(false)
+                navigate(`/presets/${encodeURIComponent(one.key)}`)
+              }}
+              onNew={() => {
+                setCreatingPreset(true)
+                navigate('/presets')
+              }}
+              onCollapse={() => setNavCollapsed((collapsed) => !collapsed)}
+            />
+          </div>
+        ) : docsMode ? (
           <div className="wb-panel">
             <DocumentsPanel
               items={documentsQuery.data?.items ?? []}
@@ -1298,7 +1467,42 @@ export function WorkbenchPage() {
         )}
       </div>
 
-      {docsMode ? (
+      {presetsMode ? (
+        creatingPreset || editingPreset ? (
+          <PresetEditor
+            key={creatingPreset ? 'new' : (editingPreset?.id ?? 'new')}
+            preset={creatingPreset ? null : editingPreset}
+            spaces={spacesQuery.data?.items ?? []}
+            onSaved={(saved) => {
+              setCreatingPreset(false)
+              navigate(`/presets/${encodeURIComponent(saved.key)}`)
+            }}
+            onDeleted={() => {
+              setCreatingPreset(false)
+              navigate('/presets')
+            }}
+            onBack={() => {
+              setCreatingPreset(false)
+              navigate('/presets')
+            }}
+          />
+        ) : (
+          <div className="ag-empty-main">
+            <span className="ag-empty-glyph">
+              <KeyIcon size={26} />
+            </span>
+            <h1 className="ag-empty-title">{t('presets.landingTitle')}</h1>
+            <p className="ag-empty-text">{t('presets.landingText')}</p>
+            <Button
+              variant="primary"
+              icon={<PlusIcon size={14} />}
+              onClick={() => setCreatingPreset(true)}
+            >
+              {t('presets.new')}
+            </Button>
+          </div>
+        )
+      ) : docsMode ? (
         routedSlug ? (
           <DocumentEditor key={routedSlug} slug={routedSlug} onSaved={() => undefined} />
         ) : (

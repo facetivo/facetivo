@@ -23,6 +23,9 @@ type ConversationService struct {
 	store     *store.Store
 	providers *ProviderService
 	tools     *ToolRegistry
+	// presets is what a conversation may install into its own prompt. Optional: a build without them
+	// runs every conversation on the agent's instructions alone.
+	presets *PresetService
 }
 
 func NewConversationService(s *store.Store, providers *ProviderService,
@@ -31,6 +34,13 @@ func NewConversationService(s *store.Store, providers *ProviderService,
 	// how to offer it, and nothing about which domains exist. Adding a domain is a provider
 	// registered at the composition root, not an edit to this constructor.
 	return &ConversationService{store: s, providers: providers, tools: tools}
+}
+
+// WithPresets is how the composition root says this build has presets. Separate from the constructor
+// because every existing caller — tests included — is a build where a conversation has none.
+func (s *ConversationService) WithPresets(presets *PresetService) *ConversationService {
+	s.presets = presets
+	return s
 }
 
 type CreateConversationInput struct {
@@ -601,8 +611,11 @@ func (s *ConversationService) runSteps(ctx context.Context, conversation *domain
 		// what this run has read, while the prompt is the same text on every step — which is what
 		// makes it a prefix a provider can keep.
 		options.Tools = rt.Tools.Specs(rt.Disclosed)
-		system := agent.Prompt(conversation.SystemPrompt, rt.Tools.Catalogue(),
-			rt.Tools.Instructions(), conversation.Asks)
+		// Installed presets read as part of what the person configured: the flow says how to work,
+		// the constraints say what the answer must look like, and the agent's own instructions come
+		// first because they are the reason the conversation exists.
+		system := agent.Prompt(s.withInstalled(ctx, conversation),
+			rt.Tools.Catalogue(), rt.Tools.Instructions(), conversation.Asks)
 
 		compacted, result, streamErr := s.streamStep(ctx, client, conversation, system, history, options, emit)
 		if compacted != nil {
@@ -1098,6 +1111,25 @@ func maxOutputFor(item *domain.Provider, modelID string) int {
 		}
 	}
 	return 0
+}
+
+// withInstalled is the agent's instructions with whatever this conversation has installed appended.
+//
+// A preset that fails to read contributes nothing rather than failing the turn: a prompt is not the
+// place to discover that somebody tidied up their space.
+func (s *ConversationService) withInstalled(ctx context.Context,
+	conversation *domain.Conversation) string {
+	if s.presets == nil {
+		return conversation.SystemPrompt
+	}
+	installed, err := s.presets.Installed(ctx, conversation.ID)
+	if err != nil || strings.TrimSpace(installed) == "" {
+		return conversation.SystemPrompt
+	}
+	if strings.TrimSpace(conversation.SystemPrompt) == "" {
+		return installed
+	}
+	return strings.TrimSpace(conversation.SystemPrompt) + "\n\n" + installed
 }
 
 // requestMessages is one stored conversation as a request carries it. Shared with compaction,

@@ -34,6 +34,13 @@ export function App() {
         element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />}
       />
       <Route path="/agents" element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />} />
+      {/* A preset has an address for the same reason a page does: the list points at one, and the
+          back button means what it looks like. */}
+      <Route path="/presets" element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />} />
+      <Route
+        path="/presets/:key"
+        element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />}
+      />
       <Route
         path="/agents/new"
         element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />}

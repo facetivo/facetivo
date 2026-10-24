@@ -1,0 +1,85 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { api } from '@console/lib/api'
+import type { Preset } from '@console/types'
+
+// `/key` installs, `/-key` takes back. Anything else — including a `/` that starts a sentence — is a
+// message, so the pattern is anchored rather than a prefix test: a slash command is the whole line.
+const INSTALL = /^\/([a-z0-9][a-z0-9_-]{0,59})$/
+const DROP = /^\/-([a-z0-9][a-z0-9_-]{0,59})$/
+
+export interface CommandResult {
+  ok: boolean
+  key: string
+  title: string
+  message: string
+}
+
+// usePresets is the composer's side of the assembly: what may be installed, what this thread has
+// installed, and the one line that changes it.
+//
+// The command is answered here rather than in the page because the page has no opinion about
+// presets — it asks this hook whether the line it was handed was a command, and a null answer means
+// "send it".
+export function usePresets(conversationID: string | null) {
+  const queryClient = useQueryClient()
+
+  const available = useQuery({
+    queryKey: ['presets'],
+    queryFn: () => api.listPresets(),
+    staleTime: 30_000,
+  })
+
+  const assemblyKey = ['presets', 'installed', conversationID]
+  const installed = useQuery({
+    queryKey: assemblyKey,
+    queryFn: () => api.conversationPresets(conversationID as string),
+    enabled: Boolean(conversationID),
+  })
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: assemblyKey })
+  }
+
+  const install = useMutation({
+    mutationFn: (key: string) => api.installPreset(conversationID as string, key),
+    onSuccess: refresh,
+  })
+  const drop = useMutation({
+    mutationFn: (key: string) => api.dropPreset(conversationID as string, key),
+    onSuccess: refresh,
+  })
+
+  const run = async (line: string): Promise<CommandResult | null> => {
+    const text = line.trim()
+    const taking = DROP.exec(text)
+    const giving = INSTALL.exec(text)
+    if (!taking && !giving) return null
+
+    const key = (taking ?? giving)![1]
+    const preset: Preset | undefined = available.data?.items.find((one) => one.key === key)
+    if (!preset) {
+      return { ok: false, key, title: key, message: 'unknown' }
+    }
+    if (!conversationID) {
+      return { ok: false, key, title: preset.title, message: 'noConversation' }
+    }
+    try {
+      if (taking) {
+        await drop.mutateAsync(key)
+        return { ok: true, key, title: preset.title, message: 'dropped' }
+      }
+      await install.mutateAsync(key)
+      return { ok: true, key, title: preset.title, message: 'installed' }
+    } catch {
+      return { ok: false, key, title: preset.title, message: 'failed' }
+    }
+  }
+
+  return {
+    available: available.data?.items ?? [],
+    installed: installed.data?.installed ?? [],
+    assembly: installed.data?.assembly ?? {},
+    busy: install.isPending || drop.isPending,
+    run,
+  }
+}
