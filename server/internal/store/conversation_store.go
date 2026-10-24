@@ -106,6 +106,26 @@ func (s *Store) CreateConversation(ctx context.Context, userID string, in Conver
 	return s.GetConversation(ctx, id)
 }
 
+// SetConversationTitle renames a thread from inside a turn. It takes no version because nobody is
+// editing: the name was chosen after the answer, and a 409 here would only lose the name.
+func (s *Store) SetConversationTitle(ctx context.Context, id, title string) error {
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE conversations SET title = $1, version = version + 1, updated_at = $2
+		 WHERE id = $3`,
+		title, time.Now().UTC(), id)
+	if err != nil {
+		return fmt.Errorf("rename conversation: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) UpdateConversation(ctx context.Context, id string, in ConversationWrite, expectedVersion int64) (*domain.Conversation, error) {
 	result, err := s.db.ExecContext(ctx, `
 		UPDATE conversations SET

@@ -26,6 +26,9 @@ type ConversationService struct {
 	// presets is what a conversation may install into its own prompt. Optional: a build without them
 	// runs every conversation on the agent's instructions alone.
 	presets *PresetService
+	// titles is who names a thread after its first exchange. Optional: a build without it keeps the
+	// title the thread was opened with.
+	titles *TitleService
 }
 
 func NewConversationService(s *store.Store, providers *ProviderService,
@@ -40,6 +43,13 @@ func NewConversationService(s *store.Store, providers *ProviderService,
 // because every existing caller — tests included — is a build where a conversation has none.
 func (s *ConversationService) WithPresets(presets *PresetService) *ConversationService {
 	s.presets = presets
+	return s
+}
+
+// WithTitles is how the composition root says this build names threads. Separate from the
+// constructor for the same reason as presets: every existing caller is a build where it does not.
+func (s *ConversationService) WithTitles(titles *TitleService) *ConversationService {
+	s.titles = titles
 	return s
 }
 
@@ -153,7 +163,7 @@ func (s *ConversationService) Create(ctx context.Context, actor *domain.User, in
 			fields["modelId"] = "Pick a model."
 		}
 		if title == "" {
-			title = "New conversation"
+			title = defaultConversationTitle
 		}
 		if !in.ReasoningEffort.Valid() {
 			fields["reasoningEffort"] = "Unknown reasoning effort."
@@ -511,7 +521,46 @@ func (s *ConversationService) Send(ctx context.Context, actor *domain.User, id, 
 	if err != nil {
 		return nil, err
 	}
-	return s.runSteps(ctx, conversation, client, options, runtime, assistant, emit)
+	reply, err := s.runSteps(ctx, conversation, client, options, runtime, assistant, emit)
+	if err != nil {
+		return nil, err
+	}
+	// After the turn, not during it: a title is a convenience and the answer is what the reader is
+	// waiting for. Only a thread that still carries the name it was opened with is renamed, so a
+	// person who typed a title keeps it.
+	s.nameConversation(ctx, conversation, content, reply)
+	return reply, nil
+}
+
+// defaultConversationTitle is what a thread with no agent and no title is called until somebody
+// names it.
+const defaultConversationTitle = "New conversation"
+
+// nameConversation asks the configured model what to call this thread and writes the answer. Every
+// failure is a warn: the turn has already succeeded, and a thread without a name is still usable.
+func (s *ConversationService) nameConversation(ctx context.Context, conversation *domain.Conversation,
+	first string, reply *domain.Message) {
+	if s.titles == nil || !untitled(conversation) {
+		return
+	}
+	title := s.titles.Name(ctx, first, reply.Content)
+	if title == "" {
+		return
+	}
+	if err := s.store.SetConversationTitle(ctx, conversation.ID, title); err != nil {
+		httpx.Logger(ctx).Warn("could not name the conversation",
+			"conversation_id", conversation.ID, "error", err)
+	}
+}
+
+// untitled reports whether the title is still the one the thread was created with: the placeholder,
+// or the agent's own name for a thread that came from an agent.
+func untitled(conversation *domain.Conversation) bool {
+	switch conversation.Title {
+	case "", defaultConversationTitle:
+		return true
+	}
+	return conversation.AgentName != "" && conversation.Title == conversation.AgentName
 }
 
 // newRuntime is one run's own state: what it has read the arguments of, and where to read

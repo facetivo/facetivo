@@ -23,6 +23,7 @@ type API struct {
 	documents     *service.DocumentService
 	conversations *service.ConversationService
 	presets       *service.PresetService
+	titles        *service.TitleService
 	memories      *service.MemoryService
 	notes         *service.NoteService
 	signIn        *service.SignIn
@@ -35,13 +36,14 @@ func New(cfg config.Config, users *service.UserService, groups *service.GroupSer
 	datasources *service.DataSourceService, datasets *service.DatasetService,
 	agents *service.AgentService, documents *service.DocumentService,
 	conversations *service.ConversationService, presets *service.PresetService,
+	titles *service.TitleService,
 	memories *service.MemoryService, notes *service.NoteService,
 	signIn *service.SignIn, session *auth.Session) *API {
 	return &API{
 		cfg: cfg, users: users, groups: groups, roles: roles, providers: providers,
 		datasources: datasources, datasets: datasets, agents: agents,
 		documents:     documents,
-		conversations: conversations, presets: presets,
+		conversations: conversations, presets: presets, titles: titles,
 		memories: memories, notes: notes,
 		signIn: signIn, session: session, startedAt: time.Now(),
 	}
@@ -101,6 +103,9 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("PUT /api/roles/{roleKey}/permissions", a.requireAuth(a.handleSetRolePermissions))
 	mux.Handle("GET /api/roles/{roleKey}/members", a.requireAuth(a.handleListRoleMembers))
 	mux.Handle("GET /api/permissions", a.requireAuth(a.handleListPermissions))
+
+	mux.Handle("GET /api/settings/title-model", a.requireAuth(a.handleGetTitleModel))
+	mux.Handle("PUT /api/settings/title-model", a.requireAuth(a.handleSetTitleModel))
 
 	mux.Handle("GET /api/providers", a.requireAuth(a.handleListProviders))
 	mux.Handle("POST /api/providers", a.requireAuth(a.handleCreateProvider))

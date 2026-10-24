@@ -48,6 +48,7 @@ import type {
   Permission,
   RoleInfo,
   TestDataSourcePayload,
+  TitleModel,
   ToolInfo,
   TurnState,
   UpdateDataSourcePayload,
@@ -381,6 +382,16 @@ export const api = {
   discoverDraft: (payload: { baseUrl: string; apiKey?: string; providerId?: string }) =>
     request<{ items: RemoteModel[] }>('/providers/discover', {
       method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Which model names conversations. Empty ids are a decision, not an absence:
+  // they say titles are not generated.
+  titleModel: () => request<{ model: TitleModel }>('/settings/title-model'),
+
+  saveTitleModel: (payload: TitleModel) =>
+    request<{ model: TitleModel }>('/settings/title-model', {
+      method: 'PUT',
       body: JSON.stringify(payload),
     }),
 

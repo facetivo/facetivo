@@ -694,6 +694,16 @@ export const en = {
   'providers.deleteTitle': 'Delete this provider?',
   'providers.deleteBody': 'The endpoint and its model list are removed. The stored key is destroyed with the row.',
   'providers.saveFailed': 'Could not save the provider',
+
+  'admin.titleModel.title': 'Conversation titles',
+  'admin.titleModel.description': 'A model names each conversation from its first turn. Choose none to leave titles as they are.',
+  'admin.titleModel.selectProvider': 'Provider',
+  'admin.titleModel.selectModel': 'Model',
+  'admin.titleModel.none': 'Do not generate',
+  'admin.titleModel.save': 'Save',
+  'admin.titleModel.saved': 'Saved',
+  'admin.titleModel.saveFailed': 'Could not save conversation titles',
+
   'provider.tabConnection': 'Connection',
   'provider.tabModels': 'Models',
   'provider.name': 'Name',
