@@ -99,7 +99,16 @@ func NewVerifier(cfg VerifierConfig) (*TokenVerifier, error) {
 				return nil, fmt.Errorf("auth: %s is not a key-set algorithm", alg)
 			}
 		}
-		keys = newJWKS(cfg.JWKSURL, cfg.Timeout)
+		set := newJWKS(cfg.JWKSURL, cfg.Timeout)
+		// Read once here rather than on the first sign-in. A key set that cannot be reached is a
+		// deployment mistake, and this way the boot log says which URL and what the issuer answered,
+		// instead of the first person to sign in discovering it for an operator who is not watching.
+		ctx, cancel := context.WithTimeout(context.Background(), cfg.Timeout)
+		defer cancel()
+		if err := set.refresh(ctx); err != nil {
+			return nil, fmt.Errorf("auth: the key set could not be read: %w", err)
+		}
+		keys = set
 	case cfg.Secret != "":
 		for _, alg := range cfg.Algs {
 			if !strings.HasPrefix(alg, "HS") {
@@ -112,6 +121,14 @@ func NewVerifier(cfg VerifierConfig) (*TokenVerifier, error) {
 	}
 
 	return &TokenVerifier{cfg: cfg, keys: keys}, nil
+}
+
+// Watch keeps the published key set fresh in the background until ctx ends, so a request does not
+// pay for the read. A deployment verifying with a shared secret has no key set and nothing to watch.
+func (v *TokenVerifier) Watch(ctx context.Context) {
+	if set, ok := v.keys.(*jwks); ok {
+		go set.watch(ctx)
+	}
 }
 
 func (v *TokenVerifier) Verify(ctx context.Context, token string) (*Identity, error) {
@@ -131,7 +148,13 @@ func (v *TokenVerifier) Verify(ctx context.Context, token string) (*Identity, er
 		return v.keys.key(ctx, kid, t.Method.Alg())
 	}, options...)
 	if err != nil || !parsed.Valid {
-		return nil, ErrInvalidToken
+		// The caller is told one thing and whoever runs this is told the reason: expired, signed by
+		// an algorithm the allowlist does not admit, a key set that could not be read, a forged
+		// signature. Keeping the detail out of the response is not a reason to lose it.
+		if err == nil {
+			err = errors.New("token did not parse")
+		}
+		return nil, fmt.Errorf("%w: %w", ErrInvalidToken, err)
 	}
 
 	subject := claimString(claims, v.cfg.SubjectClaim)

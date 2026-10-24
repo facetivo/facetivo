@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -28,13 +30,34 @@ func actorFrom(ctx context.Context) *domain.User {
 
 func (a *API) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		token := sessionToken(r, a.cfg.SessionName)
+		token, source := sessionToken(r, a.cfg.SessionName)
 		if token == "" {
+			// "No token" is the one refusal that says nothing about the token: the answer here is
+			// whether a credential arrived at all, and which kind — a browser that dropped the
+			// cookie and a script that forgot its header look the same from the outside.
+			httpx.Logger(r.Context()).Warn("no credential",
+				"cookie", hasCookie(r, a.cfg.SessionName),
+				"authorization", r.Header.Get("Authorization") != "",
+				"mode", a.cfg.AuthMode,
+			)
 			httpx.Fail(w, r, httpx.ErrUnauthorized)
 			return
 		}
 		actor, err := a.authenticate(r, token)
 		if err != nil {
+			// The caller is told only that the token is unacceptable; whoever runs this is told
+			// which way it failed and which carrier brought it. The external door has already said
+			// why — what it hands back is deliberately the public answer — so that one is not said
+			// twice.
+			if err != httpx.ErrUnauthorized {
+				httpx.Logger(r.Context()).Warn("credential refused", "source", source, "error", err)
+			}
+			// A refused token is a 401 whatever went wrong inside; a refusal the sign-in source
+			// already named — a suspended account, a group that may not enter — keeps its own answer.
+			var apiErr *httpx.Error
+			if !errors.As(err, &apiErr) {
+				err = httpx.ErrUnauthorized
+			}
 			httpx.Fail(w, r, err)
 			return
 		}
@@ -64,33 +87,46 @@ func openWhileFirstPassword(path string) bool {
 // sessionToken prefers the cookie: the browser sends it without help, which is
 // what the chat stream depends on. A bearer header is for scripts and for a
 // gateway that forwards the issuer's token instead of a session.
-func sessionToken(r *http.Request, name string) string {
+//
+// The second answer is which carrier it came in, which is what a log line needs
+// to say when the token is not accepted: a stale cookie and a wrong header are
+// different problems.
+func sessionToken(r *http.Request, name string) (string, string) {
 	if cookie, err := r.Cookie(name); err == nil && cookie.Value != "" {
-		return cookie.Value
+		return cookie.Value, "cookie"
 	}
 	if header := r.Header.Get("Authorization"); strings.HasPrefix(header, "Bearer ") {
-		return strings.TrimPrefix(header, "Bearer ")
+		return strings.TrimPrefix(header, "Bearer "), "bearer"
 	}
-	return ""
+	return "", ""
+}
+
+func hasCookie(r *http.Request, name string) bool {
+	_, err := r.Cookie(name)
+	return err == nil
 }
 
 // authenticate answers who is calling. Whichever door this deployment has decides
 // whose signature counts, and neither accepts the other's: a session signed here
 // is refused by the external verifier by name, and a directory token carries no
 // half this process signed.
+//
+// Every refusal is wrapped around ErrUnauthorized rather than replaced by it: the
+// response is the same 401 either way, and the line the operator reads says which
+// of them it was.
 func (a *API) authenticate(r *http.Request, token string) (*domain.User, error) {
 	if a.session == nil {
 		return a.signIn.Resolve(r.Context(), token)
 	}
 	id, err := a.session.Parse(token)
 	if err != nil {
-		return nil, httpx.ErrUnauthorized
+		return nil, fmt.Errorf("session: %w", err)
 	}
 	user, err := a.users.Get(r.Context(), id)
 	if err != nil {
 		// A deleted or unknown account is not a 404 to somebody holding a stale
 		// cookie: it is exactly as unusable as a forged one.
-		return nil, httpx.ErrUnauthorized
+		return nil, fmt.Errorf("account %s: %w", id, err)
 	}
 	return user, nil
 }

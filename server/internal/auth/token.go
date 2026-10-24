@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -53,7 +55,17 @@ func (s *Session) Parse(token string) (string, error) {
 		return s.secret, nil
 	}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer(localIssuer))
 	if err != nil || !parsed.Valid || claims.Subject == "" {
-		return "", ErrInvalidToken
+		// Same rule as the verifier: one answer for the caller, the reason for whoever runs this.
+		// "Expired", "signed with another key" and "this is not even a token" are one 401 and three
+		// different afternoons.
+		if err == nil {
+			if claims.Subject == "" {
+				err = errors.New("token names no account")
+			} else {
+				err = errors.New("token did not parse")
+			}
+		}
+		return "", fmt.Errorf("%w: %w", ErrInvalidToken, err)
 	}
 	return claims.Subject, nil
 }

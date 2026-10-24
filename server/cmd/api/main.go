@@ -219,6 +219,9 @@ func authBridge(ctx context.Context, cfg config.Config, users *store.Store) (*se
 	if err != nil {
 		return nil, nil, err
 	}
+	// The set is read once above, so a broken URL stops the boot; this keeps it fresh afterwards
+	// without making any request wait for the fetch.
+	verifier.Watch(ctx)
 
 	policy := service.Policy{
 		DefaultRole: domain.Role(cfg.DefaultRole),

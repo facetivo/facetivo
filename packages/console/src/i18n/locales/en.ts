@@ -436,6 +436,7 @@ export const en = {
   'auth.password': 'Password',
   'auth.continue': 'Continue',
   'auth.externalMissing': 'Ask an administrator for the sign-in link.',
+  'auth.configFailed': 'Cannot reach the API, so this page cannot tell how this deployment signs in.',
 
   'password.title': 'Change password',
   'password.subtitle': 'For the account you are signed in to.',

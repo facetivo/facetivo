@@ -1,12 +1,12 @@
 import { useState } from 'react'
-import { Button, Field, Input } from '@console/components/ui'
+import { Button, Field, Input, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
 
 // Two doors: this deployment's own form, or the one it points at.
 export function LoginPage() {
   const { t, errorText } = useI18n()
-  const { config, login } = useAuth()
+  const { config, configFailed, login } = useAuth()
   const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -25,13 +25,31 @@ export function LoginPage() {
     }
   }
 
-  if (config?.mode !== 'standalone') {
+  // The door is the deployment's to name, and until it has named one this page does not draw either:
+  // guessing "external" flashes a sign-in nobody can perform, and guessing "standalone" asks for a
+  // password a process that trusts an issuer will refuse.
+  if (!config) {
+    return (
+      <div className="login-shell">
+        <div className="login-card">
+          <h1 className="login-title">Facetivo Workbench</h1>
+          {configFailed ? (
+            <p className="login-hint">{t('auth.configFailed')}</p>
+          ) : (
+            <Spinner />
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  if (config.mode !== 'standalone') {
     return (
       <div className="login-shell">
         <div className="login-card">
           <h1 className="login-title">Facetivo Workbench</h1>
           <p className="login-hint">{t('auth.subtitle')}</p>
-          {config?.loginUrl ? (
+          {config.loginUrl ? (
             <Button variant="primary" onClick={() => window.location.assign(config.loginUrl as string)}>
               {t('auth.continue')}
             </Button>

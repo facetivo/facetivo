@@ -6,8 +6,13 @@ import type { AuthConfig, User } from '../types'
 interface AuthContextValue {
   user: User | null
   ready: boolean
-  // Which door this deployment has. Null until the first answer arrives.
+  // Which door this deployment has. Null until the first answer arrives — and null afterwards too
+  // when the request failed, because a door this page guessed is a door that sends people to the
+  // wrong place.
   config: AuthConfig | null
+  // Whether that answer never came. A page that draws a sign-in it cannot perform is worse than one
+  // that says the API is unreachable.
+  configFailed: boolean
   login: (identifier: string, password: string) => Promise<void>
   logout: () => Promise<void>
   refresh: () => Promise<void>
@@ -17,13 +22,10 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
-// What to assume when the config request itself fails: no door, which the pages
-// render as "ask an administrator" rather than a button that goes nowhere.
-const noDoor: AuthConfig = { mode: 'external', loginUrl: '', logoutUrl: '' }
-
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [config, setConfig] = useState<AuthConfig | null>(null)
+  const [configFailed, setConfigFailed] = useState(false)
   const [ready, setReady] = useState(false)
 
   const refresh = useCallback(async () => {
@@ -43,7 +45,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (active) setConfig(next)
       })
       .catch(() => {
-        if (active) setConfig(noDoor)
+        if (active) setConfigFailed(true)
       })
     api
       .me()
@@ -95,8 +97,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   const value = useMemo(
-    () => ({ user, ready, config, login, logout, refresh, applyUser, can }),
-    [user, ready, config, login, logout, refresh, applyUser, can],
+    () => ({ user, ready, config, configFailed, login, logout, refresh, applyUser, can }),
+    [user, ready, config, configFailed, login, logout, refresh, applyUser, can],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
