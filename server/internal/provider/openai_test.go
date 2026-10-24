@@ -38,7 +38,7 @@ func TestASilentStreamIsCalledDead(t *testing.T) {
 	streamIdle = 150 * time.Millisecond
 	defer func() { streamIdle = previous }()
 
-	client := Client{BaseURL: server.URL, APIKey: "mock-key"}
+	client := OpenAI{BaseURL: server.URL, APIKey: "mock-key"}
 	started := time.Now()
 	result, err := client.Stream(context.Background(), "test-model", nil, ChatOptions{},
 		func(Delta) error { return nil })
