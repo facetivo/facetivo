@@ -258,13 +258,21 @@ check("cannot delete self", call("DELETE", f"/users/{owner['id']}?version={owner
 rename_handle = "ren" + stamp
 status, ren = call("POST", "/users", {"name": "Rename Me", "username": rename_handle, "email": f"ren+{stamp}@facetivo.local", **way_in(subject("ren"))}, token)
 ren_id = ren["user"]["id"] if ren else ""
-status, renamed = call("PATCH", f"/users/{ren_id}", {"expectedVersion": 1, "username": rename_handle + "-x", "email": ""}, token)
+if MODE == "external":
+    check("a directory handle cannot be renamed",
+          call("PATCH", f"/users/{ren_id}", {"expectedVersion": 1, "username": rename_handle + "-x"}, token)[0], 422)
+    rename_body = {"expectedVersion": 1, "subject": subject("ren") + "-x", "email": ""}
+else:
+    rename_body = {"expectedVersion": 1, "username": rename_handle + "-x", "email": ""}
+status, renamed = call("PATCH", f"/users/{ren_id}", rename_body, token)
 check("rename handle + clear email", status, 200)
-check("username changed", renamed["user"]["username"] if renamed else None, rename_handle + "-x")
+check("username changed", renamed["user"]["username"] if renamed else None,
+      subject("ren") + "-x" if MODE == "external" else rename_handle + "-x")
 check("email cleared", renamed["user"]["email"] if renamed else None, "")
 call("DELETE", f"/users/{ren_id}?version=2", None, token)
 
-status, listing = call("GET", f"/users?q={handle}&role=admin&status=active&page=1&pageSize=20", None, token)
+query = subject("qa") if MODE == "external" else handle
+status, listing = call("GET", f"/users?q={query}&role=admin&status=active&page=1&pageSize=20", None, token)
 check("filtered list", status, 200)
 check("filter hit", any(u["id"] == uid for u in listing["items"]), True)
 
