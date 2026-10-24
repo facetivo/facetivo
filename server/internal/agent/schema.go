@@ -11,7 +11,20 @@ import (
 var rawMessage = reflect.TypeOf(json.RawMessage{})
 
 func InputSchema(target reflect.Type) map[string]any {
-	return objectSchema(target, nil)
+	defs := map[string]any{}
+	schema := objectSchema(target, nil, defs)
+	if len(defs) > 0 {
+		schema["$defs"] = defs
+	}
+	return schema
+}
+
+// SelfDescribing is a type whose grammar is not a struct tag: a node whose kind decides which of
+// its fields exist. The definition is written once and referred to from every place it appears, so
+// a recursive shape does not grow with its depth.
+type SelfDescribing interface {
+	SchemaName() string
+	SchemaDef() map[string]any
 }
 
 // objectSchema is one object's schema, and `above` is the structs being described on the way down to it.
@@ -20,7 +33,7 @@ func InputSchema(target reflect.Type) map[string]any {
 // so a walk that follows the types without remembering where it has been never comes back. That is not a slow schema, it
 // is a stack overflow — and it happens the first time a tool is offered to a model, which is to say it takes the whole
 // process down rather than refusing one request.
-func objectSchema(target reflect.Type, above []reflect.Type) map[string]any {
+func objectSchema(target reflect.Type, above []reflect.Type, defs map[string]any) map[string]any {
 	below := append(append(make([]reflect.Type, 0, len(above)+1), above...), target)
 	properties := map[string]any{}
 	required := make([]string, 0, target.NumField())
@@ -39,7 +52,7 @@ func objectSchema(target reflect.Type, above []reflect.Type) map[string]any {
 				embedded = embedded.Elem()
 			}
 			if embedded.Kind() == reflect.Struct {
-				inner := objectSchema(embedded, below)
+				inner := objectSchema(embedded, below, defs)
 				for name, property := range inner["properties"].(map[string]any) {
 					properties[name] = property
 				}
@@ -53,7 +66,7 @@ func objectSchema(target reflect.Type, above []reflect.Type) map[string]any {
 		if name == "-" {
 			continue
 		}
-		properties[name] = fieldSchema(field, below)
+		properties[name] = fieldSchema(field, below, defs)
 		if !optional {
 			required = append(required, name)
 		}
@@ -70,8 +83,8 @@ func objectSchema(target reflect.Type, above []reflect.Type) map[string]any {
 	return schema
 }
 
-func fieldSchema(field reflect.StructField, above []reflect.Type) map[string]any {
-	schema := typeSchema(field.Type, above)
+func fieldSchema(field reflect.StructField, above []reflect.Type, defs map[string]any) map[string]any {
+	schema := typeSchema(field.Type, above, defs)
 	if description := strings.TrimSpace(field.Tag.Get("desc")); description != "" {
 		schema["description"] = description
 	}
@@ -81,10 +94,10 @@ func fieldSchema(field reflect.StructField, above []reflect.Type) map[string]any
 	return schema
 }
 
-func typeSchema(target reflect.Type, above []reflect.Type) map[string]any {
+func typeSchema(target reflect.Type, above []reflect.Type, defs map[string]any) map[string]any {
 	switch target.Kind() {
 	case reflect.Pointer:
-		return typeSchema(target.Elem(), above)
+		return typeSchema(target.Elem(), above, defs)
 	case reflect.Bool:
 		return map[string]any{"type": "boolean"}
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
@@ -102,12 +115,19 @@ func typeSchema(target reflect.Type, above []reflect.Type) map[string]any {
 		if target == rawMessage {
 			return map[string]any{}
 		}
-		return map[string]any{"type": "array", "items": typeSchema(target.Elem(), above)}
+		return map[string]any{"type": "array", "items": typeSchema(target.Elem(), above, defs)}
 	case reflect.Map:
 		// An object is described by what its values are as much as by being an object: a slot's keys, a binding and a
 		// dataset's formats are all maps, and a caller who cannot tell what goes in one fills it in wrongly.
-		return map[string]any{"type": "object", "additionalProperties": typeSchema(target.Elem(), above)}
+		return map[string]any{"type": "object", "additionalProperties": typeSchema(target.Elem(), above, defs)}
 	case reflect.Struct:
+		if own, ok := reflect.New(target).Interface().(SelfDescribing); ok {
+			name := own.SchemaName()
+			if _, seen := defs[name]; !seen {
+				defs[name] = own.SchemaDef()
+			}
+			return map[string]any{"$ref": "#/$defs/" + name}
+		}
 		if described(above, target) {
 			// A struct already being described above this one. It is written as the object it is and left at that: the
 			// level that describes it first is the one that says what is inside it, and following it here would be a
@@ -115,7 +135,7 @@ func typeSchema(target reflect.Type, above []reflect.Type) map[string]any {
 			// an object a model may fill in, which is what a container inside a container has to remain.
 			return map[string]any{"type": "object"}
 		}
-		return objectSchema(target, above)
+		return objectSchema(target, above, defs)
 	default:
 		return map[string]any{"type": "string"}
 	}
