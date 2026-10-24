@@ -5,13 +5,13 @@ import { ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
 import { useTheme } from '../lib/theme'
-import { Button, Field, IconButton, Input } from '@console/components/ui'
+import { Button, Field, IconButton, Input, Spinner } from '@console/components/ui'
 import { AlertIcon, BrandMark, MoonIcon, SunIcon } from '@console/components/icons'
 
 // Which of the two doors to draw is the deployment's decision, not this page's:
 // a standalone process owns the form, an external one only says where it is.
 export function LoginPage() {
-  const { user, ready, config, login } = useAuth()
+  const { user, ready, config, configFailed, login } = useAuth()
   const { theme, toggle } = useTheme()
   const { t, errorText, fieldText } = useI18n()
   const navigate = useNavigate()
@@ -28,6 +28,31 @@ export function LoginPage() {
   useEffect(() => {
     if (ready && user) navigate(from, { replace: true })
   }, [ready, user, from, navigate])
+
+  // Which door to draw is not this page's decision, so it does not draw one before the deployment
+  // has answered: the form, and "ask an administrator", are both wrong answers to "not yet".
+  if (!config) {
+    return (
+      <div className="auth-shell">
+        <div className="auth-card">
+          <div className="auth-brand">
+            <span className="brand-mark" aria-hidden="true">
+              <BrandMark size={24} />
+            </span>
+            <span className="auth-brand-text">
+              <span className="auth-brand-name">Facetivo</span>
+              <span className="brand-sub">{t('auth.brandSub')}</span>
+            </span>
+          </div>
+          {configFailed ? (
+            <p className="auth-subtitle">{t('auth.configFailed')}</p>
+          ) : (
+            <Spinner />
+          )}
+        </div>
+      </div>
+    )
+  }
 
   const onSubmit = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()

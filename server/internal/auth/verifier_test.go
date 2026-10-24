@@ -156,6 +156,22 @@ func TestVerifierKeySet(t *testing.T) {
 	}
 }
 
+// A key set that cannot be read at boot is a deployment mistake, and the process has nothing to verify
+// with: saying so here is cheaper than every sign-in failing later with no explanation.
+func TestNewVerifierReadsTheKeySetAtBoot(t *testing.T) {
+	server := serveJWKS(t, map[string]any{"keys": []map[string]string{{
+		"kty": "OKP", "kid": "one", "crv": "Ed25519", "alg": "EdDSA",
+		"x": base64.RawURLEncoding.EncodeToString(make([]byte, 32)),
+	}}})
+	server.Close()
+
+	if _, err := NewVerifier(VerifierConfig{
+		Issuer: "https://sso.example.com", JWKSURL: server.URL, Algs: []string{"EdDSA"},
+	}); err == nil {
+		t.Fatal("an unreachable key set was accepted at boot")
+	}
+}
+
 func TestNewVerifierRefusesMixedKeySources(t *testing.T) {
 	if _, err := NewVerifier(VerifierConfig{
 		Issuer: "https://sso.example.com", JWKSURL: "https://sso.example.com/keys", Secret: "s3cret",

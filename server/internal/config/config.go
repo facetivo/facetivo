@@ -195,13 +195,38 @@ func normalizeRoles(values []string) []string {
 	return roles
 }
 
+// joseAlgs is how the algorithm names are spelled inside a token. Upper-casing an operand is a fine
+// instinct for an environment variable and the wrong one here: `EdDSA` is the name that is not upper
+// case, and an allowlist that has lost that spelling rejects every Ed25519 token while looking
+// configured.
+var joseAlgs = []string{
+	"HS256", "HS384", "HS512",
+	"RS256", "RS384", "RS512",
+	"PS256", "PS384", "PS512",
+	"ES256", "ES384", "ES512", "ES256K",
+	"EdDSA",
+}
+
+// normalizeAlg answers the spelling a token would carry, whatever case it was written in, so
+// `eddsa` and `EdDSA` are one algorithm. Anything unrecognised keeps its upper case, which is what
+// the allowlist checks upstream look for.
+func normalizeAlg(value string) string {
+	value = strings.TrimSpace(value)
+	for _, alg := range joseAlgs {
+		if strings.EqualFold(alg, value) {
+			return alg
+		}
+	}
+	return strings.ToUpper(value)
+}
+
 // normalizeAlgs picks the algorithms a token may name. An unset allowlist
 // follows the key source: a published key set is never allowed to admit an HMAC
 // algorithm, which is the one confusion a signature check does not survive.
 func normalizeAlgs(values []string, jwks bool) []string {
 	algs := make([]string, 0, len(values))
 	for _, value := range values {
-		if alg := strings.ToUpper(strings.TrimSpace(value)); alg != "" && !slices.Contains(algs, alg) {
+		if alg := normalizeAlg(value); alg != "" && !slices.Contains(algs, alg) {
 			algs = append(algs, alg)
 		}
 	}

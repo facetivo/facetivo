@@ -108,11 +108,15 @@ must not be `facetivo` — that name is what this process signs its own sessions
 must never be mistakable for each other. `aud` is checked when set; `exp` is required. The
 algorithm allowlist follows the key source: a key set never admits an HMAC algorithm by default,
 because "verify this HMAC with the RSA public key" is the one confusion a signature check does
-not survive.
+not survive. The default key-set allowlist is `RS256,ES256`; an issuer that signs with Ed25519
+needs `APP_EXTERNAL_ALGS=EdDSA` written out, because no default can guess which curve it publishes.
+Entries are matched against the name a token carries, so any case works.
 
-The key set is cached for fifteen minutes. An unknown `kid` triggers one refresh, at most once
-per thirty seconds, so a forged `kid` cannot turn every request into a fetch. If the issuer is
-unreachable, a key that verified a moment ago keeps verifying.
+The key set is read once at boot — a URL that cannot be read stops the process instead of the first
+sign-in — and then kept fresh by a background read every ten minutes, so no request waits for a
+fetch. A request naming an unknown `kid` reads it again on the spot, at most once per thirty seconds,
+so a forged `kid` cannot turn every request into a fetch. If the issuer is unreachable, a key that
+verified a moment ago keeps verifying.
 
 This door has no session of its own: no login route, no logout route, no call to `SetCookie`
 anywhere in it. The front door hands the token along as `Authorization: Bearer`, or in a cookie

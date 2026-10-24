@@ -53,11 +53,10 @@ func NewSignIn(verifier auth.Verifier, s *store.Store, policy Policy) *SignIn {
 func (s *SignIn) Resolve(ctx context.Context, token string) (*domain.User, error) {
 	identity, err := s.verifier.Verify(ctx, token)
 	if err != nil {
-		if !errors.Is(err, auth.ErrInvalidToken) && !errors.Is(err, auth.ErrIdentityMissing) {
-			// A key set that cannot be fetched and a forged token look identical to
-			// the caller, and completely different to whoever runs this.
-			httpx.Logger(ctx).Warn("token could not be verified", "error", err)
-		}
+		// Every refusal is one answer to the caller and a reason to whoever runs this. Without this
+		// line an expired token, a wrong algorithm and an unreachable key set are one silence, and
+		// the only thing anyone can say afterwards is "it returned 401".
+		httpx.Logger(ctx).Warn("token refused", "error", err)
 		return nil, httpx.ErrUnauthorized
 	}
 
