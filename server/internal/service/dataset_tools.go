@@ -3,8 +3,11 @@ package service
 import (
 	"context"
 	"fmt"
+	"sort"
 
 	"github.com/facetivo/facetivo/server/internal/agent"
+	"github.com/facetivo/facetivo/server/internal/datasource"
+	"github.com/facetivo/facetivo/server/internal/dialect"
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
@@ -78,6 +81,21 @@ type datasetShape struct {
 	// DefaultLocale is the language the labels are written in, which is what a reader falls back to
 	// when their own language has none. A drawing needs it for the same reason a reader does.
 	DefaultLocale string `json:"defaultLocale"`
+	Engine        string `json:"engine"`
+	// EngineNotes is what that engine does differently, said once, next to the columns it applies to.
+	EngineNotes string `json:"engineNotes,omitempty"`
+	// Functions is what this engine can be asked to compute: the vocabulary a call may name, with
+	// the arity and the classification the resolver will hold it to. It travels here rather than in
+	// the prompt because it is the engine's answer, and a second list would drift from it.
+	Functions []functionShape `json:"functions"`
+}
+
+// functionShape is one name a call may use.
+type functionShape struct {
+	Name       string `json:"name"`
+	Arity      int    `json:"arity"`
+	Aggregates bool   `json:"aggregates"`
+	Returns    string `json:"returns"`
 }
 
 // columnShape says what a column may be used for, in the words of the thing a question does with it.
@@ -120,12 +138,31 @@ func oneDescription(text map[string]string, defaultLocale string) string {
 	return ""
 }
 
+// functionsOf is the engine's vocabulary, sorted so the answer is the same text every time.
+func functionsOf() []functionShape {
+	names := dialect.Functions()
+	sort.Strings(names)
+	out := make([]functionShape, 0, len(names))
+	for _, name := range names {
+		declared, ok := dialect.Lookup(name)
+		if !ok {
+			continue
+		}
+		out = append(out, functionShape{Name: name, Arity: declared.Arity,
+			Aggregates: declared.Aggregates, Returns: declared.Returns})
+	}
+	return out
+}
+
 func shapeOf(item *domain.Dataset) datasetShape {
 	shape := datasetShape{
 		Slug:          item.Slug,
 		Name:          item.Name,
 		Description:   item.Description,
 		DefaultLocale: item.DefaultLocale,
+		Engine:        item.SourceEngine,
+		EngineNotes:   datasource.Notes(datasource.Engine(item.SourceEngine)),
+		Functions:     functionsOf(),
 		Columns:       make([]columnShape, 0, len(item.Columns)),
 		Measures:      make([]measureShape, 0, len(item.Measures)),
 	}

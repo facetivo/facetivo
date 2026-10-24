@@ -89,3 +89,21 @@ func Engines() []domain.Dialect {
 	}
 	return items
 }
+
+// Notes is what this engine does differently from the plain reading of a question, in the words a
+// person writing one needs before they write it. It travels with a dataset's description rather
+// than with the prompt: an engine is a property of the connection, and a prompt that listed every
+// engine would spend its context on the ones this conversation cannot reach.
+func Notes(engine Engine) string {
+	switch engine {
+	case PostgreSQL:
+		return "Exact aggregates: percentile is exact. A time column carries a zone, and date_trunc returns a timestamp."
+	case StarRocks, Doris:
+		return "percentile is approximate, not exact. Strings compare case-sensitively. A window function needs a partition and an order."
+	case ClickHouse:
+		return "Identifiers are case-sensitive. percentile is approximate. Counting may be written as count() with no argument."
+	case MySQL:
+		return "percentile is not available; ask for min, max or avg instead. date_trunc is not a function: cut the time by a grain instead."
+	}
+	return ""
+}
