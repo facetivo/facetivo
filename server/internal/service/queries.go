@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,7 +24,10 @@ const (
 	// One read answers as much as the statement asked for, and this is the ceiling under that: a
 	// statement with no limit of its own is still bounded, because a mistake here is a number that
 	// never finishes arriving.
-	queryRows    = 200000
+	queryRows = 200000
+	// shapeRows bounds a look at the shape of a database: one row per table, or one row per column.
+	// Past it the answer would be partial, so the three readers below refuse rather than truncate.
+	shapeRows    = 20000
 	queryTimeout = 5 * time.Minute
 	// Where a statement came from. `agent` for a tool call, `user` for the workbench, and
 	// `schema` for a look at the shape rather than at the data — one of these is not a question
@@ -81,8 +86,18 @@ func (s *DataSourceService) Schema(ctx context.Context, actor *domain.User, conv
 	if err != nil {
 		return nil, err
 	}
-	return s.execute(ctx, actor, conversationID, sourceSchema, item, db, statement,
-		datasource.Limits{MaxRows: 20000, Timeout: queryTimeout})
+	result, err := s.execute(ctx, actor, conversationID, sourceSchema, item, db, statement,
+		datasource.Limits{MaxRows: shapeRows, Timeout: queryTimeout})
+	if err != nil {
+		return nil, err
+	}
+	if result.Truncated {
+		// A partial catalogue is worse than none: somebody would describe a table from it, and the
+		// columns past the cut would be missing from every question asked afterwards.
+		return nil, httpx.NewError(http.StatusUnprocessableEntity, "shape_too_large",
+			"this table has more than "+strconv.Itoa(shapeRows)+" columns; point the dataset at a narrower one.")
+	}
+	return result, nil
 }
 
 // TableColumns lists the columns of one table, for a dataset being described. It is the same
@@ -98,9 +113,13 @@ func (s *DataSourceService) TableColumns(ctx context.Context, actor *domain.User
 		return nil, err
 	}
 	result, err := s.execute(ctx, actor, "", sourceSchema, item, db, statement,
-		datasource.Limits{MaxRows: 20000, Timeout: queryTimeout})
+		datasource.Limits{MaxRows: shapeRows, Timeout: queryTimeout})
 	if err != nil {
 		return nil, err
+	}
+	if result.Truncated {
+		return nil, httpx.NewError(http.StatusUnprocessableEntity, "shape_too_large",
+			table+" has more than "+strconv.Itoa(shapeRows)+" columns; point the dataset at a narrower one.")
 	}
 	columns := make([]datasource.Column, 0, len(result.Rows))
 	for _, row := range result.Rows {
@@ -131,9 +150,13 @@ func (s *DataSourceService) Tables(ctx context.Context, actor *domain.User,
 		return nil, err
 	}
 	result, err := s.execute(ctx, actor, "", sourceSchema, item, db, statement,
-		datasource.Limits{MaxRows: 20000, Timeout: queryTimeout})
+		datasource.Limits{MaxRows: shapeRows, Timeout: queryTimeout})
 	if err != nil {
 		return nil, err
+	}
+	if result.Truncated {
+		return nil, httpx.NewError(http.StatusUnprocessableEntity, "shape_too_large",
+			"this connection has more than "+strconv.Itoa(shapeRows)+" tables; give the dataset a schema of its own.")
 	}
 	tables := make([]datasource.Table, 0, len(result.Rows))
 	for _, row := range result.Rows {
