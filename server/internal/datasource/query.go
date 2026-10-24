@@ -11,8 +11,9 @@ import (
 // Limits is what one statement is allowed to cost. Both halves are policy rather than
 // capability: the connection can do more, and this is where a platform decides it should not.
 type Limits struct {
-	// MaxRows is how many rows are read. One more is looked for to know whether the answer was
-	// truncated, which is the difference between "50 rows" and "the first 50 of more".
+	// MaxRows is how many rows are read, and zero means every one of them. What bounds a read is the
+	// statement's own limit and the clock below; a cap here would be a second answer to a question the
+	// caller already answered.
 	MaxRows int
 	// Timeout is the wall clock. It travels as a context deadline rather than as a statement
 	// timeout because the drivers agree on cancelling a context and disagree on everything else.
@@ -27,7 +28,8 @@ type Result struct {
 	Elapsed   time.Duration
 }
 
-// Query runs one statement and reads at most limits.MaxRows of what it returned.
+// Query runs one statement and reads what it returned, up to limits.MaxRows when the caller names
+// one.
 //
 // The statement goes to the engine as it was written. What it may do is settled by the
 // connection's own credentials, and a refusal comes back in the engine's words — "permission
@@ -39,9 +41,6 @@ func Query(ctx context.Context, db *sql.DB, statement string, limits Limits) (Re
 	prepared := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(statement), ";"))
 	if prepared == "" {
 		return Result{}, fmt.Errorf("a statement is required")
-	}
-	if limits.MaxRows <= 0 {
-		limits.MaxRows = 100
 	}
 	if limits.Timeout > 0 {
 		var cancel context.CancelFunc
@@ -61,9 +60,9 @@ func Query(ctx context.Context, db *sql.DB, statement string, limits Limits) (Re
 		return Result{}, err
 	}
 
-	result := Result{Columns: columns, Rows: make([][]any, 0, limits.MaxRows)}
+	result := Result{Columns: columns, Rows: make([][]any, 0, 64)}
 	for rows.Next() {
-		if len(result.Rows) == limits.MaxRows {
+		if limits.MaxRows > 0 && len(result.Rows) == limits.MaxRows {
 			// One row past the cap: the answer had more in it, and reading the rest to find out
 			// how much more is the query nobody asked for.
 			result.Truncated = true

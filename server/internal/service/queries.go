@@ -14,15 +14,16 @@ import (
 	"github.com/facetivo/facetivo/server/internal/store"
 )
 
-// What one statement may cost when the caller has no opinion. Rows are what somebody can look at
-// in a conversation, not what the connection could return: a hundred rows past the fiftieth is a
-// wall of text in a message and a larger answer than the question needed.
-//
-// The timeout is a wall clock on the whole statement. A read that has not answered in half a
-// minute is either wrong or too broad, and both are cheaper to rewrite than to wait for.
+// The timeout is a wall clock on the whole statement, and it is generous on purpose: a report over a
+// large table is minutes of work, not seconds, and cutting it off at the point where it was about to
+// answer is the one failure that wastes everything spent up to then. What is cheap to refuse is a
+// statement with no bound at all, and that is what the row ceiling is for.
 const (
-	queryRows    = 50
-	queryTimeout = 30 * time.Second
+	// One read answers as much as the statement asked for, and this is the ceiling under that: a
+	// statement with no limit of its own is still bounded, because a mistake here is a number that
+	// never finishes arriving.
+	queryRows    = 200000
+	queryTimeout = 5 * time.Minute
 	// Where a statement came from. `agent` for a tool call, `user` for the workbench, and
 	// `schema` for a look at the shape rather than at the data — one of these is not a question
 	// about rows, and a history that mixes them is harder to read.
