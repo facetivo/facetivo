@@ -121,7 +121,9 @@ func main() {
 		service.DataSourceTools(datasources), service.DatasetTools(datasets),
 		service.DocumentTools(documents), service.PresetTools(presets), service.ContextTools())
 
-	conversations := service.NewConversationService(userStore, providers, toolset).WithPresets(presets)
+	titles := service.NewTitleService(userStore, providers)
+	conversations := service.NewConversationService(userStore, providers, toolset).
+		WithPresets(presets).WithTitles(titles)
 	agents := service.NewAgentService(userStore, providers, toolset)
 
 
@@ -167,7 +169,7 @@ func main() {
 	server := &http.Server{
 		Addr: cfg.Addr,
 		Handler: api.New(cfg, users, groups, roles, providers, datasources, datasets, agents,
-			documents, conversations, presets,
+			documents, conversations, presets, titles,
 			service.NewMemoryService(userStore), service.NewNoteService(userStore),
 			signIn, session).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
