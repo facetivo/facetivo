@@ -22,6 +22,7 @@ type API struct {
 	agents        *service.AgentService
 	documents     *service.DocumentService
 	conversations *service.ConversationService
+	presets       *service.PresetService
 	memories      *service.MemoryService
 	notes         *service.NoteService
 	signIn        *service.SignIn
@@ -33,15 +34,15 @@ func New(cfg config.Config, users *service.UserService, groups *service.GroupSer
 	roles *service.RoleService, providers *service.ProviderService,
 	datasources *service.DataSourceService, datasets *service.DatasetService,
 	agents *service.AgentService, documents *service.DocumentService,
-	conversations *service.ConversationService,
+	conversations *service.ConversationService, presets *service.PresetService,
 	memories *service.MemoryService, notes *service.NoteService,
 	signIn *service.SignIn, session *auth.Session) *API {
 	return &API{
 		cfg: cfg, users: users, groups: groups, roles: roles, providers: providers,
 		datasources: datasources, datasets: datasets, agents: agents,
 		documents:     documents,
-		conversations: conversations,
-		memories:      memories, notes: notes,
+		conversations: conversations, presets: presets,
+		memories: memories, notes: notes,
 		signIn: signIn, session: session, startedAt: time.Now(),
 	}
 }
@@ -115,6 +116,20 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("POST /api/memories", a.requireAuth(a.handleCreateMemory))
 	mux.Handle("PATCH /api/memories/{memoryID}", a.requireAuth(a.handleUpdateMemory))
 	mux.Handle("DELETE /api/memories/{memoryID}", a.requireAuth(a.handleDeleteMemory))
+
+	// Presets are a workbench idea: written in somebody's own space or their group's, installed into
+	// one conversation's context. No platform permission — who may write is answered by membership.
+	mux.Handle("GET /api/presets", a.requireAuth(a.handleListPresets))
+	mux.Handle("GET /api/presets/spaces", a.requireAuth(a.handlePresetSpaces))
+	mux.Handle("POST /api/presets", a.requireAuth(a.handleCreatePreset))
+	mux.Handle("PATCH /api/presets/{presetID}", a.requireAuth(a.handleUpdatePreset))
+	mux.Handle("DELETE /api/presets/{presetID}", a.requireAuth(a.handleDeletePreset))
+	mux.Handle("GET /api/conversations/{conversationID}/presets",
+		a.requireAuth(a.handleConversationPresets))
+	mux.Handle("PUT /api/conversations/{conversationID}/presets/{key}",
+		a.requireAuth(a.handleInstallPreset))
+	mux.Handle("DELETE /api/conversations/{conversationID}/presets/{key}",
+		a.requireAuth(a.handleDropPreset))
 
 	mux.Handle("GET /api/conversations/{conversationID}/notes", a.requireAuth(a.handleListNotes))
 	mux.Handle("POST /api/conversations/{conversationID}/notes", a.requireAuth(a.handleCreateNote))

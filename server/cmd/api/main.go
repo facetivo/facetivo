@@ -114,12 +114,14 @@ func main() {
 	// Pages are built before the catalogue because a run may write one: the tools are the same
 	// service the editor calls, so what a conversation can change is what its reader could change.
 	documents := service.NewDocumentService(userStore)
+	// Presets likewise: installing one from a run writes the same assembly the composer writes.
+	presets := service.NewPresetService(userStore)
 	toolset := service.NewToolRegistry(service.HarnessTools(),
 		service.MemoryTools(memory), service.NoteTools(notes),
 		service.DataSourceTools(datasources), service.DatasetTools(datasets),
-		service.DocumentTools(documents), service.ContextTools())
+		service.DocumentTools(documents), service.PresetTools(presets), service.ContextTools())
 
-	conversations := service.NewConversationService(userStore, providers, toolset)
+	conversations := service.NewConversationService(userStore, providers, toolset).WithPresets(presets)
 	agents := service.NewAgentService(userStore, providers, toolset)
 
 
@@ -165,7 +167,7 @@ func main() {
 	server := &http.Server{
 		Addr: cfg.Addr,
 		Handler: api.New(cfg, users, groups, roles, providers, datasources, datasets, agents,
-			documents, conversations,
+			documents, conversations, presets,
 			service.NewMemoryService(userStore), service.NewNoteService(userStore),
 			signIn, session).Router(),
 		ReadHeaderTimeout: 10 * time.Second,

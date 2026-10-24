@@ -73,6 +73,32 @@ func (s *Store) GetGroup(ctx context.Context, id string) (*domain.Group, error) 
 	return scanGroup(row)
 }
 
+// MemberGroups is the spaces one person may write into: membership, which is the same rule a page
+// follows, and the reason a preset does not need a permission of its own.
+func (s *Store) MemberGroups(ctx context.Context, userID string) ([]domain.Group, error) {
+	rows, err := s.db.QueryContext(ctx, parametrize(
+		`SELECT `+groupColumns+` FROM groups g
+		   JOIN group_members m ON m.group_id = g.id AND m.user_id = ?
+		  ORDER BY lower(g.name) ASC`), userID)
+	if err != nil {
+		return nil, fmt.Errorf("list member groups: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]domain.Group, 0, 4)
+	for rows.Next() {
+		group, err := scanGroup(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, *group)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 func (s *Store) CountGroups(ctx context.Context) (int, error) {
 	var count int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM groups`).Scan(&count); err != nil {
