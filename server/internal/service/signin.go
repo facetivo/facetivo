@@ -100,12 +100,12 @@ func (s *SignIn) create(ctx context.Context, identity auth.Identity) (*domain.Us
 		Username: identity.Subject,
 		// Nothing is derived from the claims: no address to misattribute, and the name is the
 		// subject the issuer proved. A person renames it here if they want something readable.
-		Email: "",
-		Name:  identity.Subject,
-		Role:     role,
-		Status:   domain.StatusActive,
-		Issuer:   identity.Issuer,
-		Subject:  identity.Subject,
+		Email:   "",
+		Name:    identity.Subject,
+		Role:    role,
+		Status:  domain.StatusActive,
+		Issuer:  identity.Issuer,
+		Subject: identity.Subject,
 	})
 	switch {
 	case errors.Is(err, store.ErrSubjectTaken), errors.Is(err, store.ErrUsernameTaken),
