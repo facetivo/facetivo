@@ -17,7 +17,7 @@ var ErrDatasetSlugTaken = errors.New("dataset slug already in use")
 const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_name, d.table_name,
 	d.statement, d.description, d.default_locale, d.enabled, d.restricted, d.version,
 	d.created_at, d.updated_at,
-	s.slug, s.name,
+	s.slug, s.name, s.engine,
 	(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
 	(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)`
 
@@ -482,7 +482,8 @@ func scanDataset(row scanner) (*domain.Dataset, error) {
 	err := row.Scan(&item.ID, &item.Slug, &item.Name, &item.DataSourceID, &item.Kind,
 		&item.Schema, &item.Table, &item.Statement, &item.Description, &item.DefaultLocale,
 		&item.Enabled, &item.Restricted, &item.Version, &item.CreatedAt, &item.UpdatedAt,
-		&item.DataSourceSlug, &item.DataSourceName, &item.ColumnCount, &item.MeasureCount)
+		&item.DataSourceSlug, &item.DataSourceName, &item.SourceEngine,
+		&item.ColumnCount, &item.MeasureCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
