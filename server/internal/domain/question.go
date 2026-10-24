@@ -242,3 +242,38 @@ const (
 	JoinLeft  = "left"
 	JoinInner = "inner"
 )
+
+// The grammar of a node, where a struct tag cannot state it: which fields exist follows from `kind`,
+// and the model needs to be told that rather than left to fill every field it can see. A call is
+// applied to args and carries no name; a column is a name and takes no args.
+func (Expr) SchemaName() string { return "expr" }
+
+func (Expr) SchemaDef() map[string]any {
+	column := map[string]any{"type": "string", "description": "A column or measure of the source this node names."}
+	args := map[string]any{"type": "array", "items": map[string]any{"$ref": "#/$defs/expr"},
+		"description": "The operands: one column for an aggregate, two for a binary operator."}
+	// No enum: which functions exist is the engine's answer, not this package's, and a list written
+	// here would be a second answer that drifts from it.
+	fn := map[string]any{"type": "string", "description": "The function this call applies: sum, avg, min, max, count, count_distinct, percentile, and the string and number helpers the engine declares."}
+	op := map[string]any{"type": "string", "enum": Ops(), "description": "The operator, for a binary or unary node."}
+	grain := map[string]any{"type": "string", "enum": Grains(), "description": "Read a time column at this grain."}
+	branch := func(kind string, properties map[string]any, required ...string) map[string]any {
+		properties["kind"] = map[string]any{"const": kind}
+		return map[string]any{"type": "object", "properties": properties,
+			"required": append(required, "kind"), "additionalProperties": false}
+	}
+	return map[string]any{"oneOf": []any{
+		branch("column", map[string]any{"name": column}, "name"),
+		branch("literal", map[string]any{
+			"type":  map[string]any{"type": "string", "enum": []string{"text", "number", "boolean", "date", "time", "datetime"}},
+			"value": map[string]any{"type": "string", "description": "The literal itself, written out."},
+		}, "type", "value"),
+		branch("call", map[string]any{"fn": fn, "args": args}, "fn", "args"),
+		branch("binary", map[string]any{"op": op, "args": args}, "op", "args"),
+		branch("unary", map[string]any{"op": op, "args": args}, "op", "args"),
+		branch("case", map[string]any{"args": args}, "args"),
+		branch("list", map[string]any{"args": args}, "args"),
+		branch("exists", map[string]any{"args": args}, "args"),
+		branch("slice", map[string]any{"name": column, "grain": grain}, "name", "grain"),
+	}}
+}

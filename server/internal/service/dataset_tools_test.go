@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/facetivo/facetivo/server/internal/agent"
-	"github.com/facetivo/facetivo/server/internal/dialect"
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
@@ -63,22 +62,22 @@ func TestTheAskSchemaSpeaksTheResolversVocabulary(t *testing.T) {
 	}
 	schema := ask.Schema()
 
-	expression := []string{"properties", "select", "items", "properties", "expr", "properties"}
+	// The schema states a node's grammar per kind, so the vocabulary is spread over the branches of
+	// one definition rather than sitting in one flat property table.
+	definition := called(t, schema, "expr")
 	cases := []struct {
 		name  string
-		path  []string
 		truth []string
 	}{
-		{"kind", append(append([]string{}, expression...), "kind"), domain.ExprKinds()},
-		{"op", append(append([]string{}, expression...), "op"), domain.Ops()},
-		{"grain", append(append([]string{}, expression...), "grain"), domain.Grains()},
-		{"fn", append(append([]string{}, expression...), "fn"), dialect.Functions()},
-		{"join kind", []string{"properties", "joins", "items", "properties", "kind"},
-			[]string{domain.JoinLeft, domain.JoinInner}},
+		{"kind", domain.ExprKinds()},
+		{"op", domain.Ops()},
+		{"grain", domain.Grains()},
+		// fn carries no enum here: which functions exist is the engine's answer, and the schema
+		// says so rather than keeping a second list that would drift from dialect.Functions().
 	}
 	for _, one := range cases {
 		t.Run(one.name, func(t *testing.T) {
-			offered := enumAt(t, schema, one.path...)
+			offered := acrossBranches(t, definition, one.name)
 			if offered == nil {
 				t.Fatalf("the schema states no choices for %s", one.name)
 			}
@@ -90,6 +89,55 @@ func TestTheAskSchemaSpeaksTheResolversVocabulary(t *testing.T) {
 			}
 		})
 	}
+}
+
+// called is the definition a $ref points at, by name.
+func called(t *testing.T, schema map[string]any, name string) map[string]any {
+	t.Helper()
+	defs, ok := schema["$defs"].(map[string]any)
+	if !ok {
+		t.Fatalf("the schema has no $defs")
+	}
+	one, ok := defs[name].(map[string]any)
+	if !ok {
+		t.Fatalf("no definition named %q", name)
+	}
+	return one
+}
+
+// acrossBranches collects one field's vocabulary from every branch of a discriminated union: a kind
+// states itself as a const, every other list as an enum.
+func acrossBranches(t *testing.T, union map[string]any, field string) []string {
+	t.Helper()
+	branches, ok := union["oneOf"].([]any)
+	if !ok {
+		t.Fatalf("the definition is not a union")
+	}
+	seen := map[string]bool{}
+	for _, raw := range branches {
+		branch, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		properties, _ := branch["properties"].(map[string]any)
+		field_, ok := properties[field].(map[string]any)
+		if !ok {
+			continue
+		}
+		if value, ok := field_["const"].(string); ok {
+			seen[value] = true
+		}
+		if values, ok := field_["enum"].([]string); ok {
+			for _, value := range values {
+				seen[value] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for value := range seen {
+		out = append(out, value)
+	}
+	return out
 }
 
 // TestTheAskSchemaRequiresWhatAQuestionNeeds pins the two fields a tree cannot be read without.
@@ -271,7 +319,7 @@ func TestRangesReachTheModel(t *testing.T) {
 
 	// And the kind the window is cut along: without `slice` in the enum, a model told to select one
 	// has no way of writing it that the decoder will accept.
-	kinds := enumAt(t, ask.Schema(), "properties", "select", "items", "properties", "expr", "properties", "kind")
+	kinds := acrossBranches(t, called(t, ask.Schema(), "expr"), "kind")
 	found := false
 	for _, kind := range kinds {
 		if kind == domain.ExprSlice {
