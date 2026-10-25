@@ -308,6 +308,8 @@ export const en = {
   'agents.discard': 'Discard',
   'agents.keepEditing': 'Keep editing',
   'agents.backToList': 'All agents',
+  'agents.home': 'Home',
+  'agents.homePersonal': 'Mine',
   'agents.identity': 'Identity',
   'agents.sections': 'Sections',
   'agents.toolsCount': '{count} tools',

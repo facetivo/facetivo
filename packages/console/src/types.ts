@@ -443,6 +443,8 @@ export type AgentAccess = 'owner' | 'shared' | 'platform'
 export interface Agent {
   id: string
   ownerId: string
+  /** The group it belongs to; absent is personal. Its members may use it without a grant. */
+  groupId?: string | null
   /** Authored copy keyed by content language; the default locale is the reader's fallback. */
   name: Record<string, string>
   description: Record<string, string>
@@ -485,6 +487,8 @@ export interface AgentShareTargets {
 }
 
 export interface AgentPayload {
+  /** The group the agent is created in; absent is the caller's own. */
+  groupId?: string | null
   name: Record<string, string>
   description: Record<string, string>
   defaultLocale: string

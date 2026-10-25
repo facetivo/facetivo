@@ -7,6 +7,8 @@ import type { Agent } from '@console/types'
 import AgentGlyph from './AgentGlyph'
 
 interface Props {
+  /** Group names, so a row says which home the agent sits in rather than showing an id. */
+  homes: { id: string; name: string }[]
   items: Agent[]
   loading: boolean
   activeId: string | null
@@ -22,6 +24,7 @@ interface Props {
  * list while editing it is what LibreChat's sidebar-swap builder does that this does not.
  */
 export default function AgentsPanel({
+  homes,
   items,
   loading,
   activeId,
@@ -113,8 +116,11 @@ export default function AgentsPanel({
               item.defaultLocale,
               locale,
             )
+            const home = item.groupId ? homes.find((one) => one.id === item.groupId) : null
             const meta =
-              item.access === 'shared'
+              home
+                ? home.name
+                : item.access === 'shared'
                 ? t('agents.sharedBy', { name: item.ownerName ?? '' })
                 : item.access === 'platform'
                   ? t('agents.platformAgent')
