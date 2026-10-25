@@ -64,6 +64,9 @@ type AgentGrant struct {
 type Agent struct {
 	ID      string `json:"id"`
 	OwnerID string `json:"ownerId"`
+	// GroupID is the agent's home: a group's members may use it without a grant. Empty means it is
+	// personal, which is what every agent was before this column existed.
+	GroupID *string `json:"groupId"`
 	// Name and Description are keyed by content language. DefaultLocale is one of those languages:
 	// it is the reader's fallback, and the value the unique name and a conversation title resolve to
 	// when the reader's language has no entry.

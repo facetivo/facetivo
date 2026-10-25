@@ -42,7 +42,8 @@ export function App() {
           <Route path="/groups/:groupId" element={<GroupsPage />} />
           {/* An agent is the same page in three states: the list, a blank editor, one editor. */}
           <Route path="/agents" element={<AgentsPage />} />
-          <Route path="/agents/new" element={<AgentsPage />} />
+          {/* `/agents/new` is a value of the same parameter, not a route of its own: an address
+              without a parameter hands the page no `agentId`, and the page then draws the list. */}
           <Route path="/agents/:agentId" element={<AgentsPage />} />
         </Route>
       </Route>
