@@ -33,7 +33,11 @@ func (a *API) handleCreateDocument(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusCreated, map[string]any{"document": item})
+	// A write that succeeded is its own answer to "may I write this": the pane keeps what it gets
+	// back, and a page that came back without the right would turn read-only until the next poll.
+	httpx.JSON(w, http.StatusCreated, map[string]any{
+		"document": documentFull{Document: *item, CanEdit: true},
+	})
 }
 
 // handleGetDocument returns the page as published, and — if this reader is also its writer and has
@@ -44,12 +48,20 @@ func (a *API) handleCreateDocument(w http.ResponseWriter, r *http.Request) {
 // the pane asks this every few seconds, so the words are a resource of their own — `GET .../body` —
 // and this one carries a validator that a poll can be answered from with a 304.
 func (a *API) handleGetDocument(w http.ResponseWriter, r *http.Request) {
-	item, err := a.documents.Get(r.Context(), actorFrom(r.Context()), r.PathValue("slug"))
+	actor := actorFrom(r.Context())
+	item, err := a.documents.Get(r.Context(), actor, r.PathValue("slug"))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	draft, err := a.documents.DraftOf(r.Context(), actorFrom(r.Context()), r.PathValue("slug"))
+	draft, err := a.documents.DraftOf(r.Context(), actor, r.PathValue("slug"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	// Whether this reader may write it is the pane's own question, and it is asked here rather than
+	// answered on the client: a page anybody may read is written only by the people it belongs to.
+	canEdit, err := a.documents.CanWrite(r.Context(), actor, item)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -57,7 +69,7 @@ func (a *API) handleGetDocument(w http.ResponseWriter, r *http.Request) {
 	if httpx.NotModified(w, r, documentTag(item, draft)) {
 		return
 	}
-	answer := map[string]any{"document": metaOf(item), "draft": nil}
+	answer := map[string]any{"document": metaOf(item, canEdit), "draft": nil}
 	if draft != nil {
 		answer["draft"] = draftMetaOf(draft)
 	}
@@ -101,26 +113,30 @@ func (a *API) handleGetDraftBody(w http.ResponseWriter, r *http.Request) {
 // A page without its text. Every field the pane reads, none of the weight — and the digest of the
 // text, which is how the pane knows whether the copy it holds is still the right one.
 type documentMeta struct {
-	ID         string                `json:"id"`
-	OwnerID    string                `json:"ownerId"`
-	GroupID    *string               `json:"groupId"`
-	ParentID   *string               `json:"parentId"`
-	Position   int                   `json:"position"`
-	Title      string                `json:"title"`
-	Slug       string                `json:"slug"`
-	Format     domain.DocumentFormat `json:"format"`
-	BodySHA256 string                `json:"bodySha256"`
-	Version    int64                 `json:"version"`
-	CreatedAt  time.Time             `json:"createdAt"`
-	UpdatedAt  time.Time             `json:"updatedAt"`
+	ID         string                    `json:"id"`
+	OwnerID    string                    `json:"ownerId"`
+	GroupID    *string                   `json:"groupId"`
+	ParentID   *string                   `json:"parentId"`
+	Position   int                       `json:"position"`
+	Title      string                    `json:"title"`
+	Slug       string                    `json:"slug"`
+	Format     domain.DocumentFormat     `json:"format"`
+	Visibility domain.DocumentVisibility `json:"visibility"`
+	BodySHA256 string                    `json:"bodySha256"`
+	Version    int64                     `json:"version"`
+	CreatedAt  time.Time                 `json:"createdAt"`
+	UpdatedAt  time.Time                 `json:"updatedAt"`
+	// CanEdit is this reader's answer, not the row's: the pane opens in the editor or in the
+	// reading room depending on it.
+	CanEdit bool `json:"canEdit"`
 }
 
-func metaOf(item *domain.Document) documentMeta {
+func metaOf(item *domain.Document, canEdit bool) documentMeta {
 	return documentMeta{
 		ID: item.ID, OwnerID: item.OwnerID, GroupID: item.GroupID, ParentID: item.ParentID,
 		Position: item.Position, Title: item.Title, Slug: item.Slug, Format: item.Format,
-		BodySHA256: item.BodySHA256, Version: item.Version,
-		CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt,
+		Visibility: item.Visibility, BodySHA256: item.BodySHA256, Version: item.Version,
+		CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt, CanEdit: canEdit,
 	}
 }
 
@@ -177,7 +193,9 @@ func (a *API) handleUpdateDocument(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"document": item})
+	httpx.JSON(w, http.StatusOK, map[string]any{
+		"document": documentFull{Document: *item, CanEdit: true},
+	})
 }
 
 // handleMoveDocument is both gestures of a drag: a new parent, and a place among that parent's
@@ -193,7 +211,16 @@ func (a *API) handleMoveDocument(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"document": item})
+	httpx.JSON(w, http.StatusOK, map[string]any{
+		"document": documentFull{Document: *item, CanEdit: true},
+	})
+}
+
+// documentFull is a page as a write answers with it: the row that was written, text included, and
+// the reader's right to have written it — which a write that just succeeded has by definition.
+type documentFull struct {
+	domain.Document
+	CanEdit bool `json:"canEdit"`
 }
 
 // handleSaveDraft writes the unfinished copy. It is called every couple of seconds while somebody

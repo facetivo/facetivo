@@ -122,3 +122,51 @@ func TestDocumentFormat(t *testing.T) {
 		}
 	}
 }
+
+// Who may read a page is one of two answers, and a third is refused by field rather than read as
+// private: somebody typing "pubic" meant to open a page, and silence would leave them with a page
+// that is still their own.
+func TestDocumentVisibility(t *testing.T) {
+	text := func(value string) *string { return &value }
+
+	cases := []struct {
+		name    string
+		in      *string
+		want    domain.DocumentVisibility
+		refused bool
+	}{
+		{"nothing said leaves it alone", nil, "", false},
+		{"private", text("private"), domain.DocumentPrivate, false},
+		{"public", text("public"), domain.DocumentPublic, false},
+		{"a word nothing means", text("pubic"), "", true},
+		{"a number", text("1"), "", true},
+		{"nothing at all", text(""), "", true},
+		// The column's CHECK is the same two words in the same case, so accepting "Public" here
+		// would fail the write rather than the field.
+		{"the wrong case", text("Public"), "", true},
+	}
+
+	for _, one := range cases {
+		got, err := documentVisibility(one.in)
+		if one.refused {
+			var apiErr *httpx.Error
+			if !errors.As(err, &apiErr) || apiErr.Fields["visibility"] == "" {
+				t.Errorf("%s: want a validation error naming the visibility, got %v", one.name, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: unexpected error %v", one.name, err)
+			continue
+		}
+		if one.want == "" {
+			if got != nil {
+				t.Errorf("%s: got %q, want the visibility left alone", one.name, *got)
+			}
+			continue
+		}
+		if got == nil || *got != one.want {
+			t.Errorf("%s: got %v, want %q", one.name, got, one.want)
+		}
+	}
+}

@@ -528,14 +528,12 @@ body {
 }
 
 /* The format was decided when the page was made, so it is a fact rather than a control. A chip
-   spelling out "Markdown" spends 70px of a row on something the tree already says with an icon. */
+   spelling out "Markdown" spends 70px of a row on something the tree already says with an icon.
+   It opens the row, in front of the title it describes. */
 .wb-doc-kind {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
-  /* A page that opens with its own heading has no title in the header, and then nothing is holding
-     the row's right end: this is what keeps the facts where they were in the other two rooms. */
-  margin-left: auto;
   color: rgb(var(--text-tertiary));
 }
 
@@ -543,8 +541,75 @@ body {
   flex-shrink: 0;
 }
 
-/* Giving up the edit, not the draft: a quiet way out of writing, so it never competes with
-   publishing for the same glance. */
+/* The other half of having a draft: a quiet button, because publishing is the decision and this is
+   the rarer and more destructive of the two. It asks before it acts, in a dialog. */
+.wb-doc-discard {
+  flex-shrink: 0;
+  padding: 0.1875rem 0.5rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-radius);
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.wb-doc-discard:hover:not(:disabled) {
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-primary));
+}
+
+.wb-doc-discard:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* The other half of having a draft: a quiet button, because publishing is the decision and this is
+   the rarer and more destructive of the two. It asks before it acts, in a dialog. */
+.wb-doc-discard {
+  flex-shrink: 0;
+  padding: 0.1875rem 0.5rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-radius);
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.wb-doc-discard:hover:not(:disabled) {
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-primary));
+}
+
+.wb-doc-discard:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Stepping out of the editor, not out of the draft: a quiet way back to the published page, so it
+   never competes with publishing for the same glance. */
+.wb-doc-quit {
+  flex-shrink: 0;
+  padding: 0.1875rem 0.375rem;
+  border: 0;
+  border-radius: var(--theme-radius);
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.wb-doc-quit:hover {
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-primary));
+}
+
+/* Stepping out of the editor, not out of the draft: a quiet way back to the published page, so it
+   never competes with publishing for the same glance. */
 .wb-doc-quit {
   flex-shrink: 0;
   padding: 0.1875rem 0.375rem;
@@ -611,37 +676,6 @@ body {
   cursor: default;
 }
 
-/* Publishing is the decision; throwing the draft away is the other half of having one. It sits
-   beside Publish in the quieter weight, because it is the rarer and more destructive of the two. */
-.wb-doc-discard {
-  flex-shrink: 0;
-  padding: 0.1875rem 0.5rem;
-  border: 1px solid rgb(var(--border-light));
-  border-radius: var(--theme-radius);
-  background: transparent;
-  color: rgb(var(--text-secondary));
-  font: inherit;
-  font-size: var(--font-size-xs);
-  cursor: pointer;
-}
-
-.wb-doc-discard:hover:not(:disabled) {
-  background: rgb(var(--surface-secondary));
-  color: rgb(var(--text-primary));
-}
-
-.wb-doc-discard:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-/* Armed: the same button, in the colour of the thing it is about to do. */
-.wb-doc-discard[data-confirming] {
-  background: rgb(var(--status-error-subtle));
-  border-color: rgb(var(--status-error-border));
-  color: rgb(var(--text-destructive));
-}
-
 /* What the reading pane is doing with the page, at the top of the page itself. Two states: drawn as
    content, and a page that carries something to run. The second is a risk and a question, so it
    gets a box; the first is a fact and gets a sentence. A page that is running says nothing at all —
@@ -702,6 +736,48 @@ body {
   color: rgb(var(--text-secondary));
   font-size: var(--font-size-xs);
   line-height: 1.5;
+}
+
+/* A page somebody else wrote: the same band, no action, and it says why nothing up there can be
+   pressed. */
+.wb-doc-readonly {
+  margin: 0;
+  padding: 0.4375rem 0.75rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+
+/* Who may read it, as a fact at the end of the header row: quiet when it is private, because "only
+   my groups" is the default and does not need saying, and marked when it is not. */
+.wb-doc-share {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 0;
+  border-radius: var(--theme-radius);
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.wb-doc-share:hover {
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-primary));
+}
+
+.wb-doc-share[data-public='true'] {
+  color: rgb(var(--accent-primary));
+}
+
+.wb-doc-share svg {
+  flex-shrink: 0;
 }
 
 /* A note about how a page is being read, rather than a state the reader decides: it belongs with
@@ -901,6 +977,7 @@ body {
 /* Edited as `gridTemplateColumns: <split>fr 5px <rest>fr` from the component, because how much of
    the page the editor gets is a preference and not a constant. */
 .wb-doc-panes {
+  position: relative;
   display: grid;
   flex: 1;
   min-height: 0;
@@ -930,7 +1007,52 @@ body {
   background: rgb(var(--surface-primary-alt));
 }
 
+/* The preview and the control that says how much of the window it gets. The wrapper is what the
+   control is placed against: the preview itself scrolls, and a button inside a scroller scrolls
+   away from the corner it belongs to. */
+.wb-doc-preview-wrap {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.wb-doc-zoom {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.625rem;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-radius);
+  background: rgb(var(--surface-primary) / 0.86);
+  color: rgb(var(--text-tertiary));
+  cursor: pointer;
+}
+
+.wb-doc-zoom:hover {
+  color: rgb(var(--text-primary));
+  background: rgb(var(--surface-secondary));
+}
+
+/* A column too narrow for two panes: the source has the whole box, and the corner opens the page
+   over it. */
+.wb-doc-panes {
+  position: relative;
+}
+
+.wb-doc-zoom[data-solo] {
+  top: 0.5rem;
+  right: 0.625rem;
+}
+
 .wb-doc-preview {
+  flex: 1;
   /* The pane is the container a row of cards has to fit into: at a third of the window its
      columns are too narrow for numbers beside each other. */
   container-type: inline-size;
@@ -1039,6 +1161,124 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The one property of a row that other people can act on: a page anybody here may open. */
+.doc-row-public {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  color: rgb(var(--text-tertiary));
+}
+
+/* Where a page can go: one row per home, the chosen one marked. A row rather than a dropdown,
+   because the answer is a place with a name and there are never many of them. */
+.doc-move-legend {
+  margin: 0 0 0.4375rem;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+}
+
+.doc-move-homes {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-bottom: 0.75rem;
+  padding: 3px;
+  border-radius: 0.5rem;
+  background: rgb(var(--surface-secondary));
+}
+
+.doc-move-home {
+  display: flex;
+  align-items: center;
+  gap: 0.4375rem;
+  padding: 0.375rem 0.5rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.doc-move-home:hover {
+  background: rgb(var(--surface-nav-hover));
+  color: rgb(var(--text-primary));
+}
+
+.doc-move-home[data-chosen] {
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-primary));
+}
+
+.doc-move-home-name {
+  overflow: hidden;
+  flex: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-move-here {
+  color: rgb(var(--text-disabled));
+  font-size: var(--font-size-xs);
+}
+
+/* Where a page can go: one row per home, the chosen one marked. A row rather than a dropdown,
+   because the answer is a place with a name and there are never many of them. */
+.doc-move-legend {
+  margin: 0 0 0.4375rem;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+}
+
+.doc-move-homes {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-bottom: 0.75rem;
+  padding: 3px;
+  border-radius: 0.5rem;
+  background: rgb(var(--surface-secondary));
+}
+
+.doc-move-home {
+  display: flex;
+  align-items: center;
+  gap: 0.4375rem;
+  padding: 0.375rem 0.5rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.doc-move-home:hover {
+  background: rgb(var(--surface-nav-hover));
+  color: rgb(var(--text-primary));
+}
+
+.doc-move-home[data-chosen] {
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-primary));
+}
+
+.doc-move-home-name {
+  overflow: hidden;
+  flex: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-move-here {
+  color: rgb(var(--text-disabled));
+  font-size: var(--font-size-xs);
 }
 
 /* A drag says three things: where the page came from, and — at the edge or the middle of a row —

@@ -274,6 +274,31 @@ export const DatabaseIcon = (props: IconProps) => (
   </Svg>
 )
 
+// A page anybody here may open: visible, not shared — nothing is handed out, the slug was already
+// the address.
+export const EyeIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M2 12s3.6-6.4 10-6.4S22 12 22 12s-3.6 6.4-10 6.4S2 12 2 12z" />
+    <circle cx="12" cy="12" r="2.8" />
+  </Svg>
+)
+
+export const EyeOffIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M4.6 7.2C2.9 8.7 2 12 2 12s3.6 6.4 10 6.4c1.6 0 3-.4 4.2-1" />
+    <path d="M9.9 5.7A11 11 0 0 1 12 5.6c6.4 0 10 6.4 10 6.4s-1 1.8-2.9 3.5" />
+    <path d="M3 3l18 18" />
+  </Svg>
+)
+
+export const GlobeIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M3 12h18" />
+    <path d="M12 3c2.4 2.4 3.6 5.4 3.6 9s-1.2 6.6-3.6 9c-2.4-2.4-3.6-5.4-3.6-9S9.6 5.4 12 3z" />
+  </Svg>
+)
+
 export const NotePenIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="M16 12V6a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5" />
