@@ -20,10 +20,13 @@ const (
 // columns is a time, which may be grouped by, which may be summed, what the numbers are called.
 // The connection it belongs to is where the rows are.
 type Dataset struct {
-	ID           string `json:"id"`
-	Slug         string `json:"slug"`
-	Name         string `json:"name"`
-	DataSourceID string `json:"dataSourceId"`
+	ID   string `json:"id"`
+	Slug string `json:"slug"`
+	// GroupID is context, not access: a thread working in that group is offered this dataset, and a
+	// dataset with no group is offered everywhere. Who may ask it is `restricted` and its grants.
+	GroupID      *string `json:"groupId"`
+	Name         string  `json:"name"`
+	DataSourceID string  `json:"dataSourceId"`
 	// SourceEngine is the physical engine behind the connection, carried because a question is
 	// written in that engine's dialect: which functions exist, and what a percentile costs, are its
 	// answers rather than the platform's.

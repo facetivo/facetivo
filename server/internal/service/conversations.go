@@ -54,6 +54,8 @@ func (s *ConversationService) WithTitles(titles *TitleService) *ConversationServ
 }
 
 type CreateConversationInput struct {
+	// GroupID is the scope the thread works in; empty is the caller's own.
+	GroupID         string                 `json:"groupId"`
 	Title           string                 `json:"title"`
 	ProviderID      string                 `json:"providerId"`
 	ModelID         string                 `json:"modelId"`
@@ -121,6 +123,19 @@ func (s *ConversationService) Create(ctx context.Context, actor *domain.User, in
 	locale string) (*domain.Conversation, error) {
 	title := strings.TrimSpace(in.Title)
 	write := store.ConversationWrite{Asks: true}
+	// A scope has to be a group the author is in: it decides what the run may read.
+	if scope := strings.TrimSpace(in.GroupID); scope != "" {
+		inGroup, err := s.store.IsGroupMember(ctx, scope, actor.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !inGroup {
+			return nil, httpx.ValidationError(map[string]string{
+				"groupId": "A conversation works in a group you are in.",
+			})
+		}
+		write.GroupID = scope
+	}
 	if agentID := strings.TrimSpace(in.AgentID); agentID != "" {
 		// A thread from an agent is a copy, not a pointer: the run reads the conversation, and the
 		// conversation says which agent it was made from. Editing the agent tomorrow changes the
@@ -134,6 +149,7 @@ func (s *ConversationService) Create(ctx context.Context, actor *domain.User, in
 			title = agentName
 		}
 		write = store.ConversationWrite{
+			GroupID:            write.GroupID,
 			Title:              title,
 			ProviderID:         agent.Provider,
 			ModelID:            agent.ModelID,
@@ -168,7 +184,8 @@ func (s *ConversationService) Create(ctx context.Context, actor *domain.User, in
 			return nil, httpx.ValidationError(fields)
 		}
 		write = store.ConversationWrite{
-			Title: title, ProviderID: providerID, ModelID: modelID,
+			GroupID: write.GroupID,
+			Title:   title, ProviderID: providerID, ModelID: modelID,
 			ContextWindow: in.ContextWindow, ReasoningEffort: in.ReasoningEffort,
 			SystemPrompt: strings.TrimSpace(in.SystemPrompt),
 			Asks:         true,
@@ -576,6 +593,7 @@ func (s *ConversationService) newRuntime(ctx context.Context, conversation *doma
 	return ToolRuntime{
 		Store:          s.store,
 		ConversationID: conversation.ID,
+		GroupID:        conversation.GroupID,
 		Actor:          actor,
 		Disclosed:      resident,
 		Turn:           turn,
@@ -1051,6 +1069,11 @@ func (s *ConversationService) appendToolResult(ctx context.Context, conversation
 // discard drops a reply nobody wrote anything into. It gets a context of its own: the caller
 // is usually reacting to a dead request, which is exactly when the request's context is gone.
 func (s *ConversationService) discard(ctx context.Context, assistant *domain.Message) {
+	// A reply that never began has no row: an upstream that failed before its first token leaves
+	// nothing to delete, and the caller cannot know that in advance.
+	if assistant == nil {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	_ = s.store.DeleteStreamingMessage(ctx, assistant.ID, assistant.Version)

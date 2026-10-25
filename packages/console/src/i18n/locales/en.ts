@@ -38,6 +38,9 @@ export const en = {
   'nav.data': 'Data',
   'nav.datasources': 'Datasources',
 
+  'workbench.scopeMine': 'My workbench',
+  'workbench.scope': 'Works in',
+  'workbench.scopePersonal': 'My own space',
   'workbench.new': 'New conversation',
   'workbench.emptyDescription': "Start a conversation.",
   'presets.search': 'Search presets',

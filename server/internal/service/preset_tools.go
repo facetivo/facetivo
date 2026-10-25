@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/agent"
+	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
 // Presets are the text a conversation runs under: a playbook says how to work, a guideline says what
@@ -35,6 +36,14 @@ func NewPresetListTool(p *PresetService) agent.Tool {
 		if err != nil {
 			return nil, err
 		}
+		// The workspace's own, the same rule pages follow.
+		scoped := make([]domain.Preset, 0, len(items))
+		for _, item := range items {
+			if item.GroupID == rt.GroupID {
+				scoped = append(scoped, item)
+			}
+		}
+		items = scoped
 		assembly, err := p.Assembly(ctx, rt.ConversationID)
 		if err != nil {
 			return nil, err

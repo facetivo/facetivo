@@ -34,6 +34,9 @@ export const zh: Record<MessageKey, string> = {
   'nav.data': '数据',
   'nav.datasources': '数据源',
 
+  'workbench.scopeMine': '我的工作台',
+  'workbench.scope': '工作在',
+  'workbench.scopePersonal': '我自己的空间',
   'workbench.new': '新建对话',
   'workbench.emptyDescription': "新建一个对话。",
   'presets.search': '搜索预设',

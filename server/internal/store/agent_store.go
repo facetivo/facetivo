@@ -12,7 +12,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
-const agentColumns = `a.id, a.owner_id, a.group_id::text, u.name, a.name, a.description,
+const agentColumns = `a.id, a.owner_id, COALESCE(a.group_id::text, ''), u.name, a.name, a.description,
 	a.system_prompt,
 	a.default_locale, a.icon, a.provider_id, a.model_id, a.context_window, a.reasoning_effort,
 	a.tools, a.asks, a.starters, a.visibility, a.version, a.created_at, a.updated_at`
@@ -34,9 +34,8 @@ type AgentWrite struct {
 	Asks            bool
 	Starters        map[string][]string
 	Visibility      domain.AgentVisibility
-	// GroupID is the home the agent is created in; nil is personal. Not part of an update — moving
-	// an agent between homes is its own decision, and it is not one this form makes.
-	GroupID *string
+	// GroupID is the home the agent is created in; empty is personal.
+	GroupID string
 }
 
 // ListAgentsFor is every agent this person may use: their own, the ones a grant names them or a
@@ -98,8 +97,8 @@ func (s *Store) CreateAgent(ctx context.Context, ownerID string, in AgentWrite) 
 		INSERT INTO agents (id, owner_id, group_id, name, name_key, description, system_prompt,
 			default_locale, icon, provider_id, model_id, context_window, reasoning_effort,
 			tools, asks, starters, visibility, version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 1,
-			$18, $18)`,
+		VALUES ($1, $2, NULLIF($3, '')::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+			$16, $17, 1, $18, $18)`,
 		id, ownerID, in.GroupID, textMap(in.Name), nameKey(in), textMap(in.Description),
 		in.SystemPrompt, in.DefaultLocale, in.Icon, in.ProviderID, in.ModelID,
 		in.ContextWindow, string(in.ReasoningEffort), toolList(in.Tools), in.Asks,

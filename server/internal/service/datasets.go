@@ -48,7 +48,9 @@ type DatasetService struct {
 
 func NewDatasetService(s *store.Store, sources *DataSourceService) *DatasetService {
 	found := &DatasetService{store: s, datasources: sources}
-	found.reach = found.loadDataset
+	found.reach = func(ctx context.Context, actor *domain.User, slug string) (*domain.Dataset, error) {
+		return found.loadDataset(ctx, actor, slug, "")
+	}
 	return found
 }
 
@@ -281,8 +283,8 @@ func (s *DatasetService) Preview(ctx context.Context, actor *domain.User,
 // The capability comes first for the same reason it does on a question: asking a dataset is one
 // door, and the list of what is behind it is not a way of opening it.
 func (s *DatasetService) Reachable(ctx context.Context,
-	actor *domain.User) ([]domain.DatasetSummary, error) {
-	return s.store.ReachableDatasets(ctx, actor.ID)
+	actor *domain.User, groupID string) ([]domain.DatasetSummary, error) {
+	return s.store.ReachableDatasets(ctx, actor.ID, groupID)
 }
 
 // Describe reads one dataset as a question author needs it: the meaning of its columns and the
@@ -290,7 +292,7 @@ func (s *DatasetService) Reachable(ctx context.Context,
 // dataset somebody may not ask is a description of somebody else's table.
 func (s *DatasetService) Describe(ctx context.Context, actor *domain.User,
 	slug string) (*domain.Dataset, error) {
-	return s.loadDataset(ctx, actor, slug)
+	return s.reach(ctx, actor, slug)
 }
 
 // Grants is who may query one dataset, on top of who may reach its connection.

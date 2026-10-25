@@ -48,7 +48,7 @@ func (a *API) handleGetDataset(w http.ResponseWriter, r *http.Request) {
 // Addressed by slug, because a chart fence has one: a panel names its dataset the way a question
 // does, and the uuid is the editor's address for the row rather than a name anybody writes down.
 func (a *API) handleDatasetShape(w http.ResponseWriter, r *http.Request) {
-	shape, err := a.datasets.Shape(r.Context(), actorFrom(r.Context()), r.PathValue("slug"))
+	shape, err := a.datasets.Shape(r.Context(), actorFrom(r.Context()), r.PathValue("slug"), "")
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

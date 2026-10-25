@@ -111,7 +111,7 @@ func (s *DatasetService) prepare(ctx context.Context, actor *domain.User,
 				"starts from under `from.query`.",
 		})
 	}
-	item, err := s.loadDataset(ctx, actor, slug)
+	item, err := s.loadDataset(ctx, actor, slug, "")
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +231,7 @@ func (s *DatasetService) remember(ctx context.Context, key string, answer *domai
 // Every dataset in a question goes through here, including the ones a join or a subquery reads: a
 // question that reached a second dataset without the same check would be a way around the first.
 func (s *DatasetService) loadDataset(ctx context.Context, actor *domain.User,
-	slug string) (*domain.Dataset, error) {
+	slug, groupID string) (*domain.Dataset, error) {
 	item, err := s.store.DatasetBySlug(ctx, slug)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -243,7 +243,7 @@ func (s *DatasetService) loadDataset(ctx context.Context, actor *domain.User,
 		return nil, httpx.NewError(409, "dataset_disabled", fmt.Sprintf("dataset %q is turned off", item.Slug))
 	}
 	if item.Restricted {
-		allowed, err := s.store.CanQueryDataset(ctx, item.ID, actor.ID)
+		allowed, err := s.store.CanQueryDataset(ctx, item.ID, actor.ID, groupID)
 		if err != nil {
 			return nil, err
 		}
