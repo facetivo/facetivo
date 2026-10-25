@@ -74,6 +74,13 @@ func (s *DatasetService) AskRange(ctx context.Context, actor *domain.User, quest
 	if err != nil {
 		return nil, err
 	}
+	// The statement shown is the whole window's, not the first bucket's: what somebody checks is
+	// the query behind the line. Written here because the loop below narrows it per bucket.
+	wholeWindow, windowErr := s.windowStatement(asked, from, to, loc)
+	if windowErr != nil {
+		wholeWindow = ""
+	}
+
 	buckets := make([]*slice, 0, 32)
 	index := map[time.Time]*slice{}
 	for at := from; at.Before(to); at = advance(at, axis.grain, loc) {
@@ -170,6 +177,10 @@ func (s *DatasetService) AskRange(ctx context.Context, actor *domain.User, quest
 		Truncated: truncated,
 		ElapsedMS: time.Since(started).Milliseconds(),
 		Cached:    len(spans) == 0,
+		// A range is read one bucket at a time, so the statement shown is the whole window's:
+		// what somebody checks is the query behind the line, not sixteen fragments of it.
+		SQL:    wholeWindow,
+		Source: asked.source.Slug,
 	}
 	for _, one := range buckets {
 		if answer.Columns == nil && one.columns != nil {

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, type CSSProperties } from 'react'
+import { lazy, Suspense, useMemo, useState, type CSSProperties } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
@@ -18,6 +18,9 @@ const Chart = lazy(() => import('./Chart'))
 // several of these side by side, which is why the card knows nothing about rows.
 export default function ChartCard({ panel }: { panel: ChartPanel }) {
   const { t, locale } = useI18n()
+  // The statement is folded away by default: a picture is read at a glance, and the SQL is what
+  // somebody opens when the picture and the numbers disagree.
+  const [sqlOpen, setSqlOpen] = useState(false)
   // The panel's own title, in the reader's language: a fence written once reads the same everywhere,
   // one written per language says what this reader calls it.
   const title = pickText(panel.title, locale)
@@ -67,6 +70,17 @@ export default function ChartCard({ panel }: { panel: ChartPanel }) {
               {` · ${answer.data.elapsedMs} ms`}
             </span>
           ) : null}
+          {answer.data?.sql ? (
+            <button
+              type="button"
+              className="wb-chart-sql-toggle"
+              aria-expanded={sqlOpen}
+              onClick={() => setSqlOpen(!sqlOpen)}
+              title={t('workbench.chartSqlTitle')}
+            >
+              {t('workbench.chartSql')}
+            </button>
+          ) : null}
           <button
             type="button"
             className="wb-chart-refresh"
@@ -80,6 +94,12 @@ export default function ChartCard({ panel }: { panel: ChartPanel }) {
         </div>
       </div>
 
+      {sqlOpen && answer.data?.sql ? (
+        <pre className="wb-chart-sql" aria-label={t('workbench.chartSqlTitle')}>
+          {answer.data.source ? `-- ${answer.data.source}\n` : ''}
+          {answer.data.sql}
+        </pre>
+      ) : null}
       {answer.isPending ? <p className="wb-chart-note">{t('workbench.chartReading')}</p> : null}
       {answer.isError ? (
         <p className="wb-chart-note wb-chart-bad">{reason(answer.error)}</p>

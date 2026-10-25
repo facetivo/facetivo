@@ -59,7 +59,12 @@ type QueryResult struct {
 	// only for a range, where the rows arrive one bucket at a time and the buckets were not all read
 	// at the same moment — a chart that dates itself with one timestamp would be claiming sixteen of
 	// them were read when only the last one was.
-	Slices    []Slice  `json:"slices,omitempty"`
+	Slices []Slice `json:"slices,omitempty"`
+	// SQL is the statement this answer came from, as the engine received it. An answer nobody can
+	// read the statement of is an answer nobody can check.
+	SQL string `json:"sql"`
+	// Source is the dataset it was asked of, by slug — the same name the question used.
+	Source    string   `json:"source"`
 	Columns   []string `json:"columns"`
 	Rows      [][]any  `json:"rows"`
 	RowCount  int      `json:"rowCount"`

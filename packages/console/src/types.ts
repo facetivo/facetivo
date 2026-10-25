@@ -831,6 +831,11 @@ export interface DatasetSlice {
 
 /** What a question answers with: the preview plus the record it left behind. */
 export interface DatasetAnswer extends DatasetPreview {
+  /** The statement the engine ran, as it received it: an answer nobody can read the SQL of is an
+   *  answer nobody can check. Empty for a range read before this field existed. */
+  sql?: string
+  /** The dataset it was asked of, by slug. */
+  source?: string
   /**
    * Empty for a range, which is one statement per run of buckets: each slice names the one that
    * read it, and there is no single statement the whole answer came from.
