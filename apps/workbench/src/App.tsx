@@ -2,8 +2,15 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { useAuth } from '@console/state/auth'
 import { FirstPasswordPage } from './pages/FirstPassword'
 import { LoginPage } from './pages/Login'
-import { WorkbenchPage } from './pages/Workbench'
+import { RequireUser, Shell } from './pages/shell/Shell'
+import { ChatPage } from './pages/chat/ChatPage'
+import { DocsPage } from './pages/docs/DocsPage'
+import { PresetsPage } from './pages/presets/PresetsPage'
+import { AgentsPage } from './pages/agents/AgentsPage'
 
+// The sections are routes, not flags: the shell draws the rail once and each address says which
+// page fills the column beside it. A fifth section is a new route and a new icon, and nothing in
+// the shell learns about it.
 export function App() {
   const { user, ready, config } = useAuth()
 
@@ -18,37 +25,23 @@ export function App() {
   return (
     <Routes>
       <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage />} />
-      <Route path="/" element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />} />
-      {/* A conversation has an address: reloading, bookmarking and going Back all work, and a
-          link to one can be handed to somebody. */}
-      <Route
-        path="/c/:conversationId"
-        element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />}
-      />
-      {/* An agent has an address too. The list, the blank editor for a new one and one agent's
-          editor are the same page in three states, so the Back button means what it looks like. */}
-      {/* A page has an address too, and the tree beside it is the same sidebar. */}
-      <Route path="/doc" element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />} />
-      <Route
-        path="/doc/:slug"
-        element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />}
-      />
-      <Route path="/agents" element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />} />
-      {/* A preset has an address for the same reason a page does: the list points at one, and the
-          back button means what it looks like. */}
-      <Route path="/presets" element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />} />
-      <Route
-        path="/presets/:key"
-        element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />}
-      />
-      <Route
-        path="/agents/new"
-        element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />}
-      />
-      <Route
-        path="/agents/:agentId"
-        element={user ? <WorkbenchPage /> : <Navigate to="/login" replace />}
-      />
+      <Route element={<RequireUser />}>
+        <Route element={<Shell />}>
+          {/* A conversation has an address: reloading, bookmarking and going Back all work. */}
+          <Route index element={<ChatPage />} />
+          <Route path="/c/:conversationId" element={<ChatPage />} />
+          {/* A page has an address too, and the tree beside it is the same sidebar. */}
+          <Route path="/doc" element={<DocsPage />} />
+          <Route path="/doc/:slug" element={<DocsPage />} />
+          {/* A preset is edited where the list points at: `/presets/:key`. */}
+          <Route path="/presets" element={<PresetsPage />} />
+          <Route path="/presets/:key" element={<PresetsPage />} />
+          {/* An agent is the same page in three states: the list, a blank editor, one editor. */}
+          <Route path="/agents" element={<AgentsPage />} />
+          <Route path="/agents/new" element={<AgentsPage />} />
+          <Route path="/agents/:agentId" element={<AgentsPage />} />
+        </Route>
+      </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   )

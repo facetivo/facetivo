@@ -206,39 +206,28 @@ body {
  *   ExpandedPanel.tsx  — the 52px icon rail, always present
  *   Sidebar.tsx <nav>  — the panel beside it, hidden when collapsed
  * 360px expanded and 52px collapsed come from UnifiedSidebar/constants.ts. */
-.wb-sidebar {
-  display: flex;
-  width: var(--nav-width-expanded);
-  min-height: 0;
-  flex-shrink: 0;
-  overflow: hidden;
-  transition: width var(--theme-motion-normal) ease;
-}
-
-.wb-shell-collapsed .wb-sidebar {
-  width: var(--nav-width-collapsed);
-}
 
 
 /* A phone has no room for a column beside the thread: the panel becomes a drawer that lies
    over it, and only the rail stays in the flow. Without this the message column is whatever
    is left of 360px, which on a 420px window is 60px — one letter per line. */
 @media (max-width: 767px) {
-  .wb-sidebar {
+  .wb-panel {
     position: fixed;
     z-index: 40;
     top: 0;
     bottom: 0;
-    left: 0;
+    left: 3.25rem;
     width: min(var(--nav-width-expanded), calc(100vw - 3.25rem));
     box-shadow: 0 12px 32px -12px rgb(0 0 0 / 0.35);
   }
 
   /* Shut, it is the rail and nothing else — still in the flow, as on a desktop. */
-  .wb-shell-collapsed .wb-sidebar {
+  .wb-shell-collapsed .wb-panel {
     position: static;
-    width: var(--nav-width-collapsed);
+    width: var(--nav-width-expanded);
     box-shadow: none;
+    display: none;
   }
 }
 
@@ -304,9 +293,10 @@ body {
 /* The panel: border-r bg-surface-sidebar, min-h-0 flex-1 overflow-hidden. */
 .wb-panel {
   display: flex;
+  width: var(--nav-width-expanded);
   min-width: 0;
   min-height: 0;
-  flex: 1;
+  flex: 0 0 auto;
   flex-direction: column;
   overflow: hidden;
   border-right: 1px solid rgb(var(--border-light));
