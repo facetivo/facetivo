@@ -2,10 +2,19 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
-import type { Document, DocumentFormat } from '@console/types'
-import { CodeIcon, MaximizeIcon, NotePenIcon } from '@console/components/icons'
+import type { Document, DocumentFormat, DocumentVisibility } from '@console/types'
+import {
+  CodeIcon,
+  EyeIcon,
+  EyeOffIcon,
+  MaximizeIcon,
+  MinimizeIcon,
+  NotePenIcon,
+} from '@console/components/icons'
 import Markdown from '../Markdown'
 import { useTheme } from '@console/state/theme'
+import { useAuth } from '@console/state/auth'
+import { Button, Modal } from '@console/components/ui'
 import { copyText } from '../../clipboard'
 import { allow, allowedBy } from './runConsent'
 import { inspectMarkup, needsFrame } from './inspectMarkup'
@@ -21,12 +30,12 @@ const HtmlPane = lazy(() => import('./HtmlPane'))
 
 type SaveState = 'clean' | 'saving' | 'conflict' | 'failed'
 
-// Three rooms, one text. Editing is a workspace — a source pane, a preview, a seam to drag.
-// Preview looks at what is being written, full width. Reading looks at what was published, and is
-// reached only by giving up the edit: a page somebody is still working on is not a page to read.
-// Which room a page opens in is not a preference: it is where you are right now, and a page opens
-// in the room a reader asked for by clicking it.
-type DocMode = 'edit' | 'preview' | 'read'
+// Two rooms, one text. Editing is a workspace — a source pane beside the page as it is being
+// written, which is the preview: it is the same page, drawn, so there is nothing to switch to.
+// Reading looks at what was published, and is reached only by giving up the edit: a page somebody
+// is still working on is not a page to read. Which room a page opens in is not a preference: it is
+// where you are right now, and a page opens in the room a reader asked for by clicking it.
+type DocMode = 'edit' | 'read'
 
 const SPLIT_KEY = 'facetivo.docSplit'
 // How long typing has to pause before the preview catches up.
@@ -54,6 +63,7 @@ export default function DocumentEditor({
 }) {
   const { t, relative, dateTime } = useI18n()
   const { choice } = useTheme()
+  const { user } = useAuth()
   const client = useQueryClient()
   // Polled rather than pushed: a page can be written from somewhere else — a run editing it, another
   // tab — and a pane that shows a copy of what the page was when it was opened is a pane that lies.
@@ -84,8 +94,9 @@ export default function DocumentEditor({
   // When the copy on screen was last written. "Draft" as a word says nothing a person cannot see
   // from the two buttons beside it; the time says the one thing they came to the header to find out.
   const [draftAt, setDraftAt] = useState('')
-  // Discarding is the one action here that cannot be undone, so the button asks once.
-  const [discarding, setDiscarding] = useState(false)
+  // Discarding is the one action here that cannot be undone, so it asks in a dialog rather than on
+  // the second click of a button — there is no second click to speak of once it is in a menu.
+  const [askingDiscard, setAskingDiscard] = useState(false)
   const draftTimer = useRef(0)
   // What the editor holds, kept where a cleanup can still read it. Leaving the page is a cancel:
   // the timer that would have written the last paragraph is thrown away with the component, so the
@@ -109,9 +120,9 @@ export default function DocumentEditor({
   // happen now rather than at the next keystroke.
   const [, bump] = useState(0)
   const reading = mode === 'read'
-  const previewing = mode === 'preview'
-  // Both of the wider rooms drop the source pane; they differ in which copy of the page they show.
-  const roomy = reading || previewing
+  // The preview beside the source is the page; widening it is a way of reading that page, not a
+  // third room. Which is why the control for it sits in the preview's own corner.
+  const [widePreview, setWidePreview] = useState(false)
   const panes = useRef<HTMLDivElement>(null)
   const watch = useRef<ResizeObserver | null>(null)
   const dragging = useRef(false)
@@ -119,6 +130,8 @@ export default function DocumentEditor({
   // preview is one click away, which is the only honest layout for a 480px column — and a column
   // that has been dragged wider gets the split back on its own.
   const [roomForTwo, setRoomForTwo] = useState(true)
+  // Two panes need two readable columns; widening the preview is the reader saying "one will do".
+  const twoUp = roomForTwo && !widePreview
 
   // What the editor last took from the server. Polling hands back the same page over and over, and
   // an effect keyed on the object would reset what somebody is typing every three seconds.
@@ -286,17 +299,12 @@ export default function DocumentEditor({
   }
 
   // Throwing the draft away is the other half of having one: publishing is a decision, and so is
-  // deciding the paragraph was not worth keeping. It is asked twice, because a draft is the only
-  // copy of what was just typed.
+  // deciding the paragraph was not worth keeping. The dialog that asks is the only copy of what was
+  // just typed, so the answer is taken in a place that says what it costs.
   const discard = async () => {
-    if (!discarding) {
-      setDiscarding(true)
-      window.setTimeout(() => setDiscarding(false), 4000)
-      return
-    }
     window.clearTimeout(draftTimer.current)
     dirty.current = false
-    setDiscarding(false)
+    setAskingDiscard(false)
     await api.discardDraft(slug)
     const fresh = await api.getDocument(slug)
     client.setQueryData(['document', slug], fresh)
@@ -334,18 +342,6 @@ export default function DocumentEditor({
 
   const chooseMode = (next: DocMode) => setMode(next)
 
-  // Escape leaves editing, in the direction a way out should point: out. From the editor it goes to
-  // the preview of what is being written; from there, to what is published.
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      if (mode === 'edit') chooseMode('preview')
-      else if (mode === 'preview') chooseMode('read')
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [mode])
-
   const reload = async () => {
     const fresh = await api.getDocument(slug)
     client.setQueryData(['document', slug], fresh)
@@ -364,6 +360,17 @@ export default function DocumentEditor({
     chooseMode('read')
   }
 
+  // Escape leaves editing, in the direction a way out should point: out. What it leaves behind is
+  // the draft, which is what 退出编辑 does with the same gesture.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (mode === 'edit') void leaveEditing()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [mode, leaveEditing])
+
   // Reading shows the page as it is stored; the editor and its preview show what is being written.
   // Three rooms, two copies of the text, and which one is on screen is the mode.
   //
@@ -373,6 +380,34 @@ export default function DocumentEditor({
   // loading there is no row yet, and that state says nothing about running it.
   const published = page.data?.document ?? null
   const draft = page.data?.draft ?? null
+  // Whether this reader may write the page, as the server answered it. A public page is somebody
+  // else's to write, and the difference is a whole room rather than a disabled button: there is one
+  // text, and a second one being typed into it would be a second page.
+  const writable = published?.canEdit ?? false
+  // Who may read it is its owner's decision, for the same reason a link is.
+  const mine = published !== null && user !== null && published.ownerId === user.id
+
+  // Flipping it is one field of the same row, saved the same way: against the version this pane
+  // read, so a page somebody else has edited in the meantime is a conflict rather than an overwrite.
+  const setVisibility = async (next: DocumentVisibility) => {
+    if (!published) return
+    try {
+      const { document: saved } = await api.updateDocument(slug, {
+        visibility: next,
+        expectedVersion: published.version,
+      })
+      setVersion(saved.version)
+      client.setQueryData(['document', slug], {
+        document: saved,
+        draft: page.data?.draft ?? null,
+      })
+      void client.invalidateQueries({ queryKey: ['documents'] })
+      setState('clean')
+    } catch (error) {
+      setState('failed')
+      setProblem(error instanceof Error ? error.message : String(error))
+    }
+  }
   // A page that was never published has no published body, so reading it would show an empty room and
   // offer nothing to run — which is not a reading of anything. The draft is what exists; the band says
   // so, because the alternative is a page that looks published and is not.
@@ -428,6 +463,11 @@ export default function DocumentEditor({
     : !reading && hasDraft
       ? draftAt
       : page.data.document.updatedAt
+  // And the time says what it is a time *of*: only a draft is saved, a page is published. The
+  // reading room's timestamp called "saved" would be the draft's word for a page whose draft the
+  // reader never saw — and an editor with nothing typed into it yet has nothing saved either.
+  const showingDraft = unpublished || (!reading && hasDraft)
+  const stampKey = showingDraft ? 'docs.savedAt' : 'docs.publishedAt'
 
   // A page that begins with its own title does not need the header to say it again. The check is
   // literal — the first thing written is a `# ` heading whose text is the title — because guessing
@@ -457,7 +497,17 @@ export default function DocumentEditor({
   return (
     <main className="wb-doc" data-variant={variant} ref={attachRoot}>
       <header className="wb-doc-head" data-mode={mode}>
-        {roomy ? (
+        {/* What the page is, first: a page read as markup is a different kind of page, and the
+            icon that says which is the one the tree uses — at the size of the title it belongs to,
+            not at the size of the timestamp beside it. */}
+        <span
+          className="wb-doc-kind"
+          title={format === 'html' ? t('docs.formatHtml') : t('docs.formatMarkdown')}
+        >
+          {format === 'html' ? <CodeIcon size={17} /> : <NotePenIcon size={17} />}
+        </span>
+
+        {reading ? (
           <h1 className="wb-doc-read-title">{title || t('docs.untitled')}</h1>
         ) : (
           <input
@@ -469,25 +519,54 @@ export default function DocumentEditor({
             onChange={(event) => onTitle(event.target.value)}
           />
         )}
-
-        {/* What the page is, then when it was last written. Both are facts about the text on
-            screen, so they sit together at the end of the row: the format as the icon the tree
-            already uses, because a chip spelling out "Markdown" spends 70px on nothing. */}
-        <span
-          className="wb-doc-kind"
-          title={format === 'html' ? t('docs.formatHtml') : t('docs.formatMarkdown')}
-        >
-          {format === 'html' ? <CodeIcon size={14} /> : <NotePenIcon size={14} />}
-        </span>
         <span className="wb-doc-state" data-state={state} title={dateTime(lastSavedAt)}>
           {state === 'conflict'
             ? t('docs.conflict')
             : state === 'failed'
               ? (problem || t('docs.failed'))
               : lastSavedAt
-                ? t('docs.savedAt', { when: relative(lastSavedAt) })
+                ? t(stampKey, { when: relative(lastSavedAt) })
                 : ''}
         </span>
+
+        {/* Who may read it, as one eye: open is anybody here, closed is the people it belongs to.
+            Its owner decides — and decides it here, in the room the page is published in: the page
+            being shown is the page being opened up or closed off, while an editor holds a draft
+            nobody else can see yet. A page in a group has no such question to answer: the group is
+            who reads it. For a reader it is only worth showing when the answer is "anybody". */}
+        {published && published.groupId === null ? (
+          mine && reading ? (
+            <button
+              type="button"
+              className="wb-doc-share"
+              data-public={published.visibility === 'public'}
+              aria-pressed={published.visibility === 'public'}
+              aria-label={t('docs.visibility')}
+              title={
+                published.visibility === 'public'
+                  ? t('docs.visibilityPublicHint')
+                  : t('docs.visibilityPrivateHint')
+              }
+              onClick={() =>
+                void setVisibility(published.visibility === 'public' ? 'private' : 'public')
+              }
+            >
+              {published.visibility === 'public' ? (
+                <EyeIcon size={15} />
+              ) : (
+                <EyeOffIcon size={15} />
+              )}
+            </button>
+          ) : published.visibility === 'public' && !mine ? (
+            <span
+              className="wb-doc-share"
+              data-public
+              title={t('docs.visibilityPublicHint')}
+            >
+              <EyeIcon size={15} />
+            </span>
+          ) : null
+        ) : null}
 
         {state === 'conflict' ? (
           <button type="button" className="btn btn-ghost" onClick={() => void reload()}>
@@ -495,38 +574,12 @@ export default function DocumentEditor({
           </button>
         ) : null}
 
-        {/* The row is the same in every room: the actions that exist do not appear and disappear as
-            somebody types. An editor with no publish button in it is an editor that answers "can I
-            publish this?" with silence; a disabled one answers "not yet". */}
-        {reading && !hasDraft ? null : (
-          <button
-            type="button"
-            className="wb-doc-save"
-            onClick={() => void publish()}
-            disabled={!hasDraft || state === 'saving'}
-            title={hasDraft ? t('docs.publishHint') : t('docs.publishNothing')}
-          >
-            {state === 'saving' ? t('docs.saving') : t('docs.publish')}
-          </button>
-        )}
-
-        {reading ? null : (
-          <button
-            type="button"
-            className="wb-doc-discard"
-            onClick={() => void discard()}
-            disabled={!hasDraft || state === 'saving'}
-            data-confirming={discarding ? true : undefined}
-            title={discarding ? t('docs.discardHint') : undefined}
-          >
-            {discarding ? t('docs.confirmDiscard') : t('docs.discardDraft')}
-          </button>
-        )}
-
-        {/* Giving up the edit keeps the draft; it only stops being the thing in front of you.
-            Without it the reading room would be reachable only by publishing, which would make
-            "let me look at the published page" a decision about the draft. */}
-        {reading || !roomForTwo ? null : (
+        {/* Stepping out of the editor keeps the draft; it only stops being the thing in front of
+            you. It is a way out rather than a way to throw work away, so it stands beside the way to
+            throw work away and says something different: one keeps what you typed, the other
+            deletes it. Without either, the reading room would be reachable only by publishing,
+            which would make "let me look at the published page" a decision about the draft. */}
+        {!writable || reading ? null : (
           <button
             type="button"
             className="wb-doc-quit"
@@ -537,18 +590,50 @@ export default function DocumentEditor({
           </button>
         )}
 
-        {/* One control in both rooms, always the last thing in the row: it says where it takes
-            you, in the same place, in the same shape. A switch that changes form with its own
-            state is a switch nobody can learn. */}
-        <button
-          type="button"
-          className="wb-doc-mode"
-          onClick={() => (roomy ? chooseMode('edit') : chooseMode('preview'))}
-          title={roomy ? t('docs.backToEdit') : t('docs.previewHint')}
-        >
-          {roomy ? <NotePenIcon size={13} /> : <MaximizeIcon size={13} />}
-          {roomy ? t('docs.modeEdit') : t('docs.modePreview')}
-        </button>
+        {!writable || reading ? null : (
+          <button
+            type="button"
+            className="wb-doc-discard"
+            onClick={() => setAskingDiscard(true)}
+            disabled={!hasDraft || state === 'saving'}
+            title={t('docs.discardHint')}
+          >
+            {t('docs.discardDraft')}
+          </button>
+        )}
+
+        {/* Into the editor, from the room that shows what was published. The way back is 退出编辑,
+            because leaving an editor is not the same act as entering one. A reader who cannot write
+            has nowhere to be taken: the page opens in the reading room and that is the only room it
+            has. */}
+        {writable && reading ? (
+          <button
+            type="button"
+            className="wb-doc-mode"
+            onClick={() => chooseMode('edit')}
+            title={t('docs.editHint')}
+          >
+            <NotePenIcon size={13} />
+            {t('docs.modeEdit')}
+          </button>
+        ) : null}
+
+        {/* Publishing is the last thing in the row and the only filled button in it: it is the one
+            action that changes the page everybody else reads, and the row ends where the hand does.
+            An editor with no publish button in it would answer "can I publish this?" with silence;
+            a disabled one answers "not yet". A page somebody else wrote has none of it: there is
+            nothing here for this reader to publish. */}
+        {!writable || (reading && !hasDraft) ? null : (
+          <button
+            type="button"
+            className="wb-doc-save"
+            onClick={() => void publish()}
+            disabled={!hasDraft || state === 'saving'}
+            title={hasDraft ? t('docs.publishHint') : t('docs.publishNothing')}
+          >
+            {state === 'saving' ? t('docs.saving') : t('docs.publish')}
+          </button>
+        )}
       </header>
 
       {/* The pane's notice band: everything the application has to say about this page, above the
@@ -559,6 +644,9 @@ export default function DocumentEditor({
         {unpublished ? (
           <p className="wb-doc-unpublished">{t('docs.neverPublished')}</p>
         ) : null}
+        {/* Whose page this is, said once, because everything missing from the header above would
+            otherwise read as something that failed to load. */}
+        {writable ? null : <p className="wb-doc-readonly">{t('docs.readOnly')}</p>}
         {offer ? (
           <p className="wb-doc-offer">
             <span>{offer}</span>
@@ -621,7 +709,7 @@ export default function DocumentEditor({
         ) : null}
       </div>
 
-      {roomy ? (
+      {reading ? (
         <div
           className="wb-doc-reading"
           data-format={format}
@@ -633,18 +721,21 @@ export default function DocumentEditor({
         <div
           className="wb-doc-panes"
           ref={panes}
-          style={{ gridTemplateColumns: roomForTwo ? `${split}fr 5px ${100 - split}fr` : '1fr' }}
+          data-solo={!twoUp && !widePreview ? true : undefined}
+          style={{ gridTemplateColumns: twoUp ? `${split}fr 5px ${100 - split}fr` : '1fr' }}
         >
-          <Suspense fallback={<div className="wb-doc-editor" />}>
-            <SourceEditor
-              value={text.current}
-              onChange={onBody}
-              theme={choice}
-              label={format === 'html' ? t('docs.bodyLabelHtml') : t('docs.bodyLabel')}
-              format={format}
-            />
-          </Suspense>
-          {roomForTwo ? (
+          {widePreview ? null : (
+            <Suspense fallback={<div className="wb-doc-editor" />}>
+              <SourceEditor
+                value={text.current}
+                onChange={onBody}
+                theme={choice}
+                label={format === 'html' ? t('docs.bodyLabelHtml') : t('docs.bodyLabel')}
+                format={format}
+              />
+            </Suspense>
+          )}
+          {twoUp ? (
             <div
               className="wb-doc-split"
               role="separator"
@@ -659,9 +750,57 @@ export default function DocumentEditor({
               onPointerCancel={endSplit}
             />
           ) : null}
-          {roomForTwo ? <div className="wb-doc-preview">{content}</div> : null}
+          {/* The page as it is being written, with the one control that belongs to it: how much of
+              the window it gets. In a column too narrow for two panes the source is the whole box,
+              and the same control opens the preview over it — a corner is the only place a control
+              for a region can live without becoming part of the toolbar. */}
+          {twoUp || widePreview ? (
+            <div className="wb-doc-preview-wrap">
+              <button
+                type="button"
+                className="wb-doc-zoom"
+                onClick={() => setWidePreview((wide) => !wide)}
+                aria-pressed={widePreview}
+                aria-label={widePreview ? t('docs.previewRestore') : t('docs.previewFull')}
+                title={widePreview ? t('docs.previewRestore') : t('docs.previewFull')}
+              >
+                {widePreview ? <MinimizeIcon size={13} /> : <MaximizeIcon size={13} />}
+              </button>
+              <div className="wb-doc-preview">{content}</div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="wb-doc-zoom"
+              data-solo
+              onClick={() => setWidePreview(true)}
+              aria-label={t('docs.previewFull')}
+              title={t('docs.previewFull')}
+            >
+              <MaximizeIcon size={13} />
+            </button>
+          )}
         </div>
       )}
+
+      <Modal
+        open={askingDiscard}
+        onClose={() => setAskingDiscard(false)}
+        size="sm"
+        title={t('docs.discardTitle')}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setAskingDiscard(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button variant="danger" onClick={() => void discard()}>
+              {t('docs.confirmDiscard')}
+            </Button>
+          </>
+        }
+      >
+        <p className="doc-delete-text">{t('docs.discardBody')}</p>
+      </Modal>
 
     </main>
   )

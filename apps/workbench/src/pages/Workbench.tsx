@@ -323,6 +323,12 @@ export function WorkbenchPage() {
     await api.moveDocument(slug, { parentId, beforeId })
     void queryClient.invalidateQueries({ queryKey: ['documents'] })
   }
+  // The other kind of move: another home, which is another answer to who may read it. An empty
+  // group is the person's own tree, which is how the endpoint spells "take it back out".
+  const moveDocumentHome = async (slug: string, groupId: string | null) => {
+    await api.moveDocument(slug, { groupId: groupId ?? '', parentId: null, beforeId: null })
+    void queryClient.invalidateQueries({ queryKey: ['documents'] })
+  }
   const createDocument = async (
     parentId: string | null,
     format: DocumentFormat,
@@ -1423,6 +1429,8 @@ export function WorkbenchPage() {
               onSelect={openDocument}
               onNew={(parentId, format, groupId) => void createDocument(parentId, format, groupId)}
               onMove={(slug, parentId, beforeId) => void moveDocument(slug, parentId, beforeId)}
+              onMoveHome={moveDocumentHome}
+              viewerId={user?.id ?? null}
               onDelete={deleteDocument}
               onCollapse={() => setNavCollapsed((collapsed) => !collapsed)}
             />

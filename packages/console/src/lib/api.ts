@@ -649,7 +649,13 @@ export const api = {
 
   // Both gestures of a drag: a new parent, and a place among that parent's children. Children
   // follow their parent, so moving a page moves its subtree.
-  moveDocument: (slug: string, payload: { parentId: string | null; beforeId: string | null }) =>
+  //
+  // `groupId` is the other half of a move: the home it lands in. Absent keeps the one it has, an
+  // empty string takes it back to the person's own tree, and a group publishes it there.
+  moveDocument: (
+    slug: string,
+    payload: { groupId?: string; parentId: string | null; beforeId: string | null },
+  ) =>
     request<{ document: Document }>(`/documents/${encodeURIComponent(slug)}/move`, {
       method: 'POST',
       body: JSON.stringify(payload),

@@ -16,8 +16,8 @@ func bodyDigestSQL(column string) string {
 	return `encode(sha256(convert_to(` + column + `, 'UTF8')), 'hex')`
 }
 
-const documentColumns = `id, owner_id, group_id, parent_id, position, title, slug, format, body,
-	body_sha256, version, created_at, updated_at`
+const documentColumns = `id, owner_id, group_id, parent_id, position, title, slug, format, visibility,
+	body, body_sha256, version, created_at, updated_at`
 
 // DocumentWrite is what one save carries. Pointers are what the caller left out rather than what
 // they set to empty: clearing a title and not mentioning it are different edits, and a save that
@@ -28,6 +28,10 @@ type DocumentWrite struct {
 	// Format is how the page is read. Nil on an update leaves it alone, like every other field
 	// here: an editor saving a keystroke has no opinion about the format.
 	Format *domain.DocumentFormat
+	// Visibility is who may read it beyond the people it belongs to. Nil on an update leaves it
+	// alone, and nil on a create is private — a page is open to the deployment only once somebody
+	// said so.
+	Visibility *domain.DocumentVisibility
 	// ParentID is read when the page is created. Moving one afterwards is its own operation:
 	// unlike a title, a new parent can make a cycle, and that needs a walk to refuse.
 	ParentID *string
@@ -42,7 +46,8 @@ type DocumentWrite struct {
 // appears once, under its parent, and the client walks it.
 func (s *Store) ListDocumentNodes(ctx context.Context, userID string) ([]domain.DocumentNode, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, group_id, parent_id, position, title, slug, format, version, updated_at
+		SELECT id, owner_id, group_id, parent_id, position, title, slug, format, visibility, version,
+		       updated_at
 		FROM documents d
 		WHERE (d.group_id IS NULL AND d.owner_id = $1)
 		   OR (d.group_id IS NOT NULL AND EXISTS (
@@ -58,8 +63,9 @@ func (s *Store) ListDocumentNodes(ctx context.Context, userID string) ([]domain.
 	nodes := make([]domain.DocumentNode, 0, 32)
 	for rows.Next() {
 		var node domain.DocumentNode
-		if err := rows.Scan(&node.ID, &node.GroupID, &node.ParentID, &node.Position, &node.Title,
-			&node.Slug, &node.Format, &node.Version, &node.UpdatedAt); err != nil {
+		if err := rows.Scan(&node.ID, &node.OwnerID, &node.GroupID, &node.ParentID, &node.Position,
+			&node.Title, &node.Slug, &node.Format, &node.Visibility, &node.Version,
+			&node.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan document node: %w", err)
 		}
 		node.UpdatedAt = node.UpdatedAt.UTC()
@@ -100,12 +106,16 @@ func (s *Store) CreateDocument(ctx context.Context, ownerID string, groupID *str
 	if in.Format != nil {
 		format = *in.Format
 	}
+	visibility := domain.DocumentPrivate
+	if in.Visibility != nil {
+		visibility = *in.Visibility
+	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO documents (id, owner_id, group_id, parent_id, position, title, slug, format, body,
-			body_sha256, version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, `+bodyDigestSQL("$9")+`, 1, $10, $10)`,
+		INSERT INTO documents (id, owner_id, group_id, parent_id, position, title, slug, format,
+			visibility, body, body_sha256, version, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, `+bodyDigestSQL("$10")+`, 1, $11, $11)`,
 		id, ownerID, groupID, in.ParentID, position, textOr(in.Title), slug, string(format),
-		textOr(in.Body), now)
+		string(visibility), textOr(in.Body), now)
 	if err != nil {
 		switch {
 		case isUniqueViolation(err):
@@ -130,10 +140,14 @@ func (s *Store) UpdateDocument(ctx context.Context, id string, in DocumentWrite,
 			body_sha256 = CASE WHEN $2::text IS NULL THEN body_sha256
 			                   ELSE `+bodyDigestSQL("$2::text")+` END,
 			format      = COALESCE($3, format),
+			visibility  = COALESCE($7, visibility),
 			version     = version + 1,
-			updated_at  = $4
+			-- Deciding who may read a page is not writing it: the text was published when it was
+			-- published, and a flip that moved that time would be the page claiming an edit.
+			updated_at  = CASE WHEN $1::text IS NULL AND $2::text IS NULL AND $3::text IS NULL
+			                   THEN updated_at ELSE $4 END
 		WHERE id = $5 AND version = $6`,
-		in.Title, in.Body, in.Format, time.Now().UTC(), id, expectedVersion)
+		in.Title, in.Body, in.Format, time.Now().UTC(), id, expectedVersion, in.Visibility)
 	if err != nil {
 		return nil, fmt.Errorf("update document: %w", err)
 	}
@@ -173,7 +187,7 @@ func (s *Store) GetDocumentByID(ctx context.Context, id string) (*domain.Documen
 // MoveDocument puts a page under a parent and renumbers that parent's children in one
 // transaction. Renumbering is not tidiness: positions are what a drag changes, and a list that is
 // reordered by overwriting two numbers drifts into duplicates as soon as it is used.
-func (s *Store) MoveDocument(ctx context.Context, id string, parentID *string, order []string) error {
+func (s *Store) MoveDocument(ctx context.Context, id string, groupID, parentID *string, order []string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("move document: %w", err)
@@ -181,9 +195,31 @@ func (s *Store) MoveDocument(ctx context.Context, id string, parentID *string, o
 	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE documents SET parent_id = $1, version = version + 1, updated_at = $2
-		WHERE id = $3`, parentID, time.Now().UTC(), id); err != nil {
+		UPDATE documents SET
+			group_id   = $1,
+			parent_id  = $2,
+			visibility = CASE WHEN $1::uuid IS NULL THEN visibility ELSE 'private' END,
+			version    = version + 1,
+			updated_at = $3
+		WHERE id = $4`, groupID, parentID, time.Now().UTC(), id); err != nil {
 		return fmt.Errorf("move document: %w", err)
+	}
+	// A page's children are the same tree, and a tree is one home: every page under the branch
+	// follows it, or half of it would be left in a tree whose root no longer lives there. Moving a
+	// branch into a group closes whatever those pages had opened to the deployment at the same
+	// time — a group that could hold a public page would be a door nobody in it agreed to.
+	if _, err := tx.ExecContext(ctx, `
+		WITH RECURSIVE branch AS (
+			SELECT id FROM documents WHERE id = $1
+			UNION ALL
+			SELECT child.id FROM documents child JOIN branch ON child.parent_id = branch.id
+		)
+		UPDATE documents d SET
+			group_id   = $2::uuid,
+			visibility = CASE WHEN $2::uuid IS NULL THEN d.visibility ELSE 'private' END,
+			version    = d.version + 1
+		WHERE d.id IN (SELECT id FROM branch) AND d.id <> $1`, id, groupID); err != nil {
+		return fmt.Errorf("move the pages under a document: %w", err)
 	}
 	for at, sibling := range order {
 		if _, err := tx.ExecContext(ctx,
@@ -221,8 +257,8 @@ func (s *Store) DeleteDocument(ctx context.Context, id string, expectedVersion i
 func scanDocument(row scanner) (*domain.Document, error) {
 	var item domain.Document
 	err := row.Scan(&item.ID, &item.OwnerID, &item.GroupID, &item.ParentID, &item.Position,
-		&item.Title, &item.Slug, &item.Format, &item.Body, &item.BodySHA256, &item.Version,
-		&item.CreatedAt, &item.UpdatedAt)
+		&item.Title, &item.Slug, &item.Format, &item.Visibility, &item.Body, &item.BodySHA256,
+		&item.Version, &item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

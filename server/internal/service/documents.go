@@ -45,6 +45,10 @@ type DocumentInput struct {
 	// that group's, which they have to be a member of.
 	GroupID  *string `json:"groupId"`
 	ParentID *string `json:"parentId"`
+	// Visibility is who may read the page beyond the people it belongs to. Absent leaves it as it
+	// was, which on a create is private: a page is opened to the deployment by an act, not by
+	// forgetting to say.
+	Visibility *string `json:"visibility"`
 
 	ExpectedVersion int64 `json:"expectedVersion"`
 }
@@ -81,16 +85,61 @@ func documentFormat(in *string) (*domain.DocumentFormat, error) {
 	return &format, nil
 }
 
+// documentVisibility reads who a caller wants to be able to read the page. A word this build does
+// not know is refused rather than ignored: somebody typing "pubic" meant to publish something, and
+// silence would leave them with a page that is still private.
+func documentVisibility(in *string) (*domain.DocumentVisibility, error) {
+	if in == nil {
+		return nil, nil
+	}
+	visibility, ok := domain.ParseDocumentVisibility(*in)
+	if !ok {
+		return nil, httpx.ValidationError(map[string]string{
+			"visibility": "a page is private or public",
+		})
+	}
+	return &visibility, nil
+}
+
 func (s *DocumentService) List(ctx context.Context, actor *domain.User) ([]domain.DocumentNode, error) {
 	return s.store.ListDocumentNodes(ctx, actor.ID)
 }
 
+// Get is reading a page: your own, a group's you are in, or one its owner published to everybody.
 func (s *DocumentService) Get(ctx context.Context, actor *domain.User, slug string) (*domain.Document, error) {
 	doc, err := s.store.GetDocumentBySlug(ctx, slug)
 	if err != nil {
 		return nil, translateDocument(err)
 	}
 	if err := s.readable(ctx, actor, doc); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
+// CanWrite is the access rule as an answer rather than as a refusal. The pane opens in one room or
+// the other depending on it, and a second copy of the rule on the client would be a copy that can
+// disagree — a page that looks editable and refuses every save.
+func (s *DocumentService) CanWrite(ctx context.Context, actor *domain.User, doc *domain.Document) (bool, error) {
+	err := s.writable(ctx, actor, doc)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, httpx.ErrNotFound):
+		return false, nil
+	}
+	return false, err
+}
+
+// editable is Get for the writes: the same row, read only if this person may change it. It exists
+// because reading and writing stopped being one rule the moment a page could be read by people it
+// does not belong to — a public page is somebody else's to write.
+func (s *DocumentService) editable(ctx context.Context, actor *domain.User, slug string) (*domain.Document, error) {
+	doc, err := s.store.GetDocumentBySlug(ctx, slug)
+	if err != nil {
+		return nil, translateDocument(err)
+	}
+	if err := s.writable(ctx, actor, doc); err != nil {
 		return nil, err
 	}
 	return doc, nil
@@ -121,6 +170,10 @@ func (s *DocumentService) Create(ctx context.Context, actor *domain.User, in Doc
 	if err != nil {
 		return nil, err
 	}
+	visibility, err := documentVisibility(in.Visibility)
+	if err != nil {
+		return nil, err
+	}
 
 	group, err := s.home(ctx, actor, in.GroupID)
 	if err != nil {
@@ -148,7 +201,8 @@ func (s *DocumentService) Create(ctx context.Context, actor *domain.User, in Doc
 			candidate = fmt.Sprintf("%s-%d", base, attempt)
 		}
 		created, err = s.store.CreateDocument(ctx, actor.ID, group, candidate, position,
-			store.DocumentWrite{Title: &title, Body: in.Body, Format: format, ParentID: parent})
+			store.DocumentWrite{Title: &title, Body: in.Body, Format: format, ParentID: parent,
+				Visibility: visibility})
 		if err == nil {
 			return created, nil
 		}
@@ -179,7 +233,7 @@ func (s *DocumentService) DraftOf(ctx context.Context, actor *domain.User,
 // could mean here is that this writer typed twice.
 func (s *DocumentService) SaveDraft(ctx context.Context, actor *domain.User, slug string,
 	in DocumentInput) (*domain.DocumentDraft, error) {
-	doc, err := s.Get(ctx, actor, slug)
+	doc, err := s.editable(ctx, actor, slug)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +308,7 @@ func (s *DocumentService) WorkingCopy(ctx context.Context, actor *domain.User,
 // of quietly reverting what somebody typed in between.
 func (s *DocumentService) WriteWorkingCopy(ctx context.Context, actor *domain.User, slug,
 	title, body string, expectSeq int64) (*WorkingCopy, error) {
-	doc, err := s.Get(ctx, actor, slug)
+	doc, err := s.editable(ctx, actor, slug)
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +340,7 @@ func (s *DocumentService) DraftsOf(ctx context.Context, actor *domain.User) (map
 
 // DiscardDraft throws away the unfinished copy and leaves the page as it was published.
 func (s *DocumentService) DiscardDraft(ctx context.Context, actor *domain.User, slug string) error {
-	doc, err := s.Get(ctx, actor, slug)
+	doc, err := s.editable(ctx, actor, slug)
 	if err != nil {
 		return err
 	}
@@ -295,7 +349,7 @@ func (s *DocumentService) DiscardDraft(ctx context.Context, actor *domain.User, 
 
 func (s *DocumentService) Update(ctx context.Context, actor *domain.User, slug string,
 	in DocumentInput) (*domain.Document, error) {
-	doc, err := s.Get(ctx, actor, slug)
+	doc, err := s.editable(ctx, actor, slug)
 	if err != nil {
 		return nil, err
 	}
@@ -329,14 +383,37 @@ func (s *DocumentService) Update(ctx context.Context, actor *domain.User, slug s
 		}
 	}
 
+	// Who may read the page is the owner's decision, for the same reason a link is: a page opened to
+	// the deployment is the sort of thing the person whose text it is decides, and a member of the
+	// group it lives in is not that person. A page in a group has no such decision to make: the
+	// group is who reads it.
+	visibility, err := documentVisibility(in.Visibility)
+	if err != nil {
+		return nil, err
+	}
+	if visibility != nil && doc.GroupID != nil {
+		return nil, httpx.ValidationError(map[string]string{
+			"visibility": "a page in a group is read by that group; take it out to decide who else reads it",
+		})
+	}
+	if visibility != nil && doc.OwnerID != actor.ID {
+		return nil, httpx.ValidationError(map[string]string{
+			"visibility": "only the page's owner can decide who may read it",
+		})
+	}
+
 	updated, err := s.store.UpdateDocument(ctx, doc.ID,
-		store.DocumentWrite{Title: title, Body: in.Body}, in.ExpectedVersion)
+		store.DocumentWrite{Title: title, Body: in.Body, Visibility: visibility}, in.ExpectedVersion)
 	if err != nil {
 		return nil, translateDocument(err)
 	}
 	// The draft was this edit. Keeping it would mean opening the page afterwards and being shown
-	// the version that was just published, as if it had never been saved.
-	_ = s.store.DeleteDocumentDraft(ctx, doc.ID, actor.ID)
+	// the version that was just published, as if it had never been saved — but only an edit of the
+	// text is that. Deciding who may read the page is not a reason to throw away what somebody is
+	// halfway through writing.
+	if in.Body != nil || title != nil {
+		_ = s.store.DeleteDocumentDraft(ctx, doc.ID, actor.ID)
+	}
 	return updated, nil
 }
 
@@ -347,6 +424,9 @@ func (s *DocumentService) Update(ctx context.Context, actor *domain.User, slug s
 // parent and an index, and a tree that answered them with two endpoints would need two rules for
 // what happens between them.
 type MoveInput struct {
+	// GroupID is the home the page moves to. Absent keeps the one it has, empty moves it to the
+	// person's own tree, and a group id publishes it there.
+	GroupID  *string `json:"groupId"`
 	ParentID *string `json:"parentId"`
 	BeforeID *string `json:"beforeId"`
 }
@@ -358,7 +438,7 @@ type MoveInput struct {
 // otherwise the branch would be cut off from the root and cease to exist for anybody.
 func (s *DocumentService) Move(ctx context.Context, actor *domain.User, slug string,
 	in MoveInput) (*domain.Document, error) {
-	doc, err := s.Get(ctx, actor, slug)
+	doc, err := s.editable(ctx, actor, slug)
 	if err != nil {
 		return nil, err
 	}
@@ -381,6 +461,35 @@ func (s *DocumentService) Move(ctx context.Context, actor *domain.User, slug str
 		childrenOf[key] = append(childrenOf[key], node.ID)
 	}
 
+	// The page can change home as well as place: publishing a personal page into a group, or
+	// taking one back out. Both are the same row changing, and both are somebody's decision rather
+	// than a side effect of dragging.
+	home := doc.GroupID
+	if in.GroupID != nil {
+		chosen := strings.TrimSpace(*in.GroupID)
+		if chosen == "" {
+			home = nil
+		} else {
+			member, err := s.store.IsGroupMember(ctx, chosen, actor.ID)
+			if err != nil {
+				return nil, err
+			}
+			if !member {
+				return nil, httpx.ValidationError(map[string]string{
+					"groupId": "that group is not yours to publish into",
+				})
+			}
+			home = &chosen
+		}
+	}
+	// Taking a page out of a group hides it from everyone else, so it is the owner's call and
+	// nobody else's — a member cannot make the team's page disappear.
+	if doc.GroupID != nil && home == nil && doc.OwnerID != actor.ID {
+		return nil, httpx.ValidationError(map[string]string{
+			"groupId": "only the page's owner can take it out of the group",
+		})
+	}
+
 	target := in.ParentID
 	if target != nil && *target == "" {
 		target = nil
@@ -398,7 +507,7 @@ func (s *DocumentService) Move(ctx context.Context, actor *domain.User, slug str
 		}
 		// A tree is one home: dragging a personal page into a group's folder would publish it to
 		// everybody in that group without saying so, and the other direction would hide it.
-		if !sameHome(groupOf[*target], doc.GroupID) {
+		if !sameHome(groupOf[*target], home) {
 			return nil, httpx.ValidationError(map[string]string{
 				"parentId": "that page is in a different tree",
 			})
@@ -431,7 +540,7 @@ func (s *DocumentService) Move(ctx context.Context, actor *domain.User, slug str
 	copy(order[at+1:], order[at:])
 	order[at] = doc.ID
 
-	if err := s.store.MoveDocument(ctx, doc.ID, target, order); err != nil {
+	if err := s.store.MoveDocument(ctx, doc.ID, home, target, order); err != nil {
 		return nil, translateDocument(err)
 	}
 	return s.store.GetDocumentByID(ctx, doc.ID)
@@ -453,11 +562,19 @@ func insideSubtree(parentOf map[string]*string, moving string, from string) bool
 	}
 }
 
+// Delete removes a page and everything under it. Writing a page is the group's, but ending one is
+// its owner's: a member who can fix a sentence is not therefore the person who decides the page
+// should stop existing, and a delete takes its children with it.
 func (s *DocumentService) Delete(ctx context.Context, actor *domain.User, slug string,
 	expectedVersion int64) error {
-	doc, err := s.Get(ctx, actor, slug)
+	doc, err := s.editable(ctx, actor, slug)
 	if err != nil {
 		return err
+	}
+	if doc.OwnerID != actor.ID {
+		return httpx.ValidationError(map[string]string{
+			"slug": "only the page's owner can delete it",
+		})
 	}
 	return translateDocument(s.store.DeleteDocument(ctx, doc.ID, expectedVersion))
 }
@@ -480,7 +597,7 @@ func (s *DocumentService) parent(ctx context.Context, actor *domain.User, id *st
 			"parentId": "that page is in a different tree",
 		})
 	}
-	if err := s.readable(ctx, actor, doc); err != nil {
+	if err := s.writable(ctx, actor, doc); err != nil {
 		return nil, httpx.ValidationError(map[string]string{
 			"parentId": "that page is not one of yours",
 		})
@@ -488,8 +605,33 @@ func (s *DocumentService) parent(ctx context.Context, actor *domain.User, id *st
 	return &doc.ID, nil
 }
 
-// readable is the whole access rule for a page: your own, or a group's you are in.
+// readable is the whole access rule for reading a page: your own, a group's you are in, or one
+// anybody here may open. The owner's pages stay in the tree either way — a public page is not
+// everybody's page, it is a page everybody may open, which is why it is reached by its slug rather
+// than by appearing in somebody else's list.
+//
+// A page in a group has no public half: who may read it is the group, and a group that could open
+// its pages to the whole deployment would be a door nobody in it agreed to.
 func (s *DocumentService) readable(ctx context.Context, actor *domain.User, doc *domain.Document) error {
+	if doc.OwnerID == actor.ID || (doc.GroupID == nil && doc.Visibility == domain.DocumentPublic) {
+		return nil
+	}
+	if doc.GroupID == nil {
+		return httpx.ErrNotFound
+	}
+	member, err := s.store.IsGroupMember(ctx, *doc.GroupID, actor.ID)
+	if err != nil {
+		return err
+	}
+	if !member {
+		return httpx.ErrNotFound
+	}
+	return nil
+}
+
+// writable is the rule for changing one: the people it belongs to, and nobody else. Visibility is
+// deliberately absent from it — making a page readable is not handing out a pen.
+func (s *DocumentService) writable(ctx context.Context, actor *domain.User, doc *domain.Document) error {
 	if doc.OwnerID == actor.ID {
 		return nil
 	}
