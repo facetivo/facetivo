@@ -31,6 +31,11 @@ export function AgentsPage() {
     queryKey: ['providers'],
     queryFn: () => api.listProviders({ pageSize: 100 }),
   })
+  // A new agent may be made in any group the author is in; the picker's empty slot is personal.
+  const homesQuery = useQuery({
+    queryKey: ['groups', 'mine', 'agent-homes'],
+    queryFn: () => api.listGroups({ mine: '1', pageSize: 100 }),
+  })
 
   const creating = agentId === 'new'
 
@@ -85,6 +90,7 @@ export function AgentsPage() {
     <>
       <div className="wb-panel">
         <AgentsPanel
+          homes={(homesQuery.data?.items ?? []).map((one) => ({ id: one.id, name: one.name }))}
           items={agentsQuery.data?.items ?? []}
           loading={agentsQuery.isPending}
           activeId={agentId ?? null}
@@ -100,6 +106,7 @@ export function AgentsPage() {
             key={agentId}
             agentId={creating ? undefined : agentId}
             providers={providers.data?.items ?? []}
+            homes={(homesQuery.data?.items ?? []).map((one) => ({ id: one.id, name: one.name }))}
             onDirtyChange={setDirty}
             onSaved={(agent) => {
               setDirty(false)

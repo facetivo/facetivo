@@ -77,6 +77,8 @@ interface FormState {
 interface Props {
   agentId?: string
   providers: Provider[]
+  /** The groups a new agent can be made in; the empty slot in the picker is the caller's own. */
+  homes: { id: string; name: string }[]
   onDirtyChange: (dirty: boolean) => void
   onSaved: (agent: Agent) => void
   onDeleted: () => void
@@ -186,6 +188,7 @@ function signatureOf(form: FormState): string {
 export default function AgentEditor({
   agentId,
   providers,
+  homes,
   onDirtyChange,
   onSaved,
   onDeleted,
@@ -415,13 +418,17 @@ export default function AgentEditor({
     patch({ description: { ...form.description, [contentLocale]: value } })
   }
 
+  // Only while creating: moving an agent between homes is a decision of its own, and this form does
+  // not make it.
+  const [home, setHome] = useState('')
+
   const save = useMutation({
     mutationFn: () => {
       const payload = payloadOf(form)
       if (agentId) {
         return api.updateAgent(agentId, { ...payload, expectedVersion: agent?.version ?? 0 })
       }
-      return api.createAgent(payload)
+      return api.createAgent({ ...payload, groupId: home || null })
     },
     onSuccess: (result) => {
       const next = formOf(result.agent)
@@ -655,6 +662,30 @@ export default function AgentEditor({
               <h2 className="ag-section-title">{t('agents.identity')}</h2>
               <p className="ag-section-hint">{t('agents.descriptionPlaceholder')}</p>
             </header>
+
+            {agentId ? (
+              <Field label={t('agents.home')}>
+                <p className="ag-home-static">
+                  {homes.find((one) => one.id === agent?.groupId)?.name ?? t('agents.homePersonal')}
+                </p>
+              </Field>
+            ) : (
+              <Field label={t('agents.home')} htmlFor="ag-home">
+                <select
+                  id="ag-home"
+                  className="ag-select"
+                  value={home}
+                  onChange={(event) => setHome(event.target.value)}
+                >
+                  <option value="">{t('agents.homePersonal')}</option>
+                  {homes.map((group) => (
+                    <option key={group.id} value={group.id}>
+                      {group.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
 
             <Field label={t('agents.icon')}>
               <div className="ag-icon-row" role="radiogroup" aria-label={t('agents.icon')}>

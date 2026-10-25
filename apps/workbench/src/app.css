@@ -5447,3 +5447,10 @@ body {
   color: rgb(var(--text-destructive));
   font-size: var(--font-size-xs);
 }
+
+/* Where an existing agent lives: a fact on the identity section, not a control. */
+.ag-home-static {
+  margin: 0;
+  color: rgb(var(--text-primary));
+  font-size: var(--font-size-sm);
+}

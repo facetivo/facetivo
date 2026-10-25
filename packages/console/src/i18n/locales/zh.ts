@@ -295,6 +295,8 @@ export const zh: Record<MessageKey, string> = {
   'agents.discard': '放弃修改',
   'agents.keepEditing': '继续编辑',
   'agents.backToList': '全部 Agent',
+  'agents.home': '归属',
+  'agents.homePersonal': '我自己',
   'agents.identity': '身份',
   'agents.sections': '章节',
   'agents.toolsCount': '{count} 个工具',
