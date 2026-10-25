@@ -1,6 +1,8 @@
 import { PlusIcon } from '@console/components/icons'
 import { Button, Field, IconButton, Input, Modal, Select, Tabs, Toggle } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
+import { DatasetImportDialog, mergeColumns } from './DatasetPort'
+import type { DatasetFile, MergeMode } from './DatasetPort'
 import { catalogs, isLocale, locales, type Locale } from '@console/i18n/locales'
 import { ApiError, api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
@@ -125,6 +127,27 @@ export function DatasetEditor({
   const [preview, setPreview] = useState<DatasetPreview | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewing, setPreviewing] = useState(false)
+  const [importing, setImporting] = useState(false)
+
+  // A file fills this row: its columns and measures replace or merge with what is on screen, and
+  // nothing is written until Save. Columns it does not mention stay, because a file about two
+  // columns is not a statement that the other ten are gone.
+  const applyFile = (file: DatasetFile, mode: MergeMode) => {
+    const merged = mergeColumns(columns, file.dataset.columns, mode)
+    setColumns(merged.columns)
+    setMeasures(file.dataset.measures)
+    if (!description.trim()) setDescription(file.dataset.description)
+    if (!dataset) {
+      // Creating: the file also decides what kind of dataset this is, and its query.
+      setKind(file.dataset.kind)
+      setStatement(file.dataset.statement)
+      if (!name.trim()) setName(file.dataset.name)
+    }
+    const parts = [t('datasets.importApplied', { added: merged.added, updated: merged.updated })]
+    if (merged.kept) parts.push(t('datasets.importKept', { kept: merged.kept }))
+    push('success', t('datasets.import'), parts.join(' '))
+  }
+
 
   // The list carries counts, not children: a row knows it has three columns and not what they
   // mean. One read fills the form, cached for the life of the dialog — a refetch would rewrite
@@ -354,6 +377,16 @@ export function DatasetEditor({
 
   return (
     <>
+      <DatasetImportDialog
+        open={importing}
+        target={dataset ? { name: dataset.name, slug: dataset.slug } : null}
+        onClose={() => setImporting(false)}
+        onApply={(file, mode) => {
+          setImporting(false)
+          applyFile(file, mode)
+        }}
+      />
+
       <Modal
         open={open}
         onClose={onClose}
@@ -374,6 +407,9 @@ export function DatasetEditor({
             ) : (
               <span />
             )}
+            <Button variant="ghost" onClick={() => setImporting(true)} disabled={!canWrite}>
+              {t('datasets.import')}
+            </Button>
             <Button variant="ghost" onClick={onClose} disabled={saving}>
               {t('common.cancel')}
             </Button>

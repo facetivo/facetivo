@@ -3974,3 +3974,82 @@ select:focus-visible {
 .toggle-on:disabled:hover {
   background: var(--cui-color-accent);
 }
+
+
+[data-theme='dark']
+
+
+[data-theme='dark'] 
+
+/* The file picker as a button rather than the browser's own control. */
+
+
+[data-theme='dark']
+
+/* The import dialog's editor: the payload is JSON, so it is shown as JSON — line numbers, folded
+   lines, colours, and the error where it happens rather than one sentence at the bottom of a
+   textarea. Literal colours: these rules sit in a shared sheet where a theme token may not exist,
+   and a border that resolves to nothing is a frame nobody can see. */
+.dataset-port-editor {
+  height: 220px;
+  overflow: hidden;
+  border: 1px solid rgb(0 0 0 / 0.16);
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+}
+
+[data-theme='dark'] .dataset-port-editor {
+  border-color: rgb(255 255 255 / 0.2);
+}
+
+/* The file picker as a button rather than the browser's own control. */
+.dataset-port-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid rgb(0 0 0 / 0.16);
+  border-radius: 8px;
+  color: rgb(0 0 0 / 0.72);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.dataset-port-file:hover {
+  background: rgb(0 0 0 / 0.04);
+}
+
+[data-theme='dark'] .dataset-port-file {
+  border-color: rgb(255 255 255 / 0.2);
+  color: rgb(255 255 255 / 0.78);
+}
+
+.dataset-port-file input {
+  display: none;
+}
+
+.dataset-port-overwrite {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+}
+
+.dataset-port-overwrite {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+}
+
+.dataset-port-source {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+
+.dataset-port-source {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
