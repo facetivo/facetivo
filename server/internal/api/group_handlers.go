@@ -22,8 +22,16 @@ type addMemberRequest struct {
 
 func (a *API) handleListGroups(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
+	// `mine=1` is the workbench's list: the places this account works, not every place the
+	// deployment has. The console asks without it, because an administrator is looking at groups
+	// they are not in.
+	mine := ""
+	if query.Get("mine") == "1" {
+		mine = actorFrom(r.Context()).ID
+	}
 	result, err := a.groups.List(r.Context(), store.GroupListParams{
 		Query:    query.Get("q"),
+		Mine:     mine,
 		Page:     intQuery(query.Get("page"), 1),
 		PageSize: intQuery(query.Get("pageSize"), 20),
 	})

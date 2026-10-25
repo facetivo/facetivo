@@ -15,6 +15,7 @@ import {
   NotePenIcon,
   PlusIcon,
   RobotIcon,
+  UsersIcon,
   WorkbenchIcon,
 } from '@console/components/icons'
 
@@ -57,7 +58,7 @@ export function RequireUser() {
 
 export function Shell() {
   const { t } = useI18n()
-  const { user, logout, can } = useAuth()
+  const { user, logout } = useAuth()
   const { choice: themeChoice, setChoice: setThemeChoice } = useTheme()
   const { locale, setLocale } = useI18n()
   const navigate = useNavigate()
@@ -84,13 +85,15 @@ export function Shell() {
   }
 
   const at = (root: string) => location.pathname === root || location.pathname.startsWith(root + '/')
-  const section: 'chat' | 'docs' | 'presets' | 'agents' = at('/doc')
+  const section: 'chat' | 'docs' | 'presets' | 'groups' | 'agents' = at('/doc')
     ? 'docs'
     : at('/presets')
       ? 'presets'
-      : at('/agents')
-        ? 'agents'
-        : 'chat'
+      : at('/groups')
+        ? 'groups'
+        : at('/agents')
+          ? 'agents'
+          : 'chat'
 
   const value = useMemo<ShellValue>(
     () => ({
@@ -130,7 +133,6 @@ export function Shell() {
             type="button"
             className="wb-rail-btn"
             aria-label={t('workbench.new')}
-            disabled={!can('ai:conversations:create')}
             onClick={() => go('/')}
           >
             <PlusIcon size={18} />
@@ -163,6 +165,15 @@ export function Shell() {
               onClick={() => go('/presets')}
             >
               <KeyIcon size={18} />
+            </button>
+            <button
+              type="button"
+              className="wb-rail-btn"
+              aria-label={t('groups.title')}
+              aria-pressed={section === 'groups'}
+              onClick={() => go('/groups')}
+            >
+              <UsersIcon size={18} />
             </button>
             <button
               type="button"

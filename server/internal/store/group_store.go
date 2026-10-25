@@ -11,12 +11,16 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
-const groupColumns = `g.id, g.name, g.description, g.version, g.created_at, g.updated_at,
+const groupColumns = `g.id, g.name, g.description, COALESCE(g.created_by::text, ''),
+	g.version, g.created_at, g.updated_at,
 	(SELECT COUNT(1) FROM group_members m JOIN users u ON u.id = m.user_id
 	  WHERE m.group_id = g.id AND u.deleted_at IS NULL)`
 
 type GroupListParams struct {
-	Query    string
+	Query string
+	// Mine narrows the list to the groups this account is in. A group is a place, and the list of
+	// places somebody works is not the list of every place the deployment has.
+	Mine     string
 	Page     int
 	PageSize int
 }
@@ -33,10 +37,18 @@ func (s *Store) ListGroups(ctx context.Context, p GroupListParams) (GroupListRes
 		where string
 		args  []any
 	)
+	var clauses []string
 	if q := strings.TrimSpace(p.Query); q != "" {
 		like := "%" + strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(q, "%", `\%`), "_", `\_`)) + "%"
-		where = `WHERE lower(g.name) LIKE ? ESCAPE '\' OR lower(g.description) LIKE ? ESCAPE '\'`
+		clauses = append(clauses, `(lower(g.name) LIKE ? ESCAPE '\' OR lower(g.description) LIKE ? ESCAPE '\')`)
 		args = append(args, like, like)
+	}
+	if mine := strings.TrimSpace(p.Mine); mine != "" {
+		clauses = append(clauses, `EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = ?)`)
+		args = append(args, mine)
+	}
+	if len(clauses) > 0 {
+		where = "WHERE " + strings.Join(clauses, " AND ")
 	}
 
 	var total int
@@ -107,13 +119,13 @@ func (s *Store) CountGroups(ctx context.Context) (int, error) {
 	return count, nil
 }
 
-func (s *Store) CreateGroup(ctx context.Context, name, description string) (*domain.Group, error) {
+func (s *Store) CreateGroup(ctx context.Context, name, description, createdBy string) (*domain.Group, error) {
 	now := time.Now().UTC().Truncate(time.Second)
 	id := newID()
 	if _, err := s.db.ExecContext(ctx, `
-		INSERT INTO groups (id, name, description, version, created_at, updated_at)
-		VALUES ($1, $2, $3, 1, $4, $4)`,
-		id, strings.TrimSpace(name), strings.TrimSpace(description), now,
+		INSERT INTO groups (id, name, description, created_by, version, created_at, updated_at)
+		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, 1, $5, $5)`,
+		id, strings.TrimSpace(name), strings.TrimSpace(description), createdBy, now,
 	); err != nil {
 		if uniqueViolationConstraint(err) == "groups_name_lower_uniq" {
 			return nil, ErrGroupNameTaken
@@ -234,7 +246,7 @@ func (s *Store) RemoveGroupMember(ctx context.Context, groupID, userID string) e
 
 func scanGroup(row scanner) (*domain.Group, error) {
 	var group domain.Group
-	err := row.Scan(&group.ID, &group.Name, &group.Description, &group.Version,
+	err := row.Scan(&group.ID, &group.Name, &group.Description, &group.CreatedBy, &group.Version,
 		&group.CreatedAt, &group.UpdatedAt, &group.MemberCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound

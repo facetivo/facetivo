@@ -13,7 +13,11 @@ type GroupRef struct {
 // capability: roles stay on the account, groups exist so later grants and
 // quotas can target a set of accounts at once.
 type Group struct {
-	ID          string    `json:"id"`
+	ID string `json:"id"`
+	// CreatedBy is who made it. Membership is what every access rule reads, so the person who made
+	// a group decides who is in it — and an administrator decides for every group, including one
+	// whose creator has left (empty).
+	CreatedBy   string    `json:"createdBy,omitempty"`
 	Name        string    `json:"name"`
 	Description string    `json:"description"`
 	MemberCount int       `json:"memberCount"`

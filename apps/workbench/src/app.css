@@ -5251,3 +5251,182 @@ body {
   gap: 0.5rem;
   margin-left: auto;
 }
+
+/* A section's own search, above whatever list it draws. */
+.wb-panel-search {
+  padding: 0 0.5rem 0.4375rem;
+}
+
+.wb-search-input {
+  width: 100%;
+  padding: 0.3125rem 0.5rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-radius);
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-primary));
+  font: inherit;
+  font-size: var(--font-size-sm);
+}
+
+.wb-search-input::placeholder {
+  color: rgb(var(--text-tertiary));
+}
+
+/* Adding somebody to a group: a search field, then the accounts it finds, then the roster. */
+.wb-group-add {
+  margin-bottom: 0.75rem;
+}
+
+.wb-group-candidates {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 0.375rem;
+}
+
+.wb-group-candidate {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.3125rem 0.4375rem;
+  border: 0;
+  border-radius: var(--theme-radius);
+  background: transparent;
+  color: rgb(var(--text-primary));
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-group-candidate:hover {
+  background: rgb(var(--surface-secondary));
+}
+
+.ag-member-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0.75rem 0;
+}
+
+.ag-member {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.25rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+}
+
+.ag-member-name {
+  color: rgb(var(--text-primary));
+  font-size: var(--font-size-sm);
+}
+
+.ag-member-meta {
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+}
+
+.ag-member .icon-btn {
+  margin-left: auto;
+}
+
+/* A section's own search, above whatever list it draws. */
+.wb-panel-search {
+  padding: 0 0.5rem 0.4375rem;
+}
+
+.wb-search-input {
+  width: 100%;
+  padding: 0.3125rem 0.5rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-radius);
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-primary));
+  font: inherit;
+  font-size: var(--font-size-sm);
+}
+
+.wb-search-input::placeholder {
+  color: rgb(var(--text-tertiary));
+}
+
+/* Adding somebody to a group: a search field, then the accounts it finds, then the roster. */
+.wb-group-add {
+  margin-bottom: 0.75rem;
+}
+
+.wb-group-candidates {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 0.375rem;
+}
+
+.wb-group-candidate {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.3125rem 0.4375rem;
+  border: 0;
+  border-radius: var(--theme-radius);
+  background: transparent;
+  color: rgb(var(--text-primary));
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-group-candidate:hover {
+  background: rgb(var(--surface-secondary));
+}
+
+.ag-member-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0.75rem 0;
+}
+
+.ag-member {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.25rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+}
+
+.ag-member-name {
+  color: rgb(var(--text-primary));
+  font-size: var(--font-size-sm);
+}
+
+.ag-member-meta {
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+}
+
+.ag-member .icon-btn {
+  margin-left: auto;
+}
+
+/* A labelled field in a dialog: the label above, the input under it, the error under that. */
+.wb-field {
+  display: block;
+  margin-bottom: 0.75rem;
+}
+
+.wb-field-label {
+  display: block;
+  margin-bottom: 0.25rem;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+}
+
+.wb-field-error {
+  margin: 0;
+  color: rgb(var(--text-destructive));
+  font-size: var(--font-size-xs);
+}

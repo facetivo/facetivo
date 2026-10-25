@@ -77,12 +77,12 @@ to keep. See `context.md`.
 | Method | Path | Permission |
 | --- | --- | --- |
 | `GET` | `/api/memories?query=` | signed in — it is your own list |
-| `POST` | `/api/memories` | `ai:memories:write` |
-| `PATCH` | `/api/memories/{id}` | `ai:memories:write` |
-| `DELETE` | `/api/memories/{id}` | `ai:memories:write` |
+| `POST` | `/api/memories` | signed in — it is your own note |
+| `PATCH` | `/api/memories/{id}` | the note's owner |
+| `DELETE` | `/api/memories/{id}` | the note's owner |
 
-Reading is not a capability: a person who cannot read their own notes has none. Writing is,
-because it is the one that changes what the assistant will say next time.
+A memory is the reader's own list, so neither reading nor writing it is a capability — not even the
+write, which is the one that changes what the assistant will say next time.
 
 ## Where it shows up
 

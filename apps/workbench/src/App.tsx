@@ -7,6 +7,7 @@ import { ChatPage } from './pages/chat/ChatPage'
 import { DocsPage } from './pages/docs/DocsPage'
 import { PresetsPage } from './pages/presets/PresetsPage'
 import { AgentsPage } from './pages/agents/AgentsPage'
+import { GroupsPage } from './pages/groups/GroupsPage'
 
 // The sections are routes, not flags: the shell draws the rail once and each address says which
 // page fills the column beside it. A fifth section is a new route and a new icon, and nothing in
@@ -36,6 +37,9 @@ export function App() {
           {/* A preset is edited where the list points at: `/presets/:key`. */}
           <Route path="/presets" element={<PresetsPage />} />
           <Route path="/presets/:key" element={<PresetsPage />} />
+          {/* A group is a place work is shared into: its roster is the page. */}
+          <Route path="/groups" element={<GroupsPage />} />
+          <Route path="/groups/:groupId" element={<GroupsPage />} />
           {/* An agent is the same page in three states: the list, a blank editor, one editor. */}
           <Route path="/agents" element={<AgentsPage />} />
           <Route path="/agents/new" element={<AgentsPage />} />

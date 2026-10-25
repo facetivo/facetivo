@@ -95,9 +95,6 @@ func (s *AgentService) Get(ctx context.Context, actor *domain.User, id string) (
 }
 
 func (s *AgentService) Create(ctx context.Context, actor *domain.User, in AgentInput) (*domain.Agent, error) {
-	if err := requireCapability(ctx, s.store, actor, domain.PermAgentsCreate); err != nil {
-		return nil, err
-	}
 	write, err := s.normalize(ctx, in, nil)
 	if err != nil {
 		return nil, err
