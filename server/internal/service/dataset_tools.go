@@ -199,9 +199,6 @@ func shapeOf(item *domain.Dataset) datasetShape {
 // of a dataset the question would refuse.
 func (s *DatasetService) Shape(ctx context.Context, actor *domain.User,
 	slug string) (datasetShape, error) {
-	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsQuery); err != nil {
-		return datasetShape{}, err
-	}
 	item, err := s.loadDataset(ctx, actor, slug)
 	if err != nil {
 		return datasetShape{}, err

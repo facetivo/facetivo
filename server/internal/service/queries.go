@@ -203,9 +203,6 @@ func text(value any) string {
 // who are already trusted with the connection — which is the one thing it exists to avoid.
 func (s *DataSourceService) connect(ctx context.Context, actor *domain.User,
 	slug string) (*domain.DataSource, *sql.DB, error) {
-	if err := requireCapability(ctx, s.store, actor, domain.PermDataSourcesQuery); err != nil {
-		return nil, nil, err
-	}
 	return s.open(ctx, actor, slug)
 }
 
@@ -322,9 +319,6 @@ func (s *DataSourceService) execute(ctx context.Context, actor *domain.User, con
 // connection the call would then be refused is worse than no list.
 func (s *DataSourceService) Reachable(ctx context.Context,
 	actor *domain.User) ([]domain.DataSourceSummary, error) {
-	if err := requireCapability(ctx, s.store, actor, domain.PermDataSourcesQuery); err != nil {
-		return nil, err
-	}
 	return s.store.ReachableDataSources(ctx, actor.ID)
 }
 

@@ -4,7 +4,6 @@ import { EmptyState, Modal, Spinner, Tabs } from '@console/components/ui'
 import { TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { api } from '@console/lib/api'
-import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 
 // A scratchpad, seen from the outside: memory (a person's, across threads) or notes (a
@@ -46,10 +45,8 @@ export default function ScratchpadDialog({
   const { t, relative, errorText } = useI18n()
   const queryClient = useQueryClient()
   const { push } = useToast()
-  // Reading is the reader's own list; writing is a capability. A member who can open this
-  // still sees what is remembered — and no field that would answer 403.
-  const { can } = useAuth()
-  const canWrite = can('ai:memories:write')
+  // Both lists belong to the reader: writing a memory is writing down something of your own.
+  const canWrite = true
   const [search, setSearch] = useState('')
 
   // One list, two owners: the dialog only ever needs the three fields a row shows.

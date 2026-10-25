@@ -99,9 +99,6 @@ func (s *DatasetService) Ask(ctx context.Context, actor *domain.User,
 // prepare checks a question and works out what it means, without asking the source anything.
 func (s *DatasetService) prepare(ctx context.Context, actor *domain.User,
 	question domain.Question) (*askedQuestion, error) {
-	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsQuery); err != nil {
-		return nil, err
-	}
 	if question.From.Dataset != "" && question.From.Query != nil {
 		return nil, httpx.ValidationError(map[string]string{
 			"from": "A source is a dataset or a question, not both: drop one of `dataset` and `query`.",

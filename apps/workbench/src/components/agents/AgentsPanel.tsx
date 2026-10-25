@@ -11,7 +11,6 @@ interface Props {
   loading: boolean
   activeId: string | null
   creating: boolean
-  canCreate: boolean
   onSelect: (id: string) => void
   onNew: () => void
   onCollapse: () => void
@@ -27,7 +26,6 @@ export default function AgentsPanel({
   loading,
   activeId,
   creating,
-  canCreate,
   onSelect,
   onNew,
   onCollapse,
@@ -63,17 +61,15 @@ export default function AgentsPanel({
           <span>{t('agents.title')}</span>
           <ChevronDownIcon size={12} />
         </button>
-        {canCreate ? (
-          <button
-            type="button"
-            className="ag-panel-new"
-            aria-label={t('agents.new')}
-            title={t('agents.new')}
-            onClick={onNew}
-          >
-            <PlusIcon size={15} />
-          </button>
-        ) : null}
+        <button
+          type="button"
+          className="ag-panel-new"
+          aria-label={t('agents.new')}
+          title={t('agents.new')}
+          onClick={onNew}
+        >
+          <PlusIcon size={15} />
+        </button>
       </div>
 
       <div className="ag-search">
@@ -96,11 +92,9 @@ export default function AgentsPanel({
           <div className="ag-list-empty">
             <p className="ag-list-empty-title">{t('agents.emptyTitle')}</p>
             <p className="ag-list-empty-text">{t('agents.emptyDescription')}</p>
-            {canCreate ? (
-              <Button variant="secondary" size="sm" icon={<PlusIcon size={13} />} onClick={onNew}>
-                {t('agents.new')}
-              </Button>
-            ) : null}
+            <Button variant="secondary" size="sm" icon={<PlusIcon size={13} />} onClick={onNew}>
+              {t('agents.new')}
+            </Button>
           </div>
         ) : shown.length === 0 ? (
           <p className="wb-nav-empty">{t('agents.emptyFiltered')}</p>

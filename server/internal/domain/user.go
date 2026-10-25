@@ -104,7 +104,6 @@ const (
 	PermUsersSuspend = "platform:users:suspend"
 	PermUsersDelete  = "platform:users:delete"
 
-	PermGroupsCreate  = "platform:groups:create"
 	PermGroupsUpdate  = "platform:groups:update"
 	PermGroupsDelete  = "platform:groups:delete"
 	PermGroupsMembers = "platform:groups:members"
@@ -120,18 +119,11 @@ const (
 	PermProvidersUpdate = "ai:providers:update"
 	PermProvidersDelete = "ai:providers:delete"
 
-	PermConversationsCreate = "ai:conversations:create"
-	PermConversationsDelete = "ai:conversations:delete"
-	PermAgentsCreate        = "ai:agents:create"
-	PermMemoriesWrite       = "ai:memories:write"
-
 	PermDataSourcesCreate = "data:datasources:create"
 	PermDataSourcesUpdate = "data:datasources:update"
 	PermDataSourcesDelete = "data:datasources:delete"
 	PermDataSourcesTest   = "data:datasources:test"
-	PermDataSourcesQuery  = "data:datasources:query"
 
-	PermDatasetsQuery  = "data:datasets:query"
 	PermDatasetsCreate = "data:datasets:create"
 	PermDatasetsUpdate = "data:datasets:update"
 	PermDatasetsDelete = "data:datasets:delete"
