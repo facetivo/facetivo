@@ -504,8 +504,16 @@ export interface AgentPayload {
  */
 export type DocumentFormat = 'markdown' | 'html'
 
+/**
+ * Who may read a page besides the people it belongs to. It is visibility, not permission: a public
+ * page is opened by anybody here who has its slug, and written by the same people as before.
+ */
+export type DocumentVisibility = 'private' | 'public'
+
 export interface DocumentNode {
   id: string
+  /** Whose page it is: taking one out of a group is its owner's decision, not a member's. */
+  ownerId: string
   parentId: string | null
   /** The group that owns this page, or null for a personal one. */
   groupId: string | null
@@ -514,6 +522,7 @@ export interface DocumentNode {
   slug: string
   /** Also what the page looks like in a tree: markup is a different kind of page. */
   format: DocumentFormat
+  visibility: DocumentVisibility
   version: number
   updatedAt: string
 }
@@ -529,12 +538,19 @@ export interface Document {
   title: string
   slug: string
   format: DocumentFormat
+  visibility: DocumentVisibility
   body: string
   /** The digest of `body`, written with it: what "this page, this text" means to a run consent. */
   bodySha256: string
   version: number
   createdAt: string
   updatedAt: string
+  /**
+   * Whether this reader may write it. The server's answer rather than one worked out here: a page
+   * anybody may read is written only by the people it belongs to, and the pane has to open in the
+   * right room.
+   */
+  canEdit: boolean
 }
 
 /** The page as its writer is writing it, before it is published. */
@@ -560,6 +576,8 @@ export interface DocumentPayload {
   body?: string
   /** Absent leaves the page as it is: declaring a format does not rewrite the body. */
   format?: DocumentFormat
+  /** Absent leaves it as it is; only the page's owner may change it. */
+  visibility?: DocumentVisibility
   parentId?: string | null
   expectedVersion?: number
 }
