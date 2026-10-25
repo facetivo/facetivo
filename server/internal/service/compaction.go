@@ -161,7 +161,7 @@ func (s *ConversationService) compact(ctx context.Context, conversation *domain.
 	if err != nil {
 		return err
 	}
-	asked := answeredOnly(requestMessages(compactInstruction, spokenOnly(history[:at]), calls))
+	asked := requestMessages(compactInstruction, spokenOnly(history[:at]), calls)
 
 	// Said before the call rather than after it: this is a whole model round trip on a
 	// conversation that is already slow because it is long, and a reader watching a cursor
@@ -226,23 +226,6 @@ func (s *ConversationService) summarise(ctx context.Context, client provider.Cli
 
 // answeredOnly drops a result whose call is not in the request. A cut anywhere near a tool
 // exchange can leave one behind — the call was in the part that got summarised — and every
-// provider refuses a transcript that answers a call nobody made.
-func answeredOnly(messages []provider.ChatMessage) []provider.ChatMessage {
-	made := map[string]bool{}
-	for _, message := range messages {
-		for _, call := range message.ToolCalls {
-			made[call.ID] = true
-		}
-	}
-	kept := make([]provider.ChatMessage, 0, len(messages))
-	for _, message := range messages {
-		if message.Role == "tool" && !made[message.ToolCallID] {
-			continue
-		}
-		kept = append(kept, message)
-	}
-	return kept
-}
 
 // thoughtless is the same stretch of conversation with every turn's working-out taken out.
 //
