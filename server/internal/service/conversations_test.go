@@ -56,6 +56,56 @@ func TestAToolLoopKeepsItsOwnReasoning(t *testing.T) {
 	}
 }
 
+// And with the answer recorded, the same map entry travels.
+func TestACallAnsweredTravelsThroughTheMap(t *testing.T) {
+	history := []domain.Message{
+		{ID: "m1", Role: domain.RoleUser, Seq: 1, Content: "how many pages"},
+		{ID: "m2", Role: domain.RoleAssistant, Seq: 2, Content: "looking"},
+		{ID: "m3", Role: domain.RoleToolResult, Seq: 3, ToolCallID: "c1", Content: `{"pages":[]}`},
+	}
+	calls := map[string][]domain.ToolCall{
+		"m2": {{ID: "c1", Name: "document_list", Arguments: "{}"}},
+	}
+
+	messages := requestMessages("you are a harness", history, calls)
+
+	var seen bool
+	for _, message := range messages {
+		for _, call := range message.ToolCalls {
+			if call.ID == "c1" {
+				seen = true
+			}
+		}
+	}
+	if !seen {
+		t.Fatal("an answered call was dropped")
+	}
+}
+
+// The same turn, with the answer: the call travels, because now something answers it.
+func TestACallWithItsAnswerIsSent(t *testing.T) {
+	history := []domain.Message{
+		{ID: "m1", Role: domain.RoleUser, Seq: 1, Content: "how many pages"},
+		{ID: "m2", Role: domain.RoleAssistant, Seq: 2, Content: "looking"},
+		{ID: "m3", Role: domain.RoleToolCall, Seq: 3, Content: `{"name":"document_list","arguments":"{}"}`},
+		{ID: "m4", Role: domain.RoleToolResult, Seq: 4, ToolCallID: "m3", Content: `{"pages":[]}`},
+	}
+
+	messages := requestMessages("you are a harness", history, nil)
+
+	var seen bool
+	for _, message := range messages {
+		for _, call := range message.ToolCalls {
+			if call.ID == "m3" && call.Name == "document_list" {
+				seen = true
+			}
+		}
+	}
+	if !seen {
+		t.Fatal("a call with an answer to it was not sent")
+	}
+}
+
 // A summary is a handover of what was said. How it was arrived at is not part of a handover, and
 // a summary call is the one place with no turn in hand to protect — so nothing it reads carries
 // the working-out, and the history the run is still using is left alone.
@@ -129,5 +179,28 @@ func TestAPlainFailureStaysASentence(t *testing.T) {
 	}
 	if string(content) != `{"error":"no such dataset"}` {
 		t.Fatalf("a plain failure grew a shape: %s", content)
+	}
+}
+
+// And a complete exchange travels as it is — the case that has to keep working.
+func TestACompleteExchangeIsSent(t *testing.T) {
+	history := []domain.Message{
+		{ID: "m1", Role: domain.RoleUser, Seq: 1, Content: "how many pages"},
+		{ID: "m2", Role: domain.RoleAssistant, Seq: 2, Content: "looking"},
+		{ID: "m3", Role: domain.RoleToolCall, Seq: 3, Content: `{"name":"document_list","arguments":"{}"}`},
+		{ID: "m4", Role: domain.RoleToolCall, Seq: 4, Content: `{"name":"dataset_list","arguments":"{}"}`},
+		{ID: "m5", Role: domain.RoleToolResult, Seq: 5, ToolCallID: "m3", Content: `{"pages":[]}`},
+		{ID: "m6", Role: domain.RoleToolResult, Seq: 6, ToolCallID: "m4", Content: `{"sets":[]}`},
+	}
+	messages := requestMessages("you are a harness", history, nil)
+	var calls, results int
+	for _, message := range messages {
+		calls += len(message.ToolCalls)
+		if message.Role == "tool" {
+			results++
+		}
+	}
+	if calls != 2 || results != 2 {
+		t.Fatalf("a complete exchange was altered: calls=%d results=%d", calls, results)
 	}
 }

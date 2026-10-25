@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -274,6 +275,91 @@ func encodeMessages(messages []ChatMessage, echoReasoning bool) []wireMessage {
 	return encoded
 }
 
+// wellFormed is the last gate before the wire, and the only one every request passes through.
+//
+// The endpoint's rule is positional: an assistant turn that asks for something must be followed,
+// immediately, by one message answering each call it made. Whatever built the request — a turn, a
+// summary, a future caller nobody has written yet — this drops every exchange that does not hold
+// that shape, and says so, because a request that reaches the wire half-formed is a 400 with no
+// clue in it.
+func wellFormed(messages []wireMessage) []wireMessage {
+	dropped := map[string]bool{}
+	for index, message := range messages {
+		if len(message.ToolCalls) == 0 {
+			continue
+		}
+		answered := map[string]bool{}
+		for _, call := range message.ToolCalls {
+			answered[call.ID] = false
+		}
+		at := index + 1
+		for ; at < len(messages) && messages[at].Role == "tool"; at++ {
+			if _, asked := answered[messages[at].ToolCallID]; asked {
+				answered[messages[at].ToolCallID] = true
+			}
+		}
+		var missing []string
+		for id, done := range answered {
+			if !done {
+				missing = append(missing, id)
+			}
+		}
+		if len(missing) == 0 {
+			continue
+		}
+		// The one place this can be seen: what was asked, and what came back to it.
+		slog.Warn("upstream request would be refused",
+			"call_count", len(message.ToolCalls), "unanswered", missing,
+			"followed_by", rolesAt(messages, index+1))
+		for _, call := range message.ToolCalls {
+			dropped[call.ID] = true
+		}
+	}
+	// The other half of the same rule: a tool message answering a call that is not in the request
+	// is refused just as firmly. Both shapes come from the same half-written turn.
+	made := map[string]bool{}
+	for _, message := range messages {
+		for _, call := range message.ToolCalls {
+			if !dropped[call.ID] {
+				made[call.ID] = true
+			}
+		}
+	}
+	kept := make([]wireMessage, 0, len(messages))
+	for _, message := range messages {
+		if message.Role == "tool" && (dropped[message.ToolCallID] || !made[message.ToolCallID]) {
+			continue
+		}
+		if len(message.ToolCalls) > 0 {
+			calls := make([]wireToolCall, 0, len(message.ToolCalls))
+			for _, call := range message.ToolCalls {
+				if !dropped[call.ID] {
+					calls = append(calls, call)
+				}
+			}
+			if len(calls) == 0 && message.Content == "" && message.Reasoning == nil {
+				continue
+			}
+			message.ToolCalls = calls
+		}
+		kept = append(kept, message)
+	}
+	return kept
+}
+
+// rolesAt is what follows a turn, as far as a log needs to say it.
+func rolesAt(messages []wireMessage, from int) string {
+	seen := make([]string, 0, 4)
+	for at := from; at < len(messages) && len(seen) < 4; at++ {
+		if messages[at].Role == "tool" {
+			seen = append(seen, "tool:"+messages[at].ToolCallID)
+			continue
+		}
+		seen = append(seen, messages[at].Role)
+	}
+	return strings.Join(seen, ",")
+}
+
 // ChatOptions carries the tier the conversation was started at and the tools the model
 // is allowed to call.
 type ChatOptions struct {
@@ -319,7 +405,7 @@ func (c OpenAI) Stream(ctx context.Context, model string, messages []ChatMessage
 
 	payload := map[string]any{
 		"model":    model,
-		"messages": encodeMessages(messages, len(opts.Tools) > 0 || opts.EchoReasoning),
+		"messages": wellFormed(encodeMessages(messages, len(opts.Tools) > 0 || opts.EchoReasoning)),
 		"stream":   true,
 		// Without this a streaming endpoint reports no tokens at all: the usage object only
 		// rides along when it is asked for.

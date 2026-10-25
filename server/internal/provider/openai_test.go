@@ -54,3 +54,39 @@ func TestASilentStreamIsCalledDead(t *testing.T) {
 		t.Errorf("text = %q, want %q", result.Text, "hello")
 	}
 }
+
+// The wire gate: whatever built the messages, what leaves this package holds the shape the
+// endpoint requires — a call is followed by the answer to it, or it is not sent at all.
+func TestTheWireGateHoldsTheEndpointShape(t *testing.T) {
+	dangling := []wireMessage{
+		{Role: "user", Content: "how many pages"},
+		{Role: "assistant", Content: "looking", ToolCalls: []wireToolCall{{ID: "c1", Type: "function"}}},
+		{Role: "user", Content: "never mind"},
+	}
+	kept := wellFormed(dangling)
+	for _, message := range kept {
+		if len(message.ToolCalls) > 0 {
+			t.Fatalf("a call with nothing answering it reached the wire: %s", message.ToolCalls[0].ID)
+		}
+	}
+
+	answered := []wireMessage{
+		{Role: "user", Content: "how many pages"},
+		{Role: "assistant", Content: "looking", ToolCalls: []wireToolCall{
+			{ID: "c1", Type: "function"}, {ID: "c2", Type: "function"},
+		}},
+		{Role: "tool", ToolCallID: "c1", Content: "{}"},
+		{Role: "tool", ToolCallID: "c2", Content: "{}"},
+	}
+	kept = wellFormed(answered)
+	var calls, results int
+	for _, message := range kept {
+		calls += len(message.ToolCalls)
+		if message.Role == "tool" {
+			results++
+		}
+	}
+	if calls != 2 || results != 2 {
+		t.Fatalf("a complete exchange was altered at the wire: calls=%d results=%d", calls, results)
+	}
+}
