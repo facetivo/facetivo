@@ -62,6 +62,10 @@ func NewDocumentListTool(d *DocumentService) agent.Tool {
 			if err != nil {
 				return nil, err
 			}
+			// The thread's scope: its own pages, and the pages of the group it works in. A run that
+			// listed every group's pages would be answering with material the question never asked
+			// about.
+			nodes = inScope(nodes, rt.GroupID)
 			if len(nodes) == 0 {
 				return map[string]any{"pages": []any{}, "note": "There are no pages yet."}, nil
 			}
@@ -98,6 +102,19 @@ func NewDocumentListTool(d *DocumentService) agent.Tool {
 		agent.Appearance{Icon: "note"})
 }
 
+// inWorkspace is the line between a person and a run: a run works in one workspace and reads only
+// that workspace's material. The author still owns their own pages everywhere — that is their
+// business with the application, not with the model they happen to be talking to.
+func inWorkspace(pageGroup, runGroup string) error {
+	if pageGroup == runGroup {
+		return nil
+	}
+	if runGroup == "" {
+		return errors.New("that page belongs to a group, and this thread works in your own space")
+	}
+	return errors.New("that page belongs to another space, and this thread works in a group")
+}
+
 func NewDocumentReadTool(d *DocumentService) agent.Tool {
 	return agent.Define("document_read",
 		"Read one page: its title, format, and the whole body. Read before editing, and read again "+
@@ -115,6 +132,9 @@ func NewDocumentReadTool(d *DocumentService) agent.Tool {
 			// reads as that copy, and the answer says which one it gave.
 			working, err := d.WorkingCopy(ctx, rt.Actor, slug)
 			if err != nil {
+				return nil, err
+			}
+			if err := inWorkspace(working.GroupID, rt.GroupID); err != nil {
 				return nil, err
 			}
 			state := "published"
@@ -156,7 +176,9 @@ func NewDocumentWriteTool(d *DocumentService) agent.Tool {
 				if format == "" {
 					format = string(domain.DocumentMarkdown)
 				}
-				page, err := d.Create(ctx, rt.Actor, DocumentInput{Title: &title, Format: &format})
+				home := rt.GroupID
+				page, err := d.Create(ctx, rt.Actor,
+					DocumentInput{Title: &title, Format: &format, GroupID: &home})
 				if err != nil {
 					return nil, err
 				}
@@ -221,6 +243,9 @@ func NewDocumentEditTool(d *DocumentService) agent.Tool {
 			if err != nil {
 				return nil, err
 			}
+			if err := inWorkspace(working.GroupID, rt.GroupID); err != nil {
+				return nil, err
+			}
 
 			// Ambiguity is a question, not a guess: replacing the first of three identical
 			// sentences is how a page ends up saying something nobody wrote.
@@ -272,6 +297,9 @@ func NewDocumentInsertTool(d *DocumentService) agent.Tool {
 			}
 			working, err := d.WorkingCopy(ctx, rt.Actor, slug)
 			if err != nil {
+				return nil, err
+			}
+			if err := inWorkspace(working.GroupID, rt.GroupID); err != nil {
 				return nil, err
 			}
 
@@ -384,4 +412,20 @@ func DocumentTools(d *DocumentService) agent.Provider {
 		NewDocumentListTool(d), NewDocumentReadTool(d), NewDocumentWriteTool(d),
 		NewDocumentEditTool(d), NewDocumentInsertTool(d),
 	}}
+}
+
+// inScope is the workspace's own material: a personal thread sees the person's pages, a group thread
+// sees that group's. A page never crosses between them, in either direction.
+func inScope(nodes []domain.DocumentNode, groupID string) []domain.DocumentNode {
+	kept := make([]domain.DocumentNode, 0, len(nodes))
+	for _, node := range nodes {
+		home := ""
+		if node.GroupID != nil {
+			home = *node.GroupID
+		}
+		if home == groupID {
+			kept = append(kept, node)
+		}
+	}
+	return kept
 }

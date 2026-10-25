@@ -27,23 +27,27 @@ const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_
 // granted to them — so the list cannot name a dataset the call it invites would then refuse.
 // Projected rather than loaded: a listing is a short answer, and the columns of one dataset are
 // `dataset_describe`'s business.
-func (s *Store) ReachableDatasets(ctx context.Context, actorID string) ([]domain.DatasetSummary, error) {
+// ReachableDatasets is what this workspace may ask. A personal workspace uses the person's own
+// grants; a group workspace uses that group's, and never the person's — a permission somebody holds
+// as themselves is not a permission of the group they happen to be working in.
+func (s *Store) ReachableDatasets(ctx context.Context, actorID, groupID string) ([]domain.DatasetSummary, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT d.slug, d.name, d.description, d.kind, s.slug,
 			(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
 			(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)
 		FROM datasets d
 		JOIN datasources s ON s.id = d.datasource_id
-		WHERE d.enabled AND (
+		WHERE d.enabled
+		  AND (
 			NOT d.restricted
 			OR EXISTS (
 				SELECT 1 FROM dataset_grants g
 				WHERE g.dataset_id = d.id
-				  AND ((g.principal_type = 'user' AND g.principal_id = $1)
-				    OR (g.principal_type = 'group' AND g.principal_id IN (
-				          SELECT m.group_id FROM group_members m WHERE m.user_id = $1))))
+				  AND (($2 = '' AND g.principal_type = 'user' AND g.principal_id = $1)
+				    OR ($2 <> '' AND g.principal_type = 'group'
+				        AND g.principal_id = NULLIF($2, '')::uuid)))
 		)
-		ORDER BY lower(d.name), d.slug`, actorID)
+		ORDER BY lower(d.name), d.slug`, actorID, groupID)
 	if err != nil {
 		return nil, fmt.Errorf("list reachable datasets: %w", err)
 	}
@@ -83,6 +87,8 @@ type DatasetListResult struct {
 // DatasetWrite is the whole desired state of one dataset, children included. The service resolves
 // every optional field first, so the store never has to guess what "absent" meant.
 type DatasetWrite struct {
+	// GroupID is the group whose conversations this dataset is offered in; empty means everywhere.
+	GroupID      string
 	Slug         string
 	Name         string
 	DataSourceID string

@@ -428,7 +428,7 @@ export default function AgentEditor({
       if (agentId) {
         return api.updateAgent(agentId, { ...payload, expectedVersion: agent?.version ?? 0 })
       }
-      return api.createAgent({ ...payload, groupId: home || null })
+      return api.createAgent({ ...payload, groupId: home })
     },
     onSuccess: (result) => {
       const next = formOf(result.agent)

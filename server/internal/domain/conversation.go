@@ -26,8 +26,10 @@ func (r MessageRole) Valid() bool {
 // at: switching a live thread from a 200K budget to a 1M one would silently
 // change what the earlier messages were generated against.
 type Conversation struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	// GroupID is the scope the thread works in; empty is personal.
+	GroupID  string `json:"groupId,omitempty"`
 	Provider string `json:"providerId"`
 
 	ModelID         string          `json:"modelId"`

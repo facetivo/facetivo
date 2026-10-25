@@ -30,6 +30,9 @@ const toolResidencyTurns = 8
 type ToolRuntime struct {
 	Store          *store.Store
 	ConversationID string
+	// GroupID is the scope this thread works in: a domain tool answers within it, so a run started
+	// in a group is not handed another group's pages or datasets. Empty is the person's own.
+	GroupID string
 	// Turn is the seq of the message this run is answering: the clock a tool's residency is
 	// measured against.
 	Turn int64

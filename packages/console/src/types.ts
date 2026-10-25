@@ -404,6 +404,8 @@ export interface TestDataSourcePayload {
 }
 
 export interface Conversation {
+  /** The group this thread works in; empty is personal. */
+  groupId?: string
   id: string
   title: string
   providerId: string
@@ -443,8 +445,8 @@ export type AgentAccess = 'owner' | 'shared' | 'platform'
 export interface Agent {
   id: string
   ownerId: string
-  /** The group it belongs to; absent is personal. Its members may use it without a grant. */
-  groupId?: string | null
+  /** The group it belongs to; empty is personal. */
+  groupId?: string
   /** Authored copy keyed by content language; the default locale is the reader's fallback. */
   name: Record<string, string>
   description: Record<string, string>
@@ -487,8 +489,8 @@ export interface AgentShareTargets {
 }
 
 export interface AgentPayload {
-  /** The group the agent is created in; absent is the caller's own. */
-  groupId?: string | null
+  /** The group the agent is created in; empty is the caller's own. */
+  groupId?: string
   name: Record<string, string>
   description: Record<string, string>
   defaultLocale: string
@@ -717,6 +719,8 @@ export interface CreateConversationPayload {
   systemPrompt?: string
   /** Starts the thread from a saved agent; the configuration is copied from it. */
   agentId?: string
+  /** The group this thread works in; empty is personal. */
+  groupId?: string
 }
 
 /** A dataset is what a table means: typed columns, and the measures computed from them. */

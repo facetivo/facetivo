@@ -12,7 +12,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
-const conversationColumns = `c.id, c.title, c.provider_id, c.model_id, c.context_window,
+const conversationColumns = `c.id, COALESCE(c.group_id::text, ''), c.title, c.provider_id, c.model_id, c.context_window,
 	c.reasoning_effort, c.system_prompt, c.created_by, c.agent_id, c.agent_name, c.agent_version,
 	c.agent_default_locale, c.tools, c.asks, c.starters, c.version, c.created_at, c.updated_at`
 
@@ -20,6 +20,8 @@ const conversationColumns = `c.id, c.title, c.provider_id, c.model_id, c.context
 // read by Create: an agent is what a thread was started from, so editing the thread cannot move its
 // provenance. A new thread that is not from an agent carries an empty AgentID and asks = true.
 type ConversationWrite struct {
+	// GroupID is the scope the thread works in; empty is personal.
+	GroupID            string
 	Title              string
 	ProviderID         string
 	ModelID            string
@@ -89,11 +91,12 @@ func (s *Store) CreateConversation(ctx context.Context, userID string, in Conver
 		agentDefaultLocale = "en"
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO conversations (id, title, provider_id, model_id, context_window,
+		INSERT INTO conversations (id, group_id, title, provider_id, model_id, context_window,
 			reasoning_effort, system_prompt, created_by, agent_id, agent_name, agent_version,
 			agent_default_locale, tools, asks, starters, version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 1, $16, $16)`,
-		id, in.Title, in.ProviderID, in.ModelID, in.ContextWindow,
+		VALUES ($1, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+			$16, 1, $17, $17)`,
+		id, in.GroupID, in.Title, in.ProviderID, in.ModelID, in.ContextWindow,
 		string(in.ReasoningEffort), in.SystemPrompt, userID, agentID, in.AgentName,
 		in.AgentVersion, agentDefaultLocale, toolList(in.Tools), in.Asks,
 		starterSets(in.Starters), now)
@@ -649,7 +652,7 @@ func scanConversation(row scanner) (*domain.Conversation, error) {
 		tools    []byte
 		starters []byte
 	)
-	err := row.Scan(&item.ID, &item.Title, &provider, &item.ModelID, &item.ContextWindow,
+	err := row.Scan(&item.ID, &item.GroupID, &item.Title, &provider, &item.ModelID, &item.ContextWindow,
 		&effort, &item.SystemPrompt, &created, &agentID, &item.AgentName, &item.AgentVersion,
 		&item.AgentDefaultLocale, &tools, &item.Asks, &starters, &item.Version,
 		&item.CreatedAt, &item.UpdatedAt)
