@@ -3974,3 +3974,211 @@ select:focus-visible {
 .toggle-on:disabled:hover {
   background: var(--cui-color-accent);
 }
+
+
+[data-theme='dark']
+
+
+[data-theme='dark'] 
+
+/* The file picker as a button rather than the browser's own control. */
+
+
+[data-theme='dark']
+
+/* The import dialog's editor: the payload is JSON, so it is shown as JSON — line numbers, folded
+   lines, colours, and the error where it happens rather than one sentence at the bottom of a
+   textarea. Literal colours: these rules sit in a shared sheet where a theme token may not exist,
+   and a border that resolves to nothing is a frame nobody can see. */
+.dataset-port-editor {
+  height: 220px;
+  overflow: hidden;
+  border: 1px solid rgb(0 0 0 / 0.16);
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+}
+
+[data-theme='dark'] .dataset-port-editor {
+  border-color: rgb(255 255 255 / 0.2);
+}
+
+/* The file picker as a button rather than the browser's own control. */
+.dataset-port-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid rgb(0 0 0 / 0.16);
+  border-radius: 8px;
+  color: rgb(0 0 0 / 0.72);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.dataset-port-file:hover {
+  background: rgb(0 0 0 / 0.04);
+}
+
+[data-theme='dark'] .dataset-port-file {
+  border-color: rgb(255 255 255 / 0.2);
+  color: rgb(255 255 255 / 0.78);
+}
+
+.dataset-port-file input {
+  display: none;
+}
+
+.dataset-port-overwrite {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+}
+
+.dataset-port-overwrite {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+}
+
+.dataset-port-source {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+
+.dataset-port-source {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+
+/* The statement behind a panel, folded away: it is what somebody opens when the picture and the
+   numbers disagree, not something to read on every glance. */
+.wb-chart-sql-toggle {
+  border: 0;
+  background: none;
+  padding: 0 0.25rem;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.6875rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  cursor: pointer;
+}
+
+.wb-chart-sql-toggle:hover {
+  color: rgb(var(--text-primary));
+}
+
+.wb-chart-sql {
+  margin: 0.25rem 0 0.5rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 6px;
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-secondary));
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.6875rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow: auto;
+}
+
+/* Importing into a dataset: a section of its form, not a dialog of its own — it writes these
+   fields, so it sits above them and folded away until somebody reaches for it. */
+.dataset-import {
+  margin-bottom: 0.9rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px dashed rgb(0 0 0 / 0.18);
+  border-radius: 8px;
+}
+
+.dataset-import-toggle {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: rgb(0 0 0 / 0.6);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.dataset-import-toggle:hover {
+  color: rgb(0 0 0 / 0.86);
+}
+
+.dataset-import-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 0.6rem;
+}
+
+.dataset-import-modes {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.8125rem;
+}
+
+.dataset-import-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+[data-theme='dark'] .dataset-import {
+  border-color: rgb(255 255 255 / 0.22);
+}
+
+[data-theme='dark'] .dataset-import-toggle {
+  color: rgb(255 255 255 / 0.66);
+}
+
+/* Importing into a dataset: a section of its form, not a dialog of its own — it writes these
+   fields, so it sits above them and folded away until somebody reaches for it. */
+.dataset-import {
+  margin-bottom: 0.9rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px dashed rgb(0 0 0 / 0.18);
+  border-radius: 8px;
+}
+
+.dataset-import-toggle {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: rgb(0 0 0 / 0.6);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.dataset-import-toggle:hover {
+  color: rgb(0 0 0 / 0.86);
+}
+
+.dataset-import-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 0.6rem;
+}
+
+.dataset-import-modes {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.8125rem;
+}
+
+.dataset-import-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+[data-theme='dark'] .dataset-import {
+  border-color: rgb(255 255 255 / 0.22);
+}
+
+[data-theme='dark'] .dataset-import-toggle {
+  color: rgb(255 255 255 / 0.66);
+}

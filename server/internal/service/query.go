@@ -92,6 +92,8 @@ func (s *DatasetService) Ask(ctx context.Context, actor *domain.User,
 		// last as long as the entry.
 		return nil, err
 	}
+	answer.SQL = statement
+	answer.Source = asked.source.Slug
 	s.remember(ctx, key, answer)
 	return answer, nil
 }

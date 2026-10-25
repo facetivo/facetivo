@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, EmptyState, IconButton, Modal, Spinner } from '@console/components/ui'
-import { PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
+import { ArrowUpRightIcon, PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
+import { datasetFileOf, download } from '../components/dataset/DatasetPort'
 import { api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
@@ -144,6 +145,17 @@ export function DatasetsPage() {
                   </span>
                 </button>
                 <span className="access-row-meta">{dataset.slug}</span>
+                <IconButton
+                  label={`${t('datasets.export')} ${dataset.name}`}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    void api.dataset(dataset.id).then(({ dataset: full }) =>
+                      download(datasetFileOf(full)),
+                    )
+                  }}
+                >
+                  <ArrowUpRightIcon size={14} />
+                </IconButton>
                 {can('data:datasets:delete') ? (
                   <IconButton
                     label={`${t('common.delete')} ${dataset.name}`}
@@ -160,6 +172,7 @@ export function DatasetsPage() {
           </div>
         )}
       </div>
+
 
       <DatasetEditor
         open={creating || Boolean(editTarget)}
