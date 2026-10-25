@@ -2,55 +2,41 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams, useLocation } from 'react-router-dom'
-import { Avatar, Button, IconButton, Menu, Modal, Spinner } from '@console/components/ui'
+import { IconButton, Spinner } from '@console/components/ui'
 import {
   CheckIcon,
   ChevronDownIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
   ChevronUpIcon,
-  LogOutIcon,
-  NotePenIcon,
   PanelRightIcon,
-  PlusIcon,
-  KeyIcon,
   RobotIcon,
   SendIcon,
   StopIcon,
   TrashIcon,
-  WorkbenchIcon,
 } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import { localizedList, localizedText } from '@console/lib/text'
+import { localizedList } from '@console/lib/text'
 import { ApiError, api } from '@console/lib/api'
-import { skipQuestion, streamReply, type StreamEvent } from '../stream'
-import CompactionSeam from '../components/CompactionSeam'
-import ToolCall from '../components/ToolCall'
-import ToolTimeline from '../components/ToolTimeline'
-import ContextRing from '../components/ContextRing'
-import MemoryMenu from '../components/MemoryMenu'
-import { usePresets, type CommandResult } from '../components/presets/usePresets'
-import { PresetCommands } from '../components/presets/PresetCommands'
-import PresetsPanel from '../components/presets/PresetsPanel'
-import PresetEditor from '../components/presets/PresetEditor'
-import ScratchpadDialog from '../components/ScratchpadDialog'
-import Markdown from '../components/Markdown'
-import Thinking from '../components/Thinking'
-import MessageActions from '../components/MessageActions'
-import AgentsPanel from '../components/agents/AgentsPanel'
-import AgentEditor from '../components/agents/AgentEditor'
-import ArtifactsPanel, { type ArtifactTab } from '../components/artifacts/ArtifactsPanel'
-import PagePicker from '../components/artifacts/PagePicker'
-import DocumentsPanel from '../components/documents/DocumentsPanel'
-import DocumentEditor from '../components/documents/DocumentEditor'
+import { skipQuestion, streamReply, type StreamEvent } from '../../stream'
+import CompactionSeam from '../../components/CompactionSeam'
+import ToolCall from '../../components/ToolCall'
+import ToolTimeline from '../../components/ToolTimeline'
+import ContextRing from '../../components/ContextRing'
+import MemoryMenu from '../../components/MemoryMenu'
+import { usePresets, type CommandResult } from '../../components/presets/usePresets'
+import { PresetCommands } from '../../components/presets/PresetCommands'
+import ScratchpadDialog from '../../components/ScratchpadDialog'
+import Markdown from '../../components/Markdown'
+import Thinking from '../../components/Thinking'
+import MessageActions from '../../components/MessageActions'
+import ArtifactsPanel, { type ArtifactTab } from '../../components/artifacts/ArtifactsPanel'
+import PagePicker from '../../components/artifacts/PagePicker'
+import DocumentEditor from '../../components/documents/DocumentEditor'
 import { useAuth } from '@console/state/auth'
+import { useShell } from '../shell/Shell'
 import { useToast } from '@console/state/toast'
-import { useTheme, type ThemeChoice } from '@console/state/theme'
 import type {
   ChatMessage,
   Conversation,
-  DocumentFormat,
-  DocumentNode,
   PendingQuestion,
   ProviderModel,
   ReasoningEffort,
@@ -80,12 +66,22 @@ const choiceKey = (providerId: string, modelId: string) => `${providerId}::${mod
  * assistant row behind; the tool block below it is the readable half of the same event.
  */
 const forDisplay = (messages: ChatMessage[]) => {
-  const summaries = messages.filter((message) => message.replacesThrough)
+  // The transcript stores five kinds of row and draws three. A call is the request half of what
+  // its result answers — the result already carries the name, the icon and the arguments worth
+  // reading — so the call is not a row of its own, and a result is a tool row.
+  const drawn = messages
+    .filter((message) => (message.role as string) !== 'tool_call')
+    .map((message) =>
+      (message.role as string) === 'tool_result'
+        ? { ...message, role: 'tool' as ChatMessage['role'] }
+        : message,
+    )
+  const summaries = drawn.filter((message) => message.replacesThrough)
   const newest = summaries.reduce<ChatMessage | null>(
     (last, message) => (!last || message.seq > last.seq ? message : last),
     null,
   )
-  const kept = messages.filter((message) => {
+  const kept = drawn.filter((message) => {
     if (message.replacesThrough) return message === newest
     if (message.role === 'assistant' && !message.content.trim() && !message.reasoning?.trim()) {
       return false
@@ -172,84 +168,54 @@ function optimisticUser(
   }
 }
 
-export function WorkbenchPage() {
-  const { t, errorText, locale, setLocale } = useI18n()
-  const { can, user, logout } = useAuth()
-  const { choice: themeChoice, setChoice: setThemeChoice } = useTheme()
+export function ChatPage() {
+  const { t, errorText, locale } = useI18n()
+  const {
+    navCollapsed,
+    setNavCollapsed,
+    shellWidth,
+    navWidth,
+    artifactsExpanded,
+    setArtifactsExpanded,
+  } = useShell()
+  const { can } = useAuth()
   const { push } = useToast()
   const queryClient = useQueryClient()
 
   // The conversation in the address is the conversation on screen. Nothing keeps a second
   // copy of that fact: reload, Back and a pasted link all land on the same thread because the
   // URL is the only place the choice is written down.
-  const { conversationId: routedId, agentId: routedAgentId, slug: routedSlug } = useParams()
+  const { conversationId: routedId } = useParams()
   const location = useLocation()
   const navigate = useNavigate()
-  // The agents workspace is a mode of this page rather than a second app: the rail, the account
-  // menu and the sidebar are the same furniture, and switching between chatting and editing an
-  // agent is one navigation away.
-  const agentsMode = location.pathname === '/agents' || location.pathname.startsWith('/agents/')
-  const creatingAgent = location.pathname === '/agents/new'
-  // Pages are the third mode of the same page: the rail, the account menu and the sidebar do not
-  // change when somebody moves from a thread to a document.
-  const docsMode = location.pathname === '/doc' || location.pathname.startsWith('/doc/')
-  // A preset is edited where the list points at, like an agent: `/presets/:key`. Creating has no
-  // address of its own — it is a blank form, and a blank form is not something to link to.
-  const presetsMode =
-    location.pathname === '/presets' || location.pathname.startsWith('/presets/')
-  const routedPresetKey = location.pathname.startsWith('/presets/')
-    ? decodeURIComponent(location.pathname.slice('/presets/'.length))
-    : null
+  // Where the address points. One value, because the rail marks exactly one section: three
+  // independent flags leave "a conversation" as "not an agent and not a page and not a preset",
+  // and a fourth section added tomorrow would light up the workbench icon as well.
+  //
+  // The agents workspace, the pages and the presets are modes of this page rather than separate
+  // apps — the rail, the account menu and the sidebar are the same furniture, and moving between
+  // them is one navigation away.
+  const at = (root: string) =>
+    location.pathname === root || location.pathname.startsWith(root + '/')
+  const section: 'chat' | 'docs' | 'presets' | 'agents' = at('/doc')
+    ? 'docs'
+    : at('/presets')
+      ? 'presets'
+      : at('/agents')
+        ? 'agents'
+        : 'chat'
   const activeId = routedId ?? null
 
   // What may be installed into this thread's context, and the one line that changes it.
   const presets = usePresets(activeId)
 
-  // The presets page reads the same query the composer does, so writing one makes it installable
-  // without a reload.
-  const presetsQuery = useQuery({
-    queryKey: ['presets'],
-    queryFn: () => api.listPresets(),
-    enabled: presetsMode,
-  })
-  // Where a new preset may be written: the reader's groups. Their own space is the page's own word,
-  // so it is not in this list.
-  const spacesQuery = useQuery({
-    queryKey: ['presets', 'spaces'],
-    queryFn: () => api.presetSpaces(),
-    enabled: presetsMode,
-    staleTime: 60_000,
-  })
-  const [creatingPreset, setCreatingPreset] = useState(false)
-  const editingPreset = routedPresetKey
-    ? ((presetsQuery.data?.items ?? []).find((one) => one.key === routedPresetKey) ?? null)
-    : null
-
-  // The list is the page: landing on it with nothing chosen would draw an empty panel beside an
-  // empty column, so the first preset opens itself. Creating is the one reason to arrive elsewhere.
-  useEffect(() => {
-    if (!presetsMode || routedPresetKey || creatingPreset) return
-    const first = presetsQuery.data?.items?.[0]
-    if (first) navigate(`/presets/${encodeURIComponent(first.key)}`, { replace: true })
-  }, [presetsMode, routedPresetKey, creatingPreset, presetsQuery.data, navigate])
   const setActiveId = (id: string | null) => navigate(id ? `/c/${id}` : '/')
-  const [agentDirty, setAgentDirty] = useState(false)
-  // What a dirty editor is waiting to do instead of losing its changes: open another agent, start
-  // a new one, or go back to chatting. It is a route rather than a callback so the dialog can say
-  // where it is going.
-  const [pendingAgent, setPendingAgent] = useState<string | 'new' | 'chat' | null>(null)
-  const agentsQuery = useQuery({
-    queryKey: ['agents'],
-    queryFn: api.listAgents,
-    enabled: agentsMode,
-  })
-
   // The tabs beside a conversation, remembered across reloads: what somebody was working on does not
   // disappear because the tab was refreshed, and neither does the column they opened it in.
   const [tabs, setTabs] = useState<OpenTab[]>(() => restoreArtifacts().tabs)
   const [activeTab, setActiveTab] = useState<string | null>(() => restoreArtifacts().active)
   const [artifactsOpen, setArtifactsOpen] = useState(() => restoreArtifacts().tabs.length > 0)
-  const [artifactsExpanded, setArtifactsExpanded] = useState(false)
+
   const [artifactsWidth, setArtifactsWidth] = useState(480)
   const openTab = tabs.find((tab) => tab.id === activeTab) ?? tabs[0] ?? null
 
@@ -306,45 +272,8 @@ export function WorkbenchPage() {
     queryKey: ['documents'],
     queryFn: api.listDocuments,
     // The column can open a page too, and a tab strip is unreadable without the titles.
-    enabled: docsMode || artifactsOpen,
+    enabled: artifactsOpen,
   })
-  // The tree is one section per group, so it needs the names of the groups the reader is in.
-  const groupsQuery = useQuery({
-    queryKey: ['groups', 'mine'],
-    queryFn: () => api.listGroups({ pageSize: 100 }),
-    enabled: docsMode,
-  })
-  const openDocument = (slug: string) => navigate(`/doc/${encodeURIComponent(slug)}`)
-  // A page is created before it is named. The name is typed in the editor, so the tree never
-  // interrupts anybody with a dialog asking what to call it.
-  // A drop: the tree is redrawn from the answer rather than patched, because a move renumbers the
-  // siblings it left and the ones it joined, and guessing that locally is how a tree drifts.
-  const moveDocument = async (slug: string, parentId: string | null, beforeId: string | null) => {
-    await api.moveDocument(slug, { parentId, beforeId })
-    void queryClient.invalidateQueries({ queryKey: ['documents'] })
-  }
-  // The other kind of move: another home, which is another answer to who may read it. An empty
-  // group is the person's own tree, which is how the endpoint spells "take it back out".
-  const moveDocumentHome = async (slug: string, groupId: string | null) => {
-    await api.moveDocument(slug, { groupId: groupId ?? '', parentId: null, beforeId: null })
-    void queryClient.invalidateQueries({ queryKey: ['documents'] })
-  }
-  const createDocument = async (
-    parentId: string | null,
-    format: DocumentFormat,
-    groupId: string | null,
-  ) => {
-    const { document: created } = await api.createDocument({ title: '', parentId, format, groupId })
-    void queryClient.invalidateQueries({ queryKey: ['documents'] })
-    openDocument(created.slug)
-  }
-  // Deleting belongs to the tree, so this has to answer the question the tree cannot: where the
-  // page in front of the reader goes when the page itself is gone.
-  const deleteDocument = async (node: DocumentNode) => {
-    await api.deleteDocument(node.slug, node.version)
-    void queryClient.invalidateQueries({ queryKey: ['documents'] })
-    if (node.slug === routedSlug) navigate('/doc')
-  }
   const [draft, setDraft] = useState('')
   const [scratchOpen, setScratchOpen] = useState(false)
   const [scratchScope, setScratchScope] = useState<'memory' | 'note'>('memory')
@@ -371,15 +300,8 @@ export function WorkbenchPage() {
   const [stopping, setStopping] = useState(false)
   // A phone starts with the drawer shut: the thread is the page, and a 360px panel beside it
   // would leave a column narrower than a message.
-  const [navCollapsed, setNavCollapsed] = useState(() => window.innerWidth < 768)
 
-  // The dirty flag belongs to the editor, which unmounts when the URL leaves it — including by
-  // the browser's Back button, which no click handler on this page sees. Clearing it here keeps
-  // the next agent from being guarded by changes that are no longer on screen.
-  useEffect(() => {
-    if (agentsMode && (routedAgentId || creatingAgent)) return
-    setAgentDirty(false)
-  }, [agentsMode, routedAgentId, creatingAgent])
+
   const [composerHeight, setComposerHeight] = useState<number | null>(null)
   // A new chat is a blank page that owns no row yet: the model is picked before the
   // first message and only then does the conversation exist, the way LibreChat's
@@ -409,15 +331,14 @@ export function WorkbenchPage() {
   // handler and never belongs in a render.
   const composingRef = useRef(false)
   const compositionEndedAt = useRef(0)
-  const shellRef = useRef<HTMLDivElement>(null)
-  const navRef = useRef<HTMLDivElement>(null)
+
 
   // The panel's share is measured against the chat column's parent, not the window:
   // the sidebar is not part of the split, so 70% of the whole window would starve
   // the thread.
   const widestArtifacts = () => {
-    const shell = shellRef.current?.clientWidth ?? window.innerWidth
-    const nav = navRef.current?.offsetWidth ?? 0
+    const shell = shellWidth
+    const nav = navWidth
     const group = Math.max(ARTIFACTS_MIN_WIDTH, shell - nav)
     return Math.max(ARTIFACTS_MIN_WIDTH, Math.round(group * ARTIFACTS_WIDTH_RATIO))
   }
@@ -662,49 +583,6 @@ export function WorkbenchPage() {
     onError: (err) => push('error', t('workbench.deleteTitle'), errorText(err)),
   })
 
-  const newChat = () => {
-    setActiveId(null)
-    setDraft('')
-    setLiveSteps([{ reasoning: '', text: '' }])
-    setDraftModel(current && current.model ? current : choices[0] ?? null)
-    setDraftContext(current?.model?.contextWindows.at(-1)?.value ?? 0)
-    setDraftEffort(current?.model?.reasoningEfforts[0] ?? '')
-    requestAnimationFrame(() => composerRef.current?.focus())
-  }
-
-  // The agent editor is a document, so leaving it has to be a decision when it has unsaved
-  // changes. Every way out goes through here: the agent list, the new-agent button, the rail, and
-  // the dialog that asks what to do.
-  const openAgent = (id: string) => {
-    if (id === routedAgentId) return
-    if (agentDirty) {
-      setPendingAgent(id)
-      return
-    }
-    navigate(`/agents/${id}`)
-    // A phone shows the list as a drawer over the page: choosing an agent means being done with
-    // the list, the same rule the conversation panel follows.
-    if (window.innerWidth < 768) setNavCollapsed(true)
-  }
-
-  const openNewAgent = () => {
-    if (creatingAgent) return
-    if (agentDirty) {
-      setPendingAgent('new')
-      return
-    }
-    navigate('/agents/new')
-    if (window.innerWidth < 768) setNavCollapsed(true)
-  }
-
-  // The rail's agents button is a workspace, like the chat one: from the chat it opens the
-  // agents list, and inside the agents workspace it only brings the list back on a phone. It is
-  // not a second Back button, because the editor's own back arrow is that.
-  const openAgentList = () => {
-    setNavCollapsed(false)
-    if (!agentsMode) navigate('/agents')
-  }
-
   // A run that wrote a page hands it to the column. Only writes: a read is a question the run asked
   // itself, and opening the page it read would move what somebody is looking at for no reason.
   const lastCall = useRef<{ conversation: string | null; id: string | null }>({
@@ -740,27 +618,7 @@ export function WorkbenchPage() {
     if (slug) openArtifact(slug)
   }, [activeId, said])
 
-  const openChatWorkspace = () => {
-    if (agentsMode && agentDirty) {
-      setPendingAgent('chat')
-      return
-    }
-    newChat()
-  }
 
-  const resolvePending = (discard: boolean) => {
-    const target = pendingAgent
-    setPendingAgent(null)
-    if (!discard || target === null) return
-    setAgentDirty(false)
-    if (target === 'chat') {
-      newChat()
-      return
-    }
-    if (target === 'new') navigate('/agents/new')
-    else navigate(`/agents/${target}`)
-    if (window.innerWidth < 768) setNavCollapsed(true)
-  }
 
   // The conversation is created by the first message, so an abandoned new chat leaves
   // nothing behind in the list.
@@ -1262,176 +1120,14 @@ export function WorkbenchPage() {
   )
 
   return (
-    <div
-      className={`wb-shell${navCollapsed ? ' wb-shell-collapsed' : ''}${
-        artifactsOpen && artifactsExpanded ? ' wb-artifacts-expanded' : ''
-      }`}
-      ref={shellRef}
-    >
-      <div className="wb-sidebar" ref={navRef}>
-        <div className="wb-rail">
-          <button
-            type="button"
-            className="wb-rail-btn"
-            aria-label={navCollapsed ? t('workbench.expandNav') : t('workbench.collapseNav')}
-            aria-expanded={!navCollapsed}
-            onClick={() => setNavCollapsed((collapsed) => !collapsed)}
-          >
-            {navCollapsed ? <ChevronRightIcon size={18} /> : <ChevronLeftIcon size={18} />}
-          </button>
-          <button
-            type="button"
-            className="wb-rail-btn"
-            aria-label={t('workbench.new')}
-            disabled={!can('ai:conversations:create')}
-            onClick={agentsMode ? openChatWorkspace : newChat}
-          >
-            <PlusIcon size={18} />
-          </button>
-          <div className="wb-rail-divider" />
-          <div className="wb-rail-links">
-            <button
-              type="button"
-              className="wb-rail-btn"
-              aria-label={t('nav.workbench')}
-              aria-pressed={!agentsMode && !docsMode}
-              onClick={() => {
-                if (agentsMode) openChatWorkspace()
-                else if (docsMode) navigate('/')
-                else setNavCollapsed(false)
-              }}
-            >
-              <WorkbenchIcon size={18} />
-            </button>
-            <button
-              type="button"
-              className="wb-rail-btn"
-              aria-label={t('docs.title')}
-              aria-pressed={docsMode}
-              onClick={() => navigate('/doc')}
-            >
-              <NotePenIcon size={18} />
-            </button>
-            <button
-              type="button"
-              className="wb-rail-btn"
-              aria-label={t('presets.title')}
-              onClick={() => navigate('/presets')}
-            >
-              <KeyIcon size={18} />
-            </button>
-            <button
-              type="button"
-              className="wb-rail-btn"
-              aria-label={t('agents.title')}
-              aria-pressed={agentsMode}
-              onClick={openAgentList}
-            >
-              <RobotIcon size={18} />
-            </button>
-          </div>
-          <div className="wb-rail-bottom">
-            {user ? (
-              <Menu
-                label={t('layout.accountMenu')}
-                panelWidth={232}
-                trigger={<Avatar name={user.name} size={28} plain />}
-                header={
-                  <>
-                    <p className="menu-panel-header-name">{user.name}</p>
-                    <p className="menu-panel-header-meta">{user.email || `@${user.username}`}</p>
-                  </>
-                }
-                selects={[
-                  {
-                    label: t('layout.language'),
-                    value: locale,
-                    options: [
-                      { value: 'zh', label: '中文' },
-                      { value: 'en', label: 'English' },
-                    ],
-                    onChange: (value) => setLocale(value as typeof locale),
-                  },
-                  {
-                    label: t('layout.appearance'),
-                    value: themeChoice,
-                    options: [
-                      { value: 'light', label: t('layout.themeLight') },
-                      { value: 'dark', label: t('layout.themeDark') },
-                    ],
-                    onChange: (value) => setThemeChoice(value as ThemeChoice),
-                  },
-                ]}
-                items={[
-                  {
-                    label: t('layout.signOut'),
-                    icon: <LogOutIcon size={14} />,
-                    onSelect: () => logout(),
-                  },
-                ]}
-              />
-            ) : null}
-          </div>
-        </div>
-
-        {presetsMode ? (
-          <div className="wb-panel">
-            <PresetsPanel
-              items={presetsQuery.data?.items ?? []}
-              loading={presetsQuery.isPending}
-              activeKey={routedPresetKey}
-              spaces={spacesQuery.data?.items ?? []}
-              onSelect={(one) => {
-                setCreatingPreset(false)
-                navigate(`/presets/${encodeURIComponent(one.key)}`)
-              }}
-              onNew={() => {
-                setCreatingPreset(true)
-                navigate('/presets')
-              }}
-              onCollapse={() => setNavCollapsed((collapsed) => !collapsed)}
-            />
-          </div>
-        ) : docsMode ? (
-          <div className="wb-panel">
-            <DocumentsPanel
-              items={documentsQuery.data?.items ?? []}
-              loading={documentsQuery.isPending}
-              activeSlug={routedSlug ?? null}
-              groups={(groupsQuery.data?.items ?? []).map((group) => ({
-                id: group.id,
-                name: group.name,
-              }))}
-              onSelect={openDocument}
-              onNew={(parentId, format, groupId) => void createDocument(parentId, format, groupId)}
-              onMove={(slug, parentId, beforeId) => void moveDocument(slug, parentId, beforeId)}
-              onMoveHome={moveDocumentHome}
-              viewerId={user?.id ?? null}
-              onDelete={deleteDocument}
-              onCollapse={() => setNavCollapsed((collapsed) => !collapsed)}
-            />
-          </div>
-        ) : agentsMode ? (
-          <div className="wb-panel">
-            <AgentsPanel
-              items={agentsQuery.data?.items ?? []}
-              loading={agentsQuery.isPending}
-              activeId={routedAgentId ?? null}
-              creating={creatingAgent}
-              canCreate={can('ai:agents:create')}
-              onSelect={openAgent}
-              onNew={openNewAgent}
-              onCollapse={() => setNavCollapsed((collapsed) => !collapsed)}
-            />
-          </div>
-        ) : (
+    <>
         <div className="wb-panel">
           <div className="wb-section-head">
             <button
               type="button"
               className="wb-section-title"
               aria-expanded={!navCollapsed}
-              onClick={() => setNavCollapsed((collapsed) => !collapsed)}
+              onClick={() => setNavCollapsed(!navCollapsed)}
             >
               <span>{t('nav.workbench')}</span>
               <ChevronDownIcon size={12} />
@@ -1497,106 +1193,7 @@ export function WorkbenchPage() {
             )}
           </div>
         </div>
-        )}
-      </div>
 
-      {presetsMode ? (
-        creatingPreset || editingPreset ? (
-          <PresetEditor
-            key={creatingPreset ? 'new' : (editingPreset?.id ?? 'new')}
-            preset={creatingPreset ? null : editingPreset}
-            spaces={spacesQuery.data?.items ?? []}
-            onSaved={(saved) => {
-              setCreatingPreset(false)
-              navigate(`/presets/${encodeURIComponent(saved.key)}`)
-            }}
-            onDeleted={() => {
-              setCreatingPreset(false)
-              navigate('/presets')
-            }}
-            onBack={() => {
-              setCreatingPreset(false)
-              navigate('/presets')
-            }}
-          />
-        ) : (
-          <div className="ag-empty-main">
-            <span className="ag-empty-glyph">
-              <KeyIcon size={26} />
-            </span>
-            <h1 className="ag-empty-title">{t('presets.landingTitle')}</h1>
-            <p className="ag-empty-text">{t('presets.landingText')}</p>
-            <Button
-              variant="primary"
-              icon={<PlusIcon size={14} />}
-              onClick={() => setCreatingPreset(true)}
-            >
-              {t('presets.new')}
-            </Button>
-          </div>
-        )
-      ) : docsMode ? (
-        routedSlug ? (
-          <DocumentEditor key={routedSlug} slug={routedSlug} onSaved={() => undefined} />
-        ) : (
-          <div className="ag-empty-main">
-            <span className="ag-empty-glyph">
-              <NotePenIcon size={26} />
-            </span>
-            <h1 className="ag-empty-title">{t('docs.landingTitle')}</h1>
-            <p className="ag-empty-text">{t('docs.landingText')}</p>
-            <Button
-              variant="primary"
-              icon={<PlusIcon size={14} />}
-              onClick={() => void createDocument(null, 'markdown', null)}
-            >
-              {t('docs.new')}
-            </Button>
-          </div>
-        )
-      ) : agentsMode ? (
-        routedAgentId || creatingAgent ? (
-          <AgentEditor
-            key={routedAgentId ?? 'new'}
-            agentId={routedAgentId}
-            providers={providers.data?.items ?? []}
-            onDirtyChange={setAgentDirty}
-            onSaved={(agent) => {
-              setAgentDirty(false)
-              if (creatingAgent) navigate(`/agents/${agent.id}`, { replace: true })
-            }}
-            onDeleted={() => {
-              setAgentDirty(false)
-              navigate('/agents')
-            }}
-            onStartChat={(conversationId) => {
-              setAgentDirty(false)
-              navigate(`/c/${conversationId}`)
-            }}
-            onBack={() => {
-              setAgentDirty(false)
-              navigate('/agents')
-            }}
-          />
-        ) : (
-          <div className="ag-empty-main">
-            <span className="ag-empty-glyph">
-              <RobotIcon size={26} />
-            </span>
-            <h1 className="ag-empty-title">{t('agents.landingTitle')}</h1>
-            <p className="ag-empty-text">{t('agents.landingDescription')}</p>
-            {can('ai:agents:create') ? (
-              <Button
-                variant="primary"
-                icon={<PlusIcon size={14} />}
-                onClick={openNewAgent}
-              >
-                {t('agents.new')}
-              </Button>
-            ) : null}
-          </div>
-        )
-      ) : (
       <main className="wb-main">
         <header className="wb-header">
           {active ? (
@@ -1873,7 +1470,6 @@ export function WorkbenchPage() {
           </div>
         )}
       </main>
-      )}
 
       <ScratchpadDialog
         open={scratchOpen}
@@ -1882,7 +1478,7 @@ export function WorkbenchPage() {
         initialScope={scratchScope}
       />
 
-      {!agentsMode && !docsMode && artifactsOpen ? (
+      {section === 'chat' && artifactsOpen ? (
         <>
           <div
             className="wb-resize"
@@ -1908,7 +1504,7 @@ export function WorkbenchPage() {
             onActivate={setActiveTab}
             onCloseTab={closeTab}
             onNewTab={newTab}
-            onToggleExpanded={() => setArtifactsExpanded((expanded) => !expanded)}
+            onToggleExpanded={() => setArtifactsExpanded(!artifactsExpanded)}
             onClose={closeArtifacts}
             onOpenFull={
               openTab?.slug
@@ -1937,32 +1533,7 @@ export function WorkbenchPage() {
         </>
       ) : null}
 
-      <Modal
-        open={pendingAgent !== null}
-        onClose={() => setPendingAgent(null)}
-        title={t('agents.unsavedTitle')}
-        description={t('agents.unsavedDescription')}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setPendingAgent(null)}>
-              {t('agents.keepEditing')}
-            </Button>
-            <Button variant="danger" onClick={() => resolvePending(true)}>
-              {t('agents.discard')}
-            </Button>
-          </>
-        }
-      >
-        {pendingAgent && !['new', 'chat'].includes(pendingAgent) ? (
-          <p className="ag-modal-name">
-            {(() => {
-              const agent = agentsQuery.data?.items.find((item) => item.id === pendingAgent)
-              return agent ? localizedText(agent.name, agent.defaultLocale, locale) : ''
-            })()}
-          </p>
-        ) : null}
-      </Modal>
-    </div>
+    </>
   )
 }
 
