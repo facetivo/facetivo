@@ -266,10 +266,13 @@ func (s *DocumentService) SaveDraft(ctx context.Context, actor *domain.User, slu
 // what was published when there is not. A run works here rather than on the page, because a change
 // nobody has read yet is a draft — the person it belongs to is the one who publishes.
 type WorkingCopy struct {
-	Slug   string
-	Title  string
-	Body   string
-	Format domain.DocumentFormat
+	Slug string
+	// GroupID is the home the page belongs to; empty is the author's own. A run compares it with the
+	// workspace it works in before handing the text over.
+	GroupID string
+	Title   string
+	Body    string
+	Format  domain.DocumentFormat
 	// Version is the published version this copy sits on top of.
 	Version int64
 	// Seq is the draft's write order, or 0 when the copy is the published page — which is also the
@@ -284,8 +287,13 @@ func (s *DocumentService) WorkingCopy(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return nil, err
 	}
+	home := ""
+	if doc.GroupID != nil {
+		home = *doc.GroupID
+	}
 	working := &WorkingCopy{
 		Slug:    doc.Slug,
+		GroupID: home,
 		Title:   doc.Title,
 		Body:    doc.Body,
 		Format:  doc.Format,

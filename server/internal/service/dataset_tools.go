@@ -49,7 +49,7 @@ func NewDatasetListTool(datasets *DatasetService) agent.Tool {
 			if !ok {
 				return nil, fmt.Errorf("datasets are not reachable from this run")
 			}
-			items, err := datasets.Reachable(ctx, rt.Actor)
+			items, err := datasets.Reachable(ctx, rt.Actor, rt.GroupID)
 			if err != nil {
 				return nil, err
 			}
@@ -198,8 +198,8 @@ func shapeOf(item *domain.Dataset) datasetShape {
 // the capability to ask datasets, and reach — so this cannot become a way of reading the description
 // of a dataset the question would refuse.
 func (s *DatasetService) Shape(ctx context.Context, actor *domain.User,
-	slug string) (datasetShape, error) {
-	item, err := s.loadDataset(ctx, actor, slug)
+	slug, groupID string) (datasetShape, error) {
+	item, err := s.loadDataset(ctx, actor, slug, groupID)
 	if err != nil {
 		return datasetShape{}, err
 	}

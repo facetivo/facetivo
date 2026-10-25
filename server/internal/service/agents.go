@@ -45,9 +45,8 @@ func NewAgentService(s *store.Store, providers *ProviderService, tools *ToolRegi
 // partial state worth saving: a half-updated prompt is a run waiting to behave differently from
 // what its author meant.
 type AgentInput struct {
-	// GroupID is the home to create the agent in; absent or empty is the caller's own. A home the
-	// caller is not in is refused — an agent in a group is used by that group.
-	GroupID *string `json:"groupId"`
+	// GroupID is the home to create the agent in; empty is the caller's own.
+	GroupID string `json:"groupId"`
 	// Name and description are authored copy keyed by content language. DefaultLocale is the
 	// reader's fallback and the source of the unique name.
 	Name          map[string]string `json:"name"`
@@ -103,8 +102,7 @@ func (s *AgentService) Create(ctx context.Context, actor *domain.User, in AgentI
 		return nil, err
 	}
 	// A home is a group whose members may use the agent, so it has to be one the author is in.
-	if in.GroupID != nil && strings.TrimSpace(*in.GroupID) != "" {
-		home := strings.TrimSpace(*in.GroupID)
+	if home := strings.TrimSpace(in.GroupID); home != "" {
 		inGroup, err := s.store.IsGroupMember(ctx, home, actor.ID)
 		if err != nil {
 			return nil, err
@@ -114,7 +112,7 @@ func (s *AgentService) Create(ctx context.Context, actor *domain.User, in AgentI
 				"groupId": "An agent belongs to a group you are in.",
 			})
 		}
-		write.GroupID = &home
+		write.GroupID = home
 	}
 	item, err := s.store.CreateAgent(ctx, actor.ID, write)
 	if err != nil {

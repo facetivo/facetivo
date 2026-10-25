@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams, useLocation } from 'react-router-dom'
-import { IconButton, Spinner } from '@console/components/ui'
+import { IconButton, Menu, Spinner } from '@console/components/ui'
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -170,7 +170,6 @@ function optimisticUser(
 export function ChatPage() {
   const { t, errorText, locale } = useI18n()
   const {
-    navCollapsed,
     setNavCollapsed,
     shellWidth,
     navWidth,
@@ -304,6 +303,14 @@ export function ChatPage() {
   // A new chat is a blank page that owns no row yet: the model is picked before the
   // first message and only then does the conversation exist, the way LibreChat's
   // `/c/new` behaves.
+  const [scopeId, setScopeId] = useState('')
+  const scopeQuery = useQuery({
+    queryKey: ['groups', 'mine', 'chat-scope'],
+    queryFn: () => api.listGroups({ mine: '1', pageSize: 100 }),
+  })
+  const scopeGroups = scopeQuery.data?.items ?? []
+  const scopeName =
+    scopeGroups.find((one) => one.id === scopeId)?.name ?? t('workbench.scopeMine')
   const [draftModel, setDraftModel] = useState<ModelChoice | null>(null)
   const [draftContext, setDraftContext] = useState(0)
   const [draftEffort, setDraftEffort] = useState<ReasoningEffort>('')
@@ -624,6 +631,7 @@ export function ChatPage() {
     if (activeId) return activeId
     if (!current || !current.model) throw new Error(t('workbench.noModels'))
     const result = await api.createConversation({
+      groupId: scopeId,
       providerId: current.providerId,
       modelId: current.model.id,
       contextWindow: draftContext,
@@ -1145,15 +1153,26 @@ export function ChatPage() {
     <>
         <div className="wb-panel">
           <div className="wb-section-head">
-            <button
-              type="button"
-              className="wb-section-title"
-              aria-expanded={!navCollapsed}
-              onClick={() => setNavCollapsed(!navCollapsed)}
-            >
-              <span>{t('nav.workbench')}</span>
-              <ChevronDownIcon size={12} />
-            </button>
+            <Menu
+              label={t('workbench.scope')}
+              panelWidth={208}
+              items={[
+                {
+                  label: t('workbench.scopeMine'),
+                  onSelect: () => setScopeId(''),
+                },
+                ...scopeGroups.map((group) => ({
+                  label: group.name,
+                  onSelect: () => setScopeId(group.id),
+                })),
+              ]}
+              trigger={
+                <span className="wb-section-title">
+                  <span>{scopeName}</span>
+                  <ChevronDownIcon size={12} />
+                </span>
+              }
+            />
           </div>
           <div
             className="wb-panel-scroll"
@@ -1192,7 +1211,6 @@ export function ChatPage() {
                     }}
                   >
                     <span className="wb-nav-row-title">{item.title}</span>
-                    <span className="wb-nav-row-meta">{item.modelId}</span>
                   </button>
                     <IconButton
                       label={`${t('common.delete')} ${item.title}`}

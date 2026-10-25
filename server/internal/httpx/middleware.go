@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"time"
 
 	"github.com/google/uuid"
@@ -103,7 +104,8 @@ func Recoverer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if rec := recover(); rec != nil {
-				Logger(r.Context()).Error("panic recovered", "panic", rec)
+				Logger(r.Context()).Error("panic recovered", "panic", rec,
+					"stack", string(debug.Stack()))
 				JSON(w, http.StatusInternalServerError, map[string]any{
 					"error": NewError(http.StatusInternalServerError, "internal_error", "Something went wrong on our side."),
 				})

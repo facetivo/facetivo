@@ -12,7 +12,9 @@ import (
 // A dataset gate is checked after the connection's, never instead of it: a restricted dataset
 // narrows who may look at one table, and it cannot widen who may reach the database it lives in.
 // A direct grant, or a grant to a group the person belongs to — same rule as the connection.
-func (s *Store) CanQueryDataset(ctx context.Context, datasetID, userID string) (bool, error) {
+// CanQueryDataset answers for one workspace: a personal one asks about the person's own grant, a
+// group's asks about that group's. A grant held by the person does not travel into a group.
+func (s *Store) CanQueryDataset(ctx context.Context, datasetID, userID, groupID string) (bool, error) {
 	if userID == "" {
 		return false, nil
 	}
@@ -21,10 +23,10 @@ func (s *Store) CanQueryDataset(ctx context.Context, datasetID, userID string) (
 		SELECT EXISTS (
 			SELECT 1 FROM dataset_grants g
 			WHERE g.dataset_id = $1
-			  AND ((g.principal_type = 'user' AND g.principal_id = $2)
-			    OR (g.principal_type = 'group' AND g.principal_id IN (
-			          SELECT m.group_id FROM group_members m WHERE m.user_id = $2)))
-		)`, datasetID, userID).Scan(&allowed)
+			  AND (($3 = '' AND g.principal_type = 'user' AND g.principal_id = $2)
+			    OR ($3 <> '' AND g.principal_type = 'group'
+			        AND g.principal_id = NULLIF($3, '')::uuid))
+		)`, datasetID, userID, groupID).Scan(&allowed)
 	if err != nil {
 		return false, fmt.Errorf("check dataset grant: %w", err)
 	}
