@@ -246,7 +246,7 @@ export const en = {
   'agents.searchLabel': 'Search agents',
   'agents.emptyTitle': 'No agents yet',
   'agents.emptyDescription':
-    'An agent saves the model, instructions and tools a thread starts with, so the next one is one click away.',
+    'An agent is the model, instructions and tools a thread starts with.',
   'agents.emptyFiltered': 'No agent matches that search.',
   'agents.landingTitle': 'Pick an agent',
   'agents.landingDescription': 'Choose one from the list, or start a new one.',
@@ -604,6 +604,11 @@ export const en = {
   'drawer.roleMemberHint': 'Members can sign in to the console but cannot manage accounts.',
   'drawer.genericError': 'Something went wrong. Please retry.',
 
+  'groups.title': 'Groups',
+  'groups.landingTitle': 'Groups',
+  'groups.landingText': 'A group holds its pages, and everything shared with it.',
+  'groups.owner': 'Creator',
+  'groups.readOnlyHint': 'Only the group’s creator or an administrator changes who is in it.',
   'groups.new': 'New group',
   'groups.colGroup': 'Group',
   'groups.searchPlaceholder': 'Search group name or description',

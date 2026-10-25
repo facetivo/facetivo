@@ -145,8 +145,8 @@ with `en`, the platform's default interface language, and the author can change 
 
 ## Ownership
 
-An agent belongs to the person who made it. Creating one needs `ai:agents:create`; editing,
-deleting, and deciding who else may use it need being its owner. The owner remains the only editor.
+An agent belongs to the person who made it: creating one needs an account, and editing, deleting
+and deciding who else may use it need being its owner. The owner remains the only editor.
 
 There are two ways to let somebody else use an agent, and they answer different questions:
 
@@ -186,12 +186,12 @@ transcript still says what wrote it.
 | --- | --- | --- |
 | `GET` | `/api/tools` | signed in; the registry's selectable tools, grouped by source |
 | `GET` | `/api/agents` | signed in; every agent the caller may use — own, granted, platform |
-| `POST` | `/api/agents` | `ai:agents:create` |
+| `POST` | `/api/agents` | signed in; the agent belongs to whoever made it |
 | `GET` | `/api/agents/{id}` | the caller may use it; `access` says how |
 | `PATCH`, `DELETE` | `/api/agents/{id}` | owner |
 | `GET` | `/api/agents/share-targets` | signed in; people by name, groups the caller may name |
 | `GET`, `PUT` | `/api/agents/{id}/grants` | owner; the PUT replaces the whole list |
-| `POST` | `/api/agents/{id}/conversations` | `ai:conversations:create`, and the caller may use the agent |
+| `POST` | `/api/agents/{id}/conversations` | the caller may use the agent |
 
 `PATCH` takes `expectedVersion` and `DELETE` takes `?version=`, like every other mutable record.
 

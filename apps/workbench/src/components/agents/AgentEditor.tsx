@@ -23,7 +23,6 @@ import { catalogs, isLocale, locales, type Locale } from '@console/i18n/locales'
 import type { MessageKey } from '@console/i18n/locales'
 import { ApiError, api } from '@console/lib/api'
 import { localizedText } from '@console/lib/text'
-import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import type {
   Agent,
@@ -194,7 +193,6 @@ export default function AgentEditor({
   onBack,
 }: Props) {
   const { t, errorText, locale } = useI18n()
-  const { can } = useAuth()
   const { push } = useToast()
   const queryClient = useQueryClient()
   const creating = !agentId
@@ -522,8 +520,7 @@ export default function AgentEditor({
     !readOnly &&
     !defaultNameMissing &&
     form.providerId !== '' &&
-    form.modelId !== '' &&
-    (creating ? can('ai:agents:create') : true)
+    form.modelId !== ''
 
   return (
     <div className={`ag-workspace${readOnly ? ' ag-workspace-readonly' : ''}`}>

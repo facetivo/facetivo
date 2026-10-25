@@ -282,9 +282,6 @@ func (s *DatasetService) Preview(ctx context.Context, actor *domain.User,
 // door, and the list of what is behind it is not a way of opening it.
 func (s *DatasetService) Reachable(ctx context.Context,
 	actor *domain.User) ([]domain.DatasetSummary, error) {
-	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsQuery); err != nil {
-		return nil, err
-	}
 	return s.store.ReachableDatasets(ctx, actor.ID)
 }
 
@@ -293,9 +290,6 @@ func (s *DatasetService) Reachable(ctx context.Context,
 // dataset somebody may not ask is a description of somebody else's table.
 func (s *DatasetService) Describe(ctx context.Context, actor *domain.User,
 	slug string) (*domain.Dataset, error) {
-	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsQuery); err != nil {
-		return nil, err
-	}
 	return s.loadDataset(ctx, actor, slug)
 }
 

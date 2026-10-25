@@ -17,15 +17,15 @@ func TestDefaultGrant(t *testing.T) {
 		because    string
 	}{
 		// Owner is fixed at everything and is not overridable, so the answer never varies.
-		{RoleOwner, PermConversationsCreate, true, "an owner may start a conversation"},
-		{RoleOwner, PermDataSourcesQuery, true, "an owner may query a connection"},
+		{RoleOwner, PermProvidersCreate, true, "an owner may add a model endpoint"},
+		{RoleOwner, PermDataSourcesCreate, true, "an owner may add a connection"},
 		{RoleOwner, PermRolesPermissions, true, "an owner may change the permission system"},
 		{RoleOwner, "anything:at:all", true, "a permission nobody has written yet"},
 
 		// Admin is everything except the permission system: new domains reach an admin without a
 		// migration, which is why this is a deny-list and not an allow-list.
-		{RoleAdmin, PermDataSourcesQuery, true, "an admin may query a connection"},
-		{RoleAdmin, PermDatasetsQuery, true, "an admin may ask a dataset"},
+		{RoleAdmin, PermDataSourcesCreate, true, "an admin may add a connection"},
+		{RoleAdmin, PermDatasetsCreate, true, "an admin may publish a dataset"},
 		{RoleAdmin, PermRolesCreate, false, "an admin may not create roles"},
 		{RoleAdmin, PermRolesPermissions, false, "an admin may not grant permissions"},
 		{RoleAdmin, "platform:roles:archive", false, "the whole roles namespace is withheld"},
@@ -34,9 +34,9 @@ func TestDefaultGrant(t *testing.T) {
 		{RoleAdmin, "platform:settings:write", true, "a platform domain that is not the permission system"},
 
 		// A member and a team's own role hold nothing until somebody says so.
-		{RoleMember, PermConversationsCreate, false, "a member holds nothing by default"},
-		{RoleMember, PermDatasetsQuery, false, "asking a dataset is granted, not assumed"},
-		{Role("analyst"), PermDatasetsQuery, false, "a role the platform did not write holds nothing"},
+		{RoleMember, PermProvidersCreate, false, "a member holds nothing by default"},
+		{RoleMember, PermDatasetsCreate, false, "publishing a dataset is granted, not assumed"},
+		{Role("analyst"), PermDatasetsCreate, false, "a role the platform did not write holds nothing"},
 	}
 	for _, one := range cases {
 		if got := DefaultGrant(one.role, one.permission); got != one.want {
@@ -47,7 +47,7 @@ func TestDefaultGrant(t *testing.T) {
 }
 
 func TestEffectivePermissions(t *testing.T) {
-	all := []string{PermConversationsCreate, PermDatasetsQuery, PermDataSourcesQuery}
+	all := []string{PermProvidersCreate, PermDatasetsCreate, PermDataSourcesCreate}
 
 	t.Run("nothing overridden is the default", func(t *testing.T) {
 		if got := EffectivePermissions(RoleAdmin, all, nil); len(got) != 3 {
@@ -62,15 +62,15 @@ func TestEffectivePermissions(t *testing.T) {
 		// Granting a member one thing is the ordinary case: the role holds nothing, and a person is
 		// given what their work needs.
 		granted := EffectivePermissions(RoleMember, all,
-			map[string]bool{PermDatasetsQuery: true})
-		if strings.Join(granted, ",") != PermDatasetsQuery {
+			map[string]bool{PermDatasetsCreate: true})
+		if strings.Join(granted, ",") != PermDatasetsCreate {
 			t.Errorf("a member granted datasets holds %v", granted)
 		}
 		// And an admin can be told no, which is how a deployment narrows a built-in role.
 		denied := EffectivePermissions(RoleAdmin, all,
-			map[string]bool{PermDataSourcesQuery: false})
+			map[string]bool{PermDataSourcesCreate: false})
 		for _, one := range denied {
-			if one == PermDataSourcesQuery {
+			if one == PermDataSourcesCreate {
 				t.Errorf("an admin denied a connection still holds it: %v", denied)
 			}
 		}

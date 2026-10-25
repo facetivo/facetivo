@@ -5,7 +5,6 @@ import { PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
-import { useAuth } from '@console/state/auth'
 import type { Group } from '@console/types'
 import { GroupDialog } from './GroupDialog'
 
@@ -17,7 +16,6 @@ const PAGE_SIZE = 100
 export function GroupsTab({ onCreate }: { onCreate: () => void }) {
   const { t, errorText } = useI18n()
   const { push } = useToast()
-  const { can } = useAuth()
   const queryClient = useQueryClient()
 
   const [search, setSearch] = useState('')
@@ -68,7 +66,6 @@ export function GroupsTab({ onCreate }: { onCreate: () => void }) {
         <Button
           variant="secondary"
           icon={<PlusIcon size={13} />}
-          disabled={!can('platform:groups:create')}
           onClick={onCreate}
         >
           {t('access.createGroup')}

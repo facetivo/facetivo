@@ -237,7 +237,7 @@ export const zh: Record<MessageKey, string> = {
   'agents.searchLabel': '搜索 Agent',
   'agents.emptyTitle': '还没有 Agent',
   'agents.emptyDescription':
-    'Agent 会把模型、指令和工具保存下来，下一次开聊只需点一下。',
+    'Agent 是对话开始时带上的模型、指令和工具。',
   'agents.emptyFiltered': '没有匹配的 Agent。',
   'agents.landingTitle': '选择一个 Agent',
   'agents.landingDescription': '从列表里选一个，或新建一个。',
@@ -583,6 +583,11 @@ export const zh: Record<MessageKey, string> = {
   'drawer.roleMemberHint': '成员可登录控制台，但无法管理账号。',
   'drawer.genericError': '出了点问题，请重试。',
 
+  'groups.title': '用户组',
+  'groups.landingTitle': '用户组',
+  'groups.landingText': '组里的页面归组所有，共享给组的东西也在这里生效。',
+  'groups.owner': '创建者',
+  'groups.readOnlyHint': '只有创建者或管理员能改动成员。',
   'groups.new': '新建用户组',
   'groups.colGroup': '用户组',
   'groups.searchPlaceholder': '搜索用户组名称或描述',

@@ -84,6 +84,8 @@ export interface Group {
   id: string
   name: string
   description: string
+  /** Who made it: the person who decides who is in it. Empty on groups older than the column. */
+  createdBy?: string
   memberCount: number
   createdAt: string
   updatedAt: string
@@ -92,6 +94,8 @@ export interface Group {
 
 export interface GroupListQuery {
   q?: string
+  /** '1' asks for the groups the caller is in; the console leaves it out and sees every group. */
+  mine?: '1'
   page?: number
   pageSize?: number
 }

@@ -39,13 +39,11 @@ Three callers share it, and that is the point of describing it as one thing:
   holds the driver, the dialect and the pool.
 - **An account that may only read.** `GRANT SELECT` and nothing else. Read-only is the database's
   own privilege system, and a statement it refuses comes back as its refusal.
-- The capability **`data:datasources:query`** — smaller than editing the connection, because
-  somebody who may ask a database a question is not thereby somebody who may repoint it. An admin
-  holds it by default; a member does not, and has to be granted it.
-- **A grant**, when the connection is restricted. Two axes on purpose: the capability says a person
-  may run a statement at all, the grant says through which connection. A role is a set of
-  capabilities, not a list of databases, and folding the two together would mean one role per
-  connection. One switch covers both surfaces — a run reaching it through a tool, and a person
+- **A grant**, when the connection is restricted. One axis, not two: `restricted` off means the
+  connection is open to anybody signed in; on, and the only way in is a grant to a person or to a
+  group they belong to. A role would be the wrong place to say it — a role is a set of capabilities,
+  not a list of databases, and expressing "these four people may ask sales" with roles would mean
+  one role per connection. One switch covers both surfaces — a run reaching it through a tool, and a person
   typing in the workbench: both are "querying through this connection", and two switches would be
   two answers to that question.
 - **A way to find out which connections exist.** `datasource_list`, not a list in the prompt. A
@@ -85,8 +83,8 @@ for.
 Every call leaves a `queries` row, with `source` saying whether it was `agent`, `user` or
 `schema`. A refused statement leaves a row too.
 
-Who may query is decided in two places: `data:datasources:query` for the capability, and
-`datasource_grants` for the connections a restricted one admits. A grant goes to a person or to a
+Who may query is decided in one place: `datasource_grants`, for the connections a restricted one
+admits. A connection that is not restricted is open to anybody signed in. A grant goes to a person or to a
 group, is read back with names rather than uuids, and replaces the whole list rather than being
 added to and removed from — a page showing four names and a request saying "these four" is one
 decision.

@@ -31,7 +31,6 @@ import MessageActions from '../../components/MessageActions'
 import ArtifactsPanel, { type ArtifactTab } from '../../components/artifacts/ArtifactsPanel'
 import PagePicker from '../../components/artifacts/PagePicker'
 import DocumentEditor from '../../components/documents/DocumentEditor'
-import { useAuth } from '@console/state/auth'
 import { useShell } from '../shell/Shell'
 import { useToast } from '@console/state/toast'
 import type {
@@ -178,7 +177,6 @@ export function ChatPage() {
     artifactsExpanded,
     setArtifactsExpanded,
   } = useShell()
-  const { can } = useAuth()
   const { push } = useToast()
   const queryClient = useQueryClient()
 
@@ -1196,14 +1194,12 @@ export function ChatPage() {
                     <span className="wb-nav-row-title">{item.title}</span>
                     <span className="wb-nav-row-meta">{item.modelId}</span>
                   </button>
-                  {can('ai:conversations:delete') ? (
                     <IconButton
                       label={`${t('common.delete')} ${item.title}`}
                       onClick={() => deleteMutation.mutate(item)}
                     >
                       <TrashIcon size={13} />
                     </IconButton>
-                  ) : null}
                 </div>
                 ))}
                 {/* A line of the next page as the reader reaches it, rather than a button:

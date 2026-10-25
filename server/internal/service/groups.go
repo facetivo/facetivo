@@ -44,10 +44,10 @@ func (s *GroupService) Get(ctx context.Context, id string) (*domain.Group, error
 	return group, err
 }
 
+// Create is open to anybody signed in: a group is a place to put work, and the person who makes one
+// owns it. Requiring a capability here meant the deployment's first group had to wait for an
+// administrator — while creating a page or an agent never did.
 func (s *GroupService) Create(ctx context.Context, actor *domain.User, in CreateGroupInput) (*domain.Group, error) {
-	if err := s.assertCanManageGroups(ctx, actor, domain.PermGroupsCreate); err != nil {
-		return nil, err
-	}
 	name, fields := validateGroupName(in.Name)
 	description := strings.TrimSpace(in.Description)
 	if len([]rune(description)) > 200 {
@@ -57,7 +57,7 @@ func (s *GroupService) Create(ctx context.Context, actor *domain.User, in Create
 		return nil, httpx.ValidationError(fields)
 	}
 
-	group, err := s.store.CreateGroup(ctx, name, description)
+	group, err := s.store.CreateGroup(ctx, name, description, actor.ID)
 	if errors.Is(err, store.ErrGroupNameTaken) {
 		return nil, httpx.ValidationError(map[string]string{"name": "A group with this name already exists."})
 	}
@@ -74,10 +74,11 @@ func (s *GroupService) Create(ctx context.Context, actor *domain.User, in Create
 }
 
 func (s *GroupService) Update(ctx context.Context, actor *domain.User, id string, in UpdateGroupInput) (*domain.Group, error) {
-	if err := s.assertCanManageGroups(ctx, actor, domain.PermGroupsUpdate); err != nil {
+	group, err := s.Get(ctx, id)
+	if err != nil {
 		return nil, err
 	}
-	if _, err := s.Get(ctx, id); err != nil {
+	if err := s.assertCanManageGroup(ctx, actor, group, domain.PermGroupsUpdate); err != nil {
 		return nil, err
 	}
 
@@ -108,7 +109,7 @@ func (s *GroupService) Update(ctx context.Context, actor *domain.User, id string
 		in.ExpectedVersion = current.Version
 	}
 
-	group, err := s.store.UpdateGroup(ctx, id, in.Name, in.Description, in.ExpectedVersion)
+	group, err = s.store.UpdateGroup(ctx, id, in.Name, in.Description, in.ExpectedVersion)
 	if errors.Is(err, store.ErrGroupNameTaken) {
 		return nil, httpx.ValidationError(map[string]string{"name": "A group with this name already exists."})
 	}
@@ -126,11 +127,11 @@ func (s *GroupService) Update(ctx context.Context, actor *domain.User, id string
 }
 
 func (s *GroupService) Delete(ctx context.Context, actor *domain.User, id string, expectedVersion int64) error {
-	if err := s.assertCanManageGroups(ctx, actor, domain.PermGroupsDelete); err != nil {
-		return err
-	}
 	group, err := s.Get(ctx, id)
 	if err != nil {
+		return err
+	}
+	if err := s.assertCanManageGroup(ctx, actor, group, domain.PermGroupsDelete); err != nil {
 		return err
 	}
 	if expectedVersion == 0 {
@@ -159,10 +160,11 @@ func (s *GroupService) Members(ctx context.Context, id string) ([]domain.User, e
 }
 
 func (s *GroupService) AddMember(ctx context.Context, actor *domain.User, groupID, userID string) error {
-	if err := s.assertCanManageGroups(ctx, actor, domain.PermGroupsMembers); err != nil {
+	group, err := s.Get(ctx, groupID)
+	if err != nil {
 		return err
 	}
-	if _, err := s.Get(ctx, groupID); err != nil {
+	if err := s.assertCanManageGroup(ctx, actor, group, domain.PermGroupsMembers); err != nil {
 		return err
 	}
 	if _, err := s.store.GetByID(ctx, userID); err != nil {
@@ -182,7 +184,11 @@ func (s *GroupService) AddMember(ctx context.Context, actor *domain.User, groupI
 }
 
 func (s *GroupService) RemoveMember(ctx context.Context, actor *domain.User, groupID, userID string) error {
-	if err := s.assertCanManageGroups(ctx, actor, domain.PermGroupsMembers); err != nil {
+	group, err := s.Get(ctx, groupID)
+	if err != nil {
+		return err
+	}
+	if err := s.assertCanManageGroup(ctx, actor, group, domain.PermGroupsMembers); err != nil {
 		return err
 	}
 	if err := s.store.RemoveGroupMember(ctx, groupID, userID); err != nil {
@@ -197,6 +203,17 @@ func (s *GroupService) RemoveMember(ctx context.Context, actor *domain.User, gro
 
 func (s *GroupService) assertCanManageGroups(ctx context.Context, actor *domain.User, permission string) error {
 	return requireCapability(ctx, s.store, actor, permission)
+}
+
+// assertCanManageGroup is the same question about one group. Its creator decides who is in it —
+// that is the point of ownership here, because membership is what every access rule reads — and an
+// administrator decides for every group, including one whose creator has left (empty).
+func (s *GroupService) assertCanManageGroup(ctx context.Context, actor *domain.User,
+	group *domain.Group, permission string) error {
+	if group.CreatedBy != "" && group.CreatedBy == actor.ID {
+		return nil
+	}
+	return s.assertCanManageGroups(ctx, actor, permission)
 }
 
 func validateGroupName(raw string) (string, map[string]string) {

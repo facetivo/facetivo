@@ -32,9 +32,6 @@ func (s *MemoryService) List(ctx context.Context, actor *domain.User, query stri
 }
 
 func (s *MemoryService) Create(ctx context.Context, actor *domain.User, content, conversationID string) (*domain.Memory, error) {
-	if err := requireCapability(ctx, s.store, actor, domain.PermMemoriesWrite); err != nil {
-		return nil, err
-	}
 	trimmed, err := memoryText(content)
 	if err != nil {
 		return nil, err
@@ -43,9 +40,6 @@ func (s *MemoryService) Create(ctx context.Context, actor *domain.User, content,
 }
 
 func (s *MemoryService) Update(ctx context.Context, actor *domain.User, id, content string) (*domain.Memory, error) {
-	if err := requireCapability(ctx, s.store, actor, domain.PermMemoriesWrite); err != nil {
-		return nil, err
-	}
 	trimmed, err := memoryText(content)
 	if err != nil {
 		return nil, err
@@ -58,9 +52,6 @@ func (s *MemoryService) Update(ctx context.Context, actor *domain.User, id, cont
 }
 
 func (s *MemoryService) Delete(ctx context.Context, actor *domain.User, id string) error {
-	if err := requireCapability(ctx, s.store, actor, domain.PermMemoriesWrite); err != nil {
-		return err
-	}
 	err := s.store.DeleteMemory(ctx, actor.ID, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return httpx.ErrNotFound

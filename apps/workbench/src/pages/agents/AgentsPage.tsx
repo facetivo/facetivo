@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
-import { useAuth } from '@console/state/auth'
 import { useI18n } from '@console/i18n'
 import { localizedText } from '@console/lib/text'
 import { Button, Modal } from '@console/components/ui'
@@ -15,7 +14,6 @@ import { useShell } from '../shell/Shell'
 // states of one address, so the back button means what it looks like.
 export function AgentsPage() {
   const { t, locale } = useI18n()
-  const { can } = useAuth()
   const { agentId } = useParams()
   const navigate = useNavigate()
   const { toggleNav, setLeaveGate } = useShell()
@@ -91,7 +89,6 @@ export function AgentsPage() {
           loading={agentsQuery.isPending}
           activeId={agentId ?? null}
           creating={creating}
-          canCreate={can('ai:agents:create')}
           onSelect={openAgent}
           onNew={openNewAgent}
           onCollapse={toggleNav}
@@ -128,11 +125,9 @@ export function AgentsPage() {
             </span>
             <h1 className="ag-empty-title">{t('agents.landingTitle')}</h1>
             <p className="ag-empty-text">{t('agents.landingDescription')}</p>
-            {can('ai:agents:create') ? (
-              <Button variant="primary" icon={<PlusIcon size={14} />} onClick={openNewAgent}>
-                {t('agents.new')}
-              </Button>
-            ) : null}
+            <Button variant="primary" icon={<PlusIcon size={14} />} onClick={openNewAgent}>
+              {t('agents.new')}
+            </Button>
           </div>
         )}
       </main>
