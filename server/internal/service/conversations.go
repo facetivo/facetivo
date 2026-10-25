@@ -863,7 +863,6 @@ func (s *ConversationService) streamStep(ctx context.Context, client provider.Cl
 		return text, nil
 	}
 
-
 	result, streamErr := client.Stream(streamCtx, conversation.ModelID, messages, options,
 		func(delta provider.Delta) error {
 			// The working-out follows the answer's rule exactly: buffered, written down, and only
