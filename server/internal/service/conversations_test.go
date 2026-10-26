@@ -204,3 +204,25 @@ func TestACompleteExchangeIsSent(t *testing.T) {
 		t.Fatalf("a complete exchange was altered: calls=%d results=%d", calls, results)
 	}
 }
+
+// The name of a thread is what somebody called it: their first line, in one line, short enough
+// for a list to show.
+func TestATitleIsTheFirstLineOfWhatWasTyped(t *testing.T) {
+	cases := []struct{ said, want string }{
+		{"查一下昨天的消耗", "查一下昨天的消耗"},
+		{"查一下昨天的消耗\n再按媒体拆开", "查一下昨天的消耗"},
+		{"  多行   空白\n第二行", "多行 空白"},
+		{"", ""},
+		{"   \n  ", ""},
+	}
+	for _, one := range cases {
+		if got := tidyTitle(one.said); got != one.want {
+			t.Fatalf("title of %q = %q, want %q", one.said, got, one.want)
+		}
+	}
+
+	long := strings.Repeat("很长的一段话 ", 20)
+	if got := []rune(tidyTitle(long)); len(got) > 61 {
+		t.Fatalf("a long title was not cut: %d runes", len(got))
+	}
+}

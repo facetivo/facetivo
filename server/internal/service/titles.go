@@ -8,6 +8,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/httpx"
+	"github.com/facetivo/facetivo/server/internal/provider"
 	"github.com/facetivo/facetivo/server/internal/store"
 )
 
@@ -86,12 +87,12 @@ func (s *TitleService) Set(ctx context.Context, actor *domain.User, in TitleMode
 	return in, nil
 }
 
-// Name asks the configured model for a title, and answers "" when there is nothing to say: no model
-// configured, a model that has since been deleted, an upstream error, or an answer that trims to
-// nothing. Naming a thread is a convenience, so every one of those is a skipped line in the log
-// rather than a failed turn.
-func (s *TitleService) Name(ctx context.Context, first string, reply string) string {
-	if s == nil {
+// Name asks the configured model what to call a thread, from what the person typed. It runs beside
+// the turn rather than after it: a thread is named while its first answer is being written, not
+// once that answer is done, so the list is right by the time anybody looks at it. Every failure is
+// a skipped line in the log — a thread with no name is still a thread.
+func (s *TitleService) Name(ctx context.Context, said string) string {
+	if s == nil || strings.TrimSpace(said) == "" {
 		return ""
 	}
 	model, err := s.Get(ctx)
@@ -109,22 +110,23 @@ func (s *TitleService) Name(ctx context.Context, first string, reply string) str
 	}
 	client, err := s.providers.client(ctx, providerItem)
 	if err != nil {
-		httpx.Logger(ctx).Warn("could not build the title client",
+		httpx.Logger(ctx).Warn("could not reach the title provider",
 			"provider_id", model.ProviderID, "error", err)
 		return ""
 	}
-
-	prompt := titleInstruction + "\n\nUser: " + strings.TrimSpace(first)
-	if reply = strings.TrimSpace(reply); reply != "" {
-		prompt += "\n\nAssistant: " + truncateRunes(reply, 500)
-	}
-	answer, err := client.Chat(ctx, model.ModelID, prompt, 64)
+	var answer strings.Builder
+	_, err = client.Stream(ctx, model.ModelID, []provider.ChatMessage{
+		{Role: "system", Content: titleInstruction},
+		{Role: "user", Content: said},
+	}, provider.ChatOptions{MaxTokens: 64}, func(delta provider.Delta) error {
+		answer.WriteString(delta.Text)
+		return nil
+	})
 	if err != nil {
-		httpx.Logger(ctx).Warn("the title model did not answer",
-			"provider_id", model.ProviderID, "model_id", model.ModelID, "error", err)
+		httpx.Logger(ctx).Warn("the title model did not answer", "provider_id", model.ProviderID, "error", err)
 		return ""
 	}
-	return tidyTitle(answer)
+	return tidyTitle(answer.String())
 }
 
 // tidyTitle keeps the first line and drops what models add around it. What is left is capped by
@@ -134,7 +136,9 @@ func tidyTitle(answer string) string {
 	if index := strings.IndexByte(title, '\n'); index >= 0 {
 		title = title[:index]
 	}
-	title = strings.TrimSpace(title)
+	// A title is one line a list can hold: runs of spaces inside it are not part of what anybody
+	// said, they are how they typed it.
+	title = strings.Join(strings.Fields(title), " ")
 	for _, prefix := range []string{"Title:", "title:", "标题：", "标题:"} {
 		title = strings.TrimPrefix(title, prefix)
 	}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -166,7 +167,16 @@ func (a *API) streamTurn(w http.ResponseWriter, r *http.Request,
 		flusher.Flush()
 	}
 
+	// A title is written from its own goroutine, which can outlive the turn: a frame for a stream
+	// that has already been answered is not an error, it is just late.
+	var streaming atomic.Bool
+	streaming.Store(true)
+	defer streaming.Store(false)
+
 	send := func(event string, payload any) {
+		if !streaming.Load() {
+			return
+		}
 		data, err := json.Marshal(payload)
 		if err != nil {
 			return
@@ -203,6 +213,10 @@ func (a *API) streamTurn(w http.ResponseWriter, r *http.Request,
 		// reason, the second hands over the summary so the seam can be drawn without waiting
 		// for the end of the turn — and says `null` when there is no summary, because the
 		// attempt is over either way.
+		if event.Title != "" {
+			send("title", map[string]string{"title": event.Title})
+			return nil
+		}
 		switch event.Compaction {
 		case service.CompactionStarted:
 			send("compacting", struct{}{})

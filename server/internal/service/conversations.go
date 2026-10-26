@@ -20,15 +20,15 @@ import (
 // ConversationService owns workbench threads. Access is by ownership, not by
 // capability: a thread belongs to the person who started it.
 type ConversationService struct {
+	// titles names a thread from its first message. Optional: a build without it keeps the name
+	// the thread was opened with.
+	titles    *TitleService
 	store     *store.Store
 	providers *ProviderService
 	tools     *ToolRegistry
 	// presets is what a conversation may install into its own prompt. Optional: a build without them
 	// runs every conversation on the agent's instructions alone.
 	presets *PresetService
-	// titles is who names a thread after its first exchange. Optional: a build without it keeps the
-	// title the thread was opened with.
-	titles *TitleService
 }
 
 func NewConversationService(s *store.Store, providers *ProviderService,
@@ -39,17 +39,16 @@ func NewConversationService(s *store.Store, providers *ProviderService,
 	return &ConversationService{store: s, providers: providers, tools: tools}
 }
 
+// WithTitles is how the composition root says this build names threads.
+func (s *ConversationService) WithTitles(titles *TitleService) *ConversationService {
+	s.titles = titles
+	return s
+}
+
 // WithPresets is how the composition root says this build has presets. Separate from the constructor
 // because every existing caller — tests included — is a build where a conversation has none.
 func (s *ConversationService) WithPresets(presets *PresetService) *ConversationService {
 	s.presets = presets
-	return s
-}
-
-// WithTitles is how the composition root says this build names threads. Separate from the
-// constructor for the same reason as presets: every existing caller is a build where it does not.
-func (s *ConversationService) WithTitles(titles *TitleService) *ConversationService {
-	s.titles = titles
 	return s
 }
 
@@ -510,6 +509,10 @@ func (s *ConversationService) Send(ctx context.Context, actor *domain.User, id, 
 	if err != nil {
 		return nil, err
 	}
+	// Beside the request, not after it: the title model reads the same first message while the
+	// answer is being written, so the list is named by the time anybody looks at it and the turn
+	// never waits for a line of chrome.
+	s.nameConversation(ctx, conversation, content, emit)
 
 	providerItem, err := s.providers.Get(ctx, conversation.Provider)
 	if err != nil {
@@ -535,10 +538,6 @@ func (s *ConversationService) Send(ctx context.Context, actor *domain.User, id, 
 	if err != nil {
 		return nil, err
 	}
-	// After the turn, not during it: a title is a convenience and the answer is what the reader is
-	// waiting for. Only a thread that still carries the name it was opened with is renamed, so a
-	// person who typed a title keeps it.
-	s.nameConversation(ctx, conversation, content, reply)
 	return reply, nil
 }
 
@@ -546,21 +545,34 @@ func (s *ConversationService) Send(ctx context.Context, actor *domain.User, id, 
 // names it.
 const defaultConversationTitle = "New conversation"
 
-// nameConversation asks the configured model what to call this thread and writes the answer. Every
-// failure is a warn: the turn has already succeeded, and a thread without a name is still usable.
-func (s *ConversationService) nameConversation(ctx context.Context, conversation *domain.Conversation,
-	first string, reply *domain.Message) {
-	if s.titles == nil || !untitled(conversation) {
+// nameConversation writes what the person called this thread: the first line of what they typed,
+// trimmed and cut to something a sidebar can hold. A failure is a warn — the turn is what matters,
+// and a thread is usable under the name it was opened with.
+func (s *ConversationService) nameConversation(ctx context.Context,
+	conversation *domain.Conversation, said string, emit func(Event) error) {
+	if s.titles == nil || !untitled(conversation) || strings.TrimSpace(said) == "" {
 		return
 	}
-	title := s.titles.Name(ctx, first, reply.Content)
-	if title == "" {
-		return
-	}
-	if err := s.store.SetConversationTitle(ctx, conversation.ID, title); err != nil {
-		httpx.Logger(ctx).Warn("could not name the conversation",
-			"conversation_id", conversation.ID, "error", err)
-	}
+	// Its own life: the client walking away from the answer is no reason to lose the name, and the
+	// turn is not held up by a model that is only writing one line.
+	naming, done := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	go func() {
+		defer done()
+		title := s.titles.Name(naming, said)
+		if title == "" {
+			return
+		}
+		if err := s.store.SetConversationTitle(naming, conversation.ID, title); err != nil {
+			httpx.Logger(ctx).Warn("could not name the conversation",
+				"conversation_id", conversation.ID, "error", err)
+			return
+		}
+		// Said out loud so the list is renamed now rather than at the next refetch. A client that
+		// has already gone is not an error: nobody is listening, and the name is written.
+		if emit != nil {
+			_ = emit(Event{Title: title})
+		}
+	}()
 }
 
 // untitled reports whether the title is still the one the thread was created with: the placeholder,
@@ -619,6 +631,9 @@ type Event struct {
 	Step int
 	// Summary is the row, once one exists. Nil on a compaction that produced nothing.
 	Summary *domain.Message
+	// Title is the thread's name, once the title model has written one. It arrives while the
+	// answer is still being written, which is the point: the list is named before anybody looks.
+	Title string
 }
 
 type CompactionPhase int
