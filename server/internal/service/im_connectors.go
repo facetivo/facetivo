@@ -23,16 +23,17 @@ import (
 const wecomSocketURL = "wss://openws.work.weixin.qq.com"
 
 type IMConnectorInput struct {
-	Kind         string   `json:"kind"`
-	Name         string   `json:"name"`
-	BotID        string   `json:"botId"`
-	Secret       string   `json:"secret"`
-	WebhookURL   string   `json:"webhookUrl"`
-	AgentID      string   `json:"agentId"`
-	AllowedUsers []string `json:"allowedUsers"`
-	AllowedChats []string `json:"allowedChats"`
-	MentionName  string   `json:"mentionName"`
-	Enabled      *bool    `json:"enabled"`
+	Kind         string             `json:"kind"`
+	Name         string             `json:"name"`
+	BotID        string             `json:"botId"`
+	Secret       string             `json:"secret"`
+	WebhookURL   string             `json:"webhookUrl"`
+	Headers      *map[string]string `json:"headers"`
+	AgentID      string             `json:"agentId"`
+	AllowedUsers []string           `json:"allowedUsers"`
+	AllowedChats []string           `json:"allowedChats"`
+	MentionName  string             `json:"mentionName"`
+	Enabled      *bool              `json:"enabled"`
 }
 type runningConnector struct {
 	updatedAt time.Time
@@ -78,14 +79,17 @@ func (s *IMConnectorService) Save(ctx context.Context, actor *domain.User, id st
 	if in.Kind == "" {
 		in.Kind = "wecom"
 	}
-	if in.Kind != "wecom" && in.Kind != "wecom_webhook" {
-		return nil, httpx.ValidationError(map[string]string{"kind": "Choose a supported WeCom connection type."})
+	if in.Kind != "wecom" && in.Kind != "wecom_webhook" && in.Kind != "custom_webhook" {
+		return nil, httpx.ValidationError(map[string]string{"kind": "Choose a supported connection type."})
 	}
 	if prev != nil && prev.Kind != in.Kind {
 		return nil, httpx.ValidationError(map[string]string{"kind": "Connection type cannot be changed; create a new connection."})
 	}
 	if in.Kind == "wecom_webhook" {
 		return s.saveWebhook(ctx, actor, prev, in)
+	}
+	if in.Kind == "custom_webhook" {
+		return s.saveCustomWebhook(ctx, actor, prev, in)
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	in.BotID = strings.TrimSpace(in.BotID)
@@ -243,7 +247,7 @@ func (s *IMConnectorService) sync(ctx context.Context) {
 	}
 	want := map[string]domain.IMConnector{}
 	for _, item := range items {
-		if item.Kind == "wecom" || item.Kind == "wecom_webhook" {
+		if item.Kind == "wecom" || item.Kind == "wecom_webhook" || item.Kind == "custom_webhook" {
 			want[item.ID] = item
 		}
 	}
@@ -298,6 +302,13 @@ func (s *IMConnectorService) serve(ctx context.Context, c domain.IMConnector) {
 	}
 	if c.Kind == "wecom_webhook" {
 		s.deliverWebhook(ctx, c, credential)
+		return
+	}
+	if c.Kind == "custom_webhook" {
+		s.deliverCustomWebhook(ctx, c, credential)
+		return
+	}
+	if c.Kind != "wecom" {
 		return
 	}
 	delay := time.Second

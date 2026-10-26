@@ -7,25 +7,24 @@ import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n/locales'
 import { localizedText } from '@console/lib/text'
 import { Button, Field, Input, Select } from '@console/components/ui'
-import { CheckIcon, ChevronDownIcon, ConnectorIcon, MailIcon, PlusIcon, SendIcon, WeComIcon, WebhookIcon, WorkbenchIcon } from '@console/components/icons'
+import { CheckIcon, ChevronDownIcon, ConnectorIcon, PlusIcon, SendIcon, WeComIcon, WebhookIcon, WorkbenchIcon } from '@console/components/icons'
 import type { IMConnectorInput } from '@console/types'
 import { useShell } from '../shell/Shell'
 
 type ConnectorKind = IMConnectorInput['kind']
-type ChannelId = 'wecom' | 'slack' | 'email' | 'custom_webhook'
+type ChannelId = 'wecom' | 'custom_webhook'
 type ConnectorChoice = { icon: typeof ConnectorIcon; title: MessageKey; description: MessageKey }
 type ChannelChoice = ConnectorChoice & { id: ChannelId; kinds: readonly ConnectorKind[] }
 type KindChoice = ConnectorChoice & { kind: ConnectorKind }
 
 const channels: readonly ChannelChoice[] = [
   { id: 'wecom', kinds: ['wecom', 'wecom_webhook'], icon: WeComIcon, title: 'connector.channel.wecom', description: 'connector.channel.wecomHint' },
-  { id: 'slack', kinds: [], icon: WorkbenchIcon, title: 'connector.channel.slack', description: 'connector.channel.slackHint' },
-  { id: 'email', kinds: [], icon: MailIcon, title: 'connector.channel.email', description: 'connector.channel.emailHint' },
-  { id: 'custom_webhook', kinds: [], icon: WebhookIcon, title: 'connector.channel.customWebhook', description: 'connector.channel.customWebhookHint' },
+  { id: 'custom_webhook', kinds: ['custom_webhook'], icon: WebhookIcon, title: 'connector.channel.customWebhook', description: 'connector.channel.customWebhookHint' },
 ]
 const connectionTypes: readonly KindChoice[] = [
   { kind: 'wecom', icon: WorkbenchIcon, title: 'connector.kind.bot', description: 'connector.kind.botHint' },
   { kind: 'wecom_webhook', icon: SendIcon, title: 'connector.kind.webhook', description: 'connector.kind.webhookHint' },
+  { kind: 'custom_webhook', icon: WebhookIcon, title: 'connector.kind.customWebhook', description: 'connector.kind.customWebhookHint' },
 ]
 
 const blank = (): IMConnectorInput => ({ kind: 'wecom', name: '', botId: '', secret: '', webhookUrl: '', agentId: '', allowedUsers: [], allowedChats: [], mentionName: '', enabled: true })
@@ -45,6 +44,7 @@ export function ConnectorsPage() {
   const [channelId, setChannelId] = useState<ChannelId | null>(null)
   const [selectedKind, setSelectedKind] = useState<ConnectorKind | null>(null)
   const [usersText, setUsersText] = useState('')
+  const [headersText, setHeadersText] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   useEffect(() => {
@@ -53,6 +53,7 @@ export function ConnectorsPage() {
     setChannelId(current ? channels.find((channel) => channel.kinds.includes(current.kind))?.id ?? null : null)
     setSelectedKind(current?.kind ?? null)
     setUsersText((current?.allowedUsers ?? []).join('\n'))
+    setHeadersText('')
     setError('')
   }, [current?.id, current?.updatedAt, connectorId])
   const patch = <K extends keyof IMConnectorInput>(key: K, value: IMConnectorInput[K]) =>
@@ -63,6 +64,7 @@ export function ConnectorsPage() {
     setSelectedKind(null)
     setDraft(blank())
     setUsersText('')
+    setHeadersText('')
     setError('')
   }
   const chooseKind = (kind: ConnectorKind) => {
@@ -70,6 +72,7 @@ export function ConnectorsPage() {
     setSelectedKind(kind)
     setDraft({ ...blank(), kind })
     setUsersText('')
+    setHeadersText('')
     setError('')
   }
   const visibleKind = current?.kind ?? selectedKind
@@ -78,6 +81,14 @@ export function ConnectorsPage() {
     event.preventDefault(); setSaving(true); setError('')
     const payload = { ...draft, allowedUsers: usersText.split(/[\s,，]+/).map((v) => v.trim()).filter(Boolean) }
     try {
+      if (draft.kind === 'custom_webhook' && headersText.trim()) {
+        const parsed: unknown = JSON.parse(headersText)
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+          !Object.values(parsed).every((v) => typeof v === 'string')) {
+          throw new Error(t('connector.customHeadersError'))
+        }
+        payload.headers = parsed as Record<string, string>
+      }
       const saved = current ? await api.updateIMConnector(current.id, payload) : await api.createIMConnector(payload)
       await queryClient.invalidateQueries({ queryKey: ['im-connectors'] })
       navigate(`/connectors/${saved.connector.id}`, { replace: true })
@@ -100,7 +111,7 @@ export function ConnectorsPage() {
       <div className="wb-panel-scroll ag-list">
         {(connectors.data?.items ?? []).map((c) => <button key={c.id} type="button" className={`ag-row${c.id === connectorId ? ' ag-row-active' : ''}`} onClick={() => select(c.id)}>
           <span className="ag-row-icon"><ConnectorIcon size={16} /></span>
-          <span className="ag-row-text"><span className="ag-row-name">{c.name}</span><span className="ag-row-meta">{t(c.kind === 'wecom' ? 'connector.kind.bot' : 'connector.kind.webhook')} · {t(`connector.status.${c.status}`)}</span></span>
+          <span className="ag-row-text"><span className="ag-row-name">{c.name}</span><span className="ag-row-meta">{t(c.kind === 'wecom' ? 'connector.kind.bot' : c.kind === 'custom_webhook' ? 'connector.kind.customWebhook' : 'connector.kind.webhook')} · {t(`connector.status.${c.status}`)}</span></span>
         </button>)}
         {!connectors.isPending && !connectors.data?.items.length && <p className="wb-nav-empty">{t('connector.empty')}</p>}
       </div>
@@ -122,15 +133,13 @@ export function ConnectorsPage() {
             <div className="connector-channel-grid" role="group" aria-label={t('connector.channel')}>
               {channels.map((channel) => {
                 const Icon = channel.icon
-                const available = channel.kinds.length > 0
                 const selected = selectedChannel === channel.id
                 return <button key={channel.id} className={`connector-choice${selected ? ' connector-choice-selected' : ''}`}
-                  type="button" disabled={!!current || !available} aria-pressed={selected} onClick={() => chooseChannel(channel)}>
+                  type="button" disabled={!!current} aria-pressed={selected} onClick={() => chooseChannel(channel)}>
                   <span className="connector-choice-icon"><Icon size={23} /></span>
                   {selected && <span className="connector-choice-check"><CheckIcon size={12} /></span>}
                   <span className="connector-choice-title">{t(channel.title)}</span>
                   <span className="connector-choice-description">{t(channel.description)}</span>
-                  {!available && <span className="connector-choice-badge">{t('connector.comingSoon')}</span>}
                 </button>
               })}
             </div>
@@ -184,12 +193,20 @@ export function ConnectorsPage() {
               </div>
             </Field>
             <div className="automation-warning">{t('connector.security')}</div>
-          </> : <>
+          </> : draft.kind === 'wecom_webhook' ? <>
             <Field label={t('connector.webhookUrl')} htmlFor="connector-webhook-url" hint={current ? t('connector.webhookKeep') : t('connector.webhookHint')}>
               <Input id="connector-webhook-url" type="password" required={!current} value={draft.webhookUrl} onChange={(e) => patch('webhookUrl', e.target.value)}
                 autoComplete="new-password" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…" /></Field>
             <a className="automation-link" href="https://open.work.weixin.qq.com/help2/pc/14931" target="_blank" rel="noopener noreferrer">{t('connector.webhookDocs')}</a>
             <div className="automation-warning">{t('connector.webhookLimit')}</div>
+          </> : <>
+            <Field label={t('connector.customUrl')} htmlFor="connector-custom-url" hint={current ? t('connector.customUrlKeep') : t('connector.customUrlHint')}>
+              <Input id="connector-custom-url" type="password" required={!current} maxLength={2048} value={draft.webhookUrl}
+                onChange={(e) => patch('webhookUrl', e.target.value)} autoComplete="new-password" placeholder="https://hooks.example.com/facetivo" /></Field>
+            <Field label={t('connector.customHeaders')} htmlFor="connector-custom-headers" hint={t('connector.customHeadersHint')}>
+              <textarea id="connector-custom-headers" className="input automation-textarea" rows={3} spellCheck={false}
+                value={headersText} onChange={(e) => setHeadersText(e.target.value)} placeholder='{"Authorization":"Bearer …"}' /></Field>
+            <div className="automation-warning">{t('connector.customFormat')}</div>
           </>}
           <label className="automation-check"><input type="checkbox" checked={draft.enabled} onChange={(e) => patch('enabled', e.target.checked)} />{t(draft.kind === 'wecom' ? 'connector.enabled' : 'connector.webhookEnabled')}</label>
           {error && <p className="automation-error" role="alert">{error}</p>}

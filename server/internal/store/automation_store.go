@@ -283,7 +283,7 @@ func (s *Store) SaveConnector(ctx context.Context, c domain.IMConnector, sealed 
 		c.ID = newID()
 	}
 	status := "disconnected"
-	if c.Kind == "wecom_webhook" && c.Enabled {
+	if (c.Kind == "wecom_webhook" || c.Kind == "custom_webhook") && c.Enabled {
 		status = "ready"
 	}
 	if len(sealed) == 0 {

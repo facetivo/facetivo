@@ -77,7 +77,7 @@ func (s *Store) RevokeIMDeliveries(ctx context.Context, connectorID string) erro
  SET delivery_status='failed',delivery_error='Recipient or group is no longer approved',delivery_next_attempt_at=NULL,delivery_claimed_until=NULL
  FROM im_connectors c WHERE c.id=$1 AND r.delivery_connector_id=c.id
  AND r.delivery_status IN ('pending','sending')
- AND NOT (c.kind='wecom_webhook' AND r.delivery_chat_type='webhook' AND r.delivery_chat_id=''
+ AND NOT (c.kind IN ('wecom_webhook','custom_webhook') AND r.delivery_chat_type='webhook' AND r.delivery_chat_id=''
  OR c.kind='wecom' AND (r.delivery_chat_type='single' AND c.allowed_users ? r.delivery_chat_id
  OR r.delivery_chat_type='group' AND c.allowed_chats ? r.delivery_chat_id))`, connectorID)
 	return err
@@ -103,7 +103,7 @@ func (s *Store) ClaimDelivery(ctx context.Context, connectorID string) (*IMDeliv
  WHERE c.id=$1 AND c.enabled
  AND (r.delivery_status='pending' AND (r.delivery_next_attempt_at IS NULL OR r.delivery_next_attempt_at<=now())
    OR r.delivery_status='sending' AND r.delivery_claimed_until<now())
- AND (c.kind='wecom_webhook' AND r.delivery_chat_type='webhook' AND r.delivery_chat_id=''
+ AND (c.kind IN ('wecom_webhook','custom_webhook') AND r.delivery_chat_type='webhook' AND r.delivery_chat_id=''
    OR c.kind='wecom' AND r.delivery_chat_id<>''
    AND EXISTS(SELECT 1 FROM im_destinations dest WHERE dest.connector_id=c.id AND dest.chat_type=r.delivery_chat_type AND dest.chat_id=r.delivery_chat_id)
    AND (r.delivery_chat_type='single' AND c.allowed_users ? r.delivery_chat_id
