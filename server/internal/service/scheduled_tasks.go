@@ -181,9 +181,9 @@ func (s *ScheduledTaskService) Save(ctx context.Context, actor *domain.User, id 
 				fields["notifyConnectorId"] = "Enable the connector first."
 			}
 			switch connector.Kind {
-			case "wecom_webhook":
+			case "wecom_webhook", "custom_webhook":
 				if in.NotifyChatType != "webhook" || in.NotifyChatID != "" {
-					fields["notifyChatId"] = "Message push sends to its configured group; no conversation is needed."
+					fields["notifyChatId"] = "Webhooks send to their configured endpoint; no conversation is needed."
 				} else {
 					in.NotifyChatID = ""
 				}

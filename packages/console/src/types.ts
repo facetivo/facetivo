@@ -944,11 +944,12 @@ export interface ScheduledTaskRun {
 }
 
 export interface IMConnectorInput {
-  kind: 'wecom' | 'wecom_webhook'
+  kind: 'wecom' | 'wecom_webhook' | 'custom_webhook'
   name: string
   botId: string
   secret: string
   webhookUrl: string
+  headers?: Record<string, string>
   agentId: string
   allowedUsers: string[]
   allowedChats: string[]
@@ -962,7 +963,7 @@ export interface IMDestination {
   lastSeenAt: string
 }
 
-export interface IMConnector extends Omit<IMConnectorInput, 'secret' | 'webhookUrl'> {
+export interface IMConnector extends Omit<IMConnectorInput, 'secret' | 'webhookUrl' | 'headers'> {
   id: string
   ownerId: string
   secretHint: string

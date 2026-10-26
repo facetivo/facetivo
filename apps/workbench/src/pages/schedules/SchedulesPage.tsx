@@ -196,20 +196,21 @@ export function SchedulesPage() {
               <Field label={t('schedule.minute')} htmlFor="schedule-minute"><Input id="schedule-minute" type="number" min={0} max={59} required value={draft.minute} onChange={(e) => patch('minute', Number(e.target.value))} /></Field></div>
           </>}
           <div className="automation-divider"><span>{t('schedule.notify')}</span></div>
-          <p className="automation-hint">{selectedConnector?.kind === 'wecom_webhook' ? t('schedule.webhookTargetHint') : t('schedule.notifyHint')}</p>
+          <p className="automation-hint">{selectedConnector?.kind === 'custom_webhook' ? t('schedule.customWebhookHint') : selectedConnector?.kind === 'wecom_webhook' ? t('schedule.webhookTargetHint') : t('schedule.notifyHint')}</p>
           <Field label={t('schedule.notifyBot')} htmlFor="schedule-notify-bot">
             <Select id="schedule-notify-bot" value={draft.notifyConnectorId} onChange={(e) => {
               const chosen = connectors.data?.items.find((c) => c.id === e.target.value)
-              setDraft((prev) => ({ ...prev, notifyConnectorId: e.target.value, notifyChatId: '', notifyChatType: chosen?.kind === 'wecom_webhook' ? 'webhook' : 'single' }))
+              setDraft((prev) => ({ ...prev, notifyConnectorId: e.target.value, notifyChatId: '', notifyChatType: chosen?.kind === 'wecom_webhook' || chosen?.kind === 'custom_webhook' ? 'webhook' : 'single' }))
             }}>
               <option value="">{t('schedule.noNotify')}</option>
               {(connectors.data?.items ?? []).filter((c) => c.enabled).map((c) => <option key={c.id} value={c.id}>
-                {c.name} · {t(c.kind === 'wecom' ? 'connector.kind.bot' : 'connector.kind.webhook')}
+                {c.name} · {t(c.kind === 'wecom' ? 'connector.kind.bot' : c.kind === 'custom_webhook' ? 'connector.kind.customWebhook' : 'connector.kind.webhook')}
               </option>)}
             </Select>
           </Field>
           {(connectors.data?.items.length ?? 0) === 0 && <Link className="automation-link" to="/connectors/new">{t('schedule.setupConnector')}</Link>}
           {draft.notifyConnectorId && selectedConnector?.kind === 'wecom_webhook' && <p className="automation-warning">{t('schedule.webhookWarning')}</p>}
+          {draft.notifyConnectorId && selectedConnector?.kind === 'custom_webhook' && <p className="automation-warning">{t('schedule.customWebhookWarning')}</p>}
           {draft.notifyConnectorId && selectedConnector?.kind === 'wecom' && <div className="automation-row">
             <Field label={t('schedule.notifyType')} htmlFor="schedule-notify-type"><Select id="schedule-notify-type" value={draft.notifyChatType} onChange={(e) => setDraft((prev) => ({ ...prev, notifyChatType: e.target.value as 'single' | 'group', notifyChatId: '' }))}>
               <option value="single">{t('schedule.direct')}</option><option value="group">{t('schedule.groupChat')}</option>
