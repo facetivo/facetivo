@@ -11,6 +11,7 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   ClockIcon,
+  ConnectorIcon,
   KeyIcon,
   LogOutIcon,
   NotePenIcon,
@@ -195,7 +196,7 @@ export function Shell() {
             </button>
             <button type="button" className="wb-rail-btn" aria-label={t('connector.title')}
               aria-pressed={section === 'connectors'} onClick={() => go('/connectors')}>
-              <RobotIcon size={18} />
+              <ConnectorIcon size={18} />
             </button>
           </div>
           <div className="wb-rail-bottom">
