@@ -203,29 +203,25 @@ func text(value any) string {
 // who are already trusted with the connection — which is the one thing it exists to avoid.
 func (s *DataSourceService) connect(ctx context.Context, actor *domain.User,
 	slug string) (*domain.DataSource, *sql.DB, error) {
-	if err := requireCapability(ctx, s.store, actor, domain.PermDataSourcesQuery); err != nil {
-		return nil, nil, err
-	}
 	return s.openConnection(ctx, actor, slug, true)
 }
 
-// open resolves a connection and decides who may use it, without deciding whether this person may
-// write SQL of their own. A dataset asks through here: the connection is still the connection —
-// switched on, and granted to them if it is restricted — but the capability to run arbitrary
-// statements is not what a question about a described table needs.
-// A dataset opens through here: the connection must be switched on, and nothing else. Which people
-// may use a connection is that connection's own list, about raw SQL and about the shape of a
-// database; which people may ask a dataset is the dataset's — its columns, its measures, its grants.
-// The dataset is the narrower thing, so a person granted it does not owe the connection's list as
-// well: asking for both would mean the semantic layer could only be handed to people already
-// trusted with the whole connection, which is the one thing it exists to avoid.
+// open resolves a connection for somebody asking through a dataset: switched on, and nothing else.
+//
+// Two axes decide who may read a row, and they are deliberately not the same list. Who may use a
+// connection is the connection's business — that list is about raw SQL and about the shape of a
+// database. Who may ask a dataset is the dataset's: its columns, its measures, its grants. A dataset
+// is the narrower thing, so a person granted it does not need the connection's list as well — asking
+// for both would mean the semantic layer could only be handed to people already trusted with the
+// whole connection, which is the one thing it exists to avoid.
 func (s *DataSourceService) open(ctx context.Context, actor *domain.User,
 	slug string) (*domain.DataSource, *sql.DB, error) {
 	return s.openConnection(ctx, actor, slug, false)
 }
 
-// openConnection is the one place a connection is opened. `granted` says the caller came through the
-// connection's own door — an ad-hoc statement, a schema read — and therefore owes its grant list.
+// openConnection is the one place a connection is opened. `granted` says whether the caller is
+// coming through the connection's own door — an ad-hoc statement, a schema read — and therefore owes
+// the connection's grant list; a dataset does not.
 func (s *DataSourceService) openConnection(ctx context.Context, actor *domain.User,
 	slug string, granted bool) (*domain.DataSource, *sql.DB, error) {
 	item, err := s.store.DataSourceBySlug(ctx, strings.TrimSpace(slug))
@@ -335,9 +331,6 @@ func (s *DataSourceService) execute(ctx context.Context, actor *domain.User, con
 // connection the call would then be refused is worse than no list.
 func (s *DataSourceService) Reachable(ctx context.Context,
 	actor *domain.User) ([]domain.DataSourceSummary, error) {
-	if err := requireCapability(ctx, s.store, actor, domain.PermDataSourcesQuery); err != nil {
-		return nil, err
-	}
 	return s.store.ReachableDataSources(ctx, actor.ID)
 }
 
