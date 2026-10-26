@@ -14,7 +14,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/store"
 )
 
-var dataSourceSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$`)
+var dataSourceSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,38}[a-z0-9]$`)
 
 // maxParams caps the escape hatch. It is a JSON column of driver options, not a
 // configuration language: twenty knobs is already more than anyone should need.
@@ -402,7 +402,7 @@ func (s *DataSourceService) validate(fields map[string]string, next *store.DataS
 	case next.Slug == "":
 		fields["slug"] = "A slug is required."
 	case !dataSourceSlugPattern.MatchString(next.Slug):
-		fields["slug"] = "Use 3-40 characters: lowercase letters, digits and dashes."
+		fields["slug"] = "Use 3-40 characters: lowercase letters, digits, dots, dashes and underscores."
 	}
 	switch {
 	case next.Name == "":

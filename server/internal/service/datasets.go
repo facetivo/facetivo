@@ -21,7 +21,7 @@ var datasetNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 
 // A slug usually comes from a table name, and table names carry underscores: `orders_2024` is a
 // slug. Datasource and provider slugs stay dash-only — those are typed, not derived.
-var datasetSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,38}[a-z0-9]$`)
+var datasetSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,38}[a-z0-9]$`)
 
 // maxDatasetLabelRunes is how long a display name may be. A header is a word or two, and the
 // sentence explaining a column is the description — the two are different fields because they are
@@ -358,7 +358,7 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (store.Da
 	fields := map[string]string{}
 	slug := strings.TrimSpace(in.Slug)
 	if !datasetSlugPattern.MatchString(slug) {
-		fields["slug"] = "Three to forty characters: lowercase letters, digits, dashes and underscores."
+		fields["slug"] = "Three to forty characters: lowercase letters, digits, dots, dashes and underscores."
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
