@@ -103,7 +103,7 @@ func resolveWith(t *testing.T, engine datasource.Engine, byslug map[string]*doma
 		}
 		return nil, fmt.Errorf("no dataset named %q", slug)
 	}
-	asked, _, fields := found.resolveQuestion(context.Background(), &domain.User{}, &q, nil, written, 1,
+	asked, fields := found.resolveQuestion(context.Background(), &domain.User{}, &q, nil, written, 1,
 		nil, newScope())
 	if len(fields) > 0 {
 		return "", fields

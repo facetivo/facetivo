@@ -34,15 +34,14 @@ const sourceDataset = "dataset"
 // askedQuestion is a question that has passed every check and been written as its source would read
 // it, but has not been run.
 //
-// It exists so that a range renders one question once per slice without resolving it again, and so
-// that what a run executed is exactly what was resolved — a window bolted onto a statement somebody
-// else wrote is a way to answer a different question than the one that was checked.
+// It exists so that what a run executed is exactly what was resolved: a condition bolted onto a
+// statement somebody else wrote is a way to answer a different question than the one that was
+// checked.
 type askedQuestion struct {
 	dataset *domain.Dataset
 	source  *domain.DataSource
 	written dialect.Dialect
 	query   dialect.Asked
-	axis    *axis
 	// scope is what this question was resolved against: every dataset it read, at the version that
 	// was current. The same text over different definitions is not the same question, and this is how
 	// that is written down — the answer cache lives a minute and can afford to forget it, a slice
@@ -133,12 +132,12 @@ func (s *DatasetService) prepare(ctx context.Context, actor *domain.User,
 	if question.From.Dataset == "" {
 		seed = nil
 	}
-	asked, axis, fields := s.resolveQuestion(ctx, actor, &question, seed, written, 1, nil, scope)
+	asked, fields := s.resolveQuestion(ctx, actor, &question, seed, written, 1, nil, scope)
 	if len(fields) > 0 {
 		return nil, httpx.ValidationError(fields)
 	}
 	return &askedQuestion{
-		dataset: item, source: source, written: written, query: asked, axis: axis,
+		dataset: item, source: source, written: written, query: asked,
 		scope: scope.key(),
 	}, nil
 }
@@ -290,9 +289,6 @@ type resolver struct {
 	sources map[string]map[string]name
 	own     string
 	outer   *resolver
-	// axis is what this question declared a range may be cut along. Only the question that is asked
-	// can have one: a question nested inside it reads a window, it does not define one.
-	axis *axis
 	// scope is where every dataset this question read is recorded, shared with the questions nested
 	// inside it so that the outer question knows everything the answer depended on.
 	scope *scopeSet
@@ -324,26 +320,26 @@ const (
 
 func (s *DatasetService) resolveQuestion(ctx context.Context, actor *domain.User, question *domain.Question,
 	item *domain.Dataset, written dialect.Dialect, depth int,
-	outer *resolver, scope *scopeSet) (dialect.Asked, *axis, map[string]string) {
+	outer *resolver, scope *scopeSet) (dialect.Asked, map[string]string) {
 	fields := map[string]string{}
 	if depth > askMaxDepth {
-		return dialect.Asked{}, nil, map[string]string{"": "this question is written out of too many others"}
+		return dialect.Asked{}, map[string]string{"": "this question is written out of too many others"}
 	}
 	// A question may start from another question rather than from a dataset: what that one selects
 	// stands where a table would, and the name it is read under is the one this question gave it.
 	var nested *dialect.Asked
 	if item == nil {
 		if question.From.Query != nil {
-			inner, _, innerFields := s.resolveQuestion(ctx, actor, question.From.Query, nil,
+			inner, innerFields := s.resolveQuestion(ctx, actor, question.From.Query, nil,
 				written, depth+1, nil, scope)
 			if len(innerFields) > 0 {
-				return dialect.Asked{}, nil, atSource(innerFields)
+				return dialect.Asked{}, atSource(innerFields)
 			}
 			nested = &inner
 		} else {
 			loaded, err := s.reach(ctx, actor, question.From.Dataset)
 			if err != nil {
-				return dialect.Asked{}, nil, map[string]string{"from": err.Error()}
+				return dialect.Asked{}, map[string]string{"from": err.Error()}
 			}
 			item = loaded
 		}
@@ -359,10 +355,10 @@ func (s *DatasetService) resolveQuestion(ctx context.Context, actor *domain.User
 	// nobody wrote is a name nobody can refer to.
 	own := strings.TrimSpace(question.From.As)
 	if own != "" && !dialect.PlainName(own) {
-		return dialect.Asked{}, nil, map[string]string{"from.as": fmt.Sprintf("%q is not a name", own)}
+		return dialect.Asked{}, map[string]string{"from.as": fmt.Sprintf("%q is not a name", own)}
 	}
 	if len(question.Joins) > 0 && own == "" {
-		return dialect.Asked{}, nil, map[string]string{
+		return dialect.Asked{}, map[string]string{
 			"from.as": "a question with a join has to name its own source too, or `id` names a column of both",
 		}
 	}
@@ -422,7 +418,7 @@ func (s *DatasetService) resolveQuestion(ctx context.Context, actor *domain.User
 	// answer and a subquery are read whole: truncating one would drop rows the outer question then
 	// reports as if they had never been there.
 	if depth > 1 && (question.Limit > 0 || question.Offset > 0) {
-		return dialect.Asked{}, nil, map[string]string{
+		return dialect.Asked{}, map[string]string{
 			"limit": "a nested question is read whole; a limit or an offset belongs to the question that asks",
 		}
 	}
@@ -431,7 +427,7 @@ func (s *DatasetService) resolveQuestion(ctx context.Context, actor *domain.User
 		sql, err := dialect.Render(*nested, written)
 		if err != nil {
 			fields["from.query"] = err.Error()
-			return asked, nil, fields
+			return asked, fields
 		}
 		asked.From = dialect.Base{SQL: sql}
 	} else {
@@ -443,17 +439,17 @@ func (s *DatasetService) resolveQuestion(ctx context.Context, actor *domain.User
 	}
 	if message := r.resolveJoins(ctx, question, &asked); message != "" {
 		fields["joins"] = message
-		return asked, r.axis, fields
+		return asked, fields
 	}
 	if message := r.resolveSelect(question, &asked); message != "" {
 		fields["select"] = message
 	}
 	if len(fields) > 0 {
-		return asked, r.axis, fields
+		return asked, fields
 	}
 	r.resolveWhereHaving(question, &asked)
 	r.resolveOrder(question, &asked)
-	return asked, r.axis, fields
+	return asked, fields
 }
 
 // resolveJoins reads each joined question and folds its answer's names into this one. Only what the
@@ -494,7 +490,7 @@ func (r *resolver) resolveJoins(ctx context.Context, question *domain.Question,
 	}
 	// Resolved on its own: the other side may not read this question's columns, or the join would be
 	// deciding what it is joined to.
-	right, _, fields := r.service.resolveQuestion(ctx, r.actor, join.Source.Query, nil, r.dialect,
+	right, fields := r.service.resolveQuestion(ctx, r.actor, join.Source.Query, nil, r.dialect,
 		r.depth+1, nil, r.scope)
 	for path, message := range fields {
 		at := "source"
@@ -563,13 +559,7 @@ func (r *resolver) resolveSelect(question *domain.Question, asked *dialect.Asked
 		taken[key] = true
 
 		r.refs = nil
-		var expression string
-		var ok bool
-		if one.Expr.Kind == domain.ExprSlice {
-			expression, ok = r.slice(one.Expr, at, path)
-		} else {
-			expression, ok = r.expr(one.Expr, path, notFolded)
-		}
+		expression, ok := r.expr(one.Expr, path, notFolded)
 		if !ok {
 			return ""
 		}
@@ -677,11 +667,6 @@ func (r *resolver) expr(e domain.Expr, path string, at fold) (string, bool) {
 	switch e.Kind {
 	case domain.ExprColumn:
 		return r.column(e, path, at)
-	case domain.ExprSlice:
-		// A slice is a selection of its own: reading it inside a function or a condition would be
-		// asking about a bucket without saying which column a window narrows.
-		r.fields[path] = "the axis is a selection of its own, not part of an expression"
-		return "", false
 	case domain.ExprLiteral:
 		if !datasource.KnownType(e.Type) {
 			r.fields[path] = fmt.Sprintf("%q is not a kind of value", e.Type)
@@ -717,7 +702,7 @@ func (r *resolver) expr(e domain.Expr, path string, at fold) (string, bool) {
 			r.fields[path] = "an existence test needs a question"
 			return "", false
 		}
-		inner, _, fields := r.service.resolveQuestion(context.Background(), r.actor, e.Query, nil,
+		inner, fields := r.service.resolveQuestion(context.Background(), r.actor, e.Query, nil,
 			r.dialect, r.depth+1, r, r.scope)
 		for innerPath, message := range fields {
 			at := path + ".query"
@@ -790,75 +775,6 @@ func (r *resolver) column(e domain.Expr, path string, at fold) (string, bool) {
 		return "", false
 	}
 	r.refs = append(r.refs, reference{column: *found.column, fold: at})
-	return rounded, true
-}
-
-// axis is the column a range is cut along, as this question's own statement writes it.
-type axis struct {
-	// column is the SQL of the column a window narrows, qualified the way this question writes it.
-	column string
-	grain  string
-	// moment is how that column holds a moment, which decides how a window bound has to be written:
-	// a date is written as a date, a text day as the text it is, an epoch as a count.
-	moment dialect.Moment
-	// at is where the bucket sits in the answer, so the rows a run returns can be filed under the
-	// bucket they belong to instead of being matched by value.
-	at int
-}
-
-// slice reads the one column a range may be cut along.
-//
-// It is a selection like any other — a value in the answer, so it has to be a dimension, and it has
-// to be readable at the grain it names — and the only thing it adds is saying which column a window
-// narrows. That is the point of it being a kind of its own: with a plain `column` and a grain, the
-// platform would have to guess whether the grain is how the value is read or what the range is cut
-// by, and a guess is the wrong basis for a window.
-func (r *resolver) slice(e domain.Expr, at int, path string) (string, bool) {
-	if r.depth > 1 || r.outer != nil {
-		r.fields[path] = "a range is cut along the question that is asked; one nested inside it cannot " +
-			"declare the axis"
-		return "", false
-	}
-	if r.axis != nil {
-		r.fields[path] = "a question has one axis, and this is the second"
-		return "", false
-	}
-	if e.From != "" {
-		r.fields[path] = "the axis is a column of this question's own source, not of a joined answer"
-		return "", false
-	}
-	found, scope, ok := r.lookup("", e.Name)
-	if !ok || scope != r || found.column == nil {
-		r.fields[path] = fmt.Sprintf("%q is not a column of this dataset", e.Name)
-		return "", false
-	}
-	if !found.column.Temporal {
-		r.fields[path] = fmt.Sprintf("%q is not a time, so nothing can be cut along it", e.Name)
-		return "", false
-	}
-	if found.column.DataType == datasource.TypeTime {
-		r.fields[path] = fmt.Sprintf("%q is a time of day, not a moment: there is no date in it to be "+
-			"inside a window", e.Name)
-		return "", false
-	}
-	if e.Grain == "" {
-		r.fields[path] = "the axis says the grain it is read by, and this one names none"
-		return "", false
-	}
-	if !domain.IsGrain(e.Grain) || !grainFits(*found.column, e.Grain) {
-		r.fields[path] = fmt.Sprintf("%q is a %s: it is read by %s, not by the %s",
-			e.Name, found.column.DataType, strings.Join(grainsFor(*found.column), ", "), e.Grain)
-		return "", false
-	}
-	rounded, ok := r.dialect.Round(found.sql, momentOf(*found.column), e.Grain)
-	if !ok {
-		r.fields[path] = fmt.Sprintf("this database cannot read %q by the %s", e.Name, e.Grain)
-		return "", false
-	}
-	r.refs = append(r.refs, reference{column: *found.column, fold: notFolded})
-	r.axis = &axis{
-		column: found.sql, grain: e.Grain, moment: momentOf(*found.column), at: at,
-	}
 	return rounded, true
 }
 
@@ -1182,12 +1098,6 @@ func typeOf(e domain.Expr, r *resolver) string {
 			return found.returns
 		}
 		return datasource.TypeOther
-	case domain.ExprSlice:
-		// A bucket holds what the column it is read from holds: a day of dates is a date.
-		if found, _, ok := r.lookup("", e.Name); ok {
-			return found.returns
-		}
-		return datasource.TypeDateTime
 	case domain.ExprLiteral:
 		return e.Type
 	case domain.ExprCall:

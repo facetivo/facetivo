@@ -91,27 +91,11 @@ type Sort struct {
 	Desc bool `json:"desc,omitempty" desc:"Largest first."`
 }
 
-// Range is a window onto the axis a question declares with a `slice`.
-//
-// It is deliberately not part of the question. A question read over a window that moves with the
-// clock would otherwise be a different question every day, and nothing computed yesterday could be
-// reused today — which is the whole reason a range is worth having.
-type Range struct {
-	From string `json:"from" desc:"Where the window starts, inclusive: a date, or a moment."`
-	To   string `json:"to" desc:"Where the window ends, exclusive."`
-	// Zone is the zone the window's slices are cut in: a name like `Asia/Shanghai`, an offset like
-	// `+08:00`, or left out for UTC. It decides where one slice ends and the next begins — it does not
-	// decide what a bucket is, because a bucket is `date_trunc` on a column and only the source can
-	// compute that. What the zone adds on top is which instant a bucket's value stands for, and
-	// therefore what a stored slice is filed under.
-	Zone string `json:"zone,omitempty" desc:"The zone the window's slices are cut in: a name like Asia/Shanghai, an offset like +08:00, or empty for UTC. Both ends of the window fall on a boundary of this zone. It does not change how the source buckets a column, only which rows each slice reads and which instant a bucket stands for."`
-}
-
 // Expr is one node of an expression. Which fields are read follows from Kind, and the kinds are a
 // closed set.
 type Expr struct {
 	// Kind is one of the constants below.
-	Kind string `json:"kind" enum:"column,literal,call,binary,unary,case,list,exists,slice" desc:"Which kind of node this is. The fields below that matter follow from it."`
+	Kind string `json:"kind" enum:"column,literal,call,binary,unary,case,list,exists" desc:"Which kind of node this is. The fields below that matter follow from it."`
 	// Name is a column or a measure of the source this expression names.
 	Name string `json:"name,omitempty" desc:"A column or a measure of the source this expression names."`
 	// From is which source the name belongs to: empty means this question's own, and anything else
@@ -144,8 +128,7 @@ type When struct {
 }
 
 // The kinds of expression node. Every one of them is rendered by the dialect except `column`, whose
-// SQL depends on the dataset that declares it, and `slice`, which is a column read at a grain and
-// marked as the axis a range may be cut along.
+// SQL depends on the dataset that declares it.
 const (
 	ExprColumn  = "column"
 	ExprLiteral = "literal"
@@ -155,11 +138,6 @@ const (
 	ExprCase    = "case"
 	ExprList    = "list"
 	ExprExists  = "exists"
-	// ExprSlice is a column a question declares as its axis: it reads that column at a grain, and it
-	// says which column a window narrows. It is a kind of its own rather than a `column` with a grain
-	// because the two mean different things — a grain is how a value is read, an axis is what a range
-	// is cut along — and inferring the second from the first would be the platform guessing.
-	ExprSlice = "slice"
 )
 
 // The operators, by name rather than by symbol: `<>` and `!=` are the same operator written two
@@ -206,7 +184,7 @@ func Ops() []string {
 // ExprKinds is every kind of expression node, for the same reason.
 func ExprKinds() []string {
 	return []string{ExprColumn, ExprLiteral, ExprCall, ExprBinary, ExprUnary, ExprCase, ExprList,
-		ExprExists, ExprSlice}
+		ExprExists}
 }
 
 // The grains a moment is read by. They round; they do not narrow and they do not format.
@@ -263,7 +241,7 @@ func (Expr) SchemaDef() map[string]any {
 			"required": append(required, "kind"), "additionalProperties": false}
 	}
 	return map[string]any{"oneOf": []any{
-		branch("column", map[string]any{"name": column}, "name"),
+		branch("column", map[string]any{"name": column, "grain": grain}, "name"),
 		branch("literal", map[string]any{
 			"type":  map[string]any{"type": "string", "enum": []string{"text", "number", "boolean", "date", "time", "datetime"}},
 			"value": map[string]any{"type": "string", "description": "The literal itself, written out."},
@@ -274,6 +252,5 @@ func (Expr) SchemaDef() map[string]any {
 		branch("case", map[string]any{"args": args}, "args"),
 		branch("list", map[string]any{"args": args}, "args"),
 		branch("exists", map[string]any{"args": args}, "args"),
-		branch("slice", map[string]any{"name": column, "grain": grain}, "name", "grain"),
 	}}
 }

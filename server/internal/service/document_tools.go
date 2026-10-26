@@ -378,17 +378,10 @@ For a series that will be looked at again — a dashboard, a chart of the last t
 argument also carries the window:
 
     const answer = await facetivo.ask('shop-orders-pg',
-      { select: [{ expr: { kind: 'slice', name: 'ordered_on', grain: 'day' }, key: 'day' },
+      { select: [{ expr: { kind: 'column', name: 'ordered_on', grain: 'day' }, key: 'day' },
                  { expr: { kind: 'column', name: 'orders' }, key: 'orders' }],
         group: [1] },
-      { label: 'orders by day', range: { from: '2026-09-01', to: '2026-10-01', zone: '+08:00' } })
-
-Read that way, a bucket the clock has left behind is answered once and kept: opening the page tomorrow
-reads the bucket that is new, not the thirty again. The axis is the column the window narrows, selected
-as ` + "`slice`" + ` and grouped by; a window cannot also be sorted or limited, the finest grain is the hour,
-and ` + "`zone`" + ` is the zone its days are cut in. The answer then also carries ` + "`slices`" + ` — one entry per bucket,
-in order — because a day with no rows sends no row, and a chart that cannot tell that from a day nobody
-read draws a gap where the truth is zero.
+      { label: 'orders by day' })
 
 The question is the tree a ` + "`chart`" + ` fence carries and the answer is the answer that fence gets, which
 is what lets a page do what a fence cannot: a filter that asks again when it changes, rather than a
