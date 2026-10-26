@@ -109,6 +109,23 @@ func (s *Store) CreateConversation(ctx context.Context, userID string, in Conver
 	return s.GetConversation(ctx, id)
 }
 
+// DisableConversationAsks makes a background run incapable of parking on a human question.
+// It runs before the first message, regardless of the agent template's interactive setting.
+func (s *Store) DisableConversationAsks(ctx context.Context, id, owner string) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE conversations SET asks=false WHERE id=$1 AND created_by=$2`, id, owner)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // SetConversationTitle renames a thread from inside a turn. It takes no version because nobody is
 // editing: the name was chosen after the answer, and a 409 here would only lose the name.
 func (s *Store) SetConversationTitle(ctx context.Context, id, title string) error {

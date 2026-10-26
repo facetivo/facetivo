@@ -1,0 +1,130 @@
+import { useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { api, ApiError } from '@console/lib/api'
+import { useI18n } from '@console/i18n'
+import { localizedText } from '@console/lib/text'
+import { Button, Field, Input, Select } from '@console/components/ui'
+import { ChevronDownIcon, PlusIcon, RobotIcon } from '@console/components/icons'
+import type { IMConnectorInput } from '@console/types'
+import { useShell } from '../shell/Shell'
+
+const blank = (): IMConnectorInput => ({ kind: 'wecom', name: '', botId: '', secret: '', webhookUrl: '', agentId: '', allowedUsers: [], allowedChats: [], mentionName: '', enabled: true })
+
+export function ConnectorsPage() {
+  const { t, locale } = useI18n()
+  const { connectorId } = useParams()
+  const navigate = useNavigate()
+  const { toggleNav } = useShell()
+  const queryClient = useQueryClient()
+  const connectors = useQuery({ queryKey: ['im-connectors'], queryFn: api.listIMConnectors, refetchInterval: 10000 })
+  const agents = useQuery({ queryKey: ['agents'], queryFn: api.listAgents })
+  const current = connectors.data?.items.find((c) => c.id === connectorId)
+  const destinations = useQuery({ queryKey: ['im-connectors', current?.id, 'destinations'],
+    queryFn: () => api.listIMDestinations(current!.id), enabled: !!current && current.kind === 'wecom', refetchInterval: 10000 })
+  const [draft, setDraft] = useState<IMConnectorInput>(blank)
+  const [usersText, setUsersText] = useState('')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    setDraft(current ? { kind: current.kind, name: current.name, botId: current.botId, secret: '', webhookUrl: '', agentId: current.agentId,
+      allowedUsers: current.allowedUsers, allowedChats: current.allowedChats, mentionName: current.mentionName, enabled: current.enabled } : blank())
+    setUsersText((current?.allowedUsers ?? []).join('\n'))
+    setError('')
+  }, [current?.id, current?.updatedAt, connectorId])
+  const patch = <K extends keyof IMConnectorInput>(key: K, value: IMConnectorInput[K]) =>
+    setDraft((p) => ({ ...p, [key]: value }))
+  const save = async (event: FormEvent) => {
+    event.preventDefault(); setSaving(true); setError('')
+    const payload = { ...draft, allowedUsers: usersText.split(/[\s,，]+/).map((v) => v.trim()).filter(Boolean) }
+    try {
+      const saved = current ? await api.updateIMConnector(current.id, payload) : await api.createIMConnector(payload)
+      await queryClient.invalidateQueries({ queryKey: ['im-connectors'] })
+      navigate(`/connectors/${saved.connector.id}`, { replace: true })
+    } catch (err) { setError(err instanceof ApiError ? Object.values(err.fields).join(' · ') || err.message : String(err)) }
+    finally { setSaving(false) }
+  }
+  const remove = async () => {
+    if (!current || !window.confirm(t('connector.deleteConfirm'))) return
+    try { await api.deleteIMConnector(current.id); await queryClient.invalidateQueries({ queryKey: ['im-connectors'] }); navigate('/connectors') }
+    catch (err) { setError(String(err)) }
+  }
+  const select = (id: string) => { navigate(`/connectors/${id}`); if (window.innerWidth < 768) toggleNav() }
+
+  return <>
+    <aside className="wb-panel">
+      <div className="wb-section-head">
+        <button type="button" className="wb-section-title" onClick={toggleNav}>{t('connector.title')} <ChevronDownIcon size={12} /></button>
+        <button className="ag-panel-new" type="button" aria-label={t('connector.new')} onClick={() => select('new')}><PlusIcon size={16} /></button>
+      </div>
+      <div className="wb-panel-scroll ag-list">
+        {(connectors.data?.items ?? []).map((c) => <button key={c.id} type="button" className={`ag-row${c.id === connectorId ? ' ag-row-active' : ''}`} onClick={() => select(c.id)}>
+          <span className="ag-row-icon"><RobotIcon size={16} /></span>
+          <span className="ag-row-text"><span className="ag-row-name">{c.name}</span><span className="ag-row-meta">{t(c.kind === 'wecom' ? 'connector.kind.bot' : 'connector.kind.webhook')} · {t(`connector.status.${c.status}`)}</span></span>
+        </button>)}
+        {!connectors.isPending && !connectors.data?.items.length && <p className="wb-nav-empty">{t('connector.empty')}</p>}
+      </div>
+    </aside>
+    <main className="wb-main automation-main">
+      {connectorId && (connectorId === 'new' || current) ? <div className="automation-content" key={connectorId}>
+        <div className="automation-heading"><span className="automation-heading-icon"><RobotIcon size={22} /></span>
+          <div><h1>{current ? t('connector.edit') : t('connector.new')}</h1><p>{t('connector.description')}</p></div></div>
+        {current && <div className={`automation-connection automation-connection-${current.status}`} role="status">
+          <strong>{t(`connector.status.${current.status}`)}</strong>
+          {current.lastError && <span>{current.lastError}</span>}
+          {current.status === 'connecting' && <span>{t('connector.connectingHint')}</span>}
+        </div>}
+        <form className="automation-form" onSubmit={save}>
+          <Field label={t('connector.kind')} htmlFor="connector-kind" hint={t('connector.kindHint')}>
+            <Select id="connector-kind" value={draft.kind} disabled={!!current} onChange={(e) => setDraft({ ...blank(), kind: e.target.value as IMConnectorInput['kind'], name: draft.name })}>
+              <option value="wecom">{t('connector.kind.bot')}</option>
+              <option value="wecom_webhook">{t('connector.kind.webhook')}</option>
+            </Select>
+          </Field>
+          <Field label={t('connector.name')} htmlFor="connector-name"><Input id="connector-name" required maxLength={120} value={draft.name} onChange={(e) => patch('name', e.target.value)} placeholder={t('connector.namePlaceholder')} /></Field>
+          {draft.kind === 'wecom' ? <>
+            <Field label={t('connector.botId')} htmlFor="connector-bot-id" hint={t('connector.botIdHint')}>
+              <Input id="connector-bot-id" required value={draft.botId} onChange={(e) => patch('botId', e.target.value)} autoComplete="off" /></Field>
+            <Field label={t('connector.secret')} htmlFor="connector-secret" hint={current ? t('connector.secretKeep', { hint: current.secretHint }) : t('connector.secretHint')}>
+              <Input id="connector-secret" type="password" required={!current} value={draft.secret} onChange={(e) => patch('secret', e.target.value)} autoComplete="new-password" /></Field>
+            <a className="automation-link" href="https://developer.work.weixin.qq.com/document/path/101463" target="_blank" rel="noopener noreferrer">{t('connector.wecomDocs')}</a>
+            <Field label={t('connector.agent')} htmlFor="connector-agent"><Select id="connector-agent" required value={draft.agentId} onChange={(e) => patch('agentId', e.target.value)}>
+              <option value="">{t('connector.pickAgent')}</option>
+              {(agents.data?.items ?? []).map((a) => <option key={a.id} value={a.id}>{localizedText(a.name, a.defaultLocale, locale)}</option>)}
+            </Select></Field>
+            {agents.data?.items.length === 0 && <a className="automation-link" href="/agents/new">{t('connector.createAgent')}</a>}
+            <Field label={t('connector.allow')} htmlFor="connector-allowed" hint={t('connector.allowHint')}>
+              <textarea id="connector-allowed" className="input automation-textarea" required rows={4} value={usersText} onChange={(e) => setUsersText(e.target.value)} placeholder="zhangsan\nlisi" /></Field>
+            <div className="automation-divider"><span>{t('connector.groupAccess')}</span></div>
+            <p className="automation-hint">{t('connector.groupHint')}</p>
+            <Field label={t('connector.mentionName')} htmlFor="connector-mention" hint={t('connector.mentionHint')}>
+              <Input id="connector-mention" value={draft.mentionName} onChange={(e) => patch('mentionName', e.target.value)} placeholder={t('connector.mentionPlaceholder')} /></Field>
+            <Field label={t('connector.approvedGroups')}>
+              <div className="automation-choices">
+                {(destinations.data?.items ?? []).filter((d) => d.chatType === 'group').map((d) => <label key={d.chatId} className="automation-check">
+                  <input type="checkbox" checked={draft.allowedChats.includes(d.chatId)} onChange={(e) => patch('allowedChats', e.target.checked ? [...draft.allowedChats, d.chatId] : draft.allowedChats.filter((id) => id !== d.chatId))} />{d.chatId}
+                </label>)}
+                {current && !destinations.data?.items.some((d) => d.chatType === 'group') && <span className="automation-hint">{t('connector.noGroups')}</span>}
+              </div>
+            </Field>
+            <div className="automation-warning">{t('connector.security')}</div>
+          </> : <>
+            <Field label={t('connector.webhookUrl')} htmlFor="connector-webhook-url" hint={current ? t('connector.webhookKeep') : t('connector.webhookHint')}>
+              <Input id="connector-webhook-url" type="password" required={!current} value={draft.webhookUrl} onChange={(e) => patch('webhookUrl', e.target.value)}
+                autoComplete="new-password" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…" /></Field>
+            <a className="automation-link" href="https://open.work.weixin.qq.com/help2/pc/14931" target="_blank" rel="noopener noreferrer">{t('connector.webhookDocs')}</a>
+            <div className="automation-warning">{t('connector.webhookLimit')}</div>
+          </>}
+          <label className="automation-check"><input type="checkbox" checked={draft.enabled} onChange={(e) => patch('enabled', e.target.checked)} />{t(draft.kind === 'wecom' ? 'connector.enabled' : 'connector.webhookEnabled')}</label>
+          {error && <p className="automation-error" role="alert">{error}</p>}
+          <div className="automation-actions"><Button type="submit" variant="primary" loading={saving}>{t('common.save')}</Button>
+            {current && <Button type="button" variant="danger" onClick={remove}>{t('common.delete')}</Button>}</div>
+        </form>
+      </div> : <div className="ag-empty-main"><span className="ag-empty-glyph"><RobotIcon size={26} /></span>
+        <h1 className="ag-empty-title">{t('connector.landing')}</h1><p className="ag-empty-text">{t('connector.description')}</p>
+        <Button variant="primary" icon={<PlusIcon size={14} />} onClick={() => navigate('/connectors/new')}>{t('connector.new')}</Button>
+      </div>}
+    </main>
+  </>
+}

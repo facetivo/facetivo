@@ -5442,6 +5442,70 @@ body {
   font-size: var(--font-size-xs);
 }
 
+/* Scheduled tasks and IM connectors share the workbench's master/detail layout. */
+.automation-main {
+  overflow: auto;
+  background: rgb(var(--surface-primary));
+}
+
+.automation-content {
+  width: min(100%, 820px);
+  margin: 0 auto;
+  padding: clamp(1.25rem, 4vw, 3rem) clamp(1rem, 3vw, 2rem) 5rem;
+}
+
+.automation-heading {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 2rem;
+}
+
+.automation-heading-icon {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  flex: 0 0 auto;
+  border-radius: 1rem;
+  background: rgb(var(--surface-tertiary));
+}
+
+.automation-heading h1 { margin: 0; font-size: 1.4rem; letter-spacing: -0.025em; }
+.automation-heading p { margin: 0.35rem 0 0; color: rgb(var(--text-secondary)); font-size: 0.875rem; line-height: 1.5; }
+.automation-form { display: grid; gap: 1.25rem; }
+.automation-form .field { min-width: 0; }
+.automation-form .input, .automation-form .select-wrap { width: 100%; box-sizing: border-box; }
+.automation-textarea { min-height: 5rem; height: auto; padding: 0.7rem 0.8rem; resize: vertical; font: inherit; line-height: 1.5; }
+.automation-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.automation-divider { margin-top: 0.65rem; border-top: 1px solid rgb(var(--border-light)); }
+.automation-divider span { display: block; margin-top: 1rem; font-size: 0.8rem; font-weight: 650; color: rgb(var(--text-secondary)); text-transform: uppercase; letter-spacing: 0.06em; }
+.automation-mode { display: flex; gap: 0.4rem; padding: 0.25rem; border-radius: 0.75rem; background: rgb(var(--surface-secondary)); }
+.automation-mode button { flex: 1; padding: 0.55rem; border: 0; border-radius: 0.55rem; background: none; color: rgb(var(--text-secondary)); font: inherit; font-size: 0.875rem; cursor: pointer; }
+.automation-mode button.selected { background: rgb(var(--surface-primary)); color: rgb(var(--text-primary)); box-shadow: 0 1px 4px rgb(0 0 0 / 0.12); font-weight: 650; }
+.automation-days, .automation-choices { display: flex; flex-wrap: wrap; gap: 0.55rem; }
+.automation-days button { flex: 1 1 4rem; min-height: 2.5rem; border: 1px solid rgb(var(--border-medium)); border-radius: 0.65rem; background: rgb(var(--surface-primary)); color: rgb(var(--text-primary)); font: inherit; font-size: 0.875rem; cursor: pointer; }
+.automation-days button[aria-pressed='true'] { border-color: rgb(var(--text-primary)); background: rgb(var(--text-primary)); color: rgb(var(--surface-primary)); }
+.automation-check { display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; cursor: pointer; }
+.automation-check input { accent-color: rgb(var(--green-700)); width: 1rem; height: 1rem; }
+.automation-hint { margin: 0; color: rgb(var(--text-secondary)); font-size: 0.82rem; line-height: 1.6; }
+.automation-error { margin: 0; color: rgb(var(--text-destructive)); font-size: 0.84rem; overflow-wrap: anywhere; }
+.automation-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; padding: 0.8rem 0 0; }
+.automation-history { border-top: 1px solid rgb(var(--border-light)); margin-top: 2.5rem; padding-top: 1.5rem; }
+.automation-history h2 { font-size: 1.05rem; margin: 0 0 0.7rem; }
+.automation-run { border: 1px solid rgb(var(--border-light)); border-radius: 0.85rem; padding: 1rem; margin: 0.75rem 0; background: rgb(var(--surface-primary-alt)); }
+.automation-run-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.8rem; font-size: 0.82rem; }
+.automation-run-head time { color: rgb(var(--text-secondary)); }
+.automation-run-head a { margin-left: auto; color: rgb(var(--link)); }
+.automation-result { margin-top: 0.7rem; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.875rem; line-height: 1.6; max-height: 22rem; overflow-y: auto; }
+.automation-connection { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; border-radius: 0.65rem; padding: 0.75rem 1rem; margin-bottom: 1.5rem; font-size: 0.84rem; background: rgb(var(--surface-secondary)); }
+.automation-connection-connected { color: rgb(var(--status-positive)); }
+.automation-connection-error { color: rgb(var(--text-destructive)); }
+.automation-warning { border-left: 3px solid rgb(var(--amber-500)); padding: 0.75rem 1rem; background: rgb(var(--surface-secondary)); border-radius: 0.2rem 0.65rem 0.65rem 0.2rem; font-size: 0.85rem; line-height: 1.5; }
+.automation-link { width: fit-content; color: rgb(var(--link)); font-size: 0.84rem; text-decoration: none; }
+.automation-link:hover { text-decoration: underline; }
+@media (max-width: 640px) { .automation-row { grid-template-columns: 1fr; } .automation-content { padding-bottom: 3rem; } }
+
 /* Where an existing agent lives: a fact on the identity section, not a control. */
 .ag-home-static {
   margin: 0;
