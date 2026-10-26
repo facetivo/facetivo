@@ -75,12 +75,44 @@ const forDisplay = (messages: ChatMessage[]) => {
         ? { ...message, role: 'tool' as ChatMessage['role'] }
         : message,
     )
-  const summaries = drawn.filter((message) => message.replacesThrough)
+  // The working-out is stored as a row of its own, because a stream sends it on its own channel.
+  // Drawn as it stands that row is an answer bubble full of the model's notes, which is not what a
+  // reader sees while it arrives — so it is folded into the answer it led to, which is where the
+  // live page keeps it too. A row with no answer after it (a turn stopped mid-thought) keeps a row
+  // of its own, with the notes in the place the live page puts them.
+  const folded: ChatMessage[] = []
+  let thinking = ''
+  for (const message of drawn) {
+    if ((message.role as string) === 'reasoning') {
+      thinking += message.content
+      continue
+    }
+    if (thinking === '') {
+      folded.push(message)
+      continue
+    }
+    if (message.role === 'assistant') {
+      folded.push({ ...message, reasoning: [thinking, message.reasoning ?? ''].filter(Boolean).join('\n\n') })
+    } else {
+      folded.push({ ...message, role: 'assistant' as ChatMessage['role'], content: '', reasoning: thinking })
+      folded.push(message)
+    }
+    thinking = ''
+  }
+  if (thinking !== '') {
+    const last = folded[folded.length - 1]
+    if (last && last.role === 'assistant') {
+      folded[folded.length - 1] = { ...last, reasoning: [last.reasoning ?? '', thinking].filter(Boolean).join('\n\n') }
+    } else {
+      folded.push({ ...(drawn[drawn.length - 1] as ChatMessage), id: `${drawn[drawn.length - 1]?.id ?? 'x'}-reasoning`, role: 'assistant' as ChatMessage['role'], content: '', reasoning: thinking })
+    }
+  }
+  const summaries = folded.filter((message) => message.replacesThrough)
   const newest = summaries.reduce<ChatMessage | null>(
     (last, message) => (!last || message.seq > last.seq ? message : last),
     null,
   )
-  const kept = drawn.filter((message) => {
+  const kept = folded.filter((message) => {
     if (message.replacesThrough) return message === newest
     if (message.role === 'assistant' && !message.content.trim() && !message.reasoning?.trim()) {
       return false

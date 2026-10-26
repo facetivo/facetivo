@@ -66,20 +66,22 @@ async function post(
         onEvent({ event: 'tick' })
         continue
       }
-      const name = /^event: (.+)$/m.exec(frame)?.[1]
+      // One frame is one JSON object and its `type` says what it is. There is no second vocabulary
+      // on the wire: the same field a transcript carries names the change here.
       const data = /^data: (.+)$/m.exec(frame)?.[1]
-      if (!name || !data) continue
+      if (!data) continue
 
       const payload = JSON.parse(data)
-      if (name === 'delta') onEvent({ event: 'delta', text: payload.text })
-      else if (name === 'reasoning') onEvent({ event: 'reasoning', text: payload.text })
-      else if (name === 'title') onEvent({ event: 'title', title: payload.title })
-      else if (name === 'compacting') onEvent({ event: 'compacting' })
-      else if (name === 'compacted') onEvent({ event: 'compacted', message: payload })
-      else if (name === 'done') onEvent({ event: 'done', message: payload })
-      else if (name === 'awaiting') onEvent({ event: 'awaiting', message: payload })
-      else if (name === 'step') onEvent({ event: 'step', index: payload.index ?? 0 })
-      else if (name === 'error')
+      if (payload.type === 'delta') onEvent({ event: 'delta', text: payload.text })
+      else if (payload.type === 'reasoning') onEvent({ event: 'reasoning', text: payload.text })
+      else if (payload.type === 'title') onEvent({ event: 'title', title: payload.title })
+      else if (payload.type === 'compacting') onEvent({ event: 'compacting' })
+      else if (payload.type === 'compacted')
+        onEvent({ event: 'compacted', message: payload.message ?? null })
+      else if (payload.type === 'done') onEvent({ event: 'done', message: payload.message })
+      else if (payload.type === 'awaiting') onEvent({ event: 'awaiting', message: payload.message })
+      else if (payload.type === 'step') onEvent({ event: 'step', index: payload.index ?? 0 })
+      else if (payload.type === 'error')
         onEvent({ event: 'error', message: payload.message, code: payload.code ?? 'internal' })
     }
   }
