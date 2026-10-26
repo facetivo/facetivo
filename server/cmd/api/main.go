@@ -154,13 +154,6 @@ func main() {
 				} else if pruned > 0 {
 					logger.Info("pruned cached answers", "count", pruned)
 				}
-				// Slices do not expire, so this is not what keeps them honest — it is what keeps a
-				// window nobody reads any more from staying forever.
-				if pruned, err := userStore.PruneSlices(ctx); err != nil {
-					logger.Warn("could not prune slices", "error", err)
-				} else if pruned > 0 {
-					logger.Info("pruned slices", "count", pruned)
-				}
 			}
 		}
 	}()

@@ -91,7 +91,6 @@ func (a *API) handleUpdateDataset(w http.ResponseWriter, r *http.Request) {
 // yesterday could be reused today.
 type askBody struct {
 	domain.Question
-	Range *domain.Range `json:"range,omitempty"`
 }
 
 // handleAskDataset answers one question about one dataset. The spec names things; the SQL it turns
@@ -103,13 +102,7 @@ func (a *API) handleAskDataset(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	var result *domain.QueryResult
-	var err error
-	if body.Range != nil {
-		result, err = a.datasets.AskRange(r.Context(), actorFrom(r.Context()), body.Question, *body.Range)
-	} else {
-		result, err = a.datasets.Ask(r.Context(), actorFrom(r.Context()), body.Question)
-	}
+	result, err := a.datasets.Ask(r.Context(), actorFrom(r.Context()), body.Question)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

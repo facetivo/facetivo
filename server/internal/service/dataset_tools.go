@@ -237,9 +237,7 @@ func NewDatasetAskTool(datasets *DatasetService) agent.Tool {
 		"Ask one dataset a question, written as a tree rather than as SQL: what the answer carries, "+
 			"what narrows the rows, what they are grouped by. Returns the columns, the rows and whether "+
 			"there were more. A selection that aggregates is a number and one that does not is a value; "+
-			"every value has to be grouped by once the answer holds a number. Add `range` when the same "+
-			"bucketed question will be asked again over a window that moves: the buckets already "+
-			"computed are kept and only the ones that are new are read. "+
+			"every value has to be grouped by once the answer holds a number. "+
 			"A call carries its arguments in `args`, and an aggregate names the column it aggregates "+
 			"there — a total by region is "+
 			`{"select":[{"key":"total","expr":{"kind":"call","fn":"sum",`+
@@ -252,9 +250,6 @@ func NewDatasetAskTool(datasets *DatasetService) agent.Tool {
 			if !ok {
 				return nil, fmt.Errorf("datasets are not reachable from this run")
 			}
-			if in.Range != nil {
-				return datasets.AskRange(ctx, rt.Actor, in.Question, *in.Range)
-			}
 			return datasets.Ask(ctx, rt.Actor, in.Question)
 		},
 		// The dataset is the call's subject: the slug is what tells two questions apart in a list of
@@ -262,12 +257,10 @@ func NewDatasetAskTool(datasets *DatasetService) agent.Tool {
 		agent.Appearance{Icon: "schema", Summary: []string{"from.dataset"}})
 }
 
-// askInput is a question and the window it may be asked over. The window is beside the tree rather
-// than in it because it is not part of what is being asked: the same question read over a window that
-// moves with the clock has to keep one identity, or no bucket computed yesterday could be reused.
+// askInput is one question, whole. A window is not a second input: the two dates it would carry are
+// ordinary conditions in the `where`, written out with the literals the caller means.
 type askInput struct {
 	domain.Question
-	Range *domain.Range `json:"range,omitempty" desc:"Read the answer one bucket at a time over this window. Needs a selection of kind slice, which says which column the window narrows."`
 }
 
 // datasetInstructions is the semantic layer's own section: the order to work in, and the four things
@@ -305,18 +298,6 @@ is another question, and it has to be grouped so that it holds one row per value
 
 The result says when it was ` + "`truncated`" + `, and ` + "`queryId`" + ` is what to quote if a number is questioned
 later.
-
-A series that will be read again tomorrow is asked with a ` + "`range`" + `: select the column the window
-narrows as kind ` + "`slice`" + ` with the grain it is read by, group by that position, and give the two ends
-of the window. A bucket the clock has left behind is then answered once and kept, so asking the same
-series tomorrow reads only the bucket that is new — that is what a range is for, and asking one that
-nobody will read again is a slower question, not a better one. What follows: the axis is a column of
-the question's own dataset; an answer cut into buckets is those buckets in order (so no ` + "`order`" + ` and
-no ` + "`limit`" + `); the finest grain is the hour; a window's ends fall on a slice boundary, and ` + "`zone`" + `
-says which one when those days are not UTC ones — leave it out and the ends are refused rather than
-shifted; ` + "`slices`" + ` says when each bucket was read. ` + "`zone`" + ` cuts the slices, not the buckets: the
-source computes a bucket from the column, so the zone changes which rows each slice reads and which
-instant a bucket stands for, never what the bucket is.
 
 When a dataset cannot answer — a column it does not show, a number it does not declare, a rule that
 refuses you — that is an answer too: say what is missing. ` + "`datasource_query`" + ` can reach the same rows
