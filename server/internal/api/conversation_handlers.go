@@ -173,15 +173,26 @@ func (a *API) streamTurn(w http.ResponseWriter, r *http.Request,
 	streaming.Store(true)
 	defer streaming.Store(false)
 
-	send := func(event string, payload any) {
+	// One frame is one JSON object and its kind is a field in it, not a name on the line above it:
+	// a client switches on `type`, and the wire does not invent a second vocabulary for the same
+	// thing a transcript already names.
+	send := func(kind string, payload any) {
 		if !streaming.Load() {
 			return
 		}
-		data, err := json.Marshal(payload)
+		frame := map[string]any{"type": kind}
+		if object, ok := payload.(map[string]any); ok {
+			for key, value := range object {
+				frame[key] = value
+			}
+		} else if payload != nil {
+			frame["value"] = payload
+		}
+		data, err := json.Marshal(frame)
 		if err != nil {
 			return
 		}
-		write(fmt.Sprintf("event: %s\ndata: %s\n\n", event, data))
+		write(fmt.Sprintf("data: %s\n\n", data))
 	}
 
 	// A comment line every so often, for two reasons: a proxy that idles out a silent connection
@@ -214,37 +225,37 @@ func (a *API) streamTurn(w http.ResponseWriter, r *http.Request,
 		// for the end of the turn — and says `null` when there is no summary, because the
 		// attempt is over either way.
 		if event.Title != "" {
-			send("title", map[string]string{"title": event.Title})
+			send("title", map[string]any{"title": event.Title})
 			return nil
 		}
 		switch event.Compaction {
 		case service.CompactionStarted:
-			send("compacting", struct{}{})
+			send("compacting", nil)
 			return nil
 		case service.CompactionEnded:
-			send("compacted", event.Summary)
+			send("compacted", map[string]any{"message": event.Summary})
 			return nil
 		}
 		// One model call ended and the next is starting. Said before anything else, because the
 		// client keeps the working-out of a step apart from the next step's: two thoughts glued
 		// into one block is a paragraph nobody wrote.
 		if event.Step > 0 {
-			send("step", map[string]int{"index": event.Step})
+			send("step", map[string]any{"index": event.Step})
 			return nil
 		}
 		delta := event.Delta
 		// The working-out gets its own event name: a client that only knows `delta` must not
 		// append it to the answer, because it is not what the model said.
 		if delta.Reasoning != "" {
-			send("reasoning", map[string]string{"text": delta.Reasoning})
+			send("reasoning", map[string]any{"text": delta.Reasoning})
 			return nil
 		}
-		send("delta", map[string]string{"text": delta.Text})
+		send("delta", map[string]any{"text": delta.Text})
 		return nil
 	})
 	if errors.Is(err, service.ErrAwaitingInput) {
 		// The turn is not over; it is parked on a question. The next message is the answer.
-		send("awaiting", message)
+		send("awaiting", map[string]any{"message": message})
 		return
 	}
 	if err != nil {
@@ -256,7 +267,7 @@ func (a *API) streamTurn(w http.ResponseWriter, r *http.Request,
 		})
 		return
 	}
-	send("done", message)
+	send("done", map[string]any{"message": message})
 }
 
 // handleCancelConversation records a stop against the reply being written. The
