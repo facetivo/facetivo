@@ -12,7 +12,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/store"
 )
 
-var presetKeyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,59}$`)
+var presetKeyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,59}$`)
 
 const (
 	presetTitleLimit = 120
@@ -159,7 +159,7 @@ func validatePreset(fields map[string]string, kind domain.PresetKind, key, title
 	case key == "":
 		fields["key"] = "A key is required: it is what a conversation installs this by."
 	case !presetKeyPattern.MatchString(key):
-		fields["key"] = "Use 1-60 characters: lowercase letters, digits, dashes and underscores."
+		fields["key"] = "Use 1-60 characters: lowercase letters, digits, dots, dashes and underscores."
 	}
 	switch {
 	case title == "":

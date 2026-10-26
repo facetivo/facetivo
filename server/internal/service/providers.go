@@ -19,7 +19,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/store"
 )
 
-var providerSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$`)
+var providerSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,38}[a-z0-9]$`)
 
 // ProviderService owns model endpoints, and is the only layer that ever sees a
 // plaintext key: the store holds ciphertext, the API returns a hint.
@@ -329,7 +329,7 @@ func validateProvider(fields map[string]string, slug, name string, kind domain.P
 	case slug == "":
 		fields["slug"] = "A slug is required."
 	case !providerSlugPattern.MatchString(slug):
-		fields["slug"] = "Use 3-40 characters: lowercase letters, digits and dashes."
+		fields["slug"] = "Use 3-40 characters: lowercase letters, digits, dots, dashes and underscores."
 	}
 	switch {
 	case name == "":

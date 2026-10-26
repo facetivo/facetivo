@@ -713,7 +713,7 @@ export const zh: Record<MessageKey, string> = {
   'provider.tabModels': '模型',
   'provider.name': '名称',
   'provider.slug': '标识',
-  'provider.slugHint': '小写字母、数字和短横线，供 API 引用。',
+  'provider.slugHint': '小写字母、数字、点、短横线与下划线，供 API 引用。',
   'provider.baseUrl': '基础地址',
   'provider.baseUrlHint': '会在此地址后拼接 /models。',
   'provider.kind': '端点类型',
@@ -899,7 +899,7 @@ export const zh: Record<MessageKey, string> = {
 
   'datasource.name': '名称',
   'datasource.slug': 'Slug',
-  'datasource.slugHint': '小写字母、数字与短横线，供 API 使用。',
+  'datasource.slugHint': '小写字母、数字、点、短横线与下划线，供 API 使用。',
   'datasource.engine': '引擎',
   'datasource.host': '主机',
   'datasource.port': '端口',
