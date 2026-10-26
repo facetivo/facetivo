@@ -20,6 +20,10 @@ export type StreamEvent =
   // A new model call inside the same turn. Each step has its own working-out, and a client that
   // is not told where one ends glues two thoughts into one block.
   | { event: 'step'; index: number }
+  // The thread has been named by the title model, while the answer is still arriving. It is said
+  // here rather than read back with the list, because a list that renames itself at the end of a
+  // turn is a list that says "New conversation" for as long as the answer takes.
+  | { event: 'title'; title: string }
 
 // One SSE frame is a pair of lines; the server never sends data without an event.
 //
@@ -69,6 +73,7 @@ async function post(
       const payload = JSON.parse(data)
       if (name === 'delta') onEvent({ event: 'delta', text: payload.text })
       else if (name === 'reasoning') onEvent({ event: 'reasoning', text: payload.text })
+      else if (name === 'title') onEvent({ event: 'title', title: payload.title })
       else if (name === 'compacting') onEvent({ event: 'compacting' })
       else if (name === 'compacted') onEvent({ event: 'compacted', message: payload })
       else if (name === 'done') onEvent({ event: 'done', message: payload })

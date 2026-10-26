@@ -696,6 +696,22 @@ export function ChatPage() {
         // The summary is put in the transcript the moment it is written rather than with the
         // next refetch: a compaction that happens between two tool calls would otherwise show
         // up after the answer it made room for.
+        // Named mid-turn: the list is patched in place so the sidebar says what this thread is
+        // while the answer it is named after is still being written.
+        if (event.event === 'title') {
+          queryClient.setQueryData<{ items: Conversation[]; total: number }>(
+            ['conversations'],
+            (current) => {
+              if (!current) return current
+              return {
+                ...current,
+                items: current.items.map((one) =>
+                  one.id === conversationId ? { ...one, title: event.title } : one,
+                ),
+              }
+            },
+          )
+        }
         if (event.event === 'compacting') setCompacting(true)
         if (event.event === 'compacted') {
           setCompacting(false)
