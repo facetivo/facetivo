@@ -10,6 +10,7 @@ import type { ThemeChoice } from '@console/state/theme'
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
+  ClockIcon,
   KeyIcon,
   LogOutIcon,
   NotePenIcon,
@@ -85,7 +86,7 @@ export function Shell() {
   }
 
   const at = (root: string) => location.pathname === root || location.pathname.startsWith(root + '/')
-  const section: 'chat' | 'docs' | 'presets' | 'groups' | 'agents' = at('/doc')
+  const section: 'chat' | 'docs' | 'presets' | 'groups' | 'agents' | 'schedules' | 'connectors' = at('/doc')
     ? 'docs'
     : at('/presets')
       ? 'presets'
@@ -93,7 +94,11 @@ export function Shell() {
         ? 'groups'
         : at('/agents')
           ? 'agents'
-          : 'chat'
+          : at('/schedules')
+            ? 'schedules'
+            : at('/connectors')
+              ? 'connectors'
+              : 'chat'
 
   const value = useMemo<ShellValue>(
     () => ({
@@ -182,6 +187,14 @@ export function Shell() {
               aria-pressed={section === 'agents'}
               onClick={() => go('/agents')}
             >
+              <RobotIcon size={18} />
+            </button>
+            <button type="button" className="wb-rail-btn" aria-label={t('schedule.title')}
+              aria-pressed={section === 'schedules'} onClick={() => go('/schedules')}>
+              <ClockIcon size={18} />
+            </button>
+            <button type="button" className="wb-rail-btn" aria-label={t('connector.title')}
+              aria-pressed={section === 'connectors'} onClick={() => go('/connectors')}>
               <RobotIcon size={18} />
             </button>
           </div>
