@@ -10,7 +10,6 @@
 // somebody made, not something a layout algorithm should guess.
 
 import { parse as parseYaml } from 'yaml'
-import type { DatasetRange } from '@console/types'
 import { selectionKeys, type Localized } from './text'
 
 export type ChartKind = 'table' | 'number' | 'line' | 'bar'
@@ -29,14 +28,6 @@ export interface ChartPanel {
   dataset: string
   /** A `domain.Question` without its `from`: the dataset is named once, above. */
   question: Record<string, unknown>
-  /**
-   * The window the question is read over, when it is read over one.
-   *
-   * Beside the question and never inside it — the tree says what is asked, the window says which
-   * slices of it are read — and only worth writing for a panel that will be looked at again: the
-   * buckets a closed slice covers are kept, so tomorrow's reading costs one bucket, not the window.
-   */
-  range?: DatasetRange
   viz: ChartViz
   /**
    * What to print over a column, by the key the answer carries it under.
@@ -131,9 +122,6 @@ function parsePanel(
   // anything: a typo is a sentence now, not a card that fails to draw later.
   const keys = selectionKeys(question)
 
-  const range = readRange(value.range, where)
-  if ('problem' in range) return { problem: range.problem }
-
   const viz = readViz(value.viz, keys, where)
   if ('problem' in viz) return { problem: viz.problem }
 
@@ -150,39 +138,10 @@ function parsePanel(
     panel: {
       dataset: dataset.trim(),
       question,
-      range: range.range,
       viz: viz.viz,
       labels: labels.labels,
       title: title.text,
       span: span.span,
-    },
-  }
-}
-
-// A window is two ends and, when the days are not UTC days, the zone they are cut in. It is checked
-// here rather than at the request because a fence is read before anything is asked: a missing `to` is
-// a sentence now, not a card that fails to draw later — and a `range` this reader did not know about
-// would be dropped in silence, which is how a window becomes a full re-read nobody notices.
-function readRange(value: unknown, where: string): { range?: DatasetRange } | { problem: string } {
-  if (value === undefined) return {}
-  if (!isObject(value)) {
-    return { problem: `${where}\`range\` is an object: a \`from\`, a \`to\`, and a \`zone\` if the days are not UTC` }
-  }
-  for (const end of ['from', 'to'] as const) {
-    const at = value[end]
-    if (typeof at !== 'string' || at.trim() === '') {
-      return { problem: `${where}\`range.${end}\` is a date or a moment` }
-    }
-  }
-  const zone = value.zone
-  if (zone !== undefined && (typeof zone !== 'string' || zone.trim() === '')) {
-    return { problem: `${where}\`range.zone\` is an offset like +08:00, or a name like Asia/Shanghai` }
-  }
-  return {
-    range: {
-      from: (value.from as string).trim(),
-      to: (value.to as string).trim(),
-      zone: typeof zone === 'string' ? zone.trim() : undefined,
     },
   }
 }

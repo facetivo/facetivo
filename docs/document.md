@@ -205,22 +205,8 @@ The third argument names what is being read, in the page's own words. It goes no
 it is what a refusal is reported under, because "some fields need attention" does not say which
 part of the page is broken.
 
-The same argument carries the window, when the page is reading a series over one:
-
-```js
-const answer = await facetivo.ask('shop-orders-pg', {
-  select: [{ expr: { kind: 'slice', name: 'ordered_on', grain: 'day' }, key: 'day' },
-           { expr: { kind: 'column', name: 'orders' }, key: 'orders' }],
-  group: [1]
-}, { label: 'orders by day', range: { from: '2026-09-01', to: '2026-10-01', zone: '+08:00' } })
-// { columns, rows, rowCount, truncated, elapsedMs, slices: [{ start, computedAt }, …] }
-```
-
-A window is not part of the question, and it is the reason a page that is opened every morning is
-cheap: the buckets the clock has left behind were answered once and are kept, so tomorrow's reading
-asks for the bucket that is new rather than the whole span. `slices` is one entry per bucket, in the
-order they cover the window — a day with no rows sends no row, and a page that could not tell that
-from a day nobody read would draw a gap where the answer is zero.
+A question about a series writes its dates into the question — two dates are two conditions, and the
+answer cache is what makes a second read of the same span cheap.
 
 The question is the same tree a `chart` fence carries, and the answer is the same answer a chart
 receives. A rejected ask throws an `Error` carrying `code` — `dataset_not_found`, `forbidden`, and so

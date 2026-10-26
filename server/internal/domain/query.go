@@ -55,11 +55,6 @@ type QueryResult struct {
 	// Cached says whether this answer was reused. The numbers are the same either way; what
 	// differs is how much to trust the gap between ComputedAt and now.
 	Cached bool `json:"cached"`
-	// Slices is which window each block of rows covers, and when that block was read. It is filled
-	// only for a range, where the rows arrive one bucket at a time and the buckets were not all read
-	// at the same moment — a chart that dates itself with one timestamp would be claiming sixteen of
-	// them were read when only the last one was.
-	Slices []Slice `json:"slices,omitempty"`
 	// SQL is the statement this answer came from, as the engine received it. An answer nobody can
 	// read the statement of is an answer nobody can check.
 	SQL string `json:"sql"`
@@ -70,16 +65,4 @@ type QueryResult struct {
 	RowCount  int      `json:"rowCount"`
 	Truncated bool     `json:"truncated"`
 	ElapsedMS int64    `json:"elapsedMs"`
-}
-
-// Slice is one bucket of a range and when it was read. A closed bucket is read once and keeps its
-// time; the bucket the clock is inside is read again on every request, which is why it is the only
-// one whose time is close to now.
-type Slice struct {
-	Start      time.Time `json:"start"`
-	ComputedAt time.Time `json:"computedAt"`
-	// QueryID is the statement that read these rows. One statement covers a run of neighbouring
-	// buckets, so buckets computed together quote the same one — which is right: it is what a number
-	// is traced back through, and they were read as one.
-	QueryID string `json:"queryId,omitempty"`
 }
