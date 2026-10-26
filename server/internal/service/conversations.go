@@ -510,9 +510,19 @@ func (s *ConversationService) Send(ctx context.Context, actor *domain.User, id, 
 		return nil, err
 	}
 	// Beside the request, not after it: the title model reads the same first message while the
-	// answer is being written, so the list is named by the time anybody looks at it and the turn
-	// never waits for a line of chrome.
-	s.nameConversation(ctx, conversation, content, emit)
+	// answer is being written, so the list is named by the time anybody looks at it — and, when it
+	// has not finished by the end of the turn, the turn waits for it below. A name that arrives
+	// after the stream has closed is a name nobody is told about.
+	named := s.nameConversation(ctx, conversation, content, emit)
+	defer func() {
+		if named == nil {
+			return
+		}
+		select {
+		case <-named:
+		case <-time.After(namingGrace):
+		}
+	}()
 
 	providerItem, err := s.providers.Get(ctx, conversation.Provider)
 	if err != nil {
@@ -548,18 +558,28 @@ const defaultConversationTitle = "New conversation"
 // nameConversation writes what the person called this thread: the first line of what they typed,
 // trimmed and cut to something a sidebar can hold. A failure is a warn — the turn is what matters,
 // and a thread is usable under the name it was opened with.
+// namingGrace is how long a turn waits for the name it asked for. A title model that has said
+// nothing by then is one whose answer was never going to arrive inside a conversation.
+const namingGrace = 4 * time.Second
+
 func (s *ConversationService) nameConversation(ctx context.Context,
-	conversation *domain.Conversation, said string, emit func(Event) error) {
+	conversation *domain.Conversation, said string, emit func(Event) error) <-chan struct{} {
 	if s.titles == nil || !untitled(conversation) || strings.TrimSpace(said) == "" {
-		return
+		return nil
 	}
 	// Its own life: the client walking away from the answer is no reason to lose the name, and the
 	// turn is not held up by a model that is only writing one line.
 	naming, done := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	settled := make(chan struct{})
 	go func() {
 		defer done()
+		defer close(settled)
 		title := s.titles.Name(naming, said)
 		if title == "" {
+			// Silent was the wrong default: a thread left named "New conversation" is either a title
+			// model nobody configured or a model that said nothing, and both are worth a line.
+			httpx.Logger(ctx).Warn("conversation left unnamed: no title model, or it said nothing",
+				"conversation_id", conversation.ID)
 			return
 		}
 		if err := s.store.SetConversationTitle(naming, conversation.ID, title); err != nil {
@@ -573,6 +593,7 @@ func (s *ConversationService) nameConversation(ctx context.Context,
 			_ = emit(Event{Title: title})
 		}
 	}()
+	return settled
 }
 
 // untitled reports whether the title is still the one the thread was created with: the placeholder,
