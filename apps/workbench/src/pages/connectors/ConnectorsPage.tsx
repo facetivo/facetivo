@@ -4,11 +4,29 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
+import type { MessageKey } from '@console/i18n/locales'
 import { localizedText } from '@console/lib/text'
 import { Button, Field, Input, Select } from '@console/components/ui'
-import { ChevronDownIcon, PlusIcon, RobotIcon } from '@console/components/icons'
+import { CheckIcon, ChevronDownIcon, ConnectorIcon, MailIcon, PlusIcon, SendIcon, WeComIcon, WebhookIcon, WorkbenchIcon } from '@console/components/icons'
 import type { IMConnectorInput } from '@console/types'
 import { useShell } from '../shell/Shell'
+
+type ConnectorKind = IMConnectorInput['kind']
+type ChannelId = 'wecom' | 'slack' | 'email' | 'custom_webhook'
+type ConnectorChoice = { icon: typeof ConnectorIcon; title: MessageKey; description: MessageKey }
+type ChannelChoice = ConnectorChoice & { id: ChannelId; kinds: readonly ConnectorKind[] }
+type KindChoice = ConnectorChoice & { kind: ConnectorKind }
+
+const channels: readonly ChannelChoice[] = [
+  { id: 'wecom', kinds: ['wecom', 'wecom_webhook'], icon: WeComIcon, title: 'connector.channel.wecom', description: 'connector.channel.wecomHint' },
+  { id: 'slack', kinds: [], icon: WorkbenchIcon, title: 'connector.channel.slack', description: 'connector.channel.slackHint' },
+  { id: 'email', kinds: [], icon: MailIcon, title: 'connector.channel.email', description: 'connector.channel.emailHint' },
+  { id: 'custom_webhook', kinds: [], icon: WebhookIcon, title: 'connector.channel.customWebhook', description: 'connector.channel.customWebhookHint' },
+]
+const connectionTypes: readonly KindChoice[] = [
+  { kind: 'wecom', icon: WorkbenchIcon, title: 'connector.kind.bot', description: 'connector.kind.botHint' },
+  { kind: 'wecom_webhook', icon: SendIcon, title: 'connector.kind.webhook', description: 'connector.kind.webhookHint' },
+]
 
 const blank = (): IMConnectorInput => ({ kind: 'wecom', name: '', botId: '', secret: '', webhookUrl: '', agentId: '', allowedUsers: [], allowedChats: [], mentionName: '', enabled: true })
 
@@ -24,17 +42,38 @@ export function ConnectorsPage() {
   const destinations = useQuery({ queryKey: ['im-connectors', current?.id, 'destinations'],
     queryFn: () => api.listIMDestinations(current!.id), enabled: !!current && current.kind === 'wecom', refetchInterval: 10000 })
   const [draft, setDraft] = useState<IMConnectorInput>(blank)
+  const [channelId, setChannelId] = useState<ChannelId | null>(null)
+  const [selectedKind, setSelectedKind] = useState<ConnectorKind | null>(null)
   const [usersText, setUsersText] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   useEffect(() => {
     setDraft(current ? { kind: current.kind, name: current.name, botId: current.botId, secret: '', webhookUrl: '', agentId: current.agentId,
       allowedUsers: current.allowedUsers, allowedChats: current.allowedChats, mentionName: current.mentionName, enabled: current.enabled } : blank())
+    setChannelId(current ? channels.find((channel) => channel.kinds.includes(current.kind))?.id ?? null : null)
+    setSelectedKind(current?.kind ?? null)
     setUsersText((current?.allowedUsers ?? []).join('\n'))
     setError('')
   }, [current?.id, current?.updatedAt, connectorId])
   const patch = <K extends keyof IMConnectorInput>(key: K, value: IMConnectorInput[K]) =>
     setDraft((p) => ({ ...p, [key]: value }))
+  const chooseChannel = (channel: ChannelChoice) => {
+    if (current || !channel.kinds.length) return
+    setChannelId(channel.id)
+    setSelectedKind(null)
+    setDraft(blank())
+    setUsersText('')
+    setError('')
+  }
+  const chooseKind = (kind: ConnectorKind) => {
+    if (current || !channels.find((channel) => channel.id === channelId)?.kinds.includes(kind)) return
+    setSelectedKind(kind)
+    setDraft({ ...blank(), kind })
+    setUsersText('')
+    setError('')
+  }
+  const visibleKind = current?.kind ?? selectedKind
+  const selectedChannel = current ? channels.find((channel) => channel.kinds.includes(current.kind))?.id : channelId
   const save = async (event: FormEvent) => {
     event.preventDefault(); setSaving(true); setError('')
     const payload = { ...draft, allowedUsers: usersText.split(/[\s,，]+/).map((v) => v.trim()).filter(Boolean) }
@@ -60,7 +99,7 @@ export function ConnectorsPage() {
       </div>
       <div className="wb-panel-scroll ag-list">
         {(connectors.data?.items ?? []).map((c) => <button key={c.id} type="button" className={`ag-row${c.id === connectorId ? ' ag-row-active' : ''}`} onClick={() => select(c.id)}>
-          <span className="ag-row-icon"><RobotIcon size={16} /></span>
+          <span className="ag-row-icon"><ConnectorIcon size={16} /></span>
           <span className="ag-row-text"><span className="ag-row-name">{c.name}</span><span className="ag-row-meta">{t(c.kind === 'wecom' ? 'connector.kind.bot' : 'connector.kind.webhook')} · {t(`connector.status.${c.status}`)}</span></span>
         </button>)}
         {!connectors.isPending && !connectors.data?.items.length && <p className="wb-nav-empty">{t('connector.empty')}</p>}
@@ -68,7 +107,7 @@ export function ConnectorsPage() {
     </aside>
     <main className="wb-main automation-main">
       {connectorId && (connectorId === 'new' || current) ? <div className="automation-content" key={connectorId}>
-        <div className="automation-heading"><span className="automation-heading-icon"><RobotIcon size={22} /></span>
+        <div className="automation-heading"><span className="automation-heading-icon"><ConnectorIcon size={22} /></span>
           <div><h1>{current ? t('connector.edit') : t('connector.new')}</h1><p>{t('connector.description')}</p></div></div>
         {current && <div className={`automation-connection automation-connection-${current.status}`} role="status">
           <strong>{t(`connector.status.${current.status}`)}</strong>
@@ -76,13 +115,49 @@ export function ConnectorsPage() {
           {current.status === 'connecting' && <span>{t('connector.connectingHint')}</span>}
         </div>}
         <form className="automation-form" onSubmit={save}>
-          <Field label={t('connector.kind')} htmlFor="connector-kind" hint={t('connector.kindHint')}>
-            <Select id="connector-kind" value={draft.kind} disabled={!!current} onChange={(e) => setDraft({ ...blank(), kind: e.target.value as IMConnectorInput['kind'], name: draft.name })}>
-              <option value="wecom">{t('connector.kind.bot')}</option>
-              <option value="wecom_webhook">{t('connector.kind.webhook')}</option>
-            </Select>
-          </Field>
-          <Field label={t('connector.name')} htmlFor="connector-name"><Input id="connector-name" required maxLength={120} value={draft.name} onChange={(e) => patch('name', e.target.value)} placeholder={t('connector.namePlaceholder')} /></Field>
+          <section className="connector-section" aria-labelledby="connector-channel-heading">
+            <div className="connector-section-heading"><span className="connector-step-number">01</span><div>
+              <h2 id="connector-channel-heading">{t('connector.channel')}</h2><p>{t('connector.channelHint')}</p>
+            </div></div>
+            <div className="connector-channel-grid" role="group" aria-label={t('connector.channel')}>
+              {channels.map((channel) => {
+                const Icon = channel.icon
+                const available = channel.kinds.length > 0
+                const selected = selectedChannel === channel.id
+                return <button key={channel.id} className={`connector-choice${selected ? ' connector-choice-selected' : ''}`}
+                  type="button" disabled={!!current || !available} aria-pressed={selected} onClick={() => chooseChannel(channel)}>
+                  <span className="connector-choice-icon"><Icon size={23} /></span>
+                  {selected && <span className="connector-choice-check"><CheckIcon size={12} /></span>}
+                  <span className="connector-choice-title">{t(channel.title)}</span>
+                  <span className="connector-choice-description">{t(channel.description)}</span>
+                  {!available && <span className="connector-choice-badge">{t('connector.comingSoon')}</span>}
+                </button>
+              })}
+            </div>
+          </section>
+          {selectedChannel && <section className="connector-section" aria-labelledby="connector-type-heading">
+            <div className="connector-section-heading"><span className="connector-step-number">02</span><div>
+              <h2 id="connector-type-heading">{t('connector.kind')}</h2><p>{t('connector.kindHint')}</p>
+            </div></div>
+            <div className="connector-type-grid" role="group" aria-label={t('connector.kind')}>
+              {connectionTypes.filter((option) => channels.find((channel) => channel.id === selectedChannel)?.kinds.includes(option.kind)).map((option) => {
+                const Icon = option.icon
+                const selected = visibleKind === option.kind
+                return <button key={option.kind} className={`connector-choice connector-type-choice${selected ? ' connector-choice-selected' : ''}`}
+                  type="button" disabled={!!current} aria-pressed={selected} onClick={() => chooseKind(option.kind)}>
+                  <span className="connector-choice-icon"><Icon size={21} /></span>
+                  {selected && <span className="connector-choice-check"><CheckIcon size={12} /></span>}
+                  <span className="connector-choice-title">{t(option.title)}</span>
+                  <span className="connector-choice-description">{t(option.description)}</span>
+                </button>
+              })}
+            </div>
+          </section>}
+          {visibleKind && <section className="connector-section connector-config" aria-labelledby="connector-config-heading">
+            <div className="connector-section-heading"><span className="connector-step-number">03</span><div>
+              <h2 id="connector-config-heading">{t('connector.configuration')}</h2><p>{t('connector.configurationHint')}</p>
+            </div></div>
+            <Field label={t('connector.name')} htmlFor="connector-name"><Input id="connector-name" required maxLength={120} value={draft.name} onChange={(e) => patch('name', e.target.value)} placeholder={t('connector.namePlaceholder')} /></Field>
           {draft.kind === 'wecom' ? <>
             <Field label={t('connector.botId')} htmlFor="connector-bot-id" hint={t('connector.botIdHint')}>
               <Input id="connector-bot-id" required value={draft.botId} onChange={(e) => patch('botId', e.target.value)} autoComplete="off" /></Field>
@@ -118,10 +193,11 @@ export function ConnectorsPage() {
           </>}
           <label className="automation-check"><input type="checkbox" checked={draft.enabled} onChange={(e) => patch('enabled', e.target.checked)} />{t(draft.kind === 'wecom' ? 'connector.enabled' : 'connector.webhookEnabled')}</label>
           {error && <p className="automation-error" role="alert">{error}</p>}
-          <div className="automation-actions"><Button type="submit" variant="primary" loading={saving}>{t('common.save')}</Button>
-            {current && <Button type="button" variant="danger" onClick={remove}>{t('common.delete')}</Button>}</div>
+            <div className="automation-actions"><Button type="submit" variant="primary" loading={saving}>{t('common.save')}</Button>
+              {current && <Button type="button" variant="danger" onClick={remove}>{t('common.delete')}</Button>}</div>
+          </section>}
         </form>
-      </div> : <div className="ag-empty-main"><span className="ag-empty-glyph"><RobotIcon size={26} /></span>
+      </div> : <div className="ag-empty-main"><span className="ag-empty-glyph"><ConnectorIcon size={26} /></span>
         <h1 className="ag-empty-title">{t('connector.landing')}</h1><p className="ag-empty-text">{t('connector.description')}</p>
         <Button variant="primary" icon={<PlusIcon size={14} />} onClick={() => navigate('/connectors/new')}>{t('connector.new')}</Button>
       </div>}
