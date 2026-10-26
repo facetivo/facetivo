@@ -13,6 +13,7 @@ import {
   KeyIcon,
   LogOutIcon,
   NotePenIcon,
+  SchemaIcon,
   PlusIcon,
   RobotIcon,
   UsersIcon,
@@ -85,7 +86,7 @@ export function Shell() {
   }
 
   const at = (root: string) => location.pathname === root || location.pathname.startsWith(root + '/')
-  const section: 'chat' | 'docs' | 'presets' | 'groups' | 'agents' = at('/doc')
+  const section: 'chat' | 'docs' | 'presets' | 'groups' | 'agents' | 'datasets' = at('/doc')
     ? 'docs'
     : at('/presets')
       ? 'presets'
@@ -93,6 +94,8 @@ export function Shell() {
         ? 'groups'
         : at('/agents')
           ? 'agents'
+        : at('/datasets')
+          ? 'datasets'
           : 'chat'
 
   const value = useMemo<ShellValue>(
@@ -165,6 +168,15 @@ export function Shell() {
               onClick={() => go('/presets')}
             >
               <KeyIcon size={18} />
+            </button>
+            <button
+              type="button"
+              className="wb-rail-btn"
+              aria-label={t('nav.datasets')}
+              aria-pressed={section === 'datasets'}
+              onClick={() => go('/datasets')}
+            >
+              <SchemaIcon size={18} />
             </button>
             <button
               type="button"

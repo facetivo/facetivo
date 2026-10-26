@@ -15,7 +15,9 @@ import (
 var ErrDatasetSlugTaken = errors.New("dataset slug already in use")
 
 const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_name, d.table_name,
+	d.origin, COALESCE(d.created_by::text, ''),
 	d.statement, d.description, d.default_locale, d.enabled, d.restricted, d.version,
+	d.query_timeout_ms, d.answer_ttl_s, d.refresh,
 	d.created_at, d.updated_at,
 	s.slug, s.name, s.engine,
 	(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
@@ -39,6 +41,8 @@ func (s *Store) ReachableDatasets(ctx context.Context, actorID, groupID string) 
 		JOIN datasources s ON s.id = d.datasource_id
 		WHERE d.enabled
 		  AND (
+			(d.origin = 'workbench' AND d.created_by = $1)
+			OR (d.origin <> 'workbench' AND (
 			NOT d.restricted
 			OR EXISTS (
 				SELECT 1 FROM dataset_grants g
@@ -46,6 +50,7 @@ func (s *Store) ReachableDatasets(ctx context.Context, actorID, groupID string) 
 				  AND (($2 = '' AND g.principal_type = 'user' AND g.principal_id = $1)
 				    OR ($2 <> '' AND g.principal_type = 'group'
 				        AND g.principal_id = NULLIF($2, '')::uuid)))
+			))
 		)
 		ORDER BY lower(d.name), d.slug`, actorID, groupID)
 	if err != nil {
@@ -102,6 +107,17 @@ type DatasetWrite struct {
 	DefaultLocale string
 	Enabled       bool
 	Restricted    bool
+	// Origin and CreatedBy are `admin` and empty for a dataset an engineer described, and
+	// `workbench` plus its maker for one built in a conversation.
+	Origin    string
+	CreatedBy string
+
+	// QueryTimeoutMs, AnswerTTLSeconds and Refresh are the dataset's own bounds. Nil writes no
+	// override — which is also what clears one: this is a whole-state write, and a field left out is
+	// a field this dataset no longer sets.
+	QueryTimeoutMs   *int
+	AnswerTTLSeconds *int
+	Refresh          *int
 
 	Columns  []domain.DatasetColumn
 	Measures []domain.DatasetMeasure
@@ -169,14 +185,16 @@ func datasetListWhere(p DatasetListParams) (string, []any) {
 		// granted to them. The same predicate `Reachable` and a question use, so three lists cannot
 		// drift into three different answers.
 		where = append(where, `d.enabled AND (
+			(d.origin = 'workbench' AND d.created_by = ?)
+			OR (d.origin <> 'workbench' AND (
 			NOT d.restricted
 			OR EXISTS (
 				SELECT 1 FROM dataset_grants g
 				WHERE g.dataset_id = d.id
 				  AND ((g.principal_type = 'user' AND g.principal_id = ?)
 				    OR (g.principal_type = 'group' AND g.principal_id IN (
-				          SELECT m.group_id FROM group_members m WHERE m.user_id = ?)))))`)
-		args = append(args, visible, visible)
+				          SELECT m.group_id FROM group_members m WHERE m.user_id = ?))))))`)
+		args = append(args, visible, visible, visible)
 	}
 	if len(where) == 0 {
 		return "", args
@@ -280,12 +298,15 @@ func (s *Store) CreateDataset(ctx context.Context, in DatasetWrite) (*domain.Dat
 
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO datasets (id, slug, name, datasource_id, kind, schema_name, table_name,
-			statement, description, default_locale, enabled, restricted, version, created_at,
-			updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, $13, $13)`,
+			statement, description, default_locale, enabled, restricted, origin, created_by,
+			query_timeout_ms, answer_ttl_s, refresh,
+			version, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14, '')::uuid,
+			$15, $16, $17, 1, $18, $18)`,
 		id, strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
-		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted, now); err != nil {
+		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
+		in.Origin, in.CreatedBy, in.QueryTimeoutMs, in.AnswerTTLSeconds, in.Refresh, now); err != nil {
 		if uniqueViolationConstraint(err) == "datasets_slug_uniq" {
 			return nil, ErrDatasetSlugTaken
 		}
@@ -321,13 +342,16 @@ func (s *Store) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 			default_locale = $9,
 			enabled      = $10,
 			restricted   = $11,
+			query_timeout_ms = $12,
+			answer_ttl_s     = $13,
+			refresh          = $14,
 			version      = version + 1,
-			updated_at   = $12
-		WHERE id = $13 AND version = $14`,
+			updated_at   = $15
+		WHERE id = $16 AND version = $17`,
 		strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
 		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
-		time.Now().UTC(), id, expectedVersion)
+		in.QueryTimeoutMs, in.AnswerTTLSeconds, in.Refresh, time.Now().UTC(), id, expectedVersion)
 	if err != nil {
 		if uniqueViolationConstraint(err) == "datasets_slug_uniq" {
 			return nil, ErrDatasetSlugTaken
@@ -485,9 +509,12 @@ func (s *Store) DatasetBySlug(ctx context.Context, slug string) (*domain.Dataset
 
 func scanDataset(row scanner) (*domain.Dataset, error) {
 	var item domain.Dataset
+	var timeout, ttl, refresh sql.NullInt64
 	err := row.Scan(&item.ID, &item.Slug, &item.Name, &item.DataSourceID, &item.Kind,
-		&item.Schema, &item.Table, &item.Statement, &item.Description, &item.DefaultLocale,
-		&item.Enabled, &item.Restricted, &item.Version, &item.CreatedAt, &item.UpdatedAt,
+		&item.Schema, &item.Table, &item.Origin, &item.CreatedBy,
+		&item.Statement, &item.Description, &item.DefaultLocale,
+		&item.Enabled, &item.Restricted, &item.Version, &timeout, &ttl, &refresh,
+		&item.CreatedAt, &item.UpdatedAt,
 		&item.DataSourceSlug, &item.DataSourceName, &item.SourceEngine,
 		&item.ColumnCount, &item.MeasureCount)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -495,6 +522,18 @@ func scanDataset(row scanner) (*domain.Dataset, error) {
 	}
 	if err != nil {
 		return nil, fmt.Errorf("scan dataset: %w", err)
+	}
+	if timeout.Valid {
+		ms := int(timeout.Int64)
+		item.QueryTimeoutMs = &ms
+	}
+	if ttl.Valid {
+		seconds := int(ttl.Int64)
+		item.AnswerTTLSeconds = &seconds
+	}
+	if refresh.Valid {
+		seconds := int(refresh.Int64)
+		item.Refresh = &seconds
 	}
 	item.CreatedAt = item.CreatedAt.UTC()
 	item.UpdatedAt = item.UpdatedAt.UTC()

@@ -59,16 +59,27 @@ func (s *DataSourceService) Query(ctx context.Context, actor *domain.User, conve
 // does not require is the capability to write SQL of one's own. That capability is the tool surface:
 // a person who may ask a described table and not open the connection is exactly who a semantic layer
 // is for.
+//
+// The wall clock is the dataset's own when it set one: a table that takes four minutes and a table
+// that takes forty milliseconds cannot share a single number without one of them being wrong.
 func (s *DataSourceService) QueryAsDataset(ctx context.Context, actor *domain.User,
-	slug, statement string) (*domain.QueryResult, error) {
-	item, db, err := s.open(ctx, actor, slug)
+	slug, statement string, item *domain.Dataset) (*domain.QueryResult, error) {
+	opened, db, err := s.open(ctx, actor, slug)
 	if err != nil {
 		return nil, err
 	}
-	return s.execute(ctx, actor, "", sourceDataset, item, db, statement, datasource.Limits{
+	return s.execute(ctx, actor, "", sourceDataset, opened, db, statement, datasource.Limits{
 		MaxRows: queryRows,
-		Timeout: queryTimeout,
+		Timeout: timeoutOf(item),
 	})
+}
+
+// timeoutOf is the dataset's own wall clock, or the platform's when it did not set one.
+func timeoutOf(item *domain.Dataset) time.Duration {
+	if item != nil && item.QueryTimeoutMs != nil {
+		return time.Duration(*item.QueryTimeoutMs) * time.Millisecond
+	}
+	return queryTimeout
 }
 
 // Schema is what a table looks like, without the caller having to know how to ask.
@@ -307,6 +318,18 @@ func (s *DataSourceService) execute(ctx context.Context, actor *domain.User, con
 			// not the platform. Passing the engine's own words on is the only way the caller — a
 			// person or an agent — can tell which part of it was wrong.
 			return nil, httpx.NewError(422, "statement_refused", failure)
+		}
+		if errors.Is(runErr, context.DeadlineExceeded) {
+			// The wall clock ran out, which is not the engine refusing anything: a caller told
+			// "refused" would go looking for a typo, and a caller told nothing at all — which is
+			// what a bare 504 from a proxy amounts to — cannot tell a slow query from a broken one.
+			wall := "its wall clock"
+			if limits.Timeout > 0 {
+				wall = limits.Timeout.String()
+			}
+			return nil, httpx.NewError(http.StatusGatewayTimeout, "query_timeout",
+				"this statement was still running after "+wall+
+					"; narrow the question, or give the dataset a longer query timeout")
 		}
 		return nil, runErr
 	}

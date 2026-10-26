@@ -56,6 +56,7 @@ export function DatasetEditor({
   onClose,
   onSaved,
   onDelete,
+  origin: originProp,
 }: {
   open: boolean
   dataset: Dataset | null
@@ -63,6 +64,9 @@ export function DatasetEditor({
   onClose: () => void
   onSaved: () => void
   onDelete: (dataset: Dataset) => void
+  /** Where this form is describing a dataset: `admin` in the console's catalogue, `workbench` in
+   *  somebody's own. Left out, the workbench — a page that does not say is not the console. */
+  origin?: 'admin' | 'workbench'
 }) {
   const { t, errorText, fieldText, locale } = useI18n()
   const { can } = useAuth()
@@ -89,6 +93,12 @@ export function DatasetEditor({
   const [contentLocale, setContentLocale] = useState<Locale>(locale)
   const [enabled, setEnabled] = useState(true)
   const [restricted, setRestricted] = useState(false)
+  // Kept as the text somebody typed rather than as a number, because an empty box and a zero are
+  // different answers here: empty is "whatever the platform says", and zero would be a wall clock
+  // that refuses every statement.
+  const [queryTimeout, setQueryTimeout] = useState('')
+  const [answerTtl, setAnswerTtl] = useState('')
+  const [refresh, setRefresh] = useState('')
   // A column is either a fact about the source or a value this dataset computes. Only the second
   // has a name and an expression of its own; the first has the name the table gave it, and letting
   // somebody retype that is how a dataset stops matching its table.
@@ -203,6 +213,9 @@ export function DatasetEditor({
     setContentLocale(isLocale(full?.defaultLocale) ? full.defaultLocale : locale)
     setEnabled(full?.enabled ?? true)
     setRestricted(full?.restricted ?? false)
+    setQueryTimeout(full?.queryTimeoutMs ? String(full.queryTimeoutMs) : '')
+    setAnswerTtl(full?.answerTtlSeconds ? String(full.answerTtlSeconds) : '')
+    setRefresh(full?.refresh ? String(full.refresh) : '')
     setColumns((full?.columns ?? []).map((column) => ({ ...column, derived: Boolean(column.expression) })))
     setMeasures(full?.measures ?? [])
     setGrants([])
@@ -338,6 +351,7 @@ export function DatasetEditor({
     const payload = {
       slug,
       name,
+      origin: originProp ?? 'workbench',
       dataSourceId,
       kind,
       schema: kind === 'physical' ? schema : '',
@@ -347,6 +361,11 @@ export function DatasetEditor({
       defaultLocale,
       enabled,
       restricted,
+      // Zero is what "no override" travels as: the server turns it into nothing, so clearing the
+      // box is how somebody takes a bound off a dataset.
+      queryTimeoutMs: queryTimeout.trim() === '' ? 0 : Number(queryTimeout),
+      answerTtlSeconds: answerTtl.trim() === '' ? 0 : Number(answerTtl),
+      refresh: refresh.trim() === '' ? 0 : Number(refresh),
       columns: columns.map(({ derived, ...column }) => column),
       measures,
     }
@@ -461,6 +480,57 @@ export function DatasetEditor({
                     onChange={(event) => setSlug(event.target.value)}
                     autoComplete="off"
                     spellCheck={false}
+                  />
+                </Field>
+              </div>
+
+              <div className="form-row">
+                <Field
+                  label={t('datasets.queryTimeout')}
+                  htmlFor="dataset-timeout"
+                  hint={t('datasets.queryTimeoutHint')}
+                  error={fields.queryTimeoutMs}
+                >
+                  <Input
+                    id="dataset-timeout"
+                    inputMode="numeric"
+                    value={queryTimeout}
+                    invalid={Boolean(fields.queryTimeoutMs)}
+                    placeholder={t('datasets.queryTimeoutPlaceholder')}
+                    onChange={(event) => setQueryTimeout(event.target.value)}
+                    autoComplete="off"
+                  />
+                </Field>
+                <Field
+                  label={t('datasets.answerTtl')}
+                  htmlFor="dataset-ttl"
+                  hint={t('datasets.answerTtlHint')}
+                  error={fields.answerTtlSeconds}
+                >
+                  <Input
+                    id="dataset-ttl"
+                    inputMode="numeric"
+                    value={answerTtl}
+                    invalid={Boolean(fields.answerTtlSeconds)}
+                    placeholder={t('datasets.answerTtlPlaceholder')}
+                    onChange={(event) => setAnswerTtl(event.target.value)}
+                    autoComplete="off"
+                  />
+                </Field>
+                <Field
+                  label={t('datasets.refresh')}
+                  htmlFor="dataset-refresh"
+                  hint={t('datasets.refreshHint')}
+                  error={fields.refresh}
+                >
+                  <Input
+                    id="dataset-refresh"
+                    inputMode="numeric"
+                    value={refresh}
+                    invalid={Boolean(fields.refresh)}
+                    placeholder={t('datasets.refreshPlaceholder')}
+                    onChange={(event) => setRefresh(event.target.value)}
+                    autoComplete="off"
                   />
                 </Field>
               </div>

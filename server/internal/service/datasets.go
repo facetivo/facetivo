@@ -68,11 +68,21 @@ type DatasetInput struct {
 	Description  string             `json:"description"`
 	// DefaultLocale is the language the columns' display names are written in; empty keeps the
 	// platform's, which is what a form that never asked about languages sends.
-	DefaultLocale string                  `json:"defaultLocale"`
-	Enabled       *bool                   `json:"enabled"`
-	Restricted    bool                    `json:"restricted"`
-	Columns       []domain.DatasetColumn  `json:"columns"`
-	Measures      []domain.DatasetMeasure `json:"measures"`
+	DefaultLocale string `json:"defaultLocale"`
+	Enabled       *bool  `json:"enabled"`
+	Restricted    bool   `json:"restricted"`
+	// Origin is where this one is being described: `admin` for the platform's catalogue, which needs
+	// the capability that governs it; anything else is a workbench dataset, its maker's own.
+	Origin string `json:"origin"`
+	// QueryTimeoutMs and AnswerTTLSeconds are this dataset's own bounds. Left out — or zero, which
+	// is what an emptied box sends — means the platform's default, and on an update it is also how
+	// an override is taken off.
+	QueryTimeoutMs   *int `json:"queryTimeoutMs"`
+	AnswerTTLSeconds *int `json:"answerTtlSeconds"`
+	// Refresh is seconds an answer may be served before a refresh is started behind it.
+	Refresh  *int                    `json:"refresh"`
+	Columns  []domain.DatasetColumn  `json:"columns"`
+	Measures []domain.DatasetMeasure `json:"measures"`
 }
 
 type UpdateDatasetInput struct {
@@ -121,6 +131,18 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return nil, err
 	}
+	// Where it was made decides what it will ever be: the console describes a dataset for the
+	// platform, which can be granted on later; the workbench builds one for its maker, which is
+	// theirs alone. It used to be derived from whether the caller happens to hold the platform's
+	// capability, so an owner describing a dataset in the workbench got a platform dataset — and the
+	// catalogue could not tell where anything was made.
+	write.Origin, write.CreatedBy = "workbench", actor.ID
+	if in.Origin == "admin" {
+		if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsUpdate); err != nil {
+			return nil, err
+		}
+		write.Origin = "admin"
+	}
 	item, err := s.store.CreateDataset(ctx, write)
 	if err != nil {
 		return nil, translateDataset(err)
@@ -130,16 +152,23 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 
 func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id string,
 	in UpdateDatasetInput) (*domain.Dataset, error) {
-	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsUpdate); err != nil {
-		return nil, err
-	}
-	if _, err := s.store.GetDataset(ctx, id); err != nil {
+	existing, err := s.store.GetDataset(ctx, id)
+	if err != nil {
 		return nil, translateDataset(err)
+	}
+	// A workbench dataset belongs to whoever made it: they may keep it up to date without holding
+	// the capability that governs the platform's own datasets. Its origin never changes, so a
+	// personal dataset cannot be turned into a grantable one by editing it.
+	if !ownsWorkbenchDataset(existing, actor) {
+		if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsUpdate); err != nil {
+			return nil, err
+		}
 	}
 	write, err := s.resolve(ctx, in.DatasetInput)
 	if err != nil {
 		return nil, err
 	}
+	write.Origin, write.CreatedBy = existing.Origin, existing.CreatedBy
 	item, err := s.store.UpdateDataset(ctx, id, write, in.ExpectedVersion)
 	if err != nil {
 		return nil, translateDataset(err)
@@ -149,8 +178,14 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 
 func (s *DatasetService) Delete(ctx context.Context, actor *domain.User, id string,
 	expectedVersion int64) error {
-	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsDelete); err != nil {
-		return err
+	existing, err := s.store.GetDataset(ctx, id)
+	if err != nil {
+		return translateDataset(err)
+	}
+	if !ownsWorkbenchDataset(existing, actor) {
+		if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsDelete); err != nil {
+			return err
+		}
 	}
 	if err := s.store.DeleteDataset(ctx, id, expectedVersion); err != nil {
 		return translateDataset(err)
@@ -318,6 +353,10 @@ func (s *DatasetService) SetGrants(ctx context.Context, actor *domain.User, id s
 	if err != nil {
 		return nil, translateDataset(err)
 	}
+	if item.Origin == "workbench" {
+		return nil, httpx.NewError(403, "dataset_not_grantable",
+			"A dataset made in a conversation belongs to its maker and cannot be shared.")
+	}
 
 	users, groups := make([]string, 0, len(grants)), make([]string, 0, len(grants))
 	for _, grant := range grants {
@@ -353,6 +392,21 @@ func (s *DatasetService) SetGrants(ctx context.Context, actor *domain.User, id s
 	return s.store.DatasetGrants(ctx, item.ID)
 }
 
+// ownsWorkbenchDataset reports whether this actor is the maker of a dataset that was built in a
+// conversation — the one case where looking after a dataset does not need the platform capability.
+func ownsWorkbenchDataset(item *domain.Dataset, actor *domain.User) bool {
+	return item != nil && item.Origin == "workbench" && actor != nil && item.CreatedBy == actor.ID
+}
+
+// noZero turns a cleared box into no override: zero is not a wall clock and not a lifetime, it is the
+// absence of one, and a row that stored it would be a row that refused to run or never reused.
+func noZero(value *int) *int {
+	if value == nil || *value == 0 {
+		return nil
+	}
+	return value
+}
+
 // resolve checks one dataset's whole state and turns it into what the store writes.
 func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (store.DatasetWrite, error) {
 	fields := map[string]string{}
@@ -385,6 +439,23 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (store.Da
 		Description:  strings.TrimSpace(in.Description),
 		Enabled:      in.Enabled == nil || *in.Enabled,
 		Restricted:   in.Restricted,
+
+		QueryTimeoutMs:   noZero(in.QueryTimeoutMs),
+		AnswerTTLSeconds: noZero(in.AnswerTTLSeconds),
+		Refresh:          noZero(in.Refresh),
+	}
+	// Two bounds, checked here rather than at the database so the sentence names the field. Zero is
+	// not an error: it is the same answer as an empty box, which is "whatever the platform says".
+	if in.QueryTimeoutMs != nil && *in.QueryTimeoutMs != 0 &&
+		(*in.QueryTimeoutMs < 1000 || *in.QueryTimeoutMs > 3_600_000) {
+		fields["queryTimeoutMs"] = "A wall clock between one second and one hour, in milliseconds; leave it out for the platform's default."
+	}
+	if in.AnswerTTLSeconds != nil && *in.AnswerTTLSeconds != 0 &&
+		(*in.AnswerTTLSeconds < 1 || *in.AnswerTTLSeconds > 86_400) {
+		fields["answerTtlSeconds"] = "Seconds an answer may be reused, at most a day; leave it out for the platform's default."
+	}
+	if in.Refresh != nil && *in.Refresh != 0 && (*in.Refresh < 1 || *in.Refresh > 86_400) {
+		fields["refresh"] = "Seconds an answer may be served before it is refreshed, at most a day; leave it out to never refresh."
 	}
 	// The language the display names are written in. Defaulted rather than required, because a
 	// dataset with no labels in any language has nothing to be written in, and a form that has
