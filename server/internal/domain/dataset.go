@@ -27,6 +27,12 @@ type Dataset struct {
 	GroupID      *string `json:"groupId"`
 	Name         string  `json:"name"`
 	DataSourceID string  `json:"dataSourceId"`
+	// Origin is where the row was made: `admin` is a dataset an engineer described, under the
+	// platform's care and therefore grantable; `workbench` is one somebody built for themselves in
+	// a conversation, which nobody else may list, reach or be granted.
+	Origin string `json:"origin"`
+	// CreatedBy is who made it. For a `workbench` row it is the whole of the access rule.
+	CreatedBy string `json:"createdBy,omitempty"`
 	// SourceEngine is the physical engine behind the connection, carried because a question is
 	// written in that engine's dialect: which functions exist, and what a percentile costs, are its
 	// answers rather than the platform's.
@@ -46,6 +52,19 @@ type Dataset struct {
 	// Restricted decides who may query this dataset, on top of who may reach the connection.
 	Restricted bool  `json:"restricted"`
 	Version    int64 `json:"version"`
+
+	// QueryTimeoutMs and AnswerTTLSeconds are this dataset's own bounds, because it is the only
+	// thing that knows what its rows cost: a wall clock in milliseconds for one statement, and a
+	// number of seconds an answer may be served again before the source is asked.
+	//
+	// Nil is the platform's default, and so is zero — a form that clears the box sends nothing
+	// rather than a lifetime, and a second is the shortest lifetime worth writing down.
+	QueryTimeoutMs   *int `json:"queryTimeoutMs"`
+	AnswerTTLSeconds *int `json:"answerTtlSeconds"`
+	// Refresh is how old an answer may be before a refresh is started behind it, in seconds. It is
+	// not the lifetime: a served answer older than this is still served, and replaced in the
+	// background so the next reader does not wait for the source. Nil means never.
+	Refresh *int `json:"refresh"`
 
 	// Joined in for a list, so a page can say which connection a dataset belongs to without a
 	// second request per row.

@@ -5487,3 +5487,50 @@ body {
   color: rgb(var(--text-tertiary));
   font-size: var(--font-size-xs);
 }
+
+/* The catalogue of datasets. A card rather than a row: each one is read, not scanned — a name, what
+   it sits on, how much it holds, and where it came from. */
+.wb-dataset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 0 32px;
+}
+
+.wb-dataset-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--surface);
+}
+
+.wb-dataset-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wb-dataset-name {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.wb-dataset-meta {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.wb-dataset-description {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.wb-dataset-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}

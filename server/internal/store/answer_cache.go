@@ -37,8 +37,13 @@ func (s *Store) CachedAnswer(ctx context.Context, key string) (*domain.QueryResu
 	return &answer, nil
 }
 
-// CacheAnswer writes it back. Replacing a fresh row with an older answer cannot happen — the caller
-// has just computed this one — so the write is an upsert rather than a compare-and-swap.
+// CacheAnswer writes it back.
+//
+// An answer older than the one already stored is dropped rather than written. It used to be true
+// that this could not happen — the caller had just computed it — and it stopped being true when a
+// flight could be given up on: the run that was given up on may still be alive, and it finishes
+// later holding an answer computed earlier. Ordering is the database's to enforce here, because it
+// is the only thing that sees both writes.
 func (s *Store) CacheAnswer(ctx context.Context, key string, answer domain.QueryResult,
 	bytes int, computedAt, expiresAt time.Time) error {
 	payload, err := json.Marshal(answer)
@@ -52,7 +57,8 @@ func (s *Store) CacheAnswer(ctx context.Context, key string, answer domain.Query
 			answer      = EXCLUDED.answer,
 			bytes       = EXCLUDED.bytes,
 			computed_at = EXCLUDED.computed_at,
-			expires_at  = EXCLUDED.expires_at`,
+			expires_at  = EXCLUDED.expires_at
+		WHERE dataset_answers.computed_at < EXCLUDED.computed_at`,
 		key, payload, bytes, computedAt, expiresAt)
 	if err != nil {
 		return fmt.Errorf("cache answer: %w", err)

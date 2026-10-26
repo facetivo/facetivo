@@ -6,6 +6,7 @@ import { RequireUser, Shell } from './pages/shell/Shell'
 import { ChatPage } from './pages/chat/ChatPage'
 import { DocsPage } from './pages/docs/DocsPage'
 import { PresetsPage } from './pages/presets/PresetsPage'
+import { DatasetsPage } from './pages/datasets/DatasetsPage'
 import { AgentsPage } from './pages/agents/AgentsPage'
 import { GroupsPage } from './pages/groups/GroupsPage'
 
@@ -34,6 +35,8 @@ export function App() {
           {/* A page has an address too, and the tree beside it is the same sidebar. */}
           <Route path="/doc" element={<DocsPage />} />
           <Route path="/doc/:slug" element={<DocsPage />} />
+          {/* The catalogue of datasets this person may ask. */}
+          <Route path="/datasets" element={<DatasetsPage />} />
           {/* A preset is edited where the list points at: `/presets/:key`. */}
           <Route path="/presets" element={<PresetsPage />} />
           <Route path="/presets/:key" element={<PresetsPage />} />

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -42,12 +43,18 @@ type askedQuestion struct {
 	source  *domain.DataSource
 	written dialect.Dialect
 	query   dialect.Asked
-	// scope is what this question was resolved against: every dataset it read, at the version that
-	// was current. The same text over different definitions is not the same question, and this is how
-	// that is written down — the answer cache lives a minute and can afford to forget it, a slice
-	// cannot.
-	scope string
+	// read is every dataset this question touched, at the version it read. The same text over
+	// different definitions is not the same question, and this is how that is written down — the
+	// answer cache lives as long as the shortest-lived definition it read can afford.
+	//
+	// It is also where the answer's bounds come from, because they are properties of the datasets
+	// rather than of the question: a join against a table that may be a minute stale cannot make the
+	// answer outlive the one that may not be stale at all.
+	read *scopeSet
 }
+
+// scope is what the answer is filed under: the question plus every dataset it read.
+func (q *askedQuestion) scope() string { return q.read.key() }
 
 // statement renders the question as this source would read it, or says why it cannot.
 func (q *askedQuestion) statement() (string, error) {
@@ -81,20 +88,100 @@ func (s *DatasetService) Ask(ctx context.Context, actor *domain.User,
 	// The cache comes last, after every refusal: a question this person may not ask must not be
 	// answered out of a cache that somebody else filled. What it saves is the round trip to the
 	// source, which is the only expensive part of the rest.
-	key := answerKey(&question)
+	//
+	// The key is the question and what it resolved against, not the question alone: a lifetime a
+	// dataset may now set to a day has to be a lifetime of the *same* answer, and an answer computed
+	// before somebody changed a measure answered a question that no longer exists.
+	key := answerKey(&question) + ":" + asked.scope()
+	if cached, err := s.store.CachedAnswer(ctx, key); err == nil && cached != nil {
+		s.refreshBehind(ctx, actor, key, cached, asked)
+		return cached, nil
+	}
+	// One question asked by four people at once is one statement, and the database is what decides
+	// which of them runs it: an advisory lock on the question's digest, held for as long as the
+	// statement takes. An in-process map would only have serialised the readers of one replica.
+	return s.answerLocked(ctx, key, timeoutOf(asked.dataset), func() (*domain.QueryResult, error) {
+		answer, err := s.datasources.QueryAsDataset(ctx, actor, asked.source.Slug, statement,
+			asked.dataset)
+		if err != nil {
+			// A question the source refused is not an answer: caching it would make one bad minute
+			// last as long as the entry.
+			return nil, err
+		}
+		answer.SQL = statement
+		answer.Source = asked.source.Slug
+		s.remember(ctx, key, answer, asked.read.answerTTLOf())
+		return answer, nil
+	})
+}
+
+// answerLocked runs one question's statement under the database's lock on it.
+//
+// The second look at the cache is the point of the lock: between the first look and this one
+// somebody else — a reader in this process, or in another replica — may have computed exactly this
+// answer, and running the statement again would be paying twice for it.
+func (s *DatasetService) answerLocked(ctx context.Context, key string, wait time.Duration,
+	run func() (*domain.QueryResult, error)) (*domain.QueryResult, error) {
+	unlock, err := s.store.LockAnswer(ctx, key, wait)
+	if err != nil {
+		if errors.Is(err, store.ErrAnswerBusy) {
+			return nil, httpx.NewError(http.StatusServiceUnavailable, "answer_busy",
+				"another reader has been computing this answer for longer than this dataset's wall "+
+					"clock; the next attempt will read what they wrote")
+		}
+		return nil, err
+	}
+	defer unlock()
 	if cached, err := s.store.CachedAnswer(ctx, key); err == nil && cached != nil {
 		return cached, nil
 	}
-	answer, err := s.datasources.QueryAsDataset(ctx, actor, asked.source.Slug, statement)
-	if err != nil {
-		// A question the source refused is not an answer: caching it would make one bad minute
-		// last as long as the entry.
-		return nil, err
+	return run()
+}
+
+// refreshBehind starts one refresh when the answer on hand is older than the dataset said is
+// acceptable, and returns without waiting for it.
+//
+// The reader is not made to pay for it: they hold an answer, and what the number decides is whether
+// the *next* reader gets a newer one. The run is detached from the request — the response is about
+// to be written, and a refresh that died with it would never finish — and bounded by the dataset's
+// own wall clock, which is what that setting is for.
+func (s *DatasetService) refreshBehind(ctx context.Context, actor *domain.User, key string,
+	cached *domain.QueryResult, asked *askedQuestion) {
+	if asked.read.refreshOf() <= 0 || cached.ComputedAt.IsZero() {
+		return
 	}
-	answer.SQL = statement
-	answer.Source = asked.source.Slug
-	s.remember(ctx, key, answer)
-	return answer, nil
+	if time.Since(cached.ComputedAt) < asked.read.refreshOf() {
+		return
+	}
+	statement, err := asked.statement()
+	if err != nil {
+		return
+	}
+	background, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeoutOf(asked.dataset))
+	go func() {
+		defer cancel()
+		// A refresh does not wait for the lock: if somebody — here or in another replica — is already
+		// computing this question, the work is being done and this reader's attempt is simply not
+		// needed. That is what makes a served answer a trigger rather than a queue.
+		unlock, err := s.store.LockAnswer(background, key, 0)
+		if err != nil {
+			return
+		}
+		defer unlock()
+		// Somebody may have refreshed it while this goroutine was starting.
+		if current, err := s.store.CachedAnswer(background, key); err == nil && current != nil &&
+			time.Since(current.ComputedAt) < asked.read.refreshOf() {
+			return
+		}
+		answer, err := s.datasources.QueryAsDataset(background, actor, asked.source.Slug,
+			statement, asked.dataset)
+		if err != nil {
+			return
+		}
+		answer.SQL = statement
+		answer.Source = asked.source.Slug
+		s.remember(background, key, answer, asked.read.answerTTLOf())
+	}()
 }
 
 // prepare checks a question and works out what it means, without asking the source anything.
@@ -138,13 +225,14 @@ func (s *DatasetService) prepare(ctx context.Context, actor *domain.User,
 	}
 	return &askedQuestion{
 		dataset: item, source: source, written: written, query: asked,
-		scope: scope.key(),
+		read: scope,
 	}, nil
 }
 
-// Answers are reused for a minute. Long enough that a dashboard moving a filter is one query rather
-// than ten, short enough that "refresh" means something. Not configurable yet: a number with a
-// reason is better than a setting with none.
+// Answers are reused for a minute by default. Long enough that a dashboard moving a filter is one
+// query rather than ten, short enough that "refresh" means something. A dataset may say otherwise —
+// a slow one wants a longer life, a row that must be this second wants none — and the strictest
+// dataset a question read decides for the question.
 const answerTTL = 60 * time.Second
 
 // An answer too big to be worth keeping is also the answer that would hurt most to keep: rows are
@@ -169,6 +257,16 @@ func answerKey(question *domain.Question) string {
 // id's rather than the walk's: the same question resolved in a different order is the same question.
 type scopeSet struct {
 	versions map[string]int64
+	// ttl is the strictest answer lifetime among the datasets this question read. A question that
+	// joins a table allowed to be a minute stale to one that may not be stale at all may not be
+	// stale: the shortest lifetime is the only one that keeps both promises, and it is also what
+	// the reader of the shorter one was promised.
+	ttl    time.Duration
+	ttlSet bool
+	// refresh is the same idea one step earlier: the shortest "this is old now" among the datasets
+	// read, and zero when none of them said.
+	refresh    time.Duration
+	refreshSet bool
 }
 
 func newScope() *scopeSet {
@@ -182,6 +280,36 @@ func (s *scopeSet) add(item *domain.Dataset) {
 	if was, ok := s.versions[item.ID]; !ok || item.Version > was {
 		s.versions[item.ID] = item.Version
 	}
+	if item.AnswerTTLSeconds != nil {
+		seconds := time.Duration(*item.AnswerTTLSeconds) * time.Second
+		if !s.ttlSet || seconds < s.ttl {
+			s.ttl, s.ttlSet = seconds, true
+		}
+	}
+	if item.Refresh != nil {
+		seconds := time.Duration(*item.Refresh) * time.Second
+		if !s.refreshSet || seconds < s.refresh {
+			s.refresh, s.refreshSet = seconds, true
+		}
+	}
+}
+
+// refreshOf is how old this question's answer may be before it is worth recomputing, or zero when
+// nobody said — a dataset that never refreshes is a dataset whose answers only change on expiry.
+func (s *scopeSet) refreshOf() time.Duration {
+	if s != nil && s.refreshSet {
+		return s.refresh
+	}
+	return 0
+}
+
+// answerTTLOf is how long this question's answer may be reused: the strictest dataset it read, or
+// the platform's default when none of them set one.
+func (s *scopeSet) answerTTLOf() time.Duration {
+	if s != nil && s.ttlSet {
+		return s.ttl
+	}
+	return answerTTL
 }
 
 // key is what the question resolved against, digested: every dataset it read, at its version.
@@ -207,9 +335,11 @@ func (s *scopeSet) key() string {
 }
 
 // remember writes the answer back, and says nothing when it cannot: a cache that fails is a cache
-// that is not there, not a question that failed.
-func (s *DatasetService) remember(ctx context.Context, key string, answer *domain.QueryResult) {
-	if key == "" || answer == nil {
+// that is not there, not a question that failed. A lifetime of zero is a dataset saying its answers
+// are not to be reused, which is a decision rather than a missing setting.
+func (s *DatasetService) remember(ctx context.Context, key string, answer *domain.QueryResult,
+	ttl time.Duration) {
+	if key == "" || answer == nil || ttl <= 0 {
 		return
 	}
 	payload, err := json.Marshal(answer)
@@ -224,13 +354,21 @@ func (s *DatasetService) remember(ctx context.Context, key string, answer *domai
 	// kept for the next reader asking the same thing.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	_ = s.store.CacheAnswer(ctx, key, *answer, len(payload), computedAt, computedAt.Add(answerTTL))
+	_ = s.store.CacheAnswer(ctx, key, *answer, len(payload), computedAt, computedAt.Add(ttl))
 }
 
 // loadDataset reads one dataset a question names, and refuses the ones this person may not ask.
 //
 // Every dataset in a question goes through here, including the ones a join or a subquery reads: a
 // question that reached a second dataset without the same check would be a way around the first.
+// canManageDatasets is whether this actor looks after datasets as a whole. Such an actor may reach
+// any dataset, including one somebody built in a conversation: managing them means managing all of
+// them, and splitting that by where a row was made would be a second rule to keep in step.
+func canManageDatasets(ctx context.Context, s *store.Store, actor *domain.User) bool {
+	manages, err := holdsCapability(ctx, s, actor, domain.PermDatasetsUpdate)
+	return err == nil && manages
+}
+
 func (s *DatasetService) loadDataset(ctx context.Context, actor *domain.User,
 	slug, groupID string) (*domain.Dataset, error) {
 	item, err := s.store.DatasetBySlug(ctx, slug)
@@ -242,6 +380,15 @@ func (s *DatasetService) loadDataset(ctx context.Context, actor *domain.User,
 	}
 	if !item.Enabled {
 		return nil, httpx.NewError(409, "dataset_disabled", fmt.Sprintf("dataset %q is turned off", item.Slug))
+	}
+	// A dataset built in a conversation is not a shared thing somebody was granted: it is one
+	// person's working copy of part of a table. Reach is the whole of the rule.
+	if item.Origin == "workbench" && !canManageDatasets(ctx, s.store, actor) {
+		if actor == nil || item.CreatedBy != actor.ID {
+			return nil, httpx.NewError(403, "forbidden",
+				fmt.Sprintf("you do not have access to dataset %q", item.Slug))
+		}
+		return item, nil
 	}
 	if item.Restricted {
 		allowed, err := s.store.CanQueryDataset(ctx, item.ID, actor.ID, groupID)
