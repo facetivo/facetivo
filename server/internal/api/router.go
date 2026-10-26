@@ -24,6 +24,8 @@ type API struct {
 	conversations *service.ConversationService
 	presets       *service.PresetService
 	titles        *service.TitleService
+	tasks         *service.ScheduledTaskService
+	connectors    *service.IMConnectorService
 	memories      *service.MemoryService
 	notes         *service.NoteService
 	signIn        *service.SignIn
@@ -49,6 +51,12 @@ func New(cfg config.Config, users *service.UserService, groups *service.GroupSer
 	}
 }
 
+// WithAutomations keeps existing API constructors usable by tests without background workers.
+func (a *API) WithAutomations(tasks *service.ScheduledTaskService, connectors *service.IMConnectorService) *API {
+	a.tasks, a.connectors = tasks, connectors
+	return a
+}
+
 func (a *API) Router() http.Handler {
 	mux := http.NewServeMux()
 
@@ -67,6 +75,9 @@ func (a *API) Router() http.Handler {
 		mux.Handle("PATCH /api/auth/me/password", a.requireAuth(a.handleChangePassword))
 	}
 
+	if a.cfg.HasRole(config.RoleAdmin) || a.cfg.HasRole(config.RoleWorkbench) {
+		a.mountAutomations(mux)
+	}
 	if a.cfg.HasRole(config.RoleAdmin) {
 		a.mountAdmin(mux)
 	}
@@ -82,6 +93,24 @@ func (a *API) Router() http.Handler {
 
 // mountAdmin is the management plane. A workbench-only process never calls this,
 // so the admin routes do not exist there rather than being merely guarded.
+func (a *API) mountAutomations(mux *http.ServeMux) {
+	if a.tasks != nil {
+		mux.Handle("GET /api/scheduled-tasks", a.requireAuth(a.listScheduledTasks))
+		mux.Handle("POST /api/scheduled-tasks", a.requireAuth(a.createScheduledTask))
+		mux.Handle("PUT /api/scheduled-tasks/{taskID}", a.requireAuth(a.updateScheduledTask))
+		mux.Handle("DELETE /api/scheduled-tasks/{taskID}", a.requireAuth(a.deleteScheduledTask))
+		mux.Handle("GET /api/scheduled-tasks/{taskID}/runs", a.requireAuth(a.listScheduledTaskRuns))
+		mux.Handle("POST /api/scheduled-tasks/{taskID}/run", a.requireAuth(a.runScheduledTask))
+	}
+	if a.connectors != nil {
+		mux.Handle("GET /api/im-connectors", a.requireAuth(a.listIMConnectors))
+		mux.Handle("GET /api/im-connectors/{connectorID}/destinations", a.requireAuth(a.listIMDestinations))
+		mux.Handle("POST /api/im-connectors", a.requireAuth(a.createIMConnector))
+		mux.Handle("PUT /api/im-connectors/{connectorID}", a.requireAuth(a.updateIMConnector))
+		mux.Handle("DELETE /api/im-connectors/{connectorID}", a.requireAuth(a.deleteIMConnector))
+	}
+}
+
 func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/overview", a.requireAuth(a.handleOverview))
 
