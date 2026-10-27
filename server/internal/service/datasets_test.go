@@ -74,7 +74,7 @@ func TestTheContentLanguageIsOneTheBuildShows(t *testing.T) {
 func TestDatasetValidationReportsDisplayNamesWithTheirColumn(t *testing.T) {
 	service := &DatasetService{}
 	input := datasetInput("en")
-	input.Columns[0].Labels = map[string]string{"ja": "金額"}
+	(*input.Columns)[0].Labels = map[string]string{"ja": "金額"}
 
 	_, err := service.resolve(context.Background(), input)
 	var failure *httpx.Error
@@ -96,7 +96,7 @@ func datasetInput(defaultLocale string) DatasetInput {
 		Kind:          domain.DatasetPhysical,
 		Table:         "orders",
 		DefaultLocale: defaultLocale,
-		Columns: []domain.DatasetColumn{
+		Columns: &[]domain.DatasetColumn{
 			{Name: "amount", DataType: "number", Filterable: true, Aggregatable: true},
 		},
 	}

@@ -74,15 +74,23 @@ type DatasetInput struct {
 	// Origin is where this one is being described: `admin` for the platform's catalogue, which needs
 	// the capability that governs it; anything else is a workbench dataset, its maker's own.
 	Origin string `json:"origin"`
+	// GroupID files the dataset in a group, which is what the catalogue reads it by and whose
+	// conversations are offered it. Empty means personal: its maker's, and offered everywhere they
+	// work. It is context rather than access — `restricted` and the grants decide who may ask.
+	GroupID *string `json:"groupId"`
 	// QueryTimeoutMs and AnswerTTLSeconds are this dataset's own bounds. Left out — or zero, which
 	// is what an emptied box sends — means the platform's default, and on an update it is also how
 	// an override is taken off.
 	QueryTimeoutMs   *int `json:"queryTimeoutMs"`
 	AnswerTTLSeconds *int `json:"answerTtlSeconds"`
 	// Refresh is seconds an answer may be served before a refresh is started behind it.
-	Refresh  *int                    `json:"refresh"`
-	Columns  []domain.DatasetColumn  `json:"columns"`
-	Measures []domain.DatasetMeasure `json:"measures"`
+	Refresh *int `json:"refresh"`
+	// Columns and Measures are pointers because a write may say nothing about them: absent means
+	// "leave what is there", an empty list means "there are none". Without the distinction an update
+	// that only renames a dataset would silently delete its columns, or its measures if it forgot
+	// to send them.
+	Columns  *[]domain.DatasetColumn  `json:"columns"`
+	Measures *[]domain.DatasetMeasure `json:"measures"`
 }
 
 type UpdateDatasetInput struct {
@@ -111,7 +119,23 @@ func (s *DatasetService) List(ctx context.Context, actor *domain.User,
 	if !manages {
 		p.VisibleTo = actor.ID
 	}
-	return s.store.ListDatasets(ctx, p)
+	result, err := s.store.ListDatasets(ctx, p)
+	if err != nil {
+		return result, err
+	}
+	ids := make([]string, 0, len(result.Items))
+	for _, one := range result.Items {
+		ids = append(ids, one.ID)
+	}
+	direct, viaGroup, err := s.store.DatasetReach(ctx, ids, actor.ID)
+	if err != nil {
+		return result, err
+	}
+	for index := range result.Items {
+		result.Items[index].GrantedToMe = direct[result.Items[index].ID]
+		result.Items[index].GrantedToGroup = viaGroup[result.Items[index].ID]
+	}
+	return result, nil
 }
 
 func (s *DatasetService) Get(ctx context.Context, id string) (*domain.Dataset, error) {
@@ -127,14 +151,20 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsCreate); err != nil {
 		return nil, err
 	}
+	// A new dataset has to say what it carries; an update may say nothing and mean "unchanged".
+	if in.Columns == nil || len(*in.Columns) == 0 {
+		return nil, httpx.ValidationError(map[string]string{
+			"columns": "A dataset with no columns has nothing to ask about.",
+		})
+	}
 	write, err := s.resolve(ctx, in)
 	if err != nil {
 		return nil, err
 	}
-	// Where it was made decides what it will ever be: the console describes a dataset for the
+	// Where it was made decides what it will ever be — the console describes a dataset for the
 	// platform, which can be granted on later; the workbench builds one for its maker, which is
 	// theirs alone. It used to be derived from whether the caller happens to hold the platform's
-	// capability, so an owner describing a dataset in the workbench got a platform dataset — and the
+	// capability, so an owner describing a dataset in the workbench got a platform dataset, and the
 	// catalogue could not tell where anything was made.
 	write.Origin, write.CreatedBy = "workbench", actor.ID
 	if in.Origin == "admin" {
@@ -400,6 +430,15 @@ func ownsWorkbenchDataset(item *domain.Dataset, actor *domain.User) bool {
 
 // noZero turns a cleared box into no override: zero is not a wall clock and not a lifetime, it is the
 // absence of one, and a row that stored it would be a row that refused to run or never reused.
+// groupOf is the group a write names, as the store wants it: empty rather than nil for "personal".
+// An empty string would be read as an id, and the column would refuse it as a malformed uuid.
+func groupOf(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return strings.TrimSpace(*value)
+}
+
 func noZero(value *int) *int {
 	if value == nil || *value == 0 {
 		return nil
@@ -440,6 +479,7 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (store.Da
 		Enabled:      in.Enabled == nil || *in.Enabled,
 		Restricted:   in.Restricted,
 
+		GroupID:          groupOf(in.GroupID),
 		QueryTimeoutMs:   noZero(in.QueryTimeoutMs),
 		AnswerTTLSeconds: noZero(in.AnswerTTLSeconds),
 		Refresh:          noZero(in.Refresh),
@@ -483,12 +523,16 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (store.Da
 		fields["kind"] = "A dataset is either a table or a query."
 	}
 
-	if len(in.Columns) == 0 {
+	if in.Columns != nil && len(*in.Columns) == 0 {
 		fields["columns"] = "A dataset with no columns has nothing to ask about."
 	}
-	seen := make(map[string]bool, len(in.Columns))
-	columns := make([]domain.DatasetColumn, 0, len(in.Columns))
-	for position, column := range in.Columns {
+	given := []domain.DatasetColumn{}
+	if in.Columns != nil {
+		given = *in.Columns
+	}
+	seen := make(map[string]bool, len(given))
+	columns := make([]domain.DatasetColumn, 0, len(given))
+	for position, column := range given {
 		column.Name = strings.TrimSpace(column.Name)
 		column.NativeType = strings.TrimSpace(column.NativeType)
 		column.DataType = strings.TrimSpace(column.DataType)
@@ -547,9 +591,13 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (store.Da
 		columns = append(columns, column)
 	}
 
-	measures := make([]domain.DatasetMeasure, 0, len(in.Measures))
-	seenMeasure := make(map[string]bool, len(in.Measures))
-	for position, measure := range in.Measures {
+	givenMeasures := []domain.DatasetMeasure{}
+	if in.Measures != nil {
+		givenMeasures = *in.Measures
+	}
+	measures := make([]domain.DatasetMeasure, 0, len(givenMeasures))
+	seenMeasure := make(map[string]bool, len(givenMeasures))
+	for position, measure := range givenMeasures {
 		measure.Name = strings.TrimSpace(measure.Name)
 		measure.Expression = strings.TrimSpace(measure.Expression)
 		switch {
@@ -583,7 +631,13 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (store.Da
 	if len(fields) > 0 {
 		return store.DatasetWrite{}, httpx.ValidationError(fields)
 	}
-	write.Columns, write.Measures = columns, measures
+	// Only what the write named is written: a body without `columns` does not mean "no columns".
+	if in.Columns != nil {
+		write.Columns = &columns
+	}
+	if in.Measures != nil {
+		write.Measures = &measures
+	}
 	return write, nil
 }
 
