@@ -78,13 +78,13 @@ type DatasetInput struct {
 	// conversations are offered it. Empty means personal: its maker's, and offered everywhere they
 	// work. It is context rather than access — `restricted` and the grants decide who may ask.
 	GroupID *string `json:"groupId"`
-	// QueryTimeoutMs and AnswerTTLSeconds are this dataset's own bounds. Left out — or zero, which
+	// QueryTimeoutSeconds and AnswerTTLSeconds are this dataset's own bounds. Left out — or zero, which
 	// is what an emptied box sends — means the platform's default, and on an update it is also how
 	// an override is taken off.
-	QueryTimeoutMs   *int `json:"queryTimeoutMs"`
-	AnswerTTLSeconds *int `json:"answerTtlSeconds"`
-	// Refresh is seconds an answer may be served before a refresh is started behind it.
-	Refresh *int `json:"refresh"`
+	QueryTimeoutSeconds *int `json:"queryTimeoutSeconds"`
+	AnswerTTLSeconds    *int `json:"answerTtlSeconds"`
+	// RefreshSeconds is seconds an answer may be served before a refresh is started behind it.
+	RefreshSeconds *int `json:"refreshSeconds"`
 	// Columns and Measures are pointers because a write may say nothing about them: absent means
 	// "leave what is there", an empty list means "there are none". Without the distinction an update
 	// that only renames a dataset would silently delete its columns, or its measures if it forgot
@@ -479,22 +479,22 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (store.Da
 		Enabled:      in.Enabled == nil || *in.Enabled,
 		Restricted:   in.Restricted,
 
-		GroupID:          groupOf(in.GroupID),
-		QueryTimeoutMs:   noZero(in.QueryTimeoutMs),
-		AnswerTTLSeconds: noZero(in.AnswerTTLSeconds),
-		Refresh:          noZero(in.Refresh),
+		GroupID:             groupOf(in.GroupID),
+		QueryTimeoutSeconds: noZero(in.QueryTimeoutSeconds),
+		AnswerTTLSeconds:    noZero(in.AnswerTTLSeconds),
+		RefreshSeconds:      noZero(in.RefreshSeconds),
 	}
 	// Two bounds, checked here rather than at the database so the sentence names the field. Zero is
 	// not an error: it is the same answer as an empty box, which is "whatever the platform says".
-	if in.QueryTimeoutMs != nil && *in.QueryTimeoutMs != 0 &&
-		(*in.QueryTimeoutMs < 1000 || *in.QueryTimeoutMs > 3_600_000) {
-		fields["queryTimeoutMs"] = "A wall clock between one second and one hour, in milliseconds; leave it out for the platform's default."
+	if in.QueryTimeoutSeconds != nil && *in.QueryTimeoutSeconds != 0 &&
+		(*in.QueryTimeoutSeconds < 1 || *in.QueryTimeoutSeconds > 3600) {
+		fields["queryTimeoutSeconds"] = "A wall clock between one second and one hour, in seconds; leave it out for the platform's default."
 	}
 	if in.AnswerTTLSeconds != nil && *in.AnswerTTLSeconds != 0 &&
 		(*in.AnswerTTLSeconds < 1 || *in.AnswerTTLSeconds > 86_400) {
 		fields["answerTtlSeconds"] = "Seconds an answer may be reused, at most a day; leave it out for the platform's default."
 	}
-	if in.Refresh != nil && *in.Refresh != 0 && (*in.Refresh < 1 || *in.Refresh > 86_400) {
+	if in.RefreshSeconds != nil && *in.RefreshSeconds != 0 && (*in.RefreshSeconds < 1 || *in.RefreshSeconds > 86_400) {
 		fields["refresh"] = "Seconds an answer may be served before it is refreshed, at most a day; leave it out to never refresh."
 	}
 	// The language the display names are written in. Defaulted rather than required, because a

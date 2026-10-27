@@ -797,10 +797,10 @@ export interface Dataset {
    * This dataset's own bounds: how long one statement may run, and how long an answer may be reused
    * before the source is asked again. Absent means the platform's default.
    */
-  queryTimeoutMs?: number | null
+  queryTimeoutSeconds?: number | null
   answerTtlSeconds?: number | null
   /** Seconds an answer may be served before a refresh is started behind it. Absent means never. */
-  refresh?: number | null
+  refreshSeconds?: number | null
   /**
    * Where the row was made. `admin` is a dataset an engineer described — grantable, and under the
    * platform's care. `workbench` is one somebody built in a conversation: theirs alone, and never
@@ -856,9 +856,9 @@ export interface DatasetPayload {
   enabled?: boolean
   restricted?: boolean
   /** Zero or left out means no override: the platform's own wall clock and lifetime. */
-  queryTimeoutMs?: number
+  queryTimeoutSeconds?: number
   answerTtlSeconds?: number
-  refresh?: number
+  refreshSeconds?: number
   columns: DatasetColumn[]
   measures: DatasetMeasure[]
 }

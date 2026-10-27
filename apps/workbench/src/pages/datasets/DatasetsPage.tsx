@@ -285,7 +285,7 @@ export function DatasetsPage() {
                 </div>
                 <div className="form-row">
                   <Field label={t('datasets.queryTimeout')}>
-                    <p>{bound(open.queryTimeoutMs, 'ms')}</p>
+                    <p>{bound(open.queryTimeoutSeconds, 's')}</p>
                   </Field>
                   <Field label={t('datasets.answerTtl')}>
                     <p>{bound(open.answerTtlSeconds, 's')}</p>
@@ -293,7 +293,7 @@ export function DatasetsPage() {
                 </div>
                 <div className="form-row">
                   <Field label={t('datasets.refresh')}>
-                    <p>{bound(open.refresh, 's')}</p>
+                    <p>{bound(open.refreshSeconds, 's')}</p>
                   </Field>
                   <Field label={t('datasets.tabAccess')}>
                     <p>{open.restricted ? t('datasets.tabAccess') : t('datasets.publicHint')}</p>

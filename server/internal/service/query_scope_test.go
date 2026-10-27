@@ -36,8 +36,8 @@ func TestScopeRefreshIsTheStrictestDataset(t *testing.T) {
 	if got := scope.refreshOf(); got != 0 {
 		t.Errorf("an empty scope = %v, want no refresh", got)
 	}
-	scope.add(&domain.Dataset{ID: "a", Version: 1, Refresh: &sixty})
-	scope.add(&domain.Dataset{ID: "b", Version: 1, Refresh: &ten})
+	scope.add(&domain.Dataset{ID: "a", Version: 1, RefreshSeconds: &sixty})
+	scope.add(&domain.Dataset{ID: "b", Version: 1, RefreshSeconds: &ten})
 	scope.add(&domain.Dataset{ID: "c", Version: 1})
 	if got := scope.refreshOf(); got != 10*time.Second {
 		t.Errorf("scope = %v, want the shortest of the two", got)

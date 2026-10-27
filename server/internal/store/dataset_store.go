@@ -17,7 +17,7 @@ var ErrDatasetSlugTaken = errors.New("dataset slug already in use")
 const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_name, d.table_name,
 	d.origin, COALESCE(d.created_by::text, ''), COALESCE(d.group_id::text, ''),
 	d.statement, d.description, d.default_locale, d.enabled, d.restricted, d.version,
-	d.query_timeout_ms, d.answer_ttl_s, d.refresh,
+	d.query_timeout_seconds, d.answer_ttl_s, d.refresh_seconds,
 	d.created_at, d.updated_at,
 	s.slug, s.name, s.engine,
 	(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
@@ -112,12 +112,12 @@ type DatasetWrite struct {
 	Origin    string
 	CreatedBy string
 
-	// QueryTimeoutMs, AnswerTTLSeconds and Refresh are the dataset's own bounds. Nil writes no
+	// QueryTimeoutSeconds, AnswerTTLSeconds and RefreshSeconds are the dataset's own bounds. Nil writes no
 	// override — which is also what clears one: this is a whole-state write, and a field left out is
 	// a field this dataset no longer sets.
-	QueryTimeoutMs   *int
-	AnswerTTLSeconds *int
-	Refresh          *int
+	QueryTimeoutSeconds *int
+	AnswerTTLSeconds    *int
+	RefreshSeconds      *int
 
 	// Columns and Measures are written only when the request named them: nil is "leave what is
 	// there", not "there are none".
@@ -338,14 +338,14 @@ func (s *Store) CreateDataset(ctx context.Context, in DatasetWrite) (*domain.Dat
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO datasets (id, slug, name, datasource_id, kind, schema_name, table_name,
 			statement, description, default_locale, enabled, restricted, origin, created_by, group_id,
-			query_timeout_ms, answer_ttl_s, refresh,
+			query_timeout_seconds, answer_ttl_s, refresh_seconds,
 			version, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14, '')::uuid,
 			NULLIF($15, '')::uuid, $16, $17, $18, 1, $19, $19)`,
 		id, strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
 		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
-		in.Origin, in.CreatedBy, in.GroupID, in.QueryTimeoutMs, in.AnswerTTLSeconds, in.Refresh, now); err != nil {
+		in.Origin, in.CreatedBy, in.GroupID, in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds, now); err != nil {
 		if uniqueViolationConstraint(err) == "datasets_slug_uniq" {
 			return nil, ErrDatasetSlugTaken
 		}
@@ -381,9 +381,9 @@ func (s *Store) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 			default_locale = $9,
 			enabled      = $10,
 			restricted   = $11,
-			query_timeout_ms = $12,
+			query_timeout_seconds = $12,
 			answer_ttl_s     = $13,
-			refresh          = $14,
+			refresh_seconds     = $14,
 			group_id         = NULLIF($15, '')::uuid,
 			version      = version + 1,
 			updated_at   = $16
@@ -391,7 +391,7 @@ func (s *Store) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 		strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
 		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
-		in.QueryTimeoutMs, in.AnswerTTLSeconds, in.Refresh, in.GroupID, time.Now().UTC(), id,
+		in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds, in.GroupID, time.Now().UTC(), id,
 		expectedVersion)
 	if err != nil {
 		if uniqueViolationConstraint(err) == "datasets_slug_uniq" {
@@ -584,7 +584,7 @@ func scanDataset(row scanner) (*domain.Dataset, error) {
 	}
 	if timeout.Valid {
 		ms := int(timeout.Int64)
-		item.QueryTimeoutMs = &ms
+		item.QueryTimeoutSeconds = &ms
 	}
 	if ttl.Valid {
 		seconds := int(ttl.Int64)
@@ -592,7 +592,7 @@ func scanDataset(row scanner) (*domain.Dataset, error) {
 	}
 	if refresh.Valid {
 		seconds := int(refresh.Int64)
-		item.Refresh = &seconds
+		item.RefreshSeconds = &seconds
 	}
 	item.CreatedAt = item.CreatedAt.UTC()
 	item.UpdatedAt = item.UpdatedAt.UTC()

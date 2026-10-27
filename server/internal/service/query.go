@@ -286,8 +286,8 @@ func (s *scopeSet) add(item *domain.Dataset) {
 			s.ttl, s.ttlSet = seconds, true
 		}
 	}
-	if item.Refresh != nil {
-		seconds := time.Duration(*item.Refresh) * time.Second
+	if item.RefreshSeconds != nil {
+		seconds := time.Duration(*item.RefreshSeconds) * time.Second
 		if !s.refreshSet || seconds < s.refresh {
 			s.refresh, s.refreshSet = seconds, true
 		}

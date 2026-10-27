@@ -228,9 +228,9 @@ export function DatasetEditor({
     setContentLocale(isLocale(full?.defaultLocale) ? full.defaultLocale : locale)
     setEnabled(full?.enabled ?? true)
     setRestricted(full?.restricted ?? false)
-    setQueryTimeout(full?.queryTimeoutMs ? String(full.queryTimeoutMs) : '')
+    setQueryTimeout(full?.queryTimeoutSeconds ? String(full.queryTimeoutSeconds) : '')
     setAnswerTtl(full?.answerTtlSeconds ? String(full.answerTtlSeconds) : '')
-    setRefresh(full?.refresh ? String(full.refresh) : '')
+    setRefresh(full?.refreshSeconds ? String(full.refreshSeconds) : '')
     setGroup(full?.groupId ?? '')
     setColumns((full?.columns ?? []).map((column) => ({ ...column, derived: Boolean(column.expression) })))
     setMeasures(full?.measures ?? [])
@@ -379,9 +379,9 @@ export function DatasetEditor({
       restricted,
       // Zero is what "no override" travels as: the server turns it into nothing, so clearing the
       // box is how somebody takes a bound off a dataset.
-      queryTimeoutMs: queryTimeout.trim() === '' ? 0 : Number(queryTimeout),
+      queryTimeoutSeconds: queryTimeout.trim() === '' ? 0 : Number(queryTimeout),
       answerTtlSeconds: answerTtl.trim() === '' ? 0 : Number(answerTtl),
-      refresh: refresh.trim() === '' ? 0 : Number(refresh),
+      refreshSeconds: refresh.trim() === '' ? 0 : Number(refresh),
       groupId: group === '' ? null : group,
       columns: columns.map(({ derived, ...column }) => column),
       measures,
@@ -497,57 +497,6 @@ export function DatasetEditor({
                     onChange={(event) => setSlug(event.target.value)}
                     autoComplete="off"
                     spellCheck={false}
-                  />
-                </Field>
-              </div>
-
-              <div className="form-row">
-                <Field
-                  label={t('datasets.queryTimeout')}
-                  htmlFor="dataset-timeout"
-                  hint={t('datasets.queryTimeoutHint')}
-                  error={fields.queryTimeoutMs}
-                >
-                  <Input
-                    id="dataset-timeout"
-                    inputMode="numeric"
-                    value={queryTimeout}
-                    invalid={Boolean(fields.queryTimeoutMs)}
-                    placeholder={t('datasets.queryTimeoutPlaceholder')}
-                    onChange={(event) => setQueryTimeout(event.target.value)}
-                    autoComplete="off"
-                  />
-                </Field>
-                <Field
-                  label={t('datasets.answerTtl')}
-                  htmlFor="dataset-ttl"
-                  hint={t('datasets.answerTtlHint')}
-                  error={fields.answerTtlSeconds}
-                >
-                  <Input
-                    id="dataset-ttl"
-                    inputMode="numeric"
-                    value={answerTtl}
-                    invalid={Boolean(fields.answerTtlSeconds)}
-                    placeholder={t('datasets.answerTtlPlaceholder')}
-                    onChange={(event) => setAnswerTtl(event.target.value)}
-                    autoComplete="off"
-                  />
-                </Field>
-                <Field
-                  label={t('datasets.refresh')}
-                  htmlFor="dataset-refresh"
-                  hint={t('datasets.refreshHint')}
-                  error={fields.refresh}
-                >
-                  <Input
-                    id="dataset-refresh"
-                    inputMode="numeric"
-                    value={refresh}
-                    invalid={Boolean(fields.refresh)}
-                    placeholder={t('datasets.refreshPlaceholder')}
-                    onChange={(event) => setRefresh(event.target.value)}
-                    autoComplete="off"
                   />
                 </Field>
               </div>
@@ -723,6 +672,56 @@ export function DatasetEditor({
                   </div>
                 </div>
               )}
+
+              {/* The bounds sit by the preview rather than by the name: they are what running the
+                  query costs, and the preview is where that cost is discovered. */}
+              <div className="form-row">
+                <Field
+                  label={t('datasets.queryTimeout')}
+                  htmlFor="dataset-timeout"
+                  error={fields.queryTimeoutSeconds}
+                >
+                  <Input
+                    id="dataset-timeout"
+                    inputMode="numeric"
+                    value={queryTimeout}
+                    invalid={Boolean(fields.queryTimeoutSeconds)}
+                    placeholder={t('datasets.queryTimeoutPlaceholder')}
+                    onChange={(event) => setQueryTimeout(event.target.value)}
+                    autoComplete="off"
+                  />
+                </Field>
+                <Field
+                  label={t('datasets.answerTtl')}
+                  htmlFor="dataset-ttl"
+                  error={fields.answerTtlSeconds}
+                >
+                  <Input
+                    id="dataset-ttl"
+                    inputMode="numeric"
+                    value={answerTtl}
+                    invalid={Boolean(fields.answerTtlSeconds)}
+                    placeholder={t('datasets.answerTtlPlaceholder')}
+                    onChange={(event) => setAnswerTtl(event.target.value)}
+                    autoComplete="off"
+                  />
+                </Field>
+                <Field
+                  label={t('datasets.refresh')}
+                  htmlFor="dataset-refresh"
+                  error={fields.refreshSeconds}
+                >
+                  <Input
+                    id="dataset-refresh"
+                    inputMode="numeric"
+                    value={refresh}
+                    invalid={Boolean(fields.refreshSeconds)}
+                    placeholder={t('datasets.refreshPlaceholder')}
+                    onChange={(event) => setRefresh(event.target.value)}
+                    autoComplete="off"
+                  />
+                </Field>
+              </div>
 
               <div>
                 <Button variant="primary" size="sm" loading={previewing} onClick={runPreview}>

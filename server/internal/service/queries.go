@@ -76,8 +76,8 @@ func (s *DataSourceService) QueryAsDataset(ctx context.Context, actor *domain.Us
 
 // timeoutOf is the dataset's own wall clock, or the platform's when it did not set one.
 func timeoutOf(item *domain.Dataset) time.Duration {
-	if item != nil && item.QueryTimeoutMs != nil {
-		return time.Duration(*item.QueryTimeoutMs) * time.Millisecond
+	if item != nil && item.QueryTimeoutSeconds != nil {
+		return time.Duration(*item.QueryTimeoutSeconds) * time.Second
 	}
 	return queryTimeout
 }

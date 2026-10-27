@@ -58,18 +58,18 @@ type Dataset struct {
 	Restricted bool  `json:"restricted"`
 	Version    int64 `json:"version"`
 
-	// QueryTimeoutMs and AnswerTTLSeconds are this dataset's own bounds, because it is the only
+	// QueryTimeoutSeconds and AnswerTTLSeconds are this dataset's own bounds, because it is the only
 	// thing that knows what its rows cost: a wall clock in milliseconds for one statement, and a
 	// number of seconds an answer may be served again before the source is asked.
 	//
 	// Nil is the platform's default, and so is zero — a form that clears the box sends nothing
 	// rather than a lifetime, and a second is the shortest lifetime worth writing down.
-	QueryTimeoutMs   *int `json:"queryTimeoutMs"`
-	AnswerTTLSeconds *int `json:"answerTtlSeconds"`
-	// Refresh is how old an answer may be before a refresh is started behind it, in seconds. It is
+	QueryTimeoutSeconds *int `json:"queryTimeoutSeconds"`
+	AnswerTTLSeconds    *int `json:"answerTtlSeconds"`
+	// RefreshSeconds is how old an answer may be before a refresh is started behind it, in seconds. It is
 	// not the lifetime: a served answer older than this is still served, and replaced in the
 	// background so the next reader does not wait for the source. Nil means never.
-	Refresh *int `json:"refresh"`
+	RefreshSeconds *int `json:"refreshSeconds"`
 
 	// Joined in for a list, so a page can say which connection a dataset belongs to without a
 	// second request per row.
