@@ -246,7 +246,7 @@ export function Shell() {
                 { path: '/groups', label: t('groups.title'), icon: <UsersIcon size={18} />, at: 'groups' },
                 { path: '/agents', label: t('agents.title'), icon: <RobotIcon size={18} />, at: 'agents' },
                 { path: '/schedules', label: t('schedule.title'), icon: <ClockIcon size={18} />, at: 'schedules' },
-                { path: '/connectors', label: t('connector.title'), icon: <RobotIcon size={18} />, at: 'connectors' },
+                { path: '/connectors', label: t('connector.title'), icon: <ConnectorIcon size={18} />, at: 'connectors' },
               ].map((item) => (
                 <button
                   key={item.path}
