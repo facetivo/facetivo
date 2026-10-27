@@ -51,11 +51,13 @@ const DRAFT_MS = 1200
 // drew the same fence two different ways would be two products wearing one name, and the chart
 // block is exactly where that difference would show.
 export default function DocumentEditor({
-  slug,
+  id,
   onSaved,
   variant = 'page',
 }: {
-  slug: string
+  // The page's identity: a URL carries this, not the name it is called by, because a name only
+  // means something inside one tree.
+  id: string
   onSaved: (doc: Document) => void
   // Where the page is being shown, not what it is: `page` is the whole window, `panel` is the
   // column beside a conversation. It changes the chrome's padding and nothing else — how many
@@ -70,12 +72,17 @@ export default function DocumentEditor({
   // tab — and a pane that shows a copy of what the page was when it was opened is a pane that lies.
   // The day this is too much traffic, this line becomes an event stream and nothing else changes.
   const page = useQuery({
-    queryKey: ['document', slug],
-    queryFn: () => api.getDocument(slug),
+    queryKey: ['document', id],
+    queryFn: () => api.getDocument(id),
     refetchInterval: 3000,
   })
 
   const [title, setTitle] = useState('')
+  // The name is what a conversation calls the page, so it is the page's own to change — and the one
+  // field a clash is expected on, because a person typed it.
+  const [renaming, setRenaming] = useState(false)
+  const [nameDraft, setNameDraft] = useState('')
+  const [nameProblem, setNameProblem] = useState('')
   // How the body is read. It is decided when the page is made and never afterwards: the same
   // characters read as markdown and read as html are two different pages, and switching between
   // them is not a conversion.
@@ -199,7 +206,7 @@ export default function DocumentEditor({
   const writeDraft = useCallback(async () => {
     const sent = { ...latest.current }
     try {
-      const { draft } = await api.saveDraft(slug, sent)
+      const { draft } = await api.saveDraft(id, sent)
       // Only clean if nothing was typed while the write was in flight; otherwise the next timer
       // still has work and leaving the page still has something to flush.
       if (latest.current.title === sent.title && latest.current.body === sent.body) {
@@ -210,12 +217,12 @@ export default function DocumentEditor({
       // What was just written is what the reader wrote, so its stored digest is allowed: without
       // this the page they are looking at would stop, three seconds after they typed, because the
       // round trip turned their own edit into "this page has changed".
-      if (draft.bodySha256) allow(slug, draft.bodySha256)
+      if (draft.bodySha256) allow(id, draft.bodySha256)
     } catch (error) {
       setState('failed')
       setProblem(error instanceof Error ? error.message : String(error))
     }
-  }, [slug])
+  }, [id])
 
   const queueDraft = useCallback(() => {
     dirty.current = true
@@ -231,10 +238,33 @@ export default function DocumentEditor({
       window.clearTimeout(previewTimer.current)
       if (!dirty.current) return
       dirty.current = false
-      void api.saveDraft(slug, latest.current).catch(() => {})
+      void api.saveDraft(id, latest.current).catch(() => {})
     },
-    [slug],
+    [id],
   )
+
+  // Renaming is its own request: it is not the text, so it neither publishes a draft nor waits for
+  // one. A clash comes back as the field's own problem rather than as a failed save, because the
+  // person is still holding the box that caused it.
+  const commitName = async () => {
+    if (!published || !renaming) return
+    const chosen = nameDraft.trim().toLowerCase()
+    setRenaming(false)
+    if (chosen === '' || chosen === published.slug) return
+    try {
+      const { document: saved } = await api.updateDocument(id, {
+        slug: chosen,
+        expectedVersion: published.version,
+      })
+      client.setQueryData(['document', id], { document: saved, draft: null })
+      setNameProblem('')
+      void client.invalidateQueries({ queryKey: ['documents'] })
+    } catch (error) {
+      setNameProblem(
+        error instanceof ApiError && error.status === 409 ? t('docs.nameTaken') : t('docs.nameBad'),
+      )
+    }
+  }
 
   // Publishing is the only thing that changes the page: it writes the body and drops the draft in
   // the same request, so a page cannot be published and still look unpublished to its own author.
@@ -246,14 +276,14 @@ export default function DocumentEditor({
     const { title: nextTitle, body } = latest.current
     setState('saving')
     try {
-      const { document: saved } = await api.updateDocument(slug, {
+      const { document: saved } = await api.updateDocument(id, {
         title: nextTitle,
         body,
         expectedVersion: version,
       })
       setVersion(saved.version)
       latest.current = { title: saved.title, body: saved.body }
-      client.setQueryData(['document', slug], { document: saved, draft: null })
+      client.setQueryData(['document', id], { document: saved, draft: null })
       // The tree shows titles, so a rename is the list's business too.
       void client.invalidateQueries({ queryKey: ['documents'] })
       setState('clean')
@@ -268,7 +298,7 @@ export default function DocumentEditor({
       setState('failed')
       setProblem(error instanceof Error ? error.message : String(error))
     }
-  }, [client, hasDraft, onSaved, slug, version])
+  }, [client, hasDraft, onSaved, id, version])
 
   // The keyboard is where the hand already is: nobody writing a page reaches for a mouse to save
   // one. It works in both rooms, because a draft can outlive the switch.
@@ -306,9 +336,9 @@ export default function DocumentEditor({
     window.clearTimeout(draftTimer.current)
     dirty.current = false
     setAskingDiscard(false)
-    await api.discardDraft(slug)
-    const fresh = await api.getDocument(slug)
-    client.setQueryData(['document', slug], fresh)
+    await api.discardDraft(id)
+    const fresh = await api.getDocument(id)
+    client.setQueryData(['document', id], fresh)
     setTitle(fresh.document.title)
     setPreview(fresh.document.body)
     text.current = fresh.document.body
@@ -344,8 +374,8 @@ export default function DocumentEditor({
   const chooseMode = (next: DocMode) => setMode(next)
 
   const reload = async () => {
-    const fresh = await api.getDocument(slug)
-    client.setQueryData(['document', slug], fresh)
+    const fresh = await api.getDocument(id)
+    client.setQueryData(['document', id], fresh)
     setState('clean')
   }
 
@@ -356,7 +386,7 @@ export default function DocumentEditor({
     if (dirty.current) {
       window.clearTimeout(draftTimer.current)
       dirty.current = false
-      await api.saveDraft(slug, latest.current).catch(() => {})
+      await api.saveDraft(id, latest.current).catch(() => {})
     }
     chooseMode('read')
   }
@@ -393,12 +423,12 @@ export default function DocumentEditor({
   const setVisibility = async (next: DocumentVisibility) => {
     if (!published) return
     try {
-      const { document: saved } = await api.updateDocument(slug, {
+      const { document: saved } = await api.updateDocument(id, {
         visibility: next,
         expectedVersion: published.version,
       })
       setVersion(saved.version)
-      client.setQueryData(['document', slug], {
+      client.setQueryData(['document', id], {
         document: saved,
         draft: page.data?.draft ?? null,
       })
@@ -429,7 +459,7 @@ export default function DocumentEditor({
   // that scrolls with the text it is about is a row that ends up mixed into it.
   const needs = useMemo(() => (format === 'html' ? inspectMarkup(shown) : null), [format, shown])
   const wantsFrame = needs !== null && needsFrame(needs)
-  const allowed = allowedBy(slug)
+  const allowed = allowedBy(id)
   const digest = stored?.bodySha256 ?? ''
   const running = wantsFrame && (authoring || (digest !== '' && allowed.includes(digest)))
   // A body of this page was allowed, but not this one: the row says so rather than pretending to be
@@ -521,6 +551,41 @@ export default function DocumentEditor({
             onChange={(event) => onTitle(event.target.value)}
           />
         )}
+        {mine && published ? (
+          renaming ? (
+            <input
+              className="wb-doc-name-input"
+              // eslint-disable-next-line jsx-a11y/no-autofocus
+              autoFocus
+              value={nameDraft}
+              aria-label={t('docs.nameLabel')}
+              spellCheck={false}
+              onChange={(event) => setNameDraft(event.target.value)}
+              onBlur={() => void commitName()}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') return void commitName()
+                if (event.key === 'Escape') {
+                  setRenaming(false)
+                  setNameProblem('')
+                }
+              }}
+            />
+          ) : (
+            <button
+              type="button"
+              className="wb-doc-name"
+              title={nameProblem || t('docs.nameHint')}
+              data-problem={nameProblem ? 'true' : undefined}
+              onClick={() => {
+                setNameDraft(published.slug)
+                setNameProblem('')
+                setRenaming(true)
+              }}
+            >
+              #{nameProblem ? nameProblem : published.slug}
+            </button>
+          )
+        ) : null}
         <span className="wb-doc-state" data-state={state} title={dateTime(lastSavedAt)}>
           {state === 'conflict'
             ? t('docs.conflict')
@@ -657,7 +722,7 @@ export default function DocumentEditor({
               disabled={digest === ''}
               onClick={() => {
                 if (digest === '') return
-                allow(slug, digest)
+                allow(id, digest)
                 bump((count) => count + 1)
               }}
             >
@@ -682,7 +747,7 @@ export default function DocumentEditor({
               onClick={() =>
                 void copyText(
                   t('docs.askFailureMessage', {
-                    page: slug,
+                    page: id,
                     detail: [
                       askFailure.label ? t('docs.askFailureAt', { label: askFailure.label }) : '',
                       `${askFailure.code}: ${askFailure.message}`,

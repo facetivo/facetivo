@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -21,6 +22,10 @@ const (
 	maxSlugAttempts       = 50
 )
 
+// A name a person types, which an agent then repeats: lower case, digits, and the three separators
+// a URL and a tool call both survive.
+var documentSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*[a-z0-9]$`)
+
 // DocumentService owns pages. Access is by ownership, the same rule agents follow: a page belongs
 // to the person who wrote it, and nothing of anybody else's is in it. Sharing is a later decision
 // with its own machinery (grants, links), and inventing a permission key now would lock in a
@@ -37,7 +42,12 @@ func NewDocumentService(s *store.Store) *DocumentService {
 // sends the body on every keystroke must not have to know the title to avoid clearing it.
 type DocumentInput struct {
 	Title *string `json:"title"`
-	Body  *string `json:"body"`
+	// Slug is the name the page is called by in a conversation — what the tools and the tree list
+	// show, and what the agent is handed when it reads or writes one. Absent leaves it alone, and on
+	// a create means "derive one from the title". A name is unique inside its home, not across the
+	// platform: two people may each have a "notes".
+	Slug *string `json:"slug"`
+	Body *string `json:"body"`
 	// Format is how the page is read rather than what it is stored as — both formats are the same
 	// column. Absent leaves it as it was, for the same reason the title is absent most of the time.
 	Format *string `json:"format"`
@@ -105,9 +115,25 @@ func (s *DocumentService) List(ctx context.Context, actor *domain.User) ([]domai
 	return s.store.ListDocumentNodes(ctx, actor.ID)
 }
 
-// Get is reading a page: your own, a group's you are in, or one its owner published to everybody.
-func (s *DocumentService) Get(ctx context.Context, actor *domain.User, slug string) (*domain.Document, error) {
-	doc, err := s.store.GetDocumentBySlug(ctx, slug)
+// Get is reading a page by its identity. A URL carries the id because a name is a name inside a
+// home — two people may each have "notes" — and only the id means one page everywhere.
+func (s *DocumentService) Get(ctx context.Context, actor *domain.User, id string) (*domain.Document, error) {
+	doc, err := s.store.GetDocumentByID(ctx, id)
+	if err != nil {
+		return nil, translateDocument(err)
+	}
+	if err := s.readable(ctx, actor, doc); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
+// BySlug is a page by the name a conversation calls it, looked up in the home that conversation
+// works in: its group, or the speaker's own tree. It is the only way a name is resolved, because a
+// name alone does not say which page it means.
+func (s *DocumentService) BySlug(ctx context.Context, actor *domain.User, groupID *string,
+	slug string) (*domain.Document, error) {
+	doc, err := s.store.GetDocumentInHome(ctx, actor.ID, groupID, strings.TrimSpace(slug))
 	if err != nil {
 		return nil, translateDocument(err)
 	}
@@ -134,8 +160,8 @@ func (s *DocumentService) CanWrite(ctx context.Context, actor *domain.User, doc 
 // editable is Get for the writes: the same row, read only if this person may change it. It exists
 // because reading and writing stopped being one rule the moment a page could be read by people it
 // does not belong to — a public page is somebody else's to write.
-func (s *DocumentService) editable(ctx context.Context, actor *domain.User, slug string) (*domain.Document, error) {
-	doc, err := s.store.GetDocumentBySlug(ctx, slug)
+func (s *DocumentService) editable(ctx context.Context, actor *domain.User, id string) (*domain.Document, error) {
+	doc, err := s.store.GetDocumentByID(ctx, id)
 	if err != nil {
 		return nil, translateDocument(err)
 	}
@@ -188,6 +214,29 @@ func (s *DocumentService) Create(ctx context.Context, actor *domain.User, in Doc
 	position, err := s.store.NextDocumentPosition(ctx, actor.ID, group, parent)
 	if err != nil {
 		return nil, err
+	}
+
+	// A name the caller chose is theirs: a clash is reported, not silently numbered. Only a name
+	// derived from a title is retried, because only then was nothing chosen.
+	if in.Slug != nil && strings.TrimSpace(*in.Slug) != "" {
+		chosen, err := documentSlug(*in.Slug)
+		if err != nil {
+			return nil, err
+		}
+		taken, err := s.store.DocumentSlugTaken(ctx, actor.ID, group, chosen, "")
+		if err != nil {
+			return nil, err
+		}
+		if taken {
+			return nil, slugTakenError(chosen)
+		}
+		created, err := s.store.CreateDocument(ctx, actor.ID, group, chosen, position,
+			store.DocumentWrite{Title: &title, Body: in.Body, Format: format, ParentID: parent,
+				Visibility: visibility})
+		if err != nil {
+			return nil, translateDocument(err)
+		}
+		return created, nil
 	}
 
 	// The slug is taken before the insert because the unique index is the only thing that can
@@ -410,8 +459,29 @@ func (s *DocumentService) Update(ctx context.Context, actor *domain.User, slug s
 		})
 	}
 
+	// A name can change, unlike the format: it is what the page is called, not what it is. The home
+	// it lives in is what it has to be unique in, and changing it does not move the page.
+	var name *string
+	if in.Slug != nil {
+		chosen, err := documentSlug(*in.Slug)
+		if err != nil {
+			return nil, err
+		}
+		if chosen != doc.Slug {
+			taken, err := s.store.DocumentSlugTaken(ctx, doc.OwnerID, doc.GroupID, chosen, doc.ID)
+			if err != nil {
+				return nil, err
+			}
+			if taken {
+				return nil, slugTakenError(chosen)
+			}
+			name = &chosen
+		}
+	}
+
 	updated, err := s.store.UpdateDocument(ctx, doc.ID,
-		store.DocumentWrite{Title: title, Body: in.Body, Visibility: visibility}, in.ExpectedVersion)
+		store.DocumentWrite{Title: title, Body: in.Body, Visibility: visibility, Slug: name},
+		in.ExpectedVersion)
 	if err != nil {
 		return nil, translateDocument(err)
 	}
@@ -444,9 +514,9 @@ type MoveInput struct {
 // The whole subtree travels for free: children point at their parent, so moving the parent moves
 // them. That is also why the only thing to refuse is a destination inside the page itself —
 // otherwise the branch would be cut off from the root and cease to exist for anybody.
-func (s *DocumentService) Move(ctx context.Context, actor *domain.User, slug string,
+func (s *DocumentService) Move(ctx context.Context, actor *domain.User, id string,
 	in MoveInput) (*domain.Document, error) {
-	doc, err := s.editable(ctx, actor, slug)
+	doc, err := s.editable(ctx, actor, id)
 	if err != nil {
 		return nil, err
 	}
@@ -519,6 +589,19 @@ func (s *DocumentService) Move(ctx context.Context, actor *domain.User, slug str
 			return nil, httpx.ValidationError(map[string]string{
 				"parentId": "that page is in a different tree",
 			})
+		}
+	}
+
+	// A name is unique in its home, so a page carrying "notes" into a group that already has one is
+	// a clash the mover has to see: the index would refuse the move anyway, and a transaction that
+	// fails after the subtree has moved is worse than a sentence before it.
+	if !sameHome(doc.GroupID, home) {
+		taken, err := s.store.DocumentSlugTaken(ctx, doc.OwnerID, home, doc.Slug, doc.ID)
+		if err != nil {
+			return nil, err
+		}
+		if taken {
+			return nil, slugTakenError(doc.Slug)
 		}
 	}
 
@@ -677,6 +760,25 @@ func translateDocument(err error) error {
 		return fmt.Errorf("document slug: %w", err)
 	}
 	return err
+}
+
+// documentSlug is the shape a name may take: lower case, digits, and the three separators a URL and
+// a tool call both survive. It is checked here rather than left to the page, because a name is
+// something a person types and something an agent repeats back.
+func documentSlug(raw string) (string, error) {
+	name := strings.ToLower(strings.TrimSpace(raw))
+	if !documentSlugPattern.MatchString(name) {
+		return "", httpx.ValidationError(map[string]string{
+			"slug": "a name is lower-case letters, digits, dots, dashes and underscores, " +
+				"starting and ending with a letter or digit",
+		})
+	}
+	return name, nil
+}
+
+func slugTakenError(name string) error {
+	return httpx.NewError(409, "document_slug_taken",
+		fmt.Sprintf("%q is already a page in this home; choose another name", name))
 }
 
 // slugify is what a URL can carry: the letters and digits of the title, lowercased, with every run

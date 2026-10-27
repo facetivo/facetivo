@@ -49,7 +49,7 @@ export default function PagePicker({
               key={page.id}
               type="button"
               className="wb-pagepick-row"
-              onClick={() => onPick(page.slug)}
+              onClick={() => onPick(page.id)}
             >
               {page.format === 'html' ? <CodeIcon size={14} /> : <NotePenIcon size={14} />}
               <span className="wb-pagepick-title">{page.title || t('docs.untitled')}</span>

@@ -192,6 +192,46 @@ wrote, and a deleted group is not a reason to lose it.
 
 ## Asking for data
 
+## How a page is addressed
+
+A page has two names, and they answer different questions.
+
+Its **id** is its identity: a uuid, unique across the deployment, never changed. That is what a URL
+carries — `/doc/{id}` — so a link keeps working when a page is renamed, moved between trees, or
+renamed into a word somebody else already used.
+
+Its **name** (the `slug`) is what a conversation calls it: what `document_read`, `document_write` and
+`document_edit` take, and what the tree shows beside the title. It is unique inside the tree it lives
+in and nowhere else — two people may each have a `notes`, and a group may have one too. When a run is
+handed a name it resolves it in the home that run works in: the conversation's group, or the
+speaker's own tree. A name alone does not identify a page, which is exactly why it is not in the URL.
+
+A person may choose the name when creating a page and change it afterwards. A clash is refused
+(`document_slug_taken`) rather than numbered: `-2` is what happens to a name derived from a title,
+not to one somebody typed.
+
+## Asking for data
+
+## How a page is addressed
+
+A page has two names, and they answer different questions.
+
+Its **id** is its identity: a uuid, unique across the deployment, never changed. That is what a URL
+carries — `/doc/{id}` — so a link keeps working when a page is renamed, moved between trees, or
+renamed into a word somebody else already used.
+
+Its **name** (the `slug`) is what a conversation calls it: what `document_read`, `document_write` and
+`document_edit` take, and what the tree shows beside the title. It is unique inside the tree it lives
+in and nowhere else — two people may each have a `notes`, and a group may have one too. When a run is
+handed a name it resolves it in the home that run works in: the conversation's group, or the
+speaker's own tree. A name alone does not identify a page, which is exactly why it is not in the URL.
+
+A person may choose the name when creating a page and change it afterwards. A clash is refused
+(`document_slug_taken`) rather than numbered: `-2` is what happens to a name derived from a title,
+not to one somebody typed.
+
+## Asking for data
+
 A page that has been confirmed may ask for live data:
 
 ```js
@@ -204,6 +244,20 @@ const answer = await facetivo.ask('shop-orders-pg', {
 The third argument names what is being read, in the page's own words. It goes nowhere on success;
 it is what a refusal is reported under, because "some fields need attention" does not say which
 part of the page is broken.
+
+It also says how long the page is willing to wait, in `timeoutMs`:
+
+```js
+const answer = await facetivo.ask('dwd_tracklog_sample_rt', {
+  select: [{ expr: { kind: 'column', name: 'creative_id' }, as: 'creative' }],
+  where: [{ column: 'dt', op: 'between', value: [from, to] }]
+}, { label: 'seven-day scan', timeoutMs: 600000 })
+```
+
+Left out, the page waits five minutes — the platform's own default query timeout, so the page does
+not give up before the server does. The value is clamped to one second … one hour. When it does
+expire the promise rejects with `code: 'timeout'`, and the query is **not** cancelled: it finishes
+on the server and its answer is cached, so asking again inside the dataset's lifetime is free.
 
 A question about a series writes its dates into the question — two dates are two conditions, and the
 answer cache is what makes a second read of the same span cheap.

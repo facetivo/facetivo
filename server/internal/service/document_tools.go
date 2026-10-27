@@ -49,6 +49,19 @@ type documentEditIn struct {
 	All     bool   `json:"all,omitempty" desc:"Replace every occurrence, not just the one."`
 }
 
+// pageByName is how a run turns the name it was given into the page it means: inside the home the
+// run works in. A name alone does not identify a page — two people may each have a "notes" — so the
+// name is resolved here rather than by the store.
+func pageByName(ctx context.Context, d *DocumentService, rt ToolRuntime,
+	slug string) (*domain.Document, error) {
+	var group *string
+	if rt.GroupID != "" {
+		home := rt.GroupID
+		group = &home
+	}
+	return d.BySlug(ctx, rt.Actor, group, slug)
+}
+
 func NewDocumentListTool(d *DocumentService) agent.Tool {
 	return agent.Define("document_list",
 		"List every page, with its slug, title, format and where it sits in the tree. Call it before "+
@@ -130,7 +143,11 @@ func NewDocumentReadTool(d *DocumentService) agent.Tool {
 			}
 			// What is being worked on, not what was published: a page with an unfinished copy
 			// reads as that copy, and the answer says which one it gave.
-			working, err := d.WorkingCopy(ctx, rt.Actor, slug)
+			page, err := pageByName(ctx, d, rt, slug)
+			if err != nil {
+				return nil, err
+			}
+			working, err := d.WorkingCopy(ctx, rt.Actor, page.ID)
 			if err != nil {
 				return nil, err
 			}
@@ -182,7 +199,7 @@ func NewDocumentWriteTool(d *DocumentService) agent.Tool {
 				if err != nil {
 					return nil, err
 				}
-				working, err := d.WriteWorkingCopy(ctx, rt.Actor, page.Slug, title, in.Body, 0)
+				working, err := d.WriteWorkingCopy(ctx, rt.Actor, page.ID, title, in.Body, 0)
 				if err != nil {
 					return nil, err
 				}
@@ -199,14 +216,18 @@ func NewDocumentWriteTool(d *DocumentService) agent.Tool {
 			// The seq is read rather than remembered: a run that writes twice must not fail on its
 			// own second write, and one that writes after somebody else gets a conflict to report
 			// instead of a silent overwrite.
-			working, err := d.WorkingCopy(ctx, rt.Actor, slug)
+			page, err := pageByName(ctx, d, rt, slug)
+			if err != nil {
+				return nil, err
+			}
+			working, err := d.WorkingCopy(ctx, rt.Actor, page.ID)
 			if err != nil {
 				return nil, err
 			}
 			if title == "" {
 				title = working.Title
 			}
-			saved, err := d.WriteWorkingCopy(ctx, rt.Actor, slug, title, in.Body, working.Seq)
+			saved, err := d.WriteWorkingCopy(ctx, rt.Actor, page.ID, title, in.Body, working.Seq)
 			if err != nil {
 				return nil, err
 			}
@@ -239,7 +260,11 @@ func NewDocumentEditTool(d *DocumentService) agent.Tool {
 			if in.Find == "" {
 				return nil, errors.New("nothing to find: copy the text to change from document_read")
 			}
-			working, err := d.WorkingCopy(ctx, rt.Actor, slug)
+			page, err := pageByName(ctx, d, rt, slug)
+			if err != nil {
+				return nil, err
+			}
+			working, err := d.WorkingCopy(ctx, rt.Actor, page.ID)
 			if err != nil {
 				return nil, err
 			}
@@ -263,7 +288,7 @@ func NewDocumentEditTool(d *DocumentService) agent.Tool {
 				body = strings.ReplaceAll(working.Body, in.Find, in.Replace)
 				replaced = found
 			}
-			saved, err := d.WriteWorkingCopy(ctx, rt.Actor, slug, working.Title, body, working.Seq)
+			saved, err := d.WriteWorkingCopy(ctx, rt.Actor, page.ID, working.Title, body, working.Seq)
 			if err != nil {
 				return nil, err
 			}
@@ -295,7 +320,11 @@ func NewDocumentInsertTool(d *DocumentService) agent.Tool {
 			if strings.TrimSpace(in.Text) == "" {
 				return nil, errors.New("nothing to insert")
 			}
-			working, err := d.WorkingCopy(ctx, rt.Actor, slug)
+			page, err := pageByName(ctx, d, rt, slug)
+			if err != nil {
+				return nil, err
+			}
+			working, err := d.WorkingCopy(ctx, rt.Actor, page.ID)
 			if err != nil {
 				return nil, err
 			}
@@ -326,7 +355,7 @@ func NewDocumentInsertTool(d *DocumentService) agent.Tool {
 				body = working.Body[:at] + in.Text + working.Body[at:]
 			}
 
-			saved, err := d.WriteWorkingCopy(ctx, rt.Actor, slug, working.Title, body, working.Seq)
+			saved, err := d.WriteWorkingCopy(ctx, rt.Actor, page.ID, working.Title, body, working.Seq)
 			if err != nil {
 				return nil, err
 			}

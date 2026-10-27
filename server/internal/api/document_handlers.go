@@ -49,12 +49,12 @@ func (a *API) handleCreateDocument(w http.ResponseWriter, r *http.Request) {
 // and this one carries a validator that a poll can be answered from with a 304.
 func (a *API) handleGetDocument(w http.ResponseWriter, r *http.Request) {
 	actor := actorFrom(r.Context())
-	item, err := a.documents.Get(r.Context(), actor, r.PathValue("slug"))
+	item, err := a.documents.Get(r.Context(), actor, r.PathValue("id"))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	draft, err := a.documents.DraftOf(r.Context(), actor, r.PathValue("slug"))
+	draft, err := a.documents.DraftOf(r.Context(), actor, r.PathValue("id"))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -80,7 +80,7 @@ func (a *API) handleGetDocument(w http.ResponseWriter, r *http.Request) {
 // JSON envelope: the body is somebody's markdown or markup, and quoting it would pay for escaping
 // characters that mean exactly what they say.
 func (a *API) handleGetDocumentBody(w http.ResponseWriter, r *http.Request) {
-	item, err := a.documents.Get(r.Context(), actorFrom(r.Context()), r.PathValue("slug"))
+	item, err := a.documents.Get(r.Context(), actorFrom(r.Context()), r.PathValue("id"))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -95,7 +95,7 @@ func (a *API) handleGetDocumentBody(w http.ResponseWriter, r *http.Request) {
 // an empty 200: "nobody is writing this" and "somebody is writing nothing" are different answers,
 // and the reader's own pane has to tell them apart.
 func (a *API) handleGetDraftBody(w http.ResponseWriter, r *http.Request) {
-	draft, err := a.documents.DraftOf(r.Context(), actorFrom(r.Context()), r.PathValue("slug"))
+	draft, err := a.documents.DraftOf(r.Context(), actorFrom(r.Context()), r.PathValue("id"))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -188,7 +188,7 @@ func (a *API) handleUpdateDocument(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	item, err := a.documents.Update(r.Context(), actorFrom(r.Context()), r.PathValue("slug"), body)
+	item, err := a.documents.Update(r.Context(), actorFrom(r.Context()), r.PathValue("id"), body)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -206,7 +206,7 @@ func (a *API) handleMoveDocument(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	item, err := a.documents.Move(r.Context(), actorFrom(r.Context()), r.PathValue("slug"), body)
+	item, err := a.documents.Move(r.Context(), actorFrom(r.Context()), r.PathValue("id"), body)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -231,7 +231,7 @@ func (a *API) handleSaveDraft(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	draft, err := a.documents.SaveDraft(r.Context(), actorFrom(r.Context()), r.PathValue("slug"), body)
+	draft, err := a.documents.SaveDraft(r.Context(), actorFrom(r.Context()), r.PathValue("id"), body)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -241,7 +241,7 @@ func (a *API) handleSaveDraft(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) handleDiscardDraft(w http.ResponseWriter, r *http.Request) {
 	if err := a.documents.DiscardDraft(r.Context(), actorFrom(r.Context()),
-		r.PathValue("slug")); err != nil {
+		r.PathValue("id")); err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
@@ -250,7 +250,7 @@ func (a *API) handleDiscardDraft(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) handleDeleteDocument(w http.ResponseWriter, r *http.Request) {
 	version := int64(intQuery(r.URL.Query().Get("version"), 0))
-	if err := a.documents.Delete(r.Context(), actorFrom(r.Context()), r.PathValue("slug"),
+	if err := a.documents.Delete(r.Context(), actorFrom(r.Context()), r.PathValue("id"),
 		version); err != nil {
 		httpx.Fail(w, r, err)
 		return

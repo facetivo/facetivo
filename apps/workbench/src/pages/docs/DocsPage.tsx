@@ -15,7 +15,7 @@ import { PhoneMenuButton, useShell } from '../shell/Shell'
 export function DocsPage() {
   const { t } = useI18n()
   const { user } = useAuth()
-  const { slug } = useParams()
+  const { id } = useParams()
   const navigate = useNavigate()
   const client = useQueryClient()
   const { toggleNav } = useShell()
@@ -30,7 +30,8 @@ export function DocsPage() {
     queryFn: () => api.listGroups({ pageSize: 100 }),
   })
 
-  const openDocument = (next: string) => navigate(`/doc/${encodeURIComponent(next)}`)
+  // A page is opened by its id: a name is only unique inside one tree.
+  const openDocument = (id: string) => navigate(`/doc/${encodeURIComponent(id)}`)
 
   // A drop: the tree is redrawn from the answer rather than patched, because a move renumbers the
   // siblings it left and the ones it joined, and guessing that locally is how a tree drifts.
@@ -55,15 +56,15 @@ export function DocsPage() {
   ) => {
     const { document: created } = await api.createDocument({ title: '', parentId, format, groupId })
     void client.invalidateQueries({ queryKey: ['documents'] })
-    openDocument(created.slug)
+    openDocument(created.id)
   }
 
   // Deleting belongs to the tree, so this has to answer the question the tree cannot: where the
   // page in front of the reader goes when the page itself is gone.
   const deleteDocument = async (node: DocumentNode) => {
-    await api.deleteDocument(node.slug, node.version)
+    await api.deleteDocument(node.id, node.version)
     void client.invalidateQueries({ queryKey: ['documents'] })
-    if (node.slug === slug) navigate('/doc')
+    if (node.id === id) navigate('/doc')
   }
 
   return (
@@ -72,7 +73,7 @@ export function DocsPage() {
         <DocumentsPanel
           items={documentsQuery.data?.items ?? []}
           loading={documentsQuery.isPending}
-          activeSlug={slug ?? null}
+          activeId={id ?? null}
           groups={(groupsQuery.data?.items ?? []).map((group) => ({
             id: group.id,
             name: group.name,
@@ -88,8 +89,8 @@ export function DocsPage() {
       </div>
       <main className="wb-main">
         <PhoneMenuButton floating />
-        {slug ? (
-          <DocumentEditor key={slug} slug={slug} onSaved={() => undefined} />
+        {id ? (
+          <DocumentEditor key={id} id={id} onSaved={() => undefined} />
         ) : (
           <div className="ag-empty-main">
             <span className="ag-empty-glyph">

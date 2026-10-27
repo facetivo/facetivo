@@ -30,6 +30,15 @@ export const FRAME_BRIDGE = `
   var waiting = {};
   var seq = 0;
 
+  // How long a page waits for an answer. It has to outlast the server's own wall clock or the page
+  // always gives up first: the query keeps running on the far side, nobody reads the result, and the
+  // page reports a failure that was really a decision it made itself. Five minutes is the platform's
+  // default query timeout; a page that knows its dataset is slower asks for longer, up to the
+  // longest bound a dataset may set.
+  var TIMEOUT_DEFAULT = 300000;
+  var TIMEOUT_MIN = 1000;
+  var TIMEOUT_MAX = 3600000;
+
   function settle(id, message) {
     var slot = waiting[id];
     if (!slot) return;
@@ -76,19 +85,31 @@ export const FRAME_BRIDGE = `
     // nowhere on success; when the ask is refused it is what turns "the page could not read its
     // data" into "the region filter could not read its data".
     //
+    // It also carries options.timeoutMs, how long this page is willing to wait. Left out, five minutes;
+    // clamped to [1s, 1h]. A page that gives up does not stop the query — it stops waiting for it,
+    // and the answer is cached by the time it comes back.
+    //
     // A moving series is a question with its dates written in it. There is no window beside the
     // question: two dates are two conditions, and the answer cache is what makes a second read of
     // the same span cheap.
     ask: function (dataset, question, options) {
       return new Promise(function (resolve, reject) {
         var id = 'a' + ++seq;
+        var ms = TIMEOUT_DEFAULT;
+        if (options && typeof options.timeoutMs === 'number' && isFinite(options.timeoutMs)) {
+          ms = Math.min(TIMEOUT_MAX, Math.max(TIMEOUT_MIN, options.timeoutMs));
+        }
         waiting[id] = {
           resolve: resolve,
           reject: reject,
           timer: setTimeout(function () {
             delete waiting[id];
-            reject(new Error('no answer came back'));
-          }, 20000)
+            var expired = new Error(
+              'no answer came back within ' + Math.round(ms / 1000) + 's'
+            );
+            expired.code = 'timeout';
+            reject(expired);
+          }, ms)
         };
         var label = options && typeof options.label === 'string' ? options.label : '';
         var item = { type: 'ask', id: id, dataset: dataset, question: question, label: label };

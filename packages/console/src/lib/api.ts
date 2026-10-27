@@ -171,9 +171,9 @@ interface HeldBody {
 const heldMeta = new Map<string, Held<{ document: DocumentWire; draft: DraftWire | null }>>()
 const heldText = new Map<string, { document: HeldBody; draft?: HeldBody }>()
 
-async function metadataOf(slug: string): Promise<{ document: DocumentWire; draft: DraftWire | null }> {
-  const path = `/documents/${encodeURIComponent(slug)}`
-  const prior = heldMeta.get(slug)
+async function metadataOf(ref: string): Promise<{ document: DocumentWire; draft: DraftWire | null }> {
+  const path = `/documents/${encodeURIComponent(ref)}`
+  const prior = heldMeta.get(ref)
   const headers = new Headers({ 'Accept-Language': acceptLanguage() })
   if (prior) headers.set('If-None-Match', prior.etag)
 
@@ -184,8 +184,8 @@ async function metadataOf(slug: string): Promise<{ document: DocumentWire; draft
 
   const value = await parsed<{ document: DocumentWire; draft: DraftWire | null }>(response)
   const etag = response.headers.get('ETag')
-  if (etag) heldMeta.set(slug, { etag, value })
-  else heldMeta.delete(slug)
+  if (etag) heldMeta.set(ref, { etag, value })
+  else heldMeta.delete(ref)
   return value
 }
 
@@ -210,10 +210,10 @@ async function bodyOf(path: string, sha: string, prior: HeldBody | undefined): P
   return response.text()
 }
 
-async function getDocument(slug: string): Promise<{ document: Document; draft: DocumentDraft | null }> {
-  const meta = await metadataOf(slug)
-  const prior = heldText.get(slug)
-  const path = `/documents/${encodeURIComponent(slug)}`
+async function getDocument(ref: string): Promise<{ document: Document; draft: DocumentDraft | null }> {
+  const meta = await metadataOf(ref)
+  const prior = heldText.get(ref)
+  const path = `/documents/${encodeURIComponent(ref)}`
 
   // One request for the poll, and a text request only when its digest moved — in parallel when both
   // did, which is what happens on the first open.
@@ -222,7 +222,7 @@ async function getDocument(slug: string): Promise<{ document: Document; draft: D
     meta.draft ? bodyOf(`${path}/draft`, meta.draft.bodySha256, prior?.draft) : Promise.resolve(''),
   ])
 
-  heldText.set(slug, {
+  heldText.set(ref, {
     document: { sha: meta.document.bodySha256, text: documentBody },
     draft: meta.draft ? { sha: meta.draft.bodySha256, text: draftBody } : undefined,
   })
@@ -235,8 +235,8 @@ async function getDocument(slug: string): Promise<{ document: Document; draft: D
 
 // A write answers with the row it wrote, digest included, so the poll after it does not ask for the
 // text this tab has just sent.
-function rememberText(slug: string, which: 'document' | 'draft', sha: string, text: string): void {
-  const held = heldText.get(slug)
+function rememberText(ref: string, which: 'document' | 'draft', sha: string, text: string): void {
+  const held = heldText.get(ref)
   if (!held) return
   if (which === 'document') {
     held.document = { sha, text }
@@ -247,8 +247,8 @@ function rememberText(slug: string, which: 'document' | 'draft', sha: string, te
 
 // A write also invalidates the metadata this tab holds: the next poll must not be answered from a
 // copy that predates it.
-function forgetMeta(slug: string): void {
-  heldMeta.delete(slug)
+function forgetMeta(ref: string): void {
+  heldMeta.delete(ref)
 }
 
 export const api = {
@@ -603,18 +603,18 @@ export const api = {
   getDocument,
 
   // Written every couple of seconds while typing. No version check: it is one writer's own row.
-  saveDraft: async (slug: string, payload: { title: string; body: string }) => {
+  saveDraft: async (id: string, payload: { title: string; body: string }) => {
     const saved = await request<{ draft: DocumentDraft }>(
-      `/documents/${encodeURIComponent(slug)}/draft`,
+      `/documents/${encodeURIComponent(id)}/draft`,
       { method: 'PUT', body: JSON.stringify(payload) },
     )
-    rememberText(slug, 'draft', saved.draft.bodySha256, payload.body)
-    forgetMeta(slug)
+    rememberText(id, 'draft', saved.draft.bodySha256, payload.body)
+    forgetMeta(id)
     return saved
   },
 
-  discardDraft: (slug: string) =>
-    request<void>(`/documents/${encodeURIComponent(slug)}/draft`, { method: 'DELETE' }),
+  discardDraft: (id: string) =>
+    request<void>(`/documents/${encodeURIComponent(id)}/draft`, { method: 'DELETE' }),
 
   // A page may be created with its first draft in the same request; a body left out starts it empty.
   createDocument: (payload: {
@@ -632,13 +632,13 @@ export const api = {
 
   // One save, and the version it was made against: a second tab that saves on top of an edit it
   // never saw is told so rather than silently winning.
-  updateDocument: async (slug: string, payload: DocumentPayload) => {
-    const saved = await request<{ document: Document }>(`/documents/${encodeURIComponent(slug)}`, {
+  updateDocument: async (id: string, payload: DocumentPayload) => {
+    const saved = await request<{ document: Document }>(`/documents/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     })
-    rememberText(slug, 'document', saved.document.bodySha256, saved.document.body)
-    forgetMeta(slug)
+    rememberText(id, 'document', saved.document.bodySha256, saved.document.body)
+    forgetMeta(id)
     return saved
   },
 
@@ -648,16 +648,16 @@ export const api = {
   // `groupId` is the other half of a move: the home it lands in. Absent keeps the one it has, an
   // empty string takes it back to the person's own tree, and a group publishes it there.
   moveDocument: (
-    slug: string,
+    id: string,
     payload: { groupId?: string; parentId: string | null; beforeId: string | null },
   ) =>
-    request<{ document: Document }>(`/documents/${encodeURIComponent(slug)}/move`, {
+    request<{ document: Document }>(`/documents/${encodeURIComponent(id)}/move`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
-  deleteDocument: (slug: string, version: number) =>
-    request<void>(`/documents/${encodeURIComponent(slug)}${toQuery({ version })}`, {
+  deleteDocument: (id: string, version: number) =>
+    request<void>(`/documents/${encodeURIComponent(id)}${toQuery({ version })}`, {
       method: 'DELETE',
     }),
 

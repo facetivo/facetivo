@@ -588,6 +588,9 @@ export interface DocumentPayload {
   format?: DocumentFormat
   /** Absent leaves it as it is; only the page's owner may change it. */
   visibility?: DocumentVisibility
+  /** The name the page is called by in a conversation. Unique inside its home, not across the
+   *  platform; a clash is refused rather than numbered. Absent leaves it as it is. */
+  slug?: string
   parentId?: string | null
   expectedVersion?: number
 }

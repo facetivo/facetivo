@@ -255,29 +255,36 @@ export function ChatPage() {
   // Opening a page is opening a tab: the one it is already in, the empty one if there is one, and a
   // new one after that. A page never opens twice side by side — the strip is what is open, not a
   // history of what was looked at.
-  const openArtifact = (slug: string) => {
+  const openArtifact = (docId: string) => {
     setArtifactsOpen(true)
     // A page a run just created is not in the list yet, and a tab with a slug where its name
     // belongs is a tab nobody can pick out of a strip.
     void queryClient.invalidateQueries({ queryKey: ['documents'] })
-    const existing = tabs.find((tab) => tab.slug === slug)
+    const existing = tabs.find((tab) => tab.docId === docId)
     if (existing) {
       setActiveTab(existing.id)
       return
     }
-    const blank = tabs.find((tab) => tab.slug === null)
+    const blank = tabs.find((tab) => tab.docId === null)
     if (blank) {
-      setTabs(tabs.map((tab) => (tab.id === blank.id ? { ...tab, slug } : tab)))
+      setTabs(tabs.map((tab) => (tab.id === blank.id ? { ...tab, docId } : tab)))
       setActiveTab(blank.id)
       return
     }
     const id = `tab-${Date.now()}`
-    setTabs([...tabs, { id, slug }])
+    setTabs([...tabs, { id, docId }])
     setActiveTab(id)
+  }
+  // A run names the page it wrote; the window needs the id. The list is the only place that mapping
+  // exists, and a page created a moment ago may only just have arrived in it.
+  const openWrittenPage = async (slug: string) => {
+    const fresh = await queryClient.fetchQuery({ queryKey: ['documents'], queryFn: api.listDocuments })
+    const page = (fresh.items ?? []).find((one) => one.slug === slug)
+    if (page) openArtifact(page.id)
   }
   const newTab = () => {
     const id = `tab-${Date.now()}`
-    setTabs([...tabs, { id, slug: null }])
+    setTabs([...tabs, { id, docId: null }])
     setActiveTab(id)
     setArtifactsOpen(true)
   }
@@ -628,10 +635,10 @@ export function ChatPage() {
   })
   // What the strip calls each tab: the page's title, or the last thing known about it while the
   // list is loading. A slug is not a name.
-  const titles = new Map((documentsQuery.data?.items ?? []).map((page) => [page.slug, page.title]))
+  const titles = new Map((documentsQuery.data?.items ?? []).map((page) => [page.id, page.title]))
   const strip: ArtifactTab[] = tabs.map((tab) => ({
     id: tab.id,
-    label: tab.slug ? (titles.get(tab.slug) ?? tab.slug) : null,
+    label: tab.docId ? (titles.get(tab.docId) ?? tab.docId) : null,
   }))
 
   const said = messages.data?.items
@@ -651,8 +658,8 @@ export function ChatPage() {
     if (!last || seen.id === last.id) return
     lastCall.current = { conversation: activeId, id: last.id }
     if (!last.call || !WRITES.has(last.call.name)) return
-    const slug = writtenPage(last.content)
-    if (slug) openArtifact(slug)
+    const written = writtenPage(last.content)
+    if (written) void openWrittenPage(written)
   }, [activeId, said])
 
 
@@ -1390,13 +1397,13 @@ export function ChatPage() {
                               <ToolTimeline
                                 messages={segment}
                                 pendingCallId={pending?.id}
-                                onOpenPage={openArtifact}
+                                onOpenPage={(slug) => void openWrittenPage(slug)}
                               />
                             ) : (
                               <ToolCall
                                 message={segment[0]}
                                 pendingCallId={pending?.id}
-                                onOpenPage={openArtifact}
+                                onOpenPage={(slug) => void openWrittenPage(slug)}
                               />
                             )}
                           </article>
@@ -1594,18 +1601,18 @@ export function ChatPage() {
             onToggleExpanded={() => setArtifactsExpanded(!artifactsExpanded)}
             onClose={closeArtifacts}
             onOpenFull={
-              openTab?.slug
+              openTab?.docId
                 ? () => {
                     // The page takes the window; the column was a way of looking at it from here.
-                    navigate(`/doc/${encodeURIComponent(openTab.slug!)}`)
+                    navigate(`/doc/${encodeURIComponent(openTab.docId!)}`)
                   }
                 : undefined
             }
           >
-            {openTab?.slug ? (
+            {openTab?.docId ? (
               <DocumentEditor
-                key={openTab.slug}
-                slug={openTab.slug}
+                key={openTab.docId}
+                id={openTab.docId}
                 variant="panel"
                 onSaved={() => undefined}
               />
@@ -1982,7 +1989,9 @@ const ARTIFACT_KEY = 'facetivo.artifact'
 // because the strip should not have to know that a tab is a page.
 interface OpenTab {
   id: string
-  slug: string | null
+  // The page's id, which is what a URL and the document API take. Absent is a tab with nothing in
+  // it yet.
+  docId: string | null
 }
 
 interface ArtifactState {
@@ -1994,10 +2003,15 @@ function restoreArtifacts(): ArtifactState {
   try {
     const stored = localStorage.getItem(ARTIFACT_KEY)
     if (!stored) return { tabs: [], active: null }
-    if (!stored.startsWith('{')) return { tabs: [{ id: 'tab-0', slug: stored }], active: 'tab-0' }
+    // A tab stored before ids were the address held a slug, which no longer resolves on its own.
+    // The tree can open that page again; guessing here would open the wrong one in another home.
+    if (!stored.startsWith('{')) return { tabs: [], active: null }
     const state = JSON.parse(stored) as Partial<ArtifactState>
     const tabs = Array.isArray(state.tabs)
-      ? state.tabs.filter((tab): tab is OpenTab => Boolean(tab) && typeof tab.id === 'string')
+      ? state.tabs.filter(
+          (tab): tab is OpenTab =>
+            Boolean(tab) && typeof tab.id === 'string' && 'docId' in (tab as OpenTab),
+        )
       : []
     const active = tabs.some((tab) => tab.id === state.active) ? (state.active ?? null) : null
     return { tabs, active: active ?? tabs[0]?.id ?? null }

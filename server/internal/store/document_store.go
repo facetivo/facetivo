@@ -32,6 +32,9 @@ type DocumentWrite struct {
 	// alone, and nil on a create is private — a page is open to the deployment only once somebody
 	// said so.
 	Visibility *domain.DocumentVisibility
+	// Slug is the name the page is called by in a conversation. Nil on an update leaves it alone;
+	// on a create the service has already decided it, one way or the other.
+	Slug *string
 	// ParentID is read when the page is created. Moving one afterwards is its own operation:
 	// unlike a title, a new parent can make a cycle, and that needs a walk to refuse.
 	ParentID *string
@@ -78,6 +81,37 @@ func (s *Store) GetDocumentBySlug(ctx context.Context, slug string) (*domain.Doc
 	row := s.db.QueryRowContext(ctx,
 		`SELECT `+documentColumns+` FROM documents WHERE lower(slug) = lower($1)`, slug)
 	return scanDocument(row)
+}
+
+// GetDocumentInHome reads a page by the name people use for it, in the one home that name can mean:
+// a group's tree, or — when the group is nil — the caller's own. Two people may both have a "notes"
+// in their own tree, and a group may have one of its own; the home is what tells them apart.
+func (s *Store) GetDocumentInHome(ctx context.Context, ownerID string, groupID *string,
+	slug string) (*domain.Document, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT `+documentColumns+` FROM documents
+		WHERE lower(slug) = lower($1)
+		  AND ((group_id IS NULL AND owner_id = $2 AND NULLIF($3, '')::uuid IS NULL) OR group_id = NULLIF($3, '')::uuid)`,
+		slug, ownerID, groupID)
+	return scanDocument(row)
+}
+
+// DocumentSlugTaken answers whether a name is already in use in a home, for the checks a create, a
+// rename and a move have to make before the unique index has to. `exceptID` is the page doing the
+// asking, so keeping your own name is not a conflict.
+func (s *Store) DocumentSlugTaken(ctx context.Context, ownerID string, groupID *string,
+	slug, exceptID string) (bool, error) {
+	var taken bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM documents
+			WHERE lower(slug) = lower($1) AND ($4::text = '' OR id <> $4::uuid)
+			  AND ((group_id IS NULL AND owner_id = $2 AND NULLIF($3, '')::uuid IS NULL) OR group_id = NULLIF($3, '')::uuid)
+		)`, slug, ownerID, groupID, exceptID).Scan(&taken)
+	if err != nil {
+		return false, fmt.Errorf("document slug taken: %w", err)
+	}
+	return taken, nil
 }
 
 // NextDocumentPosition puts a new page after its siblings rather than in front of them: a page
@@ -140,6 +174,7 @@ func (s *Store) UpdateDocument(ctx context.Context, id string, in DocumentWrite,
 			body_sha256 = CASE WHEN $2::text IS NULL THEN body_sha256
 			                   ELSE `+bodyDigestSQL("$2::text")+` END,
 			format      = COALESCE($3, format),
+			slug        = COALESCE($8, slug),
 			visibility  = COALESCE($7, visibility),
 			version     = version + 1,
 			-- Deciding who may read a page is not writing it: the text was published when it was
@@ -147,7 +182,7 @@ func (s *Store) UpdateDocument(ctx context.Context, id string, in DocumentWrite,
 			updated_at  = CASE WHEN $1::text IS NULL AND $2::text IS NULL AND $3::text IS NULL
 			                   THEN updated_at ELSE $4 END
 		WHERE id = $5 AND version = $6`,
-		in.Title, in.Body, in.Format, time.Now().UTC(), id, expectedVersion, in.Visibility)
+		in.Title, in.Body, in.Format, time.Now().UTC(), id, expectedVersion, in.Visibility, in.Slug)
 	if err != nil {
 		return nil, fmt.Errorf("update document: %w", err)
 	}

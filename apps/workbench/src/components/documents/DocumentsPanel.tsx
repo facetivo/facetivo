@@ -18,7 +18,7 @@ import type { DocumentFormat, DocumentNode } from '@console/types'
 interface Props {
   items: DocumentNode[]
   loading: boolean
-  activeSlug: string | null
+  activeId: string | null
   /** The groups this reader is in: each one owns its own tree, and an empty one is still somewhere
    *  to put the first page. */
   groups: { id: string; name: string }[]
@@ -49,7 +49,7 @@ const EDGE = 0.3
 export default function DocumentsPanel({
   items,
   loading,
-  activeSlug,
+  activeId,
   groups,
   viewerId,
   onSelect,
@@ -145,17 +145,17 @@ export default function DocumentsPanel({
     const source = dragged.current
     if (!source || forbidden(target)) return
     if (zone === 'inside') {
-      onMove(source.slug, target.id, null)
+      onMove(source.id, target.id, null)
       return
     }
     const siblings = children.get(siblingsOf(homeOf(target), target.parentId)) ?? []
     if (zone === 'before') {
-      onMove(source.slug, target.parentId, target.id)
+      onMove(source.id, target.parentId, target.id)
       return
     }
     // After a row means in front of whatever follows it, or last in the group.
     const next = siblings[siblings.findIndex((one) => one.id === target.id) + 1]
-    onMove(source.slug, target.parentId, next?.id ?? null)
+    onMove(source.id, target.parentId, next?.id ?? null)
   }
 
   // How many pages a delete would take with it. It is the tree's own answer, and the dialog has to
@@ -235,7 +235,7 @@ export default function DocumentsPanel({
       return (
         <div key={node.id}>
           <div
-            className={`doc-row${node.slug === activeSlug ? ' doc-row-active' : ''}${
+            className={`doc-row${node.id === activeId ? ' doc-row-active' : ''}${
               dragging?.id === node.id ? ' doc-row-dragging' : ''
             }${mark ? ` doc-row-drop-${mark}` : ''}`}
             style={{ paddingLeft: 4 + depth * 12 }}
@@ -284,7 +284,7 @@ export default function DocumentsPanel({
             <button
               type="button"
               className="doc-row-main"
-              onClick={() => onSelect(node.slug)}
+              onClick={() => onSelect(node.id)}
               onMouseEnter={(event) => {
                 const label = event.currentTarget.querySelector('.doc-row-title')
                 // Only what was cut: a tooltip over a title nobody had to shorten is noise that
@@ -425,7 +425,7 @@ export default function DocumentsPanel({
                 const ask = moving
                 if (!ask) return
                 setMovingBusy(true)
-                void onMoveHome(ask.node.slug, target?.id ?? null)
+                void onMoveHome(ask.node.id, target?.id ?? null)
                   .then(() => setMoving(null))
                   .finally(() => setMovingBusy(false))
               }}

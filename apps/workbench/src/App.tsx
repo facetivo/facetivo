@@ -34,7 +34,7 @@ export function App() {
           <Route path="/c/:conversationId" element={<ChatPage />} />
           {/* A page has an address too, and the tree beside it is the same sidebar. */}
           <Route path="/doc" element={<DocsPage />} />
-          <Route path="/doc/:slug" element={<DocsPage />} />
+          <Route path="/doc/:id" element={<DocsPage />} />
           {/* The catalogue of datasets this person may ask. */}
           <Route path="/datasets" element={<DatasetsPage />} />
           {/* A preset is edited where the list points at: `/presets/:key`. */}

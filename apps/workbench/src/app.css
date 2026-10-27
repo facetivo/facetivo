@@ -208,6 +208,70 @@ body {
  * 360px expanded and 52px collapsed come from UnifiedSidebar/constants.ts. */
 
 
+/* The page's name, in the header where its title is: `#notes`. It is what a conversation calls the
+   page, so it is small, monospaced and clickable — clicking it is how it is changed. */
+.wb-doc-name,
+.wb-doc-name-input {
+  flex-shrink: 0;
+  padding: 0.125rem 0.375rem;
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-secondary));
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+.wb-doc-name:hover {
+  border-color: rgb(var(--border-base));
+  color: rgb(var(--text-primary));
+}
+
+.wb-doc-name[data-problem='true'] {
+  background: rgb(var(--danger-soft, 254 226 226));
+  color: rgb(var(--danger, 185 28 28));
+}
+
+.wb-doc-name-input {
+  width: 9rem;
+  border-color: rgb(var(--border-focus, var(--border-base)));
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-primary));
+  outline: none;
+}
+
+/* The page's name, in the header where its title is: `#notes`. It is what a conversation calls the
+   page, so it is small, monospaced and clickable — clicking it is how it is changed. */
+.wb-doc-name,
+.wb-doc-name-input {
+  flex-shrink: 0;
+  padding: 0.125rem 0.375rem;
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-secondary));
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+.wb-doc-name:hover {
+  border-color: rgb(var(--border-base));
+  color: rgb(var(--text-primary));
+}
+
+.wb-doc-name[data-problem='true'] {
+  background: rgb(var(--danger-soft, 254 226 226));
+  color: rgb(var(--danger, 185 28 28));
+}
+
+.wb-doc-name-input {
+  width: 9rem;
+  border-color: rgb(var(--border-focus, var(--border-base)));
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-primary));
+  outline: none;
+}
+
 /* The rail as a list, for the screen that has no rail. Same six destinations, thumb-sized. */
 .wb-nav-sheet {
   position: fixed;
