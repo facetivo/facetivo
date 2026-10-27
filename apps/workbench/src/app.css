@@ -5504,28 +5504,31 @@ body {
 .automation-warning { border-left: 3px solid rgb(var(--amber-500)); padding: 0.75rem 1rem; background: rgb(var(--surface-secondary)); border-radius: 0.2rem 0.65rem 0.65rem 0.2rem; font-size: 0.85rem; line-height: 1.5; }
 .automation-link { width: fit-content; color: rgb(var(--link)); font-size: 0.84rem; text-decoration: none; }
 .automation-link:hover { text-decoration: underline; }
-.connector-section { display: grid; gap: 1rem; }
-.connector-section + .connector-section { border-top: 1px solid rgb(var(--border-light)); padding-top: 1.65rem; }
-.connector-section-heading { display: flex; gap: 0.8rem; align-items: flex-start; }
-.connector-step-number { display: grid; place-items: center; flex: 0 0 1.7rem; height: 1.7rem; border-radius: 0.55rem; background: rgb(var(--surface-secondary)); color: rgb(var(--text-secondary)); font-size: 0.72rem; font-weight: 700; }
-.connector-section-heading h2 { font-size: 0.98rem; margin: 0.1rem 0 0.2rem; }
-.connector-section-heading p { margin: 0; color: rgb(var(--text-secondary)); font-size: 0.82rem; line-height: 1.45; }
-.connector-channel-grid, .connector-type-grid { display: grid; gap: 0.75rem; }
-.connector-channel-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.connector-type-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.connector-choice { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 0.45rem; min-width: 0; min-height: 10.5rem; padding: 1rem; text-align: left; border: 1px solid rgb(var(--border-medium)); border-radius: 0.85rem; background: rgb(var(--surface-primary)); color: rgb(var(--text-primary)); font: inherit; cursor: pointer; transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease; }
-.connector-type-choice { min-height: 8rem; }
-.connector-choice:hover:not(:disabled) { border-color: rgb(var(--link)); box-shadow: 0 4px 16px rgb(0 0 0 / 0.06); }
+.connector-content .automation-heading { margin-bottom: 1.25rem; }
+.connector-content .automation-form { gap: 1rem; }
+.connector-config .automation-textarea { min-height: 3.5rem; }
+.connector-group-settings { border-top: 1px solid rgb(var(--border-light)); padding-top: 0.5rem; }
+.connector-group-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 0.5rem 0; border: 0; background: none; color: rgb(var(--text-primary)); font: inherit; font-size: 0.875rem; font-weight: 600; text-align: left; cursor: pointer; }
+.connector-group-toggle:focus-visible { outline: 2px solid rgb(var(--link)); outline-offset: 2px; }
+.connector-group-toggle svg { transition: transform 150ms ease; }
+.connector-group-toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
+.connector-group-fields { display: grid; gap: 0.9rem; padding-top: 0.75rem; }
+.connector-group-fields[hidden] { display: none; }
+.connector-heading-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-width: 0; }
+.connector-heading-title h1 { overflow-wrap: anywhere; }
+.connector-kind-note { padding: 0.25rem 0.55rem; border-radius: 0.4rem; background: rgb(var(--surface-secondary)); color: rgb(var(--text-secondary)); font-size: 0.75rem; }
+.connector-section { display: grid; gap: 0.9rem; }
+.connector-section + .connector-section { border-top: 1px solid rgb(var(--border-light)); padding-top: 1.5rem; }
+.connector-section-title { margin: 0; font-size: 0.95rem; }
+.connector-channel-grid, .connector-type-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.7rem; }
+.connector-choice { position: relative; display: flex; align-items: center; gap: 0.6rem; min-width: 0; min-height: 4rem; padding: 0.65rem 1.6rem 0.65rem 0.8rem; text-align: left; border: 1px solid rgb(var(--border-medium)); border-radius: 0.85rem; background: rgb(var(--surface-primary)); color: rgb(var(--text-primary)); font: inherit; cursor: pointer; transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease; }
+.connector-choice:hover { border-color: rgb(var(--link)); box-shadow: 0 4px 16px rgb(0 0 0 / 0.06); }
 .connector-choice:focus-visible { outline: 2px solid rgb(var(--link)); outline-offset: 2px; }
 .connector-choice-selected { border-color: rgb(var(--link)); background: rgb(var(--surface-primary-alt)); box-shadow: 0 0 0 1px rgb(var(--link)); }
-.connector-choice:disabled:not(.connector-choice-selected) { opacity: 0.54; cursor: not-allowed; }
-.connector-choice:disabled.connector-choice-selected { cursor: default; }
-.connector-choice-icon { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 0.7rem; background: rgb(var(--surface-secondary)); color: rgb(var(--text-primary)); }
-.connector-choice-title { font-size: 0.9rem; font-weight: 650; line-height: 1.3; }
-.connector-choice-description { color: rgb(var(--text-secondary)); font-size: 0.76rem; line-height: 1.45; overflow-wrap: anywhere; }
-.connector-choice-check { position: absolute; top: 0.75rem; right: 0.75rem; display: grid; place-items: center; width: 1.1rem; height: 1.1rem; border-radius: 50%; color: rgb(var(--surface-primary)); background: rgb(var(--link)); }
-@media (max-width: 640px) { .automation-row { grid-template-columns: 1fr; } .automation-content { padding-bottom: 3rem; } .connector-type-grid { grid-template-columns: 1fr; } .connector-type-choice { min-height: 6.5rem; } }
-@media (max-width: 360px) { .connector-channel-grid { grid-template-columns: 1fr; } .connector-choice { min-height: 7rem; } }
+.connector-choice-icon { display: grid; place-items: center; flex: 0 0 2rem; width: 2rem; height: 2rem; border-radius: 0.6rem; background: rgb(var(--surface-secondary)); color: rgb(var(--text-primary)); }
+.connector-choice-title { font-size: 0.86rem; font-weight: 650; line-height: 1.3; }
+.connector-choice-check { position: absolute; top: 0.6rem; right: 0.6rem; display: grid; place-items: center; width: 1.1rem; height: 1.1rem; border-radius: 50%; color: rgb(var(--surface-primary)); background: rgb(var(--link)); }
+@media (max-width: 640px) { .automation-row { grid-template-columns: 1fr; } .automation-content { padding-bottom: 3rem; } .connector-channel-grid, .connector-type-grid { grid-template-columns: 1fr; } }
 
 /* Where an existing agent lives: a fact on the identity section, not a control. */
 .ag-home-static {
