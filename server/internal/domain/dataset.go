@@ -33,6 +33,11 @@ type Dataset struct {
 	Origin string `json:"origin"`
 	// CreatedBy is who made it. For a `workbench` row it is the whole of the access rule.
 	CreatedBy string `json:"createdBy,omitempty"`
+	// GrantedToMe and GrantedToGroup say how this dataset reached the reader — granted to them as
+	// themselves, granted to a group they are in. Visibility, not ownership: the catalogue reads them
+	// as "mine" and "my group's", and a dataset can be both.
+	GrantedToMe    bool `json:"grantedToMe,omitempty"`
+	GrantedToGroup bool `json:"grantedToGroup,omitempty"`
 	// SourceEngine is the physical engine behind the connection, carried because a question is
 	// written in that engine's dialect: which functions exist, and what a percentile costs, are its
 	// answers rather than the platform's.

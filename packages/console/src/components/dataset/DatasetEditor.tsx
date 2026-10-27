@@ -56,6 +56,7 @@ export function DatasetEditor({
   onClose,
   onSaved,
   onDelete,
+  canWrite: canWriteProp,
   origin: originProp,
 }: {
   open: boolean
@@ -64,6 +65,9 @@ export function DatasetEditor({
   onClose: () => void
   onSaved: () => void
   onDelete: (dataset: Dataset) => void
+  /** Whether this reader may save. Left out, it is the console's own rule; a page that also lets
+   *  somebody edit what they made — without the platform capability — says so here. */
+  canWrite?: boolean
   /** Where this form is describing a dataset: `admin` in the console's catalogue, `workbench` in
    *  somebody's own. Left out, the workbench — a page that does not say is not the console. */
   origin?: 'admin' | 'workbench'
@@ -74,6 +78,14 @@ export function DatasetEditor({
   const dark = document.documentElement.dataset.theme === 'dark'
   const { push } = useToast()
   const queryClient = useQueryClient()
+  // The groups this person may file into: their own membership, which is the same list the server
+  // would check a write against.
+  const groupsQuery = useQuery({
+    queryKey: ['groups', 'mine'],
+    queryFn: () => api.listGroups({ mine: '1', pageSize: 100 }),
+    staleTime: 60_000,
+  })
+  const groups = groupsQuery.data?.items ?? []
 
   const [tab, setTab] = useState<Tab>('source')
   const [name, setName] = useState('')
@@ -99,6 +111,9 @@ export function DatasetEditor({
   const [queryTimeout, setQueryTimeout] = useState('')
   const [answerTtl, setAnswerTtl] = useState('')
   const [refresh, setRefresh] = useState('')
+  // Which group the dataset is filed in. Empty is a legitimate answer: its maker's own, offered
+  // everywhere they work, which is what a dataset described before groups existed already is.
+  const [group, setGroup] = useState('')
   // A column is either a fact about the source or a value this dataset computes. Only the second
   // has a name and an expression of its own; the first has the name the table gave it, and letting
   // somebody retype that is how a dataset stops matching its table.
@@ -216,6 +231,7 @@ export function DatasetEditor({
     setQueryTimeout(full?.queryTimeoutMs ? String(full.queryTimeoutMs) : '')
     setAnswerTtl(full?.answerTtlSeconds ? String(full.answerTtlSeconds) : '')
     setRefresh(full?.refresh ? String(full.refresh) : '')
+    setGroup(full?.groupId ?? '')
     setColumns((full?.columns ?? []).map((column) => ({ ...column, derived: Boolean(column.expression) })))
     setMeasures(full?.measures ?? [])
     setGrants([])
@@ -252,7 +268,7 @@ export function DatasetEditor({
     return [...users, ...groups]
   }, [userQuery.data, groupQuery.data])
 
-  const canWrite = can('data:datasets:create')
+  const canWrite = canWriteProp ?? can('data:datasets:create')
 
   const columnCount = columns.length
 
@@ -366,6 +382,7 @@ export function DatasetEditor({
       queryTimeoutMs: queryTimeout.trim() === '' ? 0 : Number(queryTimeout),
       answerTtlSeconds: answerTtl.trim() === '' ? 0 : Number(answerTtl),
       refresh: refresh.trim() === '' ? 0 : Number(refresh),
+      groupId: group === '' ? null : group,
       columns: columns.map(({ derived, ...column }) => column),
       measures,
     }
@@ -532,6 +549,23 @@ export function DatasetEditor({
                     onChange={(event) => setRefresh(event.target.value)}
                     autoComplete="off"
                   />
+                </Field>
+              </div>
+
+              <div className="form-row">
+                <Field label={t('datasets.group')} htmlFor="dataset-group" hint={t('datasets.groupHint')}>
+                  <Select
+                    id="dataset-group"
+                    value={group}
+                    onChange={(event) => setGroup(event.target.value)}
+                  >
+                    <option value="">{t('datasets.groupNone')}</option>
+                    {groups.map((one) => (
+                      <option key={one.id} value={one.id}>
+                        {one.name}
+                      </option>
+                    ))}
+                  </Select>
                 </Field>
               </div>
 

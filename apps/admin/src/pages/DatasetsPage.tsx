@@ -3,12 +3,12 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { Button, EmptyState, IconButton, Modal, Spinner } from '@console/components/ui'
 import { ArrowUpRightIcon, PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import { datasetFileOf, download } from '../components/dataset/DatasetPort'
+import { datasetFileOf, download } from '@console/components/dataset/DatasetPort'
 import { api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import type { Dataset } from '@console/types'
-import { DatasetEditor } from '../components/dataset/DatasetEditor'
+import { DatasetEditor } from '@console/components/dataset/DatasetEditor'
 
 /**
  * The semantic layer as a list of what has been described.

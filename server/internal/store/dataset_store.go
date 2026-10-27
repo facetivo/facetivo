@@ -15,7 +15,7 @@ import (
 var ErrDatasetSlugTaken = errors.New("dataset slug already in use")
 
 const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_name, d.table_name,
-	d.origin, COALESCE(d.created_by::text, ''),
+	d.origin, COALESCE(d.created_by::text, ''), COALESCE(d.group_id::text, ''),
 	d.statement, d.description, d.default_locale, d.enabled, d.restricted, d.version,
 	d.query_timeout_ms, d.answer_ttl_s, d.refresh,
 	d.created_at, d.updated_at,
@@ -119,8 +119,47 @@ type DatasetWrite struct {
 	AnswerTTLSeconds *int
 	Refresh          *int
 
-	Columns  []domain.DatasetColumn
-	Measures []domain.DatasetMeasure
+	// Columns and Measures are written only when the request named them: nil is "leave what is
+	// there", not "there are none".
+	Columns  *[]domain.DatasetColumn
+	Measures *[]domain.DatasetMeasure
+}
+
+// DatasetReach says how each of these datasets reached one person: granted to them as themselves, or
+// granted to a group they are in. It is visibility rather than ownership — a dataset somebody made and
+// then shared with a group reaches its makers as themselves and its teammates through the group — so
+// it is asked of the grants rather than read off the row.
+func (s *Store) DatasetReach(ctx context.Context, ids []string, actorID string) (direct, viaGroup map[string]bool, err error) {
+	direct, viaGroup = map[string]bool{}, map[string]bool{}
+	if len(ids) == 0 {
+		return direct, viaGroup, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT g.dataset_id::text,
+		       bool_or(g.principal_type = 'user' AND g.principal_id = $2),
+		       bool_or(g.principal_type = 'group' AND g.principal_id IN (
+		           SELECT m.group_id FROM group_members m WHERE m.user_id = $2))
+		FROM dataset_grants g
+		WHERE g.dataset_id = ANY($1::uuid[])
+		GROUP BY g.dataset_id`, ids, actorID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("dataset reach: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var asSelf, asGroup bool
+		if err := rows.Scan(&id, &asSelf, &asGroup); err != nil {
+			return nil, nil, fmt.Errorf("scan dataset reach: %w", err)
+		}
+		if asSelf {
+			direct[id] = true
+		}
+		if asGroup {
+			viaGroup[id] = true
+		}
+	}
+	return direct, viaGroup, rows.Err()
 }
 
 func (s *Store) ListDatasets(ctx context.Context, p DatasetListParams) (DatasetListResult, error) {
@@ -193,7 +232,7 @@ func datasetListWhere(p DatasetListParams) (string, []any) {
 				WHERE g.dataset_id = d.id
 				  AND ((g.principal_type = 'user' AND g.principal_id = ?)
 				    OR (g.principal_type = 'group' AND g.principal_id IN (
-				          SELECT m.group_id FROM group_members m WHERE m.user_id = ?))))))`)
+				          SELECT m.group_id FROM group_members m WHERE m.user_id = ?)))))))`)
 		args = append(args, visible, visible, visible)
 	}
 	if len(where) == 0 {
@@ -298,15 +337,15 @@ func (s *Store) CreateDataset(ctx context.Context, in DatasetWrite) (*domain.Dat
 
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO datasets (id, slug, name, datasource_id, kind, schema_name, table_name,
-			statement, description, default_locale, enabled, restricted, origin, created_by,
+			statement, description, default_locale, enabled, restricted, origin, created_by, group_id,
 			query_timeout_ms, answer_ttl_s, refresh,
 			version, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14, '')::uuid,
-			$15, $16, $17, 1, $18, $18)`,
+			NULLIF($15, '')::uuid, $16, $17, $18, 1, $19, $19)`,
 		id, strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
 		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
-		in.Origin, in.CreatedBy, in.QueryTimeoutMs, in.AnswerTTLSeconds, in.Refresh, now); err != nil {
+		in.Origin, in.CreatedBy, in.GroupID, in.QueryTimeoutMs, in.AnswerTTLSeconds, in.Refresh, now); err != nil {
 		if uniqueViolationConstraint(err) == "datasets_slug_uniq" {
 			return nil, ErrDatasetSlugTaken
 		}
@@ -345,13 +384,15 @@ func (s *Store) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 			query_timeout_ms = $12,
 			answer_ttl_s     = $13,
 			refresh          = $14,
+			group_id         = NULLIF($15, '')::uuid,
 			version      = version + 1,
-			updated_at   = $15
-		WHERE id = $16 AND version = $17`,
+			updated_at   = $16
+		WHERE id = $17 AND version = $18`,
 		strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
 		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
-		in.QueryTimeoutMs, in.AnswerTTLSeconds, in.Refresh, time.Now().UTC(), id, expectedVersion)
+		in.QueryTimeoutMs, in.AnswerTTLSeconds, in.Refresh, in.GroupID, time.Now().UTC(), id,
+		expectedVersion)
 	if err != nil {
 		if uniqueViolationConstraint(err) == "datasets_slug_uniq" {
 			return nil, ErrDatasetSlugTaken
@@ -372,13 +413,19 @@ func (s *Store) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 
 	// The children are replaced rather than diffed: a column is identified by its name, and a name
 	// that changed is a different column — diffing would quietly carry the old meaning across.
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM dataset_columns WHERE dataset_id = $1`, id); err != nil {
-		return nil, fmt.Errorf("clear dataset columns: %w", err)
+	// Only the list the write named is cleared; a body that says nothing about measures leaves them
+	// alone, which is what makes an update of one field safe.
+	if in.Columns != nil {
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM dataset_columns WHERE dataset_id = $1`, id); err != nil {
+			return nil, fmt.Errorf("clear dataset columns: %w", err)
+		}
 	}
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM dataset_measures WHERE dataset_id = $1`, id); err != nil {
-		return nil, fmt.Errorf("clear dataset measures: %w", err)
+	if in.Measures != nil {
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM dataset_measures WHERE dataset_id = $1`, id); err != nil {
+			return nil, fmt.Errorf("clear dataset measures: %w", err)
+		}
 	}
 	if err := writeDatasetChildren(ctx, tx, id, in); err != nil {
 		return nil, err
@@ -448,7 +495,15 @@ func decodeContent(raw []byte) map[string]string {
 }
 
 func writeDatasetChildren(ctx context.Context, tx *sql.Tx, id string, in DatasetWrite) error {
-	for position, column := range in.Columns {
+	columns := []domain.DatasetColumn{}
+	if in.Columns != nil {
+		columns = *in.Columns
+	}
+	measures := []domain.DatasetMeasure{}
+	if in.Measures != nil {
+		measures = *in.Measures
+	}
+	for position, column := range columns {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO dataset_columns (dataset_id, name, native_type, data_type, expression,
 				is_temporal, is_filterable, is_dimension, is_aggregatable, format, description,
@@ -461,7 +516,7 @@ func writeDatasetChildren(ctx context.Context, tx *sql.Tx, id string, in Dataset
 			return fmt.Errorf("write dataset column %s: %w", column.Name, err)
 		}
 	}
-	for position, measure := range in.Measures {
+	for position, measure := range measures {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO dataset_measures (dataset_id, name, expression, description, labels, tags,
 				position)
@@ -510,8 +565,9 @@ func (s *Store) DatasetBySlug(ctx context.Context, slug string) (*domain.Dataset
 func scanDataset(row scanner) (*domain.Dataset, error) {
 	var item domain.Dataset
 	var timeout, ttl, refresh sql.NullInt64
+	var group string
 	err := row.Scan(&item.ID, &item.Slug, &item.Name, &item.DataSourceID, &item.Kind,
-		&item.Schema, &item.Table, &item.Origin, &item.CreatedBy,
+		&item.Schema, &item.Table, &item.Origin, &item.CreatedBy, &group,
 		&item.Statement, &item.Description, &item.DefaultLocale,
 		&item.Enabled, &item.Restricted, &item.Version, &timeout, &ttl, &refresh,
 		&item.CreatedAt, &item.UpdatedAt,
@@ -522,6 +578,9 @@ func scanDataset(row scanner) (*domain.Dataset, error) {
 	}
 	if err != nil {
 		return nil, fmt.Errorf("scan dataset: %w", err)
+	}
+	if group != "" {
+		item.GroupID = &group
 	}
 	if timeout.Valid {
 		ms := int(timeout.Int64)
