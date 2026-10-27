@@ -7,7 +7,7 @@ import { Button } from '@console/components/ui'
 import { KeyIcon, PlusIcon } from '@console/components/icons'
 import PresetsPanel from '../../components/presets/PresetsPanel'
 import PresetEditor from '../../components/presets/PresetEditor'
-import { useShell } from '../shell/Shell'
+import { PhoneMenuButton, useShell } from '../shell/Shell'
 
 // Presets: what a conversation can install into its own context. The list is the page, and a
 // preset has an address, so the back button means what it looks like.
@@ -59,6 +59,7 @@ export function PresetsPage() {
         />
       </div>
       <main className="wb-main">
+        <PhoneMenuButton floating />
         {creating || editing ? (
           <PresetEditor
             key={creating ? 'new' : (editing?.id ?? 'new')}

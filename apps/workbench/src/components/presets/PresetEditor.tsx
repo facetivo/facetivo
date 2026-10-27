@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, Input, Select } from '@console/components/ui'
 import { ArrowLeftIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
+import { PhoneMenuButton } from '../../pages/shell/Shell'
 import { api } from '@console/lib/api'
 import type { Group, Preset, PresetKind, PresetPayload } from '@console/types'
 
@@ -75,6 +76,7 @@ export default function PresetEditor({
   return (
     <div className="wb-doc-editor wb-preset-editor">
       <header className="wb-doc-head">
+        <PhoneMenuButton />
         <button
           type="button"
           className="wb-rail-btn"

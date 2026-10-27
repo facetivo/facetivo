@@ -8,7 +8,7 @@ import { Button, Modal } from '@console/components/ui'
 import { PlusIcon, RobotIcon } from '@console/components/icons'
 import AgentsPanel from '../../components/agents/AgentsPanel'
 import AgentEditor from '../../components/agents/AgentEditor'
-import { useShell } from '../shell/Shell'
+import { PhoneMenuButton, useShell } from '../shell/Shell'
 
 // Agents: a saved way of working. The list, the blank editor and one agent's editor are three
 // states of one address, so the back button means what it looks like.
@@ -101,6 +101,7 @@ export function AgentsPage() {
         />
       </div>
       <main className="wb-main">
+        <PhoneMenuButton floating />
         {agentId ? (
           <AgentEditor
             key={agentId}

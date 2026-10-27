@@ -8,7 +8,7 @@ import { Button } from '@console/components/ui'
 import { NotePenIcon, PlusIcon } from '@console/components/icons'
 import DocumentsPanel from '../../components/documents/DocumentsPanel'
 import DocumentEditor from '../../components/documents/DocumentEditor'
-import { useShell } from '../shell/Shell'
+import { PhoneMenuButton, useShell } from '../shell/Shell'
 
 // Pages: the tree on the left, the page on the right. The section owns its queries and its
 // navigations; the shell only lends the rail and the two measurements.
@@ -87,6 +87,7 @@ export function DocsPage() {
         />
       </div>
       <main className="wb-main">
+        <PhoneMenuButton floating />
         {slug ? (
           <DocumentEditor key={slug} slug={slug} onSaved={() => undefined} />
         ) : (

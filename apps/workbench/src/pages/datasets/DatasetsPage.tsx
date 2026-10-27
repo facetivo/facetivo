@@ -7,6 +7,7 @@ import type { Dataset } from '@console/types'
 import { PlusIcon, SearchIcon } from '@console/components/icons'
 import { DatasetEditor } from '@console/components/dataset/DatasetEditor'
 import { useAuth } from '@console/state/auth'
+import { PhoneMenuButton } from '../shell/Shell'
 
 /**
  * The datasets this person may ask, laid out the way the console lays out the same catalogue: a
@@ -116,6 +117,7 @@ export function DatasetsPage() {
     <main className="wb-main">
       <div className="content">
         <div className="toolbar">
+          <PhoneMenuButton />
           <Tabs
             value={scope}
             onChange={setScope}

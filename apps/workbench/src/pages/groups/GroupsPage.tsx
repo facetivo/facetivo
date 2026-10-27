@@ -7,7 +7,7 @@ import { useAuth } from '@console/state/auth'
 import { useI18n } from '@console/i18n'
 import { Button, IconButton, Modal, Spinner } from '@console/components/ui'
 import { PlusIcon, TrashIcon, UsersIcon } from '@console/components/icons'
-import { useShell } from '../shell/Shell'
+import { PhoneMenuButton, useShell } from '../shell/Shell'
 
 // Groups: the places work is shared into. A group owns pages, can be granted access to a
 // connection or a dataset, and can be handed an agent — which is why the roster lives here, where
@@ -124,6 +124,7 @@ export function GroupsPage() {
         </div>
       </div>
       <main className="wb-main">
+        <PhoneMenuButton floating />
         {groupId && active ? (
           <GroupRoster group={active} viewerId={user?.id ?? null} />
         ) : (
@@ -218,6 +219,7 @@ function GroupRoster({ group, viewerId }: { group: Group; viewerId: string | nul
   return (
     <main className="wb-doc">
       <header className="wb-doc-head">
+        <PhoneMenuButton />
         <UsersIcon size={17} />
         <h1 className="wb-doc-read-title">{group.name}</h1>
         <span className="wb-doc-state">{t(members.length === 1 ? 'groups.memberCountOne' : 'groups.memberCountOther', { count: members.length })}</span>
