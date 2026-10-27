@@ -81,6 +81,12 @@ export const GroupsIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const MenuIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M3.5 6.5h13M3.5 11h13M3.5 15.5h13" />
+  </Svg>
+)
+
 export const SearchIcon = (props: IconProps) => (
   <Svg {...props}>
     <circle cx="10.5" cy="10.5" r="6.5" />

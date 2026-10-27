@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
+import { PhoneMenuButton } from '../../pages/shell/Shell'
 import type { Document, DocumentFormat, DocumentVisibility } from '@console/types'
 import {
   CodeIcon,
@@ -497,6 +498,7 @@ export default function DocumentEditor({
   return (
     <main className="wb-doc" data-variant={variant} ref={attachRoot}>
       <header className="wb-doc-head" data-mode={mode}>
+        <PhoneMenuButton />
         {/* What the page is, first: a page read as markup is a different kind of page, and the
             icon that says which is the one the tree uses — at the size of the title it belongs to,
             not at the size of the timestamp beside it. */}

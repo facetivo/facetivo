@@ -31,7 +31,7 @@ import MessageActions from '../../components/MessageActions'
 import ArtifactsPanel, { type ArtifactTab } from '../../components/artifacts/ArtifactsPanel'
 import PagePicker from '../../components/artifacts/PagePicker'
 import DocumentEditor from '../../components/documents/DocumentEditor'
-import { useShell } from '../shell/Shell'
+import { PhoneMenuButton, useShell } from '../shell/Shell'
 import { useToast } from '@console/state/toast'
 import type {
   ChatMessage,
@@ -1282,6 +1282,7 @@ export function ChatPage() {
 
       <main className="wb-main">
         <header className="wb-header">
+          <PhoneMenuButton />
           {active ? (
             <input
               className="wb-title"
