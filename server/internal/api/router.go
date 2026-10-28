@@ -25,6 +25,7 @@ type API struct {
 	presets       *service.PresetService
 	titles        *service.TitleService
 	connectors    *service.IMConnectorService
+	tasks         *service.ScheduledTaskService
 	memories      *service.MemoryService
 	notes         *service.NoteService
 	signIn        *service.SignIn
@@ -55,6 +56,11 @@ func (a *API) WithConnectors(connectors *service.IMConnectorService) *API {
 	return a
 }
 
+func (a *API) WithScheduledTasks(tasks *service.ScheduledTaskService) *API {
+	a.tasks = tasks
+	return a
+}
+
 func (a *API) Router() http.Handler {
 	mux := http.NewServeMux()
 
@@ -80,6 +86,14 @@ func (a *API) Router() http.Handler {
 			mux.Handle("POST /api/im-connectors", a.requireAuth(a.createIMConnector))
 			mux.Handle("PUT /api/im-connectors/{connectorID}", a.requireAuth(a.updateIMConnector))
 			mux.Handle("DELETE /api/im-connectors/{connectorID}", a.requireAuth(a.deleteIMConnector))
+		}
+		if a.tasks != nil {
+			mux.Handle("GET /api/scheduled-tasks", a.requireAuth(a.listScheduledTasks))
+			mux.Handle("POST /api/scheduled-tasks", a.requireAuth(a.createScheduledTask))
+			mux.Handle("PUT /api/scheduled-tasks/{taskID}", a.requireAuth(a.updateScheduledTask))
+			mux.Handle("DELETE /api/scheduled-tasks/{taskID}", a.requireAuth(a.deleteScheduledTask))
+			mux.Handle("GET /api/scheduled-tasks/{taskID}/runs", a.requireAuth(a.listScheduledTaskRuns))
+			mux.Handle("POST /api/scheduled-tasks/{taskID}/run", a.requireAuth(a.runScheduledTask))
 		}
 	}
 	if a.cfg.HasRole(config.RoleAdmin) {

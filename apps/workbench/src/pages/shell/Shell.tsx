@@ -12,6 +12,7 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   ConnectorIcon,
+  ClockIcon,
   KeyIcon,
   LogOutIcon,
   NotePenIcon,
@@ -128,7 +129,7 @@ export function Shell() {
   // and would otherwise lie over the thing that was just chosen.
   useEffect(() => {
     if (!phone) return
-    const roots = ['/', '/doc', '/presets', '/groups', '/agents', '/datasets']
+    const roots = ['/', '/doc', '/presets', '/groups', '/agents', '/datasets', '/connectors', '/schedules']
     if (!roots.includes(location.pathname)) setNavCollapsed(true)
   }, [phone, location.pathname])
 
@@ -143,7 +144,7 @@ export function Shell() {
   }
 
   const at = (root: string) => location.pathname === root || location.pathname.startsWith(root + '/')
-  const section: 'chat' | 'docs' | 'presets' | 'groups' | 'agents' | 'datasets' | 'connectors' = at('/doc')
+  const section: 'chat' | 'docs' | 'presets' | 'groups' | 'agents' | 'datasets' | 'connectors' | 'schedules' = at('/doc')
     ? 'docs'
     : at('/presets')
       ? 'presets'
@@ -155,7 +156,9 @@ export function Shell() {
             ? 'datasets'
             : at('/connectors')
               ? 'connectors'
-              : 'chat'
+              : at('/schedules')
+                ? 'schedules'
+                : 'chat'
 
   const value = useMemo<ShellValue>(
     () => ({
@@ -243,6 +246,7 @@ export function Shell() {
                 { path: '/groups', label: t('groups.title'), icon: <UsersIcon size={18} />, at: 'groups' },
                 { path: '/agents', label: t('agents.title'), icon: <RobotIcon size={18} />, at: 'agents' },
                 { path: '/connectors', label: t('connector.title'), icon: <ConnectorIcon size={18} />, at: 'connectors' },
+                { path: '/schedules', label: t('schedule.title'), icon: <ClockIcon size={18} />, at: 'schedules' },
               ].map((item) => (
                 <button
                   key={item.path}
@@ -341,6 +345,10 @@ export function Shell() {
             <button type="button" className="wb-rail-btn" aria-label={t('connector.title')}
               aria-pressed={section === 'connectors'} onClick={() => go('/connectors')}>
               <ConnectorIcon size={18} />
+            </button>
+            <button type="button" className="wb-rail-btn" aria-label={t('schedule.title')}
+              aria-pressed={section === 'schedules'} onClick={() => go('/schedules')}>
+              <ClockIcon size={18} />
             </button>
           </div>
           <div className="wb-rail-bottom">

@@ -126,8 +126,10 @@ func main() {
 		WithPresets(presets).WithTitles(titles)
 	agents := service.NewAgentService(userStore, providers, toolset)
 	connectors := service.NewIMConnectorService(ctx, userStore, conversations, cipher)
+	tasks := service.NewScheduledTaskService(ctx, userStore, conversations, presets, providers)
 	if cfg.HasRole(config.RoleAdmin) || cfg.HasRole(config.RoleWorkbench) {
 		connectors.Start()
+		tasks.Start()
 	}
 
 	// A stream that dies leaves its reply half-written: the row was reserved when the
@@ -167,7 +169,7 @@ func main() {
 		Handler: api.New(cfg, users, groups, roles, providers, datasources, datasets, agents,
 			documents, conversations, presets, titles,
 			service.NewMemoryService(userStore), service.NewNoteService(userStore),
-			signIn, session).WithConnectors(connectors).Router(),
+			signIn, session).WithConnectors(connectors).WithScheduledTasks(tasks).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		// A turn is a stream, and a stream is as long as the work: a write deadline here would

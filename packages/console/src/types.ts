@@ -900,6 +900,52 @@ export interface DatasetShape {
   measures: DatasetMeasureShape[]
 }
 
+export interface ScheduledTaskInput {
+  name: string
+  prompt: string
+  agentId: string
+  providerId: string
+  modelId: string
+  contextWindow: number
+  reasoningEffort: ReasoningEffort
+  systemPrompt: string
+  groupId: string
+  presetKeys: string[]
+  notifyConnectorId: string
+  notifyChatType: 'single' | 'group' | 'webhook'
+  notifyChatId: string
+  timezone: string
+  hour: number
+  minute: number
+  weekdays: number[]
+  cronExpression: string
+  enabled: boolean
+}
+
+export interface ScheduledTask extends ScheduledTaskInput {
+  id: string
+  ownerId: string
+  nextRunAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ScheduledTaskRun {
+  id: string
+  taskId: string
+  scheduledFor: string
+  status: 'running' | 'completed' | 'failed'
+  conversationId: string
+  result: string
+  error: string
+  deliveryStatus: 'none' | 'pending' | 'sending' | 'sent' | 'failed'
+  deliveryAttempts: number
+  deliveryError: string
+  deliveredAt: string | null
+  startedAt: string
+  finishedAt: string | null
+}
+
 export interface IMConnectorInput {
   kind: 'wecom' | 'wecom_webhook' | 'custom_webhook'
   name: string

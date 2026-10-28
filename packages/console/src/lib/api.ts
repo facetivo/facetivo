@@ -39,6 +39,9 @@ import type {
   Conversation,
   CreateConversationPayload,
   ProbeResult,
+  ScheduledTask,
+  ScheduledTaskInput,
+  ScheduledTaskRun,
   IMConnector,
   IMConnectorInput,
   IMDestination,
@@ -555,6 +558,15 @@ export const api = {
 
   deleteNote: (conversationId: string, id: string) =>
     request<void>(`/conversations/${conversationId}/notes/${id}`, { method: 'DELETE' }),
+
+  listScheduledTasks: () => request<{ items: ScheduledTask[] }>('/scheduled-tasks'),
+  createScheduledTask: (payload: ScheduledTaskInput) =>
+    request<{ task: ScheduledTask }>('/scheduled-tasks', { method: 'POST', body: JSON.stringify(payload) }),
+  updateScheduledTask: (id: string, payload: ScheduledTaskInput) =>
+    request<{ task: ScheduledTask }>(`/scheduled-tasks/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteScheduledTask: (id: string) => request<void>(`/scheduled-tasks/${id}`, { method: 'DELETE' }),
+  listScheduledTaskRuns: (id: string) => request<{ items: ScheduledTaskRun[] }>(`/scheduled-tasks/${id}/runs`),
+  runScheduledTask: (id: string) => request<{ run: ScheduledTaskRun }>(`/scheduled-tasks/${id}/run`, { method: 'POST' }),
 
   listIMConnectors: () => request<{ items: IMConnector[] }>('/im-connectors'),
   listIMDestinations: (id: string) => request<{ items: IMDestination[] }>(`/im-connectors/${id}/destinations`),

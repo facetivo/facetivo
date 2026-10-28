@@ -10,6 +10,7 @@ import { DatasetsPage } from './pages/datasets/DatasetsPage'
 import { AgentsPage } from './pages/agents/AgentsPage'
 import { GroupsPage } from './pages/groups/GroupsPage'
 import { ConnectorsPage } from './pages/connectors/ConnectorsPage'
+import { SchedulesPage } from './pages/schedules/SchedulesPage'
 
 // The sections are routes, not flags: the shell draws the rail once and each address says which
 // page fills the column beside it. A fifth section is a new route and a new icon, and nothing in
@@ -51,6 +52,8 @@ export function App() {
           <Route path="/agents/:agentId" element={<AgentsPage />} />
           <Route path="/connectors" element={<ConnectorsPage />} />
           <Route path="/connectors/:connectorId" element={<ConnectorsPage />} />
+          <Route path="/schedules" element={<SchedulesPage />} />
+          <Route path="/schedules/:scheduleId" element={<SchedulesPage />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
