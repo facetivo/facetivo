@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
@@ -53,9 +52,6 @@ type askedQuestion struct {
 	read *scopeSet
 }
 
-// scope is what the answer is filed under: the question plus every dataset it read.
-func (q *askedQuestion) scope() string { return q.read.key() }
-
 // statement renders the question as this source would read it, or says why it cannot.
 func (q *askedQuestion) statement() (string, error) {
 	written, err := dialect.Render(q.query, q.written)
@@ -92,7 +88,7 @@ func (s *DatasetService) Ask(ctx context.Context, actor *domain.User,
 	// The key is the question and what it resolved against, not the question alone: a lifetime a
 	// dataset may now set to a day has to be a lifetime of the *same* answer, and an answer computed
 	// before somebody changed a measure answered a question that no longer exists.
-	key := answerKey(&question) + ":" + asked.scope()
+	key := answerKey(&question)
 	if cached, err := s.store.CachedAnswer(ctx, key); err == nil && cached != nil {
 		s.refreshBehind(ctx, actor, key, cached, asked)
 		return cached, nil
@@ -192,16 +188,32 @@ func (s *DatasetService) prepare(ctx context.Context, actor *domain.User,
 			"from": "A source is a dataset or a question, not both: drop one of `dataset` and `query`.",
 		})
 	}
-	slug := rootOf(question.From)
-	if slug == "" {
+	// Every dataset the question names, not only the one at the top: a statement runs on one
+	// connection, so a question that reaches two databases is a question that cannot be answered —
+	// and finding that out here is cheaper than finding it out in the SQL.
+	named := datasetsOf(&question)
+	if len(named) == 0 {
 		return nil, httpx.ValidationError(map[string]string{
 			"from.dataset": "A question starts from a dataset. Name one here, or put the question it " +
 				"starts from under `from.query`.",
 		})
 	}
-	item, err := s.loadDataset(ctx, actor, slug, "")
+	item, err := s.loadDataset(ctx, actor, named[0], "")
 	if err != nil {
 		return nil, err
+	}
+	for _, slug := range named[1:] {
+		other, err := s.loadDataset(ctx, actor, slug, "")
+		if err != nil {
+			return nil, err
+		}
+		if other.DataSourceID != item.DataSourceID {
+			return nil, httpx.ValidationError(map[string]string{
+				"from.dataset": fmt.Sprintf(
+					"dataset %q lives on another connection; a question reads one database, so join "+
+						"it inside a dataset instead", other.Slug),
+			})
+		}
 	}
 	source, err := s.store.GetDataSource(ctx, item.DataSourceID)
 	if err != nil {
@@ -213,6 +225,7 @@ func (s *DatasetService) prepare(ctx context.Context, actor *domain.User,
 			fmt.Sprintf("this build cannot write %s", source.Engine))
 	}
 	scope := newScope()
+	scope.datasource = item.DataSourceID
 	// A question that starts from another one is resolved from that one; the dataset found above is
 	// here only to say which connection the statement runs on.
 	seed := item
@@ -256,7 +269,12 @@ func answerKey(question *domain.Question) string {
 // list because a question that joins a dataset twice read it once, and because ordering has to be the
 // id's rather than the walk's: the same question resolved in a different order is the same question.
 type scopeSet struct {
-	versions map[string]int64
+	// datasource is the connection this question runs on, taken from the dataset it starts at. Every
+	// other dataset it reaches has to live on the same one: one statement runs on one connection,
+	// and a table from another would either not be there or — worse — be a different table with the
+	// same name, answering a question nobody asked.
+	datasource string
+	versions   map[string]int64
 	// ttl is the strictest answer lifetime among the datasets this question read. A question that
 	// joins a table allowed to be a minute stale to one that may not be stale at all may not be
 	// stale: the shortest lifetime is the only one that keeps both promises, and it is also what
@@ -271,6 +289,24 @@ type scopeSet struct {
 
 func newScope() *scopeSet {
 	return &scopeSet{versions: map[string]int64{}}
+}
+
+// accepts reports whether this dataset lives on the connection the question is already reading, and
+// names the field that put it somewhere else.
+func (s *scopeSet) accepts(path string, item *domain.Dataset) map[string]string {
+	if s == nil || item == nil {
+		return nil
+	}
+	if s.datasource == "" {
+		s.datasource = item.DataSourceID
+		return nil
+	}
+	if item.DataSourceID == s.datasource {
+		return nil
+	}
+	return map[string]string{path: fmt.Sprintf(
+		"dataset %q lives on another connection; a question reads one database, so join it inside a dataset instead",
+		item.Slug)}
 }
 
 func (s *scopeSet) add(item *domain.Dataset) {
@@ -310,28 +346,6 @@ func (s *scopeSet) answerTTLOf() time.Duration {
 		return s.ttl
 	}
 	return answerTTL
-}
-
-// key is what the question resolved against, digested: every dataset it read, at its version.
-//
-// This is the difference between "the same question" and "the same text". A slice computed before
-// somebody changed a measure still answers the old question, and a cache that could not tell them
-// apart would serve numbers whose meaning had moved underneath them — which is why the key for
-// anything long-lived is this and the question together, never either one alone.
-func (s *scopeSet) key() string {
-	if s == nil || len(s.versions) == 0 {
-		return ""
-	}
-	ids := make([]string, 0, len(s.versions))
-	for id := range s.versions {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	digest := sha256.New()
-	for _, id := range ids {
-		fmt.Fprintf(digest, "%s:%d\n", id, s.versions[id])
-	}
-	return hex.EncodeToString(digest.Sum(nil))
 }
 
 // remember writes the answer back, and says nothing when it cannot: a cache that fails is a cache
@@ -487,6 +501,9 @@ func (s *DatasetService) resolveQuestion(ctx context.Context, actor *domain.User
 			loaded, err := s.reach(ctx, actor, question.From.Dataset)
 			if err != nil {
 				return dialect.Asked{}, map[string]string{"from": err.Error()}
+			}
+			if mismatch := scope.accepts("from.dataset", loaded); mismatch != nil {
+				return dialect.Asked{}, mismatch
 			}
 			item = loaded
 		}
@@ -1270,13 +1287,28 @@ var operatorSymbols = map[string]string{
 	domain.OpOr:  "OR",
 }
 
-// rootOf is the dataset a question ultimately reads. A question that starts from another one reads
-// through it, and it is the dataset at the bottom that says which connection the statement runs on.
-func rootOf(source domain.Source) string {
-	for steps := 0; source.Dataset == "" && source.Query != nil && steps <= askMaxDepth; steps++ {
-		source = source.Query.From
+// datasetsOf is every dataset a question names, in the order it names them: the one it starts at
+// or, when it starts at another question, the ones that one names — and the same again for a join.
+// A question that reads two connections cannot be answered, so they are all collected before
+// anything is rendered.
+func datasetsOf(question *domain.Question) []string {
+	return collectDatasets(question, nil, 1)
+}
+
+func collectDatasets(question *domain.Question, out []string, depth int) []string {
+	if question == nil || depth > askMaxDepth {
+		return out
 	}
-	return source.Dataset
+	switch {
+	case question.From.Dataset != "":
+		out = append(out, question.From.Dataset)
+	case question.From.Query != nil:
+		out = collectDatasets(question.From.Query, out, depth+1)
+	}
+	for index := range question.Joins {
+		out = collectDatasets(question.Joins[index].Source.Query, out, depth+1)
+	}
+	return out
 }
 
 // atSource puts a nested question's complaints under the path it was written at, so what a caller is

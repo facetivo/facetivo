@@ -1323,12 +1323,19 @@ func TestQuestionStartingFromAnother(t *testing.T) {
 		}
 	})
 
-	t.Run("the dataset at the bottom is the one that answers", func(t *testing.T) {
-		q := domain.Question{From: domain.Source{Query: &domain.Question{
-			From: domain.Source{Query: &domain.Question{From: domain.Source{Dataset: "cohorts"}}},
-		}}}
-		if got := rootOf(q.From); got != "cohorts" {
-			t.Errorf("got %q, want cohorts", got)
+	t.Run("every dataset the question names is collected, however deep", func(t *testing.T) {
+		q := domain.Question{
+			From: domain.Source{Query: &domain.Question{
+				From: domain.Source{Query: &domain.Question{From: domain.Source{Dataset: "cohorts"}}},
+			}},
+			Joins: []domain.Join{{Source: domain.Source{Query: &domain.Question{
+				From: domain.Source{Dataset: "orders"},
+			}}}},
+		}
+		got := datasetsOf(&q)
+		want := []string{"cohorts", "orders"}
+		if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+			t.Errorf("got %v, want %v", got, want)
 		}
 	})
 }
