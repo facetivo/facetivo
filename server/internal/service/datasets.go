@@ -148,8 +148,14 @@ func (s *DatasetService) Get(ctx context.Context, id string) (*domain.Dataset, e
 
 func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 	in DatasetInput) (*domain.Dataset, error) {
-	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsCreate); err != nil {
-		return nil, err
+	// The workbench has its own axis: a dataset made there is its maker's own, and making one is
+	// not a platform act. The capability starts at the catalogue — describing a dataset for
+	// everybody is what `data:datasets:create` governs, and that is checked below, where the
+	// caller says which of the two it is making.
+	if in.Origin == "admin" {
+		if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsCreate); err != nil {
+			return nil, err
+		}
 	}
 	// A new dataset has to say what it carries; an update may say nothing and mean "unchanged".
 	if in.Columns == nil || len(*in.Columns) == 0 {
@@ -173,6 +179,13 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 		}
 		write.Origin = "admin"
 	}
+	// This is the one moment the connection's grant list is consulted: binding a dataset to a
+	// connection is a decision about who may read it, and the side that has to hold the grant is
+	// the dataset's owner — its group, or the person it belongs to. Afterwards the dataset is the
+	// door: readers of it are not asked about the connection again.
+	if err := s.bindConnection(ctx, write.DataSourceID, actor.ID, write.GroupID); err != nil {
+		return nil, err
+	}
 	item, err := s.store.CreateDataset(ctx, write)
 	if err != nil {
 		return nil, translateDataset(err)
@@ -189,7 +202,11 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 	// A workbench dataset belongs to whoever made it: they may keep it up to date without holding
 	// the capability that governs the platform's own datasets. Its origin never changes, so a
 	// personal dataset cannot be turned into a grantable one by editing it.
-	if !ownsWorkbenchDataset(existing, actor) {
+	owns, err := s.ownsWorkbenchDataset(ctx, existing, actor)
+	if err != nil {
+		return nil, err
+	}
+	if !owns {
 		if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsUpdate); err != nil {
 			return nil, err
 		}
@@ -199,6 +216,12 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 		return nil, err
 	}
 	write.Origin, write.CreatedBy = existing.Origin, existing.CreatedBy
+	// Moving a dataset to another connection is a new binding, and is checked like the first one:
+	// against its owner, which is the group it belongs to or the person it was made by — never
+	// whoever happens to be holding the pen.
+	if err := s.bindConnection(ctx, write.DataSourceID, existing.CreatedBy, write.GroupID); err != nil {
+		return nil, err
+	}
 	item, err := s.store.UpdateDataset(ctx, id, write, in.ExpectedVersion)
 	if err != nil {
 		return nil, translateDataset(err)
@@ -212,7 +235,11 @@ func (s *DatasetService) Delete(ctx context.Context, actor *domain.User, id stri
 	if err != nil {
 		return translateDataset(err)
 	}
-	if !ownsWorkbenchDataset(existing, actor) {
+	owns, err := s.ownsWorkbenchDataset(ctx, existing, actor)
+	if err != nil {
+		return err
+	}
+	if !owns {
 		if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsDelete); err != nil {
 			return err
 		}
@@ -422,10 +449,50 @@ func (s *DatasetService) SetGrants(ctx context.Context, actor *domain.User, id s
 	return s.store.DatasetGrants(ctx, item.ID)
 }
 
+// bindConnection decides whether a dataset may live on a connection: the dataset's owner has to be
+// able to read that connection, because from then on the dataset is what stands in for it.
+//
+// The owner and not the editor: a group's dataset carries the group's grant, and a person who
+// happens to have a grant of their own does not lend it to the group by editing the dataset. That
+// is the difference between a dataset that reflects who it belongs to and one that quietly widens
+// as people pass through.
+func (s *DatasetService) bindConnection(ctx context.Context, datasourceID, createdBy, groupID string) error {
+	source, err := s.store.GetDataSource(ctx, datasourceID)
+	if err != nil {
+		return translateDataset(err)
+	}
+	if !source.Restricted {
+		return nil
+	}
+	owner := ownerOf(groupID, createdBy)
+	allowed, err := s.store.CanQueryDatasourceFor(ctx, source.ID, owner.kind, owner.id)
+	if err != nil {
+		return err
+	}
+	if allowed {
+		return nil
+	}
+	return httpx.ValidationError(map[string]string{
+		"dataSourceId": fmt.Sprintf("this dataset belongs to a side that may not read data source "+
+			"%q, so it cannot be built on it", source.Slug),
+	})
+}
+
 // ownsWorkbenchDataset reports whether this actor is the maker of a dataset that was built in a
 // conversation — the one case where looking after a dataset does not need the platform capability.
-func ownsWorkbenchDataset(item *domain.Dataset, actor *domain.User) bool {
-	return item != nil && item.Origin == "workbench" && actor != nil && item.CreatedBy == actor.ID
+func (s *DatasetService) ownsWorkbenchDataset(ctx context.Context, item *domain.Dataset,
+	actor *domain.User) (bool, error) {
+	if item == nil || item.Origin != "workbench" || actor == nil {
+		return false, nil
+	}
+	if item.CreatedBy == actor.ID {
+		return true, nil
+	}
+	// A dataset made for a group belongs to that group, so its members look after it too.
+	if item.GroupID == nil {
+		return false, nil
+	}
+	return s.store.IsGroupMember(ctx, *item.GroupID, actor.ID)
 }
 
 // noZero turns a cleared box into no override: zero is not a wall clock and not a lifetime, it is the

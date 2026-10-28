@@ -141,15 +141,16 @@ export function DatasetsPage() {
             </div>
           </div>
           <div className="toolbar-actions">
-            {can('data:datasets:create') ? (
-              <Button
-                variant="primary"
-                icon={<PlusIcon size={14} />}
-                onClick={() => setCreating(true)}
-              >
-                {t('datasets.new')}
-              </Button>
-            ) : null}
+            {/* A dataset made here is the maker's own, so making one is not a capability: the
+                workbench axis is ownership, and the catalogue's `datasets:create` starts in the
+                console. */}
+            <Button
+              variant="primary"
+              icon={<PlusIcon size={14} />}
+              onClick={() => setCreating(true)}
+            >
+              {t('datasets.new')}
+            </Button>
           </div>
         </div>
 

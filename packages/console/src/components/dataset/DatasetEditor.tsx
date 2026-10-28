@@ -268,7 +268,8 @@ export function DatasetEditor({
     return [...users, ...groups]
   }, [userQuery.data, groupQuery.data])
 
-  const canWrite = canWriteProp ?? can('data:datasets:create')
+  // Ownership is the workbench's axis; the console passes its own answer.
+  const canWrite = canWriteProp ?? true
 
   const columnCount = columns.length
 

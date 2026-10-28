@@ -41,7 +41,10 @@ func (s *Store) ReachableDatasets(ctx context.Context, actorID, groupID string) 
 		JOIN datasources s ON s.id = d.datasource_id
 		WHERE d.enabled
 		  AND (
-			(d.origin = 'workbench' AND d.created_by = $1)
+			(d.origin = 'workbench' AND (d.created_by = $1
+				OR (d.group_id IS NOT NULL AND EXISTS (
+					SELECT 1 FROM group_members wm
+					WHERE wm.group_id = d.group_id AND wm.user_id = $1))))
 			OR (d.origin <> 'workbench' AND (
 			NOT d.restricted
 			OR EXISTS (
@@ -224,7 +227,10 @@ func datasetListWhere(p DatasetListParams) (string, []any) {
 		// granted to them. The same predicate `Reachable` and a question use, so three lists cannot
 		// drift into three different answers.
 		where = append(where, `d.enabled AND (
-			(d.origin = 'workbench' AND d.created_by = ?)
+			(d.origin = 'workbench' AND (d.created_by = ?
+				OR (d.group_id IS NOT NULL AND EXISTS (
+					SELECT 1 FROM group_members wm
+					WHERE wm.group_id = d.group_id AND wm.user_id = ?))))
 			OR (d.origin <> 'workbench' AND (
 			NOT d.restricted
 			OR EXISTS (
@@ -233,7 +239,7 @@ func datasetListWhere(p DatasetListParams) (string, []any) {
 				  AND ((g.principal_type = 'user' AND g.principal_id = ?)
 				    OR (g.principal_type = 'group' AND g.principal_id IN (
 				          SELECT m.group_id FROM group_members m WHERE m.user_id = ?)))))))`)
-		args = append(args, visible, visible, visible)
+		args = append(args, visible, visible, visible, visible)
 	}
 	if len(where) == 0 {
 		return "", args

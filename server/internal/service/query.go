@@ -395,10 +395,19 @@ func (s *DatasetService) loadDataset(ctx context.Context, actor *domain.User,
 	if !item.Enabled {
 		return nil, httpx.NewError(409, "dataset_disabled", fmt.Sprintf("dataset %q is turned off", item.Slug))
 	}
-	// A dataset built in a conversation is not a shared thing somebody was granted: it is one
-	// person's working copy of part of a table. Reach is the whole of the rule.
+	// A dataset built in a conversation is not a shared thing somebody was granted: it belongs to
+	// whoever made it, or to the group it was made for. Reach is the whole of the rule — its maker
+	// and that group's members, nobody else.
 	if item.Origin == "workbench" && !canManageDatasets(ctx, s.store, actor) {
-		if actor == nil || item.CreatedBy != actor.ID {
+		mine := actor != nil && item.CreatedBy == actor.ID
+		if !mine && item.GroupID != nil && actor != nil {
+			member, err := s.store.IsGroupMember(ctx, *item.GroupID, actor.ID)
+			if err != nil {
+				return nil, err
+			}
+			mine = member
+		}
+		if !mine {
 			return nil, httpx.NewError(403, "forbidden",
 				fmt.Sprintf("you do not have access to dataset %q", item.Slug))
 		}
