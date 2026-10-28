@@ -24,6 +24,7 @@ type API struct {
 	conversations *service.ConversationService
 	presets       *service.PresetService
 	titles        *service.TitleService
+	connectors    *service.IMConnectorService
 	memories      *service.MemoryService
 	notes         *service.NoteService
 	signIn        *service.SignIn
@@ -49,6 +50,11 @@ func New(cfg config.Config, users *service.UserService, groups *service.GroupSer
 	}
 }
 
+func (a *API) WithConnectors(connectors *service.IMConnectorService) *API {
+	a.connectors = connectors
+	return a
+}
+
 func (a *API) Router() http.Handler {
 	mux := http.NewServeMux()
 
@@ -67,6 +73,15 @@ func (a *API) Router() http.Handler {
 		mux.Handle("PATCH /api/auth/me/password", a.requireAuth(a.handleChangePassword))
 	}
 
+	if a.cfg.HasRole(config.RoleAdmin) || a.cfg.HasRole(config.RoleWorkbench) {
+		if a.connectors != nil {
+			mux.Handle("GET /api/im-connectors", a.requireAuth(a.listIMConnectors))
+			mux.Handle("GET /api/im-connectors/{connectorID}/destinations", a.requireAuth(a.listIMDestinations))
+			mux.Handle("POST /api/im-connectors", a.requireAuth(a.createIMConnector))
+			mux.Handle("PUT /api/im-connectors/{connectorID}", a.requireAuth(a.updateIMConnector))
+			mux.Handle("DELETE /api/im-connectors/{connectorID}", a.requireAuth(a.deleteIMConnector))
+		}
+	}
 	if a.cfg.HasRole(config.RoleAdmin) {
 		a.mountAdmin(mux)
 	}

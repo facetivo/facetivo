@@ -11,6 +11,7 @@ import type { ThemeChoice } from '@console/state/theme'
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
+  ConnectorIcon,
   KeyIcon,
   LogOutIcon,
   NotePenIcon,
@@ -142,7 +143,7 @@ export function Shell() {
   }
 
   const at = (root: string) => location.pathname === root || location.pathname.startsWith(root + '/')
-  const section: 'chat' | 'docs' | 'presets' | 'groups' | 'agents' | 'datasets' = at('/doc')
+  const section: 'chat' | 'docs' | 'presets' | 'groups' | 'agents' | 'datasets' | 'connectors' = at('/doc')
     ? 'docs'
     : at('/presets')
       ? 'presets'
@@ -150,9 +151,11 @@ export function Shell() {
         ? 'groups'
         : at('/agents')
           ? 'agents'
-        : at('/datasets')
-          ? 'datasets'
-          : 'chat'
+          : at('/datasets')
+            ? 'datasets'
+            : at('/connectors')
+              ? 'connectors'
+              : 'chat'
 
   const value = useMemo<ShellValue>(
     () => ({
@@ -239,6 +242,7 @@ export function Shell() {
                 { path: '/datasets', label: t('nav.datasets'), icon: <SchemaIcon size={18} />, at: 'datasets' },
                 { path: '/groups', label: t('groups.title'), icon: <UsersIcon size={18} />, at: 'groups' },
                 { path: '/agents', label: t('agents.title'), icon: <RobotIcon size={18} />, at: 'agents' },
+                { path: '/connectors', label: t('connector.title'), icon: <ConnectorIcon size={18} />, at: 'connectors' },
               ].map((item) => (
                 <button
                   key={item.path}
@@ -333,6 +337,10 @@ export function Shell() {
               onClick={() => go('/agents')}
             >
               <RobotIcon size={18} />
+            </button>
+            <button type="button" className="wb-rail-btn" aria-label={t('connector.title')}
+              aria-pressed={section === 'connectors'} onClick={() => go('/connectors')}>
+              <ConnectorIcon size={18} />
             </button>
           </div>
           <div className="wb-rail-bottom">

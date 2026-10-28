@@ -379,6 +379,32 @@ export const RobotIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const ConnectorIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="5" cy="6" r="2" />
+    <circle cx="19" cy="6" r="2" />
+    <circle cx="12" cy="18" r="2" />
+    <path d="M6.8 7.2 10.8 16M17.2 7.2 13.2 16M7 6h10" />
+  </Svg>
+)
+
+export const WeComIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M4 6.5A3.5 3.5 0 0 1 7.5 3h7A3.5 3.5 0 0 1 18 6.5v4a3.5 3.5 0 0 1-3.5 3.5H9l-3.5 3v-3A3.5 3.5 0 0 1 4 10.5z" />
+    <path d="M11 17h4l3.5 3v-3A2.5 2.5 0 0 0 21 14.5V11a2.5 2.5 0 0 0-1-2" />
+    <path d="M8 8.5h6" />
+  </Svg>
+)
+
+export const WebhookIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="5" cy="6" r="2" />
+    <circle cx="19" cy="12" r="2" />
+    <circle cx="5" cy="18" r="2" />
+    <path d="M7 6h5a4 4 0 0 1 4 4M7 18h5a4 4 0 0 0 4-4" />
+  </Svg>
+)
+
 // The glyph an agent gets when it named none, and one of the palette's choices: a way of working
 // that is more than a prompt.
 export const SparklesIcon = (props: IconProps) => (

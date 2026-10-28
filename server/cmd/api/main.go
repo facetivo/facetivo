@@ -125,6 +125,10 @@ func main() {
 	conversations := service.NewConversationService(userStore, providers, toolset).
 		WithPresets(presets).WithTitles(titles)
 	agents := service.NewAgentService(userStore, providers, toolset)
+	connectors := service.NewIMConnectorService(ctx, userStore, conversations, cipher)
+	if cfg.HasRole(config.RoleAdmin) || cfg.HasRole(config.RoleWorkbench) {
+		connectors.Start()
+	}
 
 	// A stream that dies leaves its reply half-written: the row was reserved when the
 	// turn opened, and the text lands in chunks. Compaction is the writer's job, so a
@@ -163,7 +167,7 @@ func main() {
 		Handler: api.New(cfg, users, groups, roles, providers, datasources, datasets, agents,
 			documents, conversations, presets, titles,
 			service.NewMemoryService(userStore), service.NewNoteService(userStore),
-			signIn, session).Router(),
+			signIn, session).WithConnectors(connectors).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		// A turn is a stream, and a stream is as long as the work: a write deadline here would

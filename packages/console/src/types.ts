@@ -899,3 +899,34 @@ export interface DatasetShape {
   columns: DatasetColumnShape[]
   measures: DatasetMeasureShape[]
 }
+
+export interface IMConnectorInput {
+  kind: 'wecom' | 'wecom_webhook' | 'custom_webhook'
+  name: string
+  botId: string
+  secret: string
+  webhookUrl: string
+  headers?: Record<string, string>
+  agentId: string
+  allowedUsers: string[]
+  allowedChats: string[]
+  mentionName: string
+  enabled: boolean
+}
+
+export interface IMDestination {
+  chatType: 'single' | 'group'
+  chatId: string
+  lastSeenAt: string
+}
+
+export interface IMConnector extends Omit<IMConnectorInput, 'secret' | 'webhookUrl' | 'headers'> {
+  id: string
+  ownerId: string
+  secretHint: string
+  status: 'disconnected' | 'connecting' | 'connected' | 'ready' | 'error'
+  lastError: string
+  connectedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
