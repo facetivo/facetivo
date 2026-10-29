@@ -66,8 +66,11 @@
   --theme-auth-action-radius: 0.5rem;
 
   --header-height: 3.25rem;
-  --nav-width-expanded: 360px;
-  --nav-width-collapsed: 52px;
+  /* Two columns, two widths. The sidebar carries names, so it is a column you can read; the list
+     beside the page is the wider one, because it is where the page's own rows are. */
+  --rail-width: 15.5rem;
+  --rail-width-collapsed: 3.25rem;
+  --pane-width: 20rem;
   --thread-max-width: 48rem; /* md:max-w-3xl */
   --artifacts-width: 320px;
 
@@ -191,7 +194,8 @@ body {
   height: 100%;
 }
 
-/* Presentation: relative flex w-full grow overflow-hidden on the canvas. */
+/* Presentation: relative flex w-full grow overflow-hidden on the canvas. One row — the sidebar, the
+   page's list, and the page — because the sidebar is the one column that never leaves. */
 .wb-shell {
   display: flex;
   width: 100%;
@@ -199,6 +203,107 @@ body {
   min-height: 0;
   overflow: hidden;
   background: rgb(var(--surface-canvas));
+}
+
+/* The space, at the head of the sidebar: whose work this window is showing, and the way to another
+   one. It is a name rather than a tooltip because a name nobody reads is not a name.
+   One row in both states: folding the rail narrows it, it does not make the head taller — a head
+   that grew would push everything under it down, and back up again on the next fold. */
+.wb-rail-head {
+  display: flex;
+  height: 2.25rem;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.wb-rail-head .menu-trigger {
+  min-width: 0;
+  align-self: stretch;
+  flex: 1;
+  justify-content: flex-start;
+  padding: 0 0.375rem;
+  border-radius: 0.5rem;
+}
+
+.wb-rail-head .menu-trigger:hover,
+.wb-rail-head .menu-trigger[aria-expanded='true'] {
+  background: rgb(var(--surface-nav-hover));
+}
+
+/* Folded, the head is the glyph alone, centered on the same axis as the icons below it. */
+.wb-rail-collapsed .wb-rail-head .menu-trigger {
+  justify-content: center;
+  padding: 0;
+}
+
+.wb-space-trigger {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.5rem;
+  color: rgb(var(--text-primary));
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.wb-space-glyph {
+  display: inline-flex;
+  width: 1.375rem;
+  height: 1.375rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.375rem;
+  background: rgb(var(--surface-active));
+  color: rgb(var(--text-primary));
+}
+
+/* A person's own space is not a place somebody put you in: it carries no slab. */
+.wb-space-glyph-self {
+  background: transparent;
+  color: rgb(var(--text-secondary));
+}
+
+.wb-space-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* An address naming a group this account is not in: said, rather than quietly redirected. */
+.wb-space-gone {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.625rem;
+  padding: 2rem;
+  background: rgb(var(--surface-chat));
+  text-align: center;
+}
+
+.wb-space-gone-id {
+  margin: 0;
+  color: rgb(var(--text-tertiary));
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+/* A catalogue split by how its rows got here: this space's own work, then what was shared in. */
+.wb-dataset-group {
+  margin-bottom: 1.25rem;
+}
+
+.wb-dataset-group-title {
+  margin: 0 0 0.5rem;
+  color: rgb(var(--text-secondary));
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 
 /* Sidebar: the rail and the panel are two columns.
@@ -272,84 +377,14 @@ body {
   outline: none;
 }
 
-/* The rail as a list, for the screen that has no rail. Same six destinations, thumb-sized. */
-.wb-nav-sheet {
-  position: fixed;
-  z-index: 40;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  display: flex;
-  width: min(17rem, 82vw);
-  flex-direction: column;
-  gap: 0.125rem;
-  padding: 0.75rem 0.5rem;
-  background: rgb(var(--surface-primary));
-  box-shadow: 0 12px 32px -12px rgb(0 0 0 / 0.35);
-}
+/* Everything a page keeps beside its work sits in `.wb-pane` — the sidebar is the only column that
+   is always there. */
 
-.wb-nav-sheet-row {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.75rem;
-  border: 0;
-  border-radius: 0.5rem;
-  background: transparent;
-  color: rgb(var(--text-primary));
-  font-size: 0.9375rem;
-  text-align: left;
-}
-
-.wb-nav-sheet-row:hover {
-  background: rgb(var(--surface-secondary));
-}
-
-.wb-nav-sheet-row-active {
-  background: rgb(var(--surface-active));
-  font-weight: 600;
-}
-
-.wb-nav-sheet-footer {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-top: auto;
-  padding: 0.5rem 0.25rem 0;
-  border-top: 1px solid rgb(var(--border-light));
-}
-
-/* A phone has no column to spare: the rail is not rendered there, and this is the only way in. Pages
-   with a header put the button in that header; pages without one float it in the corner of the content. */
-.wb-phone-menu {
-  position: absolute;
-  z-index: 5;
-  top: 0.5rem;
-  left: 0.5rem;
-}
-
-/* One way in, not two: a page that draws its own header puts the button in that header, and the
-   floating copy — there for the state where the page has no header at all — steps aside. */
-.wb-main:has(.wb-header) .wb-phone-menu,
-.wb-main:has(.wb-doc-head) .wb-phone-menu {
-  display: none;
-}
-
-/* The way out of a drawer, on the screen the drawer lies over. Only rendered on a phone; it covers
-   the thread and closes the panel when tapped anywhere. */
-.wb-scrim {
-  position: fixed;
-  z-index: 39;
-  inset: 0;
-  background: rgb(0 0 0 / 0.32);
-  border: 0;
-  padding: 0;
-}
-
-/* flex h-full shrink-0 flex-col gap-2 border-r px-2 py-2 */
+/* The sidebar: which space, which section, who is signed in. It is a readable column — names, not
+   icons alone — and folding it to icons is a choice about width, not about what it can do. */
 .wb-rail {
   display: flex;
-  width: var(--nav-width-collapsed);
+  width: var(--rail-width);
   height: 100%;
   flex-shrink: 0;
   flex-direction: column;
@@ -357,6 +392,12 @@ body {
   padding: 0.5rem;
   border-right: 1px solid rgb(var(--border-light));
   background: rgb(var(--surface-sidebar));
+  transition: width var(--theme-motion-fast, 150ms) ease;
+}
+
+.wb-rail-collapsed {
+  width: var(--rail-width-collapsed);
+  padding: 0.5rem 0.375rem;
 }
 
 /* A rail control is 36px square on a 12px corner. */
@@ -364,6 +405,7 @@ body {
   display: flex;
   width: 2.25rem;
   height: 2.25rem;
+  flex: none;
   align-items: center;
   justify-content: center;
   border: 0;
@@ -393,125 +435,641 @@ body {
   border-bottom: 1px solid rgb(var(--border-light));
 }
 
+.wb-rail-collapsed .wb-rail-divider {
+  margin: 0 0.25rem;
+}
+
 .wb-rail-links {
   display: flex;
   min-height: 0;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.125rem;
   overflow-y: auto;
 }
 
-.wb-rail-bottom {
-  margin-top: auto;
-}
-
-/* The panel: border-r bg-surface-sidebar, min-h-0 flex-1 overflow-hidden. */
-.wb-panel {
-  display: flex;
-  width: var(--nav-width-expanded);
-  min-width: 0;
-  min-height: 0;
-  flex: 0 0 auto;
-  flex-direction: column;
-  overflow: hidden;
-  border-right: 1px solid rgb(var(--border-light));
-  background: rgb(var(--surface-sidebar));
-  padding: 0.5rem 0 0.75rem;
-}
-
-.wb-shell-collapsed .wb-panel {
-  display: none;
-}
-
-/* ChatsHeader: flex h-8 items-center pr-1, its button px-1 py-2 text-xs font-medium. */
-.wb-section-head {
-  display: flex;
-  height: 2rem;
-  align-items: center;
-  padding-right: 0.25rem;
-  padding-left: 0.5rem;
-}
-
-.wb-section-title {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.5rem 0.25rem;
-  border: 0;
-  background: none;
-  color: rgb(var(--text-secondary));
-  font: inherit;
-  font-size: var(--font-size-xs);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.wb-panel-scroll {
-  display: flex;
-  min-height: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  padding: 0 0.5rem;
-}
-
-/* ConvoLink: flex w-full grow items-center gap-2 rounded-lg px-2, selected fills. */
-.wb-nav-row {
+/* A section: the icon, and the name beside it. Folding drops the name and centers the icon, which
+   is why the two states are the same button with the same padding. */
+.wb-rail-item {
   display: flex;
   width: 100%;
-  /* A list in a flex column shrinks its rows to fit instead of overflowing: without this the
-     scroll box never scrolls and every row is squeezed to the height of the column. */
-  flex-shrink: 0;
+  min-width: 0;
+  height: 2.25rem;
+  flex: none;
   align-items: center;
-  gap: 0.5rem;
-  overflow: hidden;
-  border-radius: 0.5rem;
+  gap: 0.625rem;
   padding: 0 0.5rem;
+  border: 0;
+  border-radius: 0.5rem;
   background: transparent;
-  color: inherit;
+  color: rgb(var(--text-primary));
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 500;
   text-align: left;
+  transition: background-color var(--theme-motion-fast, 150ms) ease;
 }
 
-.wb-nav-row:hover {
+.wb-rail-item > svg {
+  flex: none;
+}
+
+.wb-rail-item:hover {
   background: rgb(var(--surface-nav-hover));
 }
 
-.wb-nav-row-active {
+.wb-rail-item-on {
+  background: rgb(var(--surface-nav-selected));
+  color: rgb(var(--text-primary));
+  font-weight: 600;
+}
+
+.wb-rail-collapsed .wb-rail-item {
+  justify-content: center;
+  padding: 0;
+}
+
+.wb-rail-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-rail-toggle {
+  color: rgb(var(--text-tertiary));
+}
+
+/* The foot of the rail: who is signed in, and — beside it, or under it once the rail is folded —
+   the switch that folds the rail. It lives here rather than in the head because the head is one row
+   whatever the width, and two 36px controls do not share 52px. */
+.wb-rail-bottom {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-top: auto;
+}
+
+.wb-rail-collapsed .wb-rail-bottom {
+  flex-direction: column;
+}
+
+/* Who is signed in, as the account menu's trigger: the avatar alone when folded. */
+.wb-rail-account {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.wb-rail-account-name {
+  min-width: 0;
+  overflow: hidden;
+  color: rgb(var(--text-primary));
+  font-size: 0.8125rem;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-rail-bottom .menu-trigger {
+  max-width: 100%;
+  min-width: 0;
+  flex: 1;
+  justify-content: flex-start;
+  padding: 0.25rem;
+  border-radius: 0.5rem;
+}
+
+.wb-rail-bottom .menu-trigger:hover,
+.wb-rail-bottom .menu-trigger[aria-expanded='true'] {
+  background: rgb(var(--surface-nav-hover));
+}
+
+.wb-rail-collapsed .wb-rail-bottom .menu-trigger {
+  flex: none;
+  padding: 0.125rem;
+}
+
+/* A page's list, inside the page. It is not a fourth column of chrome — it is the page's own
+   contents, pulled out for as long as somebody is looking at them. Wide, it takes width and the work
+   reflows beside it; on a phone there is no beside, so it slides over the work and a scrim closes it.
+   The fixed width lives on the inner element: while the outer one animates, the list is not re-laid
+   out at every frame. */
+.wb-main-head {
+  display: flex;
+  height: var(--header-height);
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0 0.5rem 0 0.375rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-canvas));
+}
+
+.wb-main-slot {
+  display: flex;
+  min-width: 0;
+  height: 100%;
+  flex: 1;
+  align-items: center;
+}
+
+/* An editor's header, carried into the band. It keeps its name — its own rules hang off it — and
+   gives up the band it used to draw, because a page has one. */
+/* A page that has no editor above it still says what it is, in the same row and at the same weight
+   as a page whose title lives in its editor. */
+.wb-page-title {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  padding-left: 0.25rem;
+  color: rgb(var(--text-primary));
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-spacer {
+  flex: 1;
+}
+
+/* A filter in the title row: narrower than a list's own field, because it shares the row with the
+   thing the row is about. */
+.wb-band-search {
+  display: flex;
+  width: 12rem;
+  height: 1.75rem;
+  flex: none;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0 0.5rem;
+  border-radius: 0.4375rem;
+  background: rgb(var(--surface-secondary));
+  box-shadow: inset 0 0 0 1px rgb(var(--border-light));
+}
+
+.wb-band-search:focus-within {
+  background: rgb(var(--surface-primary));
+  box-shadow: inset 0 0 0 1px rgb(var(--border-heavy));
+}
+
+.wb-band-search > svg {
+  flex: none;
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-band-search input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--text-primary));
+  font: inherit;
+  font-size: 0.8125rem;
+  outline: none;
+}
+
+.wb-band-search input::placeholder {
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-main-slot {
+  gap: 0.5rem;
+}
+
+.wb-main-slot > .wb-doc-head,
+.wb-main-slot > .ag-header,
+.wb-main-slot > .wb-header {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border-bottom: 0;
+  background: transparent;
+}
+
+/* The agent's header was drawn for a page of its own, centered on a 52rem column. In the band it
+   starts where the band starts and fills what is left of it. */
+.wb-main-slot > .ag-header .ag-header-inner {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* Two lines in a 52px row: the name at the size a title is read at, the line under it small enough
+   to fit without pushing the name off the middle. */
+.wb-main-slot .ag-name-input {
+  height: 1.25rem;
+  padding: 0 0.25rem;
+  font-size: 0.9375rem;
+}
+
+.wb-main-slot .ag-header-meta {
+  padding: 0 0.25rem;
+  font-size: 0.6875rem;
+  line-height: 0.875rem;
+}
+
+.wb-main-slot .ag-header-glyph {
+  flex: none;
+}
+
+/* The switch at the left end of the title row: same weight as the controls beside the title. */
+.wb-pane-switch {
+  display: flex;
+  width: 1.75rem;
+  height: 1.75rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  cursor: pointer;
+  transition:
+    background-color var(--theme-motion-fast, 150ms) ease,
+    color var(--theme-motion-fast, 150ms) ease;
+}
+
+.wb-pane-switch:hover {
+  background: rgb(var(--surface-nav-hover));
+  color: rgb(var(--text-primary));
+}
+
+.wb-pane-switch[aria-expanded='true'] {
+  color: rgb(var(--text-primary));
+}
+
+.wb-main-body {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+
+.wb-view {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.wb-pane {
+  width: var(--pane-width);
+  flex: none;
+  min-height: 0;
+  overflow: hidden;
+  border-right: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-sidebar));
+  transition:
+    width var(--theme-motion-fast, 160ms) ease,
+    border-right-color var(--theme-motion-fast, 160ms) ease;
+}
+
+.wb-main[data-pane='closed'] .wb-pane {
+  width: 0;
+  border-right-color: transparent;
+}
+
+.wb-pane-inner {
+  display: flex;
+  width: var(--pane-width);
+  height: 100%;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.wb-pane-scrim {
+  display: none;
+}
+
+/* What the list is, and the one thing that can be done to all of it. Not a band: the page has the
+   only band on the screen. */
+.wb-pane-bar {
+  display: flex;
+  height: 2.5rem;
+  flex: none;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0 0.5rem 0 0.875rem;
+}
+
+.wb-pane-label {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  color: rgb(var(--text-secondary));
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-pane-count {
+  flex: none;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-pane-action {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
+}
+
+/* A list with nothing in it says so in one quiet line: the way to make the first thing is the bar
+   above, and saying it twice in a 320px column is saying it twice. */
+.wb-pane-empty {
+  margin: 0;
+  padding: 0.375rem 0.5rem;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+
+/* The field a list may have: part of the list, not a boxed control floating over it. */
+.wb-pane-search {
+  display: flex;
+  height: 1.875rem;
+  flex: none;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0 0.5rem 0.375rem;
+  padding: 0 0.5rem;
+  border-radius: 0.5rem;
+  background: rgb(var(--surface-primary));
+  box-shadow: inset 0 0 0 1px rgb(var(--border-light));
+}
+
+.wb-pane-search:focus-within {
+  box-shadow: inset 0 0 0 1px rgb(var(--border-heavy));
+}
+
+.wb-pane-search > svg {
+  flex: none;
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-pane-search input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--text-primary));
+  font: inherit;
+  font-size: 0.8125rem;
+  outline: none;
+}
+
+.wb-pane-search input::placeholder {
+  color: rgb(var(--text-tertiary));
+}
+
+/* A 24px square for an action taken on a whole list: new, in the section's own words. */
+.wb-pane-btn {
+  display: flex;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  cursor: pointer;
+  transition: background-color var(--theme-motion-fast, 150ms) ease;
+}
+
+.wb-pane-btn:hover {
+  background: rgb(var(--surface-nav-hover));
+  color: rgb(var(--text-primary));
+}
+
+/* The one field a list may have: a filter, inset like the rows it filters. */
+.wb-search {
+  display: flex;
+  height: 2rem;
+  flex: none;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0 0.5rem 0.375rem;
+  padding: 0 0.5rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.5rem;
+  background: rgb(var(--surface-primary));
+}
+
+.wb-search:focus-within {
+  border-color: rgb(var(--border-heavy));
+}
+
+.wb-search > svg {
+  flex: none;
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-search input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--text-primary));
+  font: inherit;
+  font-size: 0.8125rem;
+  outline: none;
+}
+
+.wb-search input::placeholder {
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-pane-scroll {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.0625rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 0 0.5rem 0.75rem;
+}
+
+/* One row: 36px, the radius the sidebar uses, the same 8px on both sides.
+   It is a <button> where the row is the action, and a <div> where the row holds several — the
+   metrics are the row's, not the button's. */
+.wb-row {
+  display: flex;
+  width: 100%;
+  min-height: 2rem;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: rgb(var(--text-primary));
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--theme-motion-fast, 150ms) ease;
+}
+
+.wb-row:hover {
+  background: rgb(var(--surface-nav-hover));
+}
+
+.wb-row-on,
+.wb-row-on:hover {
   background: rgb(var(--surface-nav-selected));
 }
 
-.wb-nav-row-main {
+.wb-row-icon {
+  display: flex;
+  width: 1.125rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-row-text {
   display: flex;
   min-width: 0;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
-  padding: var(--theme-space-compact) 0;
-  background: none;
+  gap: 1px;
+}
+
+.wb-row-title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.375rem;
+  overflow: hidden;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.125rem;
+}
+
+.wb-row-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-row-meta {
+  min-width: 0;
+  overflow: hidden;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.75rem;
+  line-height: 1rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The quiet end of a row: a time, a count. Tabular and at a floor width, so a column of titles all
+   truncate at the same place instead of stepping in and out with "3天前" and "28分钟前". */
+.wb-row-aside {
+  flex: none;
+  min-width: 3.75rem;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* An action holds its place and appears on the row it belongs to: a column of trash cans is a
+   column of things to do, and a list is a column of things to open. */
+.wb-row-action {
+  display: flex;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-right: -0.25rem;
   border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--theme-motion-fast, 150ms) ease,
+    background-color var(--theme-motion-fast, 150ms) ease;
+}
+
+.wb-row:hover .wb-row-action,
+.wb-row-on .wb-row-action,
+.wb-row-action:focus-visible {
+  opacity: 1;
+}
+
+.wb-row-action:hover {
+  background: rgb(var(--surface-active));
+  color: rgb(var(--text-primary));
+}
+
+/* A touch screen has no hover to reveal anything: what a pointer would uncover is simply there. */
+@media (hover: none) {
+  .wb-row-action {
+    opacity: 1;
+  }
+}
+
+/* A tree row: the twist in its own 20px slot, the icon, the name. The slot is there on a leaf too,
+   so a list of siblings stays one column of names. */
+.wb-row-twist {
+  display: flex;
+  width: 1.25rem;
+  height: 1.25rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-left: -0.25rem;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  cursor: pointer;
+}
+
+.wb-row-twist:hover {
+  background: rgb(var(--surface-active));
+  color: rgb(var(--text-primary));
+}
+
+/* The part of a row that opens it, where the row also holds a menu. */
+.wb-row-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0;
+  border: 0;
+  background: none;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
 
-.wb-nav-row-title {
-  overflow: hidden;
-  font-size: var(--font-size-sm);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.wb-nav-row-meta {
-  overflow: hidden;
+.wb-row-flag {
+  display: flex;
+  flex: none;
+  align-items: center;
   color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 /* The next page is on its way: one spinner where the rows will appear, no button to press. */
@@ -523,10 +1081,27 @@ body {
   margin: 0;
 }
 
-.wb-nav-empty {
-  padding: var(--theme-space-normal);
+/* A list with nothing in it says so once, in the list's own voice, at the list's own scale. The
+   same block carries the offer to make one, where a list can be filled. */
+.wb-list-empty {
+  margin: 0;
+  padding: 0.75rem 0.5rem;
   color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-sm);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+
+.wb-list-empty p {
+  margin: 0 0 0.5rem;
+}
+
+.wb-list-empty p:last-child {
+  margin-bottom: 0;
+}
+
+.wb-list-empty-title {
+  color: rgb(var(--text-secondary));
+  font-weight: 500;
 }
 
 /* main: flex h-full flex-col overflow-y-auto */
@@ -554,39 +1129,6 @@ body {
   max-width: none;
 }
 
-/* The tree is one section per home — a person's pages, then each group's. The heading is what says
-   whose the pages under it are; without it the two trees would read as one list with a gap. */
-.doc-home {
-  display: flex;
-  flex-direction: column;
-  padding: 0.125rem 0 0.375rem;
-}
-
-.doc-home + .doc-home {
-  border-top: 1px solid rgb(var(--border-light));
-  margin-top: 0.25rem;
-  padding-top: 0.375rem;
-}
-
-.doc-home-head {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.125rem 0.5rem 0.25rem 0.75rem;
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-
-.doc-home-name {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* A page: a title row, then the editor beside its own preview. The panes are equal because the
    preview is not a helper — it is the thing being written, rendered. */
 .wb-doc {
@@ -605,8 +1147,9 @@ body {
   gap: 0.5rem;
   /* One height in both rooms, and one height whether or not the page carries its own title: the
      header is the one thing that must not move when the reader switches, or the page under the
-     cursor jumps by a few pixels every time. */
-  min-height: 2.9375rem;
+     cursor jumps by a few pixels every time. It is also the height of the list's head beside it, so
+     the two are one band across the page rather than two strips at a seam. */
+  min-height: var(--header-height);
   padding: 0.5rem 1rem;
   border-bottom: 1px solid rgb(var(--border-light));
 }
@@ -1006,29 +1549,21 @@ body {
   white-space: nowrap;
 }
 
-/* The panel's "+" and the row's "+" are menus now — a page is created in a format — so the
-   trigger takes the square the button had, and the row's one still waits for the row to be
-   pointed at. */
-.wb-section-head .menu-trigger {
-  /* A title that opens a menu, not a glyph in a square: it takes the room its name needs and
-     gives the rest back to the column. */
-  width: auto;
-  max-width: 100%;
-  height: 1.75rem;
-  padding: 0 0.375rem;
-  border-radius: 0.5rem;
+/* The list's "+" is sometimes a menu (a page is created in a format) and sometimes a button. The
+   square belongs to the bar, not to the control, so both sit in the same place at the same size. */
+.wb-pane-bar .menu-trigger {
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: none;
+  padding: 0;
+  border-radius: 0.375rem;
   color: rgb(var(--text-secondary));
 }
 
-.wb-section-head .menu-trigger .wb-section-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wb-section-head .menu-trigger:hover {
+.wb-pane-bar .menu-trigger:hover,
+.wb-pane-bar .menu-trigger[aria-expanded='true'] {
   background: rgb(var(--surface-nav-hover));
+  color: rgb(var(--text-primary));
 }
 
 /* A row whose title did not fit shows the rest of it above the row: sideways it would cover the
@@ -1066,27 +1601,36 @@ body {
 
 /* The row's own menu keeps its place whether or not it is showing: a control that appears on hover
    and takes width with it re-truncates the title it just made you read. It is the generic icon
-   button (three dots) shrunk to a row, because a 28px target in a 26px row is a row of buttons. */
-.doc-row > .icon-btn,
-.doc-row .menu-trigger {
-  width: auto;
-  height: auto;
-  padding: 3px;
+   button (three dots) shrunk to a row, because a 28px target in a 36px row is a row of buttons. */
+.wb-row > .icon-btn,
+.wb-row .menu-trigger {
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: none;
+  padding: 0;
   border-radius: 0.375rem;
   color: rgb(var(--text-tertiary));
   visibility: hidden;
 }
 
-.doc-row:hover > .icon-btn,
-.doc-row:hover .menu-trigger,
-.doc-row-active > .icon-btn,
-.doc-row-active .menu-trigger {
+.wb-row:hover > .icon-btn,
+.wb-row:hover .menu-trigger,
+.wb-row-on > .icon-btn,
+.wb-row-on .menu-trigger,
+.wb-row .menu-trigger[aria-expanded='true'] {
   visibility: visible;
 }
 
-.doc-row > .icon-btn:hover,
-.doc-row .menu-trigger:hover {
-  background: rgb(var(--surface-hover));
+@media (hover: none) {
+  .wb-row > .icon-btn,
+  .wb-row .menu-trigger {
+    visibility: visible;
+  }
+}
+
+.wb-row > .icon-btn:hover,
+.wb-row .menu-trigger:hover {
+  background: rgb(var(--surface-active));
   color: rgb(var(--text-primary));
 }
 
@@ -1204,87 +1748,11 @@ body {
   line-height: 1.6;
 }
 
-/* The tree: one row per page, indented by depth, with the twist and the "add inside" control only
-   where they mean something. */
-.doc-row {
+/* The tree is rows of the panel's own kind, indented by depth: only the indent is the tree's. */
+.doc-tree {
   display: flex;
-  align-items: center;
-  gap: 0.125rem;
-  padding-right: 0.375rem;
-  border-radius: 0.5rem;
-}
-
-.doc-row:hover {
-  background: rgb(var(--surface-nav-hover));
-}
-
-.doc-row-active {
-  background: rgb(var(--surface-nav-selected));
-}
-
-.doc-twist {
-  display: inline-flex;
-  width: 1rem;
-  height: 1.375rem;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  /* A button's own padding is 1px 6px, which in a 16px box leaves 4px for a 12px chevron: the
-     icon was being squeezed into a smudge rather than missing altogether. */
-  padding: 0;
-  border: 0;
-  border-radius: 0.25rem;
-  background: transparent;
-  /* Tertiary is what a hairline wants to be; this is a control, and it has to look like one even
-     when the row is the selected one. */
-  color: rgb(var(--text-secondary));
-  cursor: pointer;
-}
-
-.doc-twist:hover {
-  background: rgb(var(--surface-hover));
-  color: rgb(var(--text-primary));
-}
-
-.doc-twist svg {
-  flex-shrink: 0;
-}
-
-.doc-row-main {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  align-items: center;
-  gap: 0.3125rem;
-  /* The icon is a glyph, not elastic: without this it is the first thing to give way when the row
-     runs out of space, and the row reads as if the page had no icon at all. */
-  flex-shrink: 0;
-  padding: 0.3rem 0.25rem 0.3rem 0;
-  border: 0;
-  background: transparent;
-  color: rgb(var(--text-primary));
-  font: inherit;
-  font-size: var(--font-size-sm);
-  text-align: left;
-  cursor: pointer;
-}
-
-.doc-row-main > svg {
-  flex-shrink: 0;
-}
-
-.doc-row-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* The one property of a row that other people can act on: a page anybody here may open. */
-.doc-row-public {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  color: rgb(var(--text-tertiary));
+  flex-direction: column;
+  gap: 1px;
 }
 
 /* Where a page can go: one row per home, the chosen one marked. A row rather than a dropdown,
@@ -1399,19 +1867,19 @@ body {
 
 /* A drag says three things: where the page came from, and — at the edge or the middle of a row —
    where it would go. The line is the answer to "will this reorder or reparent". */
-.doc-row-dragging {
+.wb-row-dragging {
   opacity: 0.45;
 }
 
-.doc-row-drop-before {
+.wb-row-drop-before {
   box-shadow: inset 0 2px 0 rgb(var(--link));
 }
 
-.doc-row-drop-after {
+.wb-row-drop-after {
   box-shadow: inset 0 -2px 0 rgb(var(--link));
 }
 
-.doc-row-drop-inside {
+.wb-row-drop-inside {
   outline: 1px solid rgb(var(--link));
   outline-offset: -1px;
 }
@@ -2062,7 +2530,8 @@ body {
 
 /* Only two labels in this frame can grow with a language: this one and the section title.
    Both truncate rather than wrap — a wrapped label makes the bar two lines tall. */
-.wb-section-title span {
+.wb-pane-label,
+.wb-title {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -4176,138 +4645,6 @@ body {
  * sidebar and the only way to reach Instructions is to scroll.
  * ------------------------------------------------------------------------------------------- */
 
-.ag-panel-new {
-  display: flex;
-  width: 1.75rem;
-  height: 1.75rem;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  border-radius: 0.5rem;
-  background: transparent;
-  color: rgb(var(--text-secondary));
-  cursor: pointer;
-}
-
-.ag-panel-new:hover {
-  background: rgb(var(--surface-nav-hover));
-  color: rgb(var(--text-primary));
-}
-
-.ag-search {
-  display: flex;
-  height: 2rem;
-  align-items: center;
-  gap: 0.375rem;
-  margin: 0 0.5rem 0.5rem;
-  padding: 0 0.5rem;
-  border: 1px solid rgb(var(--border-light));
-  border-radius: 0.5rem;
-  background: rgb(var(--surface-primary));
-}
-
-.ag-search-icon {
-  flex-shrink: 0;
-  color: rgb(var(--text-tertiary));
-}
-
-.ag-search-input {
-  min-width: 0;
-  flex: 1;
-  border: 0;
-  background: transparent;
-  color: rgb(var(--text-primary));
-  font: inherit;
-  font-size: var(--font-size-sm);
-  outline: none;
-}
-
-.ag-search-input::placeholder {
-  color: rgb(var(--text-tertiary));
-}
-
-.ag-list-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.5rem;
-  padding: 1rem 0.5rem;
-}
-
-.ag-list-empty-title {
-  margin: 0;
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-}
-
-.ag-list-empty-text {
-  margin: 0;
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
-  line-height: 1.5;
-}
-
-.ag-row {
-  display: flex;
-  width: 100%;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 0.5rem;
-  overflow: hidden;
-  padding: 0.375rem 0.5rem;
-  border: 0;
-  border-radius: 0.5rem;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.ag-row:hover {
-  background: rgb(var(--surface-nav-hover));
-}
-
-.ag-row-active {
-  background: rgb(var(--surface-nav-selected));
-}
-
-.ag-row-icon {
-  display: flex;
-  width: 1.75rem;
-  height: 1.75rem;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  border-radius: 0.5rem;
-  background: rgb(var(--surface-tertiary));
-  color: rgb(var(--text-secondary));
-}
-
-.ag-row-text {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.ag-row-title {
-  overflow: hidden;
-  font-size: var(--font-size-sm);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.ag-row-meta {
-  overflow: hidden;
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
 /* The editor occupies the main column: a bar that does not scroll, a strip of section links, and
    one scrolling document underneath. */
 .ag-workspace {
@@ -4320,7 +4657,7 @@ body {
 }
 
 .ag-header {
-  height: 3.5rem;
+  height: var(--header-height);
   flex-shrink: 0;
   border-bottom: 1px solid rgb(var(--border-light));
   background: rgb(var(--surface-canvas));
@@ -4953,31 +5290,18 @@ body {
 
 /* A shared or platform agent sits in the same list as one's own, so the row says which it is
    without opening it. The name still ellipsizes; the tag keeps its width. */
-.ag-row-title {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 0.375rem;
-}
-
-.ag-row-name {
-  overflow: hidden;
-  min-width: 0;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.ag-row-tag {
+.wb-row-tag {
   flex: none;
   padding: 0 0.3125rem;
   border: 1px solid rgb(var(--border-light));
   border-radius: 9999px;
   color: rgb(var(--text-tertiary));
   font-size: 10px;
+  font-weight: 500;
   line-height: 1.5;
 }
 
-.ag-row-tag-platform {
+.wb-row-tag-platform {
   border-color: transparent;
   background: rgb(var(--surface-tertiary));
 }
@@ -5338,9 +5662,6 @@ body {
 }
 
 /* A section's own search, above whatever list it draws. */
-.wb-panel-search {
-  padding: 0 0.5rem 0.4375rem;
-}
 
 .wb-search-input {
   width: 100%;
@@ -5388,14 +5709,14 @@ body {
   background: rgb(var(--surface-secondary));
 }
 
-.ag-member-list {
+.wb-member-list {
   display: flex;
   flex-direction: column;
   gap: 1px;
   margin: 0.75rem 0;
 }
 
-.ag-member {
+.wb-member {
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -5403,97 +5724,17 @@ body {
   border-bottom: 1px solid rgb(var(--border-light));
 }
 
-.ag-member-name {
+.wb-member-name {
   color: rgb(var(--text-primary));
   font-size: var(--font-size-sm);
 }
 
-.ag-member-meta {
+.wb-member-meta {
   color: rgb(var(--text-tertiary));
   font-size: var(--font-size-xs);
 }
 
-.ag-member .icon-btn {
-  margin-left: auto;
-}
-
-/* A section's own search, above whatever list it draws. */
-.wb-panel-search {
-  padding: 0 0.5rem 0.4375rem;
-}
-
-.wb-search-input {
-  width: 100%;
-  padding: 0.3125rem 0.5rem;
-  border: 1px solid rgb(var(--border-light));
-  border-radius: var(--theme-radius);
-  background: rgb(var(--surface-primary));
-  color: rgb(var(--text-primary));
-  font: inherit;
-  font-size: var(--font-size-sm);
-}
-
-.wb-search-input::placeholder {
-  color: rgb(var(--text-tertiary));
-}
-
-/* Adding somebody to a group: a search field, then the accounts it finds, then the roster. */
-.wb-group-add {
-  margin-bottom: 0.75rem;
-}
-
-.wb-group-candidates {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  margin-top: 0.375rem;
-}
-
-.wb-group-candidate {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.3125rem 0.4375rem;
-  border: 0;
-  border-radius: var(--theme-radius);
-  background: transparent;
-  color: rgb(var(--text-primary));
-  font: inherit;
-  font-size: var(--font-size-sm);
-  text-align: left;
-  cursor: pointer;
-}
-
-.wb-group-candidate:hover {
-  background: rgb(var(--surface-secondary));
-}
-
-.ag-member-list {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  margin: 0.75rem 0;
-}
-
-.ag-member {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.375rem 0.25rem;
-  border-bottom: 1px solid rgb(var(--border-light));
-}
-
-.ag-member-name {
-  color: rgb(var(--text-primary));
-  font-size: var(--font-size-sm);
-}
-
-.ag-member-meta {
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
-}
-
-.ag-member .icon-btn {
+.wb-member .icon-btn {
   margin-left: auto;
 }
 
@@ -5521,17 +5762,6 @@ body {
   margin: 0;
   color: rgb(var(--text-primary));
   font-size: var(--font-size-sm);
-}
-
-/* The scope a new thread works in, above the composer: what its tools may read, not who may read it. */
-.wb-scope {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  align-self: center;
-  margin-bottom: 0.5rem;
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
 }
 
 /* The scope a new thread works in, above the composer: what its tools may read, not who may read it. */
@@ -5593,38 +5823,48 @@ body {
 }
 
 @media (max-width: 767px) {
-  /* No rail at all: 44px of a 390px screen is a tenth of the thread, for six icons that can live
-     behind one button. */
-  .wb-rail {
-    display: none;
-  }
+  /* The sidebar stays here, as icons. 52px of a 390px screen is a tenth of it, and it is the only
+     map of where you are: a drawer that has to be opened to answer that question is a drawer nobody
+     opens twice. It folds for good at this width — a phone has no room for names — and the toggle
+     that would unfold it is not drawn. */
 
-  .wb-shell {
-    flex-direction: column;
-  }
-
-  /* The shell in the selector because the panel width is declared further down the sheet: without
-     it the desktop 360px wins and the drawer hangs off the right edge of a 390px screen. */
-  .wb-shell .wb-panel {
-    position: fixed;
-    z-index: 40;
+  /* A phone has no "beside", so the list slides over the work instead, and the scrim beside it is the
+     way back. The work underneath never moves: a tap on a row closes the list and shows what it
+     opened, which is the same gesture as on a wide screen, minus the width. */
+  .wb-pane,
+  .wb-main[data-pane='closed'] .wb-pane {
+    position: absolute;
+    z-index: 21;
     top: 0;
     bottom: 0;
     left: 0;
-    /* Never wider than what is left of the screen: a 360px drawer beside a rail that is narrower
-       than it used to be is 22px off the right edge, and that edge is where the close button was. */
-    /* Not the whole screen: a strip of thread stays visible to tap, which is how a drawer is
-       dismissed on a phone. */
-    width: min(var(--nav-width-expanded), 86vw);
-    box-shadow: 0 12px 32px -12px rgb(0 0 0 / 0.35);
+    width: min(17.5rem, 86vw);
+    border-right: 1px solid rgb(var(--border-light));
+    box-shadow: 12px 0 34px -18px rgb(0 0 0 / 0.32);
+    transition:
+      transform 160ms ease,
+      opacity 160ms ease;
   }
 
-  /* Shut, it is the rail and nothing else — still in the flow, as on a desktop. */
-  .wb-shell.wb-shell-collapsed .wb-panel {
-    position: static;
-    width: var(--nav-width-expanded);
-    box-shadow: none;
-    display: none;
+  .wb-main[data-pane='closed'] .wb-pane {
+    width: min(17.5rem, 86vw);
+    transform: translateX(-6px);
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  .wb-pane-inner {
+    width: 100%;
+  }
+
+  .wb-pane-scrim {
+    position: absolute;
+    z-index: 20;
+    inset: 0;
+    display: block;
+    border: 0;
+    padding: 0;
+    background: rgb(0 0 0 / 0.2);
   }
 
   .wb-shell {
@@ -5636,9 +5876,28 @@ body {
     height: 2.25rem;
   }
 
-  /* An open artifact is the whole screen on a phone: beside a 44px rail it would be 380px of
+  /* Put away, the rail is gone rather than narrow: on 338px of screen the 52px it was holding is
+     the difference between two lines of prose and three. The way back is in the title row. */
+  .wb-rail-hidden {
+    display: none;
+  }
+
+  /* An open artifact is the whole screen on a phone: beside a 52px sidebar it would be 338px of
      two-column layout, which is what a postage stamp looks like. */
   .wb-artifacts-expanded .wb-rail {
+    display: none;
+  }
+
+  /* A page's header on a phone is one line with room for four things: the way back, what the page
+     is called, whether it is saved, and the one action. The format icon repeats what the tree
+     already draws, the slug it is published under is a desktop errand, and "published 11 hours ago"
+     answers a question nobody asks while reading — a title with 60px to live in does ask. */
+  .wb-doc-head .wb-doc-kind,
+  .wb-doc-head .wb-doc-name {
+    display: none;
+  }
+
+  .wb-doc-head .wb-doc-state[data-state='clean'] {
     display: none;
   }
 

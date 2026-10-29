@@ -8,7 +8,7 @@ import type {
 } from 'react'
 import { avatarTone, initials } from '../lib/format'
 import { useI18n } from '../i18n'
-import { AlertIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon } from './icons'
+import { AlertIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon } from './icons'
 import type { UserStatus } from '../types'
 
 export function cn(...values: Array<string | false | null | undefined>): string {
@@ -279,6 +279,8 @@ export interface MenuItem {
   icon?: ReactNode
   tone?: 'default' | 'danger'
   disabled?: boolean
+  /** A list of places, one of which you are in: the item says which. */
+  checked?: boolean
   onSelect: () => void
 }
 
@@ -414,8 +416,13 @@ export function Menu({
               {items.map((item) => (
                 <button
                   key={item.label}
-                  role="menuitem"
-                  className={cn('menu-item', item.tone === 'danger' && 'menu-item-danger')}
+                  role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
+                  aria-checked={item.checked}
+                  className={cn(
+                    'menu-item',
+                    item.tone === 'danger' && 'menu-item-danger',
+                    item.checked && 'menu-item-checked',
+                  )}
                   disabled={item.disabled}
                   onClick={() => {
                     setOpen(false)
@@ -424,6 +431,11 @@ export function Menu({
                 >
                   {item.icon}
                   {item.label}
+                  {item.checked ? (
+                    <span className="menu-item-check" aria-hidden="true">
+                      <CheckIcon size={12} />
+                    </span>
+                  ) : null}
                 </button>
               ))}
             </div>,

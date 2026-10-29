@@ -58,6 +58,7 @@ export function DatasetEditor({
   onDelete,
   canWrite: canWriteProp,
   origin: originProp,
+  home: homeProp,
 }: {
   open: boolean
   dataset: Dataset | null
@@ -71,6 +72,9 @@ export function DatasetEditor({
   /** Where this form is describing a dataset: `admin` in the console's catalogue, `workbench` in
    *  somebody's own. Left out, the workbench — a page that does not say is not the console. */
   origin?: 'admin' | 'workbench'
+  /** The space a new dataset is filed in, when the page already knows it: a form opened inside one
+   *  space does not ask which one, it says so. Left out, the form offers the choice. */
+  home?: string
 }) {
   const { t, errorText, fieldText, locale } = useI18n()
   const { can } = useAuth()
@@ -231,7 +235,7 @@ export function DatasetEditor({
     setQueryTimeout(full?.queryTimeoutSeconds ? String(full.queryTimeoutSeconds) : '')
     setAnswerTtl(full?.answerTtlSeconds ? String(full.answerTtlSeconds) : '')
     setRefresh(full?.refreshSeconds ? String(full.refreshSeconds) : '')
-    setGroup(full?.groupId ?? '')
+    setGroup(full?.groupId ?? homeProp ?? '')
     setColumns((full?.columns ?? []).map((column) => ({ ...column, derived: Boolean(column.expression) })))
     setMeasures(full?.measures ?? [])
     setGrants([])
@@ -503,19 +507,25 @@ export function DatasetEditor({
               </div>
 
               <div className="form-row">
+                {/* Opened inside a space, the form is already in one: the address said so, and a
+                    picker here would be a second, quieter answer to the same question. */}
                 <Field label={t('datasets.group')} htmlFor="dataset-group" hint={t('datasets.groupHint')}>
-                  <Select
-                    id="dataset-group"
-                    value={group}
-                    onChange={(event) => setGroup(event.target.value)}
-                  >
-                    <option value="">{t('datasets.groupNone')}</option>
-                    {groups.map((one) => (
-                      <option key={one.id} value={one.id}>
-                        {one.name}
-                      </option>
-                    ))}
-                  </Select>
+                  {homeProp === undefined ? (
+                    <Select
+                      id="dataset-group"
+                      value={group}
+                      onChange={(event) => setGroup(event.target.value)}
+                    >
+                      <option value="">{t('datasets.groupNone')}</option>
+                      {groups.map((one) => (
+                        <option key={one.id} value={one.id}>
+                          {one.name}
+                        </option>
+                      ))}
+                    </Select>
+                  ) : (
+                    <p>{groups.find((one) => one.id === group)?.name ?? t('datasets.groupOwn')}</p>
+                  )}
                 </Field>
               </div>
 

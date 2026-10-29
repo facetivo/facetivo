@@ -37,20 +37,28 @@ type ConversationWrite struct {
 	Starters           map[string][]string
 }
 
-// ListConversations returns only the caller's threads: a workbench history is
-// personal, not a shared workspace.
+// ListConversations returns only the caller's threads, in one space: a workbench history is
+// personal, not a shared workspace. A conversation started in a group is still the person's — the
+// group is where it was asked, not who may read it — so `groupID` narrows the list and never widens
+// it. An empty one is the person's own space, which is `group_id IS NULL`.
 //
 // A page is taken from a place in the order, not from an offset: `cursor` is the id of the
 // last row already shown, and the page after it is whatever sorts below it by (updated_at,
 // id). Offsets shift under a reader whenever a conversation is touched.
-func (s *Store) ListConversations(ctx context.Context, userID, cursor string,
+func (s *Store) ListConversations(ctx context.Context, userID, cursor, groupID string,
 	limit int) ([]domain.Conversation, error) {
 	query := `SELECT ` + conversationColumns + ` FROM conversations c WHERE c.created_by = $1`
 	args := []any{userID}
+	if groupID == "" {
+		query += ` AND c.group_id IS NULL`
+	} else {
+		args = append(args, groupID)
+		query += fmt.Sprintf(` AND c.group_id = $%d::uuid`, len(args))
+	}
 	if cursor != "" {
-		query += ` AND (c.updated_at, c.id) <
-			(SELECT updated_at, id FROM conversations WHERE id = $2)`
 		args = append(args, cursor)
+		query += fmt.Sprintf(` AND (c.updated_at, c.id) <
+			(SELECT updated_at, id FROM conversations WHERE id = $%d)`, len(args))
 	}
 	args = append(args, limit)
 	query += fmt.Sprintf(` ORDER BY c.updated_at DESC, c.id DESC LIMIT $%d`, len(args))

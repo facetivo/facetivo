@@ -661,9 +661,13 @@ export const api = {
       method: 'DELETE',
     }),
 
-  listConversations: (params?: { cursor?: string; limit?: number }) =>
+  listConversations: (params?: { cursor?: string; limit?: number; group?: string }) =>
     request<{ items: Conversation[]; nextCursor: string }>(
-      `/conversations${toQuery({ cursor: params?.cursor, limit: params?.limit })}`,
+      `/conversations${toQuery({
+        cursor: params?.cursor,
+        limit: params?.limit,
+        group: params?.group,
+      })}`,
     ),
 
   // One conversation on its own. The list is paged, so a link can point at a thread the

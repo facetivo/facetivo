@@ -14,24 +14,25 @@ import {
 import { Button, Menu, Modal } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import type { DocumentFormat, DocumentNode } from '@console/types'
+import { PanelBar } from '../../pages/shell/Pane'
 
 interface Props {
+  /** This space's pages, flat: the tree below is one home. */
   items: DocumentNode[]
   loading: boolean
   activeId: string | null
-  /** The groups this reader is in: each one owns its own tree, and an empty one is still somewhere
-   *  to put the first page. */
+  /** Every group the reader is in, including this one: a page moves between homes, and the dialog
+   *  that asks has to name them all. */
   groups: { id: string; name: string }[]
   /** Who is looking. Taking a page out of a group is its owner's decision, and the tree offers it
    *  to nobody else. */
   viewerId: string | null
   onSelect: (slug: string) => void
-  onNew: (parentId: string | null, format: DocumentFormat, groupId: string | null) => void
+  onNew: (parentId: string | null, format: DocumentFormat) => void
   onMove: (slug: string, parentId: string | null, beforeId: string | null) => void
   /** A page changing home: into a group, or back to the person's own tree (nil). */
   onMoveHome: (slug: string, groupId: string | null) => Promise<void>
   onDelete: (node: DocumentNode) => Promise<void>
-  onCollapse: () => void
 }
 
 type Zone = 'before' | 'inside' | 'after'
@@ -57,7 +58,6 @@ export default function DocumentsPanel({
   onMove,
   onMoveHome,
   onDelete,
-  onCollapse,
 }: Props) {
   const { t } = useI18n()
   const [closed, setClosed] = useState<Set<string>>(new Set())
@@ -98,14 +98,13 @@ export default function DocumentsPanel({
     return map
   }, [items])
 
-  // Sibling sets are per tree: a page's parent only means something inside its own home, and two
-  // homes both having a root is two lists, not one.
-  const homeOf = (node: DocumentNode) => node.groupId ?? ''
-  const siblingsOf = (home: string, parentId: string | null) => `${home}|${parentId ?? ''}`
+  // Sibling sets are per parent: a page's parent only means something among the pages that share
+  // it, and the column is one home.
+  const siblingsOf = (parentId: string | null) => parentId ?? ''
   const children = useMemo(() => {
     const map = new Map<string, DocumentNode[]>()
     for (const node of items) {
-      const key = `${node.groupId ?? ''}|${node.parentId ?? ''}`
+      const key = node.parentId ?? ''
       const siblings = map.get(key) ?? []
       siblings.push(node)
       map.set(key, siblings)
@@ -148,7 +147,7 @@ export default function DocumentsPanel({
       onMove(source.id, target.id, null)
       return
     }
-    const siblings = children.get(siblingsOf(homeOf(target), target.parentId)) ?? []
+    const siblings = children.get(siblingsOf(target.parentId)) ?? []
     if (zone === 'before') {
       onMove(source.id, target.parentId, target.id)
       return
@@ -161,23 +160,23 @@ export default function DocumentsPanel({
   // How many pages a delete would take with it. It is the tree's own answer, and the dialog has to
   // give it before somebody finds out afterwards.
   const countInside = (node: DocumentNode): number =>
-    (children.get(siblingsOf(homeOf(node), node.id)) ?? []).reduce(
+    (children.get(siblingsOf(node.id)) ?? []).reduce(
       (total, kid) => total + 1 + countInside(kid),
       0,
     )
 
   // A page's format is decided once, when it is made, so the new-page control has to ask before it
   // creates anything. Two items, because there are two answers.
-  const newMenu = (parentId: string | null, groupId: string | null) => [
+  const newMenu = (parentId: string | null) => [
     {
       label: t('docs.newMarkdown'),
       icon: <PlusIcon size={13} />,
-      onSelect: () => onNew(parentId, 'markdown', groupId),
+      onSelect: () => onNew(parentId, 'markdown'),
     },
     {
       label: t('docs.newHtml'),
       icon: <PlusIcon size={13} />,
-      onSelect: () => onNew(parentId, 'html', groupId),
+      onSelect: () => onNew(parentId, 'html'),
     },
   ]
 
@@ -226,19 +225,19 @@ export default function DocumentsPanel({
     })
   }
 
-  const draw = (home: string, parentId: string | null, depth: number): React.ReactNode => {
-    const nodes = children.get(siblingsOf(home, parentId)) ?? []
+  const draw = (parentId: string | null, depth: number): React.ReactNode => {
+    const nodes = children.get(siblingsOf(parentId)) ?? []
     return nodes.map((node) => {
-      const kids = children.get(siblingsOf(home, node.id)) ?? []
+      const kids = children.get(siblingsOf(node.id)) ?? []
       const shut = closed.has(node.id)
       const mark = drop?.id === node.id && !forbidden(node) ? drop.zone : null
       return (
         <div key={node.id}>
           <div
-            className={`doc-row${node.id === activeId ? ' doc-row-active' : ''}${
-              dragging?.id === node.id ? ' doc-row-dragging' : ''
-            }${mark ? ` doc-row-drop-${mark}` : ''}`}
-            style={{ paddingLeft: 4 + depth * 12 }}
+            className={`wb-row${node.id === activeId ? ' wb-row-on' : ''}${
+              dragging?.id === node.id ? ' wb-row-dragging' : ''
+            }${mark ? ` wb-row-drop-${mark}` : ''}`}
+            style={{ paddingLeft: depth * 13 }}
             draggable
             onDragStart={(event) => {
               event.dataTransfer.effectAllowed = 'move'
@@ -271,7 +270,7 @@ export default function DocumentsPanel({
             {kids.length > 0 ? (
               <button
                 type="button"
-                className="doc-twist"
+                className="wb-row-twist"
                 aria-label={shut ? t('docs.expand') : t('docs.collapse')}
                 aria-expanded={!shut}
                 onClick={() => toggle(node.id)}
@@ -279,14 +278,14 @@ export default function DocumentsPanel({
                 {shut ? <ChevronRightIcon size={14} /> : <ChevronDownIcon size={14} />}
               </button>
             ) : (
-              <span className="doc-twist" />
+              <span className="wb-row-twist" />
             )}
             <button
               type="button"
-              className="doc-row-main"
+              className="wb-row-main"
               onClick={() => onSelect(node.id)}
               onMouseEnter={(event) => {
-                const label = event.currentTarget.querySelector('.doc-row-title')
+                const label = event.currentTarget.querySelector('.wb-row-name')
                 // Only what was cut: a tooltip over a title nobody had to shorten is noise that
                 // teaches people to ignore tooltips.
                 if (!label || label.scrollWidth <= label.clientWidth + 1) return
@@ -305,14 +304,18 @@ export default function DocumentsPanel({
               onMouseLeave={() => setPeek(null)}
             >
               {node.format === 'html' ? <CodeIcon size={15} /> : <NotePenIcon size={15} />}
-              <span className="doc-row-title">{node.title || t('docs.untitled')}</span>
-              {/* A page anybody here may open is worth marking in the tree it sits in: it is the
-                  one property of a row that other people can act on. */}
-              {node.visibility === 'public' ? (
-                <span className="doc-row-public" title={t('docs.visibilityPublicHint')}>
-                  <EyeIcon size={12} />
+              <span className="wb-row-text">
+                <span className="wb-row-title">
+                  <span className="wb-row-name">{node.title || t('docs.untitled')}</span>
+                  {/* A page anybody here may open is worth marking in the tree it sits in: it is
+                      the one property of a row that other people can act on. */}
+                  {node.visibility === 'public' ? (
+                    <span className="wb-row-flag" title={t('docs.visibilityPublicHint')}>
+                      <EyeIcon size={12} />
+                    </span>
+                  ) : null}
                 </span>
-              ) : null}
+              </span>
             </button>
             {/* One menu for the row, not two icons: a title column already gives up width to the
                 twist and the mark, and a second control on hover re-cuts the text under the
@@ -323,7 +326,7 @@ export default function DocumentsPanel({
               panelClassName="doc-menu"
               side="right"
               items={[
-                ...newMenu(node.id, node.groupId ?? null),
+                ...newMenu(node.id),
                 ...homeMenu(node),
                 // Ending a page is its owner's decision, the same as taking it out of a group:
                 // writing one is the group's, and that is not the same thing.
@@ -340,7 +343,7 @@ export default function DocumentsPanel({
               ]}
             />
           </div>
-          {!shut && kids.length > 0 ? draw(home, node.id, depth + 1) : null}
+          {!shut && kids.length > 0 ? draw(node.id, depth + 1) : null}
         </div>
       )
     })
@@ -348,18 +351,18 @@ export default function DocumentsPanel({
 
   return (
     <>
-      <div className="wb-section-head">
-        <button type="button" className="wb-section-title" aria-expanded onClick={onCollapse}>
-          <span>{t('docs.title')}</span>
-          <ChevronDownIcon size={12} />
-        </button>
-        <Menu
-          label={t('docs.new')}
-          panelWidth={180}
-          trigger={<PlusIcon size={14} />}
-          items={newMenu(null, null)}
-        />
-      </div>
+      <PanelBar
+        label={t('docs.title')}
+        count={items.length}
+        action={
+          <Menu
+            label={t('docs.new')}
+            panelWidth={180}
+            trigger={<PlusIcon size={15} />}
+            items={newMenu(null)}
+          />
+        }
+      />
       {peek
         ? createPortal(
             <div
@@ -373,40 +376,12 @@ export default function DocumentsPanel({
             document.body,
           )
         : null}
-      <div className="wb-panel-scroll">
-        {loading ? <p className="wb-nav-empty">{t('docs.loading')}</p> : null}
-        {!loading ? (
-          <section className="doc-home">
-            <div className="doc-home-head">
-              <span className="doc-home-name">{t('docs.mine')}</span>
-              <Menu
-                label={t('docs.new')}
-                panelWidth={180}
-                trigger={<PlusIcon size={13} />}
-                items={newMenu(null, null)}
-              />
-            </div>
-            {draw('', null, 0)}
-          </section>
+      <div className="wb-pane-scroll">
+        {loading ? <p className="wb-pane-empty">{t('docs.loading')}</p> : null}
+        {!loading && items.length === 0 ? (
+          <p className="wb-pane-empty">{t('docs.empty')}</p>
         ) : null}
-        {/* A group is a tree of its own, not a label on somebody's list: this is the whole reason
-            pages belong to a group rather than to a person plus a share. */}
-        {!loading
-          ? groups.map((group) => (
-              <section className="doc-home" key={group.id}>
-                <div className="doc-home-head">
-                  <span className="doc-home-name">{group.name}</span>
-                  <Menu
-                    label={t('docs.new')}
-                    panelWidth={180}
-                    trigger={<PlusIcon size={13} />}
-                    items={newMenu(null, group.id)}
-                  />
-                </div>
-                {draw(group.id, null, 0)}
-              </section>
-            ))
-          : null}
+        {!loading ? <div className="doc-tree">{draw(null, 0)}</div> : null}
       </div>
       <Modal
         open={moving !== null}

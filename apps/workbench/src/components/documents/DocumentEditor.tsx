@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
-import { PhoneMenuButton } from '../../pages/shell/Shell'
+import { createPortal } from 'react-dom'
 import type { Document, DocumentFormat, DocumentVisibility } from '@console/types'
 import {
   CodeIcon,
@@ -53,12 +53,20 @@ const DRAFT_MS = 1200
 export default function DocumentEditor({
   id,
   onSaved,
+  headSlot,
   variant = 'page',
 }: {
   // The page's identity: a URL carries this, not the name it is called by, because a name only
   // means something inside one tree.
   id: string
   onSaved: (doc: Document) => void
+  // Where the tree this page sits in lives, on a phone: the page is the screen there, and the way
+  // back to the list is a step back rather than a drawer over the text. Absent in a panel, which
+  // already has a parent surface behind it.
+  // The row this page's title belongs to: the page hands out a slot at the head of its content, and
+  // the editor writes its title, its save state and its actions into it. Absent where the editor is
+  // the whole surface, and it then draws the row itself.
+  headSlot?: HTMLElement | null
   // Where the page is being shown, not what it is: `page` is the whole window, `panel` is the
   // column beside a conversation. It changes the chrome's padding and nothing else — how many
   // surfaces fit is measured, because a panel can be dragged and maximized.
@@ -525,11 +533,9 @@ export default function DocumentEditor({
     </Suspense>
   )
 
-  return (
-    <main className="wb-doc" data-variant={variant} ref={attachRoot}>
+  const head = (
       <header className="wb-doc-head" data-mode={mode}>
-        <PhoneMenuButton />
-        {/* What the page is, first: a page read as markup is a different kind of page, and the
+          {/* What the page is, first: a page read as markup is a different kind of page, and the
             icon that says which is the one the tree uses — at the size of the title it belongs to,
             not at the size of the timestamp beside it. */}
         <span
@@ -538,7 +544,7 @@ export default function DocumentEditor({
         >
           {format === 'html' ? <CodeIcon size={17} /> : <NotePenIcon size={17} />}
         </span>
-
+  
         {reading ? (
           <h1 className="wb-doc-read-title">{title || t('docs.untitled')}</h1>
         ) : (
@@ -595,7 +601,7 @@ export default function DocumentEditor({
                 ? t(stampKey, { when: relative(lastSavedAt) })
                 : ''}
         </span>
-
+  
         {/* Who may read it, as one eye: open is anybody here, closed is the people it belongs to.
             Its owner decides — and decides it here, in the room the page is published in: the page
             being shown is the page being opened up or closed off, while an editor holds a draft
@@ -634,13 +640,13 @@ export default function DocumentEditor({
             </span>
           ) : null
         ) : null}
-
+  
         {state === 'conflict' ? (
           <button type="button" className="btn btn-ghost" onClick={() => void reload()}>
             {t('docs.reload')}
           </button>
         ) : null}
-
+  
         {/* Stepping out of the editor keeps the draft; it only stops being the thing in front of
             you. It is a way out rather than a way to throw work away, so it stands beside the way to
             throw work away and says something different: one keeps what you typed, the other
@@ -656,7 +662,7 @@ export default function DocumentEditor({
             {t('docs.quitEditing')}
           </button>
         )}
-
+  
         {!writable || reading ? null : (
           <button
             type="button"
@@ -668,7 +674,7 @@ export default function DocumentEditor({
             {t('docs.discardDraft')}
           </button>
         )}
-
+  
         {/* Into the editor, from the room that shows what was published. The way back is 退出编辑,
             because leaving an editor is not the same act as entering one. A reader who cannot write
             has nowhere to be taken: the page opens in the reading room and that is the only room it
@@ -684,7 +690,7 @@ export default function DocumentEditor({
             {t('docs.modeEdit')}
           </button>
         ) : null}
-
+  
         {/* Publishing is the last thing in the row and the only filled button in it: it is the one
             action that changes the page everybody else reads, and the row ends where the hand does.
             An editor with no publish button in it would answer "can I publish this?" with silence;
@@ -702,6 +708,13 @@ export default function DocumentEditor({
           </button>
         )}
       </header>
+  )
+
+  return (
+    <>
+      {headSlot ? createPortal(head, headSlot) : null}
+      <main className="wb-doc" data-variant={variant} ref={attachRoot}>
+        {headSlot ? null : head}
 
       {/* The pane's notice band: everything the application has to say about this page, above the
           page and outside its scroller. A row here does not move with the text, does not sit inside
@@ -870,6 +883,7 @@ export default function DocumentEditor({
       </Modal>
 
     </main>
+    </>
   )
 }
 

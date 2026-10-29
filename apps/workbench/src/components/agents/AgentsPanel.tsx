@@ -1,21 +1,19 @@
 import { useMemo, useState } from 'react'
-import { Button, Spinner } from '@console/components/ui'
-import { ChevronDownIcon, PlusIcon, SearchIcon } from '@console/components/icons'
+import { Spinner } from '@console/components/ui'
+import { PlusIcon, SearchIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { localizedText } from '@console/lib/text'
 import type { Agent } from '@console/types'
+import { PanelBar, PanelSearch } from '../../pages/shell/Pane'
 import AgentGlyph from './AgentGlyph'
 
 interface Props {
-  /** Group names, so a row says which home the agent sits in rather than showing an id. */
-  homes: { id: string; name: string }[]
   items: Agent[]
   loading: boolean
   activeId: string | null
   creating: boolean
   onSelect: (id: string) => void
   onNew: () => void
-  onCollapse: () => void
 }
 
 /**
@@ -24,14 +22,12 @@ interface Props {
  * list while editing it is what LibreChat's sidebar-swap builder does that this does not.
  */
 export default function AgentsPanel({
-  homes,
   items,
   loading,
   activeId,
   creating,
   onSelect,
   onNew,
-  onCollapse,
 }: Props) {
   const { t, locale } = useI18n()
   const [search, setSearch] = useState('')
@@ -54,53 +50,38 @@ export default function AgentsPanel({
 
   return (
     <>
-      <div className="wb-section-head">
-        <button
-          type="button"
-          className="wb-section-title"
-          aria-expanded
-          onClick={onCollapse}
-        >
-          <span>{t('agents.title')}</span>
-          <ChevronDownIcon size={12} />
-        </button>
-        <button
-          type="button"
-          className="ag-panel-new"
-          aria-label={t('agents.new')}
-          title={t('agents.new')}
-          onClick={onNew}
-        >
-          <PlusIcon size={15} />
-        </button>
-      </div>
+      <PanelBar
+        label={t('agents.title')}
+        count={items.length}
+        action={
+          <button
+            type="button"
+            className="wb-pane-btn"
+            aria-label={t('agents.new')}
+            title={t('agents.new')}
+            onClick={onNew}
+          >
+            <PlusIcon size={15} />
+          </button>
+        }
+      />
 
-      <div className="ag-search">
-        <SearchIcon size={14} className="ag-search-icon" />
-        <input
-          className="ag-search-input"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder={t('agents.search')}
-          aria-label={t('agents.searchLabel')}
-        />
-      </div>
+      <PanelSearch
+        value={search}
+        onChange={setSearch}
+        placeholder={t('agents.search')}
+        icon={<SearchIcon size={14} />}
+      />
 
-      <div className="wb-panel-scroll ag-list">
+      <div className="wb-pane-scroll">
         {loading ? (
           <div className="wb-blank">
             <Spinner />
           </div>
         ) : items.length === 0 ? (
-          <div className="ag-list-empty">
-            <p className="ag-list-empty-title">{t('agents.emptyTitle')}</p>
-            <p className="ag-list-empty-text">{t('agents.emptyDescription')}</p>
-            <Button variant="secondary" size="sm" icon={<PlusIcon size={13} />} onClick={onNew}>
-              {t('agents.new')}
-            </Button>
-          </div>
+          <p className="wb-pane-empty">{t('agents.emptyTitle')}</p>
         ) : shown.length === 0 ? (
-          <p className="wb-nav-empty">{t('agents.emptyFiltered')}</p>
+          <p className="wb-pane-empty">{t('agents.emptyFiltered')}</p>
         ) : (
           shown.map((item) => {
             const active = creating ? false : item.id === activeId
@@ -116,11 +97,9 @@ export default function AgentsPanel({
               item.defaultLocale,
               locale,
             )
-            const home = item.groupId ? homes.find((one) => one.id === item.groupId) : null
+            // The home is not repeated on every row: the whole column is one space.
             const meta =
-              home
-                ? home.name
-                : item.access === 'shared'
+              item.access === 'shared'
                 ? t('agents.sharedBy', { name: item.ownerName ?? '' })
                 : item.access === 'platform'
                   ? t('agents.platformAgent')
@@ -129,21 +108,21 @@ export default function AgentsPanel({
               <button
                 key={item.id}
                 type="button"
-                className={`ag-row${active ? ' ag-row-active' : ''}`}
+                className={`wb-row${active ? ' wb-row-on' : ''}`}
                 onClick={() => onSelect(item.id)}
                 aria-current={active ? 'page' : undefined}
               >
-                <span className="ag-row-icon">
+                <span className="wb-row-icon">
                   <AgentGlyph icon={item.icon} size={16} />
                 </span>
-                <span className="ag-row-text">
-                  <span className="ag-row-title">
-                    <span className="ag-row-name">{name}</span>
+                <span className="wb-row-text">
+                  <span className="wb-row-title">
+                    <span className="wb-row-name">{name}</span>
                     {tag ? (
-                      <span className={`ag-row-tag ag-row-tag-${item.access}`}>{tag}</span>
+                      <span className={`wb-row-tag wb-row-tag-${item.access}`}>{tag}</span>
                     ) : null}
                   </span>
-                  <span className="ag-row-meta">{meta}</span>
+                  <span className="wb-row-meta">{meta}</span>
                 </span>
               </button>
             )
