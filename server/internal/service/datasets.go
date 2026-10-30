@@ -71,8 +71,7 @@ type DatasetInput struct {
 	DefaultLocale string `json:"defaultLocale"`
 	Enabled       *bool  `json:"enabled"`
 	Restricted    bool   `json:"restricted"`
-	// Origin is where this one is being described: `admin` for the platform's catalogue, which needs
-	// the capability that governs it; anything else is a workbench dataset, its maker's own.
+	// Origin 仅区分管理目录与工作台；所有来源都需要数据集创建能力。
 	Origin string `json:"origin"`
 	// GroupID files the dataset in a group, which is what the catalogue reads it by and whose
 	// conversations are offered it. Empty means personal: its maker's, and offered everywhere they
@@ -148,14 +147,12 @@ func (s *DatasetService) Get(ctx context.Context, id string) (*domain.Dataset, e
 
 func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 	in DatasetInput) (*domain.Dataset, error) {
-	// The workbench has its own axis: a dataset made there is its maker's own, and making one is
-	// not a platform act. The capability starts at the catalogue — describing a dataset for
-	// everybody is what `data:datasets:create` governs, and that is checked below, where the
-	// caller says which of the two it is making.
-	if in.Origin == "admin" {
-		if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsCreate); err != nil {
-			return nil, err
-		}
+	if actor == nil {
+		return nil, httpx.ErrForbidden
+	}
+	// 列、指标与来源声明都是授权政策，工作台来源也不能绕过管理能力。
+	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsCreate); err != nil {
+		return nil, err
 	}
 	// A new dataset has to say what it carries; an update may say nothing and mean "unchanged".
 	if in.Columns == nil || len(*in.Columns) == 0 {
@@ -195,21 +192,16 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 
 func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id string,
 	in UpdateDatasetInput) (*domain.Dataset, error) {
+	if actor == nil {
+		return nil, httpx.ErrForbidden
+	}
+	// 所有者身份不授予修改声明范围的能力，更新统一由管理能力控制。
+	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsUpdate); err != nil {
+		return nil, err
+	}
 	existing, err := s.store.GetDataset(ctx, id)
 	if err != nil {
 		return nil, translateDataset(err)
-	}
-	// A workbench dataset belongs to whoever made it: they may keep it up to date without holding
-	// the capability that governs the platform's own datasets. Its origin never changes, so a
-	// personal dataset cannot be turned into a grantable one by editing it.
-	owns, err := s.ownsWorkbenchDataset(ctx, existing, actor)
-	if err != nil {
-		return nil, err
-	}
-	if !owns {
-		if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsUpdate); err != nil {
-			return nil, err
-		}
 	}
 	write, err := s.resolve(ctx, in.DatasetInput)
 	if err != nil {
@@ -231,6 +223,9 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 
 func (s *DatasetService) Delete(ctx context.Context, actor *domain.User, id string,
 	expectedVersion int64) error {
+	if actor == nil {
+		return httpx.ErrForbidden
+	}
 	existing, err := s.store.GetDataset(ctx, id)
 	if err != nil {
 		return translateDataset(err)
@@ -255,6 +250,12 @@ func (s *DatasetService) Delete(ctx context.Context, actor *domain.User, id stri
 // stored, so a numeric `status_code` can be told it is not a quantity.
 func (s *DatasetService) Suggest(ctx context.Context, actor *domain.User,
 	in SuggestDatasetInput) ([]domain.DatasetColumn, error) {
+	if actor == nil {
+		return nil, httpx.ErrForbidden
+	}
+	if err := requireCapability(ctx, s.store, actor, domain.PermDataSourcesUpdate); err != nil {
+		return nil, err
+	}
 	item, err := s.store.GetDataSource(ctx, in.DataSourceID)
 	if err != nil {
 		return nil, err
@@ -326,6 +327,12 @@ const previewRows = 20
 // reading the columns proves the SQL parses, not that it returns what somebody meant.
 func (s *DatasetService) Preview(ctx context.Context, actor *domain.User,
 	in PreviewInput) (*domain.QueryResult, error) {
+	if actor == nil {
+		return nil, httpx.ErrForbidden
+	}
+	if err := requireCapability(ctx, s.store, actor, domain.PermDataSourcesUpdate); err != nil {
+		return nil, err
+	}
 	item, err := s.store.GetDataSource(ctx, in.DataSourceID)
 	if err != nil {
 		return nil, translateDataset(err)
@@ -478,8 +485,7 @@ func (s *DatasetService) bindConnection(ctx context.Context, datasourceID, creat
 	})
 }
 
-// ownsWorkbenchDataset reports whether this actor is the maker of a dataset that was built in a
-// conversation — the one case where looking after a dataset does not need the platform capability.
+// ownsWorkbenchDataset 用于工作台对象的删除授权；所有者不能据此修改声明政策。
 func (s *DatasetService) ownsWorkbenchDataset(ctx context.Context, item *domain.Dataset,
 	actor *domain.User) (bool, error) {
 	if item == nil || item.Origin != "workbench" || actor == nil {
@@ -844,6 +850,12 @@ func flagsThatFollow(column domain.DatasetColumn) domain.DatasetColumn {
 	// may not carry a condition is a column the platform stores and cannot ask about. An HLL and a
 	// percentile have no such question: a measure merges them into a number, and that is all.
 	if isState(column.DataType) {
+		// A state is never a value. A bitmap keeps one thing — it may be compared, because membership
+		// is the only question a set answers; an hll and a percentile keep nothing.
+		//
+		// None of them may be aggregated, and the row itself says so (`dataset_columns` refuses it):
+		// merging a set is a measure, not something a query writes. That is also why a cohort cannot
+		// be built in a join condition yet — see the note in the handler's docs.
 		column.Temporal, column.Dimension, column.Aggregatable = false, false, false
 		column.Format = []byte("{}")
 		if !isSet(column.DataType) {

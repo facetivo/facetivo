@@ -14,11 +14,13 @@
 package dialect
 
 import (
+	"encoding/hex"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/facetivo/facetivo/server/internal/datasource"
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -48,9 +50,8 @@ type Dialect struct {
 	Literal func(dataType, value string) (string, bool)
 	// Compare writes one comparison. Right is already a constant or an expression.
 	Compare func(left, op, right string) (string, bool)
-	// Call writes one function, given its arguments and their classifications. The types are here
-	// because the same name can be spelled differently for different arguments — `contains` is a
-	// bitmap in one place and an array in another, and the dialect is the only side that can tell.
+	// Call 只翻译已知平台标准函数；参数 SQL 与类型由编译核心提供，函数名称明确区分
+	// bitmap 与 array 等操作。方言不从属性表推导语义，也不放行未知的数据库函数。
 	Call func(name string, args, types []string) (string, bool)
 	// Quote writes a name so that no engine reads it as a word. Every identifier the platform writes
 	// goes through here, because a dataset may hold a column called `groups` — which is a keyword in
@@ -64,28 +65,49 @@ type Dialect struct {
 func quoteDouble(name string) string   { return `"` + name + `"` }
 func quoteBacktick(name string) string { return "`" + name + "`" }
 
-// standardCall writes the functions every dialect here spells the same way: a name, a comma and its
-// arguments. The exceptions — percentiles, membership, a distinct count in ClickHouse — are each
-// dialect's, and they say so by not falling through to here.
+// standardCall 只翻译各引擎同名的平台通用函数，不放行数据库原生函数名。
 func standardCall(name string, args []string) (string, bool) {
 	switch name {
 	case "count":
-		// `count(*)` is the standard spelling of "how many rows", and it takes no argument.
 		if len(args) == 0 {
 			return "count(*)", true
 		}
+		if len(args) != 1 {
+			return "", false
+		}
 		return "count(" + args[0] + ")", true
 	case "count_distinct":
+		if len(args) != 1 {
+			return "", false
+		}
 		return "count(distinct " + args[0] + ")", true
-	case "sum", "avg", "min", "max", "abs", "round",
-		"upper", "lower", "trim", "length", "concat", "coalesce", "substr":
-		return name + "(" + strings.Join(args, ", ") + ")", true
+	case "upper", "lower", "trim", "length", "abs", "sum", "avg", "min", "max":
+		if len(args) != 1 {
+			return "", false
+		}
+	case "round":
+		if len(args) != 2 {
+			return "", false
+		}
+	case "substr":
+		if len(args) != 3 {
+			return "", false
+		}
+	case "concat":
+		if len(args) == 0 {
+			return "", false
+		}
+	case "coalesce":
+		if len(args) < 2 {
+			return "", false
+		}
+	default:
+		return "", false
 	}
-	return "", false
+	return name + "(" + strings.Join(args, ", ") + ")", true
 }
 
-// standardLiteral writes a constant the way every engine here reads it: a number as itself, a truth
-// value spelled out, and everything else as a quoted string.
+// Explicit PostgreSQL escape strings do not depend on standard_conforming_strings.
 func standardLiteral(dataType, value string) (string, bool) {
 	switch dataType {
 	case datasource.TypeNumber:
@@ -96,7 +118,39 @@ func standardLiteral(dataType, value string) (string, bool) {
 		}
 		return value, true
 	}
+	if !utf8.ValidString(value) || strings.ContainsRune(value, 0) {
+		return "", false
+	}
+	if strings.Contains(value, "\\") {
+		return "E" + quote(strings.ReplaceAll(value, "\\", "\\\\")), true
+	}
 	return quote(value), true
+}
+
+// Encoding the bytes avoids SQL-mode-dependent backslash parsing on MySQL-family engines and CH.
+func encodedLiteral(dataType, value, decode string) (string, bool) {
+	if dataType == datasource.TypeNumber || dataType == datasource.TypeBoolean {
+		return standardLiteral(dataType, value)
+	}
+	if !utf8.ValidString(value) || strings.ContainsRune(value, 0) {
+		return "", false
+	}
+	if strings.ContainsAny(value, "\\\n\r\t\b\x1a") {
+		encoded := quote(hex.EncodeToString([]byte(value)))
+		if decode == "mysql" {
+			return "CONVERT(UNHEX(" + encoded + ") USING utf8mb4)", true
+		}
+		return "unhex(" + encoded + ")", true
+	}
+	return quote(value), true
+}
+
+func mysqlLiteral(dataType, value string) (string, bool) {
+	return encodedLiteral(dataType, value, "mysql")
+}
+
+func binaryStringLiteral(dataType, value string) (string, bool) {
+	return encodedLiteral(dataType, value, "unhex")
 }
 
 // Instant writes a moment the way a column of this kind holds one, in the zone its days are cut in.
@@ -233,8 +287,9 @@ type Asked struct {
 	// FromAlias is what the question called its own source. Empty is "no alias", which is what a
 	// single-source statement has always been.
 	FromAlias string
-	// Join is a second answer looked up from this one, if the question named one.
-	Join *Join
+	// Joins are the answers looked up from this one, in the order they were written: the statement is
+	// a chain, and each one may name what it read before it.
+	Joins []Join
 	// Where and Having are written already, parentheses included: an `OR` that lost its brackets to
 	// `AND`'s precedence is the quietest way to answer a different question.
 	Where  []string
@@ -255,8 +310,10 @@ type Base struct {
 	SQL    string
 }
 
-// Join is a second answer looked up from this one, on a condition that decides what to look up.
+// Join 按给定条件连接一个裸 dataset 或一个已经解析的派生查询。
 type Join struct {
+	// Base 与 Right 必须且只能设置一个；裸 dataset 不经过查询渲染或自动分组。
+	Base  *Base
 	Right *Asked
 	// Alias is what the joined answer is called in the statement, and what the question used to say
 	// which side a column came from.
@@ -296,17 +353,33 @@ func Render(asked Asked, written Dialect) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if asked.Join != nil {
-		right, err := Render(*asked.Join.Right, written)
+	for _, join := range asked.Joins {
+		if (join.Base == nil) == (join.Right == nil) {
+			return "", fmt.Errorf("JOIN 必须且只能设置 Base 或 Right 中的一个")
+		}
+		var right string
+		if join.Base != nil {
+			right, err = baseOf(*join.Base, join.Alias, written)
+		} else {
+			right, err = Render(*join.Right, written)
+			right = "(" + right + ") AS " + written.Quote(join.Alias)
+		}
 		if err != nil {
 			return "", err
 		}
 		kind := "LEFT"
-		if strings.EqualFold(asked.Join.Kind, domain.JoinInner) {
+		switch {
+		case strings.EqualFold(join.Kind, domain.JoinInner):
 			kind = "INNER"
+		case strings.EqualFold(join.Kind, domain.JoinCross):
+			// A cross join has no condition, and no engine accepts one: writing `ON` after it is a
+			// statement that does not run.
+			kind = "CROSS"
 		}
-		from += " " + kind + " JOIN (" + right + ") AS " + written.Quote(asked.Join.Alias) +
-			" ON " + asked.Join.On
+		from += " " + kind + " JOIN " + right
+		if join.On != "" {
+			from += " ON " + join.On
+		}
 	}
 	statement := "SELECT " + strings.Join(selects, ", ") + " FROM " + from
 	if len(asked.Where) > 0 {
@@ -338,6 +411,10 @@ func Render(asked Asked, written Dialect) (string, error) {
 	}
 	if asked.Offset > 0 {
 		statement += " OFFSET " + strconv.Itoa(asked.Offset)
+	}
+	if written.Name == "clickhouse" {
+		// Bound input names must not be substituted with same-level output aliases.
+		statement += " SETTINGS prefer_column_name_to_alias = 1"
 	}
 	return statement, nil
 }

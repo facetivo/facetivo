@@ -110,147 +110,59 @@ Inline, in every shape a model writes them: <span>a span</span> and<br>a break a
 
 MARKDOWN_REPLY += MATH_REPLY
 
-# A reply made of chart blocks. Each fence is a question about the example shop, so the
-# numbers are the ones the engines return, and one of them is deliberately not a chart — a
-# fence the renderer has to refuse is part of what a chart block is.
+# 正常图表使用标准 SQL 和同一 spec 契约；仅 CHART_BROKEN 刻意缺少值轴。
 CHART_LINE = """{
-  "dataset": "shop-orders-pg",
-  "question": {
-    "select": [
-      {"expr": {"kind": "column", "name": "ordered_on"}, "as": "ordered_day"},
-      {"expr": {"kind": "call", "fn": "sum", "args": [{"kind": "column", "name": "amount"}]},
-       "as": "revenue"}
-    ],
-    "group": [1],
-    "order": [{"expr": {"kind": "column", "name": "ordered_day"}}],
-    "limit": 30
-  },
+  "sql": "SELECT ordered_on AS ordered_day, SUM(amount) AS revenue FROM \\"shop-orders-pg\\" GROUP BY ordered_on ORDER BY ordered_day LIMIT 30",
+  "title": {"en": "Revenue by day"},
+  "labels": {"ordered_day": {"en": "Day"}, "revenue": {"en": "Revenue"}},
+  "defaultLocale": "en",
   "viz": {"type": "line", "x": "ordered_day", "y": "revenue"}
 }"""
 
-# A panel is named by its own header; this reply is not a panel, so only this one carries a title,
-# to show what a card with a name looks like.
 CHART_BAR = """{
-  "title": "Revenue by region",
-  "dataset": "shop-orders-pg",
-  "question": {
-    "select": [
-      {"expr": {"kind": "column", "name": "region"}, "as": "region"},
-      {"expr": {"kind": "call", "fn": "sum", "args": [{"kind": "column", "name": "amount"}]},
-       "as": "revenue"}
-    ],
-    "group": [1],
-    "order": [{"expr": {"kind": "column", "name": "revenue"}, "desc": true}],
-    "limit": 12
-  },
+  "sql": "SELECT region AS region, SUM(amount) AS revenue FROM \\"shop-orders-pg\\" GROUP BY region ORDER BY revenue DESC LIMIT 12",
+  "title": {"en": "Revenue by region"},
+  "labels": {"region": {"en": "Region"}, "revenue": {"en": "Revenue"}},
+  "defaultLocale": "en",
   "viz": {"type": "bar", "x": "region", "y": "revenue"}
 }"""
 
-# Three numbers, written as one row: the fence says they share a line, and each of them is still
-# its own card with its own answer.
+# 三个数字仍在同一行；span 是行内份额，第一张卡占两份。
 CHART_ROW = """{
   "row": [
     {"span": 2,
-     "dataset": "shop-orders-pg",
-     "question": {"select": [{"expr": {"kind": "call", "fn": "count",
-                                       "args": [{"kind": "column", "name": "order_id"}]},
-                              "as": "orders"}]},
+     "sql": "SELECT COUNT(order_id) AS orders FROM \\"shop-orders-pg\\"",
+     "title": {"en": "Orders"},
+     "labels": {"orders": {"en": "Orders"}},
+     "defaultLocale": "en",
      "viz": {"type": "number"}},
-    {"dataset": "shop-orders-pg",
-     "question": {"select": [{"expr": {"kind": "call", "fn": "count_distinct",
-                                       "args": [{"kind": "column", "name": "customer"}]},
-                              "as": "customers"}]},
+    {"sql": "SELECT COUNT(DISTINCT customer) AS customers FROM \\"shop-orders-pg\\"",
+     "title": {"en": "Customers"},
+     "labels": {"customers": {"en": "Customers"}},
+     "defaultLocale": "en",
      "viz": {"type": "number"}},
-    {"dataset": "shop-orders-pg",
-     "question": {"select": [{"expr": {"kind": "call", "fn": "sum",
-                                       "args": [{"kind": "column", "name": "quantity"}]},
-                              "as": "units"}]},
+    {"sql": "SELECT SUM(quantity) AS units FROM \\"shop-orders-pg\\"",
+     "title": {"en": "Units"},
+     "labels": {"units": {"en": "Units"}},
+     "defaultLocale": "en",
      "viz": {"type": "number"}}
   ]
 }"""
 
-CHART_LINE = """{
-  "dataset": "shop-orders-pg",
-  "question": {
-    "select": [
-      {"expr": {"kind": "column", "name": "ordered_on"}, "as": "ordered_day"},
-      {"expr": {"kind": "call", "fn": "sum", "args": [{"kind": "column", "name": "amount"}]},
-       "as": "revenue"}
-    ],
-    "group": [1],
-    "order": [{"expr": {"kind": "column", "name": "ordered_day"}}],
-    "limit": 30
-  },
-  "viz": {"type": "line", "x": "ordered_day", "y": "revenue"}
-}"""
-
-# A panel is named by its own header; this reply is not a panel, so only this one carries a title,
-# to show what a card with a name looks like.
-CHART_BAR = """{
-  "title": "Revenue by region",
-  "dataset": "shop-orders-pg",
-  "question": {
-    "select": [
-      {"expr": {"kind": "column", "name": "region"}, "as": "region"},
-      {"expr": {"kind": "call", "fn": "sum", "args": [{"kind": "column", "name": "amount"}]},
-       "as": "revenue"}
-    ],
-    "group": [1],
-    "order": [{"expr": {"kind": "column", "name": "revenue"}, "desc": true}],
-    "limit": 12
-  },
-  "viz": {"type": "bar", "x": "region", "y": "revenue"}
-}"""
-
-# Three numbers, written as three fences in a row: the reply does not ask for a layout, so the
-# row is what consecutive small blocks do on their own.
-CHART_ORDERS = """{
-  "dataset": "shop-orders-pg",
-  "question": {
-    "select": [{"expr": {"kind": "call", "fn": "count",
-                         "args": [{"kind": "column", "name": "order_id"}]}, "as": "orders"}]
-  },
-  "viz": {"type": "number"}
-}"""
-
-CHART_CUSTOMERS = """{
-  "dataset": "shop-orders-pg",
-  "question": {
-    "select": [{"expr": {"kind": "call", "fn": "count_distinct",
-                         "args": [{"kind": "column", "name": "customer"}]}, "as": "customers"}]
-  },
-  "viz": {"type": "number"}
-}"""
-
-# `span` is how many twelfths of the column the block takes, so this one is twice as wide as the
-# two beside it and the row comes out exactly full.
-CHART_QUANTITY = """{
-  "span": 6,
-  "dataset": "shop-orders-pg",
-  "question": {
-    "select": [{"expr": {"kind": "call", "fn": "sum",
-                         "args": [{"kind": "column", "name": "quantity"}]}, "as": "units"}]
-  },
-  "viz": {"type": "number"}
-}"""
-
 CHART_TABLE = """{
-  "dataset": "shop-orders-pg",
-  "question": {
-    "select": [
-      {"expr": {"kind": "column", "name": "channel"}, "as": "channel"},
-      {"expr": {"kind": "call", "fn": "count", "args": [{"kind": "column", "name": "order_id"}]},
-       "as": "orders"}
-    ],
-    "group": [1],
-    "order": [{"expr": {"kind": "column", "name": "orders"}, "desc": true}]
-  }
+  "sql": "SELECT channel AS channel, COUNT(order_id) AS orders FROM \\"shop-orders-pg\\" GROUP BY channel ORDER BY orders DESC",
+  "title": {"en": "Orders per channel"},
+  "labels": {"channel": {"en": "Channel"}, "orders": {"en": "Orders"}},
+  "defaultLocale": "en",
+  "viz": {"type": "table"}
 }"""
 
-# No `y`: a line without a value column is the mistake a model makes most often.
+# 刻意保留缺少 viz.y 的非法 spec，SQL 和其他字段仍然合法。
 CHART_BROKEN = """{
-  "dataset": "shop-orders-pg",
-  "question": {"select": [{"expr": {"kind": "column", "name": "ordered_on"}, "as": "d"}]},
+  "sql": "SELECT ordered_on AS d FROM \\"shop-orders-pg\\"",
+  "title": {"en": "Broken line"},
+  "labels": {"d": {"en": "Day"}},
+  "defaultLocale": "en",
   "viz": {"type": "line", "x": "d"}
 }"""
 

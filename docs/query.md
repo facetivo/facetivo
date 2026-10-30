@@ -39,13 +39,11 @@ Three callers share it, and that is the point of describing it as one thing:
   holds the driver, the dialect and the pool.
 - **An account that may only read.** `GRANT SELECT` and nothing else. Read-only is the database's
   own privilege system, and a statement it refuses comes back as its refusal.
-- **A grant**, when the connection is restricted. One axis, not two: `restricted` off means the
-  connection is open to anybody signed in; on, and the only way in is a grant to a person or to a
-  group they belong to. A role would be the wrong place to say it — a role is a set of capabilities,
-  not a list of databases, and expressing "these four people may ask sales" with roles would mean
-  one role per connection. One switch covers both surfaces — a run reaching it through a tool, and a person
-  typing in the workbench: both are "querying through this connection", and two switches would be
-  two answers to that question.
+- **Management capability** for raw SQL, arbitrary-source preview and introspection:
+  `data:datasources:update`. Ordinary dataset readers cannot reach raw rows by switching tools.
+- **A connection grant**, in addition to capability, when the connection is restricted. Grants go
+  to a person or a group and select which databases that manager may read. An unrestricted connection
+  does not remove the management capability check. Tool and direct-service paths use the same gate.
 - **A way to find out which connections exist.** `datasource_list`, not a list in the prompt. A
   model cannot ask about a database it has never heard of, but the set changes when somebody adds a
   connection rather than when a conversation turns — so the prompt says how to ask, and the answer
@@ -83,11 +81,12 @@ for.
 Every call leaves a `queries` row, with `source` saying whether it was `agent`, `user` or
 `schema`. A refused statement leaves a row too.
 
-Who may query is decided in one place: `datasource_grants`, for the connections a restricted one
-admits. A connection that is not restricted is open to anybody signed in. A grant goes to a person or to a
-group, is read back with names rather than uuids, and replaces the whole list rather than being
-added to and removed from — a page showing four names and a request saying "these four" is one
-decision.
+Raw querying requires data-source management capability, then `datasource_grants` when restricted.
+Dataset readers instead use the checked dataset compiler, which validates reachable datasets and
+field uses before rendering SQL; it never hands arbitrary text to the raw connection path.
+A grant goes to a person or group, is read back with names rather than UUIDs, and replaces the whole
+list rather than being added to and removed from — a page showing four names and a request saying
+"these four" is one decision.
 
 The console draws both: a switch in the connection dialog, and under it the list of people and
 groups, read and written through `GET`/`PUT /api/datasources/{id}/grants`. The workbench editor for

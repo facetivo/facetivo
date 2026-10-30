@@ -10,7 +10,7 @@
 // somebody made, not something a layout algorithm should guess.
 
 import { parse as parseYaml } from 'yaml'
-import { selectionKeys, type Localized } from './text'
+import type { Localized } from './text'
 
 export type ChartKind = 'table' | 'number' | 'line' | 'bar'
 
@@ -24,18 +24,20 @@ export interface ChartViz {
 
 /** One answer, drawn. It is a card: its own question, its own header, its own refresh. */
 export interface ChartPanel {
-  /** The slug of the dataset the question is asked of. */
-  dataset: string
-  /** A `domain.Question` without its `from`: the dataset is named once, above. */
-  question: Record<string, unknown>
-  viz: ChartViz
   /**
-   * What to print over a column, by the key the answer carries it under.
-   *
-   * A dataset column already has a display name, and a panel that uses it needs nothing here. This
-   * is for the keys the dataset cannot name — a computed `sum(amount)`, a band, a literal — where
-   * the alternative would be `revenue` or `expr_1` printed over a number.
+   * The question, as SQL. A panel is a statement and how to draw its answer: the statement names its
+   * own dataset, so there is no second field saying which one, and no tree to keep in step with it.
    */
+  sql: string
+  /**
+   * The language a label that has no line in the reader's own falls back to.
+   *
+   * A panel is text somebody wrote, so it has no dataset to inherit a default from; without this the
+   * fallback is `en`, and a panel written in one language prints that language to everybody.
+   */
+  defaultLocale?: string
+  viz: ChartViz
+  /** 按 SQL 答案列名指定表头；未提供标签时直接显示答案列名，不继承 dataset 显示名。 */
   labels?: Record<string, Localized>
   /**
    * What the panel is called. A reply has a title already — the sentence above the fence — so
@@ -72,7 +74,7 @@ export function parseChartSpec(source: string): ChartParse {
     return { ok: false, problem: describeSyntax(error) }
   }
   if (!isObject(value)) {
-    return { ok: false, problem: 'a spec is a mapping: a dataset, a question and how to draw it' }
+    return { ok: false, problem: 'a spec is a mapping: a SQL statement and how to draw its answer' }
   }
 
   if (value.row !== undefined) return parseRow(value.row)
@@ -105,27 +107,20 @@ function parsePanel(
 ): { panel: ChartPanel } | { problem: string } {
   if (!isObject(value)) return { problem: `${where}a panel is a JSON object` }
 
-  const dataset = value.dataset
-  if (typeof dataset !== 'string' || dataset.trim() === '') {
-    return {
-      problem: `${where}\`dataset\` is the slug of a dataset, as \`dataset_list\` returned it`,
-    }
+  const sql = value.sql
+  if (typeof sql !== 'string' || sql.trim() === '') {
+    return { problem: `${where}\`sql\` is the statement to ask, over a dataset by slug` }
   }
 
-  const question = value.question
-  if (!isObject(question)) {
-    return { problem: `${where}\`question\` is the question to ask, written as an object` }
-  }
-
-  // What the answer will carry, as far as the question says. A name is checked against these
-  // rather than against the answer, because the fence is read before any database is asked
-  // anything: a typo is a sentence now, not a card that fails to draw later.
-  const keys = selectionKeys(question)
-
-  const viz = readViz(value.viz, keys, where)
+  // SQL 答案返回前不校验列名引用。未知 labels 不影响表头；viz 缺列或无可绘制数值时，
+  // 由 ChartCard 根据实际答案显示运行时错误。这里只校验配置类型和必填字段。
+  const viz = readViz(value.viz, where)
   if ('problem' in viz) return { problem: viz.problem }
 
-  const labels = readLabels(value.labels, keys, where)
+  const locale = readLocale(value.defaultLocale, where)
+  if ('problem' in locale) return { problem: locale.problem }
+
+  const labels = readLabels(value.labels, where)
   if ('problem' in labels) return { problem: labels.problem }
 
   const title = readTitle(value.title, where)
@@ -136,8 +131,8 @@ function parsePanel(
 
   return {
     panel: {
-      dataset: dataset.trim(),
-      question,
+      sql: sql.trim(),
+      defaultLocale: locale.defaultLocale,
       viz: viz.viz,
       labels: labels.labels,
       title: title.text,
@@ -146,10 +141,21 @@ function parsePanel(
   }
 }
 
+// readLocale is the language this panel falls back to when its labels have no line in the reader's.
+//
+// It is the panel's own fact, not the dataset's: a statement read here names no dataset at parse time,
+// so the only default it can have is one it says itself.
+function readLocale(value: unknown, where: string): { defaultLocale?: string } | { problem: string } {
+  if (value === undefined) return {}
+  if (typeof value !== 'string' || !TAG.test(value.trim())) {
+    return { problem: `${where}defaultLocale is a language tag: en, zh or zh-CN` }
+  }
+  return { defaultLocale: value.trim() }
+}
+
 // Left out is a table: the answer a number arrived in, before anybody decided how to draw it.
 function readViz(
   value: unknown,
-  keys: string[],
   where: string,
 ): { viz: ChartViz } | { problem: string } {
   if (value === undefined) return { viz: { kind: 'table' } }
@@ -161,9 +167,9 @@ function readViz(
   }
   const chart = (kind ?? 'table') as ChartKind
 
-  const x = readKey(value.x, keys)
+  const x = readKey(value.x)
   if ('problem' in x) return { problem: `${where}\`viz.x\` ${x.problem}` }
-  const y = readKey(value.y, keys)
+  const y = readKey(value.y)
   if ('problem' in y) return { problem: `${where}\`viz.y\` ${y.problem}` }
 
   if ((chart === 'line' || chart === 'bar') && (!x.name || !y.name)) {
@@ -174,38 +180,27 @@ function readViz(
   return { viz: { kind: chart, x: x.name, y: y.name } }
 }
 
-// A drawing names a key, not a column: what it reads has to be one of the things the answer carries,
-// which is what `select[i].key` says.
-function readKey(value: unknown, keys: string[]): { name?: string } | { problem: string } {
+// viz 引用 SQL 答案的列名；这里保留字符串类型检查，是否存在由实际答案决定。
+function readKey(value: unknown): { name?: string } | { problem: string } {
   if (value === undefined) return {}
-  if (typeof value !== 'string') return { problem: 'is the key of a selection, as a string' }
-  if (keys.length > 0 && !keys.includes(value)) {
-    return { problem: `is not a key in \`select\`: ${keys.join(', ')}` }
-  }
+  if (typeof value !== 'string') return { problem: 'is a column key in the SQL answer, as a string' }
   return { name: value }
 }
 
-// One header per key the dataset cannot name itself. The keys are checked against the question, so
-// a label for something the answer does not carry is a sentence rather than a line nobody sees.
+// 标签按答案列名读取，不静态校验列名引用；未知列名仍按相同规则校验标签类型。
 function readLabels(
   value: unknown,
-  keys: string[],
   where: string,
 ): { labels?: Record<string, Localized> } | { problem: string } {
   if (value === undefined) return {}
   if (!isObject(value)) {
     return {
-      problem: `${where}\`labels\` maps a key in \`select\` to the text printed over it`,
+      problem: `${where}\`labels\` maps a column key in the SQL answer to the text printed over it`,
     }
   }
 
   const labels: Record<string, Localized> = {}
   for (const [key, raw] of Object.entries(value)) {
-    if (keys.length > 0 && !keys.includes(key)) {
-      return {
-        problem: `${where}\`labels.${key}\` is not a key in \`select\`: ${keys.join(', ')}`,
-      }
-    }
     const text = readLocalized(raw, `\`labels.${key}\``, where)
     if ('problem' in text) return { problem: text.problem }
     if (text.text !== undefined) labels[key] = text.text

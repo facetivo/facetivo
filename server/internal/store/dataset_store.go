@@ -251,26 +251,35 @@ func datasetListWhere(p DatasetListParams) (string, []any) {
 // queries rather than a join because they are two shapes, and a joined cross product would need
 // de-duplicating by hand.
 func (s *Store) GetDataset(ctx context.Context, id string) (*domain.Dataset, error) {
-	row := s.db.QueryRowContext(ctx,
+	// Storage location and field permissions must come from the same committed definition.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("begin dataset snapshot: %w", err)
+	}
+	defer tx.Rollback()
+	row := tx.QueryRowContext(ctx,
 		`SELECT `+datasetColumns+` FROM datasets d JOIN datasources s ON s.id = d.datasource_id
 		 WHERE d.id = $1`, id)
 	item, err := scanDataset(row)
 	if err != nil {
 		return nil, err
 	}
-	if item.Columns, err = s.datasetColumns(ctx, id); err != nil {
+	if item.Columns, err = datasetColumnsIn(ctx, tx, id); err != nil {
 		return nil, err
 	}
-	if item.Measures, err = s.datasetMeasures(ctx, id); err != nil {
+	if item.Measures, err = datasetMeasuresIn(ctx, tx, id); err != nil {
 		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit dataset snapshot: %w", err)
 	}
 	return item, nil
 }
 
-func (s *Store) datasetColumns(ctx context.Context, id string) ([]domain.DatasetColumn, error) {
-	rows, err := s.db.QueryContext(ctx, `
+func datasetColumnsIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.DatasetColumn, error) {
+	rows, err := tx.QueryContext(ctx, `
 		SELECT name, native_type, data_type, expression, is_temporal, is_filterable, is_dimension,
-			is_aggregatable, format, description, labels, tags, position
+			is_aggregatable, is_joinable, format, description, labels, tags, position
 		FROM dataset_columns WHERE dataset_id = $1 ORDER BY position, name`, id)
 	if err != nil {
 		return nil, fmt.Errorf("list dataset columns: %w", err)
@@ -288,7 +297,7 @@ func (s *Store) datasetColumns(ctx context.Context, id string) ([]domain.Dataset
 		)
 		if err := rows.Scan(&column.Name, &column.NativeType, &column.DataType,
 			&column.Expression, &column.Temporal, &column.Filterable, &column.Dimension,
-			&column.Aggregatable, &format, &description, &labels, &tags,
+			&column.Aggregatable, &column.Joinable, &format, &description, &labels, &tags,
 			&column.Position); err != nil {
 			return nil, fmt.Errorf("scan dataset column: %w", err)
 		}
@@ -304,8 +313,8 @@ func (s *Store) datasetColumns(ctx context.Context, id string) ([]domain.Dataset
 	return columns, rows.Err()
 }
 
-func (s *Store) datasetMeasures(ctx context.Context, id string) ([]domain.DatasetMeasure, error) {
-	rows, err := s.db.QueryContext(ctx, `
+func datasetMeasuresIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.DatasetMeasure, error) {
+	rows, err := tx.QueryContext(ctx, `
 		SELECT name, expression, description, labels, tags, position
 		FROM dataset_measures WHERE dataset_id = $1 ORDER BY position, name`, id)
 	if err != nil {
@@ -512,11 +521,11 @@ func writeDatasetChildren(ctx context.Context, tx *sql.Tx, id string, in Dataset
 	for position, column := range columns {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO dataset_columns (dataset_id, name, native_type, data_type, expression,
-				is_temporal, is_filterable, is_dimension, is_aggregatable, format, description,
-				labels, tags, position)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+				is_temporal, is_filterable, is_dimension, is_aggregatable, is_joinable, format,
+				description, labels, tags, position)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
 			id, column.Name, column.NativeType, column.DataType, column.Expression, column.Temporal,
-			column.Filterable, column.Dimension, column.Aggregatable, formatOf(column),
+			column.Filterable, column.Dimension, column.Aggregatable, column.Joinable, formatOf(column),
 			contentOf(column.Description), contentOf(column.Labels), tagsOf(column.Tags),
 			position); err != nil {
 			return fmt.Errorf("write dataset column %s: %w", column.Name, err)

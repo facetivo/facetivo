@@ -99,13 +99,10 @@ may query, and take the slug from it. Then:
 - These are databases this platform does not own, and the connection carries read-only
   credentials: a statement that writes comes back as the database's refusal. Read that as the
   answer rather than rewriting the statement.
-- A dataset over the same rows is the narrower door, and the number it returns is one somebody
-  described while this one is one nobody checked. When a question belongs to a dataset and the
-  dataset will not answer it — a column it does not show, a number it does not declare, a rule that
-  refuses you — say what is missing and ask. Writing the same question here instead is a decision
-  about somebody else's data, so it is theirs to make: ask first, and say what the dataset could not
-  do. The answer to "may I go around it" is worth a turn; a number from the wrong door is worth
-  nothing.`
+- Raw querying and introspection require explicit data-source management capability plus any
+  restricted connection grant. Ordinary readers use dataset_ask and its checked field declarations.
+  A refused dataset query is not permission to query its source or approve a new dataset; explain
+  the missing authorization instead of trying another data access path.`
 
 // DataSourceTools is the data domain as a provider: one way to look at the shape of a connection
 // and one way to read from it.

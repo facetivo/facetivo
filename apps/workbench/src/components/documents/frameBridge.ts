@@ -78,8 +78,11 @@ export const FRAME_BRIDGE = `
 
   window.facetivo = {
     version: 1,
-    // ask('shop-orders-pg', { select: [...] }, { label: 'region filter' })
+    // ask('select region, count(*) from "shop-orders-pg" group by 1', { label: 'region filter' })
     //   -> Promise<{ columns, rows, rowCount, truncated, elapsedMs }>
+    //
+    // A statement, not a tree: it names the dataset it reads, so a page says one thing instead of
+    // two that have to agree.
     //
     // The third argument names what is being read — the control, the card, the table. It travels
     // nowhere on success; when the ask is refused it is what turns "the page could not read its
@@ -92,7 +95,7 @@ export const FRAME_BRIDGE = `
     // A moving series is a question with its dates written in it. There is no window beside the
     // question: two dates are two conditions, and the answer cache is what makes a second read of
     // the same span cheap.
-    ask: function (dataset, question, options) {
+    ask: function (sql, options) {
       return new Promise(function (resolve, reject) {
         var id = 'a' + ++seq;
         var ms = TIMEOUT_DEFAULT;
@@ -112,7 +115,7 @@ export const FRAME_BRIDGE = `
           }, ms)
         };
         var label = options && typeof options.label === 'string' ? options.label : '';
-        var item = { type: 'ask', id: id, dataset: dataset, question: question, label: label };
+        var item = { type: 'ask', id: id, sql: String(sql), label: label };
         if (port) port.postMessage(item);
         else queue.push(item);
       });
@@ -129,8 +132,7 @@ const LABEL_LIMIT = 120
 interface AskMessage {
   type: 'ask'
   id: string
-  dataset: string
-  question: Record<string, unknown>
+  sql: string
   /** What the page calls the thing it is reading. Page-authored, and capped before it is used. */
   label?: string
 }
@@ -140,18 +142,13 @@ function isAsk(value: unknown): value is AskMessage {
   const message = value as Partial<AskMessage>
   return message.type === 'ask' &&
     typeof message.id === 'string' &&
-    typeof message.dataset === 'string' &&
-    typeof message.question === 'object' &&
-    message.question !== null
+    typeof message.sql === 'string' &&
+    message.sql.trim() !== ''
 }
 
 export function openBridge(
   frame: HTMLIFrameElement,
-  ask: (
-    dataset: string,
-    question: Record<string, unknown>,
-    label: string,
-  ) => Promise<FrameAnswer>,
+  ask: (sql: string, label: string) => Promise<FrameAnswer>,
 ): () => void {
   const channel = new MessageChannel()
   const port = channel.port1
@@ -162,7 +159,7 @@ export function openBridge(
     const label = typeof message.label === 'string' ? message.label.slice(0, LABEL_LIMIT) : ''
     void (async () => {
       try {
-        const answer = await ask(message.dataset, message.question, label)
+        const answer = await ask(message.sql, label)
         port.postMessage({ type: 'answer', id: message.id, ok: true, answer })
       } catch (error) {
         const failure = error as { code?: string; message?: string; fields?: Record<string, string> }

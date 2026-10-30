@@ -32,6 +32,7 @@ const typeLabel = (dataType: string): TypeLabel =>
 const FLAGS = [
   { key: 'temporal', label: 'datasets.flagTemporal' },
   { key: 'filterable', label: 'datasets.flagFilterable' },
+  { key: 'joinable', label: 'datasets.flagJoinable' },
   { key: 'dimension', label: 'datasets.flagDimension' },
   { key: 'aggregatable', label: 'datasets.flagAggregatable' },
 ] as const
@@ -105,15 +106,14 @@ type Row = DatasetColumn & { derived?: boolean }
 /**
  * A dataset's columns.
  *
- * The row is the summary — name, type, four flags — and a row opens to show what the summary cannot
- * say: the expression it is computed by, the tags a reader browses by, the description, and how it
- * stores a time. Inline rather than behind a second window, because the detail is about the row it
- * sits under.
+ * 行摘要包含名称、类型和五个标志；展开后显示计算表达式、标签、描述和时间格式。
+ * 详情紧随对应行，连接键声明始终独立，不受时间标志隐含开启。
  */
 export function ColumnTable({
   columns,
   expanded,
   reading,
+  canReadSource,
   contentLocale,
   defaultLocale,
   onChange,
@@ -126,6 +126,7 @@ export function ColumnTable({
   columns: Row[]
   expanded: number | null
   reading: boolean
+  canReadSource: boolean
   contentLocale: Locale
   defaultLocale: Locale
   onChange: (index: number, patch: Partial<DatasetColumn>) => void
@@ -142,7 +143,13 @@ export function ColumnTable({
       <div className="dataset-toolbar">
         <span className="muted">{columns.length === 0 ? t('datasets.readHint') : null}</span>
         <span className="dataset-toolbar-actions">
-          <Button variant="ghost" size="sm" loading={reading} onClick={onRead}>
+          <Button
+            variant="ghost"
+            size="sm"
+            loading={reading}
+            disabled={!canReadSource}
+            onClick={onRead}
+          >
             {reading ? t('datasets.readingColumns') : t('datasets.readColumns')}
           </Button>
         </span>
@@ -217,10 +224,11 @@ export function ColumnTable({
                     </td>
                     {FLAGS.map((flag) => {
                       const isTime = flag.key === 'temporal'
-                      const locked = isTime ? impliedTime : column.temporal
+                      const impliedByTime = flag.key !== 'joinable' && !isTime && column.temporal
+                      const locked = isTime ? impliedTime : impliedByTime
                       const on = isTime
                         ? column.temporal || impliedTime
-                        : column[flag.key] || column.temporal
+                        : Boolean(column[flag.key]) || impliedByTime
                       return (
                         <td key={flag.key} className="col-flag">
                           <input
@@ -232,7 +240,7 @@ export function ColumnTable({
                             title={
                               isTime && impliedTime
                                 ? t('datasets.temporalByType')
-                                : column.temporal && !isTime
+                                : impliedByTime
                                   ? t('datasets.temporalImplies')
                                   : undefined
                             }

@@ -19,8 +19,8 @@ import { PageHead } from '../shell/Pane'
  * dataset, or the platform opens one to everybody. Within a space that is the only distinction a
  * reader has to make, which is why the three-way ownership switch the page used to carry is gone.
  *
- * Read-only on purpose: this page is the catalogue, and a dataset is described where it is made — in
- * the console by an engineer, or in a run by whoever needs one.
+ * 数据集声明的创建和修改要求对应的平台能力；普通读者仍可打开只读详情。
+ * 删除遵循独立的 own/delete 规则，不从编辑权限推导。
  */
 export function DatasetsPage() {
   const { t } = useI18n()
@@ -72,13 +72,14 @@ export function DatasetsPage() {
   }, [listQuery.data, filter, homeKey, space.personal])
 
   const open = [...filed, ...shared].find((one) => one.id === openID) ?? null
-  // Being able to ask a dataset is not being able to change it. What the reader may do is decided per
-  // row and the same way the server decides it: a dataset made here in the workbench is its maker's,
-  // and everything else — the platform's own, and anything granted to a person or a group — needs the
-  // capability that governs the platform's catalogue. A grant is a read.
-  const canManage = (one: Dataset) =>
-    (one.origin === 'workbench' && one.createdBy === user?.id) || can('data:datasets:update')
-  const managing = open ? canManage(open) : false
+  // 所有者也不能绕过声明管理能力；删除保留后端既有的所有者/组成员或 delete 规则。
+  const canEdit = can('data:datasets:update')
+  const canDelete = (one: Dataset) =>
+    can('data:datasets:delete') ||
+    (one.origin === 'workbench' &&
+      (one.createdBy === user?.id ||
+        Boolean(one.groupId && space.groups.some((group) => group.id === one.groupId))))
+  const managing = Boolean(open) && canEdit
   // The list carries what a row needs; the dialog needs the columns, the measures and the bounds.
   const detailQuery = useQuery({
     queryKey: ['dataset', open?.id],
@@ -119,7 +120,7 @@ export function DatasetsPage() {
                   ? t('datasets.originWorkbench')
                   : t('datasets.originAdmin')}
               </span>
-              {canManage(dataset) ? null : (
+              {canEdit ? null : (
                 <span className="access-chip">{t('datasets.readOnly')}</span>
               )}
             </span>
@@ -153,12 +154,12 @@ export function DatasetsPage() {
             onChange={(event) => setFilter(event.target.value)}
           />
         </label>
-        {/* A dataset made here is the maker's own, so making one is not a capability: the workbench
-            axis is ownership, and the catalogue's `datasets:create` starts in the console. */}
+        {/* 工作台创建声明与控制台一样要求 create，不以所有者身份绕过。 */}
         <Button
           variant="primary"
           size="sm"
           icon={<PlusIcon size={14} />}
+          disabled={!can('data:datasets:create')}
           onClick={() => setCreating(true)}
         >
           {t('datasets.new')}
@@ -213,7 +214,18 @@ export function DatasetsPage() {
         }
         footer={
           <>
-            <span />
+            {open && canDelete(open) ? (
+              <Button
+                variant="ghost"
+                className="btn-danger-text"
+                onClick={() => {
+                  setOpenID(null)
+                  setDeleting(open)
+                }}
+              >
+                {t('common.delete')}
+              </Button>
+            ) : <span />}
             <Button variant="ghost" onClick={() => setOpenID(null)}>
               {t('common.close')}
             </Button>
@@ -334,11 +346,12 @@ export function DatasetsPage() {
         ) : null}
       </Modal>
 
-      {/* The same dialog the console opens, with nothing read-only about it: describing a dataset is
-          how one comes to exist, and the catalogue is where a person notices none exists. */}
+      {/* 页面显式传入创建/更新和独立删除能力；没有更新能力的读者保留上面的只读详情。 */}
       <DatasetEditor
         open={creating || Boolean(editing)}
         dataset={editing}
+        canWrite={editing ? canEdit : can('data:datasets:create')}
+        canDelete={editing ? canDelete(editing) : false}
         sources={sourcesQuery.data?.items ?? []}
         home={homeKey}
         onClose={() => {
@@ -353,6 +366,7 @@ export function DatasetsPage() {
           void queryClient.invalidateQueries({ queryKey: ['dataset'] })
         }}
         onDelete={(target) => {
+          if (!canDelete(target)) return
           setEditing(null)
           setDeleting(target)
         }}
@@ -373,8 +387,9 @@ export function DatasetsPage() {
             <Button
               variant="primary"
               className="btn-danger"
+              disabled={!deleting || !canDelete(deleting)}
               onClick={() => {
-                if (!deleting) return
+                if (!deleting || !canDelete(deleting)) return
                 void api
                   .deleteDataset(deleting.id, deleting.version)
                   .then(() => {

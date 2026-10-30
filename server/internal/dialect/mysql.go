@@ -45,7 +45,7 @@ var mysql = Dialect{
 		}
 		return mysqlTrunc(expression, grain)
 	},
-	Literal: standardLiteral,
+	Literal: mysqlLiteral,
 	Compare: standardCompare,
 	Quote:   quoteBacktick,
 	Call:    mysqlCall,
@@ -55,7 +55,8 @@ var mysql = Dialect{
 // type (a set of members is rows, and rows are `exists`). Everything else is the standard spelling.
 func mysqlCall(name string, args, types []string) (string, bool) {
 	switch name {
-	case "percentile", "contains":
+	case "percentile", "array_contains", "bitmap_union", "bitmap_and", "bitmap_or",
+		"bitmap_andnot", "bitmap_xor", "bitmap_count", "bitmap_contains", "hll_union", "hll_cardinality":
 		return "", false
 	}
 	return standardCall(name, args)

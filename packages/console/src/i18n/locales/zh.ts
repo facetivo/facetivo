@@ -789,6 +789,7 @@ export const zh: Record<MessageKey, string> = {
   'datasets.addCalculated': "添加计算列",
   'datasets.flagTemporal': "时间",
   'datasets.flagFilterable': "可过滤",
+  'datasets.flagJoinable': "连接键",
   'datasets.flagDimension': "维度",
   'datasets.flagAggregatable': "可聚合",
   'datasets.temporalImplies': "时间列可过滤、可作维度、可聚合。",

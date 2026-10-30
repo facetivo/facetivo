@@ -36,7 +36,7 @@ const (
 	sourceUser   = "user"
 )
 
-// Query runs one statement against one data source, and records that it happened.
+// Query 执行并记录裸 SQL；connect 在打开连接前检查数据源管理能力及 grant。
 //
 // The record is written first, so a query that never finishes is still accounted for; the result
 // is handed back and not stored. Both halves of that are the same decision: the platform keeps
@@ -53,24 +53,26 @@ func (s *DataSourceService) Query(ctx context.Context, actor *domain.User, conve
 	})
 }
 
-// QueryAsDataset runs a statement a dataset wrote, for somebody who may ask that dataset.
-//
-// The same connection, the same record, the same refusal when the engine will not run it — what it
-// does not require is the capability to write SQL of one's own. That capability is the tool surface:
-// a person who may ask a described table and not open the connection is exactly who a semantic layer
-// is for.
-//
-// The wall clock is the dataset's own when it set one: a table that takes four minutes and a table
-// that takes forty milliseconds cannot share a single number without one of them being wrong.
-func (s *DataSourceService) QueryAsDataset(ctx context.Context, actor *domain.User,
-	slug, statement string, item *domain.Dataset) (*domain.QueryResult, error) {
-	opened, db, err := s.open(ctx, actor, slug)
+// Only the checked plan can enter the dataset execution path; arbitrary SQL must use Query.
+func (s *DataSourceService) queryChecked(ctx context.Context, actor *domain.User,
+	plan *askedQuestion) (*domain.QueryResult, error) {
+	if actor == nil || plan == nil || plan.source == nil || plan.dataset == nil || plan.read == nil {
+		return nil, httpx.NewError(http.StatusForbidden, "unchecked_query", "A dataset query needs a checked plan.")
+	}
+	statement, err := plan.statement()
 	if err != nil {
 		return nil, err
 	}
+	opened, db, err := s.open(ctx, actor, plan.source.Slug)
+	if err != nil {
+		return nil, err
+	}
+	if opened.ID != plan.source.ID || opened.Version != plan.source.Version {
+		return nil, httpx.NewError(http.StatusConflict, "query_binding_changed", "The connection changed after this query was checked; ask again.")
+	}
 	return s.execute(ctx, actor, "", sourceDataset, opened, db, statement, datasource.Limits{
 		MaxRows: queryRows,
-		Timeout: timeoutOf(item),
+		Timeout: timeoutOf(plan.dataset),
 	})
 }
 
@@ -214,6 +216,12 @@ func text(value any) string {
 // who are already trusted with the connection — which is the one thing it exists to avoid.
 func (s *DataSourceService) connect(ctx context.Context, actor *domain.User,
 	slug string) (*domain.DataSource, *sql.DB, error) {
+	if actor == nil {
+		return nil, nil, httpx.ErrForbidden
+	}
+	if err := requireCapability(ctx, s.store, actor, domain.PermDataSourcesUpdate); err != nil {
+		return nil, nil, err
+	}
 	return s.openConnection(ctx, personOf(actor), slug, true)
 }
 
@@ -249,6 +257,9 @@ func ownerOf(groupID, createdBy string) principal {
 // that connection at all. Reading the dataset never asks again — the dataset is the door.
 func (s *DataSourceService) open(ctx context.Context, actor *domain.User,
 	slug string) (*domain.DataSource, *sql.DB, error) {
+	if actor == nil {
+		return nil, nil, httpx.ErrForbidden
+	}
 	return s.openConnection(ctx, personOf(actor), slug, false)
 }
 

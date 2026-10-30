@@ -813,6 +813,7 @@ export const en = {
   'datasets.addCalculated': "Add calculated column",
   'datasets.flagTemporal': "Temporal",
   'datasets.flagFilterable': "Filterable",
+  'datasets.flagJoinable': "Joinable",
   'datasets.flagDimension': "Dimension",
   'datasets.flagAggregatable': "Aggregatable",
   'datasets.temporalImplies': "A time is filterable, a dimension and aggregatable.",

@@ -70,18 +70,20 @@ export function parse(text: string): DatasetFile {
 
 export type MergeMode = 'merge' | 'replace'
 
-// What a file does to the columns already here. Merge keeps this deployment's own words about a
-// column it already has — a label somebody wrote in Chinese does not disappear because the file
-// carried none — and keeps columns the file does not mention. Replace takes the file as the truth.
+// 合并保留当前列的语义、权限声明和文件未提及的列；替换使用传入声明。
+// 旧输入未声明 joinable 时默认关闭，不从其他标志推导连接权限。
 export function mergeColumns(
   current: DatasetColumn[],
   incoming: DatasetColumn[],
   mode: MergeMode,
 ): { columns: DatasetColumn[]; added: number; updated: number; kept: number } {
+  incoming = incoming.map((one) => ({ ...one, joinable: one.joinable ?? false }))
   if (mode === 'replace') {
     return { columns: incoming, added: incoming.length, updated: 0, kept: 0 }
   }
-  const byName = new Map(current.map((one) => [one.name, one]))
+  const byName = new Map(
+    current.map((one) => [one.name, { ...one, joinable: one.joinable ?? false }]),
+  )
   const merged: DatasetColumn[] = []
   let added = 0
   let updated = 0
@@ -99,6 +101,7 @@ export function mergeColumns(
       // The file owns the name and the storage type; this row owns what the column means.
       temporal: here.temporal,
       filterable: here.filterable,
+      joinable: here.joinable,
       dimension: here.dimension,
       aggregatable: here.aggregatable,
       expression: here.expression || coming.expression,

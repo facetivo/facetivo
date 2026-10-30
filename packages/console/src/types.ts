@@ -743,7 +743,9 @@ export interface DatasetColumn {
   expression: string
   temporal: boolean
   filterable: boolean
-  /** May its own value appear in the result — a dimension. Not "may I group by it". */
+  /** 独立的连接键声明，不从可展示、可过滤或时间标志推导。 */
+  joinable: boolean
+  /** 是否可展示原值、分组或排序。 */
   dimension: boolean
   /**
    * How the column's values are written, as a bag of specs — a time's `kind` and `layout` or
@@ -873,6 +875,7 @@ export interface DatasetColumnShape {
   show: boolean
   filter: boolean
   aggregate: boolean
+  join: boolean
   time: boolean
   description?: string
   labels?: Record<string, string>

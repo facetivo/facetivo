@@ -30,12 +30,12 @@ func fixture() map[string]*domain.Dataset {
 	orders := &domain.Dataset{
 		Slug: "orders", Kind: domain.DatasetPhysical, Schema: "public", Table: "orders",
 		Columns: []domain.DatasetColumn{
-			{Name: "id", DataType: datasource.TypeText, Dimension: true, Filterable: true},
+			{Name: "id", DataType: datasource.TypeText, Dimension: true, Filterable: true, Joinable: true},
 			{Name: "amount", DataType: datasource.TypeNumber, Filterable: true, Aggregatable: true},
 			{Name: "whisper", DataType: datasource.TypeText, Filterable: true},
 			{Name: "tally", DataType: datasource.TypeNumber, Aggregatable: true},
 			{Name: "secret", DataType: datasource.TypeText},
-			{Name: "status", DataType: datasource.TypeText, Dimension: true, Filterable: true},
+			{Name: "status", DataType: datasource.TypeText, Dimension: true, Filterable: true, Joinable: true},
 			{Name: "created_at", DataType: datasource.TypeDateTime, Temporal: true,
 				Dimension: true, Filterable: true, Aggregatable: true},
 			{Name: "day", DataType: datasource.TypeText, Temporal: true,
@@ -63,8 +63,8 @@ func fixture() map[string]*domain.Dataset {
 	cohorts := &domain.Dataset{
 		Slug: "cohorts", Kind: domain.DatasetPhysical, Schema: "public", Table: "cohorts",
 		Columns: []domain.DatasetColumn{
-			{Name: "user_id", DataType: datasource.TypeText, Dimension: true, Filterable: true},
-			{Name: "cohort", DataType: datasource.TypeText, Dimension: true, Filterable: true},
+			{Name: "user_id", DataType: datasource.TypeText, Dimension: true, Filterable: true, Joinable: true},
+			{Name: "cohort", DataType: datasource.TypeText, Dimension: true, Filterable: true, Joinable: true},
 		},
 	}
 	// A virtual dataset, so the FROM clause of a statement is exercised as well as a table's.
@@ -72,7 +72,7 @@ func fixture() map[string]*domain.Dataset {
 		Slug: "threads", Kind: domain.DatasetVirtual,
 		Statement: "SELECT id, title FROM conversations",
 		Columns: []domain.DatasetColumn{
-			{Name: "id", DataType: datasource.TypeText, Dimension: true, Filterable: true},
+			{Name: "id", DataType: datasource.TypeText, Dimension: true, Filterable: true, Joinable: true},
 			{Name: "title", DataType: datasource.TypeText, Dimension: true, Filterable: true},
 		},
 	}
@@ -821,8 +821,15 @@ func TestOperators(t *testing.T) {
 	}
 	for _, one := range written {
 		t.Run(one.name, func(t *testing.T) {
-			got := statement(t, where(one.expression))
-			if !strings.Contains(got, "WHERE "+one.want) {
+			expression, want := one.expression, one.want
+			switch expression.Op {
+			case domain.OpAdd, domain.OpSub, domain.OpMul, domain.OpDiv, domain.OpMod:
+				// 算术值必须显式比较后才能作为 WHERE 条件。
+				expression = binary(domain.OpGt, expression, n("0"))
+				want += " > 0"
+			}
+			got := statement(t, where(expression))
+			if !strings.Contains(got, "WHERE "+want) {
 				t.Errorf("got %s\nwant it to hold WHERE %s", got, one.want)
 			}
 		})
@@ -888,7 +895,7 @@ func TestWhereAndHaving(t *testing.T) {
 				binary(domain.OpGt, measure("revenue"), literal(datasource.TypeNumber, "100")),
 			},
 		})
-		want := "WHERE status = 'paid' GROUP BY 1 HAVING sum(amount) > 100"
+		want := "WHERE status = 'paid' GROUP BY 1 HAVING (sum(amount)) > 100"
 		if !strings.Contains(got, want) {
 			t.Errorf("got %s\nwant it to hold %s", got, want)
 		}
@@ -1002,11 +1009,11 @@ func TestWindow(t *testing.T) {
 	}
 
 	t.Run("a nested question may not be windowed", func(t *testing.T) {
+		inner := withWindow(5, 0)
 		expects(t, domain.Question{
 			Select: selectOne(column("status"), "status"),
-			From:   domain.Source{Dataset: "orders"},
-			Where:  []domain.Expr{exists(withWindow(5, 0))},
-		}, "where[0].query.limit", "read whole")
+			From:   domain.Source{Query: &inner},
+		}, "from.query.limit", "read whole")
 	})
 }
 
@@ -1085,27 +1092,28 @@ func TestJoins(t *testing.T) {
 	})
 
 	t.Run("two joins", func(t *testing.T) {
-		// One relation is all a plan carries; pretending otherwise would silently drop the second.
+		// A chain, in the order written: the second may name what the first brought in.
 		question := base(joined("c"))
 		question.Joins = append(question.Joins, joined("d"))
-		if got := refusal(t, question); !strings.Contains(got["joins"], "may join one answer") {
-			t.Errorf("got %v", got)
+		got := statement(t, question)
+		if strings.Count(got, "LEFT JOIN") != 2 {
+			t.Errorf("got %s", got)
 		}
 	})
 
 	t.Run("a join onto a bare dataset", func(t *testing.T) {
 		join := joined("c")
 		join.Source = domain.Source{Dataset: "cohorts"}
-		if got := refusal(t, base(join)); !strings.Contains(got["joins"], "reads a question") {
-			t.Errorf("got %v", got)
+		if got := statement(t, base(join)); !strings.Contains(got, "LEFT JOIN public.cohorts AS c") {
+			t.Errorf("裸 JOIN 未保留原始行集：%s", got)
 		}
 	})
 
 	t.Run("a join onto a row set with no group", func(t *testing.T) {
 		join := joined("c")
 		join.Source.Query.Group = nil
-		if got := refusal(t, base(join)); !strings.Contains(got["joins"], "has to be grouped") {
-			t.Errorf("got %v", got)
+		if got := statement(t, base(join)); strings.Contains(got, "FROM public.cohorts GROUP BY") {
+			t.Errorf("派生 JOIN 不得被自动分组：%s", got)
 		}
 	})
 
@@ -1125,7 +1133,7 @@ func TestJoins(t *testing.T) {
 		join := joined("c")
 		join.Source.Query.Select = []domain.Select{{Expr: column("nope"), Key: "nope"}}
 		join.Source.Query.Group = []int{1}
-		if got := refusal(t, base(join)); !strings.Contains(got["joins"], "source.select[0]") {
+		if got := refusal(t, base(join)); !strings.Contains(got["joins"], "source.query.select[0]") {
 			t.Errorf("got %v", got)
 		}
 	})
@@ -1184,73 +1192,32 @@ func TestJoins(t *testing.T) {
 // --- existence tests --------------------------------------------------------------------------
 
 func TestExists(t *testing.T) {
-	t.Run("a correlated condition", func(t *testing.T) {
-		// The inner question asks about a column only the outer one has, which is what makes a
-		// membership expressible without a join.
-		got := statement(t, domain.Question{
-			Select: selectOne(column("status"), "status"),
-			From:   domain.Source{Dataset: "orders", As: "o"},
-			Where: []domain.Expr{exists(domain.Question{
-				Select: selectOne(literal(datasource.TypeNumber, "1"), "one"),
-				From:   domain.Source{Dataset: "cohorts"},
-				Where:  []domain.Expr{binary(domain.OpEq, column("user_id"), on("o", "id"))},
-			})},
+	inner := over("cohorts", literal(datasource.TypeNumber, "1"), "one")
+	for _, name := range []string{"correlated", "unqualified", "invalid_inner"} {
+		t.Run(name, func(t *testing.T) {
+			query := inner
+			query.Where = []domain.Expr{binary(domain.OpEq, column("user_id"), on("o", "id"))}
+			if name == "unqualified" {
+				query.Where[0].Args[1] = column("id")
+			}
+			if name == "invalid_inner" {
+				query.Select = selectOne(column("nope"), "nope")
+			}
+			expects(t, domain.Question{From: domain.Source{Dataset: "orders", As: "o"},
+				Select: selectOne(column("status"), "status"), Where: []domain.Expr{exists(query)}},
+				"where[0]", "subqueries are not supported")
 		})
-		want := "WHERE EXISTS (SELECT 1 AS one FROM public.cohorts WHERE user_id = o.id)"
-		if !strings.Contains(got, want) {
-			t.Errorf("got %s\nwant it to hold %s", got, want)
-		}
+	}
+	t.Run("selected_exists_is_refused", func(t *testing.T) {
+		expects(t, over("orders", exists(inner), "present"), "select[0]", "subqueries are not supported")
 	})
-
-	t.Run("a correlated name when the outer source has no name", func(t *testing.T) {
-		// Written anyway it would be `user_id = id`, and `id` inside the subquery is the subquery's.
-		expects(t, domain.Question{
-			Select: selectOne(column("status"), "status"),
-			From:   domain.Source{Dataset: "orders"},
-			Where: []domain.Expr{exists(domain.Question{
-				Select: selectOne(literal(datasource.TypeNumber, "1"), "one"),
-				From:   domain.Source{Dataset: "cohorts"},
-				Where:  []domain.Expr{binary(domain.OpEq, column("user_id"), column("id"))},
-			})},
-		}, "where[0].query.where[0].args[1]", "belongs to the question around this one")
-	})
-
-	t.Run("an existence test may be selected", func(t *testing.T) {
-		// It is a condition, so it is a value of its own: true or false, not a number.
-		got := statement(t, domain.Question{
-			Select: selectOne(exists(domain.Question{
-				Select: selectOne(literal(datasource.TypeNumber, "1"), "one"),
-				From:   domain.Source{Dataset: "cohorts"},
-			}), "in_a_cohort"),
-			From: domain.Source{Dataset: "orders"},
-		})
-		if !strings.Contains(got, "EXISTS (SELECT 1 AS one FROM public.cohorts) AS in_a_cohort") {
-			t.Errorf("got %s", got)
-		}
-	})
-
-	t.Run("an inner question that is itself wrong says where", func(t *testing.T) {
-		expects(t, domain.Question{
-			Select: selectOne(column("status"), "status"),
-			From:   domain.Source{Dataset: "orders"},
-			Where: []domain.Expr{exists(domain.Question{
-				Select: selectOne(column("nope"), "nope"),
-				From:   domain.Source{Dataset: "cohorts"},
-			})},
-		}, "where[0].query.select[0]", `no column or measure named "nope"`)
-	})
-
 	t.Run("a question nested too deeply", func(t *testing.T) {
-		// Each level is a question inside a question, and past a depth it stops being a question.
-		fields := refusal(t, nested(askMaxDepth+1))
-		reasons := fmt.Sprint(fields)
-		if !strings.Contains(reasons, "too many others") {
+		if fields := refusal(t, nested(askMaxDepth+1)); !strings.Contains(fmt.Sprint(fields), "too many others") {
 			t.Errorf("got %v", fields)
 		}
 	})
-
 	t.Run("a question nested to the limit", func(t *testing.T) {
-		if got := statement(t, nested(askMaxDepth-1)); !strings.Contains(got, "EXISTS (SELECT") {
+		if got := statement(t, nested(askMaxDepth)); !strings.Contains(got, "FROM (SELECT") {
 			t.Errorf("got %s", got)
 		}
 	})
@@ -1350,9 +1317,8 @@ func nested(depth int) domain.Question {
 	for level := 1; level < depth; level++ {
 		previous := inner
 		inner = domain.Question{
-			Select: selectOne(column("id"), "id"),
-			From:   domain.Source{Dataset: "orders"},
-			Where:  []domain.Expr{exists(previous)},
+			Select: selectOne(column("user_id"), "user_id"),
+			From:   domain.Source{Query: &previous},
 		}
 	}
 	return inner
@@ -1367,7 +1333,7 @@ func TestDialects(t *testing.T) {
 	question := domain.Question{
 		Select: []domain.Select{
 			{Expr: by("created_at", "month"), Key: "month"},
-			{Expr: call("count_distinct", column("id")), Key: "buyers"},
+			{Expr: call("count_distinct", column("id")), Key: "number_of_buyers"},
 			{Expr: call("percentile", column("amount"), literal(datasource.TypeNumber, "0.9")), Key: "p90"},
 		},
 		From: domain.Source{Dataset: "orders"},
@@ -1462,9 +1428,10 @@ func TestDialects(t *testing.T) {
 	})
 
 	t.Run("membership of a set, by the kind of set it is", func(t *testing.T) {
-		// A set that is a column is asked about by what holds it: an array, a bitmap, or not at all.
-		array := over("orders", call("contains", column("tags"), literal(datasource.TypeText, "vip")), "vip")
-		bitmap := over("orders", call("contains", column("people"), literal(datasource.TypeText, "u1")), "u1")
+		// A set that is a column is asked about by a name that says which kind it is: an array has
+		// `array_contains`, a bitmap has `bitmap_contains`, and an engine that has neither says so.
+		array := over("orders", call("array_contains", column("tags"), literal(datasource.TypeText, "vip")), "vip")
+		bitmap := over("orders", call("bitmap_contains", column("people"), literal(datasource.TypeNumber, "1")), "u1")
 		cases := []struct {
 			engine datasource.Engine
 			q      domain.Question
@@ -1472,8 +1439,8 @@ func TestDialects(t *testing.T) {
 		}{
 			{datasource.PostgreSQL, array, "'vip' = ANY(tags)"},
 			{datasource.StarRocks, array, "array_contains(tags, 'vip')"},
-			{datasource.StarRocks, bitmap, "bitmap_contains(people, 'u1')"},
-			{datasource.ClickHouse, bitmap, "bitmapContains(people, 'u1')"},
+			{datasource.StarRocks, bitmap, "bitmap_contains(people, 1)"},
+			{datasource.ClickHouse, bitmap, "bitmapContains(people, 1)"},
 			{datasource.ClickHouse, array, "has(tags, 'vip')"},
 		}
 		for _, one := range cases {
@@ -1486,13 +1453,13 @@ func TestDialects(t *testing.T) {
 	t.Run("a database without the set at all", func(t *testing.T) {
 		// Postgres has no bitmap: a set that is not an array is a table, and a table is `exists`.
 		_, fields := resolve(t, datasource.PostgreSQL,
-			over("orders", call("contains", column("people"), literal(datasource.TypeText, "u1")), "u1"))
-		if !strings.Contains(fields["select[0]"], "cannot write contains") {
+			over("orders", call("bitmap_contains", column("people"), literal(datasource.TypeNumber, "1")), "u1"))
+		if !strings.Contains(fields["select[0]"], "cannot write bitmap_contains") {
 			t.Errorf("got %v", fields)
 		}
 		_, fields = resolve(t, datasource.MySQL,
-			over("orders", call("contains", column("tags"), literal(datasource.TypeText, "vip")), "vip"))
-		if !strings.Contains(fields["select[0]"], "cannot write contains") {
+			over("orders", call("array_contains", column("tags"), literal(datasource.TypeText, "vip")), "vip"))
+		if !strings.Contains(fields["select[0]"], "cannot write array_contains") {
 			t.Errorf("got %v", fields)
 		}
 	})
@@ -1517,8 +1484,23 @@ func TestEveryOperatorIsWritable(t *testing.T) {
 		t.Run(op, func(t *testing.T) {
 			// How many sides an operator takes is what decides which shape writes it, so exactly one
 			// of the two has to work — never both, never neither.
-			two := where(binary(op, column("status"), column("status")))
-			one := where(unary(op, column("status")))
+			left, right := column("status"), column("status")
+			switch op {
+			case domain.OpAdd, domain.OpSub, domain.OpMul, domain.OpDiv, domain.OpMod:
+				left, right = column("amount"), literal(datasource.TypeNumber, "1")
+			case domain.OpAnd, domain.OpOr, domain.OpNot:
+				left = binary(domain.OpEq, column("status"), literal(datasource.TypeText, "x"))
+				right = left
+			case domain.OpIn, domain.OpNotIn:
+				right = list(literal(datasource.TypeText, "x"))
+			}
+			pair := binary(op, left, right)
+			switch op {
+			case domain.OpAdd, domain.OpSub, domain.OpMul, domain.OpDiv, domain.OpMod:
+				pair = binary(domain.OpGt, pair, literal(datasource.TypeNumber, "0"))
+			}
+			two := where(pair)
+			one := where(unary(op, left))
 			switch {
 			case len(two) == 0 && len(one) == 0:
 				t.Error("both shapes were accepted")
@@ -1644,19 +1626,21 @@ func TestEveryJoinKind(t *testing.T) {
 
 // capability is one combination of the three flags, and a column that carries it.
 type capability struct {
-	name                             string
-	dimension, filterable, aggregate bool
+	name                                       string
+	dimension, filterable, aggregate, joinable bool
 }
 
 var capabilities = []capability{
-	{"nothing", false, false, false},
-	{"shown", true, false, false},
-	{"compared", false, true, false},
-	{"summed", false, false, true},
-	{"shown_compared", true, true, false},
-	{"shown_summed", true, false, true},
-	{"compared_summed", false, true, true},
-	{"all_three", true, true, true},
+	{"nothing", false, false, false, false},
+	{"shown", true, false, false, false},
+	{"compared", false, true, false, false},
+	{"summed", false, false, true, false},
+	{"key", false, false, false, true},
+	{"shown_compared", true, true, false, false},
+	{"shown_summed", true, false, true, false},
+	{"compared_summed", false, true, true, false},
+	{"compared_key", false, true, false, true},
+	{"all_four", true, true, true, true},
 }
 
 // matrix is a dataset with one column per combination, and a temporal one per combination so that a
@@ -1667,12 +1651,21 @@ func matrix() map[string]*domain.Dataset {
 		columns = append(columns, domain.DatasetColumn{
 			Name: "c_" + one.name, DataType: datasource.TypeText,
 			Dimension: one.dimension, Filterable: one.filterable, Aggregatable: one.aggregate,
+			Joinable: one.joinable,
+		})
+	}
+	for _, one := range capabilities {
+		columns = append(columns, domain.DatasetColumn{
+			Name: "n_" + one.name, DataType: datasource.TypeNumber,
+			Dimension: one.dimension, Filterable: one.filterable, Aggregatable: one.aggregate,
+			Joinable: one.joinable,
 		})
 	}
 	for _, one := range capabilities {
 		columns = append(columns, domain.DatasetColumn{
 			Name: "t_" + one.name, DataType: datasource.TypeDateTime, Temporal: true,
 			Dimension: one.dimension, Filterable: one.filterable, Aggregatable: one.aggregate,
+			Joinable: one.joinable,
 		})
 	}
 	from := &domain.Dataset{
@@ -1684,7 +1677,7 @@ func matrix() map[string]*domain.Dataset {
 	elsewhere := &domain.Dataset{
 		Slug: "elsewhere", Kind: domain.DatasetPhysical, Schema: "public", Table: "elsewhere",
 		Columns: []domain.DatasetColumn{
-			{Name: "user_id", DataType: datasource.TypeText, Dimension: true, Filterable: true},
+			{Name: "user_id", DataType: datasource.TypeText, Dimension: true, Filterable: true, Joinable: true},
 		},
 	}
 	return map[string]*domain.Dataset{"grid": from, "elsewhere": elsewhere}
@@ -1744,7 +1737,8 @@ var clauses = []clauseCase{
 		name: "having",
 		build: func(expr domain.Expr) domain.Question {
 			return domain.Question{
-				Select: selectOne(call("count"), "n"),
+				Select: []domain.Select{{Expr: expr, Key: "value"}, {Expr: call("count"), Key: "n"}},
+				Group:  []int{1},
 				From:   domain.Source{Dataset: "grid"},
 				Having: []domain.Expr{binary(domain.OpEq, expr, literal(datasource.TypeText, "x"))},
 			}
@@ -1769,7 +1763,8 @@ var clauses = []clauseCase{
 				Joins:  []domain.Join{join},
 			}
 		},
-		needs: func(one capability) bool { return one.filterable },
+		// ON 只认独立的 Joinable；Dimension 不能替代 JOIN 授权。
+		needs: func(one capability) bool { return one.joinable },
 	},
 }
 
@@ -1864,7 +1859,7 @@ func TestFlagMatrixUnderAFold(t *testing.T) {
 		for _, fold := range folds {
 			t.Run(one.name+"/"+fold.name, func(t *testing.T) {
 				_, fields := resolveWith(t, datasource.PostgreSQL, matrix(),
-					over("grid", fold.build(column("c_"+one.name)), "value"))
+					over("grid", fold.build(column("n_"+one.name)), "value"))
 				answered := len(fields) == 0
 				if want := fold.needs(one); answered != want {
 					t.Errorf("answered = %v, want %v (summed=%v); %v",
@@ -1880,7 +1875,7 @@ func TestFlagMatrixUnderAFold(t *testing.T) {
 				Select: selectOne(call("count"), "n"),
 				From:   domain.Source{Dataset: "grid"},
 				Where: []domain.Expr{
-					binary(domain.OpGt, call("sum", column("c_"+one.name)), literal(datasource.TypeNumber, "1")),
+					binary(domain.OpGt, call("sum", column("n_"+one.name)), literal(datasource.TypeNumber, "1")),
 				},
 			}
 			if _, fields := resolveWith(t, datasource.PostgreSQL, matrix(), question); len(fields) == 0 {
@@ -1912,47 +1907,32 @@ func TestFlagMatrixWithAGrain(t *testing.T) {
 }
 
 func TestFlagMatrixFromAnEnclosingQuestion(t *testing.T) {
-	// A nested question may read a column of the one around it, and that reading is checked by the
-	// clause it sits in — the outer question's flags are the same flags, wherever they are read from.
-	inside := []struct {
-		name  string
-		build func(expr domain.Expr) domain.Question
-		needs func(capability) bool
-	}{
-		{"select", func(expr domain.Expr) domain.Question {
-			return domain.Question{
-				Select: selectOne(expr, "value"),
-				From:   domain.Source{Dataset: "elsewhere"},
-			}
-		}, func(one capability) bool { return one.dimension }},
-		{"where", func(expr domain.Expr) domain.Question {
-			return domain.Question{
-				Select: selectOne(column("user_id"), "user_id"),
-				From:   domain.Source{Dataset: "elsewhere"},
-				Where:  []domain.Expr{binary(domain.OpEq, expr, literal(datasource.TypeText, "x"))},
-			}
-		}, func(one capability) bool { return one.filterable }},
-	}
+	// 关联 EXISTS 已禁止；以真正的 FROM/JOIN 嵌套覆盖原有逐来源权限回归。
 	for _, one := range capabilities {
-		for _, inner := range inside {
-			t.Run(one.name+"/"+inner.name, func(t *testing.T) {
-				// The column belongs to the question around this one, so it is named with that
-				// question's source — the only way a nested question can mean it.
-				question := domain.Question{
-					Select: selectOne(call("count"), "n"),
-					From:   domain.Source{Dataset: "grid", As: "g"},
-					Where: []domain.Expr{exists(domain.Question{
-						Select: inner.build(on("g", "c_"+one.name)).Select,
-						From:   domain.Source{Dataset: "elsewhere"},
-						Where:  inner.build(on("g", "c_"+one.name)).Where,
-					})},
-				}
-				_, fields := resolveWith(t, datasource.PostgreSQL, matrix(), question)
-				answered := len(fields) == 0
-				if want := inner.needs(one); answered != want {
-					t.Errorf("answered = %v, want %v; %v", answered, want, fields)
-				}
-			})
+		for _, route := range []string{"from", "join"} {
+			for _, use := range []string{"transport", "select", "where"} {
+				t.Run(one.name+"/"+route+"/"+use, func(t *testing.T) {
+					inner := over("grid", column("c_"+one.name), "carry")
+					question := domain.Question{From: domain.Source{Query: &inner, As: "g"}, Select: selectOne(call("count"), "n")}
+					if route == "join" {
+						question.From = domain.Source{Dataset: "elsewhere", As: "e"}
+						question.Joins = []domain.Join{{Source: domain.Source{Query: &inner}, As: "g", Kind: domain.JoinCross}}
+					}
+					want := true
+					if use == "select" {
+						question.Select = selectOne(on("g", "carry"), "value")
+						want = one.dimension
+					}
+					if use == "where" {
+						question.Where = []domain.Expr{binary(domain.OpEq, on("g", "carry"), literal(datasource.TypeText, "x"))}
+						want = one.filterable
+					}
+					_, fields := resolveWith(t, datasource.PostgreSQL, matrix(), question)
+					if (len(fields) == 0) != want {
+						t.Errorf("allowed=%v, want %v: %v", len(fields) == 0, want, fields)
+					}
+				})
+			}
 		}
 	}
 }
@@ -1965,7 +1945,7 @@ func TestFlagMatrixMeasured(t *testing.T) {
 		t.Run(one.name, func(t *testing.T) {
 			// `sum(c)` is a fold over the column: the question is asking to aggregate it.
 			if _, fields := resolveWith(t, datasource.PostgreSQL, matrix(),
-				over("grid", call("sum", column("c_"+one.name)), "value")); (len(fields) == 0) != one.aggregate {
+				over("grid", call("sum", column("n_"+one.name)), "value")); (len(fields) == 0) != one.aggregate {
 				t.Errorf("sum: answered = %v, want %v; %v", len(fields) == 0, one.aggregate, fields)
 			}
 		})
@@ -2036,7 +2016,7 @@ func TestADerivedValueIsADeclaredColumn(t *testing.T) {
 		}
 		statement = unquoted(statement)
 		if !strings.Contains(statement, "GROUP BY 1") ||
-			!strings.Contains(statement, "WHERE CASE WHEN amount > 5 THEN 'big' ELSE 'small' END = 'big'") {
+			!strings.Contains(statement, "WHERE (CASE WHEN amount > 5 THEN 'big' ELSE 'small' END) = 'big'") {
 			t.Errorf("got %s", statement)
 		}
 	})
@@ -2064,6 +2044,8 @@ func TestFlagsThatFollow(t *testing.T) {
 		}
 	})
 
+	// A set is not a value and not a fold: it may be compared (membership is the question it answers)
+	// and merging it is a measure, which the row itself refuses to call `aggregatable`.
 	t.Run("a bitmap may be compared and nothing else", func(t *testing.T) {
 		sent := domain.DatasetColumn{
 			DataType: "bitmap", Temporal: false, Dimension: true, Filterable: true,
@@ -2111,7 +2093,7 @@ func TestIdentifiersAreQuoted(t *testing.T) {
 	// `groups` is reserved in StarRocks; nothing about it is special to this platform, which is the
 	// point — a name is a name.
 	reserved := func(name string) domain.DatasetColumn {
-		return domain.DatasetColumn{Name: name, DataType: "text", Dimension: true, Filterable: true}
+		return domain.DatasetColumn{Name: name, DataType: "text", Dimension: true, Filterable: true, Joinable: true}
 	}
 	datasets := map[string]*domain.Dataset{
 		"grid": {
