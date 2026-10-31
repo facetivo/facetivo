@@ -155,6 +155,9 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("PUT /api/datasources/{dataSourceID}/grants", a.requireAuth(a.handleSetDataSourceGrants))
 
 	// What a table means, rather than where it is: the semantic layer a question is asked through.
+	mux.Handle("GET /api/audit/entities", a.requireAuth(a.handleAuditEntities))
+	mux.Handle("GET /api/audit/queries", a.requireAuth(a.handleAuditQueries))
+	mux.Handle("GET /api/audit/verify", a.requireAuth(a.handleVerifyAudit))
 	mux.Handle("GET /api/datasets", a.requireAuth(a.handleListDatasets))
 	mux.Handle("POST /api/datasets", a.requireAuth(a.handleCreateDataset))
 	mux.Handle("POST /api/datasets/suggest", a.requireAuth(a.handleSuggestDataset))

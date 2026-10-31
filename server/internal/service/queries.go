@@ -70,7 +70,7 @@ func (s *DataSourceService) queryChecked(ctx context.Context, actor *domain.User
 	if opened.ID != plan.source.ID || opened.Version != plan.source.Version {
 		return nil, httpx.NewError(http.StatusConflict, "query_binding_changed", "The connection changed after this query was checked; ask again.")
 	}
-	return s.execute(ctx, actor, "", sourceDataset, opened, db, statement, datasource.Limits{
+	return s.executeFor(ctx, actor, "", sourceDataset, opened, plan.dataset, db, statement, datasource.Limits{
 		MaxRows: queryRows,
 		Timeout: timeoutOf(plan.dataset),
 	})
@@ -311,13 +311,26 @@ func (s *DataSourceService) openConnection(ctx context.Context, who principal,
 func (s *DataSourceService) execute(ctx context.Context, actor *domain.User, conversationID,
 	source string, item *domain.DataSource, db *sql.DB, statement string,
 	limits datasource.Limits) (*domain.QueryResult, error) {
-	record, err := s.store.StartQuery(ctx, domain.Query{
+	return s.executeFor(ctx, actor, conversationID, source, item, nil, db, statement, limits)
+}
+
+// executeFor is execute with the dataset the statement was written for, when there was one: the
+// trail says which dataset a number came from, not only which connection it was read over.
+func (s *DataSourceService) executeFor(ctx context.Context, actor *domain.User, conversationID,
+	source string, item *domain.DataSource, dataset *domain.Dataset, db *sql.DB, statement string,
+	limits datasource.Limits) (*domain.QueryResult, error) {
+	record := domain.Query{
 		DataSourceID:   item.ID,
+		DataSourceSlug: item.Slug,
 		ActorID:        actor.ID,
 		ConversationID: conversationID,
 		Source:         source,
 		Statement:      statement,
-	})
+	}
+	if dataset != nil {
+		record.DatasetID, record.DatasetSlug = dataset.ID, dataset.Slug
+	}
+	recorded, err := s.store.StartQuery(ctx, record)
 	if err != nil {
 		return nil, err
 	}
@@ -341,16 +354,16 @@ func (s *DataSourceService) execute(ctx context.Context, actor *domain.User, con
 	// out on a slow query, and "this one took too long" is the record most worth having.
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err := s.store.FinishQuery(finishCtx, record.ID, status, failure, len(result.Rows),
+	if err := s.store.FinishQuery(finishCtx, recorded.ID, status, failure, len(result.Rows),
 		result.Truncated, elapsed); err != nil {
-		httpx.Logger(ctx).Warn("could not finish the query record", "query_id", record.ID,
+		httpx.Logger(ctx).Warn("could not finish the query record", "query_id", recorded.ID,
 			"error", err)
 	}
 
 	logger := httpx.Logger(ctx)
 	if runErr != nil {
 		logger.Info("query failed", "actor_id", actor.ID, "datasource", item.Slug,
-			"query_id", record.ID, "source", source, "error", failure)
+			"query_id", recorded.ID, "source", source, "error", failure)
 		if status == domain.QueryFailed {
 			// The database read the statement and refused it: what has to change is the statement,
 			// not the platform. Passing the engine's own words on is the only way the caller — a

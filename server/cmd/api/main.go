@@ -24,6 +24,10 @@ import (
 	"github.com/facetivo/facetivo/server/internal/store"
 )
 
+// How long the query log stays in the database. A statement record is read for "what touched this
+// table" over the last weeks; older than that it is volume, not evidence.
+const queryLogRetentionDays = 30
+
 func main() {
 	envFile := flag.String("envfile", "", "read variables from this dotenv file before the environment (default ./.env when present)")
 	flag.Parse()
@@ -153,6 +157,14 @@ func main() {
 					logger.Warn("could not prune cached answers", "error", err)
 				} else if pruned > 0 {
 					logger.Info("pruned cached answers", "count", pruned)
+				}
+				// Thirty days of statements. The audit trail is deliberately not swept: it is a
+				// digest chain, and its head is what makes the rest checkable — while it grows by a
+				// handful of rows a week rather than thousands a day.
+				if pruned, err := userStore.PruneQueries(ctx, time.Now().UTC().AddDate(0, 0, -queryLogRetentionDays)); err != nil {
+					logger.Warn("could not prune the query log", "error", err)
+				} else if pruned > 0 {
+					logger.Info("pruned the query log", "rows", pruned, "days", queryLogRetentionDays)
 				}
 			}
 		}

@@ -902,3 +902,45 @@ export interface DatasetShape {
   columns: DatasetColumnShape[]
   measures: DatasetMeasureShape[]
 }
+
+/** One field of a change in the audit trail, before and after, as they were. */
+export interface AuditChange {
+  field: string
+  before?: unknown
+  after?: unknown
+}
+
+/** One line of who changed what: a dataset's definition, a datasource's connection, either's grants. */
+export interface AuditEvent {
+  id: string
+  at: string
+  actorId?: string
+  actorName: string
+  entityType: 'dataset' | 'datasource'
+  entityId?: string
+  entityName: string
+  action: 'create' | 'update' | 'delete' | 'grants'
+  changes?: AuditChange[]
+  requestId?: string
+  source?: string
+}
+
+/** One statement the platform ran, as the query trail records it. */
+export interface QueryRecord {
+  id: string
+  dataSourceId: string
+  dataSourceSlug?: string
+  datasetId?: string
+  datasetSlug?: string
+  actorId?: string
+  conversationId?: string
+  source: string
+  statement: string
+  status: 'running' | 'ok' | 'failed' | 'cancelled'
+  error?: string
+  rowCount: number
+  truncated: boolean
+  elapsedMs: number
+  createdAt: string
+  finishedAt?: string
+}

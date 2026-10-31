@@ -150,6 +150,20 @@ func (s *DataSourceService) Create(ctx context.Context, actor *domain.User, in C
 	}
 	httpx.Logger(ctx).Info("data source created", "actor_id", actor.ID, "datasource_id", item.ID,
 		"engine", item.Engine)
+	// The password is not in the trail, and it never will be: `secret` is the fact that a credential
+	// was set, not the credential. Whoever needs the value reads it where it lives.
+	recordAudit(ctx, s.store, actor, domain.AuditDataSource, item.ID, item.Slug, domain.AuditCreate,
+		diff(
+			fieldChange{"slug", "", item.Slug},
+			fieldChange{"name", "", item.Name},
+			fieldChange{"engine", "", item.Engine},
+			fieldChange{"host", "", item.Host},
+			fieldChange{"port", 0, item.Port},
+			fieldChange{"database", "", item.Database},
+			fieldChange{"username", "", item.Username},
+			fieldChange{"restricted", false, item.Restricted},
+			fieldChange{"secret", "", "set"},
+		))
 	return item, nil
 }
 
@@ -236,6 +250,24 @@ func (s *DataSourceService) Update(ctx context.Context, actor *domain.User, id s
 	case err != nil:
 		return nil, err
 	}
+	// Credentials are recorded as `set` or `changed`, never as a value: a trail that copied them
+	// would be a second place the secret lives, and deleting the datasource would not delete it.
+	secretAfter := "unchanged"
+	if in.Password != nil && strings.TrimSpace(*in.Password) != "" {
+		secretAfter = "changed"
+	}
+	recordAudit(ctx, s.store, actor, domain.AuditDataSource, item.ID, item.Slug, domain.AuditUpdate,
+		diff(
+			fieldChange{"slug", current.Slug, item.Slug},
+			fieldChange{"name", current.Name, item.Name},
+			fieldChange{"host", current.Host, item.Host},
+			fieldChange{"port", current.Port, item.Port},
+			fieldChange{"database", current.Database, item.Database},
+			fieldChange{"username", current.Username, item.Username},
+			fieldChange{"enabled", current.Enabled, item.Enabled},
+			fieldChange{"restricted", current.Restricted, item.Restricted},
+			fieldChange{"secret", "unchanged", secretAfter},
+		))
 	// The pooled handle was built for the old address or credential: drop it now
 	// rather than waiting for the idle sweep to notice.
 	s.pool.Forget(id)
@@ -266,6 +298,8 @@ func (s *DataSourceService) Delete(ctx context.Context, actor *domain.User, id s
 	}
 	s.pool.Forget(id)
 	httpx.Logger(ctx).Info("data source deleted", "actor_id", actor.ID, "datasource_id", id)
+	recordAudit(ctx, s.store, actor, domain.AuditDataSource, current.ID, current.Slug,
+		domain.AuditDelete, nil)
 	return nil
 }
 
@@ -345,12 +379,22 @@ func (s *DataSourceService) SetGrants(ctx context.Context, actor *domain.User, i
 		})
 	}
 
+	before, err := s.store.DatasourceGrants(ctx, item.ID)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.store.ReplaceDatasourceGrants(ctx, item.ID, actor.ID, grants); err != nil {
+		return nil, err
+	}
+	after, err := s.store.DatasourceGrants(ctx, item.ID)
+	if err != nil {
 		return nil, err
 	}
 	httpx.Logger(ctx).Info("data source grants replaced", "actor_id", actor.ID,
 		"datasource_id", item.ID, "count", len(grants))
-	return s.store.DatasourceGrants(ctx, item.ID)
+	recordAudit(ctx, s.store, actor, domain.AuditDataSource, item.ID, item.Slug, domain.AuditGrants,
+		diff(fieldChange{"grants", before, after}))
+	return after, nil
 }
 
 // TestDraft checks a connection nobody has saved yet: fill the form, press test,

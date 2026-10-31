@@ -43,6 +43,10 @@ func requestID(ctx context.Context) string {
 	return id
 }
 
+// RequestIDOf is the id this request was given, for anything that writes a record somebody may
+// later have to match against the log.
+func RequestIDOf(ctx context.Context) string { return requestID(ctx) }
+
 // statusWriter records what was sent so the completion line can report it.
 type statusWriter struct {
 	http.ResponseWriter

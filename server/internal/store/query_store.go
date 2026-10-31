@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
 
@@ -28,10 +29,11 @@ func (s *Store) StartQuery(ctx context.Context, query domain.Query) (*domain.Que
 	}
 
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO queries (id, datasource_id, actor_id, conversation_id, source, statement,
-			status, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		id, query.DataSourceID, nullable(query.ActorID), nullable(query.ConversationID),
+		INSERT INTO queries (id, datasource_id, datasource_slug, dataset_id, dataset_slug, actor_id,
+			conversation_id, source, statement, status, created_at)
+		VALUES ($1, $2, $3, $4, NULLIF($5, '')::uuid, $6, $7, $8, $9, $10, $11)`,
+		id, query.DataSourceID, query.DataSourceSlug, nullable(query.DatasetID), query.DatasetSlug,
+		nullable(query.ActorID), nullable(query.ConversationID),
 		query.Source, query.Statement, string(domain.QueryRunning), created)
 	if err != nil {
 		return nil, fmt.Errorf("start query: %w", err)
@@ -100,4 +102,81 @@ func (s *Store) DataSourceBySlug(ctx context.Context, slug string) (*domain.Data
 	row := s.db.QueryRowContext(ctx,
 		`SELECT `+datasourceColumns+` FROM datasources d WHERE d.slug = $1`, slug)
 	return scanDataSource(row)
+}
+
+// QueryFilter narrows the query trail. The two are read differently on purpose: this trail is
+// written once per statement — thousands a day — while a change to a definition is rare. They are
+// kept, read and eventually archived on different clocks.
+type QueryFilter struct {
+	DatasetID    string
+	DataSourceID string
+	ActorID      string
+	Status       string
+	From         time.Time
+	To           time.Time
+	Limit        int
+	Offset       int
+}
+
+// ListQueries reads the trail newest first. It reads the database only: rows older than the hot
+// window are in the archive.
+func (s *Store) ListQueries(ctx context.Context, filter QueryFilter) ([]domain.Query, error) {
+	limit := filter.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, coalesce(datasource_id::text, ''), datasource_slug,
+			coalesce(dataset_id::text, ''), dataset_slug, coalesce(actor_id::text, ''),
+			coalesce(conversation_id::text, ''), source, statement, status, error,
+			row_count, truncated, elapsed_ms, created_at, finished_at
+		FROM queries
+		WHERE ($1 = '' OR dataset_id = NULLIF($1, '')::uuid)
+		  AND ($2 = '' OR datasource_id = NULLIF($2, '')::uuid)
+		  AND ($3 = '' OR actor_id = NULLIF($3, '')::uuid)
+		  AND ($4 = '' OR status = $4)
+		  AND ($5::timestamptz IS NULL OR created_at >= $5)
+		  AND ($6::timestamptz IS NULL OR created_at <= $6)
+		ORDER BY created_at DESC
+		LIMIT $7 OFFSET $8`,
+		filter.DatasetID, filter.DataSourceID, filter.ActorID, filter.Status,
+		zeroToNil(filter.From), zeroToNil(filter.To), limit, filter.Offset)
+	if err != nil {
+		return nil, fmt.Errorf("list queries: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]domain.Query, 0, limit)
+	for rows.Next() {
+		var item domain.Query
+		var status string
+		var finished sql.NullTime
+		if err := rows.Scan(&item.ID, &item.DataSourceID, &item.DataSourceSlug, &item.DatasetID,
+			&item.DatasetSlug, &item.ActorID, &item.ConversationID, &item.Source, &item.Statement,
+			&status, &item.Error, &item.RowCount, &item.Truncated, &item.ElapsedMS,
+			&item.CreatedAt, &finished); err != nil {
+			return nil, err
+		}
+		item.Status = domain.QueryStatus(status)
+		if finished.Valid {
+			at := finished.Time
+			item.FinishedAt = &at
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// PruneQueries drops statement records older than the hot window.
+//
+// The query trail is a log: thousands of rows a day, read for "what touched this table" and not for
+// "who decided this". It is the one that gets deleted for age. The audit trail next door is not —
+// deleting the head of a digest chain is deleting the proof that the rest of it is intact, and it
+// grows by a handful of rows a week, which Postgres can hold for years.
+func (s *Store) PruneQueries(ctx context.Context, before time.Time) (int64, error) {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM queries WHERE created_at < $1`, before)
+	if err != nil {
+		return 0, fmt.Errorf("prune queries: %w", err)
+	}
+	return result.RowsAffected()
 }

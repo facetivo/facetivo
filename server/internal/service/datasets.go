@@ -187,6 +187,16 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return nil, translateDataset(err)
 	}
+	recordAudit(ctx, s.store, actor, domain.AuditDataset, item.ID, item.Slug, domain.AuditCreate,
+		diff(
+			fieldChange{"slug", "", item.Slug},
+			fieldChange{"origin", "", item.Origin},
+			fieldChange{"groupId", "", item.GroupID},
+			fieldChange{"restricted", false, item.Restricted},
+			fieldChange{"queryTimeoutSeconds", nil, item.QueryTimeoutSeconds},
+			fieldChange{"answerTtlSeconds", nil, item.AnswerTTLSeconds},
+			fieldChange{"refreshSeconds", nil, item.RefreshSeconds},
+		))
 	return item, nil
 }
 
@@ -218,6 +228,25 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 	if err != nil {
 		return nil, translateDataset(err)
 	}
+	// The trail records what the row says now against what it said before: the difference is the
+	// change, and a field the editor sent unchanged is not a change.
+	recordAudit(ctx, s.store, actor, domain.AuditDataset, item.ID, item.Slug, domain.AuditUpdate,
+		diff(
+			fieldChange{"slug", existing.Slug, item.Slug},
+			fieldChange{"name", existing.Name, item.Name},
+			fieldChange{"kind", existing.Kind, item.Kind},
+			fieldChange{"dataSourceId", existing.DataSourceID, item.DataSourceID},
+			fieldChange{"schema", existing.Schema, item.Schema},
+			fieldChange{"table", existing.Table, item.Table},
+			fieldChange{"statement", existing.Statement, item.Statement},
+			fieldChange{"description", existing.Description, item.Description},
+			fieldChange{"enabled", existing.Enabled, item.Enabled},
+			fieldChange{"restricted", existing.Restricted, item.Restricted},
+			fieldChange{"groupId", existing.GroupID, item.GroupID},
+			fieldChange{"queryTimeoutSeconds", existing.QueryTimeoutSeconds, item.QueryTimeoutSeconds},
+			fieldChange{"answerTtlSeconds", existing.AnswerTTLSeconds, item.AnswerTTLSeconds},
+			fieldChange{"refreshSeconds", existing.RefreshSeconds, item.RefreshSeconds},
+		))
 	return item, nil
 }
 
@@ -242,6 +271,7 @@ func (s *DatasetService) Delete(ctx context.Context, actor *domain.User, id stri
 	if err := s.store.DeleteDataset(ctx, id, expectedVersion); err != nil {
 		return translateDataset(err)
 	}
+	recordAudit(ctx, s.store, actor, domain.AuditDataset, existing.ID, existing.Slug, domain.AuditDelete, nil)
 	return nil
 }
 
@@ -450,10 +480,22 @@ func (s *DatasetService) SetGrants(ctx context.Context, actor *domain.User, id s
 		})
 	}
 
+	before, err := s.store.DatasetGrants(ctx, item.ID)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.store.ReplaceDatasetGrants(ctx, item.ID, actor.ID, grants); err != nil {
 		return nil, err
 	}
-	return s.store.DatasetGrants(ctx, item.ID)
+	after, err := s.store.DatasetGrants(ctx, item.ID)
+	if err != nil {
+		return nil, err
+	}
+	// Grants are their own action: who may read a dataset is a decision, and folding it into "the
+	// fields changed" would bury the one change somebody is most likely to be asked about.
+	recordAudit(ctx, s.store, actor, domain.AuditDataset, item.ID, item.Slug, domain.AuditGrants,
+		diff(fieldChange{"grants", before, after}))
+	return after, nil
 }
 
 // bindConnection decides whether a dataset may live on a connection: the dataset's owner has to be

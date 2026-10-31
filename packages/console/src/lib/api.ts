@@ -1,6 +1,7 @@
 import type {
   Agent,
   AgentGrant,
+  AuditEvent,
   AgentPayload,
   AgentShareTargets,
   AuthConfig,
@@ -23,6 +24,7 @@ import type {
   DatasetPreview,
   DatasetAnswer,
   DatasetPayload,
+  DatasetShape,
   DatasourceGrant,
   Dialect,
   Group,
@@ -32,6 +34,7 @@ import type {
   Note,
   Overview,
   Paginated,
+  QueryRecord,
   PendingQuestion,
   ChatContext,
   ChatMessage,
@@ -493,6 +496,43 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(question),
     }),
+
+  // The trail of changes to datasets and datasources, newest first. The database keeps the last
+  // thirty days; older rows are in the archive and are not read from here.
+  listAuditEntities: (params: {
+    entityType?: string
+    entityId?: string
+    actorId?: string
+    action?: string
+    from?: string
+    to?: string
+    pageSize?: number
+    offset?: number
+  }) => request<{ items: AuditEvent[] }>(`/audit/entities${toQuery(params)}`),
+
+  // Walks the digest chain: whether the audit still says what it said when it was written.
+  verifyAudit: () =>
+    request<{ intact: boolean; checked?: number; brokenAt?: number; why?: string }>(
+      '/audit/verify',
+    ),
+
+  // The other trail: what the platform ran, how long it took and whether it worked. Separate door,
+  // separate permission, and a much larger population than the changes above.
+  listAuditQueries: (params: {
+    datasetId?: string
+    dataSourceId?: string
+    actorId?: string
+    status?: string
+    from?: string
+    to?: string
+    pageSize?: number
+    offset?: number
+  }) => request<{ items: QueryRecord[] }>(`/audit/queries${toQuery(params)}`),
+
+  // What a drawing reads before it knows what to put over a column: the columns by the name a
+  // question writes, and the display name each carries. The answer only carries keys.
+  datasetShape: (slug: string) =>
+    request<{ dataset: DatasetShape }>(`/datasets/${encodeURIComponent(slug)}/shape`),
 
   // What a dataset form offers instead of asking somebody to type a table name: the schemas this
   // connection has, and the tables inside them.
