@@ -13,15 +13,32 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/facetivo/facetivo/server/internal/business/agents"
+
+	"github.com/facetivo/facetivo/server/internal/business/conversations"
+
+	"github.com/facetivo/facetivo/server/internal/business/presets"
+
+	"github.com/facetivo/facetivo/server/internal/business/memories"
+	"github.com/facetivo/facetivo/server/internal/business/notes"
+	"github.com/facetivo/facetivo/server/internal/business/providers"
+	"github.com/facetivo/facetivo/server/internal/business/titles"
+
+	"github.com/facetivo/facetivo/server/internal/business/data"
+
+	"github.com/facetivo/facetivo/server/internal/business/documents"
+
+	"github.com/facetivo/facetivo/server/internal/business/groups"
+
+	"github.com/facetivo/facetivo/server/internal/business/accounts"
+
 	"github.com/facetivo/facetivo/server/internal/api"
-	"github.com/facetivo/facetivo/server/internal/auth"
-	"github.com/facetivo/facetivo/server/internal/config"
-	"github.com/facetivo/facetivo/server/internal/datasource"
-	"github.com/facetivo/facetivo/server/internal/db"
 	"github.com/facetivo/facetivo/server/internal/domain"
-	"github.com/facetivo/facetivo/server/internal/secret"
-	"github.com/facetivo/facetivo/server/internal/service"
-	"github.com/facetivo/facetivo/server/internal/store"
+	"github.com/facetivo/facetivo/server/internal/platform/auth"
+	"github.com/facetivo/facetivo/server/internal/platform/config"
+	"github.com/facetivo/facetivo/server/internal/platform/datasource"
+	"github.com/facetivo/facetivo/server/internal/platform/db"
+	"github.com/facetivo/facetivo/server/internal/platform/secret"
 )
 
 // How long the query log stays in the database. A statement record is read for "what touched this
@@ -60,10 +77,13 @@ func main() {
 	}
 	defer conn.Close()
 
-	userStore := store.New(conn)
-	users := service.NewUserService(userStore, cfg.Issuer, cfg.IsStandalone())
-	groups := service.NewGroupService(userStore)
-	roles := service.NewRoleService(userStore)
+	// Accounts owns its own tables; the store keeps the modules that have not moved yet, and asks
+	// accounts where role permission overrides are read instead of querying them a second time.
+	accountsRepo := accounts.NewRepo(conn)
+	groupsRepo := groups.NewRepo(conn)
+	users := accounts.NewUserService(accountsRepo, cfg.Issuer, cfg.IsStandalone())
+	groupsService := groups.New(groupsRepo, users, accountsRepo)
+	roles := accounts.NewRoleService(accountsRepo)
 
 	// Only the admin process owns the schema and the first account; a workbench
 	// process joins an existing database. This runs before the sign-in source is
@@ -84,7 +104,7 @@ func main() {
 	// The one way in. Built here so a key set that cannot be reached, or an
 	// algorithm that cannot work with the key source, stops the process instead
 	// of failing the first sign-in.
-	signIn, session, err := authBridge(ctx, cfg, userStore)
+	signIn, session, err := authBridge(ctx, cfg, accountsRepo)
 	if err != nil {
 		logger.Error("auth is misconfigured", "error", err)
 		os.Exit(1)
@@ -98,7 +118,8 @@ func main() {
 			"hint", "generate one with: openssl rand -base64 32")
 		os.Exit(1)
 	}
-	providers := service.NewProviderService(userStore, cipher)
+	providerRepo := providers.NewRepo(conn)
+	providersService := providers.NewService(providerRepo, accountsRepo, cipher)
 
 	// One pool for every data source the platform talks to. Connections are
 	// opened server-side and reused while the row is unchanged; the sweep keeps a
@@ -107,29 +128,45 @@ func main() {
 	// this and the tool it reaches with is registered with the conversation service.
 	sourcePool := datasource.NewPool(5*time.Minute, 4)
 	defer sourcePool.Close()
-	datasources := service.NewDataSourceService(userStore, cipher, sourcePool)
-	datasets := service.NewDatasetService(userStore, datasources)
+	dataRepo := data.NewRepo(conn)
+	sources := data.NewSources(dataRepo, accountsRepo, groupsService, cipher, sourcePool)
+	datasets := data.NewDatasets(dataRepo, accountsRepo, groupsService, sources)
 
 	// The catalogue: the harness's own two tools, then whatever the domains offer. A domain that
 	// is not listed here simply does not exist to a run — which is the whole point of the
 	// boundary: this line is the inventory, and no tool reaches the model by being named in the
 	// prompt instead.
-	memory, notes := service.NewMemoryService(userStore), service.NewNoteService(userStore)
+	memory := memories.New(memories.NewRepo(conn))
 	// Pages are built before the catalogue because a run may write one: the tools are the same
 	// service the editor calls, so what a conversation can change is what its reader could change.
-	documents := service.NewDocumentService(userStore)
+	documentRepo := documents.NewRepo(conn)
+	documentsService := documents.New(documentRepo, accountsRepo, groupsService)
 	// Presets likewise: installing one from a run writes the same assembly the composer writes.
-	presets := service.NewPresetService(userStore)
-	toolset := service.NewToolRegistry(service.HarnessTools(),
-		service.MemoryTools(memory), service.NoteTools(notes),
-		service.DataSourceTools(datasources), service.DatasetTools(datasets),
-		service.DocumentTools(documents), service.PresetTools(presets), service.ContextTools())
+	presetRepo := presets.NewRepo(conn)
+	presetsService := presets.New(presetRepo, groupsService)
+	// The catalogue holds the preset tools, and installing a preset writes a conversation's record of
+	// what it works under — so the conversation exists before the catalogue that can change it.
+	threads := conversations.New(conversations.NewRepo(conn), providersService, nil, users).
+		WithPresets(presetsService).
+		WithSpaces(groupsService)
+	// A note belongs to a thread, and the thread decides who may read it.
+	notesService := notes.New(notes.NewRepo(conn), threads)
+	toolset := conversations.NewToolRegistry(conversations.HarnessTools(),
+		memories.MemoryTools(memory), notes.NoteTools(notesService),
+		data.DataSourceTools(sources), data.DatasetTools(datasets),
+		documents.DocumentTools(documentsService), conversations.PresetTools(presetsService, threads),
+		conversations.ContextTools())
+	threads.WithTools(toolset)
 
-	titles := service.NewTitleService(userStore, providers)
-	conversations := service.NewConversationService(userStore, providers, toolset).
-		WithPresets(presets).WithTitles(titles)
-	agents := service.NewAgentService(userStore, providers, toolset)
-	go conversations.RunExecutor(ctx)
+	titleRepo := titles.NewRepo(conn)
+	titlesService := titles.New(titleRepo, accountsRepo, providersService)
+	threads.WithTitles(titlesService)
+	agentRepo := agents.NewRepo(conn)
+	agentsService := agents.New(agentRepo, providersService, toolset, users, groupsService, accountsRepo)
+	// A thread started from an agent inherits that agent's configuration, so the conversation asks
+	// the agent module — after both exist.
+	threads.WithAgents(agentsService)
+	go threads.RunExecutor(ctx)
 
 	// A stream that dies leaves its reply half-written: the row was reserved when the
 	// turn opened, and the text lands in chunks. Compaction is the writer's job, so a
@@ -148,7 +185,7 @@ func main() {
 				}
 				// The answer cache is a cache: rows are deleted for being old, not for being
 				// wrong, and nothing reads them by name afterwards.
-				if pruned, err := userStore.PruneAnswers(ctx); err != nil {
+				if pruned, err := dataRepo.PruneAnswers(ctx); err != nil {
 					logger.Warn("could not prune cached answers", "error", err)
 				} else if pruned > 0 {
 					logger.Info("pruned cached answers", "count", pruned)
@@ -156,7 +193,7 @@ func main() {
 				// Thirty days of statements. The audit trail is deliberately not swept: it is a
 				// digest chain, and its head is what makes the rest checkable — while it grows by a
 				// handful of rows a week rather than thousands a day.
-				if pruned, err := userStore.PruneQueries(ctx, time.Now().UTC().AddDate(0, 0, -queryLogRetentionDays)); err != nil {
+				if pruned, err := dataRepo.PruneQueries(ctx, time.Now().UTC().AddDate(0, 0, -queryLogRetentionDays)); err != nil {
 					logger.Warn("could not prune the query log", "error", err)
 				} else if pruned > 0 {
 					logger.Info("pruned the query log", "rows", pruned, "days", queryLogRetentionDays)
@@ -167,9 +204,9 @@ func main() {
 
 	server := &http.Server{
 		Addr: cfg.Addr,
-		Handler: api.New(cfg, users, groups, roles, providers, datasources, datasets, agents,
-			documents, conversations, presets, titles,
-			service.NewMemoryService(userStore), service.NewNoteService(userStore),
+		Handler: api.New(cfg, users, groupsService, roles, providers.NewHandler(providersService), data.NewHandler(sources, datasets), agents.NewHandler(agentsService, threads),
+			documents.NewHandler(documentsService), threads, presetsService, titles.NewHandler(titlesService),
+			memories.NewHandler(memory), notes.NewHandler(notesService),
 			signIn, session).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -203,7 +240,7 @@ func main() {
 // authBridge builds the one door this deployment has. Exactly one of the two is
 // constructed: a standalone process signs its own sessions and has nobody to
 // verify against, an external one verifies and holds no session at all.
-func authBridge(ctx context.Context, cfg config.Config, users *store.Store) (*service.SignIn, *auth.Session, error) {
+func authBridge(ctx context.Context, cfg config.Config, users *accounts.Repo) (*accounts.SignIn, *auth.Session, error) {
 	if cfg.IsStandalone() {
 		return nil, auth.NewSession(cfg.JWTSecret, cfg.TokenTTL), nil
 	}
@@ -226,7 +263,7 @@ func authBridge(ctx context.Context, cfg config.Config, users *store.Store) (*se
 	// without making any request wait for the fetch.
 	verifier.Watch(ctx)
 
-	policy := service.Policy{
+	policy := accounts.Policy{
 		DefaultRole: domain.Role(cfg.DefaultRole),
 		AllowGroups: cfg.AllowGroups,
 	}
@@ -235,5 +272,5 @@ func authBridge(ctx context.Context, cfg config.Config, users *store.Store) (*se
 	if _, err := users.GetRole(ctx, cfg.DefaultRole); err != nil {
 		return nil, nil, fmt.Errorf("APP_EXTERNAL_DEFAULT_ROLE %q is not a role: %w", cfg.DefaultRole, err)
 	}
-	return service.NewSignIn(verifier, users, policy), nil, nil
+	return accounts.NewSignIn(verifier, users, policy), nil, nil
 }

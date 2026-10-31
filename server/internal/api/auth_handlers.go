@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
-	"github.com/facetivo/facetivo/server/internal/httpx"
+	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
 // handleAuthConfig tells the console which door this deployment has, and where it

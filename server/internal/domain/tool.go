@@ -43,18 +43,18 @@ type ToolDisclosure struct {
 // ToolCall is one invocation the model asked for. Arguments stay raw: a provider sends
 // them as a JSON string, and re-encoding them here would only lose what the model wrote.
 type ToolCall struct {
-	ID             string     `json:"id"`
-	ConversationID string     `json:"conversationId"`
-	TurnID         string     `json:"turnId,omitempty"`
-	Name           string     `json:"name"`
-	Arguments      string     `json:"arguments"`
-	Result         string     `json:"result,omitempty"`
-	ResultMessageID string    `json:"resultMessageId,omitempty"`
-	Status         ToolStatus `json:"status"`
-	ErrorCode      string     `json:"errorCode,omitempty"`
-	Version        int64      `json:"version"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	FinishedAt     *time.Time `json:"finishedAt,omitempty"`
+	ID              string     `json:"id"`
+	ConversationID  string     `json:"conversationId"`
+	TurnID          string     `json:"turnId,omitempty"`
+	Name            string     `json:"name"`
+	Arguments       string     `json:"arguments"`
+	Result          string     `json:"result,omitempty"`
+	ResultMessageID string     `json:"resultMessageId,omitempty"`
+	Status          ToolStatus `json:"status"`
+	ErrorCode       string     `json:"errorCode,omitempty"`
+	Version         int64      `json:"version"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	FinishedAt      *time.Time `json:"finishedAt,omitempty"`
 }
 
 // ToolCallView is the invocation behind a result, as a page draws it: which tool, the glyph its
