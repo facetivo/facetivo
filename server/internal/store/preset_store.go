@@ -213,6 +213,7 @@ func (s *Store) SetConversationAssembly(ctx context.Context, conversationID stri
 	if _, err := s.db.ExecContext(ctx,
 		`UPDATE conversations SET assembly = $2, updated_at = now() WHERE id = $1`,
 		conversationID, payload); err != nil {
+  if isSerializationFailure(err) { return ErrConflict }
 		return fmt.Errorf("write assembly: %w", err)
 	}
 	return nil

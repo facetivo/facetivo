@@ -115,10 +115,10 @@ func TestADatasetIsDescribedByWhatItIsFor(t *testing.T) {
 		Columns: []domain.DatasetColumn{
 			{Name: "amount", DataType: "number", Filterable: true, Aggregatable: true},
 			{Name: "day", DataType: "text", Temporal: true, Dimension: true,
-				Description: map[string]string{"en": "the order date", "zh": "下单日期"}},
+				Description: map[string]string{"en": "the order date", "zh": "\u4e0b\u5355\u65e5\u671f"}},
 		},
 		Measures: []domain.DatasetMeasure{{Name: "revenue",
-			Description: map[string]string{"zh": "金额合计"}}},
+			Description: map[string]string{"zh": "\u91d1\u989d\u5408\u8ba1"}}},
 	}
 	shape := shapeOf(item)
 
@@ -134,7 +134,7 @@ func TestADatasetIsDescribedByWhatItIsFor(t *testing.T) {
 		t.Errorf("day = %+v, want shown and timeable, with the default language's description", day)
 	}
 	// Written in Chinese only: a model still gets the sentence rather than an empty field.
-	if shape.Measures[0].Name != "revenue" || shape.Measures[0].Description != "金额合计" {
+	if shape.Measures[0].Name != "revenue" || shape.Measures[0].Description != "\u91d1\u989d\u5408\u8ba1" {
 		t.Errorf("measures = %+v", shape.Measures[0])
 	}
 }
@@ -146,17 +146,17 @@ func TestAColumnIsDescribedWithItsDisplayName(t *testing.T) {
 	shape := shapeOf(&domain.Dataset{
 		Slug: "orders", Name: "Orders", DefaultLocale: "zh",
 		Columns: []domain.DatasetColumn{
-			{Name: "amount", DataType: "number", Labels: map[string]string{"zh": "金额"}},
+			{Name: "amount", DataType: "number", Labels: map[string]string{"zh": "\u91d1\u989d"}},
 		},
 		Measures: []domain.DatasetMeasure{
-			{Name: "revenue", Labels: map[string]string{"en": "Revenue", "zh": "收入"}},
+			{Name: "revenue", Labels: map[string]string{"en": "Revenue", "zh": "\u6536\u5165"}},
 		},
 	})
 
 	if shape.DefaultLocale != "zh" {
 		t.Errorf("defaultLocale = %q, want the language its labels are written in", shape.DefaultLocale)
 	}
-	if got := shape.Columns[0].Labels["zh"]; got != "金额" {
+	if got := shape.Columns[0].Labels["zh"]; got != "\u91d1\u989d" {
 		t.Errorf("column labels = %v", shape.Columns[0].Labels)
 	}
 	if got := shape.Measures[0].Labels["en"]; got != "Revenue" {
@@ -211,12 +211,12 @@ func TestDatasetDescriptionHasNoFunctionRegistry(t *testing.T) {
 	shape := reflect.TypeOf(shapeOf(&domain.Dataset{}))
 	for i := 0; i < shape.NumField(); i++ {
 		if shape.Field(i).Tag.Get("json") == "functions" {
-			t.Fatal("dataset_describe 不得提供函数属性注册表")
+			t.Fatal("dataset_describe must not expose a function property registry")
 		}
 	}
 	for _, name := range []string{"sum", "avg", "min", "max", "percentile", "count", "count_distinct", "substr", "upper", "lower", "trim", "length", "concat", "coalesce", "abs", "round", "bitmap_union", "bitmap_and", "bitmap_or", "bitmap_andnot", "bitmap_xor", "bitmap_count", "bitmap_contains", "hll_union", "hll_cardinality", "array_contains"} {
 		if !strings.Contains(datasetInstructions, name+"(") {
-			t.Errorf("静态签名说明缺少 %s", name)
+			t.Errorf("signature documentation missing %s", name)
 		}
 	}
 }
@@ -226,13 +226,13 @@ func TestQuestionSchemaDoesNotOfferExpressionSubqueries(t *testing.T) {
 		properties := branch.(map[string]any)["properties"].(map[string]any)
 		kind := properties["kind"].(map[string]any)["const"]
 		if kind == domain.ExprExists {
-			t.Fatal("schema 不能提供已禁止的 exists")
+			t.Fatal("schema must not offer unsupported exists")
 		}
 		if kind == domain.ExprCase && properties["whens"] == nil {
-			t.Fatal("CASE schema 必须包含 whens 而非 args")
+			t.Fatal("CASE schema must expose whens, not args")
 		}
 		if kind == domain.ExprColumn && properties["from"] == nil {
-			t.Fatal("字段 schema 必须可指定来源别名")
+			t.Fatal("column schema must allow a source alias")
 		}
 	}
 }
@@ -254,7 +254,7 @@ func TestDatasetToolsShareRuntimeGroupScope(t *testing.T) {
 				}
 				briefs := listed.(map[string]any)["datasets"].([]datasetBrief)
 				if len(briefs) != 1 || briefs[0].Slug != wantSlug {
-					t.Fatalf("列表未遵循当前作用域：%+v", briefs)
+					t.Fatalf("list did not respect the current scope: %+v", briefs)
 				}
 				allowed := slug == wantSlug
 				described, err := NewDatasetDescribeTool(s).Invoke(ctx, json.RawMessage(`{"dataset":"`+slug+`"}`))
@@ -263,7 +263,7 @@ func TestDatasetToolsShareRuntimeGroupScope(t *testing.T) {
 						t.Fatal(err)
 					}
 					if !reflect.DeepEqual(described, shapeOf(state.items[slug])) {
-						t.Fatalf("describe 应复用 Shape 的字段：%+v", described)
+						t.Fatalf("describe must reuse Shape fields: %+v", described)
 					}
 				} else {
 					requireDatasetGroupForbidden(t, err)
@@ -274,7 +274,7 @@ func TestDatasetToolsShareRuntimeGroupScope(t *testing.T) {
 						t.Fatal(err)
 					}
 					if answer, ok := asked.(*domain.QueryResult); !ok || !answer.Cached {
-						t.Fatalf("授权后应完成绑定并读取模拟缓存：%+v", asked)
+						t.Fatalf("authorized access must bind before reading the test cache: %+v", asked)
 					}
 				} else {
 					requireDatasetGroupForbidden(t, err)
@@ -284,18 +284,18 @@ func TestDatasetToolsShareRuntimeGroupScope(t *testing.T) {
 					wantMembers = 3
 				}
 				if state.reads["member:team:reader"] != wantMembers || state.reads["list:"+groupID] != 1 {
-					t.Fatalf("每次工具调用应重新验证当前群组：%v", state.reads)
+					t.Fatalf("each tool call must recheck the current group: %v", state.reads)
 				}
 				id := state.items[slug].ID
 				if state.reads["dataset:"+id] != 2 || state.reads["grant:"+id+":"+groupID] != 2 {
-					t.Fatalf("describe/ask 应各加载并授权一次，绑定不得退回个人模式：%v", state.reads)
+					t.Fatalf("describe/ask must each load and authorize once without reverting to personal scope: %v", state.reads)
 				}
 				wantCache := 0
 				if allowed {
 					wantCache = 1
 				}
 				if state.reads["cache"] != wantCache {
-					t.Fatalf("拒绝必须在缓存读取之前：%v", state.reads)
+					t.Fatalf("refusal must precede cache reads: %v", state.reads)
 				}
 			})
 		}
@@ -307,7 +307,7 @@ func TestDatasetGroupScopeRejectsNonmembersBeforeDatasetAccess(t *testing.T) {
 		t.Run(string(role), func(t *testing.T) {
 			s, state := newDatasetGroupService(t)
 			delete(state.members, "team:reader")
-			// 即使是未限制数据集的创建者或管理员，也不能冒用群组上下文。
+			// Ownership, admin status or unrestricted datasets do not grant group membership.
 			state.items["orders"].Origin = "workbench"
 			state.items["orders"].CreatedBy = "reader"
 			state.items["orders"].Restricted = false
@@ -329,7 +329,7 @@ func TestDatasetGroupScopeRejectsNonmembersBeforeDatasetAccess(t *testing.T) {
 			_, err = s.AskSQLInGroup(context.Background(), actor, "team", "select id from orders")
 			requireDatasetGroupForbidden(t, err)
 			if !reflect.DeepEqual(state.reads, map[string]int{"member:team:reader": 5}) {
-				t.Fatalf("非成员必须在读取列表、声明、能力或缓存前被拒绝：%v", state.reads)
+				t.Fatalf("nonmembers must be refused before list, declaration, capability or cache reads: %v", state.reads)
 			}
 		})
 	}
@@ -352,7 +352,7 @@ func TestDatasetGroupScopeRechecksMembershipAndGrantsBeforeCache(t *testing.T) {
 			_, err := s.AskSQLInGroup(ctx, actor, "team", "select id from orders")
 			requireDatasetGroupForbidden(t, err)
 			if state.reads["member:team:reader"] != 2 || state.reads["cache"] != 1 {
-				t.Fatalf("已有缓存不能跳过再次授权：%v", state.reads)
+				t.Fatalf("existing cache must not skip reauthorization: %v", state.reads)
 			}
 		})
 	}
@@ -383,7 +383,7 @@ func TestAskSQLGroupScopeCoversEveryJoinAndNestedSource(t *testing.T) {
 				if denied != "" {
 					requireDatasetGroupForbidden(t, err)
 					if state.reads["cache"] != 0 {
-						t.Fatal("任一 JOIN 来源拒绝后不能读取缓存")
+						t.Fatal("refusing any JOIN source must prevent cache reads")
 					}
 				} else {
 					if err != nil {
@@ -392,12 +392,12 @@ func TestAskSQLGroupScopeCoversEveryJoinAndNestedSource(t *testing.T) {
 					for _, slug := range []string{"orders", "accounts", "regions"} {
 						id := state.items[slug].ID
 						if state.reads["dataset:"+id] != 1 || state.reads["grant:"+id+":team"] != 1 || state.reads["grant:"+id+":"] != 0 {
-							t.Fatalf("所有 FROM/JOIN 必须在同一群组内各绑定一次：%v", state.reads)
+							t.Fatalf("all FROM/JOIN sources must bind once in the same group: %v", state.reads)
 						}
 					}
 				}
 				if state.reads["member:team:reader"] != 1 {
-					t.Fatalf("每次群组查询必须验证成员：%v", state.reads)
+					t.Fatalf("each group query must check membership: %v", state.reads)
 				}
 			})
 		}
@@ -407,7 +407,7 @@ func TestAskSQLGroupScopeCoversEveryJoinAndNestedSource(t *testing.T) {
 func TestAskSQLKeepsExplicitPersonalScope(t *testing.T) {
 	s, state := newDatasetGroupService(t)
 	actor := &domain.User{ID: "reader"}
-	// 兼容入口不从 context 猜群组，只有显式可信的 scoped 入口使用它。
+	// The compatibility entry never infers a group; only the explicitly scoped entry uses one.
 	ctx := withRuntime(context.Background(), ToolRuntime{Actor: actor, GroupID: "team"})
 	if _, err := s.AskSQL(ctx, actor, "select id from personal_orders"); err != nil {
 		t.Fatal(err)
@@ -418,7 +418,7 @@ func TestAskSQLKeepsExplicitPersonalScope(t *testing.T) {
 	_, err := s.AskSQL(ctx, actor, "select id from orders")
 	requireDatasetGroupForbidden(t, err)
 	if state.reads["member:team:reader"] != 0 || state.reads["grant:personal-orders-id:"] != 2 || state.reads["grant:orders-id:"] != 1 {
-		t.Fatalf("AskSQL 和空群组始终保留个人模式：%v", state.reads)
+		t.Fatalf("AskSQL and empty groups must retain personal scope: %v", state.reads)
 	}
 }
 
@@ -454,7 +454,7 @@ func TestDatasetToolsDoNotAcceptClientGroupScope(t *testing.T) {
 		{NewDatasetAskTool(NewDatasetService(nil, nil)), `{"sql":"select id from orders","groupId":"team"}`},
 	} {
 		if _, err := call.tool.Invoke(context.Background(), json.RawMessage(call.args)); err == nil || !strings.Contains(err.Error(), "unknown field") {
-			t.Fatalf("%s 必须拒绝客户端群组参数：%v", call.tool.Name(), err)
+			t.Fatalf("%s must reject client group parameters: %v", call.tool.Name(), err)
 		}
 	}
 }
@@ -463,11 +463,11 @@ func requireDatasetGroupForbidden(t *testing.T, err error) {
 	t.Helper()
 	var refused *httpx.Error
 	if !errors.As(err, &refused) || refused.Status != http.StatusForbidden {
-		t.Fatalf("预期 403，实际 %v", err)
+		t.Fatalf("expected 403, got %v", err)
 	}
 }
 
-// 使用真实 store 方法和只读内存驱动，按数据集 ID 与作用域记录查询；不连接开发数据库。
+// Real store methods use a read-only memory driver that records dataset IDs and scopes.
 type datasetGroupConnector struct {
 	items          map[string]*domain.Dataset
 	members        map[string]bool
@@ -508,15 +508,15 @@ func (*datasetGroupConnector) Driver() driver.Driver { return queryEntryDriver{}
 type datasetGroupConn struct{ state *datasetGroupConnector }
 
 func (*datasetGroupConn) Prepare(string) (driver.Stmt, error) {
-	return nil, errors.New("群组测试不应预编译 SQL")
+	return nil, errors.New("group test must not prepare SQL")
 }
 func (*datasetGroupConn) Close() error { return nil }
 func (*datasetGroupConn) Begin() (driver.Tx, error) {
-	return nil, errors.New("群组测试只允许显式只读快照")
+	return nil, errors.New("group test requires an explicit read-only snapshot")
 }
 func (*datasetGroupConn) BeginTx(_ context.Context, options driver.TxOptions) (driver.Tx, error) {
 	if options.Isolation != driver.IsolationLevel(sql.LevelRepeatableRead) || !options.ReadOnly {
-		return nil, errors.New("数据集应通过可重复读的只读快照加载")
+		return nil, errors.New("dataset reads require a repeatable-read, read-only snapshot")
 	}
 	return queryEntryTx{}, nil
 }
@@ -592,7 +592,7 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 	case strings.Contains(query, "FROM datasources d WHERE d.id = $1"):
 		state.reads["source:"+arg(0)]++
 		if arg(0) != "warehouse-id" {
-			return nil, fmt.Errorf("数据源 ID 不匹配：%v", args)
+			return nil, fmt.Errorf("datasource ID mismatch: %v", args)
 		}
 		return datasetGroupRow("warehouse-id", "warehouse", "Warehouse", "postgresql", "", int64(5432), "", "",
 			false, "", []byte(`{}`), true, false, int64(1), time.Time{}, time.Time{}), nil
@@ -600,7 +600,7 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 		state.reads["cache"]++
 		return datasetGroupRow([]byte(`{"columns":["id"],"rows":[[1]]}`), time.Time{}), nil
 	default:
-		return nil, fmt.Errorf("群组测试出现未预期的查询：%s，参数：%v", query, args)
+		return nil, fmt.Errorf("unexpected group test query: %s, args: %v", query, args)
 	}
 }
 

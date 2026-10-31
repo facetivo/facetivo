@@ -13,6 +13,50 @@ import (
 // Earlier turns are answered without their working-out. It stays on the row — the page reads it
 // back — but the model answering the newest question pays for every character of it on every
 // turn and can do nothing with it.
+func TestToolOnlyStepsKeepAuthoritativeCallsAndSignatures(t *testing.T) {
+	step1, step2 := 1, 2
+	history := []domain.Message{
+		{ID: "u", Role: domain.RoleUser, Content: "Run the test"},
+		{ID: "r1", Role: domain.RoleReasoning, TurnID: "t", StepIndex: &step1, Content: "Thinking", ReasoningSignature: "server-only"},
+		{ID: "c1", Role: domain.RoleToolCall, TurnID: "t", StepIndex: &step1, Content: `{"name":"wrong","arguments":"old"}`},
+		{ID: "o1", Role: domain.RoleToolResult, TurnID: "t", StepIndex: &step1, ToolCallID: "c1", Content: `{"notes":["Keep this"]}`},
+		{ID: "r2", Role: domain.RoleReasoning, TurnID: "t", StepIndex: &step2, Content: "Continuing", ReasoningSignature: "second"},
+		{ID: "c2", Role: domain.RoleToolCall, TurnID: "t", StepIndex: &step2},
+		{ID: "o2", Role: domain.RoleToolResult, TurnID: "t", StepIndex: &step2, ToolCallID: "c2", Content: "Done"},
+	}
+	calls := map[string][]domain.ToolCall{
+		"c1": {{ID: "c1", Name: "note_search", Arguments: `{"text":"Notes"}`}},
+		"c2": {{ID: "c2", Name: "note_put", Arguments: `{"content":"Notes"}`}},
+	}
+	messages := requestMessages("system", history, calls)
+	if len(messages) != 6 {
+		t.Fatalf("incorrect message count for tool-only steps: %+v", messages)
+	}
+	if messages[2].Reasoning != "Thinking" || messages[2].ReasoningSignature != "server-only" || messages[2].ToolCalls[0].Name != "note_search" {
+		t.Fatalf("arguments or signature were lost: %+v", messages[2])
+	}
+	if messages[4].Reasoning != "Continuing" || messages[4].ReasoningSignature != "second" || messages[4].ToolCalls[0].ID != "c2" {
+		t.Fatalf("steps were mixed: %+v", messages[4])
+	}
+	if messages[3].Content != history[3].Content {
+		t.Fatal("note result was lost")
+	}
+	encoded, err := json.Marshal(history)
+	if err != nil || strings.Contains(string(encoded), "server-only") {
+		t.Fatal("public Message leaked a signature", err)
+	}
+}
+
+func TestDocumentArtifactUsesStableID(t *testing.T) {
+	artifact := documentArtifact("document-id", 7, 3, true)
+	if artifact["documentId"] != "document-id" || artifact["draftSeq"] != int64(7) || artifact["publishedVersion"] != int64(3) {
+		t.Fatalf("incomplete artifact: %+v", artifact)
+	}
+	if _, ok := documentArtifact("id", 0, 3, false)["draftSeq"]; ok {
+		t.Fatal("published version must not be marked as a draft")
+	}
+}
+
 func TestEarlierTurnsGoWithoutTheirWorkingOut(t *testing.T) {
 	history := []domain.Message{
 		{ID: "m1", Role: domain.RoleUser, Seq: 1, Content: "what is the population of Iceland"},
@@ -209,9 +253,9 @@ func TestACompleteExchangeIsSent(t *testing.T) {
 // for a list to show.
 func TestATitleIsTheFirstLineOfWhatWasTyped(t *testing.T) {
 	cases := []struct{ said, want string }{
-		{"查一下昨天的消耗", "查一下昨天的消耗"},
-		{"查一下昨天的消耗\n再按媒体拆开", "查一下昨天的消耗"},
-		{"  多行   空白\n第二行", "多行 空白"},
+		{"Check yesterday's usage", "Check yesterday's usage"},
+		{"Check yesterday's usage\nThen break it down by source", "Check yesterday's usage"},
+		{"  Multiple   spaces\nSecond line", "Multiple spaces"},
 		{"", ""},
 		{"   \n  ", ""},
 	}
@@ -221,7 +265,7 @@ func TestATitleIsTheFirstLineOfWhatWasTyped(t *testing.T) {
 		}
 	}
 
-	long := strings.Repeat("很长的一段话 ", 20)
+	long := strings.Repeat("\u5f88\u957f\u7684\u4e00\u6bb5\u8bdd ", 20)
 	if got := []rune(tidyTitle(long)); len(got) > 61 {
 		t.Fatalf("a long title was not cut: %d runes", len(got))
 	}

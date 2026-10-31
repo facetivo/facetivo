@@ -31,12 +31,12 @@ func TestDatasetSnapshotComplete(t *testing.T) {
 				s, state := newDatasetSnapshotStore(t, switchAfter, false)
 				old, err := loader.load(s)
 				if err != nil {
-					t.Fatalf("读取旧快照：%v", err)
+					t.Fatalf("read old snapshot: %v", err)
 				}
 				assertDatasetSnapshot(t, old, datasetSnapshotFixture("dataset-1", 1))
 				latest, err := loader.load(s)
 				if err != nil {
-					t.Fatalf("读取新快照：%v", err)
+					t.Fatalf("read new snapshot: %v", err)
 				}
 				assertDatasetSnapshot(t, latest, datasetSnapshotFixture("dataset-1", 2))
 
@@ -56,12 +56,12 @@ func TestDatasetSnapshotComplete(t *testing.T) {
 }
 
 func TestDatasetSnapshotBySlugResolvedID(t *testing.T) {
-	// ID 查找不在快照事务里：其后可以更新原 ID 并把 slug 绑定到另一个 ID。
-	// 本次读取必须返回已解析 ID 的完整新版本，而不是混入另一个 ID 的字段。
+	// ID lookup precedes the snapshot; the ID may update and its slug may be rebound.
+	// Read the resolved ID's complete version without mixing in the new slug target.
 	s, state := newDatasetSnapshotStore(t, "slug", true)
 	got, err := s.DatasetBySlug(context.Background(), " orders ")
 	if err != nil {
-		t.Fatalf("读取已解析 ID 的快照：%v", err)
+		t.Fatalf("read resolved ID snapshot: %v", err)
 	}
 	wantDataset := datasetSnapshotFixture("dataset-1", 2)
 	wantDataset.Slug = "orders-previous"
@@ -69,7 +69,7 @@ func TestDatasetSnapshotBySlugResolvedID(t *testing.T) {
 
 	got, err = s.DatasetBySlug(context.Background(), "orders")
 	if err != nil {
-		t.Fatalf("读取重绑定后的 slug：%v", err)
+		t.Fatalf("read rebound slug: %v", err)
 	}
 	assertDatasetSnapshot(t, got, datasetSnapshotFixture("dataset-2", 2))
 	want := []datasetSnapshotEvent{
@@ -85,10 +85,10 @@ func TestDatasetSnapshotBySlugResolvedID(t *testing.T) {
 func assertDatasetSnapshot(t *testing.T, got, want *domain.Dataset) {
 	t.Helper()
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("完整快照混合了位置、版本或子记录：\n实际：%+v\n期望：%+v", got, want)
+		t.Fatalf("snapshot mixed locations, versions or child records:\ngot: %+v\nwant: %+v", got, want)
 	}
 	if len(got.Columns) != 1 || got.Columns[0].Name != "D" || got.Columns[0].Dimension != (got.Version == 2) {
-		t.Fatalf("位置与 D 权限不自洽：version=%d location=%s/%s/%s columns=%+v",
+		t.Fatalf("location and D permission disagree: version=%d location=%s/%s/%s columns=%+v",
 			got.Version, got.DataSourceID, got.Schema, got.Table, got.Columns)
 	}
 }
@@ -110,10 +110,10 @@ func assertDatasetSnapshotEvents(t *testing.T, state *datasetSnapshotConnector, 
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	if !reflect.DeepEqual(state.events, want) {
-		t.Fatalf("BeginTx 选项、连接/事务、ID、版本或读取顺序不符：\n实际：%+v\n期望：%+v", state.events, want)
+		t.Fatalf("BeginTx options, connection/transaction, ID, version or read order mismatch:\ngot: %+v\nwant: %+v", state.events, want)
 	}
 	if state.version != 2 || state.switchAfter != "" {
-		t.Fatalf("并发版本发布未发生：version=%d switchAfter=%q", state.version, state.switchAfter)
+		t.Fatalf("concurrent version publication did not occur: version=%d switchAfter=%q", state.version, state.switchAfter)
 	}
 }
 
@@ -148,8 +148,8 @@ func datasetSnapshotFixture(id string, version int64) *domain.Dataset {
 	}
 }
 
-// 每个查询实际进入 database/sql 驱动。事务只在首次查询时固定版本，
-// 非 RepeatableRead 或事务外查询则读取当前版本，避免 fake 无条件返回一致数据。
+// Queries use database/sql; transactions pin a version on their first read.
+// Only RepeatableRead preserves it; other reads see the current version.
 type datasetSnapshotConnector struct {
 	mu           sync.Mutex
 	version      int64
@@ -212,7 +212,7 @@ func (*datasetSnapshotConnector) Driver() driver.Driver { return datasetSnapshot
 type datasetSnapshotDriver struct{}
 
 func (datasetSnapshotDriver) Open(string) (driver.Conn, error) {
-	return nil, errors.New("快照测试仅支持 Connector，不连接真实数据库")
+	return nil, errors.New("snapshot test supports only Connector, never a real database")
 }
 
 type datasetSnapshotConn struct {
@@ -222,17 +222,17 @@ type datasetSnapshotConn struct {
 }
 
 func (*datasetSnapshotConn) Prepare(string) (driver.Stmt, error) {
-	return nil, errors.New("快照测试不允许预编译或写入 SQL")
+	return nil, errors.New("snapshot test must not prepare or write SQL")
 }
 func (*datasetSnapshotConn) Close() error { return nil }
 func (*datasetSnapshotConn) Begin() (driver.Tx, error) {
-	return nil, errors.New("必须通过 BeginTx 显式传入快照选项")
+	return nil, errors.New("snapshot options must be passed explicitly through BeginTx")
 }
 func (c *datasetSnapshotConn) BeginTx(_ context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	c.state.mu.Lock()
 	defer c.state.mu.Unlock()
 	if c.tx != nil {
-		return nil, errors.New("连接已有事务")
+		return nil, errors.New("connection already has a transaction")
 	}
 	c.state.transactions++
 	c.tx = &datasetSnapshotTx{conn: c, id: c.state.transactions, opts: opts}
@@ -253,14 +253,14 @@ func (c *datasetSnapshotConn) QueryContext(_ context.Context, query string, args
 	case strings.Contains(query, "FROM dataset_measures WHERE dataset_id = $1"):
 		kind = "measures"
 	default:
-		return nil, fmt.Errorf("快照测试遇到未预期 SQL：%s", query)
+		return nil, fmt.Errorf("unexpected SQL in snapshot test: %s", query)
 	}
 	if len(args) != 1 || args[0].Ordinal != 1 {
-		return nil, fmt.Errorf("快照查询参数不符：%v", args)
+		return nil, fmt.Errorf("snapshot query argument mismatch: %v", args)
 	}
 	id, ok := args[0].Value.(string)
 	if !ok || (kind == "slug" && id != "orders") || (kind != "slug" && id != "dataset-1" && id != "dataset-2") {
-		return nil, fmt.Errorf("快照查询 ID/slug 不符：%v", args)
+		return nil, fmt.Errorf("snapshot query ID/slug mismatch: %v", args)
 	}
 
 	c.state.mu.Lock()
@@ -286,7 +286,7 @@ func (c *datasetSnapshotConn) QueryContext(_ context.Context, query string, args
 	rows := datasetSnapshotRowsFor(kind, fixture)
 	if c.state.switchAfter == kind {
 		c.state.switchAfter = ""
-		// Rows.Close 是这次读取已完成的确定性屏障；发布者提交后才允许下一条 SQL。
+		// Rows.Close is the read barrier; the next SQL waits for publication to commit.
 		rows.onClose = func() { close(c.state.publish); <-c.state.committed }
 	}
 	return rows, nil
@@ -305,7 +305,7 @@ func (tx *datasetSnapshotTx) finish(kind string) error {
 	tx.conn.state.mu.Lock()
 	defer tx.conn.state.mu.Unlock()
 	if tx.conn.tx != tx {
-		return errors.New("结束的事务不是连接当前事务")
+		return errors.New("finishing transaction is not the connection's current transaction")
 	}
 	tx.conn.state.events = append(tx.conn.state.events, datasetSnapshotEvent{kind: kind, conn: tx.conn.id, tx: tx.id})
 	tx.conn.tx = nil

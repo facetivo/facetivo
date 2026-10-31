@@ -139,7 +139,7 @@ func tidyTitle(answer string) string {
 	// A title is one line a list can hold: runs of spaces inside it are not part of what anybody
 	// said, they are how they typed it.
 	title = strings.Join(strings.Fields(title), " ")
-	for _, prefix := range []string{"Title:", "title:", "标题：", "标题:"} {
+	for _, prefix := range []string{"Title:", "title:", "\u6807\u9898：", "\u6807\u9898:"} {
 		title = strings.TrimPrefix(title, prefix)
 	}
 	title = strings.TrimSpace(title)

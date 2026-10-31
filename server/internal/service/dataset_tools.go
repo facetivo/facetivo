@@ -91,8 +91,8 @@ type datasetShape struct {
 type columnShape struct {
 	Name string `json:"name"`
 	Type string `json:"type"`
-	// Show、Filter、Aggregate、Join 分别控制展示/分组/排序、WHERE、统计与 ON。
-	// 内部投影只是搬运，不要求 Show 或 Join；来源声明必须跨所有层保留。
+	// Show governs display/group/order; Filter, Aggregate and Join govern WHERE, statistics and ON.
+	// Internal projections need no Show or Join, but preserve source declarations across layers.
 	Show        bool   `json:"show"`
 	Filter      bool   `json:"filter"`
 	Aggregate   bool   `json:"aggregate"`
@@ -335,7 +335,7 @@ the reader reads over it is the panel's own. A panel written in one language say
 
 ` + "```chart" + `
 {"sql": "select region, sum(amount) as revenue from \"shop-orders-pg\" group by 1",
- "labels": {"revenue": {"en": "Revenue", "zh": "收入"}, "region": "Region"},
+ "labels": {"revenue": {"en": "Revenue", "zh": "` + "\u6536\u5165" + `"}, "region": "Region"},
  "defaultLocale": "en"}
 ` + "```" + `
 
@@ -356,7 +356,7 @@ a ` + "`span`" + ` there means nothing.
 A panel can carry a ` + "`title`" + `, and in a reply it should not: the sentence above the fence is its
 title already, and two titles over one drawing is one too many. The field exists for a dashboard
 panel, which has no sentence above it. A title, like a label, is a line of text or one line per
-language: ` + "`\"title\": \"收入\"`" + ` or ` + "`\"title\": {\"en\": \"Revenue\", \"zh\": \"收入\"}`" + "."
+language: ` + "`\"title\": \"\u6536\u5165\"`" + ` or ` + "`\"title\": {\"en\": \"Revenue\", \"zh\": \"\u6536\u5165\"}`" + "."
 
 // DatasetTools is the semantic layer as a provider: what there is, what it means, and how to ask it.
 func DatasetTools(datasets *DatasetService) agent.Provider {

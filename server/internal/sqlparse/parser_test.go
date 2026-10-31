@@ -119,27 +119,27 @@ func TestReads(t *testing.T) {
 			want: "select Region from orders",
 		},
 		{
-			name: "隐式表别名与列限定名一致归一",
+			name: "implicit table aliases and qualifiers normalize consistently",
 			sql:  `SELECT O.Region, C.Cohort FROM Orders O JOIN Cohorts C ON O.Order_ID = C.User_ID ORDER BY C.Cohort`,
 			want: "select o.region, c.cohort from orders o inner join cohorts c on (o.order_id = c.user_id) order by c.cohort",
 		},
 		{
-			name: "显式表别名与星号限定名一致归一",
+			name: "explicit table aliases and star qualifiers normalize consistently",
 			sql:  `SELECT O.* FROM Orders AS O`,
 			want: "select o.* from orders o",
 		},
 		{
-			name: "带引号隐式表别名与星号保留大小写",
+			name: "quoted implicit aliases and stars preserve case",
 			sql:  `select "O".* from "Orders" "O"`,
 			want: "select O.* from Orders O",
 		},
 		{
-			name: "派生表隐式别名归一",
+			name: "derived table implicit aliases normalize",
 			sql:  `select X.Region from (select Region from Orders) X`,
 			want: "select x.region from (select region from orders) x",
 		},
 		{
-			name: "带引号显式别名与列名保留大小写",
+			name: "quoted explicit aliases and column names preserve case",
 			sql:  `select "O"."Region" as "Area" from "Orders" as "O" order by "Area"`,
 			want: "select O.Region Area from Orders O order by Area",
 		},
@@ -166,7 +166,7 @@ func TestReads(t *testing.T) {
 			want: "select a from t limit 10 offset 5",
 		},
 		{
-			name: "正 LIMIT 允许零 OFFSET",
+			name: "positive LIMIT permits zero OFFSET",
 			sql:  "select a from t limit 1 offset 0",
 			want: "select a from t limit 1",
 		},
@@ -249,14 +249,14 @@ func TestRefuses(t *testing.T) {
 		{"a subquery as a value", "select a from t where a = (select 1)", "where", "a subquery is not read here yet"},
 		{"a subquery after in", "select a from t where a in (select b from u)", "where", "a subquery after `in`"},
 		{"an existence test", "select a from t where exists (select b from u)", "where", "`exists` is not read here"},
-		{"否定 EXISTS 仍拒绝", "select a from t where not exists (select b from u)", "where", "`exists` is not read here"},
-		{"否定 IN 子查询仍拒绝", "select a from t where a not in (select b from u)", "where", "a subquery after `in`"},
-		{"JOIN ON 的 EXISTS 仍拒绝", "select a from t join u on exists (select b from v)", "from", "`exists` is not read here"},
-		{"派生表条件子查询仍拒绝", "select x.a from (select a from t where a in (select b from u)) x", "where", "a subquery after `in`"},
-		{"显式 LIMIT 0", "select a from t limit 0", "limit", "`limit 0` cannot be represented"},
-		{"显式 LIMIT 00", "select a from t limit 00 offset 2", "limit", "`limit 0` cannot be represented"},
-		{"聚合问题 LIMIT 0", "select count(*) as n from t limit 0", "limit", "`limit 0` cannot be represented"},
-		{"派生表 LIMIT 0", "select x.a from (select a from t limit 0) x", "limit", "`limit 0` cannot be represented"},
+		{"negated EXISTS is refused", "select a from t where not exists (select b from u)", "where", "`exists` is not read here"},
+		{"negated IN subquery is refused", "select a from t where a not in (select b from u)", "where", "a subquery after `in`"},
+		{"EXISTS in JOIN ON is refused", "select a from t join u on exists (select b from v)", "from", "`exists` is not read here"},
+		{"condition subquery in a derived table is refused", "select x.a from (select a from t where a in (select b from u)) x", "where", "a subquery after `in`"},
+		{"explicit LIMIT 0", "select a from t limit 0", "limit", "`limit 0` cannot be represented"},
+		{"explicit LIMIT 00", "select a from t limit 00 offset 2", "limit", "`limit 0` cannot be represented"},
+		{"aggregate LIMIT 0", "select count(*) as n from t limit 0", "limit", "`limit 0` cannot be represented"},
+		{"derived table LIMIT 0", "select x.a from (select a from t limit 0) x", "limit", "`limit 0` cannot be represented"},
 		{"a window function", "select sum(a) over () from t", "select", "a window function (`over`)"},
 		{"a distinct sum", "select sum(distinct amount) from t", "select", "the tree has no such aggregate"},
 		// The standard's grouping sets are the one `group by` shape this tree has no room for.
@@ -318,7 +318,7 @@ func TestRefuses(t *testing.T) {
 // The position is a point in the reader's own text, so it has to survive a second line and a
 // column name that is not ASCII — which is the ordinary case for a question written in Chinese.
 func TestPosition(t *testing.T) {
-	_, err := Parse("select 1 from t\nwhere 金额 = 'x' and")
+	_, err := Parse("select 1 from t\nwhere \u91d1\u989d = 'x' and")
 	refusal, ok := err.(*Error)
 	if !ok {
 		t.Fatalf("want a *sqlparse.Error, got %T: %v", err, err)

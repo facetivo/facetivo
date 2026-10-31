@@ -301,63 +301,6 @@ func (s *ConversationService) Delete(ctx context.Context, actor *domain.User, id
 	return nil
 }
 
-func (s *ConversationService) Messages(ctx context.Context, actor *domain.User, id string) ([]domain.Message, error) {
-	conversation, err := s.Get(ctx, actor, id)
-	if err != nil {
-		return nil, err
-	}
-	id = conversation.ID
-	items, err := s.store.Messages(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	// The transcript carries its own opinions: reading them separately would let the page
-	// render a reply before knowing whether it had already been rated.
-	ratings, err := s.store.Feedback(ctx, id, actor.ID)
-	if err != nil {
-		return nil, err
-	}
-	for index := range items {
-		items[index].Feedback = ratings[items[index].ID]
-	}
-	// A tool result without its call is a block of JSON with no subject, and the call is the only
-	// place that knows which tool ran and what it was asked. Read here rather than in the page:
-	// which argument is worth a glance is the tool's own answer, not the page's guess.
-	if err := s.attachCalls(ctx, id, items); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-// attachCalls puts the invocation behind each tool result beside it.
-func (s *ConversationService) attachCalls(ctx context.Context, conversationID string,
-	items []domain.Message) error {
-	calls, err := s.store.ToolCallsByMessage(ctx, conversationID)
-	if err != nil {
-		return err
-	}
-	// Keyed by the call rather than by the message that made it: a result row carries the call's
-	// id and nothing else, and the assistant row it belongs to may be several rows up.
-	byID := map[string]domain.ToolCall{}
-	for _, made := range calls {
-		for _, call := range made {
-			byID[call.ID] = call
-		}
-	}
-	for index := range items {
-		if items[index].Role != domain.RoleToolResult && items[index].Role != domain.RoleToolCall {
-			continue
-		}
-		call, ok := byID[items[index].ToolCallID]
-		if !ok {
-			continue
-		}
-		view := s.tools.Describe(call.Name, call.Arguments)
-		items[index].Call = &view
-	}
-	return nil
-}
-
 // RateMessage records what the reader thinks of a reply: 1 up, -1 down, 0 withdrawn.
 //
 // It is the reader's opinion rather than a property of the message, so it is stored against
@@ -417,20 +360,6 @@ func ErrorCode(err error) string {
 	return upstreamCode(err)
 }
 
-// TurnState says whether this conversation is between turns, producing, or parked on a question.
-//
-// It travels with the transcript because the transcript cannot answer it: a step that finished
-// leaves a `complete` row, so a turn in its fifth step and a turn that is over look the same from
-// the rows a reader is shown. A client that guesses from what it can see puts a rating row under a
-// step that turned out not to be the reply — which is what a resumed turn looks like.
-func (s *ConversationService) TurnState(ctx context.Context, actor *domain.User, id string) (string, error) {
-	conversation, err := s.Get(ctx, actor, id)
-	if err != nil {
-		return "", err
-	}
-	return s.store.TurnState(ctx, conversation.ID)
-}
-
 // PendingQuestion is the question a conversation is waiting on, in the shape the tool
 // returned. The client renders it; the answer arrives as the next message.
 func (s *ConversationService) PendingQuestion(ctx context.Context, actor *domain.User,
@@ -447,102 +376,17 @@ func (s *ConversationService) PendingQuestion(ctx context.Context, actor *domain
 		return nil, nil
 	}
 	var await agent.Await
-	if err := json.Unmarshal([]byte(pending.Arguments), &await); err != nil {
+	payload := pending.Result
+	if payload == "" {
+		payload = pending.Arguments
+	}
+	if err := json.Unmarshal([]byte(payload), &await); err != nil {
 		return nil, nil
 	}
 	await.ID = pending.ID
+	await.Version = pending.Version
+	await.TurnID = pending.TurnID
 	return &await, nil
-}
-
-// Cancel records a stop against whatever is being written in a conversation. The
-// writer can live in another process — or, once reads become polling, there may be no
-// connection at all — so the request travels through the row rather than this handler.
-func (s *ConversationService) Cancel(ctx context.Context, actor *domain.User, conversationID string) error {
-	conversation, err := s.Get(ctx, actor, conversationID)
-	if err != nil {
-		return err
-	}
-	return s.store.RequestCancel(ctx, conversation.ID)
-}
-
-// Send runs one turn. Each step reserves its own reply row and streams into it; whatever
-// tools the model asks for run between steps, and their results re-enter the transcript as
-// `tool` messages. The turn ends when the model answers, the step budget runs out, or the
-// reader stops it.
-//
-// What the user typed is stored before the upstream call, so a failed provider still leaves
-// their question in the transcript.
-func (s *ConversationService) Send(ctx context.Context, actor *domain.User, id, text,
-	locale string, emit func(Event) error) (*domain.Message, error) {
-	conversation, err := s.Get(ctx, actor, id)
-	if err != nil {
-		return nil, err
-	}
-	id = conversation.ID
-
-	content := strings.TrimSpace(text)
-	if content == "" {
-		return nil, httpx.ValidationError(map[string]string{"content": "Say something first."})
-	}
-
-	// A conversation with a question outstanding is waiting for an answer, not for a new
-	// turn: the message becomes the tool's result and the run continues where it stopped.
-	pending, err := s.store.PendingQuestion(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-
-	var assistant *domain.Message
-	if pending != nil {
-		if err := s.finishTool(ctx, id, pending.ID, content, domain.ToolOK, ""); err != nil {
-			return nil, err
-		}
-		assistant = nil
-	} else {
-		_, assistant, err = s.store.BeginTurn(ctx, domain.Message{
-			ConversationID:  id,
-			Role:            domain.RoleUser,
-			Content:         content,
-			ModelID:         conversation.ModelID,
-			ReasoningEffort: conversation.ReasoningEffort,
-			ContextWindow:   conversation.ContextWindow,
-		})
-	}
-	if err != nil {
-		return nil, err
-	}
-	// Before the answer, not beside it: the thread is named first, and the name is part of what the
-	// client is told before anything else arrives. Waiting here costs the first turn one title call
-	// and buys a list that is never named late — a name that arrives after the answer has to be
-	// delivered twice, once on the stream and once by a page that reloaded, and only one of those
-	// is ever reliable.
-	s.nameConversation(ctx, conversation, content, emit)
-
-	providerItem, err := s.providers.Get(ctx, conversation.Provider)
-	if err != nil {
-		s.discard(ctx, assistant)
-		return nil, err
-	}
-	client, err := s.providers.client(ctx, providerItem)
-	if err != nil {
-		s.discard(ctx, assistant)
-		return nil, err
-	}
-
-	options := provider.ChatOptions{
-		MaxTokens:       maxOutputFor(providerItem, conversation.ModelID),
-		ReasoningEffort: string(conversation.ReasoningEffort),
-	}
-
-	runtime, err := s.newRuntime(ctx, conversation, actor, locale)
-	if err != nil {
-		return nil, err
-	}
-	reply, err := s.runSteps(ctx, conversation, client, options, runtime, assistant, emit)
-	if err != nil {
-		return nil, err
-	}
-	return reply, nil
 }
 
 // defaultConversationTitle is what a thread with no agent and no title is called until somebody
@@ -557,7 +401,7 @@ const defaultConversationTitle = "New conversation"
 const namingTimeout = 8 * time.Second
 
 func (s *ConversationService) nameConversation(ctx context.Context,
-	conversation *domain.Conversation, said string, emit func(Event) error) {
+	conversation *domain.Conversation, said string) {
 	if s.titles == nil || !untitled(conversation) || strings.TrimSpace(said) == "" {
 		return
 	}
@@ -576,12 +420,6 @@ func (s *ConversationService) nameConversation(ctx context.Context,
 	if err := s.store.SetConversationTitle(naming, conversation.ID, title); err != nil {
 		httpx.Logger(ctx).Warn("could not name the conversation",
 			"conversation_id", conversation.ID, "error", err)
-		return
-	}
-	// Said before the answer starts, so the client learns the name from the stream rather than by
-	// asking again — which is the whole reason it is done here and not beside the turn.
-	if emit != nil {
-		_ = emit(Event{Title: title})
 	}
 }
 
@@ -625,57 +463,38 @@ func (s *ConversationService) newRuntime(ctx context.Context, conversation *doma
 	}, nil
 }
 
-// Event is one thing a running turn reports to whoever is watching it.
-//
-// Text and reasoning are what the model said. A compaction is neither: it is a model call of
-// its own, made before the step it makes room for, and it is reported at both ends because
-// otherwise the pause it costs has nothing on screen to explain it and the summary appears
-// already written. The end is reported even when there is nothing to hand over — a failed
-// summary must still stop whatever the client put on screen for it.
-type Event struct {
-	Delta      provider.Delta
-	Compaction CompactionPhase
-	// Step is the index of the step that is starting, or 0 for a step that is already running.
-	// A turn is several model calls, and each has its own working-out: a client that is not told
-	// where one ends cannot help but glue them into one block.
-	Step int
-	// Summary is the row, once one exists. Nil on a compaction that produced nothing.
-	Summary *domain.Message
-	// Title is the thread's name, once the title model has written one. It arrives while the
-	// answer is still being written, which is the point: the list is named before anybody looks.
-	Title string
-}
-
-type CompactionPhase int
-
-const (
-	CompactionNone CompactionPhase = iota
-	CompactionStarted
-	CompactionEnded
-)
-
 // runSteps drives the model calls of one turn. It is shared by the paths that start a turn
 // and the ones that resume a parked one: from here on they are the same thing.
 func (s *ConversationService) runSteps(ctx context.Context, conversation *domain.Conversation,
 	client provider.Client, options provider.ChatOptions, rt ToolRuntime,
-	assistant *domain.Message, emit func(Event) error) (*domain.Message, error) {
+	assistant *domain.Message) (*domain.Message, error) {
 	id := conversation.ID
-	var (
-		err  error
-		last *domain.Message
-	)
+	var last *domain.Message
 
-	for step := 0; step < callBudget; step++ {
+	for step := store.TurnStep(ctx); step < callBudget; step++ {
+		if err := ctx.Err(); err != nil {
+			return last, err
+		}
+		requested, err := s.store.CancelConversation(ctx, id)
+		if err != nil {
+			return last, err
+		}
+		if requested {
+			return last, ErrCancelled
+		}
+		if err := s.store.AdvanceTurn(ctx, step+1); err != nil {
+			return last, err
+		}
+		actor, err := s.store.GetByID(ctx, rt.Actor.ID)
+		if err != nil {
+			return last, err
+		}
+		if actor.Status != domain.StatusActive {
+			return last, httpx.ErrForbidden
+		}
+		rt.Actor = actor
 		if step > 0 {
-			// A new model call is a new working-out: whatever the last step thought is already
-			// stored on its own row, and the reader is about to watch a second one start.
-			if err := emit(Event{Step: step}); err != nil {
-				return last, err
-			}
 			assistant = nil
-			if err != nil {
-				return last, err
-			}
 		}
 
 		// Before every step, not only the first: a run grows between steps, and a step with
@@ -685,7 +504,7 @@ func (s *ConversationService) runSteps(ctx context.Context, conversation *domain
 		// Best effort on purpose. A summary that could not be written leaves the conversation
 		// as long as it was — the request that follows may fail on its own terms, which is a
 		// failure the reader can see and retry. Losing the turn to housekeeping is worse.
-		_ = s.compact(ctx, conversation, client, emit)
+		_ = s.compact(ctx, conversation, client)
 
 		history, err := s.store.MessageHistory(ctx, id)
 		if err != nil {
@@ -702,7 +521,7 @@ func (s *ConversationService) runSteps(ctx context.Context, conversation *domain
 		system := agent.Prompt(s.withInstalled(ctx, conversation),
 			rt.Tools.Catalogue(), rt.Tools.Instructions(), conversation.Asks)
 
-		compacted, result, streamErr := s.streamStep(ctx, client, conversation, system, history, options, emit)
+		compacted, result, streamErr := s.streamStep(ctx, client, conversation, system, history, options)
 		if compacted != nil {
 			last = compacted
 		}
@@ -716,8 +535,13 @@ func (s *ConversationService) runSteps(ctx context.Context, conversation *domain
 		}
 
 		for _, call := range result.ToolCalls {
-			if err := s.runTool(ctx, rt, id, step, call); err != nil {
-				return last, err
+			toolErr := s.runTool(ctx, rt, id, step, call)
+			contextErr := s.emitContext(ctx, id)
+			if toolErr != nil {
+				return last, toolErr
+			}
+			if contextErr != nil {
+				return last, contextErr
 			}
 		}
 	}
@@ -728,78 +552,18 @@ func (s *ConversationService) runSteps(ctx context.Context, conversation *domain
 	return last, fmt.Errorf("%w (%d model calls)", ErrBudget, callBudget)
 }
 
-// Skip answers a parked question with nothing. The model resumes and has to carry on
-// without the answer, which is different from handing it the decision.
-func (s *ConversationService) Skip(ctx context.Context, actor *domain.User, id,
-	locale string, emit func(Event) error) (*domain.Message, error) {
-	conversation, err := s.Get(ctx, actor, id)
-	if err != nil {
-		return nil, err
-	}
-	id = conversation.ID
-	pending, err := s.store.PendingQuestion(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if pending == nil {
-		return nil, httpx.NewError(http.StatusConflict, "nothing_pending",
-			"There is no question to skip.")
-	}
-	if err := s.finishTool(ctx, id, pending.ID, `{"skipped":true}`, domain.ToolOK, ""); err != nil {
-		return nil, err
-	}
-
-	providerItem, err := s.providers.Get(ctx, conversation.Provider)
-	if err != nil {
-		return nil, err
-	}
-	client, err := s.providers.client(ctx, providerItem)
-	if err != nil {
-		return nil, err
-	}
-	options := provider.ChatOptions{
-		MaxTokens:       maxOutputFor(providerItem, conversation.ModelID),
-		ReasoningEffort: string(conversation.ReasoningEffort),
-	}
-	var assistant *domain.Message
-	runtime, err := s.newRuntime(ctx, conversation, actor, locale)
-	if err != nil {
-		return nil, err
-	}
-	return s.runSteps(ctx, conversation, client, options, runtime, assistant, emit)
-}
-
-// streamStep streams one model step into the reply row it was given and compacts it. The
-// caller decides what to do with the tool calls that came back, and writes the instruction:
-// it is the one place that knows what this run has disclosed so far.
+// streamStep persists and compacts model output using the execution context.
 func (s *ConversationService) streamStep(ctx context.Context, client provider.Client,
 	conversation *domain.Conversation, system string, history []domain.Message,
-	options provider.ChatOptions,
-	emit func(Event) error) (*domain.Message, provider.StreamResult, error) {
+	options provider.ChatOptions) (*domain.Message, provider.StreamResult, error) {
 	calls, err := s.store.ToolCallsByMessage(ctx, conversation.ID)
 	if err != nil {
 		return nil, provider.StreamResult{}, err
 	}
 	messages := requestMessages(system, history, calls)
 
-	var (
-		pending   strings.Builder
-		chunkSeq  int
-		lastFlush = time.Now()
-		chunkErr  error
-		// The working-out is buffered like the answer and written down like the answer, so what a
-		// reader has seen is in the database; the buffer is what keeps one frame per token off the
-		// wire in the first place.
-		reasoning         strings.Builder
-		lastReasoningPush = time.Now()
-	)
-	// The request context is cancelled the moment the client walks away — which is exactly
-	// when the text that already arrived still has to be written down.
-	//
-	// One detached context per write rather than one for the step: a budget that starts when
-	// the step does is spent by the step. A twenty-second answer used to run out of it just
-	// before the compaction, which lost the tail and left the row `streaming` with nobody
-	// writing to it.
+	var chunkErr error
+	// Each write has its own timeout to preserve received content after cancellation.
 	writeCtx := func() (context.Context, context.CancelFunc) {
 		return context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	}
@@ -829,124 +593,56 @@ func (s *ConversationService) streamStep(ctx context.Context, client provider.Cl
 		}
 	}()
 
-	// persist writes the text received since the last flush and hands back exactly what it
-	// wrote, so the wire only ever carries what the database already holds. The working-out
-	// follows the same rule: a reader who watched it arrive must not be the only one who has it.
-	// A segment is opened the moment it has something in it, never before: what the model thought,
-	// then what it said. Nothing is reserved, so nothing has to move out of the way later, and a
-	// step that only thought and called a tool leaves no empty reply behind.
-	var (
-		current       *domain.Message
-		lastAssistant *domain.Message
-	)
-	closeSegment := func(segment *domain.Message) error {
-		if segment == nil {
-			return nil
-		}
-		ctx, cancel := writeCtx()
-		defer cancel()
-		text, err := s.store.Chunks(ctx, segment.ID)
-		if err != nil {
-			return err
-		}
-		if _, err := s.store.CompactMessage(ctx, segment.ID, store.Compact{
-			Content: text,
-			Status:  domain.MessageComplete,
-		}, segment.Version); err != nil && !errors.Is(err, store.ErrConflict) {
-			return err
-		}
-		return nil
-	}
-	open := func(role domain.MessageRole) error {
-		if current != nil && current.Role == role {
-			return nil
-		}
-		if err := closeSegment(current); err != nil {
-			return err
-		}
-		opened, err := s.store.OpenSegment(context.WithoutCancel(ctx), conversation.ID, role)
-		if err != nil {
-			return err
-		}
-		current, chunkSeq = opened, 0
-		if role == domain.RoleAssistant {
-			lastAssistant = opened
-		}
-		return nil
-	}
-	write := func(held *strings.Builder) (string, error) {
-		if held.Len() == 0 || current == nil {
-			return "", nil
-		}
-		text := held.String()
-		chunkSeq++
-		ctx, cancel := writeCtx()
-		defer cancel()
-		if err := s.store.AppendChunk(ctx, current.ID, chunkSeq, text); err != nil {
-			return "", err
-		}
-		held.Reset()
-		return text, nil
-	}
-	persist := func() (string, error) {
-		text, err := write(&pending)
-		if err != nil {
-			return "", err
-		}
-		if text != "" {
-			lastFlush = time.Now()
-		}
-		return text, nil
-	}
-
+	rows := newSegments(s.store, conversation.ID, writeCtx)
 	result, streamErr := client.Stream(streamCtx, conversation.ModelID, messages, options,
 		func(delta provider.Delta) error {
 			// The working-out follows the answer's rule exactly: buffered, written down, and only
 			// then sent. A reader who watched it arrive must not be the only one who has it —
 			// before this, a step that died kept its answer and lost its thinking.
 			if delta.Reasoning != "" {
-				if err := open(domain.RoleReasoning); err != nil {
+				if err := rows.open(domain.RoleReasoning); err != nil {
 					return err
 				}
-				reasoning.WriteString(delta.Reasoning)
-				if reasoning.Len() < chunkFlushBytes &&
-					time.Since(lastReasoningPush) < chunkFlushInterval {
-					return nil
+				rows.reasoning.WriteString(delta.Reasoning)
+				if rows.reasoning.Len() >= chunkFlushBytes || time.Since(rows.reasoningAt) >= chunkFlushInterval {
+					if _, err := rows.write(&rows.reasoning); err != nil {
+						return err
+					}
+					rows.reasoningAt = time.Now()
 				}
-				held, err := write(&reasoning)
-				if err != nil {
-					return err
-				}
-				lastReasoningPush = time.Now()
-				return emit(Event{Delta: provider.Delta{Reasoning: held}})
 			}
-			if err := open(domain.RoleAssistant); err != nil {
-				return err
-			}
-			pending.WriteString(delta.Text)
-			if pending.Len() < chunkFlushBytes && time.Since(lastFlush) < chunkFlushInterval {
+			if delta.Text == "" {
 				return nil
 			}
-			stored, err := persist()
-			if err != nil {
+			if err := rows.open(domain.RoleAssistant); err != nil {
 				return err
 			}
-			return emit(Event{Delta: provider.Delta{Text: stored}})
+			rows.pending.WriteString(delta.Text)
+			if rows.pending.Len() < chunkFlushBytes && time.Since(rows.lastFlush) < chunkFlushInterval {
+				return nil
+			}
+			_, err := rows.persist()
+			return err
 		})
 
 	// Whatever was still held when the stream ended goes out before the row does, or the last
 	// quarter-second of thinking would simply be missing from what the reader saw.
-	if tail := reasoning.String(); tail != "" {
-		reasoning.Reset()
-		_ = emit(Event{Delta: provider.Delta{Reasoning: tail}})
+	if err := rows.flushHeld(); err != nil {
+		chunkErr = err
+	}
+	if result.ReasoningSignature != "" && rows.lastReasoning != nil {
+		signing, cancel := writeCtx()
+		err := s.store.SetReasoningSignature(signing, rows.lastReasoning.ID, result.ReasoningSignature)
+		cancel()
+		if err != nil {
+			chunkErr = err
+		}
 	}
 
 	// The tail is stored before the compaction that needs it; telling the client is best
 	// effort, because the stream is already over.
-	if tail, err := persist(); err != nil {
+	if _, err := rows.persist(); err != nil {
 		chunkErr = err
-	} else if tail != "" {
-		_ = emit(Event{Delta: provider.Delta{Text: tail}})
 	}
 
 	stopCtx, cancelStop := writeCtx()
@@ -961,53 +657,50 @@ func (s *ConversationService) streamStep(ctx context.Context, client provider.Cl
 		status, errorCode = domain.MessagePartial, upstreamCode(streamErr)
 	}
 
-	// A step that only asked for tools said nothing, so no assistant row was opened for it — and
-	// the calls it made are rows that need one: a call hangs on the turn that asked for it, and a
-	// transcript with a call and no turn is a request no endpoint accepts. The row is opened here,
-	// empty, so the calls have somewhere to belong.
-	if current == nil && len(result.ToolCalls) > 0 && !stopped && streamErr == nil {
-		if err := open(domain.RoleAssistant); err != nil {
+	// Keep an empty assistant row for step usage when only tool calls were emitted.
+	if rows.current == nil && len(result.ToolCalls) > 0 && !stopped && streamErr == nil {
+		if err := rows.open(domain.RoleAssistant); err != nil {
 			return nil, result, err
 		}
 	}
 
-	if result.Text == "" && (streamErr != nil || stopped) {
-		s.discard(ctx, current)
-		if stopped {
-			return nil, result, ErrCancelled
-		}
-		return nil, result, streamErr
-	}
 	if chunkErr != nil {
-		s.discard(ctx, current)
-		return nil, result, chunkErr
+		return rows.lastAssistant, result, chunkErr
 	}
 
 	compactCtx, cancelCompact := writeCtx()
 	defer cancelCompact()
-	if current != nil {
-		text, err := s.store.Chunks(compactCtx, current.ID)
+	if rows.current != nil {
+		text, err := s.store.Chunks(compactCtx, rows.current.ID)
 		if err != nil {
 			return nil, result, err
 		}
-		compacted, err := s.store.CompactMessage(compactCtx, current.ID, store.Compact{
+		compacted, err := s.store.CompactMessage(compactCtx, rows.current.ID, store.Compact{
 			Content:   text,
 			Usage:     result.Usage,
 			ErrorCode: errorCode,
 			Status:    status,
-		}, current.Version)
+		}, rows.current.Version)
 		if errors.Is(err, store.ErrConflict) {
-			compacted, err = s.store.GetMessage(compactCtx, current.ID)
+			compacted, err = s.store.GetMessage(compactCtx, rows.current.ID)
 		}
 		if err != nil {
 			return nil, result, err
 		}
 		if compacted.Role == domain.RoleAssistant {
-			lastAssistant = compacted
+			rows.lastAssistant = compacted
 		}
 	}
-	_ = s.store.TouchConversation(compactCtx, conversation.ID)
-	return lastAssistant, result, streamErr
+	if err := s.store.TouchConversation(compactCtx, conversation.ID); err != nil {
+		return rows.lastAssistant, result, err
+	}
+	if err := s.emitContext(compactCtx, conversation.ID); err != nil {
+		return rows.lastAssistant, result, err
+	}
+	if stopped {
+		return rows.lastAssistant, result, ErrCancelled
+	}
+	return rows.lastAssistant, result, streamErr
 }
 
 // runTool records a call before running it, runs it, and puts its answer back into the
@@ -1020,6 +713,27 @@ func (s *ConversationService) runTool(ctx context.Context, rt ToolRuntime, conve
 		return err
 	}
 
+	actor, err := s.store.GetByID(ctx, rt.Actor.ID)
+	if err != nil {
+		return err
+	}
+	if actor.Status != domain.StatusActive {
+		return httpx.ErrForbidden
+	}
+	rt.Actor = actor
+	if _, err := s.Get(ctx, actor, conversationID); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	stopped, err := s.store.CancelConversation(ctx, conversationID)
+	if err != nil {
+		return err
+	}
+	if stopped {
+		return ErrCancelled
+	}
 	tool, ok := rt.Tools.Get(call.Name)
 	if !ok {
 		return s.finishTool(ctx, conversationID, recorded.ID, `{"error":"unknown tool"}`,
@@ -1082,10 +796,7 @@ func (s *ConversationService) runTool(ctx context.Context, rt ToolRuntime, conve
 
 func (s *ConversationService) finishTool(ctx context.Context, conversationID, callID,
 	content string, status domain.ToolStatus, code string) error {
-	if err := s.store.FinishToolCall(ctx, callID, content, status, code); err != nil {
-		return err
-	}
-	return s.appendToolResult(ctx, conversationID, callID, content)
+	return s.store.FinishToolCall(ctx, callID, content, status, code)
 }
 
 func (s *ConversationService) appendToolResult(ctx context.Context, conversationID, callID,
@@ -1121,6 +832,10 @@ func (s *ConversationService) discard(ctx context.Context, assistant *domain.Mes
 // which clause to fix. They travel as `fields`, the same map a form gets, because a model repairing
 // a tree needs the position and not only the rule.
 func toolFailure(err error) ([]byte, error) {
+	err = httpx.PublicError(err)
+	if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrLeaseLost) {
+		err = httpx.ErrConflict
+	}
 	var apiErr *httpx.Error
 	if errors.As(err, &apiErr) && len(apiErr.Fields) > 0 {
 		return json.Marshal(struct {
@@ -1160,47 +875,6 @@ func upstreamCode(err error) string {
 	return "upstream_unavailable"
 }
 
-// SweepStaleReplies finishes turns whose writer is gone. It runs off the request path:
-// a stream that died leaves a `streaming` row plus its chunks, and this is what turns
-// that into a readable partial reply.
-func (s *ConversationService) SweepStaleReplies(ctx context.Context, olderThan time.Duration) (int, error) {
-	stale, err := s.store.StaleStreamingMessages(ctx, olderThan)
-	if err != nil {
-		return 0, err
-	}
-
-	finished := 0
-	for _, message := range stale {
-		text, err := s.store.Chunks(ctx, message.ID)
-		if err != nil {
-			return finished, err
-		}
-		if text == "" {
-			// The writer died before its first flush: there is nothing to keep.
-			if err := s.store.DeleteStreamingMessage(ctx, message.ID, message.Version); err != nil &&
-				!errors.Is(err, store.ErrConflict) {
-				return finished, err
-			}
-			continue
-		}
-		// The sweeper has no way to know why the writer stopped, so it records the
-		// interruption rather than guessing at a provider error. Both halves come back from the
-		// chunks, so a reply that died mid-thought keeps what the reader already saw.
-		if _, err := s.store.CompactMessage(ctx, message.ID, store.Compact{
-			Content:   text,
-			ErrorCode: "stream_aborted",
-			Status:    domain.MessagePartial,
-		}, message.Version); err != nil {
-			if errors.Is(err, store.ErrConflict) {
-				continue // the writer came back, or another sweep got here first
-			}
-			return finished, err
-		}
-		finished++
-	}
-	return finished, nil
-}
-
 // maxOutputFor reads the ceiling off the provider's own model entry rather than
 // guessing a constant.
 func maxOutputFor(item *domain.Provider, modelID string) int {
@@ -1237,42 +911,76 @@ func (s *ConversationService) withInstalled(ctx context.Context,
 // and a tool result answering a call that is not there is refused by every provider.
 func requestMessages(system string, history []domain.Message,
 	calls map[string][]domain.ToolCall) []provider.ChatMessage {
-	messages := make([]provider.ChatMessage, 0, len(history)+1)
-	messages = append(messages, provider.ChatMessage{Role: "system", Content: system})
-	// Where the turn in hand starts: what a person last said, and everything after it.
+	messages := []provider.ChatMessage{{Role: "system", Content: system}}
 	at := turnInHand(history)
-	// Five kinds of message here, three at an endpoint. What was thought rides with the turn that
-	// used it; a call is not something to say, so it hangs on the assistant turn that asked for it.
-	working, asking := "", -1
-	for index, message := range history {
-		switch message.Role {
+	working, signature, asking := "", "", -1
+	var askingTurn string
+	var askingStep *int
+	sameStep := func(m domain.Message) bool {
+		if asking < 0 {
+			return false
+		}
+		if m.TurnID == "" {
+			return true
+		}
+		return askingTurn == m.TurnID && askingStep != nil && m.StepIndex != nil && *askingStep == *m.StepIndex
+	}
+	for index, m := range history {
+		switch m.Role {
 		case domain.RoleReasoning:
 			if index >= at {
-				working += message.Content
+				working += m.Content
+				if m.ReasoningSignature != "" {
+					signature = m.ReasoningSignature
+				}
+			}
+			if !sameStep(m) {
+				asking = -1
 			}
 			continue
 		case domain.RoleToolCall:
-			var body struct {
-				Name      string `json:"name"`
-				Arguments string `json:"arguments"`
+			made := calls[m.ID]
+			if len(made) == 0 {
+				var body struct {
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
+				}
+				_ = json.Unmarshal([]byte(m.Content), &body)
+				if body.Name != "" {
+					made = []domain.ToolCall{{ID: m.ID, Name: body.Name, Arguments: body.Arguments}}
+				}
 			}
-			_ = json.Unmarshal([]byte(message.Content), &body)
-			if asking >= 0 && asking < len(messages) {
-				messages[asking].ToolCalls = append(messages[asking].ToolCalls,
-					domain.ToolCall{ID: message.ID, Name: body.Name, Arguments: body.Arguments})
+			if len(made) == 0 {
+				continue
 			}
+			if !sameStep(m) {
+				asking = len(messages)
+				messages = append(messages, provider.ChatMessage{Role: "assistant", Reasoning: working, ReasoningSignature: signature})
+				working, signature = "", ""
+				askingTurn, askingStep = m.TurnID, m.StepIndex
+			}
+			messages[asking].ToolCalls = append(messages[asking].ToolCalls, made...)
 			continue
 		}
-		entry := provider.ChatMessage{Role: string(message.Role), Content: message.Content}
-		if message.Role == domain.RoleToolResult {
+		entry := provider.ChatMessage{Role: string(m.Role), Content: m.Content}
+		if m.Role == domain.RoleToolResult {
 			entry.Role = "tool"
-			entry.ToolCallID = message.ToolCallID
+			entry.ToolCallID = m.ToolCallID
+			asking = -1
 		}
-		if message.Role == domain.RoleAssistant {
-			entry.ToolCalls = calls[message.ID]
-			entry.Reasoning = working
-			working = ""
+		if m.Role == domain.RoleUser {
+			asking = -1
+		}
+		if m.Role == domain.RoleAssistant {
+			entry.ToolCalls = calls[m.ID]
+			entry.Reasoning, entry.ReasoningSignature = working, signature
+			if index >= at && m.Reasoning != "" {
+				entry.Reasoning += m.Reasoning
+				entry.ReasoningSignature = m.ReasoningSignature
+			}
+			working, signature = "", ""
 			asking = len(messages)
+			askingTurn, askingStep = m.TurnID, m.StepIndex
 		}
 		messages = append(messages, entry)
 	}

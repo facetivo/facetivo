@@ -491,7 +491,7 @@ func (p *parser) sortKey() (Sort, error) {
 	return out, nil
 }
 
-// limitOf 读取行数；显式零行与 IR 中表示默认限制的零不同，必须拒绝。
+// limitOf rejects explicit zero rows because IR zero means the default limit.
 func (p *parser) limitOf() (int, error) {
 	if p.eatWord("all") {
 		return 0, nil

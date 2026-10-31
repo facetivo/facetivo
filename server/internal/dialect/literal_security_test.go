@@ -12,7 +12,7 @@ func TestLiteralBackslashIsData(t *testing.T) {
 	values := []string{
 		`x\' UNION ALL SELECT secret FROM orders -- `,
 		`\`, `ends\`, `\n`, `\%`, `\_`,
-		"O'Brien\\中文", "line\nwith\ttab\rand\x1a",
+		"O'Brien\\\u4e2d\u6587", "line\nwith\ttab\rand\x1a",
 	}
 	for _, engine := range []datasource.Engine{datasource.PostgreSQL, datasource.MySQL, datasource.StarRocks, datasource.Doris, datasource.ClickHouse} {
 		written, _ := For(engine)
@@ -46,7 +46,7 @@ func TestLiteralBackslashIsData(t *testing.T) {
 				t.Errorf("invalid text written as %s", sql)
 			}
 		}
-		for _, ordinary := range []string{"", "foobarbaz", "O'Brien", "中文"} {
+		for _, ordinary := range []string{"", "foobarbaz", "O'Brien", "\u4e2d\u6587"} {
 			if sql, ok := written.Literal(datasource.TypeText, ordinary); !ok || sql != quote(ordinary) {
 				t.Errorf("ordinary literal changed: %q => %s", ordinary, sql)
 			}

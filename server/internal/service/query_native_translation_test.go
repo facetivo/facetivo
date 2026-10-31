@@ -19,7 +19,7 @@ func TestNativeSQLTranslation(t *testing.T) {
 	if os.Getenv("FACETIVO_NATIVE_SQL_TEST") != "1" {
 		t.Skip("set FACETIVO_NATIVE_SQL_TEST=1 with the local datasource test containers running")
 	}
-	values := []string{`x\' UNION ALL SELECT secret FROM orders -- `, `\`, `end\`, `\n`, `\%`, `\_`, "O'Brien\\中文", "line\nwith\ttab\rand\x1a", "中文", ""}
+	values := []string{`x\' UNION ALL SELECT secret FROM orders -- `, `\`, `end\`, `\n`, `\%`, `\_`, "O'Brien\\\u4e2d\u6587", "line\nwith\ttab\rand\x1a", "\u4e2d\u6587", ""}
 	for _, engine := range []datasource.Engine{datasource.PostgreSQL, datasource.MySQL, datasource.StarRocks, datasource.ClickHouse} {
 		written, _ := dialect.For(engine)
 		for i, value := range values {

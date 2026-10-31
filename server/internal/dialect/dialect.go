@@ -50,8 +50,8 @@ type Dialect struct {
 	Literal func(dataType, value string) (string, bool)
 	// Compare writes one comparison. Right is already a constant or an expression.
 	Compare func(left, op, right string) (string, bool)
-	// Call 只翻译已知平台标准函数；参数 SQL 与类型由编译核心提供，函数名称明确区分
-	// bitmap 与 array 等操作。方言不从属性表推导语义，也不放行未知的数据库函数。
+	// Call translates known platform functions with compiler-provided SQL and types.
+	// Distinct bitmap/array names encode semantics; unknown native functions are rejected.
 	Call func(name string, args, types []string) (string, bool)
 	// Quote writes a name so that no engine reads it as a word. Every identifier the platform writes
 	// goes through here, because a dataset may hold a column called `groups` — which is a keyword in
@@ -65,7 +65,7 @@ type Dialect struct {
 func quoteDouble(name string) string   { return `"` + name + `"` }
 func quoteBacktick(name string) string { return "`" + name + "`" }
 
-// standardCall 只翻译各引擎同名的平台通用函数，不放行数据库原生函数名。
+// standardCall translates shared platform names, never arbitrary native functions.
 func standardCall(name string, args []string) (string, bool) {
 	switch name {
 	case "count":
@@ -310,9 +310,9 @@ type Base struct {
 	SQL    string
 }
 
-// Join 按给定条件连接一个裸 dataset 或一个已经解析的派生查询。
+// Join connects a bare dataset or resolved derived query on the given condition.
 type Join struct {
-	// Base 与 Right 必须且只能设置一个；裸 dataset 不经过查询渲染或自动分组。
+	// Exactly one of Base and Right is required; bare datasets need no query rendering or grouping.
 	Base  *Base
 	Right *Asked
 	// Alias is what the joined answer is called in the statement, and what the question used to say
@@ -355,7 +355,7 @@ func Render(asked Asked, written Dialect) (string, error) {
 	}
 	for _, join := range asked.Joins {
 		if (join.Base == nil) == (join.Right == nil) {
-			return "", fmt.Errorf("JOIN 必须且只能设置 Base 或 Right 中的一个")
+			return "", fmt.Errorf("JOIN requires exactly one of Base and Right")
 		}
 		var right string
 		if join.Base != nil {

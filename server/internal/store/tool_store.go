@@ -5,127 +5,153 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
-// RecordToolCall stores one call the model asked for. The row is written before the tool
-// runs: a call that never returns is still something that happened.
-func (s *Store) RecordToolCall(ctx context.Context, conversationID, name, arguments string) (*domain.ToolCall, error) {
-	// The call is a message, and the row that remembers its outcome is keyed by that message's id.
-	// Nothing points back at a reply, because the call does not belong to one: it is where it is.
-	body, _ := json.Marshal(map[string]string{"name": name, "arguments": arguments})
-	placed, err := s.AppendToolMessage(ctx, domain.Message{
-		ConversationID: conversationID,
-		Role:           domain.RoleToolCall,
-		Content:        string(body),
-	})
+func (s *Store) RecordToolCall(ctx context.Context, cid, name, arguments string) (*domain.ToolCall, error) {
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return nil, err
 	}
-	call := domain.ToolCall{ID: placed.ID, Name: name, Arguments: arguments}
-	if _, err := s.db.ExecContext(ctx, `
-		INSERT INTO tool_calls (id, conversation_id, name, arguments, status)
-		VALUES ($1, $2, $3, $4, 'pending')`,
-		call.ID, conversationID, name, arguments); err != nil {
-		return nil, fmt.Errorf("record tool call: %w", err)
-	}
-	return &call, nil
-}
-
-// ToolCallsByMessage is every call a conversation made, keyed by the message the call is. The next step needs them back on the assistant turn: a tool result that answers a call
-// nobody appears to have made is a transcript an endpoint refuses, and an assistant turn with
-// no text and no calls is refused as an empty turn.
-func (s *Store) ToolCallsByMessage(ctx context.Context, conversationID string) (map[string][]domain.ToolCall, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, id, name, arguments FROM tool_calls
-		WHERE conversation_id = $1
-		ORDER BY created_at, id`, conversationID)
+	defer tx.Rollback()
+	id := newID()
+	_, err = tx.ExecContext(ctx, `WITH c AS (UPDATE conversations SET next_message_seq=next_message_seq+1 WHERE id=$2 RETURNING next_message_seq)
+ INSERT INTO messages(id,conversation_id,role,seq,content,status,tool_call_id,provider,model_id,reasoning_effort,context_window,version,created_at)
+ SELECT $1::uuid,$2,'tool_call',c.next_message_seq,'','complete',$1::uuid::text,'','','',0,1,now() FROM c`, id, cid)
 	if err != nil {
-		return nil, fmt.Errorf("read tool calls: %w", err)
+		return nil, err
 	}
-	defer rows.Close()
-
-	out := map[string][]domain.ToolCall{}
-	for rows.Next() {
-		var messageID string
-		var call domain.ToolCall
-		if err := rows.Scan(&messageID, &call.ID, &call.Name, &call.Arguments); err != nil {
-			return nil, fmt.Errorf("scan tool call: %w", err)
-		}
-		out[messageID] = append(out[messageID], call)
-	}
-	return out, rows.Err()
-}
-
-// FinishToolCall records the outcome. An empty result with a status of awaiting_input
-// means the call is parked until somebody answers.
-func (s *Store) FinishToolCall(ctx context.Context, id, result string,
-	status domain.ToolStatus, errorCode string) error {
-	var finished any
-	if status != domain.ToolAwaiting {
-		finished = time.Now().UTC()
-	}
-	_, err := s.db.ExecContext(ctx, `
-		UPDATE tool_calls SET result = $2, status = $3, error_code = $4, finished_at = $5
-		WHERE id = $1`,
-		id, result, string(status), errorCode, finished)
+	_, err = tx.ExecContext(ctx, `INSERT INTO tool_calls(id,conversation_id,name,arguments,status) VALUES($1,$2,$3,$4,'pending')`, id, cid, name, arguments)
 	if err != nil {
-		return fmt.Errorf("finish tool call: %w", err)
+		return nil, err
 	}
-	return nil
-}
-
-// PendingQuestion returns the call a conversation is waiting on, if any. At most one turn
-// can be parked, so the caller does not need to disambiguate.
-func (s *Store) PendingQuestion(ctx context.Context, conversationID string) (*domain.ToolCall, error) {
-	var call domain.ToolCall
-	err := s.db.QueryRowContext(ctx, `
-		SELECT id, name, arguments FROM tool_calls
-		WHERE conversation_id = $1 AND status = 'awaiting_input'
-		ORDER BY created_at DESC LIMIT 1`, conversationID).
-		Scan(&call.ID, &call.Name, &call.Arguments)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+	call, err := scanTool(tx.QueryRowContext(ctx, `SELECT conversation_tool_json(t) FROM tool_calls t WHERE id=$1`, id))
 	if err != nil {
-		return nil, fmt.Errorf("read pending question: %w", err)
+		return nil, err
 	}
-	return &call, nil
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return call, nil
 }
-
-// AppendToolMessage stores one line of a tool's life: the call the model made, or the answer it got
-// back. Two rows, in order, because they are two things that happened — and because a reader wants
-// to see the call before the result, not the result alone.
-func (s *Store) AppendToolMessage(ctx context.Context, in domain.Message) (*domain.Message, error) {
-	if in.ID == "" {
-		in.ID = newID()
-	}
-	in.Status = domain.MessageComplete
-	in.Version = 1
-	in.CreatedAt = time.Now().UTC()
-
-	var next int64
-	if err := s.db.QueryRowContext(ctx, `
-		UPDATE conversations SET next_message_seq = next_message_seq + 1
-		WHERE id = $1 RETURNING next_message_seq`, in.ConversationID).Scan(&next); err != nil {
+func scanTool(row scanner) (*domain.ToolCall, error) {
+	var raw []byte
+	if err := row.Scan(&raw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
-		return nil, fmt.Errorf("allocate tool seq: %w", err)
+		return nil, err
 	}
-	in.Seq = next
-
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO messages (id, conversation_id, role, seq, content, status, tool_call_id,
-			provider, model_id, reasoning_effort, context_window, version, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, '', '', '', 0, 1, $8)`,
-		in.ID, in.ConversationID, string(in.Role), in.Seq, in.Content, string(in.Status),
-		in.ToolCallID, in.CreatedAt)
+	var call domain.ToolCall
+	if err := json.Unmarshal(raw, &call); err != nil {
+		return nil, err
+	}
+	return &call, nil
+}
+func (s *Store) GetToolCall(ctx context.Context, id string) (*domain.ToolCall, error) {
+	return scanTool(s.db.QueryRowContext(ctx, `SELECT conversation_tool_json(t) FROM tool_calls t WHERE id=$1`, id))
+}
+func (s *Store) ConversationTools(ctx context.Context, cid string) ([]domain.ToolCall, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT conversation_tool_json(t) FROM tool_calls t LEFT JOIN messages m ON m.id=t.id WHERE t.conversation_id=$1 ORDER BY m.seq NULLS LAST,t.created_at,t.id`, cid)
 	if err != nil {
-		return nil, fmt.Errorf("append tool message: %w", err)
+		return nil, err
 	}
-	return &in, nil
+	defer rows.Close()
+	items := make([]domain.ToolCall, 0)
+	for rows.Next() {
+		call, err := scanTool(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, *call)
+	}
+	return items, rows.Err()
+}
+func (s *Store) ToolCallsByMessage(ctx context.Context, cid string) (map[string][]domain.ToolCall, error) {
+	items, err := s.ConversationTools(ctx, cid)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]domain.ToolCall{}
+	for _, call := range items {
+		out[call.ID] = append(out[call.ID], call)
+	}
+	return out, nil
+}
+
+func (s *Store) FinishToolCall(ctx context.Context, id, result string, status domain.ToolStatus, code string) error {
+	tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var cid, old string
+	err = tx.QueryRowContext(ctx, `SELECT conversation_id FROM tool_calls WHERE id=$1`, id).Scan(&cid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.lockConversation(ctx, tx, cid); err != nil {
+		return err
+	}
+	err = tx.QueryRowContext(ctx, `SELECT status FROM tool_calls WHERE id=$1 FOR UPDATE`, id).Scan(&old)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if old != "pending" && old != "awaiting_input" {
+		return ErrConflict
+	}
+	payload := result
+	if status != domain.ToolAwaiting {
+		payload = ""
+		_, err = tx.ExecContext(ctx, `WITH c AS (UPDATE conversations SET next_message_seq=next_message_seq+1 WHERE id=$2 RETURNING next_message_seq)
+ INSERT INTO messages(id,conversation_id,role,seq,content,status,tool_call_id,provider,model_id,reasoning_effort,context_window,version,created_at)
+ SELECT $1,$2,'tool_result',c.next_message_seq,$3,'complete',$4,'','','',0,1,now() FROM c`, newID(), cid, result, id)
+		if err != nil {
+			return err
+		}
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE tool_calls SET result=$2,status=$3,error_code=$4,
+ finished_at=CASE WHEN $3='awaiting_input' THEN NULL ELSE now() END,version=version+1 WHERE id=$1`, id, payload, string(status), code)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func (s *Store) PendingQuestion(ctx context.Context, cid string) (*domain.ToolCall, error) {
+	call, err := scanTool(s.db.QueryRowContext(ctx, `SELECT conversation_tool_json(t) FROM tool_calls t WHERE conversation_id=$1 AND status='awaiting_input' ORDER BY created_at DESC LIMIT 1`, cid))
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	return call, err
+}
+func (s *Store) AppendToolMessage(ctx context.Context, in domain.Message) (*domain.Message, error) {
+	tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if in.ID == "" {
+		in.ID = newID()
+	}
+	_, err = tx.ExecContext(ctx, `WITH c AS (UPDATE conversations SET next_message_seq=next_message_seq+1 WHERE id=$2 RETURNING next_message_seq)
+ INSERT INTO messages(id,conversation_id,role,seq,content,status,tool_call_id,provider,model_id,reasoning_effort,context_window,version,created_at)
+ SELECT $1,$2,$3,c.next_message_seq,$4,'complete',$5,'','','',0,1,now() FROM c`, in.ID, in.ConversationID, string(in.Role), in.Content, in.ToolCallID)
+	if err != nil {
+		return nil, err
+	}
+	m, err := scanMessage(tx.QueryRowContext(ctx, `SELECT `+messageColumns+` FROM messages WHERE id=$1`, in.ID))
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return m, nil
 }

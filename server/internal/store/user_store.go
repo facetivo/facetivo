@@ -24,11 +24,24 @@ var (
 	ErrDocumentSlugTaken = errors.New("document slug already in use")
 )
 
-type Store struct {
-	db *sql.DB
+type database interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+	Conn(context.Context) (*sql.Conn, error)
 }
 
-func New(db *sql.DB) *Store { return &Store{db: db} }
+type Store struct {
+	db database
+}
+
+func New(db *sql.DB) *Store { return &Store{db: fencedDatabase{db}} }
+
+func isSerializationFailure(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "40001"
+}
 
 // userColumns always carries the rank of the account's role, so permission
 // checks read the table rather than a hardcoded switch.

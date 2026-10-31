@@ -52,6 +52,8 @@ func ToolAppearance(tool Tool) Appearance {
 // tool: it is the identity of the parked call, which is what an answer resolves.
 type Await struct {
 	ID       string        `json:"id,omitempty"`
+	Version  int64         `json:"version,omitempty"`
+	TurnID   string        `json:"turnId,omitempty"`
 	Question string        `json:"question"`
 	Options  []AwaitOption `json:"options,omitempty"`
 	Multiple bool          `json:"multiple,omitempty"`

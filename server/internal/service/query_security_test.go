@@ -13,7 +13,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/sqlparse"
 )
 
-// 只扩展每次新建的 fixture；所有查询仍通过现有 resolveWith 兼容入口。
+// Extend a fresh fixture each time; queries still use resolveWith.
 func securityFixture() map[string]*domain.Dataset {
 	datasets := fixture()
 	datasets["orders"].Columns = append(datasets["orders"].Columns,
@@ -30,7 +30,7 @@ func securityFixture() map[string]*domain.Dataset {
 		Columns: []domain.DatasetColumn{
 			{Name: "allowed", DataType: datasource.TypeBitmap, Joinable: true},
 			{Name: "blocked", DataType: datasource.TypeBitmap},
-			// 其他三项权限不能替代 bitmap 的 joinable。
+			// Other permissions never replace bitmap joinability.
 			{Name: "visible_blocked", DataType: datasource.TypeBitmap,
 				Dimension: true, Filterable: true, Aggregatable: true},
 		},
@@ -41,30 +41,30 @@ func securityFixture() map[string]*domain.Dataset {
 	return datasets
 }
 
-// 只断言允许/拒绝及错误字段路径，不绑定错误文案或 resolver 的内部类型。
+// Assert access decisions and field paths, not error wording or resolver internals.
 func securityAnswer(t *testing.T, datasets map[string]*domain.Dataset, engine datasource.Engine,
 	question domain.Question, allowed bool, path string) string {
 	t.Helper()
 	sql, fields := resolveWith(t, engine, datasets, question)
 	if allowed {
 		if len(fields) != 0 {
-			t.Fatalf("应允许，但被拒绝：%v", fields)
+			t.Fatalf("expected access, got refusal: %v", fields)
 		}
 		return unquoted(sql)
 	}
 	if len(fields) == 0 {
-		t.Fatalf("应拒绝，但生成了 SQL：%s", sql)
+		t.Fatalf("expected refusal, got SQL: %s", sql)
 	}
 	for key := range fields {
 		if key == path || strings.HasPrefix(key, path+".") || strings.HasPrefix(key, path+"[") {
 			return ""
 		}
 	}
-	t.Fatalf("应在 %q 或其子路径拒绝，实际为：%v", path, fields)
+	t.Fatalf("expected refusal at %q or a child path, got: %v", path, fields)
 	return ""
 }
 
-// 每层都改写输出字段名和来源别名，避免只检查同名字段时漏掉血缘丢失。
+// Rename fields and sources at every layer to catch lineage loss hidden by matching names.
 func securityProjectionSource(dataset, name string, depth int) (domain.Source, domain.Expr) {
 	if depth == 0 {
 		return domain.Source{Dataset: dataset, As: "p0"}, on("p0", name)
@@ -127,7 +127,7 @@ func TestSecurityJoinOnlyTransport(t *testing.T) {
 	}
 }
 
-// union 是一元聚合，组合函数是二元标量；组合的两边分别聚合，绝不嵌套聚合。
+// Union is unary aggregation; binary scalar combinations aggregate each side without nesting.
 func securityBitmapSource(dataset string, expression domain.Expr, depth int) domain.Source {
 	inner := over(dataset, expression, "bitmap0")
 	for level := 1; level < depth; level++ {
@@ -151,7 +151,7 @@ func securityBitmapJoin(source domain.Source, depth int) domain.Question {
 }
 
 func TestSecurityBitmapLineage(t *testing.T) {
-	// 除 FROM 投影外，也覆盖真正的两至三层 JOIN 子查询。
+	// Cover two- and three-level JOIN subqueries as well as FROM projections.
 	joinedSource := func(expression domain.Expr, depth int) domain.Source {
 		inner := over("security_bits", expression, "bitmap0")
 		for level := 1; level < depth; level++ {
@@ -204,7 +204,7 @@ func TestSecurityBitmapLineage(t *testing.T) {
 				securityAnswer(t, securityFixture(), datasource.StarRocks, question, false, "select[0]")
 			})
 		}
-		// 单独使用合法 ON，确保最终 bitmap 的拒绝不是被非法 JOIN 掩盖。
+		// Use valid ON to isolate final bitmap refusal from JOIN validation.
 		t.Run(fmt.Sprintf("depth_%d/final_bitmap", depth), func(t *testing.T) {
 			question := securityBitmapJoin(securityBitmapSource("security_bits",
 				call("bitmap_union", column("allowed")), depth), depth)
@@ -219,7 +219,7 @@ func TestSecurityBitmapCountRequiresAuthorization(t *testing.T) {
 		sql := securityAnswer(t, securityFixture(), datasource.StarRocks,
 			over("security_bits", measure("approved_people"), "n"), true, "")
 		if !strings.Contains(sql, "bitmap_count(bitmap_union(allowed))") {
-			t.Errorf("声明 measure 未保留授权表达式：%s", sql)
+			t.Errorf("declared measure lost its approved expression: %s", sql)
 		}
 	})
 	t.Run("raw_count", func(t *testing.T) {
@@ -265,7 +265,7 @@ func TestSecurityAggregateCannotReadSecret(t *testing.T) {
 		sql := securityAnswer(t, securityFixture(), datasource.PostgreSQL,
 			over("orders", call("count"), "n"), true, "")
 		if !strings.Contains(sql, "count(*)") {
-			t.Errorf("count(*) 渲染不正确：%s", sql)
+			t.Errorf("incorrect count(*) rendering: %s", sql)
 		}
 	})
 }
@@ -287,7 +287,7 @@ func TestSecurityCrossLayerSum(t *testing.T) {
 				Select: selectOne(call("sum", on("s", fmt.Sprintf("total%d", depth-1))), "total"),
 			}, true, "")
 			if strings.Count(sql, "sum(") != 2 || !strings.Contains(sql, "sum(amount)") {
-				t.Errorf("应保留内外两层合法 sum：%s", sql)
+				t.Errorf("inner and outer valid sum must both remain: %s", sql)
 			}
 		})
 	}
@@ -315,12 +315,12 @@ func TestSecurityBareDatasetJoins(t *testing.T) {
 		sql := securityAnswer(t, securityFixture(), datasource.PostgreSQL, build(), true, "")
 		for _, fragment := range []string{"c.cohort AS cohort", "d.cohort AS other_cohort", "WHERE d.cohort = 'vip'"} {
 			if !strings.Contains(sql, fragment) {
-				t.Errorf("缺少右侧非 ON 列的访问 %q：%s", fragment, sql)
+				t.Errorf("missing right-side column access outside ON %q: %s", fragment, sql)
 			}
 		}
 		if strings.Count(sql, "LEFT JOIN public.cohorts") != 2 ||
 			strings.Contains(sql, "GROUP BY") || strings.Contains(sql, "DISTINCT") {
-			t.Errorf("裸 dataset 多 JOIN 不应自动去重或分组：%s", sql)
+			t.Errorf("multiple bare dataset JOINs must not deduplicate or group automatically: %s", sql)
 		}
 	})
 	t.Run("aggregate_keeps_requested_row_multiplicity", func(t *testing.T) {
@@ -333,13 +333,13 @@ func TestSecurityBareDatasetJoins(t *testing.T) {
 		sql := securityAnswer(t, securityFixture(), datasource.PostgreSQL, question, true, "")
 		if strings.Count(sql, "LEFT JOIN public.cohorts") != 2 ||
 			strings.Count(sql, "GROUP BY") != 1 || strings.Contains(sql, "DISTINCT") {
-			t.Errorf("只允许用户显式请求的外层分组，不应改写 JOIN 的行数语义：%s", sql)
+			t.Errorf("only explicit outer grouping is allowed; JOIN multiplicity must remain unchanged: %s", sql)
 		}
 	})
 }
 
 func TestSecurityAliasShadowing(t *testing.T) {
-	// 嵌套 JOIN 提供两层作用域，不用已禁止的 exists，也不直接访问 resolver。
+	// Nested JOIN supplies two scopes without unsupported exists or direct resolver access.
 	build := func(name string) domain.Question {
 		inner := domain.Question{
 			From:   domain.Source{Dataset: "cohorts", As: "shared"},
@@ -357,7 +357,7 @@ func TestSecurityAliasShadowing(t *testing.T) {
 		securityAnswer(t, securityFixture(), datasource.PostgreSQL, build("cohort"), true, "")
 	})
 	t.Run("local_alias_missing_field_cannot_borrow_outer", func(t *testing.T) {
-		// orders 有 status，cohorts 没有；内层已声明 shared，必须停止向外查找。
+		// Local shared names cohorts, which lacks status; do not borrow it from outer orders.
 		securityAnswer(t, securityFixture(), datasource.PostgreSQL, build("status"), false, "joins")
 	})
 }
@@ -381,7 +381,7 @@ func TestSecurityArithmeticParentheses(t *testing.T) {
 		t.Run(one.name, func(t *testing.T) {
 			sql := securityAnswer(t, securityFixture(), datasource.PostgreSQL, one.question, true, "")
 			if !pattern.MatchString(sql) {
-				t.Errorf("(amount+1)*2 必须保留括号，不能变成 amount+1*2：%s", sql)
+				t.Errorf("(amount+1)*2 must retain parentheses, not become amount+1*2: %s", sql)
 			}
 		})
 	}
@@ -412,7 +412,7 @@ func TestSecurityNumberPermissionsExhaustive(t *testing.T) {
 		dimension, filterable, aggregate, joinable := mask&1 != 0, mask&2 != 0, mask&4 != 0, mask&8 != 0
 		for depth := 0; depth <= 3; depth++ {
 			source, value := securityProjectionSource("security_grid", "value", depth)
-			transport := true // 任意权限组合都可内部搬运，外层消费仍逐来源检查。
+			transport := true // Internal transport allows any flags; outer use still checks each source.
 			cases := []struct {
 				name, path string
 				allowed    bool
@@ -724,11 +724,11 @@ func securityCompiled(t *testing.T, datasets map[string]*domain.Dataset, q domai
 	scope := newScope()
 	compiled, fields := service.resolveQuestion(context.Background(), &domain.User{}, &q, nil, written, 1, nil, scope)
 	if len(fields) != 0 {
-		t.Fatalf("编译失败：%v", fields)
+		t.Fatalf("compilation failed: %v", fields)
 	}
 	for slug, count := range loads {
 		if count != 1 {
-			t.Fatalf("%s 被重读 %d 次", slug, count)
+			t.Fatalf("%s was read %d times", slug, count)
 		}
 	}
 	return &askedQuestion{query: compiled, written: written, read: scope, source: &domain.DataSource{ID: "source-id"}}
@@ -753,15 +753,15 @@ func TestSecurityCacheUsesBoundIdentityAndNormalizedIR(t *testing.T) {
 	a := compileSQL(`select status, SUM(amount) as total from orders group by status order by status, total desc`)
 	b := compileSQL(" SELECT \"status\", sum( \"amount\" ) AS \"total\" FROM \"orders\" GROUP BY 1 ORDER BY \"status\", \"total\" DESC ")
 	if a.answerKey() != b.answerKey() {
-		t.Fatal("空格、quote、函数大小写、group 名/序号导致缓存键不同")
+		t.Fatal("whitespace, quoting, function case or group names/positions changed the cache key")
 	}
 	if a.answerKey() == compileSQL(`select status, sum(amount) as total from orders group by 1 order by total desc, status`).answerKey() {
-		t.Fatal("ORDER 列序不应被排序归一化")
+		t.Fatal("normalization must preserve ORDER column sequence")
 	}
 	old := a.answerKey()
 	a.source.ID = "another-source"
 	if old == a.answerKey() {
-		t.Fatal("数据源 ID 未进入缓存键")
+		t.Fatal("datasource ID missing from cache key")
 	}
 	a.source.ID = "source-id"
 	beforeSourceChange := a.answerKey()
@@ -773,25 +773,25 @@ func TestSecurityCacheUsesBoundIdentityAndNormalizedIR(t *testing.T) {
 	before := securityCompiled(t, datasets, q).answerKey()
 	datasets["cohorts"].Version++
 	if before == securityCompiled(t, datasets, q).answerKey() {
-		t.Fatal("JOIN dataset 版本未进入缓存键")
+		t.Fatal("JOIN dataset version missing from cache key")
 	}
 	before = securityCompiled(t, datasets, q).answerKey()
 	datasets["cohorts"].ID = "replacement-id"
 	if before == securityCompiled(t, datasets, q).answerKey() {
-		t.Fatal("dataset ID 未进入缓存键")
+		t.Fatal("dataset ID missing from cache key")
 	}
 	if digestAnswer(&q) == securityCompiled(t, datasets, q).answerKey() {
-		t.Fatal("实际 Ask 不得复用 Question-only 键")
+		t.Fatal("Ask must not reuse a Question-only cache key")
 	}
 	scope := newScope()
 	if err := scope.add(&domain.Dataset{ID: "id", Slug: "same", Version: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if err := scope.add(&domain.Dataset{ID: "id", Slug: "same", Version: 2}); err == nil {
-		t.Fatal("重复绑定版本漂移未拒绝")
+		t.Fatal("repeated binding did not reject version drift")
 	}
 	if scope.versions["id"] != 1 {
-		t.Fatal("版本漂移不能取最大值隐瞒")
+		t.Fatal("taking the maximum version must not hide drift")
 	}
 }
 
@@ -889,7 +889,7 @@ func TestSecurityPrecedenceForBooleanAndDeclaredExpressions(t *testing.T) {
 		t.Run(one.name, func(t *testing.T) {
 			sql := securityAnswer(t, datasets, datasource.PostgreSQL, over("orders", one.expr, "n"), true, "")
 			if !strings.Contains(sql, one.contains) {
-				t.Fatalf("括号丢失，需包含 %q：%s", one.contains, sql)
+				t.Fatalf("parentheses lost; expected %q in: %s", one.contains, sql)
 			}
 		})
 	}

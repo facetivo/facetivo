@@ -71,7 +71,7 @@ type DatasetInput struct {
 	DefaultLocale string `json:"defaultLocale"`
 	Enabled       *bool  `json:"enabled"`
 	Restricted    bool   `json:"restricted"`
-	// Origin 仅区分管理目录与工作台；所有来源都需要数据集创建能力。
+	// Origin distinguishes console and workbench; both require dataset creation capability.
 	Origin string `json:"origin"`
 	// GroupID files the dataset in a group, which is what the catalogue reads it by and whose
 	// conversations are offered it. Empty means personal: its maker's, and offered everywhere they
@@ -150,7 +150,7 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 	if actor == nil {
 		return nil, httpx.ErrForbidden
 	}
-	// 列、指标与来源声明都是授权政策，工作台来源也不能绕过管理能力。
+	// Column, measure and source declarations govern access; workbench origin does not bypass capabilities.
 	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsCreate); err != nil {
 		return nil, err
 	}
@@ -205,7 +205,7 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 	if actor == nil {
 		return nil, httpx.ErrForbidden
 	}
-	// 所有者身份不授予修改声明范围的能力，更新统一由管理能力控制。
+	// Ownership grants no declaration edits; updates require management capability.
 	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsUpdate); err != nil {
 		return nil, err
 	}
@@ -527,7 +527,7 @@ func (s *DatasetService) bindConnection(ctx context.Context, datasourceID, creat
 	})
 }
 
-// ownsWorkbenchDataset 用于工作台对象的删除授权；所有者不能据此修改声明政策。
+// ownsWorkbenchDataset grants deletion, not declaration edits.
 func (s *DatasetService) ownsWorkbenchDataset(ctx context.Context, item *domain.Dataset,
 	actor *domain.User) (bool, error) {
 	if item == nil || item.Origin != "workbench" || actor == nil {

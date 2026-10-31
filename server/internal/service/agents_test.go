@@ -78,11 +78,11 @@ func TestAgentContentLocalesAndWidthsAreChecked(t *testing.T) {
 
 // Exact language, then its base tag, then the agent's default locale.
 func TestLocalizedTextFallsBackToTheDefaultLocale(t *testing.T) {
-	values := map[string]string{"en": "Order Analyst", "zh": "订单分析师"}
+	values := map[string]string{"en": "Order Analyst", "zh": "\u8ba2\u5355\u5206\u6790\u5e08"}
 	if got := localizedText(values, "zh", "en-US"); got != "Order Analyst" {
 		t.Fatalf("en-US chose %q", got)
 	}
-	if got := localizedText(values, "zh", "fr"); got != "订单分析师" {
+	if got := localizedText(values, "zh", "fr"); got != "\u8ba2\u5355\u5206\u6790\u5e08" {
 		t.Fatalf("an untranslated language chose %q", got)
 	}
 	if got := localizedText(nil, "zh", "en"); got != "" {

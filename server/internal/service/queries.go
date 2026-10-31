@@ -36,7 +36,7 @@ const (
 	sourceUser   = "user"
 )
 
-// Query 执行并记录裸 SQL；connect 在打开连接前检查数据源管理能力及 grant。
+// Query runs and records raw SQL; connect checks management capabilities and grants first.
 //
 // The record is written first, so a query that never finishes is still accounted for; the result
 // is handed back and not stored. Both halves of that are the same decision: the platform keeps

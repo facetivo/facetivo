@@ -62,6 +62,14 @@ func pageByName(ctx context.Context, d *DocumentService, rt ToolRuntime,
 	return d.BySlug(ctx, rt.Actor, group, slug)
 }
 
+func documentArtifact(id string, seq, version int64, draft bool) map[string]any {
+	artifact := map[string]any{"documentId": id, "publishedVersion": version}
+	if draft {
+		artifact["draftSeq"] = seq
+	}
+	return artifact
+}
+
 func NewDocumentListTool(d *DocumentService) agent.Tool {
 	return agent.Define("document_list",
 		"List every page, with its slug, title, format and where it sits in the tree. Call it before "+
@@ -95,10 +103,11 @@ func NewDocumentListTool(d *DocumentService) agent.Tool {
 			pages := make([]map[string]any, 0, len(nodes))
 			for _, node := range nodes {
 				page := map[string]any{
-					"slug":    node.Slug,
-					"title":   node.Title,
-					"format":  string(node.Format),
-					"updated": node.UpdatedAt.Format("2006-01-02 15:04"),
+					"slug":       node.Slug,
+					"documentId": node.ID,
+					"title":      node.Title,
+					"format":     string(node.Format),
+					"updated":    node.UpdatedAt.Format("2006-01-02 15:04"),
 				}
 				if node.ParentID != nil {
 					if parent, ok := parentOf[*node.ParentID]; ok {
@@ -159,13 +168,14 @@ func NewDocumentReadTool(d *DocumentService) agent.Tool {
 				state = "draft"
 			}
 			return map[string]any{
-				"slug":    working.Slug,
-				"title":   working.Title,
-				"format":  string(working.Format),
-				"state":   state,
-				"version": working.Version,
-				"seq":     working.Seq,
-				"body":    working.Body,
+				"artifact": documentArtifact(page.ID, working.Seq, working.Version, working.Draft),
+				"slug":     working.Slug,
+				"title":    working.Title,
+				"format":   string(working.Format),
+				"state":    state,
+				"version":  working.Version,
+				"seq":      working.Seq,
+				"body":     working.Body,
 			}, nil
 		},
 		agent.Appearance{Icon: "note", Summary: []string{"slug"}})
@@ -204,12 +214,13 @@ func NewDocumentWriteTool(d *DocumentService) agent.Tool {
 					return nil, err
 				}
 				return map[string]any{
-					"slug":   working.Slug,
-					"title":  working.Title,
-					"format": string(working.Format),
-					"state":  "draft",
-					"seq":    working.Seq,
-					"note":   "Created, as a draft. Its owner publishes it.",
+					"artifact": documentArtifact(page.ID, working.Seq, working.Version, true),
+					"slug":     working.Slug,
+					"title":    working.Title,
+					"format":   string(working.Format),
+					"state":    "draft",
+					"seq":      working.Seq,
+					"note":     "Created, as a draft. Its owner publishes it.",
 				}, nil
 			}
 
@@ -232,12 +243,13 @@ func NewDocumentWriteTool(d *DocumentService) agent.Tool {
 				return nil, err
 			}
 			return map[string]any{
-				"slug":   saved.Slug,
-				"title":  saved.Title,
-				"format": string(saved.Format),
-				"state":  "draft",
-				"seq":    saved.Seq,
-				"note":   "Written to the draft. Its owner publishes it.",
+				"artifact": documentArtifact(page.ID, saved.Seq, saved.Version, true),
+				"slug":     saved.Slug,
+				"title":    saved.Title,
+				"format":   string(saved.Format),
+				"state":    "draft",
+				"seq":      saved.Seq,
+				"note":     "Written to the draft. Its owner publishes it.",
 			}, nil
 		},
 		agent.Appearance{Icon: "note", Summary: []string{"slug", "title"}})
@@ -293,6 +305,7 @@ func NewDocumentEditTool(d *DocumentService) agent.Tool {
 				return nil, err
 			}
 			return map[string]any{
+				"artifact": documentArtifact(page.ID, saved.Seq, saved.Version, true),
 				"slug":     saved.Slug,
 				"state":    "draft",
 				"seq":      saved.Seq,
@@ -360,10 +373,11 @@ func NewDocumentInsertTool(d *DocumentService) agent.Tool {
 				return nil, err
 			}
 			return map[string]any{
-				"slug":  saved.Slug,
-				"state": "draft",
-				"seq":   saved.Seq,
-				"note":  "Added to the draft. Its owner publishes it.",
+				"artifact": documentArtifact(page.ID, saved.Seq, saved.Version, true),
+				"slug":     saved.Slug,
+				"state":    "draft",
+				"seq":      saved.Seq,
+				"note":     "Added to the draft. Its owner publishes it.",
 			}, nil
 		},
 		agent.Appearance{Icon: "note", Summary: []string{"slug", "text"}})

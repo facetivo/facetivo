@@ -18,7 +18,7 @@ func starRocksDialect(name string) Dialect {
 	}
 }
 
-// starRocksCall 显式翻译平台的 percentile、bitmap/hll 和数组成员函数。
+// starRocksCall translates platform percentile, bitmap/HLL and array membership functions.
 func starRocksCall(name string, args, types []string) (string, bool) {
 	switch name {
 	case "percentile":

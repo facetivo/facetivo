@@ -91,9 +91,7 @@ func (l *lexer) next() (token, error) {
 	case c == '"' || c == '`':
 		return l.quotedName(start)
 	}
-	// A name is read by character rather than by byte: a column called `金额` is a name somebody
-	// can write without quoting it, and a reader that gave up at the first byte wider than ASCII
-	// would refuse the ordinary case for half the people using it.
+	// Read names by rune so non-ASCII column names work without quotes.
 	if r, _ := utf8.DecodeRuneInString(l.src[l.at:]); r != utf8.RuneError && nameStart(r) {
 		return l.bareName(start), nil
 	}

@@ -117,7 +117,7 @@ func historyBudget(contextWindow, measuredTokens, measuredChars int) int {
 // a conversation long is not its words but what its words mean, and no filter can decide
 // which of a hundred results a later question will need.
 func (s *ConversationService) compact(ctx context.Context, conversation *domain.Conversation,
-	client provider.Client, emit func(Event) error) error {
+	client provider.Client) error {
 	measuredTokens, measuredChars, err := s.store.PromptCalibration(ctx, conversation.ID)
 	if err != nil {
 		return err
@@ -163,47 +163,27 @@ func (s *ConversationService) compact(ctx context.Context, conversation *domain.
 	}
 	asked := requestMessages(compactInstruction, spokenOnly(history[:at]), calls)
 
-	// Said before the call rather than after it: this is a whole model round trip on a
-	// conversation that is already slow because it is long, and a reader watching a cursor
-	// blink for twenty seconds has no way to tell it apart from a failure.
-	if err := emit(Event{Compaction: CompactionStarted}); err != nil {
-		return err
-	}
-
 	summary, usage, err := s.summarise(ctx, client, conversation, asked)
 	if err != nil {
 		slog.Warn("compaction failed", "conversation", conversation.ID, "error", err)
-		return s.endCompaction(emit, err)
+		return err
 	}
 	if summary == "" {
 		slog.Warn("compaction produced nothing", "conversation", conversation.ID)
 		// A model that answered with nothing has said nothing worth replacing anything with,
 		// and a summary that says nothing would leave the conversation smaller and emptier.
-		return s.endCompaction(emit, nil)
+		return nil
 	}
 
 	through := history[at-1].Seq
 	content := fmt.Sprintf(compactionOpening, through) + compactionPreamble + "\n\n" + summary
-	item, err := s.store.Summarise(ctx, conversation.ID, through, content,
+	_, err = s.store.Summarise(ctx, conversation.ID, through, content,
 		conversation.Provider, conversation.ModelID, usage)
 	if err != nil {
 		slog.Warn("writing the summary failed", "conversation", conversation.ID, "error", err)
-		return s.endCompaction(emit, err)
-	}
-	// The client draws the seam from this row rather than waiting for its own refetch, which
-	// only happens at the end of the turn: a compaction in step three would otherwise arrive
-	// on screen after the answer it made room for.
-	return emit(Event{Compaction: CompactionEnded, Summary: item})
-}
-
-// endCompaction closes the half a client was told about. It is separate because the failure
-// it is usually called for is the one that most needs saying: an attempt that dies silently
-// leaves a label on screen claiming work that is not happening.
-func (s *ConversationService) endCompaction(emit func(Event) error, cause error) error {
-	if err := emit(Event{Compaction: CompactionEnded}); err != nil && cause == nil {
 		return err
 	}
-	return cause
+	return err
 }
 
 // summarise is one call that returns what was said and what it cost, with no tools and no

@@ -53,7 +53,7 @@ var clickHouse = Dialect{
 	Call:    clickHouseCall,
 }
 
-// clickHouseCall 翻译平台标准名称；bitmap 合并保留状态，HLL 不用不同语义近似。
+// clickHouseCall translates platform names, preserving bitmap states without HLL approximations.
 func clickHouseCall(name string, args, types []string) (string, bool) {
 	switch name {
 	case "count_distinct":
@@ -75,7 +75,7 @@ func clickHouseCall(name string, args, types []string) (string, bool) {
 		if len(args) != 1 {
 			return "", false
 		}
-		// 输入已经是 bitmap 状态；合并后仍是状态，而不是基数。
+		// Merge bitmap states into a state, not a cardinality.
 		return "groupBitmapMergeState(" + args[0] + ")", true
 	case "bitmap_count":
 		if len(args) != 1 {

@@ -205,11 +205,11 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/conversations/{conversationID}", a.requireAuth(a.handleGetConversation))
 	mux.Handle("PATCH /api/conversations/{conversationID}", a.requireAuth(a.handleUpdateConversation))
 	mux.Handle("DELETE /api/conversations/{conversationID}", a.requireAuth(a.handleDeleteConversation))
-	mux.Handle("GET /api/conversations/{conversationID}/messages", a.requireAuth(a.handleListMessages))
-	mux.Handle("POST /api/conversations/{conversationID}/messages", a.requireAuth(a.handleSendMessage))
-	mux.Handle("POST /api/conversations/{conversationID}/skip", a.requireAuth(a.handleSkipQuestion))
-	mux.Handle("POST /api/conversations/{conversationID}/cancel",
-		a.requireAuth(a.handleCancelConversation))
+	mux.Handle("POST /api/conversations/{conversationID}/turns", a.requireAuth(a.handleSubmitTurn))
+	mux.Handle("GET /api/conversations/{conversationID}/snapshot", a.requireAuth(a.handleConversationSnapshot))
+	mux.Handle("GET /api/conversations/{conversationID}/events", a.requireAuth(a.handleConversationEvents))
+	mux.Handle("POST /api/turns/{turnID}/cancel", a.requireAuth(a.handleCancelTurn))
+	mux.Handle("POST /api/interactions/{interactionID}/respond", a.requireAuth(a.handleRespondInteraction))
 	mux.Handle("PUT /api/messages/{messageID}/feedback", a.requireAuth(a.handleRateMessage))
 
 	mux.Handle("GET /api/groups", a.requireAuth(a.handleListGroups))

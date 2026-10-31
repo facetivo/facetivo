@@ -95,7 +95,7 @@ func TestExpandStar(t *testing.T) {
 		}
 	})
 
-	t.Run("大小写混写的别名星号能找到来源", func(t *testing.T) {
+	t.Run("mixed-case alias stars resolve their source", func(t *testing.T) {
 		q := parsed(t, `SELECT C.* FROM Orders O JOIN Cohorts C ON O.Order_ID = C.User_ID`)
 		got, err := Expand(q, declared())
 		if err != nil {
@@ -107,7 +107,7 @@ func TestExpandStar(t *testing.T) {
 		}
 	})
 
-	t.Run("带引号的来源与星号保留大小写", func(t *testing.T) {
+	t.Run("quoted sources and stars preserve case", func(t *testing.T) {
 		q := parsed(t, `select "C".* from orders "O" join "Cohorts" "C" on "O".order_id = "C"."User_ID"`)
 		got, err := Expand(q, map[string]*domain.Dataset{
 			"Cohorts": {Slug: "Cohorts", Columns: []domain.DatasetColumn{{Name: "User_ID"}, {Name: "Cohort"}}},
@@ -121,7 +121,7 @@ func TestExpandStar(t *testing.T) {
 		}
 	})
 
-	t.Run("不能把带引号来源与不同大小写的裸名称混同", func(t *testing.T) {
+	t.Run("quoted sources do not match bare names with different case", func(t *testing.T) {
 		q := parsed(t, `select c.* from orders o join cohorts "C" on o.order_id = "C".user_id`)
 		_, err := Expand(q, declared())
 		if err == nil || !strings.Contains(err.Error(), "is not a source of this statement") {

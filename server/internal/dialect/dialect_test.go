@@ -305,32 +305,32 @@ func TestRenderJoinSources(t *testing.T) {
 				want  string
 			}{
 				{
-					name:  "裸 table JOIN 不包 SELECT 或分组",
+					name:  "bare table JOIN adds no SELECT or grouping",
 					joins: []Join{{Base: &bare, Alias: "c", Kind: domain.JoinInner, On: "o.id = c.id"}},
 					want:  prefix + " INNER JOIN " + bareSQL + " ON o.id = c.id",
 				},
 				{
-					name:  "裸 SQL dataset 使用 baseOf 并默认 LEFT",
+					name:  "bare SQL dataset uses baseOf and defaults to LEFT",
 					joins: []Join{{Base: &sqlBase, Alias: "c", On: "o.id = c.id"}},
 					want:  prefix + " LEFT JOIN (SELECT id FROM customers) AS " + q("c") + " ON o.id = c.id",
 				},
 				{
-					name:  "派生查询保留 WHERE 且不自动分组",
+					name:  "derived query preserves WHERE without automatic grouping",
 					joins: []Join{{Right: &derived, Alias: "r", Kind: domain.JoinInner, On: "o.id = r.id"}},
 					want:  prefix + " INNER JOIN " + derivedSQL + " ON o.id = r.id",
 				},
 				{
-					name:  "裸 CROSS JOIN 没有 ON",
+					name:  "bare CROSS JOIN has no ON",
 					joins: []Join{{Base: &bare, Alias: "c", Kind: domain.JoinCross}},
 					want:  prefix + " CROSS JOIN " + bareSQL,
 				},
 				{
-					name:  "派生 CROSS JOIN 没有 ON",
+					name:  "derived CROSS JOIN has no ON",
 					joins: []Join{{Right: &derived, Alias: "r", Kind: domain.JoinCross}},
 					want:  prefix + " CROSS JOIN " + derivedSQL,
 				},
 				{
-					name: "多个 bare 和 derived JOIN 按输入次序且可引用前一个",
+					name: "multiple bare and derived JOINs preserve order and earlier references",
 					joins: []Join{
 						{Base: &bare, Alias: "c", Kind: domain.JoinInner, On: "o.id = c.id"},
 						{Right: &derived, Alias: "r", Kind: domain.JoinLeft, On: "c.id = r.id"},
@@ -367,12 +367,12 @@ func TestRenderRejectsInvalidJoinSources(t *testing.T) {
 		name string
 		join Join
 	}{
-		{"Base 和 Right 都为空", Join{Alias: "c"}},
-		{"Base 和 Right 同时存在", Join{Base: &base, Right: &right, Alias: "c"}},
-		{"裸来源 table 非法", Join{Base: &Base{Table: "customers; SELECT 1"}, Alias: "c"}},
-		{"裸来源 schema 非法", Join{Base: &Base{Schema: "a.b", Table: "customers"}, Alias: "c"}},
-		{"裸来源无 table 或 SQL", Join{Base: &Base{}, Alias: "c"}},
-		{"派生查询无选择", Join{Right: &Asked{From: base}, Alias: "c"}},
+		{"neither Base nor Right", Join{Alias: "c"}},
+		{"both Base and Right", Join{Base: &base, Right: &right, Alias: "c"}},
+		{"invalid bare table", Join{Base: &Base{Table: "customers; SELECT 1"}, Alias: "c"}},
+		{"invalid bare schema", Join{Base: &Base{Schema: "a.b", Table: "customers"}, Alias: "c"}},
+		{"bare source without table or SQL", Join{Base: &Base{}, Alias: "c"}},
+		{"derived query without selections", Join{Right: &Asked{From: base}, Alias: "c"}},
 	}
 	for engine, one := range engines(t) {
 		for _, test := range cases {
@@ -383,7 +383,7 @@ func TestRenderRejectsInvalidJoinSources(t *testing.T) {
 					Joins:  []Join{test.join},
 				}, one)
 				if err == nil || got != "" {
-					t.Errorf("Render = %q, %v，期望拒绝", got, err)
+					t.Errorf("Render = %q, %v, expected refusal", got, err)
 				}
 			})
 		}
@@ -527,7 +527,7 @@ func TestCollectionFunctionTranslations(t *testing.T) {
 	}
 	for _, test := range cases {
 		if got, ok := standardCall(test.name, test.args); ok || got != "" {
-			t.Errorf("standardCall 放行了集合函数 %s: %q, %v", test.name, got, ok)
+			t.Errorf("standardCall accepted collection function %s: %q, %v", test.name, got, ok)
 		}
 		for engine, one := range engines(t) {
 			var want string
@@ -555,7 +555,7 @@ func TestClickHouseBitmapUnionKeepsState(t *testing.T) {
 	}
 	got, ok := clickHouse.Call("bitmap_count", []string{union}, []string{datasource.TypeBitmap})
 	if !ok || got != "bitmapCardinality(groupBitmapMergeState(stored_bitmap))" {
-		t.Errorf("合并状态再计数 = %q, %v", got, ok)
+		t.Errorf("merged state cardinality = %q, %v", got, ok)
 	}
 }
 
@@ -567,16 +567,16 @@ func TestCallsRejectUnknownAndNativeFunctions(t *testing.T) {
 	} {
 		args := []string{"a", "b"}
 		if got, ok := standardCall(name, args); ok || got != "" {
-			t.Errorf("standardCall(%q) = %q, %v，期望拒绝", name, got, ok)
+			t.Errorf("standardCall(%q) = %q, %v, expected refusal", name, got, ok)
 		}
 		for engine, one := range engines(t) {
 			if got, ok := one.Call(name, args, nil); ok || got != "" {
-				t.Errorf("%s: Call(%q) = %q, %v，期望拒绝", engine, name, got, ok)
+				t.Errorf("%s: Call(%q) = %q, %v, expected refusal", engine, name, got, ok)
 			}
 		}
 	}
 	if got, ok := standardCall("percentile", []string{"x", "0.9"}); ok || got != "" {
-		t.Errorf("通用翻译放行了 percentile: %q, %v", got, ok)
+		t.Errorf("standard translation accepted percentile: %q, %v", got, ok)
 	}
 }
 
@@ -602,11 +602,11 @@ func TestCallsRejectInvalidArgumentCounts(t *testing.T) {
 					args[i] = "x"
 				}
 				if got, ok := standardCall(name, args); ok || got != "" {
-					t.Errorf("standardCall(%s, %v) = %q, %v，期望拒绝", name, args, got, ok)
+					t.Errorf("standardCall(%s, %v) = %q, %v, expected refusal", name, args, got, ok)
 				}
 				for engine, one := range engines(t) {
 					if got, ok := one.Call(name, args, nil); ok || got != "" {
-						t.Errorf("%s: Call(%s, %v) = %q, %v，期望拒绝", engine, name, args, got, ok)
+						t.Errorf("%s: Call(%s, %v) = %q, %v, expected refusal", engine, name, args, got, ok)
 					}
 				}
 			}

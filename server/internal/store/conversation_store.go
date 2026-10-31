@@ -120,7 +120,12 @@ func (s *Store) CreateConversation(ctx context.Context, userID string, in Conver
 // SetConversationTitle renames a thread from inside a turn. It takes no version because nobody is
 // editing: the name was chosen after the answer, and a 409 here would only lose the name.
 func (s *Store) SetConversationTitle(ctx context.Context, id, title string) error {
-	result, err := s.db.ExecContext(ctx, `
+	tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `
 		UPDATE conversations SET title = $1, version = version + 1, updated_at = $2
 		 WHERE id = $3`,
 		title, time.Now().UTC(), id)
@@ -134,7 +139,7 @@ func (s *Store) SetConversationTitle(ctx context.Context, id, title string) erro
 	if affected == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (s *Store) UpdateConversation(ctx context.Context, id string, in ConversationWrite, expectedVersion int64) (*domain.Conversation, error) {
@@ -152,6 +157,9 @@ func (s *Store) UpdateConversation(ctx context.Context, id string, in Conversati
 		in.Title, in.ProviderID, in.ModelID, in.ContextWindow,
 		string(in.ReasoningEffort), in.SystemPrompt, time.Now().UTC(), id, expectedVersion)
 	if err != nil {
+		if isSerializationFailure(err) {
+			return nil, ErrConflict
+		}
 		return nil, fmt.Errorf("update conversation: %w", err)
 	}
 	affected, err := result.RowsAffected()
@@ -189,15 +197,21 @@ func (s *Store) DeleteConversation(ctx context.Context, id string, expectedVersi
 // TouchConversation bumps updated_at so a thread with new turns floats to the top
 // of the list without pretending the configuration changed.
 func (s *Store) TouchConversation(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE conversations SET updated_at = now() WHERE id = $1`, id)
-	return err
+	tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE conversations SET updated_at=now() WHERE id=$1`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 const messageColumns = `id, conversation_id, role, seq, tool_call_id, content,
 	reasoning_signature, status, error_code, provider, model_id, reasoning_effort, context_window,
 	prompt_tokens, completion_tokens, cached_tokens, cache_write_tokens, version,
-	replaces_through, created_at`
+	replaces_through, created_at, COALESCE(turn_id::text,''), step_index`
 
 func (s *Store) Messages(ctx context.Context, conversationID string) ([]domain.Message, error) {
 	// A `streaming` row is a reply still being written; its text is in message_chunks
@@ -223,27 +237,6 @@ func (s *Store) Messages(ctx context.Context, conversationID string) ([]domain.M
 	return items, rows.Err()
 }
 
-// TurnState is what this conversation is doing right now. It cannot be read off the transcript:
-// every finished step leaves a `complete` row of its own, so a turn in its fifth step looks as
-// settled as one that is over, and the step still running is exactly the row the transcript leaves
-// out. Only the two things that are not rows — a reply being written, a call waiting on a person —
-// say that the turn is still open.
-func (s *Store) TurnState(ctx context.Context, conversationID string) (string, error) {
-	var state string
-	err := s.db.QueryRowContext(ctx, `
-		SELECT CASE
-		         WHEN EXISTS (SELECT 1 FROM messages
-		                      WHERE conversation_id = $1 AND status = 'streaming') THEN 'running'
-		         WHEN EXISTS (SELECT 1 FROM tool_calls
-		                      WHERE conversation_id = $1 AND status = 'awaiting_input') THEN 'parked'
-		         ELSE 'idle'
-		       END`, conversationID).Scan(&state)
-	if err != nil {
-		return "", fmt.Errorf("read turn state: %w", err)
-	}
-	return state, nil
-}
-
 func (s *Store) GetMessage(ctx context.Context, id string) (*domain.Message, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT `+messageColumns+` FROM messages WHERE id = $1`, id)
 	return scanMessage(row)
@@ -262,31 +255,6 @@ func (s *Store) MessageConversation(ctx context.Context, messageID string) (stri
 		return "", fmt.Errorf("read message conversation: %w", err)
 	}
 	return conversationID, nil
-}
-
-// Feedback is what this reader said about the replies in a conversation. One query for the
-// thread rather than one per message: the transcript is read whole, so its opinions are too.
-func (s *Store) Feedback(ctx context.Context, conversationID, userID string) (map[string]int, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT f.message_id, f.rating
-		FROM message_feedback f
-		JOIN messages m ON m.id = f.message_id
-		WHERE m.conversation_id = $1 AND f.user_id = $2`, conversationID, userID)
-	if err != nil {
-		return nil, fmt.Errorf("read feedback: %w", err)
-	}
-	defer rows.Close()
-
-	ratings := map[string]int{}
-	for rows.Next() {
-		var messageID string
-		var rating int
-		if err := rows.Scan(&messageID, &rating); err != nil {
-			return nil, fmt.Errorf("scan feedback: %w", err)
-		}
-		ratings[messageID] = rating
-	}
-	return ratings, rows.Err()
 }
 
 // SetFeedback records a rating, or withdraws it when rating is 0. Withdrawing deletes the
@@ -316,7 +284,7 @@ func (s *Store) SetFeedback(ctx context.Context, messageID, userID string, ratin
 // be written into. The reservation is what gives the stream a stable message id from
 // its first byte, and what makes an interrupted turn visible to the sweeper.
 func (s *Store) BeginTurn(ctx context.Context, user domain.Message) (*domain.Message, *domain.Message, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("begin turn: %w", err)
 	}
@@ -368,7 +336,12 @@ func (s *Store) BeginTurn(ctx context.Context, user domain.Message) (*domain.Mes
 // concurrency guard: a second writer numbering from the same offset collides instead of
 // interleaving its text into somebody else's reply.
 func (s *Store) AppendChunk(ctx context.Context, messageID string, seq int, content string) error {
-	_, err := s.db.ExecContext(ctx, `
+	tx, err := s.beginMessageWrite(ctx, messageID)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO message_chunks (message_id, seq, content) VALUES ($1, $2, $3)`,
 		messageID, seq, content)
 	if isUniqueViolation(err) {
@@ -377,7 +350,7 @@ func (s *Store) AppendChunk(ctx context.Context, messageID string, seq int, cont
 	if err != nil {
 		return fmt.Errorf("append chunk: %w", err)
 	}
-	return nil
+	return tx.Commit()
 }
 
 // Chunks joins what a reply has received so far, in order. Only the sweeper needs it:
@@ -416,7 +389,7 @@ type Compact struct {
 // alive, gets ErrConflict and leaves the row alone.
 func (s *Store) CompactMessage(ctx context.Context, id string, in Compact,
 	expectedVersion int64) (*domain.Message, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginMessageWrite(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("begin compaction: %w", err)
 	}
@@ -459,6 +432,11 @@ func (s *Store) CompactMessage(ctx context.Context, id string, in Compact,
 // actually answered, so switching models mid-thread leaves each reply attributable to the
 // one that wrote it.
 func (s *Store) OpenSegment(ctx context.Context, conversationID string, role domain.MessageRole) (*domain.Message, error) {
+	tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
 	reply := domain.Message{
 		ID:             newID(),
 		ConversationID: conversationID,
@@ -469,7 +447,7 @@ func (s *Store) OpenSegment(ctx context.Context, conversationID string, role dom
 	}
 
 	var effort string
-	err := s.db.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 		UPDATE conversations SET next_message_seq = next_message_seq + 1
 		WHERE id = $1
 		RETURNING next_message_seq, model_id, reasoning_effort, context_window,
@@ -484,7 +462,7 @@ func (s *Store) OpenSegment(ctx context.Context, conversationID string, role dom
 	}
 	reply.ReasoningEffort = domain.ReasoningEffort(effort)
 
-	if _, err := s.db.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO messages (id, conversation_id, role, seq, content, status, provider,
 			model_id, reasoning_effort, context_window, version, created_at)
 		VALUES ($1, $2, $3, $4, '', 'streaming', $5, $6, $7, $8, 1, $9)`,
@@ -492,7 +470,14 @@ func (s *Store) OpenSegment(ctx context.Context, conversationID string, role dom
 		reply.ContextWindow, reply.CreatedAt); err != nil {
 		return nil, fmt.Errorf("reserve reply: %w", err)
 	}
-	return &reply, nil
+	stored, err := scanMessage(tx.QueryRowContext(ctx, `SELECT `+messageColumns+` FROM messages WHERE id=$1`, reply.ID))
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return stored, nil
 }
 
 // PlaceReasoning inserts what the model worked out as a message of its own, immediately before
@@ -500,7 +485,7 @@ func (s *Store) OpenSegment(ctx context.Context, conversationID string, role dom
 // moves one along: the transcript reads the way the model produced it, and a reader can fold the
 // reasoning away without it being part of the sentence.
 func (s *Store) PlaceReasoning(ctx context.Context, reply *domain.Message, reasoning, signature string) (string, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return "", fmt.Errorf("begin reasoning: %w", err)
 	}
@@ -553,22 +538,8 @@ func (s *Store) RequestCancel(ctx context.Context, conversationID string) error 
 func (s *Store) CancelConversation(ctx context.Context, conversationID string) (bool, error) {
 	var requested bool
 	err := s.db.QueryRowContext(ctx, `
-		SELECT EXISTS (SELECT 1 FROM messages
-		               WHERE conversation_id = $1 AND status = 'streaming'
-		                 AND cancel_requested_at IS NOT NULL)`, conversationID).Scan(&requested)
-	if err != nil {
-		return false, fmt.Errorf("read cancel request: %w", err)
-	}
-	return requested, nil
-}
-
-func (s *Store) CancelRequested(ctx context.Context, id string) (bool, error) {
-	var requested bool
-	err := s.db.QueryRowContext(ctx,
-		`SELECT cancel_requested_at IS NOT NULL FROM messages WHERE id = $1`, id).Scan(&requested)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, ErrNotFound
-	}
+ SELECT EXISTS (SELECT 1 FROM conversation_turns WHERE conversation_id=$1 AND status='running' AND cancel_requested_at IS NOT NULL)
+ OR EXISTS (SELECT 1 FROM messages WHERE conversation_id=$1 AND turn_id IS NULL AND status='streaming' AND cancel_requested_at IS NOT NULL)`, conversationID).Scan(&requested)
 	if err != nil {
 		return false, fmt.Errorf("read cancel request: %w", err)
 	}
@@ -579,7 +550,12 @@ func (s *Store) CancelRequested(ctx context.Context, id string) (bool, error) {
 // it through the foreign key. The offset it consumed stays consumed: an offset is a
 // position in the log, not a count of rows.
 func (s *Store) DeleteStreamingMessage(ctx context.Context, id string, expectedVersion int64) error {
-	result, err := s.db.ExecContext(ctx,
+	tx, err := s.beginMessageWrite(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx,
 		`DELETE FROM messages WHERE id = $1 AND version = $2 AND status = 'streaming'`,
 		id, expectedVersion)
 	if err != nil {
@@ -592,37 +568,7 @@ func (s *Store) DeleteStreamingMessage(ctx context.Context, id string, expectedV
 	if affected == 0 {
 		return ErrConflict
 	}
-	return nil
-}
-
-// StaleStreamingMessages lists replies whose writer is gone. Staleness is measured
-// from the last flush, not from when the turn opened: a long generation keeps writing
-// chunks, so it never looks abandoned however long it runs.
-func (s *Store) StaleStreamingMessages(ctx context.Context, olderThan time.Duration) ([]domain.Message, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT `+messageColumns+`
-		FROM messages m
-		WHERE m.status = 'streaming'
-		  AND coalesce(
-		        (SELECT max(c.created_at) FROM message_chunks c WHERE c.message_id = m.id),
-		        m.created_at
-		      ) < now() - make_interval(secs => $1)
-		ORDER BY m.seq
-		LIMIT 50`, olderThan.Seconds())
-	if err != nil {
-		return nil, fmt.Errorf("list streaming messages: %w", err)
-	}
-	defer rows.Close()
-
-	items := make([]domain.Message, 0, 8)
-	for rows.Next() {
-		item, err := scanMessage(rows)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, *item)
-	}
-	return items, rows.Err()
+	return tx.Commit()
 }
 
 func scanMessage(row scanner) (*domain.Message, error) {
@@ -636,7 +582,7 @@ func scanMessage(row scanner) (*domain.Message, error) {
 		&item.Content, &item.ReasoningSignature, &status, &item.ErrorCode,
 		&item.Provider, &item.ModelID, &effort, &item.ContextWindow, &item.Usage.PromptTokens,
 		&item.Usage.CompletionTokens, &item.Usage.CachedTokens, &item.Usage.CacheWriteTokens,
-		&item.Version, &item.ReplacesThrough, &item.CreatedAt)
+		&item.Version, &item.ReplacesThrough, &item.CreatedAt, &item.TurnID, &item.StepIndex)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -724,7 +670,7 @@ func (s *Store) MessageHistory(ctx context.Context, conversationID string) ([]do
 // there next turn.
 func (s *Store) Summarise(ctx context.Context, conversationID string, through int64,
 	content, provider, modelID string, usage domain.Usage) (*domain.Message, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin summary: %w", err)
 	}
@@ -856,12 +802,17 @@ func (s *Store) TouchTool(ctx context.Context, conversationID, name string, turn
 	if err != nil {
 		return fmt.Errorf("encode tool residency: %w", err)
 	}
-	_, err = s.db.ExecContext(ctx,
+	tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx,
 		`UPDATE conversations SET disclosed_tools = $2 WHERE id = $1`, conversationID, encoded)
 	if err != nil {
 		return fmt.Errorf("write tool residency: %w", err)
 	}
-	return nil
+	return tx.Commit()
 }
 
 // decodeDisclosures reads the residency blob, in either shape it has been written in: a turn per

@@ -19,7 +19,7 @@ func TestSlugify(t *testing.T) {
 		{"Q3 revenue", "q3-revenue"},
 		{"  Quarterly   report  ", "quarterly-report"},
 		{"Q3 / Q4 comparison", "q3-q4-comparison"},
-		{"周报 2026 第 4 周", "周报-2026-第-4-周"},
+		{"\u5468\u62a5 2026 \u7b2c 4 \u5468", "\u5468\u62a5-2026-\u7b2c-4-\u5468"},
 		{"!!!", "page"},
 		{"", "page"},
 		{"---", "page"},

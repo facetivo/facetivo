@@ -59,7 +59,7 @@ func TestASummaryIsOneLineAndCut(t *testing.T) {
 		t.Fatalf("summary = %q, want the whitespace collapsed", got)
 	}
 
-	long := strings.Repeat("字", summaryLimit+20)
+	long := strings.Repeat("\u5b57", summaryLimit+20)
 	cut := looks.Describe(`{"content":"` + long + `"}`)
 	if len([]rune(cut[0])) != summaryLimit+1 { // the mark is the one rune past the limit
 		t.Fatalf("cut = %d runes, want %d and a mark", len([]rune(cut[0])), summaryLimit+1)

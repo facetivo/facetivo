@@ -12,11 +12,11 @@ func TestTidyTitle(t *testing.T) {
 		{"Quarterly revenue review", "Quarterly revenue review"},
 		{"\"Quarterly revenue review\"", "Quarterly revenue review"},
 		{"Title: Weekly cost report.", "Weekly cost report"},
-		{"标题：VPC 流量分析。", "VPC 流量分析"},
+		{"\u6807\u9898：VPC \u6d41\u91cf\u5206\u6790。", "VPC \u6d41\u91cf\u5206\u6790"},
 		{"two lines\nand a second", "two lines"},
 		{"  spaced  ", "spaced"},
-		{strings.Repeat("长", 80), strings.Repeat("长", 60)},
-		{"“中文引号”", "中文引号"},
+		{strings.Repeat("\u957f", 80), strings.Repeat("\u957f", 60)},
+		{"“\u4e2d\u6587\u5f15\u53f7”", "\u4e2d\u6587\u5f15\u53f7"},
 	}
 	for _, tc := range cases {
 		if got := tidyTitle(tc.in); got != tc.want {

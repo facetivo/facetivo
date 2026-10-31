@@ -13,16 +13,7 @@ import (
 // the only number here that is not an estimate. The split is apportioned across the parts by
 // their share of the characters — there is no tokenizer in this process, and inventing one
 // would make three numbers look as exact as the one they came from.
-type ContextUsage struct {
-	Window       int `json:"window"`
-	Used         int `json:"used"`
-	System       int `json:"system"`
-	Tools        int `json:"tools"`
-	Conversation int `json:"conversation"`
-	// Measured is false until a reply has reported its own usage. Nothing is shown before
-	// then: a ring drawn from a guess is a number pretending to be a measurement.
-	Measured bool `json:"measured"`
-}
+type ContextUsage = domain.ContextUsage
 
 // ContextUsage reads the state of one conversation's window. It rebuilds the same three parts
 // the next request would carry, so the ring answers "how full is this thread" rather than
@@ -33,14 +24,14 @@ func (s *ConversationService) ContextUsage(ctx context.Context, actor *domain.Us
 	if err != nil {
 		return nil, err
 	}
-	items, err := s.store.Messages(ctx, id)
+	items, err := s.store.MessageHistory(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 
 	usage := &ContextUsage{Window: conversation.ContextWindow}
 	for index := len(items) - 1; index >= 0; index-- {
-		if items[index].Role != domain.RoleAssistant {
+		if items[index].Role != domain.RoleAssistant && items[index].Role != domain.RoleReasoning {
 			continue
 		}
 		if items[index].Usage.PromptTokens > 0 {
@@ -62,16 +53,23 @@ func (s *ConversationService) ContextUsage(ctx context.Context, actor *domain.Us
 	if err != nil {
 		return usage, err
 	}
-	systemChars := len([]rune(agent.Prompt(conversation.SystemPrompt, tools.Catalogue(),
+	systemChars := len([]rune(agent.Prompt(s.withInstalled(ctx, conversation), tools.Catalogue(),
 		tools.Instructions(), conversation.Asks)))
 	toolsChars := 0
 	for _, spec := range tools.Specs(resident) {
 		toolsChars += len([]rune(spec.Name)) + len([]rune(spec.Description)) +
 			len([]rune(string(spec.Parameters)))
 	}
+	calls, err := s.store.ToolCallsByMessage(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	conversationChars := 0
-	for _, item := range items {
+	for _, item := range requestMessages("", items, calls)[1:] {
 		conversationChars += len([]rune(item.Content)) + len([]rune(item.Reasoning))
+		for _, call := range item.ToolCalls {
+			conversationChars += len([]rune(call.Name)) + len([]rune(call.Arguments))
+		}
 	}
 
 	total := systemChars + toolsChars + conversationChars

@@ -10,15 +10,15 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
-// 来源标识与管理员声明始终同行；别名和返回类型都不是授权。
+// Source identity always carries its declarations; aliases and return types grant no access.
 type reference struct {
 	dataset   string
 	column    domain.DatasetColumn
-	statistic bool // 集合计数的数值仍受统计授权限制，WHERE/ON 则消费原始 F/J。
-	condition bool // CASE 控制来源在统计释放前须具备 Filterable，跨别名也不能丢失。
+	statistic bool // Collection counts need aggregate permission; WHERE/ON use the original F/J.
+	condition bool // CASE conditions retain Filterable requirements across aliases.
 }
 
-// 每次分析返回一个独立结果。SQL 分组事实与尚未解除的权限来源严格分开。
+// Each analysis returns an independent result; SQL grouping stays separate from unreleased sources.
 type expression struct {
 	sql        string
 	returns    string
@@ -27,7 +27,7 @@ type expression struct {
 	row        bool
 	children   []expression
 	precedence int
-	countable  bool // 仅直接字段搬运保留“计存在”的明示规则，计算表达式不继承。
+	countable  bool // Only direct field transport preserves presence-count permission.
 }
 
 type name struct {
@@ -52,7 +52,7 @@ type compiledQuestion struct {
 	outputs map[string]expression
 }
 
-// 保留调用入口，但不存在外层关联查找；所有子查询都独立编译并显式绑定输出。
+// Keep the entry point without outer correlation; compile subqueries independently and bind outputs.
 func (s *DatasetService) resolveQuestion(ctx context.Context, actor *domain.User, question *domain.Question,
 	item *domain.Dataset, written dialect.Dialect, depth int, _ *resolver, scope *scopeSet) (dialect.Asked, map[string]string) {
 	if scope == nil {
@@ -303,7 +303,7 @@ func (s *DatasetService) compileQuestion(ctx context.Context, actor *domain.User
 		}
 		out.asked.Order = append(out.asked.Order, dialect.Sort{Expression: sql, Desc: order.Desc})
 	}
-	// 分组仅是 SQL 技术校验，绝不解除 refs，也不自动合成 GROUP。
+	// Grouping validates SQL only; it never releases refs or synthesizes GROUP.
 	if grouped {
 		for i, value := range selects {
 			if !groupCompatible(value, groups) {
@@ -364,7 +364,7 @@ func (r *resolver) source(source domain.Source, alias string) (dialect.Base, *di
 			return bad(err.Error())
 		}
 		for key, value := range inner.outputs {
-			// 跨层后是普通行值；血缘仍完整，但本层不存在内层的 SQL aggregate 状态。
+			// Derived outputs are ordinary row values with full lineage, not local SQL aggregates.
 			value.sql, value.aggregate, value.row, value.children, value.precedence = qualify(key), false, true, nil, 100
 			names[key] = name{value: value}
 		}
@@ -395,7 +395,7 @@ func (r *resolver) source(source domain.Source, alias string) (dialect.Base, *di
 		}
 		value := expression{sql: sql, returns: column.DataType, refs: []reference{{dataset: datasetIdentity(item), column: column}}, row: true, precedence: 100, countable: true}
 		if column.Expression != "" {
-			// 管理员 SQL 是完整表达式；嵌入算术或比较时必须整体加括号。
+			// Parenthesize declared SQL as a whole inside arithmetic or comparisons.
 			value.precedence = 0
 		}
 		names[column.Name] = name{value: value, column: &column}
@@ -472,7 +472,7 @@ func combine(values ...expression) expression {
 }
 
 func (r *resolver) analyze(e domain.Expr, path string, insideAggregate bool) (expression, bool) {
-	// 从所有表达式编译路径拒绝相关子查询，不能靠 parser 的前置检查保障。
+	// Reject expression subqueries on every compiler path, independently of parser checks.
 	if e.Query != nil || e.Kind == domain.ExprExists {
 		return r.error(path, "exists and in subqueries are not supported; use FROM or JOIN")
 	}
@@ -784,7 +784,7 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	}
 	out := combine(values...)
 	out.returns = datasource.TypeNumber
-	// 授权解除发生在真正统计的当前节点，旁边表达式的来源不受影响。
+	// Release authorization only at this statistical node, never for sibling sources.
 	if discharge {
 		if message := checkReferences(out.refs, "aggregate"); message != "" {
 			return r.error(path, message)
@@ -834,7 +834,7 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 		valid = require(0, datasource.TypeArray) && len(types) == 2 && !isOpaque(types[1]) && types[1] != datasource.TypeArray && types[1] != datasource.TypeJSON
 		out.returns = datasource.TypeBoolean
 	case "count", "count_distinct":
-		// 任意直接字段可计存在；计算表达式必须允许其所有来源被比较，防止 CASE/别名洗白。
+		// Direct fields may count presence; computed inputs require filter access to every source.
 		if len(values) != 0 && !(e.Args[0].Kind == domain.ExprColumn && values[0].countable) {
 			if message := checkReferences(out.refs, "filter"); message != "" {
 				return r.error(path, message)
@@ -848,7 +848,7 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 		return r.error(path, "percentile probability must be a constant")
 	}
 	if fn == "array_contains" {
-		// PostgreSQL 翻译为 value = ANY(array)，value 若是条件也必须整体保留。
+		// PostgreSQL uses value = ANY(array); parenthesize a conditional value as a whole.
 		args[1] = operand(values[1], 30, true)
 	}
 	sql, ok := r.dialect.Call(fn, args, types)

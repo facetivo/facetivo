@@ -23,12 +23,12 @@ func TestADisplayNameIsInALanguageTheBuildShows(t *testing.T) {
 	t.Run("trimmed, and kept per language", func(t *testing.T) {
 		labels, problem := normalizeContentMap(map[string]string{
 			"en": "  Revenue ",
-			"zh": "收入",
+			"zh": "\u6536\u5165",
 		}, maxDatasetLabelRunes)
 		if problem != "" {
 			t.Fatalf("refused: %s", problem)
 		}
-		if labels["en"] != "Revenue" || labels["zh"] != "收入" {
+		if labels["en"] != "Revenue" || labels["zh"] != "\u6536\u5165" {
 			t.Errorf("labels = %v", labels)
 		}
 	})
@@ -74,7 +74,7 @@ func TestTheContentLanguageIsOneTheBuildShows(t *testing.T) {
 func TestDatasetValidationReportsDisplayNamesWithTheirColumn(t *testing.T) {
 	service := &DatasetService{}
 	input := datasetInput("en")
-	(*input.Columns)[0].Labels = map[string]string{"ja": "金額"}
+	(*input.Columns)[0].Labels = map[string]string{"ja": "\u91d1\u984d"}
 
 	_, err := service.resolve(context.Background(), input)
 	var failure *httpx.Error

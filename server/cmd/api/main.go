@@ -129,6 +129,7 @@ func main() {
 	conversations := service.NewConversationService(userStore, providers, toolset).
 		WithPresets(presets).WithTitles(titles)
 	agents := service.NewAgentService(userStore, providers, toolset)
+	go conversations.RunExecutor(ctx)
 
 	// A stream that dies leaves its reply half-written: the row was reserved when the
 	// turn opened, and the text lands in chunks. Compaction is the writer's job, so a
@@ -142,12 +143,6 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-sweep.C:
-				count, err := conversations.SweepStaleReplies(ctx, 2*time.Minute)
-				if err != nil {
-					logger.Error("sweep interrupted replies", "error", err)
-				} else if count > 0 {
-					logger.Info("compacted interrupted replies", "count", count)
-				}
 				if closed := sourcePool.Sweep(); closed > 0 {
 					logger.Info("closed idle data source connections", "count", closed)
 				}

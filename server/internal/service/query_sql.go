@@ -9,12 +9,12 @@ import (
 	"github.com/facetivo/facetivo/server/internal/sqlparse"
 )
 
-// AskSQL 保留 HTTP 等无可信群组上下文入口的个人模式。
+// AskSQL keeps personal scope for callers without trusted group context.
 func (s *DatasetService) AskSQL(ctx context.Context, actor *domain.User, text string) (*domain.QueryResult, error) {
 	return s.AskSQLInGroup(ctx, actor, "", text)
 }
 
-// AskSQLInGroup 只接受服务端可信上下文的群组；星号、字段检查与执行复用同一授权声明快照。
+// AskSQLInGroup accepts trusted server group context and reuses one authorized snapshot.
 func (s *DatasetService) AskSQLInGroup(ctx context.Context, actor *domain.User, groupID, text string) (*domain.QueryResult, error) {
 	if err := s.requireQueryGroup(ctx, actor, groupID); err != nil {
 		return nil, err
@@ -34,7 +34,7 @@ func (s *DatasetService) AskSQLInGroup(ctx context.Context, actor *domain.User, 
 	return s.askBound(ctx, actor, *question, declared)
 }
 
-// 群组身份与角色、创建者身份无关，不能由数据集授权或管理能力代替。
+// Group membership is independent of role, ownership, dataset grants and management capabilities.
 func (s *DatasetService) requireQueryGroup(ctx context.Context, actor *domain.User, groupID string) error {
 	if actor == nil {
 		return httpx.NewError(http.StatusForbidden, "forbidden", "A dataset query needs an authenticated user.")

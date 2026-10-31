@@ -824,7 +824,7 @@ func TestOperators(t *testing.T) {
 			expression, want := one.expression, one.want
 			switch expression.Op {
 			case domain.OpAdd, domain.OpSub, domain.OpMul, domain.OpDiv, domain.OpMod:
-				// 算术值必须显式比较后才能作为 WHERE 条件。
+				// Arithmetic values need an explicit comparison in WHERE.
 				expression = binary(domain.OpGt, expression, n("0"))
 				want += " > 0"
 			}
@@ -1105,7 +1105,7 @@ func TestJoins(t *testing.T) {
 		join := joined("c")
 		join.Source = domain.Source{Dataset: "cohorts"}
 		if got := statement(t, base(join)); !strings.Contains(got, "LEFT JOIN public.cohorts AS c") {
-			t.Errorf("裸 JOIN 未保留原始行集：%s", got)
+			t.Errorf("bare JOIN did not preserve the original row set: %s", got)
 		}
 	})
 
@@ -1113,7 +1113,7 @@ func TestJoins(t *testing.T) {
 		join := joined("c")
 		join.Source.Query.Group = nil
 		if got := statement(t, base(join)); strings.Contains(got, "FROM public.cohorts GROUP BY") {
-			t.Errorf("派生 JOIN 不得被自动分组：%s", got)
+			t.Errorf("derived JOIN must not be grouped automatically: %s", got)
 		}
 	})
 
@@ -1763,7 +1763,7 @@ var clauses = []clauseCase{
 				Joins:  []domain.Join{join},
 			}
 		},
-		// ON 只认独立的 Joinable；Dimension 不能替代 JOIN 授权。
+		// ON requires independent Joinable permission; Dimension grants no JOIN access.
 		needs: func(one capability) bool { return one.joinable },
 	},
 }
@@ -1907,7 +1907,7 @@ func TestFlagMatrixWithAGrain(t *testing.T) {
 }
 
 func TestFlagMatrixFromAnEnclosingQuestion(t *testing.T) {
-	// 关联 EXISTS 已禁止；以真正的 FROM/JOIN 嵌套覆盖原有逐来源权限回归。
+	// Correlated EXISTS is unsupported; use nested FROM/JOIN to test source permissions.
 	for _, one := range capabilities {
 		for _, route := range []string{"from", "join"} {
 			for _, use := range []string{"transport", "select", "where"} {

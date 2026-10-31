@@ -49,7 +49,7 @@ func (s *PresetService) Install(ctx context.Context, actor *domain.User, convers
 		assembly.Guidelines = append(assembly.Guidelines, preset.ID)
 	}
 	if err := s.store.SetConversationAssembly(ctx, conversationID, assembly); err != nil {
-		return domain.Assembly{}, nil, err
+		return domain.Assembly{}, nil, presetFailure(err)
 	}
 	return assembly, preset, nil
 }

@@ -1,23 +1,23 @@
 package domain
 
-// Question 是查询的结构化语法树，不接受 SQL 片段或用户自授的权限。
-// 编译器逐节点保留字段来源及管理员声明；SQL 聚合事实独立于字段授权。
-// FROM/JOIN 可读取裸数据集或派生查询，派生输出绑定完整分析结果而不是仅绑定类型。
-// EXISTS 和 IN 子查询不支持，未知函数或表达式必须拒绝。
+// Question is a query tree, not SQL fragments or caller-granted permissions.
+// Compilation preserves field lineage and declarations independently of SQL aggregation.
+// FROM/JOIN accept bare datasets or derived queries with fully analyzed outputs.
+// EXISTS, IN subqueries and unknown functions or expressions are rejected.
 type Question struct {
 	// Select is what the answer carries, in the order it carries it. Each entry is an expression
 	// and the key it goes under; that key is what a group position, an order and a drawing point at.
 	Select []Select `json:"select" desc:"What the answer carries, in order. Each entry is an expression and the key it goes under."`
 	// From is where the rows come from: a dataset, or another question read as a subquery.
 	From Source `json:"from" desc:"Where the rows come from: a dataset, or a question nested under query."`
-	// Joins 按用户给出的顺序和行数语义连接；不自动分组、去重或假定一对一。
-	Joins []Join `json:"joins,omitempty" desc:"依次连接的裸数据集或派生查询，不限制数量或自动分组。"`
+	// Joins preserve input order and multiplicity, without automatic grouping or deduplication.
+	Joins []Join `json:"joins,omitempty" desc:"Bare datasets or derived queries joined in order, without a count limit or automatic grouping."`
 	// Where narrows rows. It may not contain an aggregate: what has not been aggregated yet cannot be
 	// compared as if it had been.
 	Where []Expr `json:"where,omitempty" desc:"Conditions on rows, combined with AND. It cannot hold an aggregate."`
 	// Group is which selections the rows are grouped by, by position in Select. A position must
 	// point at a selection that does not aggregate.
-	Group []int `json:"group,omitempty" desc:"分组的 SELECT 序号（从 1 开始）。不允许聚合或状态；分组查询中的普通行依赖必须由这些表达式覆盖，常量无需分组。"`
+	Group []int `json:"group,omitempty" desc:"One-based SELECT positions to group by. No aggregates or states; these expressions must cover ordinary row dependencies, while constants need no grouping."`
 	// Having narrows groups, and is the only place an aggregate may be compared.
 	Having []Expr `json:"having,omitempty" desc:"Conditions on groups, combined with AND. This is where a number is compared."`
 	Order  []Sort `json:"order,omitempty" desc:"How the answer is sorted."`
@@ -55,17 +55,17 @@ type Source struct {
 	Dataset string `json:"dataset,omitempty" desc:"The slug of the dataset, as dataset_list returned it."`
 	// A question inside a question is the same shape as this one, all the way down.
 	Query *Question `json:"query,omitempty" desc:"A question whose answer stands in for a table: the same object as this one, nested."`
-	As    string    `json:"as,omitempty" desc:"本层来源别名；单一来源可省略，有 JOIN 时必须指定。不支持向外层关联查找。"`
+	As    string    `json:"as,omitempty" desc:"Local source alias; optional for one source, required with JOIN. Outer correlation is unsupported."`
 }
 
 // Join is a second source read with this one, on a condition that answers whether a row here has
 // something to look up.
 type Join struct {
-	Source Source `json:"source" desc:"连接的裸数据集或派生查询。"`
+	Source Source `json:"source" desc:"The bare dataset or derived query to join."`
 	// As is what the joined answer is called. It is required: an expression inside the joined answer
 	// says which source it means by this name, and a name the platform invented would be one a
 	// question could not have known to write.
-	As string `json:"as" desc:"必填：本层表达式引用该连接来源时使用的别名。派生查询有其自己的独立作用域。"`
+	As string `json:"as" desc:"Required alias for local expressions referencing this joined source. Derived queries have independent scopes."`
 	// Kind is `left` (the default) or `inner`: what happens to a row here with nothing to look up.
 	Kind string `json:"kind,omitempty" enum:"left,inner,cross" desc:"What happens to a row with nothing to look up: left keeps it, inner drops it; cross is every pair and has no condition."`
 	On   Expr   `json:"on" desc:"The condition that matches a row here with a row there."`
@@ -95,15 +95,15 @@ type Expr struct {
 	// Type and Value are a literal: its classification, and the value written out.
 	Type  string `json:"type,omitempty" desc:"A literal's classification: text, number, boolean, date, time or datetime."`
 	Value string `json:"value,omitempty" desc:"The literal itself, written out. A number is written as digits, everything else as the text it is."`
-	// Fn 是平台标准函数，编译器显式分析语义，方言只翻译；Op 为操作符。
-	Fn   string `json:"fn,omitempty" desc:"平台标准函数名；签名与权限由编译器检查。"`
+	// Fn is a platform function analyzed by the compiler and translated by the dialect; Op is an operator.
+	Fn   string `json:"fn,omitempty" desc:"Platform function name; the compiler checks signatures and permissions."`
 	Op   string `json:"op,omitempty" enum:"add,sub,mul,div,mod,eq,ne,gt,gte,lt,lte,and,or,not,in,not_in,like,is_null,is_not_null" desc:"The operator, for a binary or unary node."`
 	Args []Expr `json:"args,omitempty" desc:"The function's or operator's arguments."`
 	// Whens and Else are a `case`: a list of conditions and the value each answers with.
 	Whens []When `json:"whens,omitempty" desc:"The conditions of a case, in order."`
 	Else  *Expr  `json:"else,omitempty" desc:"What a case answers when no condition held."`
-	// Query 仅保留旧外部类型兼容；所有编译路径拒绝表达式子查询。
-	Query *Question `json:"query,omitempty" desc:"已废弃：表达式子查询不支持，请使用 FROM/JOIN。"`
+	// Query preserves the legacy external type; all compiler paths reject expression subqueries.
+	Query *Question `json:"query,omitempty" desc:"Deprecated: expression subqueries are unsupported; use FROM/JOIN."`
 }
 
 // When is one arm of a `case`.
@@ -218,8 +218,8 @@ func (Expr) SchemaDef() map[string]any {
 	column := map[string]any{"type": "string", "description": "A column or measure of the source this node names."}
 	args := map[string]any{"type": "array", "items": map[string]any{"$ref": "#/$defs/expr"},
 		"description": "The operands: one column for an aggregate, two for a binary operator."}
-	// 静态说明不驱动授权；实际签名和语义由编译器显式分析，方言仅翻译。
-	fn := map[string]any{"type": "string", "description": "平台标准函数：sum, avg, min, max, count, count_distinct, percentile, substr, upper, lower, trim, length, concat, coalesce, abs, round, bitmap_union, bitmap_and, bitmap_or, bitmap_andnot, bitmap_xor, bitmap_count, bitmap_contains, hll_union, hll_cardinality, array_contains。"}
+	// Documentation grants no access; the compiler checks semantics and dialects only translate.
+	fn := map[string]any{"type": "string", "description": "Platform functions: sum, avg, min, max, count, count_distinct, percentile, substr, upper, lower, trim, length, concat, coalesce, abs, round, bitmap_union, bitmap_and, bitmap_or, bitmap_andnot, bitmap_xor, bitmap_count, bitmap_contains, hll_union, hll_cardinality, array_contains."}
 	op := map[string]any{"type": "string", "enum": Ops(), "description": "The operator, for a binary or unary node."}
 	grain := map[string]any{"type": "string", "enum": Grains(), "description": "Read a time column at this grain."}
 	branch := func(kind string, properties map[string]any, required ...string) map[string]any {
@@ -228,7 +228,7 @@ func (Expr) SchemaDef() map[string]any {
 			"required": append(required, "kind"), "additionalProperties": false}
 	}
 	return map[string]any{"oneOf": []any{
-		branch("column", map[string]any{"name": column, "grain": grain, "from": map[string]any{"type": "string", "description": "来源别名；空值表示本层主来源。"}}, "name"),
+		branch("column", map[string]any{"name": column, "grain": grain, "from": map[string]any{"type": "string", "description": "Source alias; empty means the local primary source."}}, "name"),
 		branch("literal", map[string]any{
 			"type":  map[string]any{"type": "string", "enum": []string{"text", "number", "boolean", "date", "time", "datetime"}},
 			"value": map[string]any{"type": "string", "description": "The literal itself, written out."},

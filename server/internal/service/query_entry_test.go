@@ -58,7 +58,7 @@ func queryEntryCases() []queryEntryCase {
 			func(_ *DataSourceService, s *DatasetService, actor *domain.User) error {
 				columns := []domain.DatasetColumn{{Name: "secret", DataType: "text", Dimension: true}}
 				_, err := s.Create(ctx, actor, DatasetInput{
-					Origin: origin, Slug: "declared", Name: "声明", DataSourceID: "warehouse-id",
+					Origin: origin, Slug: "declared", Name: "Declared dataset", DataSourceID: "warehouse-id",
 					Kind: domain.DatasetPhysical, Table: "undeclared", Columns: &columns,
 				})
 				return err
@@ -112,21 +112,21 @@ func TestQueryEntriesRequireManagementCapability(t *testing.T) {
 					datasets := NewDatasetService(st, sources)
 					err := entry.run(sources, datasets, &domain.User{ID: "maker", Role: actor.role})
 					if actor.allowed {
-						// 获得能力后进入原有业务流程；用哨兵停止读取，避免打开真实数据连接。
+						// A sentinel stops authorized lookup before any real connection opens.
 						if !errors.Is(err, errQueryEntryLookup) || state.lookupReads != 1 {
-							t.Fatalf("管理能力未进入业务流程：err=%v，读取次数=%d", err, state.lookupReads)
+							t.Fatalf("management capability did not reach lookup: err=%v, reads=%d", err, state.lookupReads)
 						}
 					} else {
 						var forbidden *httpx.Error
 						if !errors.As(err, &forbidden) || forbidden.Status != http.StatusForbidden || forbidden.Code != "insufficient_capability" {
-							t.Fatalf("缺少能力应返回 403：%v", err)
+							t.Fatalf("missing capability must return 403: %v", err)
 						}
 						if state.lookupReads != 0 {
-							t.Fatalf("拒绝前不应读取对象或打开数据连接，实际读取 %d 次", state.lookupReads)
+							t.Fatalf("refusal must precede object lookup or connections; got %d reads", state.lookupReads)
 						}
 					}
 					if state.capabilityReads != 1 {
-						t.Fatalf("应通过真实 store 读取能力一次，实际 %d 次", state.capabilityReads)
+						t.Fatalf("expected one capability read through the real store, got %d", state.capabilityReads)
 					}
 				})
 			}
@@ -140,21 +140,21 @@ func TestQueryEntriesRejectNilActor(t *testing.T) {
 			err := entry.run(&DataSourceService{}, &DatasetService{}, nil)
 			var forbidden *httpx.Error
 			if !errors.As(err, &forbidden) || forbidden.Status != http.StatusForbidden {
-				t.Fatalf("未认证调用应在访问 store 前返回 403：%v", err)
+				t.Fatalf("unauthenticated calls must return 403 before store access: %v", err)
 			}
 		})
 	}
 	t.Run("delete", func(t *testing.T) {
 		err := (&DatasetService{}).Delete(context.Background(), nil, "owned-workbench", 1)
 		if !errors.Is(err, httpx.ErrForbidden) {
-			t.Fatalf("未认证删除应返回 403：%v", err)
+			t.Fatalf("unauthenticated deletion must return 403: %v", err)
 		}
 	})
 }
 
-var errQueryEntryLookup = errors.New("测试停止对象读取")
+var errQueryEntryLookup = errors.New("test stops object lookup")
 
-// mock 只回答真实 store 的能力查询，其他 SQL 全部拒绝，不使用或修改数据库数据。
+// Answer only real store capability queries; reject other SQL without touching database data.
 type queryEntryConnector struct {
 	role            string
 	overrides       map[string]bool
@@ -171,13 +171,13 @@ func (*queryEntryConnector) Driver() driver.Driver { return queryEntryDriver{} }
 type queryEntryDriver struct{}
 
 func (queryEntryDriver) Open(string) (driver.Conn, error) {
-	return nil, errors.New("测试驱动仅支持 Connector")
+	return nil, errors.New("test driver supports only Connector")
 }
 
 type queryEntryConn struct{ state *queryEntryConnector }
 
 func (*queryEntryConn) Prepare(string) (driver.Stmt, error) {
-	return nil, errors.New("测试不应预编译 SQL")
+	return nil, errors.New("test must not prepare SQL")
 }
 func (*queryEntryConn) Close() error { return nil }
 func (*queryEntryConn) Begin() (driver.Tx, error) {
@@ -202,7 +202,7 @@ func (c *queryEntryConn) QueryContext(_ context.Context, query string, args []dr
 	}
 	c.state.capabilityReads++
 	if len(args) != 1 || args[0].Value != c.state.role {
-		return nil, fmt.Errorf("能力查询的角色不匹配：%v", args)
+		return nil, fmt.Errorf("capability query role mismatch: %v", args)
 	}
 	rows := &queryEntryRows{}
 	for permission, granted := range c.state.overrides {

@@ -222,51 +222,51 @@ func TestToQuestionBareJoins(t *testing.T) {
 		want string
 	}{
 		{
-			name: "SELECT 引用右表非 ON 列",
+			name: "SELECT reads a right-side column outside ON",
 			sql:  `select o.order_id, c.cohort from orders o left join cohorts c on o.order_id = c.user_id`,
 			want: "select o.order_id order_id, c.cohort cohort from orders o left join cohorts c on (o.order_id = c.user_id)",
 		},
 		{
-			name: "WHERE 引用右表非 ON 列",
+			name: "WHERE reads a right-side column outside ON",
 			sql:  `select o.order_id from orders o join cohorts c on o.order_id = c.user_id where c.cohort = 'paid'`,
 			want: "select o.order_id order_id from orders o inner join cohorts c on (o.order_id = c.user_id) where (c.cohort = 'paid')",
 		},
 		{
-			name: "ORDER 引用右表未选择且非 ON 的列",
+			name: "ORDER reads an unselected right-side column outside ON",
 			sql:  `select o.order_id from orders o join cohorts c on o.order_id = c.user_id order by c.cohort desc`,
 			want: "select o.order_id order_id from orders o inner join cohorts c on (o.order_id = c.user_id) order by c.cohort desc",
 		},
 		{
-			name: "后续 ON 引用前一右表非 ON 列",
+			name: "later ON reads an earlier right-side column outside its ON",
 			sql: `select c.cohort, r.region from orders o join cohorts c on o.order_id = c.user_id ` +
 				`left join orders r on c.cohort = r.region where r.amount > 1 order by c.cohort, r.order_id desc`,
 			want: "select c.cohort cohort, r.region region from orders o inner join cohorts c on (o.order_id = c.user_id) " +
 				"left join orders r on (c.cohort = r.region) where (r.amount > 1) order by c.cohort, r.order_id desc",
 		},
 		{
-			name: "CROSS JOIN 保留右表列与后续引用",
+			name: "CROSS JOIN preserves right-side columns and later references",
 			sql: `select c.cohort from orders o cross join cohorts c ` +
 				`join orders r on c.user_id = r.order_id where c.cohort = 'paid' order by c.user_id desc`,
 			want: "select c.cohort cohort from orders o cross join cohorts c " +
 				"inner join orders r on (c.user_id = r.order_id) where (c.cohort = 'paid') order by c.user_id desc",
 		},
 		{
-			name: "CROSS JOIN 右表星号不变成常量投影",
+			name: "CROSS JOIN right-side star does not become a constant projection",
 			sql:  `select c.* from orders o cross join cohorts c`,
 			want: "select c.user_id user_id, c.cohort cohort from orders o cross join cohorts c",
 		},
 		{
-			name: "未引用右表列时也保留重复行",
+			name: "preserve duplicate rows without right-side column references",
 			sql:  `select count(*) as n from orders o join cohorts c on o.order_id = c.user_id`,
 			want: "select count(*) n from orders o inner join cohorts c on (o.order_id = c.user_id)",
 		},
 		{
-			name: "ON TRUE 不展开声明或去重",
+			name: "ON TRUE neither expands declarations nor deduplicates",
 			sql:  `select o.order_id from orders o join cohorts c on true`,
 			want: "select o.order_id order_id from orders o inner join cohorts c on true",
 		},
 		{
-			name: "无别名的 JOIN 保留来源名称",
+			name: "JOIN without aliases preserves source names",
 			sql:  `select cohorts.cohort from orders join cohorts on orders.order_id = cohorts.user_id`,
 			want: "select cohorts.cohort cohort from orders inner join cohorts on (orders.order_id = cohorts.user_id)",
 		},
@@ -299,7 +299,7 @@ func TestToQuestionBareJoins(t *testing.T) {
 		})
 	}
 
-	t.Run("裸 JOIN 不需要为隐式投影读取声明", func(t *testing.T) {
+	t.Run("bare JOIN needs no declaration lookup for implicit projections", func(t *testing.T) {
 		q := parsed(t, `select o.order_id from orders o join cohorts c on true cross join other x`)
 		got, err := ToQuestion(q, nil)
 		if err != nil {
@@ -318,13 +318,13 @@ func TestToQuestionDerivedJoin(t *testing.T) {
 		want string
 	}{
 		{
-			name: "仅保留 SQL 显式分组",
+			name: "preserve only explicit SQL grouping",
 			sql: `select o.order_id, c.cohort from orders o left join ` +
 				`(select user_id, cohort from cohorts group by 1, 2) c on o.order_id = c.user_id`,
 			want: "select user_id user_id, cohort cohort from cohorts group by 1, 2",
 		},
 		{
-			name: "派生表未分组时不合成分组",
+			name: "ungrouped derived tables gain no synthetic grouping",
 			sql: `select o.order_id, c.cohort from orders o join ` +
 				`(select user_id, cohort from cohorts) c on o.order_id = c.user_id`,
 			want: "select user_id user_id, cohort cohort from cohorts",
@@ -355,33 +355,33 @@ func TestToQuestionOrder(t *testing.T) {
 		want string
 	}{
 		{
-			name: "位置与别名归一且保留方向和重复项",
+			name: "normalize positions and aliases while preserving direction and duplicates",
 			sql: `select o.region as Area, sum(o.amount) as Total from orders o group by 1 ` +
 				`order by 2 desc, AREA asc, 1 desc, Total`,
 			want: "select o.region area, sum(o.amount) total from orders o group by 1 order by total desc, area, area desc, total",
 		},
 		{
-			name: "星号展开后的位置",
+			name: "positions after star expansion",
 			sql:  `select C.* from orders O cross join cohorts C order by 2 desc, 1`,
 			want: "select c.user_id user_id, c.cohort cohort from orders o cross join cohorts c order by cohort desc, user_id",
 		},
 		{
-			name: "别名优先但限定列与未选择列保持来源",
+			name: "aliases take precedence while qualified and unselected columns retain sources",
 			sql:  `select o.region as amount from orders o order by amount, o.amount desc, o.order_id`,
 			want: "select o.region amount from orders o order by amount, o.amount desc, o.order_id",
 		},
 		{
-			name: "计算选择项的位置归一为键而非常量",
+			name: "computed selection positions resolve to keys, not constants",
 			sql:  `select amount + 1 as Next from orders order by 1 desc, Next`,
 			want: "select (amount + 1) next from orders order by next desc, next",
 		},
 		{
-			name: "带引号别名保留大小写",
+			name: "quoted aliases preserve case",
 			sql:  `select region as "Area" from orders order by 1, "Area" desc`,
 			want: "select region Area from orders order by Area, Area desc",
 		},
 		{
-			name: "嵌套问题独立归一排序位置",
+			name: "nested questions normalize order positions independently",
 			sql:  `select x.region from (select region from orders order by 1 desc) x order by 1`,
 			want: "select x.region region from (select region region from orders order by region desc) x order by region",
 		},
@@ -403,7 +403,7 @@ func TestToQuestionOrder(t *testing.T) {
 		})
 	}
 	for _, n := range []string{"0", "-1", "3"} {
-		t.Run("拒绝越界排序位置 "+n, func(t *testing.T) {
+		t.Run("refuse out-of-range order position "+n, func(t *testing.T) {
 			q := parsed(t, `select region, amount from orders order by `+n)
 			_, err := ToQuestion(q, declared())
 			refusal, ok := err.(*Error)
@@ -421,19 +421,19 @@ func TestToQuestionIdentifiers(t *testing.T) {
 		want string
 	}{
 		{
-			name: "来源别名及列的引号大小写透传",
+			name: "quoted source aliases and columns preserve case",
 			sql: `select "O"."Order_ID", "C"."Cohort" from "Orders" "O" ` +
 				`join "Cohorts" "C" on "O"."Order_ID" = "C"."User_ID" order by "C"."Cohort"`,
 			want: "select O.Order_ID Order_ID, C.Cohort Cohort from Orders O " +
 				"inner join Cohorts C on (O.Order_ID = C.User_ID) order by C.Cohort",
 		},
 		{
-			name: "带引号别名与裸别名不混同",
+			name: "quoted and bare aliases remain distinct",
 			sql:  `select region as "X", amount as x from orders order by "X", X desc`,
 			want: "select region X, amount x from orders order by X, x desc",
 		},
 		{
-			name: "大小写归一后保留显式分组且不对 JOIN 分组",
+			name: "case normalization preserves explicit grouping without grouping JOINs",
 			sql: `SELECT C.Cohort, COUNT(*) AS N FROM Orders O JOIN Cohorts C ` +
 				`ON O.Order_ID = C.User_ID GROUP BY c.COHORT ORDER BY N DESC`,
 			want: "select c.cohort cohort, count(*) n from orders o inner join cohorts c " +
@@ -447,7 +447,7 @@ func TestToQuestionIdentifiers(t *testing.T) {
 			}
 		})
 	}
-	t.Run("裸别名大小写归一后仍拒绝重名", func(t *testing.T) {
+	t.Run("bare aliases still reject duplicates after case normalization", func(t *testing.T) {
 		q := parsed(t, `select region as X, amount as x from orders`)
 		_, err := ToQuestion(q, declared())
 		if err == nil || !strings.Contains(err.Error(), "two entries are carried under `x`") {
@@ -463,12 +463,12 @@ func TestToQuestionExpressionSubqueriesRefused(t *testing.T) {
 		expr Expr
 	}{
 		{"EXISTS", Expr{Kind: domain.ExprExists, Query: inner}},
-		{"无子树的 EXISTS", Expr{Kind: domain.ExprExists}},
-		{"IN 子查询", binary(domain.OpIn, Expr{Kind: domain.ExprColumn, Name: "order_id"}, Expr{Query: inner})},
-		{"其他表达式携带子查询", Expr{Kind: domain.ExprColumn, Name: "order_id", Query: inner}},
-		{"CASE 条件中的子查询", Expr{Kind: domain.ExprCase, Whens: []When{{Cond: Expr{Kind: domain.ExprExists, Query: inner}}}}},
-		{"CASE 结果中的子查询", Expr{Kind: domain.ExprCase, Whens: []When{{Then: Expr{Query: inner}}}}},
-		{"CASE ELSE 中的子查询", Expr{Kind: domain.ExprCase, Else: &Expr{Query: inner}}},
+		{"EXISTS without a subtree", Expr{Kind: domain.ExprExists}},
+		{"IN subquery", binary(domain.OpIn, Expr{Kind: domain.ExprColumn, Name: "order_id"}, Expr{Query: inner})},
+		{"another expression carrying a subquery", Expr{Kind: domain.ExprColumn, Name: "order_id", Query: inner}},
+		{"subquery in a CASE condition", Expr{Kind: domain.ExprCase, Whens: []When{{Cond: Expr{Kind: domain.ExprExists, Query: inner}}}}},
+		{"subquery in a CASE result", Expr{Kind: domain.ExprCase, Whens: []When{{Then: Expr{Query: inner}}}}},
+		{"subquery in CASE ELSE", Expr{Kind: domain.ExprCase, Else: &Expr{Query: inner}}},
 	} {
 		t.Run(one.name, func(t *testing.T) {
 			q := parsed(t, `select order_id from orders`)

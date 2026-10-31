@@ -51,7 +51,7 @@ func (s *DatasetService) Ask(ctx context.Context, actor *domain.User, question d
 // declared is the same authorized snapshot used to expand SQL stars, never client input.
 func (s *DatasetService) askBound(ctx context.Context, actor *domain.User, question domain.Question,
 	declared map[string]*domain.Dataset) (*domain.QueryResult, error) {
-	// 授权与绑定总在缓存读取之前；缓存不得代替权限检查。
+	// Authorize and bind before cache reads; caching never replaces permission checks.
 	asked, err := s.prepareBound(ctx, actor, question, declared)
 	if err != nil {
 		return nil, err
@@ -134,7 +134,7 @@ func (s *DatasetService) prepareBound(ctx context.Context, actor *domain.User, q
 	}
 	scope := newScope()
 	var item *domain.Dataset
-	// 每个 slug 仅加载一次，后续解析全部使用本次请求绑定的授权快照。
+	// Load each slug once and resolve against this request's authorized snapshot.
 	for _, slug := range named {
 		if _, ok := scope.bound[slug]; ok {
 			continue

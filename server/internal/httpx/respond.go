@@ -112,9 +112,20 @@ func noneMatch(r *http.Request, etag string) bool {
 	return false
 }
 
+func PublicError(err error) error {
+	var sqlErr interface{ SQLState() string }
+	if errors.As(err, &sqlErr) {
+		if sqlErr.SQLState() == "40001" {
+			return ErrConflict
+		}
+		return NewError(http.StatusInternalServerError, "internal_error", "Something went wrong on our side.")
+	}
+	return err
+}
+
 func Fail(w http.ResponseWriter, r *http.Request, err error) {
 	var apiErr *Error
-	if !errors.As(err, &apiErr) {
+	if !errors.As(PublicError(err), &apiErr) {
 		apiErr = NewError(http.StatusInternalServerError, "internal_error", "Something went wrong on our side.")
 	}
 	if apiErr.Status >= 500 {

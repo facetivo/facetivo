@@ -115,8 +115,8 @@ func (c *converter) question(q *Query) (*domain.Question, error) {
 	}
 	for _, one := range expanded.Order {
 		ordered := one.Expr
-		// 排序位置与别名统一为选择项的键，不能把 `order by 1` 当常量。
-		// 逐项处理，保留排序优先级、方向及重复项；限定列仍引用其来源。
+		// Resolve order positions and aliases to selection keys, not constants.
+		// Preserve priority, direction, duplicates and qualified sources.
 		if n, ok := positionLiteral(ordered); ok {
 			if n < 1 || n > len(out.Select) {
 				return nil, &Error{Clause: "order", Message: fmt.Sprintf(
@@ -133,8 +133,8 @@ func (c *converter) question(q *Query) (*domain.Question, error) {
 	return out, nil
 }
 
-// source 保留关系本身；只有 SQL 显式写出的派生表才转换为嵌套问题。
-// 裸 JOIN 不能投影或去重，否则会丢失后续子句可引用的列，改变重复行语义。
+// source preserves relations; only explicit derived tables become nested questions.
+// Bare JOINs must not project or deduplicate, which would lose columns or change multiplicity.
 func (c *converter) source(one Relation) (domain.Source, error) {
 	if one.Query != nil {
 		inner, err := c.question(one.Query)
@@ -149,7 +149,7 @@ func (c *converter) source(one Relation) (domain.Source, error) {
 	return domain.Source{Dataset: one.Dataset, As: one.As}, nil
 }
 
-// expr 转换已支持的表达式；表达式子查询仍拒绝，不因 IR 有字段而放开语法。
+// expr converts supported expressions; IR fields do not enable expression subqueries.
 func (c *converter) expr(e Expr) (domain.Expr, error) {
 	if e.Kind == domain.ExprExists || e.Query != nil {
 		return domain.Expr{}, &Error{Message: "expression subqueries (`exists` / `in (select …)`) are not read here"}
@@ -199,7 +199,7 @@ func (c *converter) exprs(list []Expr) ([]domain.Expr, error) {
 	return out, nil
 }
 
-// positionLiteral 识别 GROUP BY / ORDER BY 中表示选择项位置的整数。
+// positionLiteral reads integer selection positions in GROUP BY and ORDER BY.
 func positionLiteral(e Expr) (int, bool) {
 	if e.Kind != domain.ExprLiteral || e.Type != datasource.TypeNumber {
 		return 0, false
