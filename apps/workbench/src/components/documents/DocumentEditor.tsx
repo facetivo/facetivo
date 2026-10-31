@@ -400,7 +400,7 @@ export default function DocumentEditor({
   }
 
   // Escape leaves editing, in the direction a way out should point: out. What it leaves behind is
-  // the draft, which is what 退出编辑 does with the same gesture.
+  // the draft, which is what Exit editing does with the same gesture.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
@@ -675,7 +675,7 @@ export default function DocumentEditor({
           </button>
         )}
   
-        {/* Into the editor, from the room that shows what was published. The way back is 退出编辑,
+        {/* Into the editor, from the room that shows what was published. The way back is Exit editing,
             because leaving an editor is not the same act as entering one. A reader who cannot write
             has nowhere to be taken: the page opens in the reading room and that is the only room it
             has. */}

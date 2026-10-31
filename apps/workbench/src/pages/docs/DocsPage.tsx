@@ -82,6 +82,7 @@ export function DocsPage() {
   return (
     <WorkPane
       label={t('docs.title')}
+      listHref={space.href('/doc')}
       open={open}
       onOpenChange={setOpen}
       headSlot={head}

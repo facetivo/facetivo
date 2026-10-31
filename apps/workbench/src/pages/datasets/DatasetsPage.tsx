@@ -19,8 +19,8 @@ import { PageHead } from '../shell/Pane'
  * dataset, or the platform opens one to everybody. Within a space that is the only distinction a
  * reader has to make, which is why the three-way ownership switch the page used to carry is gone.
  *
- * 数据集声明的创建和修改要求对应的平台能力；普通读者仍可打开只读详情。
- * 删除遵循独立的 own/delete 规则，不从编辑权限推导。
+ * Creation and updates require their platform capabilities; readers keep read-only details.
+ * Deletion follows independent own/delete rules, not edit access.
  */
 export function DatasetsPage() {
   const { t } = useI18n()
@@ -72,7 +72,7 @@ export function DatasetsPage() {
   }, [listQuery.data, filter, homeKey, space.personal])
 
   const open = [...filed, ...shared].find((one) => one.id === openID) ?? null
-  // 所有者也不能绕过声明管理能力；删除保留后端既有的所有者/组成员或 delete 规则。
+  // Ownership does not bypass edit capabilities; deletion keeps the existing own/group/delete rules.
   const canEdit = can('data:datasets:update')
   const canDelete = (one: Dataset) =>
     can('data:datasets:delete') ||
@@ -140,30 +140,33 @@ export function DatasetsPage() {
 
   return (
     <main className="wb-main">
-      <PageHead>
+      <PageHead
+        action={
+          <>
+            {/* The catalogue's filter shares the page's title row. */}
+            <label className="wb-band-search">
+              <SearchIcon size={14} />
+              <input
+                value={filter}
+                aria-label={t('datasets.searchLabel')}
+                placeholder={t('datasets.searchPlaceholder')}
+                onChange={(event) => setFilter(event.target.value)}
+              />
+            </label>
+            {/* Creation requires the same capability as the console, regardless of ownership. */}
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<PlusIcon size={14} />}
+              disabled={!can('data:datasets:create')}
+              onClick={() => setCreating(true)}
+            >
+              {t('datasets.new')}
+            </Button>
+          </>
+        }
+      >
         <h1 className="wb-page-title">{t('nav.datasets')}</h1>
-        <span className="wb-spacer" />
-        {/* The catalogue is one long list, so its filter is where a list's filter goes: in the row
-            that names the page, not in a toolbar of its own above it. */}
-        <label className="wb-band-search">
-          <SearchIcon size={14} />
-          <input
-            value={filter}
-            aria-label={t('datasets.searchLabel')}
-            placeholder={t('datasets.searchPlaceholder')}
-            onChange={(event) => setFilter(event.target.value)}
-          />
-        </label>
-        {/* 工作台创建声明与控制台一样要求 create，不以所有者身份绕过。 */}
-        <Button
-          variant="primary"
-          size="sm"
-          icon={<PlusIcon size={14} />}
-          disabled={!can('data:datasets:create')}
-          onClick={() => setCreating(true)}
-        >
-          {t('datasets.new')}
-        </Button>
       </PageHead>
 
       <div className="wb-view">
@@ -346,7 +349,7 @@ export function DatasetsPage() {
         ) : null}
       </Modal>
 
-      {/* 页面显式传入创建/更新和独立删除能力；没有更新能力的读者保留上面的只读详情。 */}
+      {/* Pass write and independent delete access explicitly; other readers keep read-only details. */}
       <DatasetEditor
         open={creating || Boolean(editing)}
         dataset={editing}
@@ -413,4 +416,4 @@ export function DatasetsPage() {
 // A bound the dataset does not set is the platform's, and saying so is more honest than printing a
 // number the dataset never chose.
 const bound = (value: number | null | undefined, unit: string) =>
-  value ? `${value} ${unit}` : '默认'
+  value ? `${value} ${unit}` : 'Default'

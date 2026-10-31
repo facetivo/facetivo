@@ -1,6 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter } from 'react-router-dom'
+import { createBrowserRouter, RouterProvider } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App } from './App'
 import { I18nProvider } from '@console/i18n'
@@ -13,6 +13,8 @@ import './app.css'
 // Before the first paint, not in an effect: an effect would show one frame of the wrong theme.
 applyTheme(storedThemeChoice())
 
+const router = createBrowserRouter([{ path: '*', element: <App /> }])
+
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 0, refetchOnWindowFocus: false } },
 })
@@ -24,9 +26,7 @@ createRoot(document.getElementById('root')!).render(
         <ThemeProvider>
           <ToastProvider>
             <AuthProvider>
-              <BrowserRouter>
-                <App />
-              </BrowserRouter>
+              <RouterProvider router={router} />
             </AuthProvider>
           </ToastProvider>
         </ThemeProvider>

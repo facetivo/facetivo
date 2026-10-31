@@ -35,10 +35,10 @@ import type {
   Overview,
   Paginated,
   QueryRecord,
-  PendingQuestion,
-  ChatContext,
   ChatMessage,
   Conversation,
+  ConversationSnapshot,
+  ConversationTurn,
   CreateConversationPayload,
   ProbeResult,
   Preset,
@@ -52,7 +52,6 @@ import type {
   TestDataSourcePayload,
   TitleModel,
   ToolInfo,
-  TurnState,
   UpdateDataSourcePayload,
   UpdateGroupPayload,
   UpdateProviderPayload,
@@ -703,11 +702,21 @@ export const api = {
   getConversation: (id: string) =>
     request<{ conversation: Conversation }>(`/conversations/${id}`),
 
-  // A stop is a request against the conversation, not against the socket: the writer
-  // may be in another process, and the browser has no id for a reply that has not
-  // started yet. The stream itself ends once the writer notices.
-  cancelConversation: (id: string) =>
-    request<void>(`/conversations/${id}/cancel`, { method: 'POST' }),
+  conversationSnapshot: (id: string) =>
+    request<ConversationSnapshot>(`/conversations/${encodeURIComponent(id)}/snapshot`),
+
+  submitConversationTurn: (id: string, payload: { clientMessageId: string; content: string }) =>
+    request<{ turn: ConversationTurn; message: ChatMessage }>(`/conversations/${encodeURIComponent(id)}/turns`, {
+      method: 'POST', body: JSON.stringify(payload),
+    }),
+
+  cancelTurn: (id: string) =>
+    request<{ turn: ConversationTurn }>(`/turns/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+
+  respondInteraction: (id: string, payload: { requestId: string; expectedVersion: number; action: 'answer' | 'skip'; content?: string }) =>
+    request<{ turn: ConversationTurn }>(`/interactions/${encodeURIComponent(id)}/respond`, {
+      method: 'POST', body: JSON.stringify(payload),
+    }),
 
   createConversation: (payload: CreateConversationPayload) =>
     request<{ conversation: Conversation }>('/conversations', {
@@ -723,14 +732,6 @@ export const api = {
 
   deleteConversation: (id: string, version: number) =>
     request<void>(`/conversations/${id}${toQuery({ version })}`, { method: 'DELETE' }),
-
-  listMessages: (id: string) =>
-    request<{
-      items: ChatMessage[]
-      pending: PendingQuestion | null
-      context: ChatContext
-      turn: TurnState
-    }>(`/conversations/${id}/messages`),
 
   // 1 up, -1 down, 0 withdrawn. The response is empty: the page already drew the choice.
   rateMessage: (id: string, rating: number) =>

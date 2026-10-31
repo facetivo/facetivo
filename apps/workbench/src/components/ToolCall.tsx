@@ -1,66 +1,145 @@
-import { useState } from 'react'
-import { ArrowUpRightIcon, CheckIcon, ChevronRightIcon } from '@console/components/icons'
+import { useEffect, useId, useRef, useState } from 'react'
+import { ArrowUpRightIcon, CheckIcon, ChevronRightIcon, CloseIcon, ClockIcon, QuestionIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import type { ChatMessage } from '@console/types'
+import type { ChatMessage, ConversationTool } from '@console/types'
 import ToolGlyph from './ToolGlyph'
 
-/**
- * One call, as a row that opens into what was asked and what came back.
- *
- * Collapsed it is one line: a chevron, the tool's own glyph, its name, and the arguments its
- * author said were worth a glance. That line is what a reader scrolling a conversation needs —
- * that something was looked up, and about what. The payload is one click away rather than always
- * on screen, because a result is a paragraph of JSON and the answer it fed is directly below it.
- */
-export default function ToolCall({
-  message,
-  pendingCallId,
-  onOpenPage,
-}: {
-  message: ChatMessage
-  /** The parked call, if this is the one waiting on a person: its row is not finished. */
+export type ToolState = 'pending' | 'ok' | 'failed' | 'awaiting_input' | 'cancelled' | 'interrupted' | 'unknown'
+
+const states: ToolState[] = ['pending', 'ok', 'failed', 'awaiting_input', 'cancelled', 'interrupted']
+const isState = (value: unknown): value is ToolState => typeof value === 'string' && states.includes(value as ToolState)
+const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+const textOf = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value : undefined
+const parsed = (value: unknown): unknown => {
+  if (typeof value !== 'string') return value
+  try {
+    return JSON.parse(value)
+  } catch {
+    return value
+  }
+}
+
+export function resolveToolState(message?: ChatMessage, tool?: ConversationTool, pendingCallId?: string | null): ToolState {
+  const data: Record<string, unknown> = tool ? { ...tool } : {}
+  const result = record(parsed(data.result ?? message?.content))
+  const explicit = isState(data.status) ? data.status : isState(result.status) ? result.status : undefined
+  if (explicit === 'cancelled' || explicit === 'interrupted' || explicit === 'failed') return explicit
+  if (tool?.name === 'ask_user' && explicit === 'ok') return 'ok'
+  const errorCode = textOf(data.errorCode) ?? message?.errorCode
+  if (errorCode === 'cancelled' || errorCode === 'interrupted') return errorCode
+  if (data.error || data.errorMessage || errorCode || result.error || result.ok === false || result.success === false) return 'failed'
+  const callId = message?.toolCallId ?? textOf(data.callId) ?? textOf(data.id)
+  if (pendingCallId && callId === pendingCallId) return 'awaiting_input'
+  if (explicit) return explicit
+  if (message?.status === 'streaming') return 'pending'
+  if (message?.status === 'partial') return 'interrupted'
+  if (result.ok === true || result.success === true) return 'ok'
+  return 'unknown'
+}
+
+export function ToolStateBadge({ state, paused = false }: { state: ToolState; paused?: boolean }) {
+  const { t } = useI18n()
+  const previous = useRef(state)
+  const [changed, setChanged] = useState(false)
+  useEffect(() => {
+    const settled = previous.current !== state && state === 'ok'
+    previous.current = state
+    setChanged(settled)
+    if (!settled) return
+    const timer = setTimeout(() => setChanged(false), 200)
+    return () => clearTimeout(timer)
+  }, [state])
+  const label = state === 'pending' ? t('audit.statusRunning')
+    : state === 'ok' ? t('audit.statusOk')
+      : state === 'failed' ? t('audit.statusFailed')
+        : state === 'awaiting_input' ? t('workbench.expandQuestion')
+          : state === 'cancelled' ? t('audit.statusCancelled')
+            : state === 'interrupted' ? t('workbench.stopped')
+              : t('workbench.result')
+  return (
+    <span className="wb-call-state" data-state={state} data-state-changed={changed || undefined} title={label}>
+      {state === 'ok' ? <CheckIcon size={12} aria-hidden="true" />
+        : state === 'failed' || state === 'cancelled' || state === 'interrupted' ? <CloseIcon size={12} aria-hidden="true" />
+          : state === 'awaiting_input' ? <QuestionIcon size={12} aria-hidden="true" />
+            : state === 'pending' ? paused ? <ClockIcon size={12} aria-hidden="true" />
+              : <span className="wb-call-activity" aria-hidden="true"><span /><span /><span /></span> : null}
+      <span>{label}</span>
+    </span>
+  )
+}
+
+export interface ToolCallProps {
+  message?: ChatMessage
+  tool?: ConversationTool
   pendingCallId?: string | null
-  /** A call that wrote a page can hand it to the column beside this conversation. */
+  paused?: boolean
+  onShowQuestion?: () => void
   onOpenPage?: (slug: string) => void
-}) {
+  onOpenDocument?: (id: string) => void
+}
+
+export default function ToolCall({ message, tool, pendingCallId, paused = false, onShowQuestion, onOpenPage, onOpenDocument }: ToolCallProps) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
-  const call = message.call
-  const summary = call?.summary?.join(' · ') ?? ''
-  const done = message.toolCallId !== pendingCallId
-  // A page tool names the page it touched in its result; that is the handle to open it, and the
-  // reason the panel does not need a file browser of its own.
-  const page = onOpenPage ? pageOf(call?.name, message.content) : null
+  const panelId = useId()
+  const data: Record<string, unknown> = tool ? { ...tool } : {}
+  const call = message?.call
+  const name = textOf(data.name) ?? call?.name
+  const summaryValue = data.summary ?? call?.summary
+  const summary = Array.isArray(summaryValue) ? summaryValue.filter((value): value is string => typeof value === 'string').join(' · ') : textOf(summaryValue) ?? ''
+  const rawResult = tool ? tool.result : message?.role === 'tool_call' ? undefined : message?.content
+  const result = record(parsed(rawResult))
+  const documentId = textOf(result.documentId) ?? textOf(record(data.artifact).documentId) ?? textOf(record(result.artifact).documentId)
+  const slug = name?.startsWith('document_') ? textOf(result.slug) : undefined
+  const openDocument = documentId && onOpenDocument ? () => onOpenDocument(documentId)
+    : slug && onOpenPage ? () => onOpenPage(slug) : undefined
+  const state = resolveToolState(message, tool, pendingCallId)
+  const error = textOf(data.errorMessage) ?? textOf(data.error) ?? textOf(record(data.error).message)
+    ?? textOf(result.error) ?? textOf(record(result.error).message) ?? textOf(data.errorCode) ?? message?.errorCode
+  const displayLabel = textOf(data.displayLabel) ?? (
+    name === 'document_create' ? t('docs.new')
+      : name === 'document_read' ? t('docs.title')
+        : name === 'document_update' ? t('docs.modeEdit')
+          : name === 'document_delete' ? t('docs.delete')
+            : name === 'document_list' ? t('docs.landingTitle')
+              : name === 'ask_user' || name === 'question' || name === 'ask_question' ? t('workbench.expandQuestion')
+                : name ? name.replaceAll('_', ' ') : t('workbench.tool')
+  )
+  const request = data.arguments ?? call?.arguments
 
   return (
-    <div className="wb-call" data-open={open || undefined}>
-      <button
-        type="button"
-        className="wb-call-head"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
+    <div className="wb-call" data-open={open || undefined} data-state={state}>
+      <button type="button" className="wb-call-head" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(!open)}>
         <ChevronRightIcon size={13} className="wb-call-chevron" />
-        <ToolGlyph name={call?.icon} />
-        <span className="wb-call-name">{call?.name ?? t('workbench.tool')}</span>
-        {summary ? <span className="wb-call-chip">{summary}</span> : null}
-        <span className="wb-call-state">{done ? <CheckIcon size={12} /> : null}</span>
+        <ToolGlyph name={textOf(data.icon) ?? call?.icon} />
+        <span className="wb-call-name" title={displayLabel}>{displayLabel}</span>
+        {summary ? <span className="wb-call-chip" title={summary}>{summary}</span> : null}
+        <ToolStateBadge state={state} paused={paused} />
       </button>
-
+      {state === 'failed' && error ? <p className="wb-call-error">{error}</p> : null}
+      {name === 'ask_user' && state === 'awaiting_input' && onShowQuestion ? <button type="button" className="wb-call-open" onClick={onShowQuestion}>
+        <QuestionIcon size={13} />{t('workbench.answerQuestion')}
+      </button> : null}
+      {name === 'ask_user' && state === 'ok' && rawResult !== undefined ? <div className="wb-call-response">
+        <CheckIcon size={12} aria-hidden="true" /><span>{typeof rawResult === 'string' ? rawResult : pretty(rawResult)}</span>
+      </div> : null}
       {open ? (
-        <div className="wb-call-panel">
-          <p className="wb-call-label">{t('workbench.request')}</p>
-          <pre className="wb-call-pre">{pretty(call?.arguments ?? '{}')}</pre>
-          <div className="wb-call-rule" />
-          <p className="wb-call-label">{t('workbench.result')}</p>
-          <pre className="wb-call-pre">{pretty(message.content)}</pre>
-          {page ? (
+        <div id={panelId} className="wb-call-panel">
+          {request !== undefined ? (
+            <details className="wb-call-details">
+              <summary className="wb-call-label">{t('workbench.request')}</summary>
+              <pre className="wb-call-pre">{pretty(request)}</pre>
+            </details>
+          ) : null}
+          {rawResult !== undefined ? (
+            <details className="wb-call-details">
+              <summary className="wb-call-label">{t('workbench.result')}</summary>
+              <pre className="wb-call-pre">{pretty(rawResult)}</pre>
+            </details>
+          ) : null}
+          {openDocument ? (
             <div className="wb-call-actions">
-              <button
-                type="button"
-                className="wb-call-open"
-                onClick={() => onOpenPage?.(page)}
-              >
+              <button type="button" className="wb-call-open" onClick={openDocument}>
                 <ArrowUpRightIcon size={13} />
                 {t('workbench.openInArtifacts')}
               </button>
@@ -72,31 +151,7 @@ export default function ToolCall({
   )
 }
 
-/**
- * The page a document call touched, if any. Read from the result rather than from the arguments:
- * a write that created a page was called without a slug, and the slug in the answer is the only
- * place that knows what it became.
- */
-function pageOf(name: string | undefined, content: string): string | null {
-  if (!name?.startsWith('document_')) return null
-  try {
-    const payload = JSON.parse(content) as { slug?: unknown }
-    return typeof payload.slug === 'string' && payload.slug ? payload.slug : null
-  } catch {
-    return null
-  }
-}
-
-/**
- * A payload as it is worth reading: one line of JSON is unreadable at any width, and a value that
- * is already text is left exactly as the tool wrote it — re-indenting prose would be an edit.
- */
-const pretty = (text: string) => {
-  const trimmed = text.trim()
-  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return text
-  try {
-    return JSON.stringify(JSON.parse(trimmed), null, 2)
-  } catch {
-    return text
-  }
+const pretty = (value: unknown): string => {
+  const payload = parsed(value)
+  return typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2) ?? ''
 }

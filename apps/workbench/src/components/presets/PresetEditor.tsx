@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, Input, Select } from '@console/components/ui'
@@ -18,6 +18,7 @@ export default function PresetEditor({
   home,
   onSaved,
   onDeleted,
+  onDirtyChange,
   headSlot,
 }: {
   preset: Preset | null
@@ -25,6 +26,7 @@ export default function PresetEditor({
   home: string
   onSaved: (preset: Preset) => void
   onDeleted: () => void
+  onDirtyChange?: (dirty: boolean) => void
   /** The page's title row, where this editor is one surface of a page rather than the page. */
   headSlot?: HTMLElement | null
 }) {
@@ -35,19 +37,28 @@ export default function PresetEditor({
   const [kind, setKind] = useState<PresetKind>(preset?.kind ?? 'guideline')
   const [title, setTitle] = useState(preset?.title ?? '')
   const [body, setBody] = useState(preset?.body ?? '')
+  const [baseline, setBaseline] = useState({ key, kind, title, body })
   const [error, setError] = useState('')
+  const dirty =
+    key !== baseline.key || kind !== baseline.kind || title !== baseline.title || body !== baseline.body
+
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
+
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ['presets'] })
   }
 
   const save = useMutation({
-    mutationFn: () => {
+    mutationFn: (draft: Pick<PresetPayload, 'key' | 'kind' | 'title' | 'body'>) => {
       const payload: PresetPayload = {
-        key: key.trim(),
-        kind,
-        title: title.trim(),
-        body,
+        key: draft.key.trim(),
+        kind: draft.kind,
+        title: draft.title.trim(),
+        body: draft.body,
         expectedVersion: preset?.version,
       }
       // A preset is written into the space it is written in; moving one later would change who can
@@ -55,7 +66,8 @@ export default function PresetEditor({
       if (!preset && home) payload.groupId = home
       return preset ? api.updatePreset(preset.id, payload) : api.createPreset(payload)
     },
-    onSuccess: (answer) => {
+    onSuccess: (answer, draft) => {
+      setBaseline(draft)
       refresh()
       setError('')
       onSaved(answer.preset)
@@ -88,7 +100,12 @@ export default function PresetEditor({
               {t('common.delete')}
             </Button>
           ) : null}
-          <Button variant="primary" size="sm" loading={save.isPending} onClick={() => save.mutate()}>
+          <Button
+            variant="primary"
+            size="sm"
+            loading={save.isPending}
+            onClick={() => save.mutate({ key, kind, title, body })}
+          >
             {t('common.save')}
           </Button>
         </div>

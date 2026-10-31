@@ -604,7 +604,7 @@ export interface ToolInfo {
   icon?: string
 }
 
-export type MessageRole = 'user' | 'assistant' | 'tool'
+export type MessageRole = 'user' | 'assistant' | 'reasoning' | 'tool_call' | 'tool_result' | 'tool'
 
 // `seq` is the conversation's offset: a thread reads 1, 2, 3 in the order it
 // happened. `streaming` is a reply still arriving, `partial` one that was cut short.
@@ -647,6 +647,8 @@ export interface ChatContext {
 export interface ChatMessage {
   id: string
   conversationId: string
+  turnId?: string
+  stepIndex?: number
   role: MessageRole
   seq: number
   toolCallId?: string
@@ -702,16 +704,60 @@ export interface PendingQuestion {
   question: string
   options?: { label: string; description?: string }[]
   multiple?: boolean
+  version?: number
+  turnId?: string
 }
 
-/**
- * What a conversation is doing: between turns, producing one, or parked on a question.
- *
- * Not derivable from the transcript — each finished step is a settled row of its own, so a turn in
- * progress and a turn that ended look alike. Anything drawn per reply (its actions, its rating)
- * needs this rather than the last row's status.
- */
-export type TurnState = 'idle' | 'running' | 'parked'
+export type ConversationTurnStatus = 'queued' | 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
+
+export interface ConversationTurn {
+  id: string
+  conversationId: string
+  userMessageId: string
+  clientMessageId: string
+  status: ConversationTurnStatus
+  stepIndex: number
+  version: number
+  cancelRequestedAt?: string
+  errorCode?: string
+  errorMessage?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ConversationTool {
+  id: string
+  conversationId: string
+  turnId?: string
+  name: string
+  arguments: string
+  result?: string
+  resultMessageId?: string
+  status: 'pending' | 'ok' | 'failed' | 'awaiting_input' | 'cancelled' | 'interrupted'
+  errorCode?: string
+  version: number
+  createdAt: string
+  finishedAt?: string
+}
+
+export interface ConversationSnapshot {
+  conversation: Conversation
+  items: ChatMessage[]
+  tools: ConversationTool[]
+  turn: ConversationTurn | null
+  pending: PendingQuestion | null
+  context: ChatContext
+  cursor: number
+}
+
+export type ConversationEvent = { cursor: number; conversationId: string } & (
+  | { type: 'message.upsert'; message: ChatMessage }
+  | { type: 'message.delta'; messageId: string; text: string }
+  | { type: 'tool.upsert'; tool: ConversationTool }
+  | { type: 'turn.upsert'; turn: ConversationTurn }
+  | { type: 'conversation.upsert'; conversation: Conversation }
+  | { type: 'context.upsert'; context: ChatContext }
+)
 
 export interface CreateConversationPayload {
   title?: string
@@ -743,9 +789,9 @@ export interface DatasetColumn {
   expression: string
   temporal: boolean
   filterable: boolean
-  /** 独立的连接键声明，不从可展示、可过滤或时间标志推导。 */
+  /** Independent join permission, never inferred from other flags. */
   joinable: boolean
-  /** 是否可展示原值、分组或排序。 */
+  /** Allows raw values, grouping and sorting. */
   dimension: boolean
   /**
    * How the column's values are written, as a bag of specs — a time's `kind` and `layout` or

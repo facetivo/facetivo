@@ -1,161 +1,153 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode, Ref } from 'react'
-import { useLocation } from 'react-router-dom'
-import { MenuIcon, PanelLeftIcon } from '@console/components/icons'
-import { useI18n } from '@console/i18n'
+import { useBeforeUnload, useBlocker, useLocation, useNavigate } from 'react-router-dom'
+import type { NavigateOptions } from 'react-router-dom'
+import { PanelLeftIcon } from '@console/components/icons'
 import { useShell } from './Shell'
 
-/**
- * A page's frame: one title row across the top, and under it the page's list and the page's work
- * side by side.
- *
- * The list belongs to the page, not to the shell. It opens from the left end of the title row — the
- * row the page already has — so a list is a thing you pull over your work for a moment, not a fourth
- * column of chrome standing there all day. Nothing is drawn over anything on a wide screen: the list
- * takes width and the work reflows beside it.
- */
 export interface HeadSlot {
-  /** The node the title row hands out, once it is on the page. */
   node: HTMLDivElement | null
   ref: Ref<HTMLDivElement>
 }
 
-/** A page whose title lives in the editor above it (a document, an agent) writes into this. */
 export function useHeadSlot(): HeadSlot {
   const [node, setNode] = useState<HTMLDivElement | null>(null)
   return { node, ref: setNode }
 }
 
-/**
- * Whether a page's list is showing. Opened by default where there is room for two columns, and
- * remembered per section afterwards: which half of the page somebody works in is a habit, not a
- * per-visit decision.
- */
 export function usePaneOpen(key: string, initial = window.innerWidth >= 1100): [boolean, (open: boolean) => void] {
   const [open, setOpen] = useState(() => {
-    // A phone has no "beside": the list lies over the work there, so it never arrives already open,
-    // whatever this person left open on a wider screen.
-    if (window.innerWidth < 768) return false
-    const saved = window.localStorage.getItem(`wb.pane.${key}`)
-    if (saved !== null) return saved === '1'
+    try {
+      const saved = window.localStorage.getItem(`wb.pane.${key}`)
+      if (saved !== null) return saved === '1'
+    } catch {
+      // Keep the preference in memory when storage is unavailable.
+    }
     return initial
   })
   useEffect(() => {
-    window.localStorage.setItem(`wb.pane.${key}`, open ? '1' : '0')
+    try {
+      window.localStorage.setItem(`wb.pane.${key}`, open ? '1' : '0')
+    } catch {
+      // Keep the preference in memory when storage is unavailable.
+    }
   }, [key, open])
   return [open, setOpen]
 }
 
-/** The title row: a switch at its left, then whatever the page calls itself. */
-export function PageHead({
-  toggle,
-  slotRef,
-  children,
-}: {
+export function navigationChangesEditor(current: { pathname: string; search: string }, next: { pathname: string; search: string }) {
+  return current.pathname !== next.pathname || current.search !== next.search
+}
+
+export function useUnsavedNavigation(dirty: boolean) {
+  const navigate = useNavigate()
+  const accepted = useRef(false)
+  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
+    dirty && !accepted.current && navigationChangesEditor(currentLocation, nextLocation))
+  useEffect(() => { accepted.current = false }, [dirty])
+  useBeforeUnload((event) => {
+    if (!dirty) return
+    event.preventDefault()
+    event.returnValue = ''
+  })
+  return {
+    blocker,
+    afterSave: (target: string, options?: NavigateOptions) => {
+      accepted.current = true
+      navigate(target, options)
+    },
+    cancel: () => { if (blocker.state === 'blocked') blocker.reset() },
+    discard: () => { if (blocker.state === 'blocked') blocker.proceed() },
+  }
+}
+
+export function PageHead({ toggle, slotRef, action, children }: {
   toggle?: ReactNode
   slotRef?: Ref<HTMLDivElement>
+  action?: ReactNode
   children?: ReactNode
 }) {
-  const { t } = useI18n()
-  const { phone, railHidden, showRail } = useShell()
   return (
     <div className="wb-main-head">
-      {/* The way back to the rail once a phone has put it away: the rail's own switch goes with it,
-          so this row is the only place left that can bring it back. */}
-      {phone && railHidden ? (
-        <button
-          type="button"
-          className="wb-pane-switch"
-          aria-label={t('nav.expandSidebar')}
-          title={t('nav.expandSidebar')}
-          onClick={showRail}
-        >
-          <MenuIcon size={17} />
-        </button>
-      ) : null}
       {toggle}
-      <div className="wb-main-slot" ref={slotRef}>
-        {children}
-      </div>
+      <div className="wb-main-slot" ref={slotRef}>{children}</div>
+      {action}
     </div>
   )
 }
 
-export function WorkPane({
-  label,
-  open,
-  onOpenChange,
-  panel,
-  head,
-  headSlot,
-  children,
-}: {
-  /** What the list is, in the words the section uses for it. */
+export interface WorkPaneProps {
   label: string
+  listHref: string
+  detailSelected?: boolean
+  onShowList?: () => void
+  className?: string
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** The list. It stays mounted while closed, so what it scrolled to is still there on the way back. */
   panel: ReactNode
-  /** A title row for a page that has nothing selected; the editor replaces it once it is on. */
   head?: ReactNode
   headSlot?: HeadSlot
   children: ReactNode
-}) {
+}
+
+export function paneVisibility(phone: boolean, detailSelected: boolean, open: boolean) {
+  return {
+    list: phone ? !detailSelected : open,
+    detail: !phone || detailSelected,
+    switch: !phone || detailSelected,
+  }
+}
+
+export function WorkPane({
+  label, listHref, detailSelected: selected, onShowList, className,
+  open, onOpenChange, panel, head, headSlot, children,
+}: WorkPaneProps) {
   const { phone } = useShell()
   const { pathname } = useLocation()
-  // Walking into what the list opened is done: on a phone the list would be lying on top of it.
+  const navigate = useNavigate()
+  const panelId = useId()
+  const panelRef = useRef<HTMLElement>(null)
+  const detailRef = useRef<HTMLDivElement>(null)
+  const detailSelected = selected ?? pathname !== listHref
+  const visible = paneVisibility(phone, detailSelected, open)
+
   useEffect(() => {
-    if (phone && open) onOpenChange(false)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathname, phone])
+    if (!phone) return
+    const target = detailSelected ? detailRef.current : panelRef.current
+    target?.focus({ preventScroll: true })
+  }, [phone, pathname, detailSelected])
+
+  const revealList = () => {
+    if (!phone) onOpenChange(!open)
+    else if (onShowList) onShowList()
+    else navigate(listHref)
+  }
 
   return (
-    <main className="wb-main" data-pane={open ? 'open' : 'closed'}>
+    <main className={`wb-main${className ? ` ${className}` : ''}`} data-pane={open ? 'open' : 'closed'} data-list-view={phone && !detailSelected || undefined}>
       <PageHead
         slotRef={headSlot?.ref}
-        toggle={
-          <button
-            type="button"
-            className="wb-pane-switch"
-            aria-label={label}
-            aria-expanded={open}
-            aria-controls="wb-pane"
-            title={label}
-            onClick={() => onOpenChange(!open)}
-          >
+        toggle={visible.switch ? (
+          <button type="button" className="wb-pane-switch" aria-label={label} title={label}
+            aria-expanded={phone ? undefined : open} aria-controls={phone ? undefined : panelId}
+            onClick={revealList}>
             <PanelLeftIcon size={17} />
           </button>
-        }
+        ) : null}
       >
         {head}
       </PageHead>
       <div className="wb-main-body">
-        <aside id="wb-pane" className="wb-pane" aria-label={label} inert={!open}>
+        <aside id={panelId} ref={panelRef} tabIndex={-1} className={`wb-pane${phone && !visible.list ? ' wb-step-aside' : ''}`} aria-label={label} inert={!visible.list}>
           <div className="wb-pane-inner">{panel}</div>
         </aside>
-        {open ? (
-          <button
-            type="button"
-            className="wb-pane-scrim"
-            aria-label={label}
-            onClick={() => onOpenChange(false)}
-          />
-        ) : null}
-        <div className="wb-view">{children}</div>
+        <div ref={detailRef} tabIndex={-1} className={`wb-view${phone && !visible.detail ? ' wb-step-aside' : ''}`} inert={!visible.detail}>{children}</div>
       </div>
     </main>
   )
 }
 
-/**
- * What the list is, and the one thing that can be done to all of it. Not a header band: the page has
- * the only band on the screen, and a second one three pixels below it would be a second header.
- */
-export function PanelBar({
-  label,
-  count,
-  action,
-}: {
+export function PanelBar({ label, count, action }: {
   label: string
   count?: number
   action?: ReactNode
@@ -169,13 +161,7 @@ export function PanelBar({
   )
 }
 
-/** The field a list may have, drawn as part of the list rather than as a boxed control over it. */
-export function PanelSearch({
-  value,
-  onChange,
-  placeholder,
-  icon,
-}: {
+export function PanelSearch({ value, onChange, placeholder, icon }: {
   value: string
   onChange: (value: string) => void
   placeholder: string
@@ -184,12 +170,8 @@ export function PanelSearch({
   return (
     <label className="wb-pane-search">
       {icon}
-      <input
-        value={value}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        onChange={(event) => onChange(event.target.value)}
-      />
+      <input value={value} placeholder={placeholder} aria-label={placeholder}
+        onChange={(event) => onChange(event.target.value)} />
     </label>
   )
 }

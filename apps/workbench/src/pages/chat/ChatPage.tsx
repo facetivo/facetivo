@@ -1,2013 +1,523 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { AssistantRuntimeProvider, SelectionToolbarPrimitive, SuggestionPrimitive, ThreadPrimitive, useExternalStoreRuntime } from '@assistant-ui/react'
 import { IconButton, Spinner } from '@console/components/ui'
-import {
-  CheckIcon,
-  ChevronDownIcon,
-  ChevronUpIcon,
-  PanelRightIcon,
-  RobotIcon,
-  SendIcon,
-  StopIcon,
-  TrashIcon,
-} from '@console/components/icons'
+import { ChevronDownIcon, PanelRightIcon, PlusIcon, RobotIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { localizedList } from '@console/lib/text'
 import { ApiError, api } from '@console/lib/api'
-import { skipQuestion, streamReply, type StreamEvent } from '../../stream'
-import CompactionSeam from '../../components/CompactionSeam'
-import ToolCall from '../../components/ToolCall'
-import ToolTimeline from '../../components/ToolTimeline'
-import ContextRing from '../../components/ContextRing'
-import MemoryMenu from '../../components/MemoryMenu'
-import { usePresets, type CommandResult } from '../../components/presets/usePresets'
-import { PresetCommands } from '../../components/presets/PresetCommands'
-import ScratchpadDialog from '../../components/ScratchpadDialog'
-import Markdown from '../../components/Markdown'
-import Thinking from '../../components/Thinking'
-import MessageActions from '../../components/MessageActions'
-import ArtifactsPanel, { type ArtifactTab } from '../../components/artifacts/ArtifactsPanel'
-import PagePicker from '../../components/artifacts/PagePicker'
-import DocumentEditor from '../../components/documents/DocumentEditor'
-import { useShell } from '../shell/Shell'
-import { PanelBar, usePaneOpen, WorkPane } from '../shell/Pane'
-import { useSpace } from '../../state/space'
+import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
-import type {
-  ChatMessage,
-  Conversation,
-  PendingQuestion,
-  ProviderModel,
-  ReasoningEffort,
-} from '@console/types'
-
-// The panel drags like LibreChat's resizable column (25rem of content, at most 70%
-// of the split). Its expand control is the fullscreen one from the artifacts header:
-// the panel then takes the whole chat column instead of a share of it.
-const ARTIFACTS_MIN_WIDTH = 400
-const ARTIFACTS_WIDTH_RATIO = 0.7
-
-interface ModelChoice {
-  providerId: string
-  providerName: string
-  model: ProviderModel
-}
-
-const choiceKey = (providerId: string, modelId: string) => `${providerId}::${modelId}`
-
-/**
- * The transcript as a reader should see it.
- *
- * Two things a record and a reading disagree about. A summary is written when it is written —
- * which, inside a turn, is after the rows it stands in for — so it is placed where its cut is
- * rather than where its row is; and only the newest one is shown, because each compaction
- * covers everything the one before it did. A step that only called a tool leaves an empty
- * assistant row behind; the tool block below it is the readable half of the same event.
- */
-const forDisplay = (messages: ChatMessage[]) => {
-  // The transcript stores five kinds of row and draws three. A call is the request half of what
-  // its result answers — the result already carries the name, the icon and the arguments worth
-  // reading — so the call is not a row of its own, and a result is a tool row.
-  const drawn = messages
-    .filter((message) => (message.role as string) !== 'tool_call')
-    .map((message) =>
-      (message.role as string) === 'tool_result'
-        ? { ...message, role: 'tool' as ChatMessage['role'] }
-        : message,
-    )
-  // The working-out is stored as a row of its own, because a stream sends it on its own channel.
-  // Drawn as it stands that row is an answer bubble full of the model's notes, which is not what a
-  // reader sees while it arrives — so it is folded into the answer it led to, which is where the
-  // live page keeps it too. A row with no answer after it (a turn stopped mid-thought) keeps a row
-  // of its own, with the notes in the place the live page puts them.
-  const folded: ChatMessage[] = []
-  let thinking = ''
-  for (const message of drawn) {
-    if ((message.role as string) === 'reasoning') {
-      thinking += message.content
-      continue
-    }
-    if (thinking === '') {
-      folded.push(message)
-      continue
-    }
-    if (message.role === 'assistant') {
-      folded.push({ ...message, reasoning: [thinking, message.reasoning ?? ''].filter(Boolean).join('\n\n') })
-    } else {
-      folded.push({ ...message, role: 'assistant' as ChatMessage['role'], content: '', reasoning: thinking })
-      folded.push(message)
-    }
-    thinking = ''
-  }
-  if (thinking !== '') {
-    const last = folded[folded.length - 1]
-    if (last && last.role === 'assistant') {
-      folded[folded.length - 1] = { ...last, reasoning: [last.reasoning ?? '', thinking].filter(Boolean).join('\n\n') }
-    } else {
-      folded.push({ ...(drawn[drawn.length - 1] as ChatMessage), id: `${drawn[drawn.length - 1]?.id ?? 'x'}-reasoning`, role: 'assistant' as ChatMessage['role'], content: '', reasoning: thinking })
-    }
-  }
-  const summaries = folded.filter((message) => message.replacesThrough)
-  const newest = summaries.reduce<ChatMessage | null>(
-    (last, message) => (!last || message.seq > last.seq ? message : last),
-    null,
-  )
-  const kept = folded.filter((message) => {
-    if (message.replacesThrough) return message === newest
-    if (message.role === 'assistant' && !message.content.trim() && !message.reasoning?.trim()) {
-      return false
-    }
-    return true
-  })
-  if (!newest) return kept
-  // Placed by the seq it replaces, so the seam sits where the cut was made.
-  return [...kept].sort((a, b) => {
-    const position = (message: ChatMessage) =>
-      message.replacesThrough ? message.replacesThrough + 0.5 : message.seq
-    return position(a) - position(b)
-  })
-}
-
-
-/**
- * A turn as the pieces it is drawn in: a message, or a step — the working-out that led to a tool
- * call, and the calls themselves.
- *
- * A step is one piece rather than two because it is one event: a row that says nothing but what it
- * thought, followed by the tools it thought about, reads as a heading over its own body. Drawn as
- * two rows it is a label, a gap, and then the thing the label was about.
- *
- * Consecutive results become one piece because they are one step's work — a model that reached for
- * two tools at once did one thing, and drawing it as two rows says it did two.
- */
-/**
- * A turn as the pieces it is drawn in: a message, or the run of tool results one step left
- * behind. Consecutive results become one piece because they are one step's work — a model that
- * reached for two tools at once did one thing, and drawing it as two rows says it did two.
- *
- * A step's working-out is a message of its own. It is not part of the call it led to: it is what
- * the model thought, and the call is what it did about it.
- */
-const segmentsOf = (pair: ChatMessage[]): (ChatMessage | ChatMessage[])[] => {
-  const pieces: (ChatMessage | ChatMessage[])[] = []
-  for (const message of pair) {
-    const last = pieces[pieces.length - 1]
-    if (message.role !== 'tool') {
-      pieces.push(message)
-      continue
-    }
-    if (Array.isArray(last)) last.push(message)
-    else pieces.push([message])
-  }
-  return pieces
-}
-
-/**
- * The sentence a turn ends on — the one the reader is answering back to.
- *
- * A step that said something and then went on to call a tool is part of that turn, not its end:
- * it carries no rating row, because a rating row under a sentence nobody has finished reading is
- * a row in the middle of a paragraph, and its reserved height reads as a blank line.
- */
-const replyOf = (pair: ChatMessage[]) =>
-  [...pair].reverse().find((message) => message.role === 'assistant')
-
-// A message the user has sent but the server has not echoed back yet. Its id is not a uuid on
-// purpose: nothing may confuse it for a row that exists.
-let optimisticCount = 0
-function optimisticUser(
-  conversationId: string,
-  content: string,
-  choice: ModelChoice | null,
-): ChatMessage {
-  optimisticCount += 1
-  return {
-    id: `pending-${optimisticCount}`,
-    conversationId,
-    role: 'user',
-    seq: Number.MAX_SAFE_INTEGER,
-    content,
-    status: 'complete',
-    provider: choice?.providerName ?? '',
-    modelId: choice?.model?.id ?? '',
-    reasoningEffort: choice?.model?.reasoningEfforts[0] ?? '',
-    contextWindow: 0,
-    usage: { promptTokens: 0, completionTokens: 0, cachedTokens: 0, cacheWriteTokens: 0 },
-    feedback: 0,
-    version: 0,
-    createdAt: new Date().toISOString(),
-  }
-}
+import type { Conversation, PendingQuestion, ReasoningEffort } from '@console/types'
+import { usePresets } from '../../components/presets/usePresets'
+import ScratchpadDialog from '../../components/ScratchpadDialog'
+import ArtifactsPanel from '../../components/artifacts/ArtifactsPanel'
+import ArtifactBody from '../../components/artifacts/ArtifactBody'
+import PagePicker from '../../components/artifacts/PagePicker'
+import { useShell } from '../shell/Shell'
+import { WorkPane, PanelBar, usePaneOpen } from '../shell/Pane'
+import { useSpace } from '../../state/space'
+import { ConversationThread } from './ConversationThread'
+import { QuestionPanel, questionDraftKey, type ModelChoice } from './ChatControls'
+import ChatComposer, { type StagedPreset } from '../../components/ChatComposer'
+import { useArtifactWorkspace } from './useArtifactWorkspace'
+import { convertProjectedMessage, projectConversation, submissionText } from './conversationProjection'
+import {
+  conversationSpaceKey, getConversationStore, answerBlock, interactionMatchesQuestion, isVersionedQuestion, makeOptimistic, turnIsActive, useConversationStore,
+  type ConversationState, type ConversationStore, type PendingSubmission,
+} from './conversationStore'
 
 export function ChatPage() {
-  const { t, errorText, locale, relative } = useI18n()
-  const { shellWidth, railWidth, artifactsExpanded, setArtifactsExpanded } = useShell()
-  const { push } = useToast()
-  const queryClient = useQueryClient()
-
-  // The conversation in the address is the conversation on screen. Nothing keeps a second
-  // copy of that fact: reload, Back and a pasted link all land on the same thread because the
-  // URL is the only place the choice is written down.
-  const { conversationId: routedId } = useParams()
-  const navigate = useNavigate()
-  // The space is the page's context, not a filter on it: this section is this space's
-  // conversations, and a conversation is started in it.
+  const { conversationId } = useParams()
   const space = useSpace()
-  const activeId = routedId ?? null
-  // Whether the history is in front of the thread. It is never beside it: what is being read keeps
-  // the width, and looking for another thread is a thing somebody does on purpose.
+  const { user } = useAuth()
+  const scope = `${user!.id}:${space.key}`
+  const { t } = useI18n()
+  const { store, state } = useConversationStore(scope, conversationId ?? null)
+  const targetSpace = state.snapshot ? conversationSpaceKey(state.snapshot.conversation.groupId) : space.key
+  if (targetSpace !== space.key) {
+    if (targetSpace !== 'me' && !space.groups.some((group) => group.id === targetSpace)) {
+      return <div className="wb-blank" role="alert">{t('error.notFound')}</div>
+    }
+    return <Navigate to={`/s/${encodeURIComponent(targetSpace)}/c/${encodeURIComponent(conversationId!)}`} replace />
+  }
+  return <ConversationPage key={`${scope}:${conversationId ?? 'new'}`} scope={scope} activeId={conversationId ?? null} store={store} state={state} />
+}
+
+
+function ConversationPage({ scope, activeId, store, state }: {
+  scope: string; activeId: string | null; store: ConversationStore; state: ConversationState
+}) {
+  const { t, errorText, locale, relative } = useI18n()
+  const { push } = useToast()
+  const space = useSpace()
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const historyRoute = pathname === space.href('/history')
+  const queryClient = useQueryClient()
+  const { shellWidth, railWidth, artifactsExpanded, setArtifactsExpanded } = useShell()
+  const snapshot = state.snapshot
+  const active = snapshot?.conversation ?? null
+  const turn = snapshot?.turn
+  const pending = snapshot?.pending ?? null
+  const [questionReveal, setQuestionReveal] = useState(0)
+  const inFlight = turnIsActive(turn)
+  const running = turn?.status === 'queued' || turn?.status === 'running'
   const [historyOpen, setHistoryOpen] = usePaneOpen('chat', false)
-
-  // What may be installed into this thread's context, and the one line that changes it.
-  const presets = usePresets(activeId)
-
-  const setActiveId = (id: string | null) => navigate(space.href(id ? `/c/${id}` : ''))
-  // The tabs beside a conversation, remembered across reloads: what somebody was working on does not
-  // disappear because the tab was refreshed, and neither does the column they opened it in.
-  const [tabs, setTabs] = useState<OpenTab[]>(() => restoreArtifacts().tabs)
-  const [activeTab, setActiveTab] = useState<string | null>(() => restoreArtifacts().active)
-  const [artifactsOpen, setArtifactsOpen] = useState(() => restoreArtifacts().tabs.length > 0)
-
-  const [artifactsWidth, setArtifactsWidth] = useState(480)
-  const openTab = tabs.find((tab) => tab.id === activeTab) ?? tabs[0] ?? null
-
   useEffect(() => {
-    rememberArtifacts(tabs, activeTab)
-  }, [tabs, activeTab])
-
-  // Opening a page is opening a tab: the one it is already in, the empty one if there is one, and a
-  // new one after that. A page never opens twice side by side — the strip is what is open, not a
-  // history of what was looked at.
-  const openArtifact = (docId: string) => {
-    setArtifactsOpen(true)
-    // A page a run just created is not in the list yet, and a tab with a slug where its name
-    // belongs is a tab nobody can pick out of a strip.
-    void queryClient.invalidateQueries({ queryKey: ['documents'] })
-    const existing = tabs.find((tab) => tab.docId === docId)
-    if (existing) {
-      setActiveTab(existing.id)
-      return
-    }
-    const blank = tabs.find((tab) => tab.docId === null)
-    if (blank) {
-      setTabs(tabs.map((tab) => (tab.id === blank.id ? { ...tab, docId } : tab)))
-      setActiveTab(blank.id)
-      return
-    }
-    const id = `tab-${Date.now()}`
-    setTabs([...tabs, { id, docId }])
-    setActiveTab(id)
+    if (historyRoute) setHistoryOpen(true)
+  }, [historyRoute, setHistoryOpen])
+  const [search, setSearch] = useSearchParams()
+  const artifactRoute = search.get('artifact')
+  const [narrow, setNarrow] = useState(() => window.innerWidth < 768)
+  const draftKey = `facetivo.chat.draft:${scope}:${activeId ?? 'new'}`
+  const [draft, setDraftState] = useState(() => readStorage(sessionStorage, draftKey))
+  const draftRef = useRef(draft)
+  const setDraft = (value: string) => {
+    draftRef.current = value
+    setDraftState(value)
+    writeStorage(sessionStorage, draftKey, value)
   }
-  // A run names the page it wrote; the window needs the id. The list is the only place that mapping
-  // exists, and a page created a moment ago may only just have arrived in it.
-  const openWrittenPage = async (slug: string) => {
-    const fresh = await queryClient.fetchQuery({ queryKey: ['documents'], queryFn: api.listDocuments })
-    const page = (fresh.items ?? []).find((one) => one.slug === slug)
-    if (page) openArtifact(page.id)
-  }
-  const newTab = () => {
-    const id = `tab-${Date.now()}`
-    setTabs([...tabs, { id, docId: null }])
-    setActiveTab(id)
-    setArtifactsOpen(true)
-  }
-  const closeTab = (id: string) => {
-    const rest = tabs.filter((tab) => tab.id !== id)
-    setTabs(rest)
-    if (activeTab === id) setActiveTab(rest.at(-1)?.id ?? null)
-    // Nothing left to show: the column was the tabs.
-    if (rest.length === 0) {
-      setArtifactsOpen(false)
-      setArtifactsExpanded(false)
-    }
-  }
-  const closeArtifacts = () => {
-    setArtifactsOpen(false)
-    setArtifactsExpanded(false)
-  }
-
-  // Pages are fetched when the tree is on screen or when the column can open one.
-  const documentsQuery = useQuery({
-    queryKey: ['documents'],
-    queryFn: api.listDocuments,
-    // The column can open a page too, and a tab strip is unreadable without the titles.
-    enabled: artifactsOpen,
-  })
-  const [draft, setDraft] = useState('')
-  const [scratchOpen, setScratchOpen] = useState(false)
-  const [scratchScope, setScratchScope] = useState<'memory' | 'note'>('memory')
-  const [titleDraft, setTitleDraft] = useState('')
-  // The turn that is running, one entry per model call. A model that calls a tool twice says two
-  // things in two steps, and gluing them into one string makes a paragraph nobody wrote — the same
-  // mistake the working-out had.
-  const [liveSteps, setLiveSteps] = useState<{ reasoning: string; text: string }[]>([
-    { reasoning: '', text: '' },
-  ])
-  // The model's working-out, kept apart from the answer: it is not what it said.
-  const live = liveSteps[liveSteps.length - 1]
-  const streaming = live.text
-  const reasoning = live.reasoning
-  const [reasoningSeconds, setReasoningSeconds] = useState(0)
-  // The turn has said nothing for long enough that the reader should stop waiting quietly. It is
-  // not the same as a dead connection — a keep-alive resets this — but a stream that produces
-  // neither is the case worth naming.
-  const [stalled, setStalled] = useState(false)
-  const [sending, setSending] = useState(false)
-  // A compaction is running: the turn is spending a model call on replacing its own older
-  // half, and nothing has been asked of the model yet.
-  const [compacting, setCompacting] = useState(false)
-  const [stopping, setStopping] = useState(false)
-  // A phone starts with the drawer shut: the thread is the page, and a 360px panel beside it
-  // would leave a column narrower than a message.
-
-
-  const [composerHeight, setComposerHeight] = useState<number | null>(null)
-  // A new chat is a blank page that owns no row yet: the model is picked before the
-  // first message and only then does the conversation exist, the way LibreChat's
-  // `/c/new` behaves.
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  const notifyError = (error: unknown) => push('error', t('workbench.turnFailed'), errorText(error))
   const homeKey = space.personal ? '' : space.key
+  const conversations = useInfiniteQuery({
+    queryKey: ['conversations', homeKey],
+    queryFn: ({ pageParam }) => api.listConversations({ cursor: pageParam || undefined, group: homeKey }),
+    initialPageParam: '', getNextPageParam: (page) => page.nextCursor || undefined,
+  })
+  const threads = conversations.data?.pages.flatMap((page) => page.items) ?? []
+  const providers = useQuery({ queryKey: ['providers'], queryFn: () => api.listProviders({ pageSize: 100 }) })
+  const choices = useMemo<ModelChoice[]>(() => (providers.data?.items ?? []).filter((provider) => provider.enabled)
+    .flatMap((provider) => provider.models.filter((model) => model.enabled).map((model) => ({
+      providerId: provider.id, providerName: provider.name, model,
+    }))), [providers.data])
   const [draftModel, setDraftModel] = useState<ModelChoice | null>(null)
   const [draftContext, setDraftContext] = useState(0)
   const [draftEffort, setDraftEffort] = useState<ReasoningEffort>('')
-  const [pickerOpen, setPickerOpen] = useState(false)
-  // The user's own message, shown the moment they send it rather than when the reply starts.
-  // A greyed-in bubble that is still "sending" is the difference between "it went" and a
-  // screen that sits on "Thinking…" for however long the model takes to say its first word.
-  const [pendingUser, setPendingUser] = useState<ChatMessage | null>(null)
-  const pendingUserRef = useRef<ChatMessage | null>(null)
-  // Closing the question panel is local to the reader: the turn stays parked on the
-  // server, so hiding the panel only changes what this page draws. It is remembered by
-  // question id, which reopens the panel by itself when a different question arrives.
-  const [hiddenQuestion, setHiddenQuestion] = useState<string | null>(null)
-  const scrollRef = useRef<HTMLDivElement>(null)
-  // Whether the transcript is pinned to its newest line. A reader at the bottom is reading what is
-  // arriving and should be carried along with it; a reader who has scrolled up is reading something
-  // else, and moving their page out from under them is the one thing an arriving reply must not do.
-  const atBottom = useRef(true)
-  const composerRef = useRef<HTMLTextAreaElement>(null)
-  const composerBoxRef = useRef<HTMLDivElement>(null)
-  const abortRef = useRef<AbortController | null>(null)
-  // Whether the input method is mid-composition. A ref, not state: it is read in a key
-  // handler and never belongs in a render.
-  const composingRef = useRef(false)
-  const compositionEndedAt = useRef(0)
+  const current = active ? choices.find((choice) => choice.providerId === active.providerId && choice.model.id === active.modelId) ?? null : draftModel
+  useEffect(() => {
+    if (activeId || draftModel || !choices.length) return
+    const previous = threads[0]
+    const choice = choices.find((one) => one.providerId === previous?.providerId && one.model.id === previous?.modelId) ?? choices[0]
+    setDraftModel(choice)
+    setDraftContext(choice.model.contextWindows.at(-1)?.value ?? 0)
+    setDraftEffort(choice.model.reasoningEfforts[0] ?? '')
+  }, [activeId, choices, draftModel, conversations.data])
 
+  useEffect(() => {
+    if (!active) return
+    void queryClient.invalidateQueries({ queryKey: ['conversations', homeKey] })
+  }, [active?.title, active?.version])
 
-  // The panel's share is measured against the chat column's parent, not the window: the sidebar is
-  // not part of the split, so 70% of the whole window would starve the thread.
-  const widestArtifacts = () => {
-    const group = Math.max(ARTIFACTS_MIN_WIDTH, shellWidth - railWidth)
-    return Math.max(ARTIFACTS_MIN_WIDTH, Math.round(group * ARTIFACTS_WIDTH_RATIO))
-  }
-
-  // The handle sits between the thread and the panel, so dragging left grows the
-  // panel — the same direction react-resizable-panels reports for this column.
-  const resizeArtifacts = (event: React.PointerEvent<HTMLDivElement>) => {
-    event.preventDefault()
-    const startX = event.clientX
-    const startWidth = artifactsWidth
-    const widest = widestArtifacts()
-
-    const onMove = (move: PointerEvent) => {
-      setArtifactsWidth(Math.min(widest, Math.max(ARTIFACTS_MIN_WIDTH, startWidth + startX - move.clientX)))
-    }
-    const onUp = () => {
-      document.body.style.userSelect = ''
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-    }
-
-    document.body.style.userSelect = 'none'
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-  }
-
-  // Dragging the grip up grows the composer. Below 96px the text has nowhere to go;
-  // past 60% of the window the transcript disappears, which is not a chat layout.
-  const resizeComposer = (event: React.PointerEvent<HTMLDivElement>) => {
-    event.preventDefault()
-    const startY = event.clientY
-    const startHeight = composerBoxRef.current?.offsetHeight ?? 0
-    const tallest = Math.round(window.innerHeight * 0.6)
-
-    const onMove = (move: PointerEvent) => {
-      setComposerHeight(Math.min(tallest, Math.max(96, startHeight + startY - move.clientY)))
-    }
-    const onUp = () => {
-      document.body.style.userSelect = ''
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-    }
-
-    document.body.style.userSelect = 'none'
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-  }
-
-  // The history is read a page at a time: a reader with two hundred threads should not wait
-  // for all of them to paint a sidebar they will scroll four screens of.
-  const conversations = useInfiniteQuery({
-    queryKey: ['conversations', homeKey],
-    queryFn: ({ pageParam }) =>
-      api.listConversations({ cursor: pageParam || undefined, group: homeKey }),
-    initialPageParam: '',
-    getNextPageParam: (last) => last.nextCursor || undefined,
+  const [titleDraft, setTitleDraft] = useState('')
+  useEffect(() => setTitleDraft(active?.title ?? ''), [active?.id, active?.title])
+  const rename = useMutation({
+    mutationFn: (input: { conversation: Conversation; title: string }) => api.updateConversation(input.conversation.id, {
+      title: input.title, expectedVersion: input.conversation.version,
+    }),
+    onSuccess: () => { store.reconnect(); void queryClient.invalidateQueries({ queryKey: ['conversations'] }) },
+    onError: (error) => { setTitleDraft(active?.title ?? ''); notifyError(error) },
   })
-  // The history is this space's: a conversation says which one it was started in, and the panel
-  // beside the thread is not a second answer to that.
-  const threads = conversations.data?.pages.flatMap((page) => page.items) ?? []
-  const providers = useQuery({
-    queryKey: ['providers'],
-    queryFn: () => api.listProviders({ pageSize: 100 }),
-  })
-
-  const messages = useQuery({
-    queryKey: ['conversation', activeId],
-    queryFn: () => api.listMessages(activeId!),
-    enabled: Boolean(activeId),
-  })
-
-  // A stale link is not an error page: it is a conversation that used to exist. Only a 404
-  // sends the reader back — a network hiccup is the reader's problem to retry, not a reason to
-  // throw away where they were.
-  useEffect(() => {
-    if (!activeId || !messages.isError) return
-    const failure = messages.error
-    if (!(failure instanceof ApiError) || failure.status !== 404) return
-    push('error', t('workbench.thinking'), errorText(failure))
-    navigate(space.href(''), { replace: true })
-  }, [activeId, messages.isError, messages.error, navigate, push, t, errorText, space])
-
-  const listed = useMemo(
-    () => threads.find((item) => item.id === activeId) ?? null,
-    [threads, activeId],
-  )
-  // A link can point at a thread the first page does not carry: the list is paged, so the
-  // header would otherwise have no title to show for a conversation that clearly exists.
-  const linked = useQuery({
-    queryKey: ['conversation-meta', activeId],
-    queryFn: () => api.getConversation(activeId!),
-    enabled: Boolean(activeId) && !listed && !conversations.isPending,
-  })
-  const active = listed ?? linked.data?.conversation ?? null
-  // The starters are a language map copied from the agent, with the agent's default locale copied
-  // beside it. Never a machine translation at render time.
-  const activeStarters = localizedList(
-    active?.starters,
-    active?.agentDefaultLocale ?? 'en',
-    locale,
-  )
-
-  // Only what the console would offer in a picker: enabled providers, enabled models.
-  const choices = useMemo(() => {
-    const rows: ModelChoice[] = []
-    for (const provider of providers.data?.items ?? []) {
-      if (!provider.enabled) continue
-      for (const model of provider.models) {
-        if (!model.enabled) continue
-        rows.push({ providerId: provider.id, providerName: provider.name, model })
-      }
-    }
-    return rows
-  }, [providers.data])
-
-  const current = useMemo(() => {
-    if (active) {
-      return (
-        choices.find(
-          (choice) => choice.providerId === active.providerId && choice.model.id === active.modelId,
-        ) ?? null
-      )
-    }
-    return draftModel
-  }, [active, choices, draftModel])
-
-  const currentContext = active ? active.contextWindow : draftContext
-  const currentEffort = active ? active.reasoningEffort : draftEffort
-
-  // The draft starts on the model the last thread used, so a new chat inherits what
-  // the reader was already working with instead of asking again.
-  useEffect(() => {
-    if (activeId || draftModel || choices.length === 0) return
-    // The first page starts with the thread touched most recently — that is the one whose
-    // model a new chat should inherit.
-    const last = threads[0]
-    const inherited = last
-      ? choices.find(
-          (choice) => choice.providerId === last.providerId && choice.model.id === last.modelId,
-        )
-      : undefined
-    const pick = inherited ?? choices[0]
-    setDraftModel(pick)
-    setDraftContext(pick.model.contextWindows.at(-1)?.value ?? 0)
-    setDraftEffort(pick.model.reasoningEfforts[0] ?? '')
-  }, [activeId, choices, conversations.data, draftModel])
-
-  // The transcript follows the reply while the reply is being written, and only while the reader is
-  // at the bottom of it. Keyed on `liveSteps` rather than on the answer's text because a step can
-  // spend a minute thinking before it says anything: the height grows on the working-out too, and a
-  // reader left behind by it is watching a frozen screen with a caret somewhere below the fold.
-  useEffect(() => {
-    const node = scrollRef.current
-    if (!node || !atBottom.current) return
-    node.scrollTop = node.scrollHeight
-  }, [messages.data, liveSteps])
-
-  // Another conversation opens at its own end, whatever the last one was being read at.
-  useEffect(() => {
-    atBottom.current = true
-  }, [activeId])
-
-  // A narrow window must not leave the panel wider than its share allows.
-  useEffect(() => {
-    const clamp = () => setArtifactsWidth((width) => Math.min(width, widestArtifacts()))
-    window.addEventListener('resize', clamp)
-    return () => window.removeEventListener('resize', clamp)
-  }, [])
-
-  // The header edits the title in place. The row carries the version it was read at,
-  // so a stale edit comes back as a conflict instead of overwriting someone else's.
-  useEffect(() => {
-    setTitleDraft(active?.title ?? '')
-  }, [active?.id, active?.title])
-
-  const renameMutation = useMutation({
-    mutationFn: (input: { id: string; title: string; version: number }) =>
-      api.updateConversation(input.id, { title: input.title, expectedVersion: input.version }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['conversations'] }),
-    onError: (err) => {
-      setTitleDraft(active?.title ?? '')
-      push('error', t('workbench.renameTitle'), errorText(err))
-    },
-  })
-
   const commitTitle = () => {
     if (!active) return
-    const next = titleDraft.trim()
-    if (!next || next === active.title) {
-      setTitleDraft(active.title)
-      return
-    }
-    renameMutation.mutate({ id: active.id, title: next, version: active.version })
+    const title = titleDraft.trim()
+    if (!title || title === active.title) { setTitleDraft(active.title); return }
+    rename.mutate({ conversation: active, title })
   }
-
-  const modelMutation = useMutation({
-    mutationFn: (input: {
-      id: string
-      version: number
-      providerId: string
-      modelId: string
-      contextWindow: number
-      reasoningEffort: ReasoningEffort
-    }) =>
-      api.updateConversation(input.id, {
-        providerId: input.providerId,
-        modelId: input.modelId,
-        contextWindow: input.contextWindow,
-        reasoningEffort: input.reasoningEffort,
-        expectedVersion: input.version,
-      }),
-    onSuccess: (_data, input) => {
-      queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      queryClient.invalidateQueries({ queryKey: ['conversation', input.id] })
-    },
-    onError: (err) => push('error', t('workbench.model'), errorText(err)),
+  const remove = useMutation({
+    mutationFn: (conversation: Conversation) => api.deleteConversation(conversation.id, conversation.version),
+    onSuccess: (_result, conversation) => {
+      if (activeId === conversation.id) navigate(space.href(''))
+      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+    }, onError: notifyError,
   })
-
-  // Changing the model on a live thread rewrites the conversation; on a blank page it
-  // only moves the draft, because there is nothing to write to yet.
-  const applyChoice = (choice: ModelChoice, contextWindow: number, effort: ReasoningEffort) => {
-    if (active) {
-      modelMutation.mutate({
-        id: active.id,
-        version: active.version,
-        providerId: choice.providerId,
-        modelId: choice.model.id,
-        contextWindow,
-        reasoningEffort: effort,
-      })
-      return
-    }
-    setDraftModel(choice)
-    setDraftContext(contextWindow)
-    setDraftEffort(effort)
-  }
-
-  const deleteMutation = useMutation({
-    mutationFn: (item: Conversation) => api.deleteConversation(item.id, item.version),
-    onSuccess: (_data, item) => {
-      push('success', t('workbench.deleteTitle'), item.title)
-      if (activeId === item.id) setActiveId(null)
-      queryClient.invalidateQueries({ queryKey: ['conversations'] })
-    },
-    onError: (err) => push('error', t('workbench.deleteTitle'), errorText(err)),
-  })
-
-  // A run that wrote a page hands it to the column. Only writes: a read is a question the run asked
-  // itself, and opening the page it read would move what somebody is looking at for no reason.
-  const lastCall = useRef<{ conversation: string | null; id: string | null }>({
-    conversation: null,
-    id: null,
-  })
-  // What the strip calls each tab: the page's title, or the last thing known about it while the
-  // list is loading. A slug is not a name.
-  const titles = new Map((documentsQuery.data?.items ?? []).map((page) => [page.id, page.title]))
-  const strip: ArtifactTab[] = tabs.map((tab) => ({
-    id: tab.id,
-    label: tab.docId ? (titles.get(tab.docId) ?? tab.docId) : null,
-  }))
-
-  const said = messages.data?.items
-  useEffect(() => {
-    if (!activeId) return
-    const last = said?.length
-      ? [...said].reverse().find((item) => item.call?.name?.startsWith('document_'))
-      : undefined
-    const seen = lastCall.current
-    if (seen.conversation !== activeId) {
-      // Opening a conversation is not a run: whatever it already did is history. What it has not
-      // done yet is a call this effect never saw, which is why a conversation with no calls still
-      // has to be recorded — otherwise its first call is mistaken for history and never opens.
-      lastCall.current = { conversation: activeId, id: last?.id ?? null }
-      return
-    }
-    if (!last || seen.id === last.id) return
-    lastCall.current = { conversation: activeId, id: last.id }
-    if (!last.call || !WRITES.has(last.call.name)) return
-    const written = writtenPage(last.content)
-    if (written) void openWrittenPage(written)
-  }, [activeId, said])
-
-
-
-  // The conversation is created by the first message, so an abandoned new chat leaves
-  // nothing behind in the list.
-  const conversationForSend = async (): Promise<string> => {
-    if (activeId) return activeId
-    if (!current || !current.model) throw new Error(t('workbench.noModels'))
-    const result = await api.createConversation({
-      groupId: homeKey,
-      providerId: current.providerId,
-      modelId: current.model.id,
-      contextWindow: draftContext,
-      reasoningEffort: draftEffort,
-    })
-    setActiveId(result.conversation.id)
-    queryClient.invalidateQueries({ queryKey: ['conversations'] })
-    return result.conversation.id
-  }
-
-  // How long a turn may produce nothing before the reader is told it is not producing anything.
-  // The server's own guard on a silent upstream is shorter; this is what covers a connection that
-  // died without a word.
-  const STALL_MS = 150_000
-
-  // Every way a turn can run — a message, an answer, a skip — streams the same way and
-  // ends the same way. Only the call that starts the run differs, so the reader's side
-  // of it (deltas, parked, failures, refetch on either) lives here once.
-  const drive = async (
-    conversationId: string,
-    run: (onEvent: (event: StreamEvent) => void, signal: AbortSignal) => Promise<void>,
-  ) => {
-    // Sending is the reader asking for what comes next, so it wins over having scrolled up: the
-    // answer they asked for is the one thing they are waiting to see.
-    atBottom.current = true
-    setLiveSteps([{ reasoning: '', text: '' }])
-    setReasoningSeconds(0)
-    setCompacting(false)
-    setSending(true)
-    setStalled(false)
-    const controller = new AbortController()
-    abortRef.current = controller
-    // Anything at all — a delta, a heartbeat — is the turn being alive. The server gives up on a
-    // silent upstream after two minutes; this only has to outlast that, as the last resort for a
-    // connection that died without saying so.
-    let quiet = window.setTimeout(() => setStalled(true), STALL_MS)
-    const alive = () => {
-      window.clearTimeout(quiet)
-      quiet = window.setTimeout(() => setStalled(true), STALL_MS)
-    }
+  const applyChoice = async (choice: ModelChoice, contextWindow: number, reasoningEffort: ReasoningEffort) => {
+    if (inFlight || state.submission || !store.acquire()) return
     try {
-      await run((event) => {
-        alive()
-        if (event.event === 'delta' || event.event === 'reasoning') {
-          const field = event.event === 'delta' ? 'text' : 'reasoning'
-          setLiveSteps((steps) => {
-            const next = steps.slice()
-            const last = next[next.length - 1]
-            next[next.length - 1] = { ...last, [field]: last[field] + event.text }
-            return next
-          })
-        }
-        // A new model call: whatever the last one said is finished, and the next starts empty.
-        if (event.event === 'step') {
-          setLiveSteps((steps) => {
-            const last = steps[steps.length - 1]
-            if (!last.reasoning && !last.text) return steps
-            return [...steps, { reasoning: '', text: '' }]
-          })
-          setReasoningSeconds(0)
-        }
-        // The summary is put in the transcript the moment it is written rather than with the
-        // next refetch: a compaction that happens between two tool calls would otherwise show
-        // up after the answer it made room for.
-        // Named mid-turn: the list is patched in place so the sidebar says what this thread is
-        // while the answer it is named after is still being written.
-        if (event.event === 'title') {
-          queryClient.setQueryData<{ items: Conversation[]; total: number }>(
-            ['conversations'],
-            (current) => {
-              if (!current) return current
-              return {
-                ...current,
-                items: current.items.map((one) =>
-                  one.id === conversationId ? { ...one, title: event.title } : one,
-                ),
-              }
-            },
-          )
-        }
-        if (event.event === 'compacting') setCompacting(true)
-        if (event.event === 'compacted') {
-          setCompacting(false)
-          // A compaction that gave up says so with a null summary: the label goes, and the
-          // conversation is left as long as it was.
-          const summary = event.message
-          if (summary) {
-            queryClient.setQueryData<{ items: ChatMessage[]; pending: PendingQuestion | null }>(
-              ['conversation', conversationId],
-              (current) =>
-                current ? { ...current, items: [...current.items, summary] } : current,
-            )
-          }
-        }
-        if (event.event === 'error' && event.code !== 'user_cancelled') {
-          push('error', t('workbench.turnFailed'), event.message)
-          // A turn can fail after it has done work — a budget spent, an upstream refusal at the
-          // fourth step — and what it did is in the transcript whether or not the stream reached
-          // its end. Without this the rows only appear on the next reload, which reads as loss.
-          queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
-        }
-        if (event.event === 'awaiting' || event.event === 'done') {
-          // The rows that are about to arrive carry the same words; keeping both for a frame
-          // would flash two blocks where there is one.
-          setLiveSteps([{ reasoning: '', text: '' }])
-          queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
-          queryClient.invalidateQueries({ queryKey: ['conversations'] })
-        }
-      }, controller.signal)
-    } catch (err) {
-      // A stop is not a failure: the server already stored what it had, so the
-      // transcript is what the reader should see next.
-      if (!controller.signal.aborted) {
-        push('error', t('workbench.thinking'), errorText(err))
-      }
-    } finally {
-      window.clearTimeout(quiet)
-      setStalled(false)
-      abortRef.current = null
-      setSending(false)
-      setStopping(false)
-      setLiveSteps([{ reasoning: '', text: '' }])
-      setCompacting(false)
-      // Aborting leaves the local text unverified; an interrupted turn is stored as
-      // `partial`, and only a refetch shows what that turned out to be.
-      const shown = pendingUserRef.current
-      await queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
-      queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      // The stored transcript is the truth now. Only the optimistic message this turn put
-      // there is dropped — a second send may already have put its own in place.
-      setPendingUser((current) => (current && current === shown ? null : current))
-      if (pendingUserRef.current === shown) pendingUserRef.current = null
-    }
+      if (active) {
+        await api.updateConversation(active.id, {
+          providerId: choice.providerId, modelId: choice.model.id, contextWindow, reasoningEffort, expectedVersion: active.version,
+        })
+        store.reconnect()
+      } else { setDraftModel(choice); setDraftContext(contextWindow); setDraftEffort(reasoningEffort) }
+    } catch (error) { notifyError(error) } finally { store.release() }
   }
 
-  // The badge counts while the model is working and nothing else is happening. There is no
-  // field for "seconds so far" — the row only settles with a duration once it is done — so
-  // the number is the reader's side of it.
-  const thinkingActive = sending && streaming === '' && reasoning !== ''
-
-  useEffect(() => {
-    if (!thinkingActive) return
-    const id = setInterval(() => setReasoningSeconds((value) => value + 1), 1000)
-    return () => clearInterval(id)
-  }, [thinkingActive])
-
-  // Answering a question answers it: the panel must go the moment the reader commits, not when
-  // the run that follows finishes. Waiting means the question sits under the reply that is
-  // already answering it, which reads as the answer arriving before the question.
-  const clearQuestion = (conversationId: string) => {
-    queryClient.setQueryData<{ items: ChatMessage[]; pending: PendingQuestion | null }>(
-      ['conversation', conversationId],
-      (current) => (current ? { ...current, pending: null } : current),
-    )
-  }
-
-  const presetNotice = (answer: CommandResult): [string, string] => {
-    switch (answer.message) {
-      case 'installed':
-        return [t('workbench.presetInstalled'), answer.title]
-      case 'dropped':
-        return [t('workbench.presetDropped'), answer.title]
-      case 'unknown':
-        return [t('workbench.presetUnknown'), answer.key]
-      case 'noConversation':
-        return [t('workbench.presetNoConversation'), '']
-      case 'deferred':
-        return [t('workbench.presetDeferred'), answer.title]
-      default:
-        return [t('workbench.presetFailed'), answer.title]
-    }
-  }
-
-  // A line that is a command is answered here and never becomes a message: `/key` installs a preset
-  // into this thread's context, `/-key` takes it back.
-  const runCommand = async (line: string): Promise<boolean> => {
+  const presets = usePresets(activeId)
+  const [staged, setStaged] = useState<StagedPreset[]>([])
+  const stageCommand = async (line: string) => {
     const answer = await presets.run(line)
     if (!answer) return false
-    setDraft('')
-    // A preset named before there is a thread is remembered rather than refused: the send below is
-    // what creates the thread, and that is the moment it can be installed into.
-    if (answer.message === 'deferred') {
-      setPendingPresets((staged) => [...staged, { action: answer.action, key: answer.key, title: answer.title }])
-    }
-    const [title, detail] = presetNotice(answer)
-    push(answer.ok ? 'success' : 'error', title, detail)
+    if (answer.ok) {
+      setStaged((previous) => [...previous.filter((one) => one.key !== answer.key), {
+        action: answer.action, key: answer.key, title: answer.title,
+      }])
+      push('success', t('workbench.presetDeferred'), answer.title)
+    } else push('error', t('workbench.presetUnknown'), answer.key)
+    if (mounted.current && draftRef.current.trim() === line.trim()) setDraft('')
     return true
   }
+  const pickCommand = async (line: string) => {
+    if (inFlight || state.submission || !store.acquire()) return
+    try { await stageCommand(line) } finally { store.release() }
+  }
+  const dropPreset = async (key: string) => {
+    if (inFlight || state.submission || !store.acquire()) return
+    try { await presets.apply('drop', key) } catch (error) { notifyError(error) } finally { store.release() }
+  }
 
-  // The composer's chip for an installed preset. Same command as `/-key`, without touching what the
-  // person is in the middle of typing.
-  const dropInstalled = async (key: string) => {
-    // A click is not a line waiting to be sent: the reader pointed at a chip and asked for it to go.
+  const postSubmission = async (submission: PendingSubmission) => {
+    const id = submission.conversationId!
+    const target = getConversationStore(scope, id)
+    target.dispatch({ type: 'requestError', error: null })
+    target.dispatch({ type: 'submission', submission })
+    target.dispatch({ type: 'optimistic', message: makeOptimistic(id, submission.clientMessageId, submission.content) })
     try {
-      await presets.apply('drop', key)
-    } catch (err) {
-      push('error', t('workbench.presetFailed'), `${key}: ${errorText(err)}`)
+      const result = await api.submitConversationTurn(id, {
+        clientMessageId: submission.clientMessageId, content: submission.content,
+      })
+      target.dispatch({ type: 'ack', ...result })
+      if (!activeId && mounted.current) writeStorage(sessionStorage, `facetivo.chat.draft:${scope}:${id}`, draftRef.current)
+    } catch (error) {
+      if (error instanceof ApiError && error.status < 500 && target.getState().submission?.clientMessageId === submission.clientMessageId) {
+        target.dispatch({ type: 'submission', submission: null })
+        target.dispatch({ type: 'optimistic', message: null })
+        const key = `facetivo.chat.draft:${scope}:${id}`
+        if (mounted.current && !draftRef.current) setDraft(submission.content)
+        if (!readStorage(sessionStorage, key)) writeStorage(sessionStorage, key, mounted.current ? draftRef.current || submission.content : submission.content)
+        target.dispatch({ type: 'requestError', error })
+      }
+      notifyError(error)
+      target.reconnect()
+    } finally {
+      if (!activeId) {
+        if (store.getState().submission?.clientMessageId === submission.clientMessageId) store.dispatch({ type: 'submission', submission: null })
+        if (store.getState().optimistic?.id === submission.clientMessageId) store.dispatch({ type: 'optimistic', message: null })
+        if (mounted.current) navigate(space.href(`/c/${id}`))
+      }
+      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
     }
   }
 
-  // Lines staged in the composer: `/key` and `/-key` are not run when typed, only when the message
-  // they belong to is sent. They are on screen as chips, because a staged line the reader cannot see
-  // is a line they will run by accident.
-  const [pendingPresets, setPendingPresets] = useState<
-    { action: 'install' | 'drop'; key: string; title: string }[]
-  >([])
-
-  const send = async (override?: string) => {
-    const content = (override ?? draft).trim()
-    if (!content || sending) return
-    // An override is a resend of something already said, so it is never read as a command.
-    if (override === undefined && (await runCommand(content))) return
-    if (!activeId && !current?.model) {
-      push('error', t('workbench.noModels'), t('workbench.noModels'))
-      return
-    }
-    // Answering a question is not a new user turn: that message becomes the question's result,
-    // and a second bubble would say it twice.
-    const answering = Boolean(messages.data?.pending)
+  const send = async (content: string) => {
+    const text = content.trim()
+    if (!text || inFlight || state.submission || (activeId && (!snapshot || state.connection !== 'connected')) || !store.acquire()) return
+    let id = activeId
     setDraft('')
-    let conversationId: string
     try {
-      conversationId = await conversationForSend()
-    } catch (err) {
-      // Nothing was sent, so the text goes back where it was: retyping a message because a
-      // request failed is the reader paying for something that is not their fault.
-      setDraft(content)
-      push('error', t('workbench.thinking'), errorText(err))
-      return
-    }
-    // The thread exists now, so what was named before it did can be installed into it. A failure
-    // here is not worth stopping the message for: the preset is a note about how to work, and the
-    // question is already worth answering.
-    if (pendingPresets.length > 0) {
-      const staged = [...pendingPresets]
-      setPendingPresets([])
-      for (const one of staged) {
-        try {
-          if (one.action === 'drop') await api.dropPreset(conversationId, one.key)
-          else await api.installPreset(conversationId, one.key)
-        } catch (err) {
-          // Said out loud: a preset that was named and then silently absent is a rule the reader
-          // believes is in force.
-          push('error', t('workbench.presetFailed'), `${one.title}: ${errorText(err)}`)
+      if (await stageCommand(text)) return
+      if (!activeId && !current) throw new Error(t('workbench.noModels'))
+      const clientMessageId = crypto.randomUUID()
+      store.dispatch({ type: 'optimistic', message: makeOptimistic(id ?? '', clientMessageId, text) })
+      if (!id) {
+        const result = await api.createConversation({
+          groupId: homeKey, providerId: current!.providerId, modelId: current!.model.id,
+          contextWindow: draftContext, reasoningEffort: draftEffort,
+        })
+        id = result.conversation.id
+        const snapshot = await api.conversationSnapshot(id)
+        getConversationStore(scope, id).dispatch({ type: 'snapshot', snapshot })
+      }
+      for (const preset of staged) {
+        if (preset.action === 'drop') await api.dropPreset(id, preset.key)
+        else await api.installPreset(id, preset.key)
+      }
+      if (mounted.current) setStaged([])
+      void queryClient.invalidateQueries({ queryKey: ['presets', 'installed', id] })
+      const submission = { clientMessageId, content: text, conversationId: id }
+      store.dispatch({ type: 'submission', submission })
+      await postSubmission(submission)
+    } catch (error) {
+      store.dispatch({ type: 'optimistic', message: null })
+      if (mounted.current) {
+        if (!draftRef.current) setDraft(text)
+        if (!activeId && id) {
+          writeStorage(sessionStorage, `facetivo.chat.draft:${scope}:${id}`, draftRef.current)
+          navigate(space.href(`/c/${id}`))
         }
       }
-      void queryClient.invalidateQueries({ queryKey: ['presets', 'installed', conversationId] })
+      notifyError(error)
+    } finally { store.release() }
+  }
+  const retrySubmission = async () => {
+    const submission = store.getState().submission
+    if (!submission || !submission.conversationId || !store.acquire()) return
+    try { await postSubmission(submission) } finally { store.release() }
+  }
+
+  const previousQuestion = useRef<PendingQuestion | null>(null)
+  useEffect(() => {
+    store.dispatch({ type: 'requestError', error: null })
+  }, [store, pending?.id, pending?.version])
+  useEffect(() => {
+    const previous = previousQuestion.current
+    if (previous && (pending?.id !== previous.id || pending.version !== previous.version)) {
+      const tool = snapshot?.tools.find((tool) => tool.id === previous.id)
+      if (tool && tool.status !== 'awaiting_input') {
+        try { sessionStorage.removeItem(questionDraftKey(scope, previous)) } catch {}
+      }
     }
-    clearQuestion(conversationId)
-    if (!answering) {
-      const optimistic = optimisticUser(conversationId, content, current)
-      pendingUserRef.current = optimistic
-      setPendingUser(optimistic)
+    previousQuestion.current = pending
+  }, [pending, snapshot?.tools, scope])
+  const respond = async (question: PendingQuestion, action: 'answer' | 'skip', content?: string) => {
+    const latestState = store.getState()
+    const latest = latestState.snapshot?.pending ?? null
+    if (!latest || !isVersionedQuestion(latest) || latest.id !== question.id || latest.version !== question.version) return
+    if (answerBlock({ question: latest, turn: latestState.snapshot?.turn ?? null,
+      connection: latestState.connection, stopping })) return
+    const previous = latestState.interaction
+    if (previous && !interactionMatchesQuestion(previous, question)) return
+    if (!store.acquire()) return
+    const request = previous ?? {
+      callId: latest.id, turnId: latest.turnId, version: latest.version, action, content, requestId: crypto.randomUUID(),
     }
-    await drive(conversationId, (onEvent, signal) =>
-      streamReply(conversationId, content, onEvent, signal),
-    )
+    store.dispatch({ type: 'interaction', interaction: request })
+    store.dispatch({ type: 'requestError', error: null })
+    try {
+      const result = await api.respondInteraction(request.callId, {
+        requestId: request.requestId, expectedVersion: request.version, action: request.action, content: request.content,
+      })
+      store.dispatch({ type: 'ack', turn: result.turn })
+      if (store.getState().interaction?.requestId === request.requestId) store.dispatch({ type: 'interaction', interaction: null })
+      try { sessionStorage.removeItem(questionDraftKey(scope, question)) } catch {}
+    } catch (error) {
+      const currentQuestion = store.getState().snapshot?.pending
+      if (!currentQuestion || !interactionMatchesQuestion(request, currentQuestion)) return
+      if (error instanceof ApiError && error.status < 500) {
+        if (store.getState().interaction?.requestId === request.requestId) store.dispatch({ type: 'interaction', interaction: null })
+        store.dispatch({ type: 'requestError', error })
+        store.reconnect()
+      }
+      notifyError(error)
+    } finally { store.release() }
   }
-
-  // Skipping is an answer with nothing in it: the model keeps going without the value it
-  // asked for, which is the whole point of offering it next to Confirm.
-  const skip = async () => {
-    if (!activeId || sending) return
-    const conversationId = activeId
-    clearQuestion(conversationId)
-    await drive(conversationId, (onEvent, signal) =>
-      skipQuestion(conversationId, onEvent, signal),
-    )
-  }
-
-  // A rating is one click and nothing else happens, so it lands in the cache first and is
-  // corrected by the refetch: waiting on a round trip would make the button feel broken.
-  const rate = (messageID: string, rating: number) => {
-    if (!activeId) return
-    const conversationId = activeId
-    queryClient.setQueryData<{ items: ChatMessage[]; pending: PendingQuestion | null }>(
-      ['conversation', conversationId],
-      (current) =>
-        current
-          ? {
-              ...current,
-              items: current.items.map((item) =>
-                item.id === messageID ? { ...item, feedback: rating } : item,
-              ),
-            }
-          : current,
-    )
-    api.rateMessage(messageID, rating).then(
-      () => queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] }),
-      (err) => {
-        push('error', t('workbench.rateUp'), errorText(err))
-        queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
-      },
-    )
-  }
-
-  // The stop is a request, not a closed socket: the writer notices it within half a
-  // second and ends the stream itself, which is what makes it work across processes.
-  // Aborting stays as the fallback for when the request cannot land.
+  const [stopping, setStopping] = useState(false)
   const stop = async () => {
-    if (!activeId || stopping) return
+    const latest = store.getState().snapshot?.turn
+    if (!latest || !turnIsActive(latest) || stopping) return
     setStopping(true)
     try {
-      await api.cancelConversation(activeId)
-    } catch {
-      abortRef.current?.abort()
-    }
+      const result = await api.cancelTurn(latest.id)
+      store.dispatch({ type: 'ack', turn: result.turn })
+    } catch (error) { notifyError(error) } finally { setStopping(false) }
+  }
+  const feedbackRequests = useRef(new Set<string>())
+  const rate = async (messageId: string, feedback: number) => {
+    const source = store.getState().snapshot?.items.find((row) => row.id === messageId)
+    if (!source || source.role !== 'assistant' || feedbackRequests.current.has(messageId)) return
+    feedbackRequests.current.add(messageId)
+    store.dispatch({ type: 'feedback', id: source.id, feedback })
+    try { await api.rateMessage(source.id, feedback) }
+    catch (error) {
+      const latest = store.getState().snapshot?.items.find((row) => row.id === source.id)
+      if (latest?.version === source.version && latest.feedback === feedback) store.dispatch({ type: 'feedback', id: source.id, feedback: source.feedback })
+      notifyError(error)
+    } finally { feedbackRequests.current.delete(messageId) }
   }
 
-  const items = threads
-  // What is drawn is `forDisplay`'s decision and nobody else's: it drops a step that left nothing
-  // behind, and keeps one that left only its working-out. Filtering here as well dropped the
-  // thinking of every step that called a tool — the row looks empty until you look for the other
-  // channel.
-  const transcript = messages.data?.items ?? []
-  // The reader's own message goes in before the server has echoed it. Waiting for the reply
-  // to start before showing what was asked spends the whole turn looking at "Thinking…".
-  //
-  // Unless the transcript already has it: a new conversation's first fetch can land after the
-  // row was stored, and then both copies would be on screen.
-  //
-  // And only in the conversation it belongs to: switching threads mid-answer must not carry
-  // the message into another one.
-  const shown = (() => {
-    if (!pendingUser || pendingUser.conversationId !== activeId) return forDisplay(transcript)
-    const lastUser = [...transcript].reverse().find((message) => message.role === 'user')
-    if (lastUser?.content === pendingUser.content) return forDisplay(transcript)
-    return [...forDisplay(transcript), pendingUser]
-  })()
-  // A turn is the message sent plus everything said back to it. Grouping here is what lets
-  // the gap inside a turn be smaller than the gap between turns — the only thing that makes
-  // the transcript read as question/answer rather than as a list of rows.
-  const pairs: ChatMessage[][] = []
-  for (const message of shown) {
-    // A summary closes the turn it stands behind rather than opening a new one: it belongs to
-    // the messages it replaced, not to the question that follows.
-    const startsTurn = message.role === 'user' && !message.replacesThrough
-    if (startsTurn || pairs.length === 0) pairs.push([])
-    pairs[pairs.length - 1].push(message)
-  }
-  // The newest reply keeps its actions on screen; older ones reveal them on hover.
-  const latestReply = [...transcript].reverse().find((message) => message.role === 'assistant')?.id
+  const projected = useMemo(() => projectConversation(state), [snapshot, state.optimistic])
+  const starters = localizedList(active?.starters, active?.agentDefaultLocale ?? 'en', locale)
+  const suggestions = projected.length ? [] : starters.map((prompt) => ({ prompt }))
+  const runtime = useExternalStoreRuntime({
+    messages: projected, convertMessage: convertProjectedMessage,
+    isRunning: Boolean(running), isLoading: Boolean(activeId && !snapshot),
+    isSendDisabled: state.busy || Boolean(state.submission) || inFlight || Boolean(activeId && (!snapshot || state.connection !== 'connected')),
+    activeRunId: turn?.id,
+    suggestions,
+    onNew: async (message) => { await send(submissionText(message)) },
+    onCancel: stop,
+  })
+  useEffect(() => { runtime.thread.composer.setText(draft) }, [runtime, draft])
+  useEffect(() => runtime.thread.composer.subscribe(() => {
+    const text = runtime.thread.composer.getState().text
+    if (text !== draftRef.current) setDraft(text)
+  }), [runtime])
+  const composerRef = useRef<HTMLTextAreaElement>(null)
+  const [scratchOpen, setScratchOpen] = useState(false)
+  const [scratchScope, setScratchScope] = useState<'memory' | 'note'>('memory')
+  const prefix = draft.startsWith('/') && !draft.includes(' ') ? draft.slice(1) : null
+  const commandItems = prefix === null ? [] : presets.available.filter((preset) => preset.key.startsWith(prefix))
+  const composer = <ChatComposer
+    onDraft={setDraft} inputRef={composerRef} pending={pending} busy={state.busy}
+    inFlight={inFlight} running={Boolean(running)} stopping={stopping}
+    cancelRequested={Boolean(turn?.cancelRequestedAt)}
+    commands={commandItems} onCommand={(line) => void pickCommand(line)}
+    installed={presets.installed} onDropPreset={(key) => void dropPreset(key)}
+    staged={staged} onUnstage={(preset) => setStaged((previous) => previous.filter((one) => one !== preset))}
+    onOpenMemory={(scope) => { setScratchScope(scope); setScratchOpen(true) }}
+    context={snapshot?.context} choices={choices} current={current} fallbackLabel={active?.modelId}
+    contextWindow={active?.contextWindow ?? draftContext} effort={active?.reasoningEffort ?? draftEffort}
+    pickerDisabled={state.busy || inFlight || Boolean(state.submission) || Boolean(activeId && !snapshot)}
+    onPickModel={(choice, context, effort) => void applyChoice(choice, context, effort)}
+    onSubmit={() => void runtime.thread.composer.send()} hasConversation={Boolean(activeId)} />
 
-  const pending = messages.data?.pending ?? null
-  // Whether the turn is over is the server's answer, not the client's guess: `turn` is `idle` only
-  // when nothing is being written and nothing is waiting on a person. `sending` covers the one
-  // window the server cannot see from here — a request that has left this tab but has not opened a
-  // row yet — and nothing else.
-  const turnInFlight = sending || (messages.data?.turn ?? 'idle') !== 'idle'
-  const composerReady = Boolean(current?.model)
+  const artifacts = useArtifactWorkspace({ scope, homeKey, route: artifactRoute, narrow, setNarrow,
+    setSearch, shellWidth, railWidth, collapse: () => setArtifactsExpanded(false) })
+  const { documents, pages, openTab, strip, openArtifact, newTab, closeTab } = artifacts
 
-  // `/` opens the list; `/att` narrows it. A space ends the command, because that is where the line
-  // stops being a command and starts being a message about one.
-  const commandPrefix =
-    draft.startsWith('/') && !draft.includes(' ') && draft.length > 0 ? draft.slice(1) : null
-  const commandItems = commandPrefix === null
-    ? []
-    : presets.available.filter((one) => one.key.startsWith(commandPrefix))
-  const [commandIndex, setCommandIndex] = useState(0)
-  useEffect(() => {
-    setCommandIndex(0)
-  }, [commandPrefix])
-
-  // A textarea does not grow with its text on its own: past `rows` it scrolls, which leaves the
-  // line being typed below the fold and asks the reader to scroll a box they are already in.
-  // So the height is set from the content each time it changes, up to a ceiling — past that the
-  // box would eat the conversation.
-  useEffect(() => {
-    const node = composerRef.current
-    if (!node) return
-    node.style.height = 'auto'
-    const ceiling = Math.round(window.innerHeight * 0.4)
-    node.style.height = `${Math.min(node.scrollHeight, ceiling)}px`
-    // Measuring means resetting the height first, which also resets the scroll: past the ceiling
-    // the box would jump back to its first line on every keystroke, putting the one being typed
-    // out of sight. What is being written is at the end, so the view goes there.
-    if (node.scrollHeight > node.clientHeight) node.scrollTop = node.scrollHeight
-  }, [draft])
-
-  // The composer, not the textarea, is the resizable box: the text is borderless and
-  // grows inside it. The grip sits on the box's top edge because the bottom-right
-  // corner belongs to the send control.
-  const composer = (
-    <>
-      <div
-        className="wb-composer-handle"
-        role="separator"
-        aria-orientation="horizontal"
-        aria-label={t('workbench.resizeComposer')}
-        onPointerDown={resizeComposer}
-      />
-      <div
-        className="wb-composer"
-        ref={composerBoxRef}
-        style={composerHeight ? { height: composerHeight } : undefined}
-      >
-        <textarea
-          ref={composerRef}
-          className="wb-composer-input"
-          rows={2}
-          value={draft}
-          placeholder={t('workbench.placeholder')}
-          onChange={(event) => setDraft(event.target.value)}
-          // Enter that is finishing a composition belongs to the input method, not to the
-          // form: it picks a candidate. Sending on it would turn "你好" into "nihao" sent.
-          onCompositionStart={() => {
-            composingRef.current = true
-          }}
-          onCompositionEnd={() => {
-            composingRef.current = false
-            compositionEndedAt.current = Date.now()
-          }}
-          onKeyDown={(event) => {
-            if (commandItems.length > 0) {
-              const at = Math.min(commandIndex, commandItems.length - 1)
-              if (event.key === 'ArrowDown') {
-                event.preventDefault()
-                setCommandIndex((index) => (index + 1) % commandItems.length)
-                return
-              }
-              if (event.key === 'ArrowUp') {
-                event.preventDefault()
-                setCommandIndex((index) => (index - 1 + commandItems.length) % commandItems.length)
-                return
-              }
-              if (event.key === 'Tab') {
-                event.preventDefault()
-                setDraft(`/${commandItems[at].key}`)
-                return
-              }
-              if (event.key === 'Escape') {
-                event.preventDefault()
-                setDraft('')
-                return
-              }
-              if (event.key === 'Enter' && !event.shiftKey &&
-                  !composingRef.current && !event.nativeEvent.isComposing &&
-                  Date.now() - compositionEndedAt.current >= 50) {
-                event.preventDefault()
-                void runCommand(`/${commandItems[at].key}`)
-                return
-              }
-            }
-            if (event.key !== 'Enter' || event.shiftKey) return
-            // While composing, both the ref and the event say so. After it, Safari delivers
-            // the committing Enter as a plain keydown with the composition already ended —
-            // there is no `isComposing` to read and `keyCode === 229` is deprecated, so the
-            // only honest signal left is "an Enter this soon after compositionend is the one
-            // that committed it". Fifty milliseconds is far below a second press.
-            if (composingRef.current || event.nativeEvent.isComposing) return
-            if (Date.now() - compositionEndedAt.current < 50) return
-            event.preventDefault()
-            void send()
-          }}
-        />
-        <PresetCommands
-          open={commandItems.length > 0}
-          items={commandItems}
-          index={Math.min(commandIndex, Math.max(0, commandItems.length - 1))}
-          anchor={composerRef}
-          onPick={(preset) => void runCommand(`/${preset.key}`)}
-        />
-        <div className="wb-composer-bar">
-          {/* What the agent has been told to keep. The list opens upward: memory across
-              threads, and the notes of the thread in hand. */}
-          <div className="wb-composer-context">
-            <MemoryMenu
-              hasConversation={Boolean(activeId)}
-              onOpen={(scope) => {
-                setScratchScope(scope)
-                setScratchOpen(true)
-              }}
-            />
-            {/* What this thread has installed, in the order the prompt reads it. The composer is the
-                only place that can change it, so the state belongs next to it — and so does the way
-                to take one back: clicking it is the same command as `/-key`. */}
-            {presets.installed.map((one) => (
-              <button
-                key={one.id}
-                type="button"
-                className="wb-hint wb-preset-chip"
-                title={t('workbench.presetDropHint')}
-                onClick={() => void dropInstalled(one.key)}
-              >
-                {one.title}
-              </button>
-            ))}
-            {/* Named but not installed yet: they go on the same row, marked, because the question a
-                reader has is "what does this thread run under", not "what is in the database". */}
-            {pendingPresets.map((one) => (
-              <button
-                key={`pending-${one.action}-${one.key}`}
-                type="button"
-                className="wb-hint wb-preset-chip"
-                data-pending="true"
-                data-drop={one.action === 'drop' || undefined}
-                title={t('workbench.presetDeferred')}
-                onClick={() => setPendingPresets((staged) => staged.filter((it) => it !== one))}
-              >
-                {one.title}
-              </button>
-            ))}
-          </div>
-          <div className="wb-composer-actions">
-            {composerReady ? null : <span className="wb-hint">{t('workbench.noModels')}</span>}
-            <ContextRing context={messages.data?.context} />
-            <ModelPicker
-              open={pickerOpen}
-              onOpenChange={setPickerOpen}
-              placement="above"
-              choices={choices}
-              current={current}
-              fallbackLabel={active?.modelId ?? null}
-              contextWindow={currentContext}
-              effort={currentEffort}
-              onPick={applyChoice}
-            />
-            <button
-              type="button"
-              className={`wb-send${sending ? ' wb-send-stop' : ''}`}
-              aria-label={sending ? t('workbench.stop') : t('workbench.send')}
-              title={sending ? t('workbench.stop') : t('workbench.send')}
-              disabled={sending ? stopping : !draft.trim() || !composerReady}
-              onClick={() => void (sending ? stop() : send())}
-            >
-              {sending ? <StopIcon size={16} /> : <SendIcon size={16} />}
-            </button>
-          </div>
-        </div>
-      </div>
-    </>
-  )
-
-  return (
-    <>
-      <WorkPane
-        label={t('workbench.history')}
-        open={historyOpen}
-        onOpenChange={setHistoryOpen}
-        head={
-          <header className="wb-header">
-      {active ? (
-        <input
-          className="wb-title"
-          value={titleDraft}
-          aria-label={t('workbench.renameTitle')}
-          spellCheck={false}
-          onChange={(event) => setTitleDraft(event.target.value)}
-          onBlur={commitTitle}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              event.preventDefault()
-              event.currentTarget.blur()
-            } else if (event.key === 'Escape') {
-              setTitleDraft(active.title)
-              event.currentTarget.blur()
-            }
-          }}
-        />
-      ) : (
-        <span className="wb-header-title">{t('workbench.new')}</span>
-      )}
-      <div className="wb-header-spacer" />
-      {active?.agentName ? (
-        <span className="wb-agent-chip" title={t('agents.agentBadge')}>
-          <RobotIcon size={12} />
-          <span>{active.agentName}</span>
-        </span>
-      ) : null}
-      {activeId ? (
-        <IconButton
-          label={
-            artifactsOpen ? t('workbench.collapseArtifacts') : t('workbench.expandArtifacts')
-          }
-          aria-pressed={artifactsOpen}
-          onClick={() => {
-            setArtifactsOpen(!artifactsOpen)
-            if (artifactsOpen) setArtifactsExpanded(false)
-          }}
-        >
-          <PanelRightIcon size={16} />
-        </IconButton>
-      ) : null}
-          </header>
-        }
-        panel={
-          <>
-            <PanelBar label={t('workbench.history')} count={items.length} />
-        <div
-          className="wb-pane-scroll"
-          onScroll={(event) => {
-            const node = event.currentTarget
-            const nearBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 240
-            if (nearBottom && conversations.hasNextPage && !conversations.isFetchingNextPage) {
-              void conversations.fetchNextPage()
-            }
-          }}
-        >
-          {conversations.isPending ? (
-            <div className="wb-blank">
-              <Spinner />
-            </div>
-          ) : items.length === 0 ? (
-            <p className="wb-pane-empty">{t('workbench.emptyDescription')}</p>
-          ) : (
-            <>
-              {items.map((item) => (
-                <div
-                  key={item.id}
-                  className={`wb-row${item.id === activeId ? ' wb-row-on' : ''}`}
-                >
-                  <button
-                    type="button"
-                    className="wb-row-main"
-                    onClick={() => {
-                      // Seed the title here as well: waiting for the effect below would
-                      // paint the header empty for one frame.
-                      setTitleDraft(item.title)
-                      setHistoryOpen(false)
-                      setActiveId(item.id)
-                    }}
-                  >
-                    <span className="wb-row-text">
-                      <span className="wb-row-title">
-                        <span className="wb-row-name">{item.title}</span>
-                      </span>
-                    </span>
-                  </button>
-                  {/* When it was last written in, not when it was started: a list of threads
-                      is read by "where was I". */}
-                  <span className="wb-row-aside">{relative(item.updatedAt)}</span>
-                  <button
-                    type="button"
-                    className="wb-row-action"
-                    aria-label={`${t('common.delete')} ${item.title}`}
-                    onClick={() => deleteMutation.mutate(item)}
-                  >
-                    <TrashIcon size={13} />
-                  </button>
-                </div>
-              ))}
-              {/* A line of the next page as the reader reaches it, rather than a button:
-                  the list is a history, and histories are scrolled. */}
-              {conversations.hasNextPage ? (
-                <p className="wb-nav-more">
-                  {conversations.isFetchingNextPage ? <Spinner /> : null}
-                </p>
-              ) : null}
-            </>
-          )}
-        </div>
-          </>
-        }
-      >
-
-        {activeId ? (
-          <>
-            <div
-              className="wb-scroll"
-              ref={scrollRef}
-              onScroll={(event) => {
-                const node = event.currentTarget
-                // A line of slack: a rounding error or a trackpad that stopped a pixel short is
-                // still the bottom as far as the reader is concerned.
-                atBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 32
-              }}
-            >
-              <div className="wb-thread">
-                {messages.isPending ? (
-                  <div className="wb-blank">
-                    <Spinner />
-                  </div>
-                ) : shown.length === 0 && !streaming ? (
-                  <div className="wb-starters">
-                    {activeStarters.length > 0 ? (
-                      <div className="wb-starter-block">
-                        <p className="wb-starter-label">{t('agents.startWith')}</p>
-                        <div className="wb-starter-list">
-                          {activeStarters.map((starter) => (
-                            <button
-                              key={starter}
-                              type="button"
-                              className="wb-starter"
-                              onClick={() => {
-                                setDraft(starter)
-                                requestAnimationFrame(() => composerRef.current?.focus())
-                              }}
-                            >
-                              {starter}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="wb-hint">{t('workbench.placeholder')}</p>
-                    )}
-                  </div>
-                ) : (
-                  pairs.map((pair, index) => (
-                    <div className="wb-pair" key={pair[0].id}>
-                      {/* Where the cut is being made, drawn before the summary exists so the
-                          wait has a reason on screen. It sits above this turn because the cut
-                          is always before the last thing the person said. */}
-                      {index === pairs.length - 1 && compacting ? (
-                        <article className="wb-msg wb-msg-summary">
-                          <CompactionSeam running />
-                        </article>
-                      ) : null}
-                      {segmentsOf(pair).map((segment) =>
-                        Array.isArray(segment) ? (
-                          // The tools of one step, in the order they were called. One call is a
-                          // row; several are a line that counts them, because three rows is a
-                          // paragraph of machinery between a question and its answer.
-                          <article key={segment[0].id} className="wb-msg wb-msg-tool">
-                            {segment.length > 1 ? (
-                              <ToolTimeline
-                                messages={segment}
-                                pendingCallId={pending?.id}
-                                onOpenPage={(slug) => void openWrittenPage(slug)}
-                              />
-                            ) : (
-                              <ToolCall
-                                message={segment[0]}
-                                pendingCallId={pending?.id}
-                                onOpenPage={(slug) => void openWrittenPage(slug)}
-                              />
-                            )}
-                          </article>
-                        ) : segment.replacesThrough ? (
-                          // A summary is a message the harness wrote for the model, not
-                          // something the person said: it reads as a seam in the transcript,
-                          // and its first paragraph is addressed to a reader that is not here.
-                          <article key={segment.id} className="wb-msg wb-msg-summary">
-                            <CompactionSeam content={segment.content} />
-                          </article>
-                        ) : (
-                          <article
-                            key={segment.id}
-                            className={`wb-msg ${
-                              segment.role === 'user' ? 'wb-msg-user' : 'wb-msg-agent'
-                            }`}
-                            // A step that called a tool said nothing: its row is the working-out
-                            // and nothing else, which is a different shape from a reply.
-                            data-sole={
-                              segment.role === 'assistant' && !segment.content.trim()
-                                ? 'reasoning'
-                                : undefined
-                            }
-                          >
-                            <div className="wb-turn">
-                              {segment.role === 'user' ? (
-                                <div
-                                  className="wb-bubble"
-                                  data-sending={segment.id === pendingUser?.id || undefined}
-                                >
-                                  {segment.content}
-                                </div>
-                              ) : (
-                                <>
-                                  <Thinking text={segment.reasoning ?? ''} active={false} />
-                                  {segment.content.trim() ? (
-                                    <div className="wb-bubble">
-                                      <Markdown text={segment.content} />
-                                    </div>
-                                  ) : null}
-                                </>
-                              )}
-                            </div>
-                            {/* Outside the turn on purpose: the row belongs to the reply, not to
-                                the sentence, so it takes the column's width instead of being
-                                squeezed into a two-word bubble. */}
-                            {segment.role === 'assistant' &&
-                            segment.content.trim() &&
-                            segment === replyOf(pair) &&
-                            !(index === pairs.length - 1 && turnInFlight) ? (
-                              <MessageActions
-                                message={segment}
-                                latest={segment.id === latestReply}
-                                onRate={(rating) => rate(segment.id, rating)}
-                              />
-                            ) : null}
-                          </article>
-                        ),
-                      )}
-                      {/* The reply still arriving is the other half of its own turn, so it
-                          sits inside the pair rather than below the whole transcript. */}
-                      {index === pairs.length - 1 &&
-                      (streaming ||
-                        reasoning ||
-                        liveSteps.length > 1 ||
-                        (sending && !compacting)) ? (
-                        <article className="wb-msg wb-msg-agent">
-                          <div className="wb-turn">
-                            {liveSteps.slice(0, -1).map((step, at) => (
-                              <div key={at} className="wb-live-step">
-                                <Thinking text={step.reasoning} active={false} />
-                                {step.text ? (
-                                  <div className="wb-bubble">
-                                    <Markdown text={step.text} />
-                                  </div>
-                                ) : null}
-                              </div>
-                            ))}
-                            <Thinking
-                              text={reasoning}
-                              active={thinkingActive}
-                              elapsed={reasoningSeconds}
-                              stalled={stalled}
-                            />
-                            {streaming ? (
-                              <div className="wb-bubble">
-                                <Markdown text={streaming} streaming />
-                              </div>
-                            ) : reasoning ? null : (
-                              <p className="wb-hint">{t('workbench.thinking')}</p>
-                            )}
-                          </div>
-                        </article>
-                      ) : null}
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-
-            {pending ? (
-              hiddenQuestion === pending.id ? (
-                <div className="wb-option-band" data-collapsed="true">
-                  <button
-                    type="button"
-                    className="wb-option-reopen"
-                    onClick={() => setHiddenQuestion(null)}
-                    title={t('workbench.expandQuestion')}
-                  >
-                    <ChevronUpIcon size={15} />
-                    <span>{t('workbench.expandQuestion')}</span>
-                  </button>
-                </div>
-              ) : pending.options && pending.options.length > 0 ? (
-                <div className="wb-option-band">
-                  <OptionList
-                    question={pending.question}
-                    options={pending.options}
-                    multiple={pending.multiple ?? false}
-                    pending={sending}
-                    onConfirm={(answer) => void send(answer)}
-                    onSkip={() => void skip()}
-                    onHide={() => setHiddenQuestion(pending.id)}
-                  />
-                </div>
-              ) : (
-                <div className="wb-option-band">
-                  <div className="wb-option-list" data-state="open">
-                    <div className="wb-option-top">
-                      <p className="wb-option-head">{pending.question}</p>
-                    </div>
-                    <div className="wb-option-footer">
-                      <span className="wb-option-count">{t('workbench.answerInComposer')}</span>
-                      <div className="wb-option-actions">
-                        <button
-                          type="button"
-                          className="wb-option-skip"
-                          disabled={sending}
-                          onClick={() => void skip()}
-                        >
-                          {t('workbench.skip')}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )
-            ) : null}
-
-            <div className="wb-composer-band">{composer}</div>
-          </>
-        ) : (
-          <div className="wb-scroll">
-            <div className="wb-landing">
-              <h1 className="wb-landing-title">{t('workbench.new')}</h1>
-              <div className="wb-composer-band">{composer}</div>
-            </div>
-          </div>
-        )}
-      </WorkPane>
-
-      <ScratchpadDialog
-        open={scratchOpen}
-        onClose={() => setScratchOpen(false)}
-        conversationId={activeId}
-        initialScope={scratchScope}
-      />
-
-      {artifactsOpen ? (
-        <>
-          <div
-            className="wb-resize"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={t('workbench.resizeArtifacts')}
-            tabIndex={0}
-            onPointerDown={resizeArtifacts}
-            onKeyDown={(event) => {
-              const step = event.key === 'ArrowLeft' ? 24 : event.key === 'ArrowRight' ? -24 : 0
-              if (!step) return
-              event.preventDefault()
-              setArtifactsWidth((width) =>
-                Math.min(widestArtifacts(), Math.max(ARTIFACTS_MIN_WIDTH, width + step)),
-              )
-            }}
-          />
-          <ArtifactsPanel
-            width={artifactsWidth}
-            expanded={artifactsExpanded}
-            tabs={strip}
-            activeId={openTab?.id ?? null}
-            onActivate={setActiveTab}
-            onCloseTab={closeTab}
-            onNewTab={newTab}
-            onToggleExpanded={() => setArtifactsExpanded(!artifactsExpanded)}
-            onClose={closeArtifacts}
-            onOpenFull={
-              openTab?.docId
-                ? () => {
-                    // The page takes the window; the column was a way of looking at it from here.
-                    navigate(space.href(`/doc/${encodeURIComponent(openTab.docId!)}`))
-                  }
-                : undefined
-            }
-          >
-            {openTab?.docId ? (
-              <DocumentEditor
-                key={openTab.docId}
-                id={openTab.docId}
-                variant="panel"
-                onSaved={() => undefined}
-              />
-            ) : (
-              <PagePicker
-                pages={documentsQuery.data?.items ?? []}
-                loading={documentsQuery.isPending}
-                onPick={openArtifact}
-              />
-            )}
-          </ArtifactsPanel>
-        </>
-      ) : null}
-
-    </>
-  )
-}
-
-// An option list is rows, not chips, and it carries no heading: the question is the
-// assistant's message. One pick commits on the spot; several gather checks and commit on
-// confirm. Three ways out of it: confirm hands the model a value, skip hands it nothing,
-// and hiding the panel is a local act that leaves the turn parked on the server.
-function OptionList({
-  question,
-  options,
-  multiple,
-  pending,
-  onConfirm,
-  onSkip,
-  onHide,
-}: {
-  question: string
-  options: { label: string; description?: string }[]
-  multiple: boolean
-  pending: boolean
-  onConfirm: (answer: string) => void
-  onSkip: () => void
-  onHide: () => void
-}) {
-  const { t } = useI18n()
-  const [checked, setChecked] = useState<string[]>([])
-  const [ownAnswer, setOwnAnswer] = useState('')
-  const [chosen, setChosen] = useState<string[] | null>(null)
-  const [skipped, setSkipped] = useState(false)
-
-  const settled = chosen !== null || skipped
-  const state = settled ? 'receipt' : pending ? 'pending' : 'open'
-  // A written answer matches no row, so the receipt is the chosen options plus that answer.
-  const written = chosen?.filter((label) => !options.some((option) => option.label === label)) ?? []
-  const rows = chosen
-    ? options.filter((option) => chosen.includes(option.label))
-    : options
-
-  const commit = (labels: string[]) => {
-    setChosen(labels)
-    onConfirm(labels.join(', '))
-  }
-
-  const confirmable = multiple ? checked.length > 0 : ownAnswer.trim() !== ''
-
-  return (
-    <div className="wb-option-list" data-state={state} role="group" aria-label={question}>
-      <div className="wb-option-top">
-        <p className="wb-option-head">{question}</p>
-        <button
-          type="button"
-          className="wb-option-hide"
-          title={t('workbench.collapseQuestion')}
-          aria-label={t('workbench.collapseQuestion')}
-          onClick={onHide}
-        >
-          <ChevronDownIcon size={15} />
-        </button>
-      </div>
-      {skipped ? (
-        <div className="wb-option-row" data-selected>
-          <span className="wb-option-text">
-            <span className="wb-option-label">{t('workbench.skipped')}</span>
-          </span>
-        </div>
-      ) : null}
-      {rows.map((option) => {
-        const selected = chosen !== null || checked.includes(option.label)
-        return (
-          <button
-            key={option.label}
-            type="button"
-            className="wb-option-row"
-            data-selected={selected || undefined}
-            disabled={pending || settled}
-            onClick={() => {
-              if (!multiple) {
-                commit([option.label])
-                return
-              }
-              setChecked((current) =>
-                current.includes(option.label)
-                  ? current.filter((label) => label !== option.label)
-                  : [...current, option.label],
-              )
-            }}
-          >
-            {multiple ? (
-              <span
-                className="wb-option-box"
-                data-checked={checked.includes(option.label) || undefined}
-                aria-hidden="true"
-              />
-            ) : null}
-            <span className="wb-option-text">
-              <span className="wb-option-label">{option.label}</span>
-              {option.description ? (
-                <span className="wb-option-desc">{option.description}</span>
-              ) : null}
-            </span>
-            {chosen ? <CheckIcon size={14} /> : null}
-          </button>
-        )
-      })}
-      {settled ? null : (
-        <div className="wb-option-write">
-          <input
-            className="wb-option-input"
-            value={ownAnswer}
-            placeholder={t('workbench.answerOwn')}
-            aria-label={t('workbench.answerOwn')}
-            disabled={pending}
-            onChange={(event) => setOwnAnswer(event.target.value)}
-          />
-        </div>
-      )}
-      {chosen !== null && written.length > 0 ? (
-        <div className="wb-option-row" data-selected>
-          <span className="wb-option-text">
-            <span className="wb-option-label">{written.join(', ')}</span>
-          </span>
-          <CheckIcon size={14} />
-        </div>
-      ) : null}
-      {settled ? null : (
-        <div className="wb-option-footer">
-          <span className="wb-option-count">
-            {multiple ? t('workbench.selectedOf', { count: checked.length, total: options.length }) : ''}
-          </span>
-          <div className="wb-option-actions">
-            <button
-              type="button"
-              className="wb-option-skip"
-              disabled={pending}
-              onClick={() => {
-                setSkipped(true)
-                onSkip()
-              }}
-            >
-              {t('workbench.skip')}
-            </button>
-            <button
-              type="button"
-              className="wb-option-confirm"
-              disabled={pending || !confirmable}
-              onClick={() => commit(multiple ? checked : [ownAnswer.trim()])}
-            >
-              {t('workbench.confirm')}
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
-
-// The model lives in the header as a dropdown, the way LibreChat's ModelSelector does:
-// switching models is a change to the open conversation, not a step before starting one.
-function ModelPicker({
-  open,
-  onOpenChange,
-  placement = 'below',
-  choices,
-  current,
-  fallbackLabel,
-  contextWindow,
-  effort,
-  onPick,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  /** `above` when the trigger sits at the bottom of the window, as in the composer. */
-  placement?: 'below' | 'above'
-  choices: ModelChoice[]
-  current: ModelChoice | null
-  fallbackLabel: string | null
-  contextWindow: number
-  effort: ReasoningEffort
-  onPick: (choice: ModelChoice, contextWindow: number, effort: ReasoningEffort) => void
-}) {
-  const { t } = useI18n()
-  const model = current?.model ?? null
-  // The trigger names the model, not the endpoint: which provider serves it is a fact about
-  // the row in the list, not something to read every time the box is looked at.
-  const label = model
-    ? model.displayName || model.id
-    : (fallbackLabel ?? t('workbench.noModels'))
-
-  // One group per provider, in the order the models were offered: a flat list of twelve names
-  // from three endpoints is a list you have to read, a grouped one is a list you scan.
-  // Keyed by id, labelled by name: two endpoints can be called the same thing, and a group
-  // that merges them would be a group you cannot tell apart.
-  const groups: { id: string; name: string; items: ModelChoice[] }[] = []
-  for (const choice of choices) {
-    const last = groups.at(-1)
-    if (last?.id === choice.providerId) last.items.push(choice)
-    else groups.push({ id: choice.providerId, name: choice.providerName, items: [choice] })
-  }
-
-  // The panel is portalled to <body> and positioned from the trigger: the composer
-  // clips its own overflow (that is what keeps the text inside the rounded box), so a
-  // panel rendered in place would be cut off at the composer's edge.
-  const triggerRef = useRef<HTMLButtonElement>(null)
-  const [anchor, setAnchor] = useState<{ top?: number; bottom?: number; right: number } | null>(
-    null,
-  )
-
-  useEffect(() => {
-    if (!open) {
-      setAnchor(null)
-      return
-    }
-    const place = () => {
-      const trigger = triggerRef.current
-      if (!trigger) return
-      const rect = trigger.getBoundingClientRect()
-      const right = Math.max(8, window.innerWidth - rect.right)
-      // Anchored to the button itself: the panel is above the composer in z and is
-      // allowed to overlap the text, so clearing the box in y would only push it away.
-      if (placement === 'above') {
-        setAnchor({ bottom: window.innerHeight - rect.top + 6, right })
-      } else {
-        setAnchor({ top: rect.bottom + 6, right })
+  const openPageReference = async (reference: string) => {
+    try {
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(reference)) {
+        const { document } = await api.getDocument(reference)
+        if (!mounted.current) return
+        if ((document.groupId ?? '') === homeKey) openArtifact(document.id)
+        else push('error', t('workbench.artifactNotFound'))
+        return
       }
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onOpenChange(false)
-    }
-    place()
-    window.addEventListener('scroll', place, true)
-    window.addEventListener('resize', place)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('scroll', place, true)
-      window.removeEventListener('resize', place)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [open, placement, onOpenChange])
-
-  const pickTier = (context: number, nextEffort: ReasoningEffort) => {
-    if (!current) return
-    onPick(current, context, nextEffort)
+      const fresh = await queryClient.fetchQuery({ queryKey: ['documents'], queryFn: api.listDocuments })
+      if (!mounted.current) return
+      const scoped = fresh.items.filter((one) => (one.groupId ?? '') === homeKey)
+      const page = scoped.find((one) => one.id === reference) ?? scoped.find((one) => one.slug === reference)
+      if (page) openArtifact(page.id)
+      else push('error', t('workbench.artifactNotFound'))
+    } catch (error) { if (mounted.current) notifyError(error) }
   }
+  const emptyTurn = inFlight && !snapshot?.items.some((message) => message.turnId === turn?.id && message.role !== 'user' && (message.content || message.reasoning)) && !snapshot?.tools.some((tool) => tool.turnId === turn?.id)
+  const artifactOnly = narrow && artifactRoute !== null
+  const connectionLabel = state.connection === 'reconnecting' ? t('workbench.reconnecting')
+    : state.connection === 'disconnected' ? t('workbench.disconnected') : ''
 
-  return (
-    <div className="wb-picker">
-      <button
-        ref={triggerRef}
-        type="button"
-        className="wb-picker-trigger"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        disabled={choices.length === 0}
-        onClick={() => onOpenChange(!open)}
-      >
-        <span className="wb-picker-label">{label}</span>
-        <ChevronDownIcon size={14} />
-      </button>
-
-      {open && anchor
-        ? createPortal(
-            <>
-              <div className="wb-popover-scrim" onClick={() => onOpenChange(false)} />
-              <div
-                className="wb-popover"
-                style={{ top: anchor.top, bottom: anchor.bottom, right: anchor.right }}
-                role="dialog"
-                aria-label={t('workbench.model')}
-              >
-            {groups.map((group) => (
-              <div className="wb-popover-group" key={group.id}>
-                <div className="wb-popover-group-label">{group.name}</div>
-                {group.items.map((choice) => {
-                  const selected =
-                    current?.providerId === choice.providerId &&
-                    current?.model?.id === choice.model.id
-                  return (
-                    <button
-                      key={choiceKey(choice.providerId, choice.model.id)}
-                      type="button"
-                      className={`wb-popover-row${selected ? ' wb-popover-row-active' : ''}`}
-                      onClick={() => {
-                        onPick(
-                          choice,
-                          choice.model.contextWindows.at(-1)?.value ?? 0,
-                          choice.model.reasoningEfforts[0] ?? '',
-                        )
-                        onOpenChange(false)
-                      }}
-                    >
-                      <span className="wb-popover-row-text">
-                        <span className="wb-popover-row-title">
-                          {choice.model.displayName || choice.model.id}
-                        </span>
-                        <span className="wb-popover-row-meta">
-                          {choice.model.contextWindows.at(-1)?.label ?? ''}
-                        </span>
-                      </span>
-                      {selected ? <CheckIcon size={14} /> : null}
-                    </button>
-                  )
-                })}
-              </div>
-            ))}
-
-            {model && (model.contextWindows.length > 0 || model.reasoningEfforts.length > 0) ? (
-              <div className="wb-popover-fields">
-                {model.contextWindows.length > 0 ? (
-                  <label className="wb-popover-field">
-                    <span>{t('workbench.context')}</span>
-                    <select
-                      value={String(contextWindow)}
-                      onChange={(event) => pickTier(Number(event.target.value), effort)}
-                    >
-                      {model.contextWindows.map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {option.label || option.value}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ) : null}
-                {model.reasoningEfforts.length > 0 ? (
-                  <label className="wb-popover-field">
-                    <span>{t('workbench.effort')}</span>
-                    <select
-                      value={effort}
-                      onChange={(event) =>
-                        pickTier(contextWindow, event.target.value as ReasoningEffort)
-                      }
-                    >
-                      {model.reasoningEfforts.map((option) => (
-                        <option key={option} value={option}>
-                          {option}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ) : null}
-              </div>
-            ) : null}
-              </div>
-            </>,
-            document.body,
-          )
-        : null}
-    </div>
-  )
+  const questionBlock = answerBlock({ question: pending, turn, connection: state.connection, busy: state.busy, stopping })
+  const questionPhase = state.interaction ? state.busy ? 'submitting' : 'unconfirmed'
+    : state.requestError ? 'rejected' : 'ready'
+  const retryable = pending && state.interaction && interactionMatchesQuestion(state.interaction, pending)
+    ? state.interaction : null
+  return <AssistantRuntimeProvider runtime={runtime}>
+    <WorkPane label={t('workbench.history')} listHref={space.href('/history')} className="wb-chat-pane"
+      detailSelected={!historyRoute} open={historyOpen || historyRoute} onOpenChange={(open) => {
+        setHistoryOpen(open)
+        if (historyRoute && !open) navigate(space.href())
+      }}
+      head={historyRoute ? <h1 className="wb-page-title">{t('workbench.history')}</h1> : <header className="wb-header">
+        {active ? <input className="wb-title" value={titleDraft} aria-label={t('workbench.renameTitle')} spellCheck={false}
+          onChange={(event) => setTitleDraft(event.target.value)} onBlur={commitTitle} onKeyDown={(event) => {
+            if (event.key === 'Enter') event.currentTarget.blur()
+            if (event.key === 'Escape') { setTitleDraft(active.title); event.currentTarget.blur() }
+          }} /> : <span className="wb-header-title">{t('workbench.new')}</span>}
+        <div className="wb-header-spacer" />
+        {active?.agentName ? <span className="wb-agent-chip"><RobotIcon size={12} />{active.agentName}</span> : null}
+        {activeId ? <IconButton label={t('workbench.expandArtifacts')} aria-pressed={artifacts.open} onClick={() => {
+          if (narrow) { if (openTab?.docId) openArtifact(openTab.docId); else setSearch((previous) => { const next = new URLSearchParams(previous); next.set('artifact', ''); return next }) }
+          else { artifacts.setOpen(!artifacts.open); if (artifacts.open) setArtifactsExpanded(false) }
+        }}><PanelRightIcon size={16} /></IconButton> : null}
+      </header>}
+      panel={<><PanelBar label={t('workbench.history')} count={threads.length} action={
+        <button type="button" className="wb-pane-btn" aria-label={t('workbench.new')} title={t('workbench.new')}
+          onClick={() => navigate(space.href())}><PlusIcon size={16} /></button>
+      } />
+        <div className="wb-pane-scroll" onScroll={(event) => {
+          const node = event.currentTarget
+          if (node.scrollHeight - node.scrollTop - node.clientHeight < 240 && conversations.hasNextPage && !conversations.isFetchingNextPage) void conversations.fetchNextPage()
+        }}>
+          {conversations.isPending ? <div className="wb-blank"><Spinner /></div>
+            : conversations.isError ? <div role="alert">{errorText(conversations.error)}<button type="button" onClick={() => void conversations.refetch()}>{t('workbench.loadRetry')}</button></div>
+            : threads.length ? threads.map((item) => <div key={item.id} className={`wb-row${item.id === activeId ? ' wb-row-on' : ''}`}>
+              <button type="button" className="wb-row-main" onClick={() => navigate(space.href(`/c/${item.id}`))}>
+                <span className="wb-row-text"><span className="wb-row-title"><span className="wb-row-name">{item.title}</span></span></span>
+              </button>
+              <span className="wb-row-aside">{relative(item.updatedAt)}</span>
+              <button type="button" className="wb-row-action" aria-label={`${t('common.delete')} ${item.title}`} onClick={() => remove.mutate(item)}><TrashIcon size={13} /></button>
+            </div>) : <p className="wb-pane-empty">{t('workbench.emptyDescription')}</p>}
+          {conversations.isFetchingNextPage ? <Spinner /> : null}
+        </div>
+      </>}>
+      <ThreadPrimitive.Root className="wb-conversation wb-aui-thread aui-thread" data-stream-paused={state.connection !== 'connected' || undefined} style={artifactOnly ? { display: 'none' } : undefined}>
+        {connectionLabel ? <div className="wb-connection-state aui-connection" data-state={state.connection} role="status">
+          {connectionLabel}{state.error ? <span>{errorText(state.error)}</span> : null}
+          <button type="button" onClick={store.reconnect}>{t('workbench.reconnect')}</button>
+        </div> : null}
+        {state.requestError && !pending ? <div className="wb-turn-error" role="alert">{errorText(state.requestError)}
+          <button type="button" onClick={() => store.dispatch({ type: 'requestError', error: null })}>{t('common.close')}</button>
+        </div> : null}
+        {state.busy && !inFlight ? <p className="wb-hint aui-empty-turn" role="status">{t('workbench.submitting')}</p> : null}
+        {state.submission && !state.busy ? <div className="wb-turn-error aui-submit-retry" role="alert">{t('workbench.submissionUnconfirmed')}
+          <button type="button" disabled={state.busy} onClick={() => void retrySubmission()}>{t('workbench.retrySubmission')}</button>
+        </div> : null}
+        <div style={{ position: 'relative', display: 'flex', flex: 1, minHeight: 0 }}>
+        <ThreadPrimitive.Viewport className="wb-scroll wb-aui-viewport aui-viewport" autoScroll turnAnchor="bottom" scrollToBottomOnRunStart={false}>
+          <div className={activeId ? 'wb-thread' : 'wb-landing'}>
+            {activeId && !snapshot ? <div className="wb-blank">{state.error ? <div role="alert">{errorText(state.error)}
+              <button type="button" onClick={store.reconnect}>{t('workbench.loadRetry')}</button></div> : <Spinner />}</div> : <>
+              {!activeId ? <h1 className="wb-landing-title">{t('workbench.new')}</h1> : null}
+              {projected.length ? <ConversationThread messages={projected} tools={snapshot?.tools ?? []} pendingCallId={pending?.id} paused={state.connection !== 'connected'}
+                onShowQuestion={() => setQuestionReveal((value) => value + 1)}
+                onOpenPage={(reference) => void openPageReference(reference)} onRate={(id, value) => void rate(id, value)}
+                onReuse={() => composerRef.current?.focus()} onQuote={inFlight || state.busy ? undefined : (message) => {
+                  runtime.thread.composer.setQuote({ messageId: message.id, text: message.content })
+                  composerRef.current?.focus()
+                }} />
+                : activeId && !starters.length ? <p className="wb-hint">{t('workbench.placeholder')}</p> : null}
+              {!inFlight && !state.busy && !state.submission && suggestions.length ? <div className="wb-starters">
+                <ThreadPrimitive.Suggestions>{() => <SuggestionPrimitive.Trigger send={false} clearComposer className="wb-starter"
+                  onClick={() => composerRef.current?.focus()}><SuggestionPrimitive.Title /></SuggestionPrimitive.Trigger>}</ThreadPrimitive.Suggestions>
+              </div> : null}
+              {running ? <div className="wb-stream-status" data-state={turn?.status} role="status" aria-live="polite">
+                <span className="wb-stream-marker" aria-hidden="true"><span /><span /><span /></span>
+                <span>{state.connection !== 'connected' ? t('workbench.streamPaused') : turn?.status === 'queued'
+                  ? snapshot?.tools.some((tool) => tool.turnId === turn.id && tool.name === 'ask_user' && tool.status === 'ok')
+                    ? t('workbench.questionResume') : t('workbench.waitingExecution')
+                  : emptyTurn ? t('workbench.working') : t('workbench.streamGenerating')}</span>
+              </div> : null}
+              {turn && ['failed', 'cancelled', 'interrupted'].includes(turn.status) ? <p className="wb-turn-state aui-turn-status" data-state={turn.status} role="status">
+                {turn.status === 'cancelled' ? t('workbench.executionCancelled') : turn.status === 'interrupted' ? t('workbench.executionInterrupted') : turn.errorMessage || t('workbench.executionFailed')}
+              </p> : null}
+              {!activeId ? <div className="wb-composer-band">{composer}</div> : null}
+            </>}
+          </div>
+          <ThreadPrimitive.ScrollToBottom className="wb-scroll-to-bottom" aria-label={t('workbench.scrollToBottom')} title={t('workbench.scrollToBottom')}>
+            <ChevronDownIcon size={16} />
+          </ThreadPrimitive.ScrollToBottom>
+        </ThreadPrimitive.Viewport>
+        </div>
+        <SelectionToolbarPrimitive.Root className="wb-selection-toolbar" role="toolbar" aria-label={t('workbench.quoteSelection')}>
+          <SelectionToolbarPrimitive.Quote className="wb-selection-quote" onClick={() => composerRef.current?.focus()}>{t('workbench.quoteSelection')}</SelectionToolbarPrimitive.Quote>
+        </SelectionToolbarPrimitive.Root>
+        {pending ? <QuestionPanel key={`${pending.id}:${pending.version}`} scope={scope} question={pending} reveal={questionReveal} cancelling={stopping || Boolean(turn?.cancelRequestedAt)}
+          busy={questionBlock !== null} phase={questionPhase}
+          request={state.interaction} error={state.requestError ? errorText(state.requestError) : undefined}
+          onAnswer={(answer) => void respond(pending, 'answer', answer)} onSkip={() => void respond(pending, 'skip')}
+          onRetry={retryable ? () => {
+            const request = store.getState().interaction
+            if (request && interactionMatchesQuestion(request, pending)) void respond(pending, request.action, request.content)
+          } : undefined}
+          onReconnect={state.connection !== 'connected' || !isVersionedQuestion(pending) || state.requestError ? store.reconnect : undefined}
+          onCancel={!stopping && !turn?.cancelRequestedAt ? () => void stop() : undefined} /> : null}
+        {activeId ? <div className="wb-composer-band" hidden={Boolean(pending)}>{composer}</div> : null}
+      </ThreadPrimitive.Root>
+      {artifactOnly ? <section className="aui-artifact-route">
+        <button type="button" className="wb-option-reopen" onClick={artifacts.close}>{t('workbench.backToConversation')}</button>
+        {artifactRoute ? <ArtifactBody documentId={artifactRoute} loading={documents.isPending}
+          known={pages.some((page) => page.id === artifactRoute)} error={documents.error} />
+          : <PagePicker pages={pages} loading={documents.isPending} onPick={openArtifact} />}
+      </section> : null}
+    </WorkPane>
+    <ScratchpadDialog open={scratchOpen} onClose={() => setScratchOpen(false)} conversationId={activeId} initialScope={scratchScope} />
+    {artifacts.open && !narrow ? <>
+      <div className="wb-resize" role="separator" aria-orientation="vertical" aria-label={t('workbench.resizeArtifacts')} tabIndex={0}
+        onPointerDown={artifacts.resize} onKeyDown={(event) => {
+          const step = event.key === 'ArrowLeft' ? 24 : event.key === 'ArrowRight' ? -24 : 0
+          if (step) { event.preventDefault(); artifacts.resizeKey(step) }
+        }} />
+      <ArtifactsPanel width={artifacts.width} expanded={artifactsExpanded} tabs={strip} activeId={openTab?.id ?? null}
+        onActivate={artifacts.setActiveTab} onCloseTab={closeTab} onNewTab={newTab} onToggleExpanded={() => setArtifactsExpanded(!artifactsExpanded)} onClose={artifacts.close}
+        onOpenFull={openTab?.docId ? () => navigate(space.href(`/doc/${encodeURIComponent(openTab.docId!)}`)) : undefined}>
+        {openTab?.docId ? <ArtifactBody documentId={openTab.docId} loading={documents.isPending}
+          known={pages.some((page) => page.id === openTab.docId)} error={documents.error} />
+          : <PagePicker pages={pages} loading={documents.isPending} onPick={openArtifact} />}
+      </ArtifactsPanel>
+    </> : null}
+  </AssistantRuntimeProvider>
 }
 
-// The tabs beside a conversation survive a reload: what somebody was working on is not a transient,
-// and neither is which of the things they had open they were looking at.
-//
-// The value used to be a single slug. It is read as one when it does not parse as this shape, so a
-// browser that was open before tabs existed still finds its page.
-const ARTIFACT_KEY = 'facetivo.artifact'
-
-// What a tab holds on this side: a page, or nothing yet. The panel is handed a label instead,
-// because the strip should not have to know that a tab is a page.
-interface OpenTab {
-  id: string
-  // The page's id, which is what a URL and the document API take. Absent is a tab with nothing in
-  // it yet.
-  docId: string | null
+function readStorage(storage: Storage, key: string): string {
+  try { return storage.getItem(key) ?? '' } catch { return '' }
 }
-
-interface ArtifactState {
-  tabs: OpenTab[]
-  active: string | null
-}
-
-function restoreArtifacts(): ArtifactState {
-  try {
-    const stored = localStorage.getItem(ARTIFACT_KEY)
-    if (!stored) return { tabs: [], active: null }
-    // A tab stored before ids were the address held a slug, which no longer resolves on its own.
-    // The tree can open that page again; guessing here would open the wrong one in another home.
-    if (!stored.startsWith('{')) return { tabs: [], active: null }
-    const state = JSON.parse(stored) as Partial<ArtifactState>
-    const tabs = Array.isArray(state.tabs)
-      ? state.tabs.filter(
-          (tab): tab is OpenTab =>
-            Boolean(tab) && typeof tab.id === 'string' && 'docId' in (tab as OpenTab),
-        )
-      : []
-    const active = tabs.some((tab) => tab.id === state.active) ? (state.active ?? null) : null
-    return { tabs, active: active ?? tabs[0]?.id ?? null }
-  } catch {
-    return { tabs: [], active: null }
-  }
-}
-
-function rememberArtifacts(tabs: OpenTab[], active: string | null): void {
-  try {
-    if (tabs.length === 0) localStorage.removeItem(ARTIFACT_KEY)
-    else localStorage.setItem(ARTIFACT_KEY, JSON.stringify({ tabs, active }))
-  } catch {
-    // A browser that refuses storage simply forgets; nothing here is a source of truth.
-  }
-}
-
-// The page tools that change a page, as opposed to the ones that only look at one.
-const WRITES = new Set(['document_write', 'document_edit', 'document_insert'])
-
-/** The slug a write answered with. A page created by a run was called without one. */
-function writtenPage(content: string): string | null {
-  try {
-    const payload = JSON.parse(content) as { slug?: unknown }
-    return typeof payload.slug === 'string' && payload.slug ? payload.slug : null
-  } catch {
-    return null
-  }
+function writeStorage(storage: Storage, key: string, value: string) {
+  try { if (value) storage.setItem(key, value); else storage.removeItem(key) } catch {}
 }

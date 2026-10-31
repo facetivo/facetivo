@@ -46,6 +46,7 @@ export function App() {
         >
           {/* A conversation has an address: reloading, bookmarking and going Back all work. */}
           <Route index element={<ChatPage />} />
+          <Route path="history" element={<ChatPage />} />
           <Route path="c/:conversationId" element={<ChatPage />} />
           {/* A page has an address too, and the tree beside it is the same sidebar. */}
           <Route path="doc" element={<DocsPage />} />
