@@ -258,7 +258,7 @@ func TestRender(t *testing.T) {
 			Select:    []Selection{selection("o.x", "x")},
 			From:      base,
 			FromAlias: "o",
-			Join:      &Join{Right: &right, Alias: "c", Kind: domain.JoinInner, On: "o.id = c.id"},
+			Joins:     []Join{{Right: &right, Alias: "c", Kind: domain.JoinInner, On: "o.id = c.id"}},
 		}, postgres)
 		if err != nil {
 			t.Fatal(err)
@@ -273,32 +273,165 @@ func TestRender(t *testing.T) {
 	t.Run("a joined answer that cannot be written", func(t *testing.T) {
 		right := Asked{From: base}
 		if _, err := Render(Asked{Select: []Selection{selection("x", "x")}, From: base,
-			Join: &Join{Right: &right, Alias: "c"}}, postgres); err == nil {
+			Joins: []Join{{Right: &right, Alias: "c"}}}, postgres); err == nil {
 			t.Error("a join onto nothing was written")
 		}
 	})
 }
 
-// TestFunctionTable pins the invariants the resolver relies on rather than the list itself: every
-// name is classified with a type the platform knows, and a fold says whether it needs a quantity.
-func TestFunctionTable(t *testing.T) {
-	if len(Functions()) == 0 {
-		t.Fatal("no functions at all")
+func TestRenderJoinSources(t *testing.T) {
+	for engine, one := range engines(t) {
+		t.Run(string(engine), func(t *testing.T) {
+			q := one.Quote
+			bare := Base{Schema: "public", Table: "customers"}
+			sqlBase := Base{SQL: " SELECT id FROM customers; "}
+			derived := Asked{
+				Select: []Selection{{Expression: "id", Alias: "id"}},
+				From:   Base{Table: "customers"},
+				Where:  []string{"active = true"},
+			}
+			last := Base{Table: "profiles"}
+			prefix := "SELECT o.id AS " + q("id") + " FROM " + q("orders") + " AS " + q("o")
+			bareSQL := q("public") + "." + q("customers") + " AS " + q("c")
+			settings := ""
+			if one.Name == "clickhouse" {
+				settings = " SETTINGS prefer_column_name_to_alias = 1"
+			}
+			derivedSQL := "(SELECT id AS " + q("id") + " FROM " + q("customers") +
+				" WHERE active = true" + settings + ") AS " + q("r")
+			cases := []struct {
+				name  string
+				joins []Join
+				want  string
+			}{
+				{
+					name:  "裸 table JOIN 不包 SELECT 或分组",
+					joins: []Join{{Base: &bare, Alias: "c", Kind: domain.JoinInner, On: "o.id = c.id"}},
+					want:  prefix + " INNER JOIN " + bareSQL + " ON o.id = c.id",
+				},
+				{
+					name:  "裸 SQL dataset 使用 baseOf 并默认 LEFT",
+					joins: []Join{{Base: &sqlBase, Alias: "c", On: "o.id = c.id"}},
+					want:  prefix + " LEFT JOIN (SELECT id FROM customers) AS " + q("c") + " ON o.id = c.id",
+				},
+				{
+					name:  "派生查询保留 WHERE 且不自动分组",
+					joins: []Join{{Right: &derived, Alias: "r", Kind: domain.JoinInner, On: "o.id = r.id"}},
+					want:  prefix + " INNER JOIN " + derivedSQL + " ON o.id = r.id",
+				},
+				{
+					name:  "裸 CROSS JOIN 没有 ON",
+					joins: []Join{{Base: &bare, Alias: "c", Kind: domain.JoinCross}},
+					want:  prefix + " CROSS JOIN " + bareSQL,
+				},
+				{
+					name:  "派生 CROSS JOIN 没有 ON",
+					joins: []Join{{Right: &derived, Alias: "r", Kind: domain.JoinCross}},
+					want:  prefix + " CROSS JOIN " + derivedSQL,
+				},
+				{
+					name: "多个 bare 和 derived JOIN 按输入次序且可引用前一个",
+					joins: []Join{
+						{Base: &bare, Alias: "c", Kind: domain.JoinInner, On: "o.id = c.id"},
+						{Right: &derived, Alias: "r", Kind: domain.JoinLeft, On: "c.id = r.id"},
+						{Base: &last, Alias: "p", Kind: domain.JoinInner, On: "r.id = p.id"},
+					},
+					want: prefix + " INNER JOIN " + bareSQL + " ON o.id = c.id LEFT JOIN " + derivedSQL +
+						" ON c.id = r.id INNER JOIN " + q("profiles") + " AS " + q("p") + " ON r.id = p.id",
+				},
+			}
+			for _, test := range cases {
+				t.Run(test.name, func(t *testing.T) {
+					got, err := Render(Asked{
+						Select:    []Selection{{Expression: "o.id", Alias: "id"}},
+						From:      Base{Table: "orders"},
+						FromAlias: "o",
+						Joins:     test.joins,
+					}, one)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got != test.want+settings {
+						t.Errorf("got\n  %s\nwant\n  %s", got, test.want+settings)
+					}
+				})
+			}
+		})
 	}
-	for _, name := range Functions() {
-		declared, ok := Lookup(name)
-		if !ok {
-			t.Fatalf("%q is listed but not known", name)
+}
+
+func TestRenderRejectsInvalidJoinSources(t *testing.T) {
+	base := Base{Table: "customers"}
+	right := Asked{Select: []Selection{{Expression: "id", Alias: "id"}}, From: base}
+	cases := []struct {
+		name string
+		join Join
+	}{
+		{"Base 和 Right 都为空", Join{Alias: "c"}},
+		{"Base 和 Right 同时存在", Join{Base: &base, Right: &right, Alias: "c"}},
+		{"裸来源 table 非法", Join{Base: &Base{Table: "customers; SELECT 1"}, Alias: "c"}},
+		{"裸来源 schema 非法", Join{Base: &Base{Schema: "a.b", Table: "customers"}, Alias: "c"}},
+		{"裸来源无 table 或 SQL", Join{Base: &Base{}, Alias: "c"}},
+		{"派生查询无选择", Join{Right: &Asked{From: base}, Alias: "c"}},
+	}
+	for engine, one := range engines(t) {
+		for _, test := range cases {
+			t.Run(string(engine)+"/"+test.name, func(t *testing.T) {
+				got, err := Render(Asked{
+					Select: []Selection{{Expression: "id", Alias: "id"}},
+					From:   Base{Table: "orders"},
+					Joins:  []Join{test.join},
+				}, one)
+				if err == nil || got != "" {
+					t.Errorf("Render = %q, %v，期望拒绝", got, err)
+				}
+			})
 		}
-		if !datasource.KnownType(declared.Returns) {
-			t.Errorf("%s returns %q, which is not a classification", name, declared.Returns)
+	}
+}
+
+func TestCommonFunctionTranslations(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"count", nil, "count(*)"},
+		{"count", []string{"x"}, "count(x)"},
+		{"count_distinct", []string{"x"}, "count(distinct x)"},
+		{"sum", []string{"x"}, "sum(x)"},
+		{"avg", []string{"x"}, "avg(x)"},
+		{"min", []string{"x"}, "min(x)"},
+		{"max", []string{"x"}, "max(x)"},
+		{"upper", []string{"x"}, "upper(x)"},
+		{"lower", []string{"x"}, "lower(x)"},
+		{"trim", []string{"x"}, "trim(x)"},
+		{"length", []string{"x"}, "length(x)"},
+		{"abs", []string{"x"}, "abs(x)"},
+		{"round", []string{"x", "2"}, "round(x, 2)"},
+		{"substr", []string{"x", "1", "3"}, "substr(x, 1, 3)"},
+		{"concat", []string{"x"}, "concat(x)"},
+		{"concat", []string{"x", "y", "z"}, "concat(x, y, z)"},
+		{"coalesce", []string{"x", "y"}, "coalesce(x, y)"},
+		{"coalesce", []string{"x", "y", "z"}, "coalesce(x, y, z)"},
+	}
+	for _, test := range cases {
+		if got, ok := standardCall(test.name, test.args); !ok || got != test.want {
+			t.Errorf("standardCall(%s, %v) = %q, %v; want %q", test.name, test.args, got, ok, test.want)
 		}
-		if declared.Counts && !declared.Aggregates {
-			t.Errorf("%s counts but does not fold", name)
-		}
-		if (name == "count" || name == "count_distinct") != declared.Counts {
-			t.Errorf("%s: Counting is %v; the two that count are `count` and `count_distinct`",
-				name, declared.Counts)
+		for engine, one := range engines(t) {
+			want := test.want
+			if engine == datasource.ClickHouse {
+				switch test.name {
+				case "count_distinct":
+					want = "uniqExact(x)"
+				case "substr":
+					want = "substring(x, 1, 3)"
+				}
+			}
+			if got, ok := one.Call(test.name, test.args, nil); !ok || got != want {
+				t.Errorf("%s: Call(%s, %v) = %q, %v; want %q", engine, test.name, test.args, got, ok, want)
+			}
 		}
 	}
 }
@@ -375,31 +508,107 @@ func TestEveryEngineReadsEveryGrain(t *testing.T) {
 	}
 }
 
-// TestEveryEngineWritesEveryFunction is the other half: a name on the function table either gets
-// written or is declined, and neither is a panic.
-func TestEveryEngineWritesEveryFunction(t *testing.T) {
-	for engine, one := range engines(t) {
-		for _, name := range Functions() {
-			declared, ok := Lookup(name)
-			if !ok {
-				t.Fatalf("%q is listed but not known", name)
+func TestCollectionFunctionTranslations(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		ch   string
+	}{
+		{"bitmap_union", []string{"state"}, "groupBitmapMergeState(state)"},
+		{"bitmap_and", []string{"a", "b"}, "bitmapAnd(a, b)"},
+		{"bitmap_or", []string{"a", "b"}, "bitmapOr(a, b)"},
+		{"bitmap_andnot", []string{"a", "b"}, "bitmapAndnot(a, b)"},
+		{"bitmap_xor", []string{"a", "b"}, "bitmapXor(a, b)"},
+		{"bitmap_count", []string{"state"}, "bitmapCardinality(state)"},
+		{"bitmap_contains", []string{"state", "42"}, "bitmapContains(state, 42)"},
+		{"hll_union", []string{"state"}, ""},
+		{"hll_cardinality", []string{"state"}, ""},
+		{"array_contains", []string{"members", "42"}, "has(members, 42)"},
+	}
+	for _, test := range cases {
+		if got, ok := standardCall(test.name, test.args); ok || got != "" {
+			t.Errorf("standardCall 放行了集合函数 %s: %q, %v", test.name, got, ok)
+		}
+		for engine, one := range engines(t) {
+			var want string
+			switch engine {
+			case datasource.StarRocks, datasource.Doris:
+				want = test.name + "(" + strings.Join(test.args, ", ") + ")"
+			case datasource.ClickHouse:
+				want = test.ch
+			case datasource.PostgreSQL:
+				if test.name == "array_contains" {
+					want = "42 = ANY(members)"
+				}
 			}
-			count := declared.Arity
-			if count < 0 {
-				count = 2
+			if got, ok := one.Call(test.name, test.args, nil); ok != (want != "") || got != want {
+				t.Errorf("%s: %s = %q, %v; want %q", engine, test.name, got, ok, want)
 			}
-			args := make([]string, count)
-			types := make([]string, count)
-			for at := range args {
-				args[at] = "x" + string(rune('a'+at))
-				types[at] = datasource.TypeText
+		}
+	}
+}
+
+func TestClickHouseBitmapUnionKeepsState(t *testing.T) {
+	union, ok := clickHouse.Call("bitmap_union", []string{"stored_bitmap"}, []string{datasource.TypeBitmap})
+	if !ok || union != "groupBitmapMergeState(stored_bitmap)" {
+		t.Fatalf("bitmap_union = %q, %v", union, ok)
+	}
+	got, ok := clickHouse.Call("bitmap_count", []string{union}, []string{datasource.TypeBitmap})
+	if !ok || got != "bitmapCardinality(groupBitmapMergeState(stored_bitmap))" {
+		t.Errorf("合并状态再计数 = %q, %v", got, ok)
+	}
+}
+
+func TestCallsRejectUnknownAndNativeFunctions(t *testing.T) {
+	for _, name := range []string{
+		"", "nonesuch", "contains", "SUM", "date_trunc", "approx_percentile", "percentile_cont",
+		"quantileExact", "uniqExact", "groupBitmap", "groupBitmapMergeState", "bitmapAnd",
+		"bitmap_build", "hll_hash", "uniqState", "has", "sleep", "sum); SELECT 1 --",
+	} {
+		args := []string{"a", "b"}
+		if got, ok := standardCall(name, args); ok || got != "" {
+			t.Errorf("standardCall(%q) = %q, %v，期望拒绝", name, got, ok)
+		}
+		for engine, one := range engines(t) {
+			if got, ok := one.Call(name, args, nil); ok || got != "" {
+				t.Errorf("%s: Call(%q) = %q, %v，期望拒绝", engine, name, got, ok)
 			}
-			written, ok := one.Call(name, args, types)
-			if ok && written == "" {
-				t.Errorf("%s: %s wrote nothing at all", engine, name)
-			}
-			if !ok && written != "" {
-				t.Errorf("%s: %s declined and wrote %q anyway", engine, name, written)
+		}
+	}
+	if got, ok := standardCall("percentile", []string{"x", "0.9"}); ok || got != "" {
+		t.Errorf("通用翻译放行了 percentile: %q, %v", got, ok)
+	}
+}
+
+func TestCallsRejectInvalidArgumentCounts(t *testing.T) {
+	cases := []struct {
+		names  []string
+		counts []int
+	}{
+		{[]string{"upper", "lower", "trim", "length", "abs", "sum", "avg", "min", "max",
+			"count_distinct", "bitmap_union", "bitmap_count", "hll_union", "hll_cardinality"}, []int{0, 2, 3}},
+		{[]string{"round", "percentile", "bitmap_and", "bitmap_or", "bitmap_andnot", "bitmap_xor",
+			"bitmap_contains", "array_contains"}, []int{0, 1, 3}},
+		{[]string{"substr"}, []int{0, 1, 2, 4}},
+		{[]string{"count"}, []int{2, 3}},
+		{[]string{"concat"}, []int{0}},
+		{[]string{"coalesce"}, []int{0, 1}},
+	}
+	for _, test := range cases {
+		for _, name := range test.names {
+			for _, count := range test.counts {
+				args := make([]string, count)
+				for i := range args {
+					args[i] = "x"
+				}
+				if got, ok := standardCall(name, args); ok || got != "" {
+					t.Errorf("standardCall(%s, %v) = %q, %v，期望拒绝", name, args, got, ok)
+				}
+				for engine, one := range engines(t) {
+					if got, ok := one.Call(name, args, nil); ok || got != "" {
+						t.Errorf("%s: Call(%s, %v) = %q, %v，期望拒绝", engine, name, args, got, ok)
+					}
+				}
 			}
 		}
 	}
@@ -442,6 +651,34 @@ func TestDecliningIsAnAnswer(t *testing.T) {
 		// without one there is nothing to choose between a bitmap, an array and a table.
 		if got, ok := one.Call("contains", []string{"a", "b"}, nil); ok {
 			t.Errorf("%s wrote a membership without knowing the set: %q", engine, got)
+		}
+	}
+}
+
+// A percentile is the clearest case of one name and four answers: PostgreSQL wants the share inside
+// `WITHIN GROUP`, StarRocks takes it as a second argument, ClickHouse as a parametric aggregate, and
+// MySQL has no answer and says so rather than approximating. Pinning all four here is the point —
+// "percentile(x, 0.99)" is what a statement says, and none of these is what a statement says.
+func TestPercentile(t *testing.T) {
+	want := map[datasource.Engine]string{
+		datasource.PostgreSQL: "percentile_cont(0.99) WITHIN GROUP (ORDER BY x)",
+		// StarRocks and Doris answer the same way here, and they are separate entries rather than one
+		// shared one: agreeing today is not the same as being the same engine.
+		datasource.StarRocks:  "approx_percentile(x, 0.99)",
+		datasource.Doris:      "approx_percentile(x, 0.99)",
+		datasource.ClickHouse: "quantileExact(0.99)(x)",
+	}
+	for engine, one := range engines(t) {
+		got, ok := one.Call("percentile", []string{"x", "0.99"},
+			[]string{datasource.TypeNumber, datasource.TypeNumber})
+		if expected, known := want[engine]; known {
+			if !ok || got != expected {
+				t.Errorf("%s: percentile = %q, %v; want %q", engine, got, ok, expected)
+			}
+			continue
+		}
+		if ok {
+			t.Errorf("%s wrote a percentile it has no answer for: %q", engine, got)
 		}
 	}
 }

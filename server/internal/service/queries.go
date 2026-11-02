@@ -36,7 +36,7 @@ const (
 	sourceUser   = "user"
 )
 
-// Query runs one statement against one data source, and records that it happened.
+// Query 执行并记录裸 SQL；connect 在打开连接前检查数据源管理能力及 grant。
 //
 // The record is written first, so a query that never finishes is still accounted for; the result
 // is handed back and not stored. Both halves of that are the same decision: the platform keeps
@@ -53,24 +53,26 @@ func (s *DataSourceService) Query(ctx context.Context, actor *domain.User, conve
 	})
 }
 
-// QueryAsDataset runs a statement a dataset wrote, for somebody who may ask that dataset.
-//
-// The same connection, the same record, the same refusal when the engine will not run it — what it
-// does not require is the capability to write SQL of one's own. That capability is the tool surface:
-// a person who may ask a described table and not open the connection is exactly who a semantic layer
-// is for.
-//
-// The wall clock is the dataset's own when it set one: a table that takes four minutes and a table
-// that takes forty milliseconds cannot share a single number without one of them being wrong.
-func (s *DataSourceService) QueryAsDataset(ctx context.Context, actor *domain.User,
-	slug, statement string, item *domain.Dataset) (*domain.QueryResult, error) {
-	opened, db, err := s.open(ctx, actor, slug)
+// Only the checked plan can enter the dataset execution path; arbitrary SQL must use Query.
+func (s *DataSourceService) queryChecked(ctx context.Context, actor *domain.User,
+	plan *askedQuestion) (*domain.QueryResult, error) {
+	if actor == nil || plan == nil || plan.source == nil || plan.dataset == nil || plan.read == nil {
+		return nil, httpx.NewError(http.StatusForbidden, "unchecked_query", "A dataset query needs a checked plan.")
+	}
+	statement, err := plan.statement()
 	if err != nil {
 		return nil, err
 	}
+	opened, db, err := s.open(ctx, actor, plan.source.Slug)
+	if err != nil {
+		return nil, err
+	}
+	if opened.ID != plan.source.ID || opened.Version != plan.source.Version {
+		return nil, httpx.NewError(http.StatusConflict, "query_binding_changed", "The connection changed after this query was checked; ask again.")
+	}
 	return s.execute(ctx, actor, "", sourceDataset, opened, db, statement, datasource.Limits{
 		MaxRows: queryRows,
-		Timeout: timeoutOf(item),
+		Timeout: timeoutOf(plan.dataset),
 	})
 }
 
@@ -214,7 +216,32 @@ func text(value any) string {
 // who are already trusted with the connection — which is the one thing it exists to avoid.
 func (s *DataSourceService) connect(ctx context.Context, actor *domain.User,
 	slug string) (*domain.DataSource, *sql.DB, error) {
-	return s.openConnection(ctx, actor, slug, true)
+	if actor == nil {
+		return nil, nil, httpx.ErrForbidden
+	}
+	if err := requireCapability(ctx, s.store, actor, domain.PermDataSourcesUpdate); err != nil {
+		return nil, nil, err
+	}
+	return s.openConnection(ctx, personOf(actor), slug, true)
+}
+
+// principal is the side a grant is checked against: a person, or a group.
+type principal struct {
+	kind string
+	id   string
+}
+
+func personOf(actor *domain.User) principal {
+	return principal{kind: string(domain.PrincipalUser), id: actor.ID}
+}
+
+// ownerOf is the side a dataset belongs to: its group when it has one, otherwise the person who
+// made it. A connection's grant is checked against this side when a dataset is bound to it.
+func ownerOf(groupID, createdBy string) principal {
+	if groupID != "" {
+		return principal{kind: string(domain.PrincipalGroup), id: groupID}
+	}
+	return principal{kind: string(domain.PrincipalUser), id: createdBy}
 }
 
 // open resolves a connection for somebody asking through a dataset: switched on, and nothing else.
@@ -225,21 +252,32 @@ func (s *DataSourceService) connect(ctx context.Context, actor *domain.User,
 // is the narrower thing, so a person granted it does not need the connection's list as well — asking
 // for both would mean the semantic layer could only be handed to people already trusted with the
 // whole connection, which is the one thing it exists to avoid.
+//
+// The connection is judged once, when the dataset is made or repointed: whether its owner may read
+// that connection at all. Reading the dataset never asks again — the dataset is the door.
 func (s *DataSourceService) open(ctx context.Context, actor *domain.User,
 	slug string) (*domain.DataSource, *sql.DB, error) {
-	return s.openConnection(ctx, actor, slug, false)
+	if actor == nil {
+		return nil, nil, httpx.ErrForbidden
+	}
+	return s.openConnection(ctx, personOf(actor), slug, false)
 }
 
 // openConnection is the one place a connection is opened. `granted` says whether the caller is
 // coming through the connection's own door — an ad-hoc statement, a schema read — and therefore owes
 // the connection's grant list; a dataset does not.
-func (s *DataSourceService) openConnection(ctx context.Context, actor *domain.User,
+func (s *DataSourceService) openConnection(ctx context.Context, who principal,
 	slug string, granted bool) (*domain.DataSource, *sql.DB, error) {
 	item, err := s.store.DataSourceBySlug(ctx, strings.TrimSpace(slug))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
+			// The hint lists what this person may reach; a group is not a reader, so it gets none.
+			hintFor := ""
+			if who.kind == string(domain.PrincipalUser) {
+				hintFor = who.id
+			}
 			return nil, nil, httpx.NewError(404, "datasource_not_found",
-				fmt.Sprintf("no data source named %q. Available: %s", slug, s.available(ctx, actor)))
+				fmt.Sprintf("no data source named %q. Available: %s", slug, s.available(ctx, hintFor)))
 		}
 		return nil, nil, err
 	}
@@ -248,7 +286,7 @@ func (s *DataSourceService) openConnection(ctx context.Context, actor *domain.Us
 			fmt.Sprintf("data source %q is turned off", item.Slug))
 	}
 	if granted && item.Restricted {
-		allowed, err := s.store.CanQueryDatasource(ctx, item.ID, actor.ID)
+		allowed, err := s.store.CanQueryDatasourceFor(ctx, item.ID, who.kind, who.id)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -359,8 +397,8 @@ func (s *DataSourceService) Reachable(ctx context.Context,
 
 // available is the list a wrong slug gets back. A model that guessed a name is one sentence away
 // from the right one, and making it read a schema to find out is a round trip it did not need.
-func (s *DataSourceService) available(ctx context.Context, actor *domain.User) string {
-	items, err := s.Reachable(ctx, actor)
+func (s *DataSourceService) available(ctx context.Context, userID string) string {
+	items, err := s.store.ReachableDataSources(ctx, userID)
 	if err != nil || len(items) == 0 {
 		return "none are configured"
 	}

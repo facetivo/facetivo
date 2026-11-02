@@ -2009,6 +2009,18 @@ select:focus-visible {
   cursor: not-allowed;
 }
 
+/* A menu of places, one of which you are already in: the check sits at the far end, away from the
+   names, which are what the reader is scanning. */
+.menu-item-check {
+  display: inline-flex;
+  margin-left: auto;
+  color: var(--cui-color-text-muted);
+}
+
+.menu-item-checked {
+  font-weight: 600;
+}
+
 /* A setting inside the menu: a label, then the options as one segmented control — one
    inset track, one raised chip for the current value. Separate bordered buttons read as
    three little commands instead of one choice. */

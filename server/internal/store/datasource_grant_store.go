@@ -128,3 +128,25 @@ func (s *Store) PrincipalsExist(ctx context.Context, users, groups []string) (bo
 	}
 	return haveUsers == len(users) && haveGroups == len(groups), nil
 }
+
+// CanQueryDatasourceFor answers the same question for a principal rather than a person: a group
+// holding the grant, or the person a dataset belongs to. A dataset is used by whoever was granted
+// it, so what has to hold the connection's grant is the side the dataset belongs to.
+func (s *Store) CanQueryDatasourceFor(ctx context.Context, datasourceID, principalType,
+	principalID string) (bool, error) {
+	if principalID == "" {
+		return false, nil
+	}
+	var allowed bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM datasource_grants g
+			WHERE g.datasource_id = $1
+			  AND g.principal_type = $2
+			  AND g.principal_id = $3
+		)`, datasourceID, principalType, principalID).Scan(&allowed)
+	if err != nil {
+		return false, fmt.Errorf("check data source grant: %w", err)
+	}
+	return allowed, nil
+}

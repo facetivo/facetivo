@@ -20,17 +20,29 @@ The flags are what the dataset says about a column, and each answers a different
 
 - **Temporal** — is a point in time.
 - **Filterable** — may a question carry a condition on it.
-- **Dimension** — may its own value appear in the result. Not "may I group by it": every column may
-  be grouped by, and that is a query's decision. The question is whether the value is an answer,
-  which an id or an amount is not.
-- **Aggregatable** — may a measure sum, count or average it.
+- **Dimension** — may its value be displayed, grouped or sorted. This applies at every query depth:
+  an internal projection does not grant permission to group by a restricted field.
+- **Aggregatable** — may an approved statistical operation consume it and release a statistic.
+- **Joinable** — may an ON condition use it to associate rows, including bitmap membership.
+
+These permissions are independent. A visible field is not automatically joinable, and a filterable
+field is not automatically joinable. Matching against another relation is a separate authorization
+from comparing against a value.
+
+An internal projection may transport any declared field in a dataset the reader can access. Its
+unreleased source declarations travel through every function, alias and nested query. Transport does
+not authorize consumption: the surrounding WHERE, ON, GROUP BY, ORDER BY or final SELECT checks the
+corresponding permission on every remaining source.
+
+A column that may not be shown is the ordinary case of a key — an id is not an answer and is what
+most joins are on — and a column that may be compared is not thereby a key.
 
 They are stored rather than inferred, because the type is the engine's opinion and these are the
 platform's: a numeric `status_code` is not a quantity, and a `varchar` date is still a date.
 
-A time implies the other three, and the platform says so rather than asking: a point in time is
-filtered by, shown raw and aggregated (min, max) as a matter of course. What varies between queries
-is the grain it is bucketed into, and that is chosen per query.
+A temporal column implies filterable, dimension and aggregatable; joinable remains an independent
+stored decision. What varies between queries is the grain it is bucketed into, and that is chosen
+per query.
 
 ## Time stored in something that is not a time
 
@@ -80,12 +92,28 @@ would be the mistake this section exists to prevent.
 
 ## Measures
 
-A measure aggregates: `SUM(amount * fx_rate)`, `COUNT(DISTINCT user_id)`. It is evaluated per group
-and its value is a number, so it has none of the four flags — a measure cannot be grouped by,
-filtered on as a dimension, or used as the column of another measure.
+A declared measure is an administrator-approved fixed expression: `SUM(amount * fx_rate)`,
+`COUNT(DISTINCT user_id)`, or `hll_cardinality(hll_union(h))`. It releases a numeric statistic and is
+used by name. It cannot be grouped or aggregated again in the same SQL level. Once projected into a
+subquery, its approved result is a row value of that relation and may be used by an outer query.
 
-The distinction in one line: a calculated column is a value per row and remains a column; a measure
-is a value per group and is an answer.
+Ad-hoc sum, average, minimum, maximum and percentile operations first check the statistical
+permission of their inputs. Only their own authorized sources are discharged; a sibling expression
+is not authorized merely because another part of the expression computes a statistic.
+
+Count with no argument reads no field. Direct count/count_distinct of a field retains the platform's
+explicit presence-counting allowance. Counting a computed expression requires its unreleased sources
+to be filterable; a CASE condition inside a statistic also requires filtering permission. These are
+authorization rules, not anonymity guarantees.
+
+Bitmap and HLL merging preserves source declarations. A bitmap returned by bitmap_union is still a
+restricted collection, not a released statistic. Its use in bitmap_contains under ON requires every
+source's joinable permission. Bitmap_count and hll_cardinality do not gain display permission from
+their numeric return type: their numeric output needs statistical permission or a declared measure.
+Opaque state values cannot be returned or grouped.
+
+The distinction in one line: a calculated column remains governed by its declaration; a measure is
+an explicitly approved statistical result.
 
 ## Two names, and they are not the same word
 
@@ -95,15 +123,16 @@ A column is called two things, and confusing them is how a platform ends up with
 | | Name | Label |
 | --- | --- | --- |
 | Example | `ordered_on`, `amount` | `下单日期`, `Revenue` |
-| Written by | a question, an expression, a `select` key | whoever describes the dataset |
+| Written by | a statement, a calculated column, a `select` alias | whoever describes the dataset |
 | Read by | the engine | a person looking at a table |
 | Per reader | no | yes |
 | Renameable | never — a query has to mean the same thing everywhere | freely, and per language |
 
-An answer carries **keys**, never labels: the SQL is written with the name, the result comes back
-under the name, and the label is applied when the answer is drawn. A key is a `select` entry's
-`key`, which defaults to the column's own name — so a question that selects a column writes no name
-at all, and one that computes a value (`sum(amount)`) has to say what the answer carries it under.
+An answer carries **names**, never labels: the statement is written with the name, the result comes
+back under the name, and the label is applied when the answer is drawn. A name is the select item's
+alias — a bare column keeps its own, and anything computed (`sum(amount)`) has to say what the answer
+carries it under with `as`. There is no second place for it to come from: the statement is the only
+thing that says what the answer holds.
 
 A label is a map keyed by interface language, the same set an agent's name is keyed by. A dataset
 also says which language its labels are written in (`default_locale`), and that is where a reader
@@ -120,15 +149,17 @@ An answer is drawn with labels only, so a description never reaches a chart. It 
 the editor, and a model through `dataset_describe` — which resolves it to **one** language, the
 dataset's default language, or whatever is written if that one is empty, because a model reads one.
 
-A header is resolved in three steps, nearest first:
+A header is resolved in two steps, nearest first:
 
 1. **The panel's own labels.** `{"labels": {"revenue": {"en": "Revenue", "zh": "收入"}}}` in a chart
-   fence. This is what a computed key has, and the only thing it can have: the dataset has no column
-   to ask.
-2. **The dataset's label** for the column or measure the key came from, in the reader's language,
-   then the dataset's content language.
-3. **The key itself.** Not a failure — `revenue` is a readable header — but the point at which
+   fence, with `defaultLocale` naming the language a label with no line in the reader's lands on.
+2. **The name itself.** Not a failure — `revenue` is a readable header — but the point at which
    nobody said anything.
+
+There used to be a step between them: the dataset's own label for the column the name came from. It is
+gone, and it went with the reason it existed. A panel holds a statement, not a dataset and a tree, so
+it has no column to look a name up from — and a header that came from somewhere other than the panel
+would be a second place saying what a column is called.
 
 A panel's `title` is written the same way: one line of text, or one per language.
 
@@ -137,9 +168,51 @@ catalogue entry: what an editor calls this table while looking for it among fort
 name is not printed over anybody's answer — a panel says what it is with its own title, and a
 column says what it is with its label.
 
+## Query boundary
+
+Ordinary readers submit platform SQL through dataset_ask, the HTTP ask endpoint, chart fences or the
+HTML page bridge. They share the same compiler. EXISTS and IN subqueries are refused; FROM subqueries
+and multiple JOINs are supported. JOINs preserve row multiplicity and never synthesize grouping or
+deduplication. Expressions preserve arithmetic precedence.
+
+### 可信访问上下文
+
+`dataset_list`、`dataset_describe` 与 `dataset_ask` 使用服务端会话 runtime 的同一个
+`GroupID`，工具参数不接受客户端指定群组。`dataset_describe` 复用 `Shape`，
+`dataset_ask` 调用 `AskSQLInGroup(ctx, actor, groupID, text)`。群组非空时，每次工具调用
+或直接调用群组查询/Shape 都先通过既有 `IsGroupMember` 验证 actor 是该群组成员；创建者、
+管理员和自定义角色都不能跳过这一步，成员身份也不代替既有数据集授权。
+
+空群组表示个人模式，只使用个人 grant；非空群组只使用该群组的 grant，不借用个人 grant。
+同一 SQL 的所有 FROM、JOIN 与嵌套来源按同一个作用域加载授权声明，星号展开、字段检查与
+执行复用该快照，不在绑定阶段重新退回个人模式。成员和数据集授权在每次调用读取缓存前
+重新检查，已有缓存不能代替授权。
+
+`AskSQL(ctx, actor, text)` 保留个人模式兼容入口。当前 HTTP ask 请求体仅接受 `sql`，
+HTTP shape 同样以个人模式读取；这两个入口尚未绑定服务端已验证的会话或 space 群组上下文。
+因此文档、图表或 HTML bridge 经当前 HTTP 接口取数时，即使页面属于群组 space，也仍按
+个人模式授权，只有群组 grant 的数据集可能返回 403。不能从 URL 的 group、页面归属或
+请求体中的未验证 group 推导查询身份，也不能静默回退借用另一作用域的授权；将来绑定
+群组取数必须先取得服务端已验证的会话/space 上下文，再显式调用群组入口。
+
+Only administrators or roles explicitly granted the corresponding management capabilities may
+submit raw data-source SQL, preview arbitrary sources, or create and change dataset declarations.
+An ordinary reader cannot approve a new measure or relabel a restricted field by creating a personal
+dataset. Connection grants remain an additional boundary for raw access.
+
+Checks run before every cache read. Cache identity includes the checked query, compiler version,
+connection identity/version and every dataset identity/version. Star expansion, authorization and
+compilation share one authorized declaration snapshot.
+
+The implemented checks prevent unauthorized value/field use through expression wrapping or nested
+aliases. Small-cohort inference, repeated-query differencing and timing/error side channels are not
+an anonymity guarantee provided by these field permissions. Regression tests check the implementation;
+they are not a proof of noninterference for unrestricted SQL.
+
 ## What it is not
 
 - Not a copy of the data. An answer is kept for as long as its lifetime says, but that is an
   answer, not the table.
 - Not a place where read-only is enforced. That is the connection's account; see `query.md`.
-- Not a table builder. It describes; `dataset_ask` writes the SQL, and a drawing reads the answer.
+- Not a table builder. It describes; `dataset_ask` runs the statement it is given, and a drawing reads
+  the answer.

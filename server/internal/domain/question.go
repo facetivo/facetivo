@@ -1,36 +1,23 @@
 package domain
 
-// Question is one question asked of a dataset, written as the syntax tree it is rather than as a
-// string to be parsed.
-//
-// The shape is DQL's: what to select, where the rows come from, what narrows them, what they are
-// grouped by, what narrows the groups, the order and the window. What is *not* here is any word
-// from the platform's own vocabulary — no dimension, no measure, no membership. Those are roles a
-// question plays, and a role is read off the tree rather than declared in it: a selection that
-// aggregates is a number, one that does not is a value, and an existence test is an `EXISTS` in
-// the `where`.
-//
-// A question never carries SQL text. Every node is a structure, so nothing is lexed, parsed or
-// trusted: a name is looked up in the dataset that declares it, a function in the dialect's table,
-// and a node the platform does not recognise is refused by kind rather than passed through. A
-// passthrough would be a hole in every rule built on top of this tree — including the one that says
-// which columns an answer is allowed to expose.
+// Question 是查询的结构化语法树，不接受 SQL 片段或用户自授的权限。
+// 编译器逐节点保留字段来源及管理员声明；SQL 聚合事实独立于字段授权。
+// FROM/JOIN 可读取裸数据集或派生查询，派生输出绑定完整分析结果而不是仅绑定类型。
+// EXISTS 和 IN 子查询不支持，未知函数或表达式必须拒绝。
 type Question struct {
 	// Select is what the answer carries, in the order it carries it. Each entry is an expression
 	// and the key it goes under; that key is what a group position, an order and a drawing point at.
 	Select []Select `json:"select" desc:"What the answer carries, in order. Each entry is an expression and the key it goes under."`
 	// From is where the rows come from: a dataset, or another question read as a subquery.
 	From Source `json:"from" desc:"Where the rows come from: a dataset, or a question nested under query."`
-	// Joins are answers looked up from this one. Each must contribute at most one row per row here,
-	// which is checked against the other question's grouping — a join that multiplied rows would
-	// multiply every measure over them, silently.
-	Joins []Join `json:"joins,omitempty" desc:"At most one: another answer, read alongside this one."`
+	// Joins 按用户给出的顺序和行数语义连接；不自动分组、去重或假定一对一。
+	Joins []Join `json:"joins,omitempty" desc:"依次连接的裸数据集或派生查询，不限制数量或自动分组。"`
 	// Where narrows rows. It may not contain an aggregate: what has not been aggregated yet cannot be
 	// compared as if it had been.
 	Where []Expr `json:"where,omitempty" desc:"Conditions on rows, combined with AND. It cannot hold an aggregate."`
 	// Group is which selections the rows are grouped by, by position in Select. A position must
 	// point at a selection that does not aggregate.
-	Group []int `json:"group,omitempty" desc:"Positions in select (1-based) the rows are grouped by. Every selection that does not aggregate has to be here as soon as the answer holds one that does."`
+	Group []int `json:"group,omitempty" desc:"分组的 SELECT 序号（从 1 开始）。不允许聚合或状态；分组查询中的普通行依赖必须由这些表达式覆盖，常量无需分组。"`
 	// Having narrows groups, and is the only place an aggregate may be compared.
 	Having []Expr `json:"having,omitempty" desc:"Conditions on groups, combined with AND. This is where a number is compared."`
 	Order  []Sort `json:"order,omitempty" desc:"How the answer is sorted."`
@@ -68,19 +55,19 @@ type Source struct {
 	Dataset string `json:"dataset,omitempty" desc:"The slug of the dataset, as dataset_list returned it."`
 	// A question inside a question is the same shape as this one, all the way down.
 	Query *Question `json:"query,omitempty" desc:"A question whose answer stands in for a table: the same object as this one, nested."`
-	As    string    `json:"as,omitempty" desc:"What this source is called. Leave it empty for a single source; it is required when there is a join, and when a nested question refers back to this one."`
+	As    string    `json:"as,omitempty" desc:"本层来源别名；单一来源可省略，有 JOIN 时必须指定。不支持向外层关联查找。"`
 }
 
 // Join is a second source read with this one, on a condition that answers whether a row here has
 // something to look up.
 type Join struct {
-	Source Source `json:"source" desc:"The answer to look up, written as a question."`
+	Source Source `json:"source" desc:"连接的裸数据集或派生查询。"`
 	// As is what the joined answer is called. It is required: an expression inside the joined answer
 	// says which source it means by this name, and a name the platform invented would be one a
 	// question could not have known to write.
-	As string `json:"as" desc:"Required. The name this answer is referred to by, from here and from inside it."`
+	As string `json:"as" desc:"必填：本层表达式引用该连接来源时使用的别名。派生查询有其自己的独立作用域。"`
 	// Kind is `left` (the default) or `inner`: what happens to a row here with nothing to look up.
-	Kind string `json:"kind,omitempty" enum:"left,inner" desc:"What happens to a row with nothing to look up: left keeps it, inner drops it."`
+	Kind string `json:"kind,omitempty" enum:"left,inner,cross" desc:"What happens to a row with nothing to look up: left keeps it, inner drops it; cross is every pair and has no condition."`
 	On   Expr   `json:"on" desc:"The condition that matches a row here with a row there."`
 }
 
@@ -95,7 +82,7 @@ type Sort struct {
 // closed set.
 type Expr struct {
 	// Kind is one of the constants below.
-	Kind string `json:"kind" enum:"column,literal,call,binary,unary,case,list,exists" desc:"Which kind of node this is. The fields below that matter follow from it."`
+	Kind string `json:"kind" enum:"column,literal,call,binary,unary,case,list" desc:"Which kind of node this is. The fields below that matter follow from it."`
 	// Name is a column or a measure of the source this expression names.
 	Name string `json:"name,omitempty" desc:"A column or a measure of the source this expression names."`
 	// From is which source the name belongs to: empty means this question's own, and anything else
@@ -108,17 +95,15 @@ type Expr struct {
 	// Type and Value are a literal: its classification, and the value written out.
 	Type  string `json:"type,omitempty" desc:"A literal's classification: text, number, boolean, date, time or datetime."`
 	Value string `json:"value,omitempty" desc:"The literal itself, written out. A number is written as digits, everything else as the text it is."`
-	// Fn is a function the dialect declares, and Op an operator; both carry their arguments in Args.
-	Fn   string `json:"fn,omitempty" enum:"sum,avg,min,max,count,count_distinct,percentile,contains,substr,upper,lower,trim,length,concat,coalesce,abs,round" desc:"The function, for a call."`
+	// Fn 是平台标准函数，编译器显式分析语义，方言只翻译；Op 为操作符。
+	Fn   string `json:"fn,omitempty" desc:"平台标准函数名；签名与权限由编译器检查。"`
 	Op   string `json:"op,omitempty" enum:"add,sub,mul,div,mod,eq,ne,gt,gte,lt,lte,and,or,not,in,not_in,like,is_null,is_not_null" desc:"The operator, for a binary or unary node."`
 	Args []Expr `json:"args,omitempty" desc:"The function's or operator's arguments."`
 	// Whens and Else are a `case`: a list of conditions and the value each answers with.
 	Whens []When `json:"whens,omitempty" desc:"The conditions of a case, in order."`
 	Else  *Expr  `json:"else,omitempty" desc:"What a case answers when no condition held."`
-	// Query is a subquery: the body of an `exists`, or the right-hand side of an `in`. Its names
-	// resolve in its own source first and then in the question around it, which is what makes a
-	// correlated condition — "belongs to a set this row's id is in" — expressible without a join.
-	Query *Question `json:"query,omitempty" desc:"The question a condition is asked of: the same object as this one, nested. Its names resolve in its own source first and then in the question around it."`
+	// Query 仅保留旧外部类型兼容；所有编译路径拒绝表达式子查询。
+	Query *Question `json:"query,omitempty" desc:"已废弃：表达式子查询不支持，请使用 FROM/JOIN。"`
 }
 
 // When is one arm of a `case`.
@@ -183,8 +168,7 @@ func Ops() []string {
 
 // ExprKinds is every kind of expression node, for the same reason.
 func ExprKinds() []string {
-	return []string{ExprColumn, ExprLiteral, ExprCall, ExprBinary, ExprUnary, ExprCase, ExprList,
-		ExprExists}
+	return []string{ExprColumn, ExprLiteral, ExprCall, ExprBinary, ExprUnary, ExprCase, ExprList}
 }
 
 // The grains a moment is read by. They round; they do not narrow and they do not format.
@@ -219,6 +203,10 @@ func IsGrain(grain string) bool {
 const (
 	JoinLeft  = "left"
 	JoinInner = "inner"
+	// JoinCross has no condition: every row here is paired with every row there. It is what a date
+	// spine times a list of channels is, and it is written down rather than inferred, which is the
+	// difference between a join that multiplies rows and a join that was meant to.
+	JoinCross = "cross"
 )
 
 // The grammar of a node, where a struct tag cannot state it: which fields exist follows from `kind`,
@@ -230,9 +218,8 @@ func (Expr) SchemaDef() map[string]any {
 	column := map[string]any{"type": "string", "description": "A column or measure of the source this node names."}
 	args := map[string]any{"type": "array", "items": map[string]any{"$ref": "#/$defs/expr"},
 		"description": "The operands: one column for an aggregate, two for a binary operator."}
-	// No enum: which functions exist is the engine's answer, not this package's, and a list written
-	// here would be a second answer that drifts from it.
-	fn := map[string]any{"type": "string", "description": "The function this call applies: sum, avg, min, max, count, count_distinct, percentile, and the string and number helpers the engine declares."}
+	// 静态说明不驱动授权；实际签名和语义由编译器显式分析，方言仅翻译。
+	fn := map[string]any{"type": "string", "description": "平台标准函数：sum, avg, min, max, count, count_distinct, percentile, substr, upper, lower, trim, length, concat, coalesce, abs, round, bitmap_union, bitmap_and, bitmap_or, bitmap_andnot, bitmap_xor, bitmap_count, bitmap_contains, hll_union, hll_cardinality, array_contains。"}
 	op := map[string]any{"type": "string", "enum": Ops(), "description": "The operator, for a binary or unary node."}
 	grain := map[string]any{"type": "string", "enum": Grains(), "description": "Read a time column at this grain."}
 	branch := func(kind string, properties map[string]any, required ...string) map[string]any {
@@ -241,7 +228,7 @@ func (Expr) SchemaDef() map[string]any {
 			"required": append(required, "kind"), "additionalProperties": false}
 	}
 	return map[string]any{"oneOf": []any{
-		branch("column", map[string]any{"name": column, "grain": grain}, "name"),
+		branch("column", map[string]any{"name": column, "grain": grain, "from": map[string]any{"type": "string", "description": "来源别名；空值表示本层主来源。"}}, "name"),
 		branch("literal", map[string]any{
 			"type":  map[string]any{"type": "string", "enum": []string{"text", "number", "boolean", "date", "time", "datetime"}},
 			"value": map[string]any{"type": "string", "description": "The literal itself, written out."},
@@ -249,8 +236,10 @@ func (Expr) SchemaDef() map[string]any {
 		branch("call", map[string]any{"fn": fn, "args": args}, "fn", "args"),
 		branch("binary", map[string]any{"op": op, "args": args}, "op", "args"),
 		branch("unary", map[string]any{"op": op, "args": args}, "op", "args"),
-		branch("case", map[string]any{"args": args}, "args"),
+		branch("case", map[string]any{
+			"whens": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "object", "properties": map[string]any{"cond": map[string]any{"$ref": "#/$defs/expr"}, "then": map[string]any{"$ref": "#/$defs/expr"}}, "required": []string{"cond", "then"}, "additionalProperties": false}},
+			"else":  map[string]any{"$ref": "#/$defs/expr"},
+		}, "whens"),
 		branch("list", map[string]any{"args": args}, "args"),
-		branch("exists", map[string]any{"args": args}, "args"),
 	}}
 }

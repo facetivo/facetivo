@@ -1,7 +1,5 @@
 package dialect
 
-import "github.com/facetivo/facetivo/server/internal/datasource"
-
 // postgres is the reference dialect, and it is a peer rather than a base: the round, the literal and
 // the comparisons it uses are the standard ones in this file, and what is left here is only what
 // Postgres alone says.
@@ -21,12 +19,19 @@ var postgres = Dialect{
 func pgCall(name string, args, types []string) (string, bool) {
 	switch name {
 	case "percentile":
-		return "percentile_cont(" + args[1] + ") WITHIN GROUP (ORDER BY " + args[0] + ")", true
-	case "contains":
-		if len(types) > 0 && types[0] == datasource.TypeArray {
-			return args[1] + " = ANY(" + args[0] + ")", true
+		if len(args) != 2 {
+			return "", false
 		}
-		// Postgres has no bitmap: a set that is not an array is a table, and a table is `exists`.
+		return "percentile_cont(" + args[1] + ") WITHIN GROUP (ORDER BY " + args[0] + ")", true
+	case "array_contains":
+		if len(args) != 2 {
+			return "", false
+		}
+		// An array is a list, and membership in one is a comparison against every element.
+		return args[1] + " = ANY(" + args[0] + ")", true
+	case "bitmap_union", "bitmap_and", "bitmap_or", "bitmap_andnot", "bitmap_xor",
+		"bitmap_count", "bitmap_contains", "hll_union", "hll_cardinality":
+		// Postgres has neither type: a set here is an array or a table, and both are asked differently.
 		return "", false
 	}
 	return standardCall(name, args)

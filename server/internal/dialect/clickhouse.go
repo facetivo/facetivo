@@ -47,32 +47,61 @@ var clickHouse = Dialect{
 		}
 		return chTrunc(expression, grain)
 	},
-	Literal: standardLiteral,
+	Literal: binaryStringLiteral,
 	Compare: standardCompare,
 	Quote:   quoteDouble,
 	Call:    clickHouseCall,
 }
 
-// clickHouseCall: `quantileExact` takes its fraction as a parameter *of the aggregate*, written
-// before the value; distinct is a function of its own; and a substring is spelled out.
+// clickHouseCall 翻译平台标准名称；bitmap 合并保留状态，HLL 不用不同语义近似。
 func clickHouseCall(name string, args, types []string) (string, bool) {
 	switch name {
 	case "count_distinct":
-		return "uniqExact(" + args[0] + ")", true
-	case "percentile":
-		return "quantileExact(" + args[1] + ")(" + args[0] + ")", true
-	case "substr":
-		return "substring(" + strings.Join(args, ", ") + ")", true
-	case "contains":
-		if len(types) == 0 {
+		if len(args) != 1 {
 			return "", false
 		}
-		switch types[0] {
-		case datasource.TypeBitmap:
-			return "bitmapContains(" + args[0] + ", " + args[1] + ")", true
-		case datasource.TypeArray:
-			return "has(" + args[0] + ", " + args[1] + ")", true
+		return "uniqExact(" + args[0] + ")", true
+	case "percentile":
+		if len(args) != 2 {
+			return "", false
 		}
+		return "quantileExact(" + args[1] + ")(" + args[0] + ")", true
+	case "substr":
+		if len(args) != 3 {
+			return "", false
+		}
+		return "substring(" + strings.Join(args, ", ") + ")", true
+	case "bitmap_union":
+		if len(args) != 1 {
+			return "", false
+		}
+		// 输入已经是 bitmap 状态；合并后仍是状态，而不是基数。
+		return "groupBitmapMergeState(" + args[0] + ")", true
+	case "bitmap_count":
+		if len(args) != 1 {
+			return "", false
+		}
+		return "bitmapCardinality(" + args[0] + ")", true
+	case "bitmap_and", "bitmap_or", "bitmap_xor", "bitmap_andnot", "bitmap_contains", "array_contains":
+		if len(args) != 2 {
+			return "", false
+		}
+		switch name {
+		case "bitmap_and":
+			name = "bitmapAnd"
+		case "bitmap_or":
+			name = "bitmapOr"
+		case "bitmap_xor":
+			name = "bitmapXor"
+		case "bitmap_andnot":
+			name = "bitmapAndnot"
+		case "bitmap_contains":
+			name = "bitmapContains"
+		case "array_contains":
+			name = "has"
+		}
+		return name + "(" + strings.Join(args, ", ") + ")", true
+	case "hll_union", "hll_cardinality":
 		return "", false
 	}
 	return standardCall(name, args)

@@ -19,7 +19,7 @@ func (a *API) handleListConversations(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	limit, _ := strconv.Atoi(query.Get("limit"))
 	items, next, err := a.conversations.List(r.Context(), actorFrom(r.Context()),
-		query.Get("cursor"), limit)
+		query.Get("cursor"), query.Get("group"), limit)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

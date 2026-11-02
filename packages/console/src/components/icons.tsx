@@ -39,6 +39,14 @@ export const UsersIcon = (props: IconProps) => (
   </Svg>
 )
 
+/** One person: a personal space, as opposed to the two people a group space draws. */
+export const UserIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="12" cy="8.2" r="3.6" />
+    <path d="M5.6 19.4c0-3.4 2.9-5.6 6.4-5.6s6.4 2.2 6.4 5.6" />
+  </Svg>
+)
+
 export const AccessIcon = (props: IconProps) => (
   <Svg {...props}>
     <circle cx="8.6" cy="12" r="3.4" />
@@ -226,6 +234,14 @@ export const PanelRightIcon = (props: IconProps) => (
   <Svg {...props}>
     <rect x="3" y="3" width="18" height="18" rx="2" />
     <path d="M15 3v18" />
+  </Svg>
+)
+
+/** The same frame, with the column on the other side: the switch that opens a page's list. */
+export const PanelLeftIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <path d="M9 3v18" />
   </Svg>
 )
 

@@ -2,7 +2,6 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import type { ReactNode, RefObject } from 'react'
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Menu } from '@console/components/ui'
-import { MenuIcon } from '@console/components/icons'
 import { Avatar } from '@console/components/ui'
 import { useAuth } from '@console/state/auth'
 import { useI18n } from '@console/i18n'
@@ -21,26 +20,34 @@ import {
   UsersIcon,
   WorkbenchIcon,
 } from '@console/components/icons'
+import { useSpace } from '../../state/space'
+import { SpaceSwitcher } from './SpaceSwitcher'
 
-// The shell is the furniture: the rail, the account menu, and the two measurements everything else
-// is laid out against. It knows which section the address points at — that is what a navigator
-// knows — and nothing about what any of them draw.
+// The shell is the furniture: the sidebar and the account menu. It knows which section the address
+// points at — that is what a navigator knows — and nothing about what any of them draw.
+//
+// There is one column of choices here, and it is the sidebar. A section's own list — conversations,
+// a tree, agents — belongs to that section's page, drawn beside its content or summoned by it: a
+// list that the shell swapped in and out on every click was a list nobody could form a habit around.
 interface ShellValue {
-  navCollapsed: boolean
-  toggleNav: () => void
+  /** The sidebar itself: names beside the icons, or icons alone. */
+  sidebarCollapsed: boolean
+  toggleSidebar: () => void
+  /** A screen too narrow to hold two columns: the sidebar stays, the labels go. */
   phone: boolean
-  navSheet: boolean
-  setNavSheet: (open: boolean) => void
-  setNavCollapsed: (collapsed: boolean) => void
+  /** A phone with the sidebar put away, to let the work have the whole screen. */
+  railHidden: boolean
+  showRail: () => void
   shellRef: RefObject<HTMLDivElement | null>
   navRef: RefObject<HTMLDivElement | null>
   shellWidth: number
-  navWidth: number
+  /** The sidebar's width as laid out, which is not a constant: it folds and unfolds. */
+  railWidth: number
   /** The artifacts column, widened to take the thread's place. Only a conversation has one. */
   artifactsExpanded: boolean
   setArtifactsExpanded: (expanded: boolean) => void
   /**
-   * A section with unsaved work asks the shell to let it answer first. The rail is outside every
+   * A section with unsaved work asks the shell to let it answer first. The sidebar is outside every
    * page, so a page cannot intercept a button it does not draw — this is how it can.
    */
   setLeaveGate: (gate: ((next: string) => boolean) | null) => void
@@ -48,31 +55,12 @@ interface ShellValue {
 
 const ShellContext = createContext<ShellValue | null>(null)
 
+type Section = 'chat' | 'docs' | 'presets' | 'datasets' | 'agents' | 'members' | 'connectors'
+
 export function useShell(): ShellValue {
   const value = useContext(ShellContext)
   if (!value) throw new Error('useShell must be used inside the shell')
   return value
-}
-
-/**
- * The way into the navigation on a phone, where the rail is not there. A page puts it in the header it
- * already has — there is no second bar: the header is the bar.
- */
-export function PhoneMenuButton({ floating = false }: { floating?: boolean }) {
-  const { t } = useI18n()
-  const { navSheet, setNavSheet, phone } = useShell()
-  if (!phone) return null
-  return (
-    <button
-      type="button"
-      className={floating ? 'wb-rail-btn wb-phone-menu' : 'wb-rail-btn'}
-      aria-label={t('workbench.expandNav')}
-      aria-expanded={navSheet}
-      onClick={() => setNavSheet(!navSheet)}
-    >
-      <MenuIcon size={18} />
-    </button>
-  )
 }
 
 /** Everything behind the door. One guard, in one place, instead of one per route. */
@@ -90,8 +78,15 @@ export function Shell() {
   const { locale, setLocale } = useI18n()
   const navigate = useNavigate()
   const location = useLocation()
+  const space = useSpace()
 
-  const [navCollapsed, setNavCollapsed] = useState(() => window.innerWidth < 768)
+  // Folded on arrival where a column of names would cost too much of the page: three columns need
+  // about 1180 to be worth drawing, and below that the sidebar gives up its names rather than its
+  // place. A phone arrives with it open — 52px of icons is the map of where you are — but it can be
+  // put away, which is the one thing a phone can do with it that a wider screen cannot.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => window.innerWidth < 1180 && window.innerWidth >= 768,
+  )
   const [artifactsExpanded, setArtifactsExpanded] = useState(false)
   const [leaveGate, setLeaveGate] = useState<((next: string) => boolean) | null>(null)
   const shellRef = useRef<HTMLDivElement>(null)
@@ -100,9 +95,8 @@ export function Shell() {
   // Measured rather than assumed: the composer and the artifacts column are sized against what is
   // actually on screen, and a window that was resized is not the window this rendered against.
   const shellWidth = shellRef.current?.clientWidth ?? window.innerWidth
-  const navWidth = navRef.current?.offsetWidth ?? 0
+  const railWidth = navRef.current?.offsetWidth ?? 0
 
-  // A phone is measured, not assumed: the drawer is not a column there, it lies over the thread.
   const [phone, setPhone] = useState(() => window.innerWidth < 768)
   useEffect(() => {
     const measure = () => setPhone(window.innerWidth < 768)
@@ -110,45 +104,32 @@ export function Shell() {
     return () => window.removeEventListener('resize', measure)
   }, [])
 
-  // The rail's own list, for the phone that has no rail. The page's own panel (a thread list, a tree)
-  // stays where it was: this sheet is the sections, which is all the rail ever was.
-  const [navSheet, setNavSheetState] = useState(false)
-  const setNavSheet = (open: boolean) => {
-    if (open) setNavCollapsed(true)
-    setNavSheetState(open)
-  }
+  const toggleSidebar = () => setSidebarCollapsed((collapsed) => !collapsed)
+  // A phone has no room for names: the icons stay, and nothing slides over the page.
+  const folded = sidebarCollapsed || phone
+  // On a phone the same switch means something else: not "drop the names" — there are none — but
+  // "put the whole rail away", which is what a 338px screen asks for once somebody is reading.
+  const railHidden = phone && sidebarCollapsed
 
-  // One overlay at a time: the section sheet and a page's own panel are both drawers from the left.
-  const toggleNav = () => {
-    setNavSheet(false)
-    setNavCollapsed((collapsed) => !collapsed)
-  }
-
-  // A detail is not a list: once a document, a preset or a group is opened, its panel has done its job
-  // and would otherwise lie over the thing that was just chosen.
-  useEffect(() => {
-    if (!phone) return
-    const roots = ['/', '/doc', '/presets', '/groups', '/agents', '/datasets']
-    if (!roots.includes(location.pathname)) setNavCollapsed(true)
-  }, [phone, location.pathname])
+  // An address is a space and a section: `/s/me/doc/42`. The shell reads only the part after the
+  // space, which is why no section has to know which space it is being drawn in.
+  const rest = location.pathname.slice(space.href().length) || '/'
 
   // Every way out of a section goes through here, so a page that is holding unsaved work hears
   // about it whichever button was pressed.
-  // A section is chosen together with its list: on a phone the sheet is the way in, and landing on a
-  // section with its own empty state — one more tap to see what is in it — is the drawer twice.
-  const go = (path: string, options?: { openList?: boolean }) => {
-    if (leaveGate && !leaveGate(path)) return
-    navigate(path)
-    if (phone) setNavCollapsed(!options?.openList)
+  const go = (path: string) => {
+    const target = space.href(path)
+    if (leaveGate && !leaveGate(target)) return
+    navigate(target)
   }
 
-  const at = (root: string) => location.pathname === root || location.pathname.startsWith(root + '/')
-  const section: 'chat' | 'docs' | 'presets' | 'groups' | 'agents' | 'datasets' | 'connectors' = at('/doc')
+  const at = (root: string) => rest === root || rest.startsWith(root + '/')
+  const section: Section = at('/doc')
     ? 'docs'
     : at('/presets')
       ? 'presets'
-      : at('/groups')
-        ? 'groups'
+      : at('/members')
+        ? 'members'
         : at('/agents')
           ? 'agents'
           : at('/datasets')
@@ -157,201 +138,165 @@ export function Shell() {
               ? 'connectors'
               : 'chat'
 
+  // Connectors run with their owner's permissions and therefore live in personal space only.
+  const sections: Array<{ path: string; section: Section; label: string; icon: ReactNode }> = [
+    { path: '', section: 'chat', label: t('nav.workbench'), icon: <WorkbenchIcon size={18} /> },
+    { path: '/doc', section: 'docs', label: t('docs.title'), icon: <NotePenIcon size={18} /> },
+    { path: '/presets', section: 'presets', label: t('presets.title'), icon: <KeyIcon size={18} /> },
+    { path: '/datasets', section: 'datasets', label: t('nav.datasets'), icon: <SchemaIcon size={18} /> },
+    { path: '/agents', section: 'agents', label: t('agents.title'), icon: <RobotIcon size={18} /> },
+    ...(space.personal
+      ? [{ path: '/connectors', section: 'connectors' as Section, label: t('connector.title'), icon: <ConnectorIcon size={18} /> }]
+      : [
+          {
+            path: '/members',
+            section: 'members' as Section,
+            label: t('spaces.members'),
+            icon: <UsersIcon size={18} />,
+          },
+        ]),
+  ]
+  // Switching space stays in the section you were reading, unless this space has no such section.
+  const keep = sections.find((one) => one.section === section)?.path ?? ''
+
   const value = useMemo<ShellValue>(
     () => ({
-      navCollapsed,
-      toggleNav,
+      sidebarCollapsed: folded,
+      toggleSidebar,
       phone,
-      navSheet,
-      setNavSheet,
-      setNavCollapsed,
+      railHidden,
+      showRail: () => setSidebarCollapsed(false),
       shellRef,
       navRef,
       shellWidth,
-      navWidth,
+      railWidth,
       artifactsExpanded,
       setArtifactsExpanded,
       setLeaveGate,
     }),
-    [navCollapsed, shellWidth, navWidth, artifactsExpanded],
+    [folded, phone, railHidden, shellWidth, railWidth, artifactsExpanded],
   )
 
-  const accountMenu = user ? (
-    <Menu
-      label={t('layout.accountMenu')}
-      panelWidth={232}
-      trigger={<Avatar name={user.name} size={28} plain />}
-      header={
-        <>
-          <p className="menu-panel-header-name">{user.name}</p>
-          <p className="menu-panel-header-meta">{user.email || `@${user.username}`}</p>
-        </>
-      }
-      selects={[
-        {
-          label: t('layout.language'),
-          value: locale,
-          options: [
-            { value: 'zh', label: '中文' },
-            { value: 'en', label: 'English' },
-          ],
-          onChange: (next) => setLocale(next as typeof locale),
-        },
-        {
-          label: t('layout.appearance'),
-          value: themeChoice,
-          options: [
-            { value: 'light', label: t('layout.themeLight') },
-            { value: 'dark', label: t('layout.themeDark') },
-          ],
-          onChange: (next) => setThemeChoice(next as ThemeChoice),
-        },
-      ]}
-      items={[
-        {
-          label: t('layout.signOut'),
-          icon: <LogOutIcon size={14} />,
-          onSelect: () => logout(),
-        },
-      ]}
-    />
-  ) : null
+  const accountMenu = (flat: boolean) =>
+    user ? (
+      <Menu
+        label={t('layout.accountMenu')}
+        panelWidth={232}
+        trigger={
+          <span className="wb-rail-account">
+            <Avatar name={user.name} size={28} plain />
+            {flat ? null : <span className="wb-rail-account-name">{user.name}</span>}
+          </span>
+        }
+        header={
+          <>
+            <p className="menu-panel-header-name">{user.name}</p>
+            <p className="menu-panel-header-meta">{user.email || `@${user.username}`}</p>
+          </>
+        }
+        selects={[
+          {
+            label: t('layout.language'),
+            value: locale,
+            options: [
+              { value: 'zh', label: '中文' },
+              { value: 'en', label: 'English' },
+            ],
+            onChange: (next) => setLocale(next as typeof locale),
+          },
+          {
+            label: t('layout.appearance'),
+            value: themeChoice,
+            options: [
+              { value: 'light', label: t('layout.themeLight') },
+              { value: 'dark', label: t('layout.themeDark') },
+            ],
+            onChange: (next) => setThemeChoice(next as ThemeChoice),
+          },
+        ]}
+        items={[
+          {
+            label: t('layout.signOut'),
+            icon: <LogOutIcon size={14} />,
+            onSelect: () => logout(),
+          },
+        ]}
+      />
+    ) : null
 
   return (
     <div
-      className={`wb-shell${navCollapsed ? ' wb-shell-collapsed' : ''}${
-        artifactsExpanded ? ' wb-artifacts-expanded' : ''
-      }`}
+      className={`wb-shell${artifactsExpanded ? ' wb-artifacts-expanded' : ''}`}
       ref={shellRef}
     >
       <ShellContext.Provider value={value}>
-        {/* On a phone the drawer lies over the thread; this is the way back out of it that does not
-            need aiming at a 32px button. */}
-        {phone && !navCollapsed ? (
-          <div className="wb-scrim" role="presentation" onClick={toggleNav} />
-        ) : null}
-        {/* The rail, as a list: the same six destinations, on the screen that has no rail. */}
-        {phone && navSheet ? (
-          <>
-            <div className="wb-scrim" role="presentation" onClick={() => setNavSheet(false)} />
-            <nav className="wb-nav-sheet" aria-label={t('workbench.expandNav')}>
-              {[
-                { path: '/', label: t('nav.workbench'), icon: <WorkbenchIcon size={18} />, at: 'chat' },
-                { path: '/doc', label: t('docs.title'), icon: <NotePenIcon size={18} />, at: 'docs' },
-                { path: '/presets', label: t('presets.title'), icon: <KeyIcon size={18} />, at: 'presets' },
-                { path: '/datasets', label: t('nav.datasets'), icon: <SchemaIcon size={18} />, at: 'datasets' },
-                { path: '/groups', label: t('groups.title'), icon: <UsersIcon size={18} />, at: 'groups' },
-                { path: '/agents', label: t('agents.title'), icon: <RobotIcon size={18} />, at: 'agents' },
-                { path: '/connectors', label: t('connector.title'), icon: <ConnectorIcon size={18} />, at: 'connectors' },
-              ].map((item) => (
-                <button
-                  key={item.path}
-                  type="button"
-                  className={`wb-nav-sheet-row${section === item.at ? ' wb-nav-sheet-row-active' : ''}`}
-                  aria-current={section === item.at ? 'page' : undefined}
-                  onClick={() => {
-                    setNavSheet(false)
-                    go(item.path, { openList: true })
-                  }}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              ))}
-              {/* Language, appearance and signing out lived at the foot of the rail. On a phone the
-                  rail is gone, so they live at the foot of the sheet. */}
-              <div className="wb-nav-sheet-footer">{accountMenu}</div>
-            </nav>
-          </>
-        ) : null}
-        <div className="wb-rail" ref={navRef}>
+        {/* The sidebar: which space, which section, and who is signed in. It is always there — on a
+            phone as icons, which is still a place to go rather than a drawer to open. */}
+        <aside
+          className={`wb-rail${folded ? ' wb-rail-collapsed' : ''}${railHidden ? ' wb-rail-hidden' : ''}`}
+          ref={navRef}
+        >
+          <div className="wb-rail-head">
+            <SpaceSwitcher keep={keep} collapsed={folded} />
+          </div>
+          <div className="wb-rail-divider" />
           <button
             type="button"
-            className="wb-rail-btn"
-            aria-label={navCollapsed ? t('workbench.expandNav') : t('workbench.collapseNav')}
-            aria-expanded={!navCollapsed}
-            onClick={toggleNav}
-          >
-            {navCollapsed ? <ChevronRightIcon size={18} /> : <ChevronLeftIcon size={18} />}
-          </button>
-          <button
-            type="button"
-            className="wb-rail-btn"
+            className="wb-rail-item"
             aria-label={t('workbench.new')}
-            onClick={() => go('/')}
+            title={folded ? t('workbench.new') : undefined}
+            onClick={() => go('')}
           >
             <PlusIcon size={18} />
+            {folded ? null : <span className="wb-rail-label">{t('workbench.new')}</span>}
           </button>
           <div className="wb-rail-divider" />
-          <div className="wb-rail-links">
-            <button
-              type="button"
-              className="wb-rail-btn"
-              aria-label={t('nav.workbench')}
-              aria-pressed={section === 'chat'}
-              onClick={() => go('/')}
-            >
-              <WorkbenchIcon size={18} />
-            </button>
-            <button
-              type="button"
-              className="wb-rail-btn"
-              aria-label={t('docs.title')}
-              aria-pressed={section === 'docs'}
-              onClick={() => go('/doc')}
-            >
-              <NotePenIcon size={18} />
-            </button>
-            <button
-              type="button"
-              className="wb-rail-btn"
-              aria-label={t('presets.title')}
-              aria-pressed={section === 'presets'}
-              onClick={() => go('/presets')}
-            >
-              <KeyIcon size={18} />
-            </button>
-            <button
-              type="button"
-              className="wb-rail-btn"
-              aria-label={t('nav.datasets')}
-              aria-pressed={section === 'datasets'}
-              onClick={() => go('/datasets')}
-            >
-              <SchemaIcon size={18} />
-            </button>
-            <button
-              type="button"
-              className="wb-rail-btn"
-              aria-label={t('groups.title')}
-              aria-pressed={section === 'groups'}
-              onClick={() => go('/groups')}
-            >
-              <UsersIcon size={18} />
-            </button>
-            <button
-              type="button"
-              className="wb-rail-btn"
-              aria-label={t('agents.title')}
-              aria-pressed={section === 'agents'}
-              onClick={() => go('/agents')}
-            >
-              <RobotIcon size={18} />
-            </button>
-            <button type="button" className="wb-rail-btn" aria-label={t('connector.title')}
-              aria-pressed={section === 'connectors'} onClick={() => go('/connectors')}>
-              <ConnectorIcon size={18} />
-            </button>
-          </div>
+          <nav className="wb-rail-links">
+            {sections.map((item) => (
+              <button
+                key={item.path}
+                type="button"
+                className={`wb-rail-item${section === item.section ? ' wb-rail-item-on' : ''}`}
+                aria-current={section === item.section ? 'page' : undefined}
+                title={folded ? item.label : undefined}
+                onClick={() => go(item.path)}
+              >
+                {item.icon}
+                {folded ? null : <span className="wb-rail-label">{item.label}</span>}
+              </button>
+            ))}
+          </nav>
+          {/* Folding is a change of width, not of height: the switch that folds it is down here, at
+              the foot of the rail, so the head above stays one row of the same height either way and
+              the list under it does not move when the rail narrows. */}
           <div className="wb-rail-bottom">
-            {accountMenu}
+            {accountMenu(folded)}
+            {phone ? (
+              <button
+                type="button"
+                className="wb-rail-btn wb-rail-toggle"
+                aria-label={t('nav.collapseSidebar')}
+                title={t('nav.collapseSidebar')}
+                onClick={() => setSidebarCollapsed(true)}
+              >
+                <ChevronLeftIcon size={18} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="wb-rail-btn wb-rail-toggle"
+                aria-label={folded ? t('nav.expandSidebar') : t('nav.collapseSidebar')}
+                aria-expanded={!folded}
+                title={folded ? t('nav.expandSidebar') : t('nav.collapseSidebar')}
+                onClick={toggleSidebar}
+              >
+                {folded ? <ChevronRightIcon size={18} /> : <ChevronLeftIcon size={18} />}
+              </button>
+            )}
           </div>
-        </div>
+        </aside>
         <Outlet />
       </ShellContext.Provider>
     </div>
   )
 }
-
-/** Shared props every section's header needs, so a panel and its main agree on one button. */
-export type SectionShellProps = { children?: ReactNode }

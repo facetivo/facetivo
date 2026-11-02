@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useParams } from 'react-router-dom'
 import { useAuth } from '@console/state/auth'
 import { FirstPasswordPage } from './pages/FirstPassword'
 import { LoginPage } from './pages/Login'
@@ -8,12 +8,25 @@ import { DocsPage } from './pages/docs/DocsPage'
 import { PresetsPage } from './pages/presets/PresetsPage'
 import { DatasetsPage } from './pages/datasets/DatasetsPage'
 import { AgentsPage } from './pages/agents/AgentsPage'
-import { GroupsPage } from './pages/groups/GroupsPage'
+import { MembersPage } from './pages/members/MembersPage'
 import { ConnectorsPage } from './pages/connectors/ConnectorsPage'
+import { LegacyRedirect, SpaceHome, SpaceProvider, rememberedSpace, useSpace } from './state/space'
 
+// Every address names a space first: `/s/me/...` is the person's own, `/s/<groupId>/...` is that
+// group's. Which space you are in is not a filter on a page — it is what the page is, so it lives in
+// the address, survives a reload, and can be linked to.
+//
 // The sections are routes, not flags: the shell draws the rail once and each address says which
-// page fills the column beside it. A fifth section is a new route and a new icon, and nothing in
+// page fills the column beside it. A seventh section is a new route and a new icon, and nothing in
 // the shell learns about it.
+function PersonalConnectorsPage() {
+  const space = useSpace()
+  const { connectorId } = useParams()
+  return space.personal
+    ? <ConnectorsPage />
+    : <Navigate to={`/s/me/connectors${connectorId ? `/${encodeURIComponent(connectorId)}` : ''}`} replace />
+}
+
 export function App() {
   const { user, ready, config } = useAuth()
 
@@ -27,33 +40,46 @@ export function App() {
 
   return (
     <Routes>
-      <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage />} />
+      <Route
+        path="/login"
+        element={user ? <Navigate to={`/s/${rememberedSpace()}`} replace /> : <LoginPage />}
+      />
       <Route element={<RequireUser />}>
-        <Route element={<Shell />}>
+        <Route
+          path="/s/:space"
+          element={
+            <SpaceProvider>
+              <Shell />
+            </SpaceProvider>
+          }
+        >
           {/* A conversation has an address: reloading, bookmarking and going Back all work. */}
           <Route index element={<ChatPage />} />
-          <Route path="/c/:conversationId" element={<ChatPage />} />
+          <Route path="c/:conversationId" element={<ChatPage />} />
           {/* A page has an address too, and the tree beside it is the same sidebar. */}
-          <Route path="/doc" element={<DocsPage />} />
-          <Route path="/doc/:id" element={<DocsPage />} />
-          {/* The catalogue of datasets this person may ask. */}
-          <Route path="/datasets" element={<DatasetsPage />} />
-          {/* A preset is edited where the list points at: `/presets/:key`. */}
-          <Route path="/presets" element={<PresetsPage />} />
-          <Route path="/presets/:key" element={<PresetsPage />} />
-          {/* A group is a place work is shared into: its roster is the page. */}
-          <Route path="/groups" element={<GroupsPage />} />
-          <Route path="/groups/:groupId" element={<GroupsPage />} />
+          <Route path="doc" element={<DocsPage />} />
+          <Route path="doc/:id" element={<DocsPage />} />
+          {/* The datasets this space may ask. */}
+          <Route path="datasets" element={<DatasetsPage />} />
+          {/* A preset is edited where the list points at: `presets/:key`. */}
+          <Route path="presets" element={<PresetsPage />} />
+          <Route path="presets/:key" element={<PresetsPage />} />
+          {/* Who else is in this space. A person's own space has no members. */}
+          <Route path="members" element={<MembersPage />} />
           {/* An agent is the same page in three states: the list, a blank editor, one editor. */}
-          <Route path="/agents" element={<AgentsPage />} />
-          {/* `/agents/new` is a value of the same parameter, not a route of its own: an address
+          <Route path="agents" element={<AgentsPage />} />
+          {/* `agents/new` is a value of the same parameter, not a route of its own: an address
               without a parameter hands the page no `agentId`, and the page then draws the list. */}
-          <Route path="/agents/:agentId" element={<AgentsPage />} />
-          <Route path="/connectors" element={<ConnectorsPage />} />
-          <Route path="/connectors/:connectorId" element={<ConnectorsPage />} />
+          <Route path="agents/:agentId" element={<AgentsPage />} />
+          {/* Connectors belong to the signed-in owner, not the current group space. */}
+          <Route path="connectors" element={<PersonalConnectorsPage />} />
+          <Route path="connectors/:connectorId" element={<PersonalConnectorsPage />} />
+          {/* Inside a space that exists, an unknown section is the space's front page. */}
+          <Route path="*" element={<SpaceHome />} />
         </Route>
       </Route>
-      <Route path="*" element={<Navigate to="/" replace />} />
+      {/* An address from before spaces: the section is kept, the space is the last one used. */}
+      <Route path="*" element={<LegacyRedirect />} />
     </Routes>
   )
 }

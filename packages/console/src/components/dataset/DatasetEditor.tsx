@@ -57,7 +57,9 @@ export function DatasetEditor({
   onSaved,
   onDelete,
   canWrite: canWriteProp,
+  canDelete: canDeleteProp,
   origin: originProp,
+  home: homeProp,
 }: {
   open: boolean
   dataset: Dataset | null
@@ -65,15 +67,24 @@ export function DatasetEditor({
   onClose: () => void
   onSaved: () => void
   onDelete: (dataset: Dataset) => void
-  /** Whether this reader may save. Left out, it is the console's own rule; a page that also lets
-   *  somebody edit what they made — without the platform capability — says so here. */
+  /** 页面决定是否可保存；创建/更新仍分别要求对应的平台能力。 */
   canWrite?: boolean
+  /** 删除独立于修改声明；工作台页面可传入既有 own/delete 规则的结果。 */
+  canDelete?: boolean
   /** Where this form is describing a dataset: `admin` in the console's catalogue, `workbench` in
    *  somebody's own. Left out, the workbench — a page that does not say is not the console. */
   origin?: 'admin' | 'workbench'
+  /** The space a new dataset is filed in, when the page already knows it: a form opened inside one
+   *  space does not ask which one, it says so. Left out, the form offers the choice. */
+  home?: string
 }) {
   const { t, errorText, fieldText, locale } = useI18n()
   const { can } = useAuth()
+  // 直接读取来源要求来源管理能力；已定义 metadata 的保存只看数据集能力。
+  const canReadSource = can('data:datasources:update')
+  const canWrite =
+    (canWriteProp ?? true) && can(dataset ? 'data:datasets:update' : 'data:datasets:create')
+  const canDelete = canDeleteProp ?? can('data:datasets:delete')
   // The page already decided the theme; reading it from the document avoids a second provider.
   const dark = document.documentElement.dataset.theme === 'dark'
   const { push } = useToast()
@@ -128,11 +139,14 @@ export function DatasetEditor({
   const catalogue = useQuery({
     queryKey: ['datasource-tables', origin?.slug ?? ''],
     queryFn: () => api.dataSourceTables(origin!.slug),
-    enabled: Boolean(origin?.slug),
+    enabled: open && canReadSource && Boolean(origin?.slug),
     staleTime: 60_000,
     retry: false,
   })
-  const catalogued = useMemo(() => catalogue.data?.items ?? [], [catalogue.data])
+  const catalogued = useMemo(
+    () => canReadSource ? catalogue.data?.items ?? [] : [],
+    [canReadSource, catalogue.data],
+  )
   const schemas = useMemo(
     () => [...new Set(catalogued.map((entry) => entry.schema))].sort(),
     [catalogued],
@@ -231,8 +245,12 @@ export function DatasetEditor({
     setQueryTimeout(full?.queryTimeoutSeconds ? String(full.queryTimeoutSeconds) : '')
     setAnswerTtl(full?.answerTtlSeconds ? String(full.answerTtlSeconds) : '')
     setRefresh(full?.refreshSeconds ? String(full.refreshSeconds) : '')
-    setGroup(full?.groupId ?? '')
-    setColumns((full?.columns ?? []).map((column) => ({ ...column, derived: Boolean(column.expression) })))
+    setGroup(full?.groupId ?? homeProp ?? '')
+    setColumns((full?.columns ?? []).map((column) => ({
+      ...column,
+      joinable: column.joinable ?? false,
+      derived: Boolean(column.expression),
+    })))
     setMeasures(full?.measures ?? [])
     setGrants([])
     setGrantsTouched(false)
@@ -268,8 +286,6 @@ export function DatasetEditor({
     return [...users, ...groups]
   }, [userQuery.data, groupQuery.data])
 
-  const canWrite = canWriteProp ?? can('data:datasets:create')
-
   const columnCount = columns.length
 
   const updateColumn = (index: number, patch: Partial<DatasetColumn>) => {
@@ -285,6 +301,7 @@ export function DatasetEditor({
   }
 
   const runPreview = async () => {
+    if (!canReadSource) return
     setPreviewing(true)
     setError('')
     try {
@@ -305,6 +322,7 @@ export function DatasetEditor({
   }
 
   const readColumns = async () => {
+    if (!canReadSource) return
     setReading(true)
     setError('')
     try {
@@ -328,7 +346,7 @@ export function DatasetEditor({
         })
         const added = result.columns
           .filter((read) => !current.some((column) => column.name === read.name))
-          .map((read) => ({ ...read, derived: false }))
+          .map((read) => ({ ...read, joinable: read.joinable ?? false, derived: false }))
         return [...merged, ...added]
       })
     } catch (err) {
@@ -361,6 +379,7 @@ export function DatasetEditor({
   }
 
   const save = async () => {
+    if (!canWrite) return
     setSaving(true)
     setFields({})
     setError('')
@@ -433,7 +452,7 @@ export function DatasetEditor({
         footer={
           <>
             <span className="modal-note">{t('datasets.saveNotice')}</span>
-            {dataset && can('data:datasets:delete') ? (
+            {dataset && canDelete ? (
               <Button variant="ghost" className="btn-danger-text" onClick={() => onDelete(dataset)}>
                 {t('common.delete')}
               </Button>
@@ -502,19 +521,25 @@ export function DatasetEditor({
               </div>
 
               <div className="form-row">
+                {/* Opened inside a space, the form is already in one: the address said so, and a
+                    picker here would be a second, quieter answer to the same question. */}
                 <Field label={t('datasets.group')} htmlFor="dataset-group" hint={t('datasets.groupHint')}>
-                  <Select
-                    id="dataset-group"
-                    value={group}
-                    onChange={(event) => setGroup(event.target.value)}
-                  >
-                    <option value="">{t('datasets.groupNone')}</option>
-                    {groups.map((one) => (
-                      <option key={one.id} value={one.id}>
-                        {one.name}
-                      </option>
-                    ))}
-                  </Select>
+                  {homeProp === undefined ? (
+                    <Select
+                      id="dataset-group"
+                      value={group}
+                      onChange={(event) => setGroup(event.target.value)}
+                    >
+                      <option value="">{t('datasets.groupNone')}</option>
+                      {groups.map((one) => (
+                        <option key={one.id} value={one.id}>
+                          {one.name}
+                        </option>
+                      ))}
+                    </Select>
+                  ) : (
+                    <p>{groups.find((one) => one.id === group)?.name ?? t('datasets.groupOwn')}</p>
+                  )}
                 </Field>
               </div>
 
@@ -724,7 +749,13 @@ export function DatasetEditor({
               </div>
 
               <div>
-                <Button variant="primary" size="sm" loading={previewing} onClick={runPreview}>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={previewing}
+                  disabled={!canReadSource}
+                  onClick={runPreview}
+                >
                   {previewing ? t('datasets.previewing') : t('datasets.previewRun')}
                 </Button>
               </div>
@@ -763,6 +794,7 @@ export function DatasetEditor({
               columns={columns}
               expanded={expanded}
               reading={reading}
+              canReadSource={canReadSource}
               contentLocale={contentLocale}
               defaultLocale={defaultLocale}
               onChange={updateColumn}
@@ -779,6 +811,7 @@ export function DatasetEditor({
                     expression: '',
                     temporal: false,
                     filterable: true,
+                    joinable: false,
                     dimension: true,
                     aggregatable: false,
                     format: {},

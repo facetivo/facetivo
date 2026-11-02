@@ -14,10 +14,8 @@ export type Localized = string | Record<string, string>
 /**
  * The text a reader of `locale` sees.
  *
- * Their language first, then the language the dataset says its content is written in, then the
- * first one anybody wrote. The last fallback is deliberate: a header in a language the reader does
- * not read is still more use than a column called `ordered_on`, and an empty header is no use at
- * all.
+ * 先匹配读者语言，再匹配面板指定的 fallbackLocale（缺省为 en），最后取首个非空标签。
+ * 带地区的语言先精确匹配再尝试主语言，匹配不区分大小写；不再继承 dataset 的默认语言。
  */
 export function pickText(
   value: Localized | undefined,
@@ -48,53 +46,4 @@ function matchTag(value: Record<string, string>, tag: string): string | undefine
     if (trimmed) return trimmed
   }
   return undefined
-}
-
-/**
- * The key one `select` entry is carried under.
- *
- * Mirrors the resolver's rule, because a drawing has to name the same thing the answer does: the
- * key the question wrote, then the older spelling of that field, then — for a column of the
- * dataset — the column's own name. Undefined means the entry named itself nowhere, which the server
- * refuses; a drawing does not guess in its place.
- */
-export function selectionKey(one: unknown): string | undefined {
-  if (!isObject(one)) return undefined
-  const key = text(one.key)
-  if (key) return key
-  const older = text(one.as)
-  if (older) return older
-  const expr = one.expr
-  if (isObject(expr) && expr.kind === 'column' && !text(expr.from)) return text(expr.name)
-  return undefined
-}
-
-/** Every key a question's answer carries, in order, skipping the entries that named none. */
-export function selectionKeys(question: Record<string, unknown>): string[] {
-  const select = question.select
-  if (!Array.isArray(select)) return []
-  return select.map(selectionKey).filter((key): key is string => key !== undefined)
-}
-
-/**
- * Which dataset column or measure a key came from, so its display name can be looked up: a plain
- * column reference says so, and anything computed (`sum(amount)`, a literal, a band) came from
- * nothing the dataset named.
- */
-export function sourceOf(question: Record<string, unknown>, key: string): string | undefined {
-  const select = question.select
-  if (!Array.isArray(select)) return undefined
-  const entry = select.find((one) => selectionKey(one) === key)
-  if (!isObject(entry) || !isObject(entry.expr)) return undefined
-  const expr = entry.expr
-  if (expr.kind !== 'column' || text(expr.from)) return undefined
-  return text(expr.name)
-}
-
-function text(value: unknown): string | undefined {
-  return typeof value === 'string' ? value.trim() || undefined : undefined
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

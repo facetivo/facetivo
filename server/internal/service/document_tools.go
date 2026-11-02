@@ -393,31 +393,32 @@ and in the conversation both.
 
 An html page can ask for live data while its reader has it running:
 
-    const answer = await facetivo.ask('shop-orders-pg',
-      { select: [...] }, { label: 'region filter' })
+    const answer = await facetivo.ask(
+      'SELECT region AS region FROM "shop-orders-pg" GROUP BY region ORDER BY region LIMIT 12',
+      { label: 'region filter' })
     // { columns, rows, rowCount, truncated, elapsedMs }
 
-The third argument is not part of the question. ` + "`label`" + ` is the name of the thing being read — the
-control, the card, the table — and it is what a refusal is reported under. On success it goes
-nowhere; on failure it is the difference between "the page could not read its data" and "the region
-filter could not read its data", which is what makes the failure something its reader can describe
-back to you.
+The first argument is SQL, naming the dataset by slug in FROM. The second argument is options, not
+part of the question. ` + "`label`" + ` is the name of the thing being read — the control, the card, the
+table — and it is what a refusal is reported under. On success it goes nowhere; on failure it is
+the difference between "the page could not read its data" and "the region filter could not read its
+data", which is what makes the failure something its reader can describe back to you.
 
-For a series that will be looked at again — a dashboard, a chart of the last thirty days — the same
-argument also carries the window:
+The same options also carry ` + "`timeoutMs`" + `, how long the page is willing to wait. Left out, it waits
+five minutes; the value is clamped to one second through one hour. Expiry rejects with
+` + "`code: 'timeout'`" + ` but does not cancel the server's query.
 
-    const answer = await facetivo.ask('shop-orders-pg',
-      { select: [{ expr: { kind: 'column', name: 'ordered_on', grain: 'day' }, key: 'day' },
-                 { expr: { kind: 'column', name: 'orders' }, key: 'orders' }],
-        group: [1] },
-      { label: 'orders by day' })
+    const answer = await facetivo.ask(
+      'SELECT ordered_on AS day, SUM(amount) AS revenue FROM "shop-orders-pg" GROUP BY ordered_on ORDER BY day LIMIT 30',
+      { label: 'revenue by day', timeoutMs: 600000 })
 
-The question is the tree a ` + "`chart`" + ` fence carries and the answer is the answer that fence gets, which
-is what lets a page do what a fence cannot: a filter that asks again when it changes, rather than a
-drawing of what the numbers were on the day the page was written. It runs as whoever is reading —
-the page holds no credential, and an ask for what they may not see comes back as an ` + "`Error`" + ` carrying a
-` + "`code`" + `. The frame is sealed the same way: it may load a script from a CDN, and it cannot fetch
-anything else, submit a form, open a window, or reach the application it sits in.
+The statement is the same SQL a ` + "`chart`" + ` fence carries and the answer is the answer that fence gets,
+which is what lets a page do what a fence cannot: a filter that asks again when it changes, rather
+than a drawing of what the numbers were on the day the page was written. It runs as whoever is
+reading — the page holds no credential, and an ask for what they may not see comes back as an
+` + "`Error`" + ` carrying a ` + "`code`" + `. The frame has an opaque origin: it cannot reach the application it sits
+in, submit a form, open a window, or use fetch/XHR. Its policy still permits HTTPS resource loads,
+so this is not blanket network isolation.
 
 Only a page its reader has let run can ask, and the first look at an html page is its markup: write
 it so the page already says something before the first answer arrives.

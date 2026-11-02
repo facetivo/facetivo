@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useParams, useLocation } from 'react-router-dom'
-import { IconButton, Menu, Spinner } from '@console/components/ui'
+import { useNavigate, useParams } from 'react-router-dom'
+import { IconButton, Spinner } from '@console/components/ui'
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -31,7 +31,9 @@ import MessageActions from '../../components/MessageActions'
 import ArtifactsPanel, { type ArtifactTab } from '../../components/artifacts/ArtifactsPanel'
 import PagePicker from '../../components/artifacts/PagePicker'
 import DocumentEditor from '../../components/documents/DocumentEditor'
-import { PhoneMenuButton, useShell } from '../shell/Shell'
+import { useShell } from '../shell/Shell'
+import { PanelBar, usePaneOpen, WorkPane } from '../shell/Pane'
+import { useSpace } from '../../state/space'
 import { useToast } from '@console/state/toast'
 import type {
   ChatMessage,
@@ -200,14 +202,8 @@ function optimisticUser(
 }
 
 export function ChatPage() {
-  const { t, errorText, locale } = useI18n()
-  const {
-    setNavCollapsed,
-    shellWidth,
-    navWidth,
-    artifactsExpanded,
-    setArtifactsExpanded,
-  } = useShell()
+  const { t, errorText, locale, relative } = useI18n()
+  const { shellWidth, railWidth, artifactsExpanded, setArtifactsExpanded } = useShell()
   const { push } = useToast()
   const queryClient = useQueryClient()
 
@@ -215,30 +211,19 @@ export function ChatPage() {
   // copy of that fact: reload, Back and a pasted link all land on the same thread because the
   // URL is the only place the choice is written down.
   const { conversationId: routedId } = useParams()
-  const location = useLocation()
   const navigate = useNavigate()
-  // Where the address points. One value, because the rail marks exactly one section: three
-  // independent flags leave "a conversation" as "not an agent and not a page and not a preset",
-  // and a fourth section added tomorrow would light up the workbench icon as well.
-  //
-  // The agents workspace, the pages and the presets are modes of this page rather than separate
-  // apps — the rail, the account menu and the sidebar are the same furniture, and moving between
-  // them is one navigation away.
-  const at = (root: string) =>
-    location.pathname === root || location.pathname.startsWith(root + '/')
-  const section: 'chat' | 'docs' | 'presets' | 'agents' = at('/doc')
-    ? 'docs'
-    : at('/presets')
-      ? 'presets'
-      : at('/agents')
-        ? 'agents'
-        : 'chat'
+  // The space is the page's context, not a filter on it: this section is this space's
+  // conversations, and a conversation is started in it.
+  const space = useSpace()
   const activeId = routedId ?? null
+  // Whether the history is in front of the thread. It is never beside it: what is being read keeps
+  // the width, and looking for another thread is a thing somebody does on purpose.
+  const [historyOpen, setHistoryOpen] = usePaneOpen('chat', false)
 
   // What may be installed into this thread's context, and the one line that changes it.
   const presets = usePresets(activeId)
 
-  const setActiveId = (id: string | null) => navigate(id ? `/c/${id}` : '/')
+  const setActiveId = (id: string | null) => navigate(space.href(id ? `/c/${id}` : ''))
   // The tabs beside a conversation, remembered across reloads: what somebody was working on does not
   // disappear because the tab was refreshed, and neither does the column they opened it in.
   const [tabs, setTabs] = useState<OpenTab[]>(() => restoreArtifacts().tabs)
@@ -342,14 +327,7 @@ export function ChatPage() {
   // A new chat is a blank page that owns no row yet: the model is picked before the
   // first message and only then does the conversation exist, the way LibreChat's
   // `/c/new` behaves.
-  const [scopeId, setScopeId] = useState('')
-  const scopeQuery = useQuery({
-    queryKey: ['groups', 'mine', 'chat-scope'],
-    queryFn: () => api.listGroups({ mine: '1', pageSize: 100 }),
-  })
-  const scopeGroups = scopeQuery.data?.items ?? []
-  const scopeName =
-    scopeGroups.find((one) => one.id === scopeId)?.name ?? t('workbench.scopeMine')
+  const homeKey = space.personal ? '' : space.key
   const [draftModel, setDraftModel] = useState<ModelChoice | null>(null)
   const [draftContext, setDraftContext] = useState(0)
   const [draftEffort, setDraftEffort] = useState<ReasoningEffort>('')
@@ -377,13 +355,10 @@ export function ChatPage() {
   const compositionEndedAt = useRef(0)
 
 
-  // The panel's share is measured against the chat column's parent, not the window:
-  // the sidebar is not part of the split, so 70% of the whole window would starve
-  // the thread.
+  // The panel's share is measured against the chat column's parent, not the window: the sidebar is
+  // not part of the split, so 70% of the whole window would starve the thread.
   const widestArtifacts = () => {
-    const shell = shellWidth
-    const nav = navWidth
-    const group = Math.max(ARTIFACTS_MIN_WIDTH, shell - nav)
+    const group = Math.max(ARTIFACTS_MIN_WIDTH, shellWidth - railWidth)
     return Math.max(ARTIFACTS_MIN_WIDTH, Math.round(group * ARTIFACTS_WIDTH_RATIO))
   }
 
@@ -434,11 +409,14 @@ export function ChatPage() {
   // The history is read a page at a time: a reader with two hundred threads should not wait
   // for all of them to paint a sidebar they will scroll four screens of.
   const conversations = useInfiniteQuery({
-    queryKey: ['conversations'],
-    queryFn: ({ pageParam }) => api.listConversations({ cursor: pageParam || undefined }),
+    queryKey: ['conversations', homeKey],
+    queryFn: ({ pageParam }) =>
+      api.listConversations({ cursor: pageParam || undefined, group: homeKey }),
     initialPageParam: '',
     getNextPageParam: (last) => last.nextCursor || undefined,
   })
+  // The history is this space's: a conversation says which one it was started in, and the panel
+  // beside the thread is not a second answer to that.
   const threads = conversations.data?.pages.flatMap((page) => page.items) ?? []
   const providers = useQuery({
     queryKey: ['providers'],
@@ -459,8 +437,8 @@ export function ChatPage() {
     const failure = messages.error
     if (!(failure instanceof ApiError) || failure.status !== 404) return
     push('error', t('workbench.thinking'), errorText(failure))
-    navigate('/', { replace: true })
-  }, [activeId, messages.isError, messages.error, navigate, push, t, errorText])
+    navigate(space.href(''), { replace: true })
+  }, [activeId, messages.isError, messages.error, navigate, push, t, errorText, space])
 
   const listed = useMemo(
     () => threads.find((item) => item.id === activeId) ?? null,
@@ -670,7 +648,7 @@ export function ChatPage() {
     if (activeId) return activeId
     if (!current || !current.model) throw new Error(t('workbench.noModels'))
     const result = await api.createConversation({
-      groupId: scopeId,
+      groupId: homeKey,
       providerId: current.providerId,
       modelId: current.model.id,
       contextWindow: draftContext,
@@ -1206,133 +1184,125 @@ export function ChatPage() {
 
   return (
     <>
-        <div className="wb-panel">
-          <div className="wb-section-head">
-            <Menu
-              label={t('workbench.scope')}
-              panelWidth={208}
-              items={[
-                {
-                  label: t('workbench.scopeMine'),
-                  onSelect: () => setScopeId(''),
-                },
-                ...scopeGroups.map((group) => ({
-                  label: group.name,
-                  onSelect: () => setScopeId(group.id),
-                })),
-              ]}
-              trigger={
-                <span className="wb-section-title">
-                  <span>{scopeName}</span>
-                  <ChevronDownIcon size={12} />
-                </span>
-              }
-            />
-          </div>
-          <div
-            className="wb-panel-scroll"
-            onScroll={(event) => {
-              const node = event.currentTarget
-              const nearBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 240
-              if (nearBottom && conversations.hasNextPage && !conversations.isFetchingNextPage) {
-                void conversations.fetchNextPage()
-              }
-            }}
-          >
-            {conversations.isPending ? (
-              <div className="wb-blank">
-                <Spinner />
-              </div>
-            ) : items.length === 0 ? (
-              <p className="wb-nav-empty">{t('workbench.emptyDescription')}</p>
-            ) : (
-              <>
-                {items.map((item) => (
+      <WorkPane
+        label={t('workbench.history')}
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+        head={
+          <header className="wb-header">
+      {active ? (
+        <input
+          className="wb-title"
+          value={titleDraft}
+          aria-label={t('workbench.renameTitle')}
+          spellCheck={false}
+          onChange={(event) => setTitleDraft(event.target.value)}
+          onBlur={commitTitle}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              event.currentTarget.blur()
+            } else if (event.key === 'Escape') {
+              setTitleDraft(active.title)
+              event.currentTarget.blur()
+            }
+          }}
+        />
+      ) : (
+        <span className="wb-header-title">{t('workbench.new')}</span>
+      )}
+      <div className="wb-header-spacer" />
+      {active?.agentName ? (
+        <span className="wb-agent-chip" title={t('agents.agentBadge')}>
+          <RobotIcon size={12} />
+          <span>{active.agentName}</span>
+        </span>
+      ) : null}
+      {activeId ? (
+        <IconButton
+          label={
+            artifactsOpen ? t('workbench.collapseArtifacts') : t('workbench.expandArtifacts')
+          }
+          aria-pressed={artifactsOpen}
+          onClick={() => {
+            setArtifactsOpen(!artifactsOpen)
+            if (artifactsOpen) setArtifactsExpanded(false)
+          }}
+        >
+          <PanelRightIcon size={16} />
+        </IconButton>
+      ) : null}
+          </header>
+        }
+        panel={
+          <>
+            <PanelBar label={t('workbench.history')} count={items.length} />
+        <div
+          className="wb-pane-scroll"
+          onScroll={(event) => {
+            const node = event.currentTarget
+            const nearBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 240
+            if (nearBottom && conversations.hasNextPage && !conversations.isFetchingNextPage) {
+              void conversations.fetchNextPage()
+            }
+          }}
+        >
+          {conversations.isPending ? (
+            <div className="wb-blank">
+              <Spinner />
+            </div>
+          ) : items.length === 0 ? (
+            <p className="wb-pane-empty">{t('workbench.emptyDescription')}</p>
+          ) : (
+            <>
+              {items.map((item) => (
                 <div
                   key={item.id}
-                  className={`wb-nav-row${item.id === activeId ? ' wb-nav-row-active' : ''}`}
+                  className={`wb-row${item.id === activeId ? ' wb-row-on' : ''}`}
                 >
                   <button
                     type="button"
-                    className="wb-nav-row-main"
+                    className="wb-row-main"
                     onClick={() => {
                       // Seed the title here as well: waiting for the effect below would
                       // paint the header empty for one frame.
                       setTitleDraft(item.title)
+                      setHistoryOpen(false)
                       setActiveId(item.id)
-                      // On a phone the panel is a drawer over the thread: choosing a
-                      // conversation means being done with it.
-                      if (window.innerWidth < 768) setNavCollapsed(true)
                     }}
                   >
-                    <span className="wb-nav-row-title">{item.title}</span>
+                    <span className="wb-row-text">
+                      <span className="wb-row-title">
+                        <span className="wb-row-name">{item.title}</span>
+                      </span>
+                    </span>
                   </button>
-                    <IconButton
-                      label={`${t('common.delete')} ${item.title}`}
-                      onClick={() => deleteMutation.mutate(item)}
-                    >
-                      <TrashIcon size={13} />
-                    </IconButton>
+                  {/* When it was last written in, not when it was started: a list of threads
+                      is read by "where was I". */}
+                  <span className="wb-row-aside">{relative(item.updatedAt)}</span>
+                  <button
+                    type="button"
+                    className="wb-row-action"
+                    aria-label={`${t('common.delete')} ${item.title}`}
+                    onClick={() => deleteMutation.mutate(item)}
+                  >
+                    <TrashIcon size={13} />
+                  </button>
                 </div>
-                ))}
-                {/* A line of the next page as the reader reaches it, rather than a button:
-                    the list is a history, and histories are scrolled. */}
-                {conversations.hasNextPage ? (
-                  <p className="wb-nav-more">
-                    {conversations.isFetchingNextPage ? <Spinner /> : null}
-                  </p>
-                ) : null}
-              </>
-            )}
-          </div>
-        </div>
-
-      <main className="wb-main">
-        <header className="wb-header">
-          <PhoneMenuButton />
-          {active ? (
-            <input
-              className="wb-title"
-              value={titleDraft}
-              aria-label={t('workbench.renameTitle')}
-              spellCheck={false}
-              onChange={(event) => setTitleDraft(event.target.value)}
-              onBlur={commitTitle}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  event.currentTarget.blur()
-                } else if (event.key === 'Escape') {
-                  setTitleDraft(active.title)
-                  event.currentTarget.blur()
-                }
-              }}
-            />
-          ) : (
-            <span className="wb-header-title">{t('workbench.new')}</span>
+              ))}
+              {/* A line of the next page as the reader reaches it, rather than a button:
+                  the list is a history, and histories are scrolled. */}
+              {conversations.hasNextPage ? (
+                <p className="wb-nav-more">
+                  {conversations.isFetchingNextPage ? <Spinner /> : null}
+                </p>
+              ) : null}
+            </>
           )}
-          <div className="wb-header-spacer" />
-          {active?.agentName ? (
-            <span className="wb-agent-chip" title={t('agents.agentBadge')}>
-              <RobotIcon size={12} />
-              <span>{active.agentName}</span>
-            </span>
-          ) : null}
-          {activeId ? (
-            <IconButton
-              label={
-                artifactsOpen ? t('workbench.collapseArtifacts') : t('workbench.expandArtifacts')
-              }
-              aria-pressed={artifactsOpen}
-              onClick={() => {
-                setArtifactsOpen(!artifactsOpen)
-                if (artifactsOpen) setArtifactsExpanded(false)
-              }}
-            >
-              <PanelRightIcon size={16} />
-            </IconButton>
-          ) : null}
-        </header>
+        </div>
+          </>
+        }
+      >
 
         {activeId ? (
           <>
@@ -1563,7 +1533,7 @@ export function ChatPage() {
             </div>
           </div>
         )}
-      </main>
+      </WorkPane>
 
       <ScratchpadDialog
         open={scratchOpen}
@@ -1572,7 +1542,7 @@ export function ChatPage() {
         initialScope={scratchScope}
       />
 
-      {section === 'chat' && artifactsOpen ? (
+      {artifactsOpen ? (
         <>
           <div
             className="wb-resize"
@@ -1604,7 +1574,7 @@ export function ChatPage() {
               openTab?.docId
                 ? () => {
                     // The page takes the window; the column was a way of looking at it from here.
-                    navigate(`/doc/${encodeURIComponent(openTab.docId!)}`)
+                    navigate(space.href(`/doc/${encodeURIComponent(openTab.docId!)}`))
                   }
                 : undefined
             }

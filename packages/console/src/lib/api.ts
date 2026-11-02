@@ -23,7 +23,6 @@ import type {
   DatasetPreview,
   DatasetAnswer,
   DatasetPayload,
-  DatasetShape,
   DatasourceGrant,
   Dialect,
   Group,
@@ -491,23 +490,12 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  // One question about one dataset, written as a tree rather than as SQL. A chart fence in a
-  // markdown block and the tool that answers a conversation both arrive here.
-  askDataset: (dataset: string, question: Record<string, unknown>) =>
+  // The statement names its own datasets; no caller can inject a second source.
+  askDataset: (question: { sql: string }) =>
     request<DatasetAnswer>('/datasets/ask', {
       method: 'POST',
-      body: JSON.stringify({
-        ...question,
-        // The fence names the dataset; a `from` inside the question would be a second opinion
-        // about which one it is.
-        from: { dataset },
-      }),
+      body: JSON.stringify(question),
     }),
-
-  // What a drawing reads before it knows what to put over a column: the columns by the name a
-  // question writes, and the display name each carries. The answer only carries keys.
-  datasetShape: (slug: string) =>
-    request<{ dataset: DatasetShape }>(`/datasets/${encodeURIComponent(slug)}/shape`),
 
   // What a dataset form offers instead of asking somebody to type a table name: the schemas this
   // connection has, and the tables inside them.
@@ -672,9 +660,13 @@ export const api = {
       method: 'DELETE',
     }),
 
-  listConversations: (params?: { cursor?: string; limit?: number }) =>
+  listConversations: (params?: { cursor?: string; limit?: number; group?: string }) =>
     request<{ items: Conversation[]; nextCursor: string }>(
-      `/conversations${toQuery({ cursor: params?.cursor, limit: params?.limit })}`,
+      `/conversations${toQuery({
+        cursor: params?.cursor,
+        limit: params?.limit,
+        group: params?.group,
+      })}`,
     ),
 
   // One conversation on its own. The list is paged, so a link can point at a thread the

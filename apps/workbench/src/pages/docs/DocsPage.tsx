@@ -8,30 +8,40 @@ import { Button } from '@console/components/ui'
 import { NotePenIcon, PlusIcon } from '@console/components/icons'
 import DocumentsPanel from '../../components/documents/DocumentsPanel'
 import DocumentEditor from '../../components/documents/DocumentEditor'
-import { PhoneMenuButton, useShell } from '../shell/Shell'
+import { useSpace } from '../../state/space'
+import { useHeadSlot, usePaneOpen, WorkPane } from '../shell/Pane'
 
-// Pages: the tree on the left, the page on the right. The section owns its queries and its
-// navigations; the shell only lends the rail and the two measurements.
+// Pages: the tree, and the page that is being read. Both are the page's own — the tree opens from the
+// title row it shares with the page — so the section owns its queries, its navigations and its two
+// surfaces; the shell only lends the sidebar and the measurements.
 export function DocsPage() {
   const { t } = useI18n()
   const { user } = useAuth()
   const { id } = useParams()
   const navigate = useNavigate()
   const client = useQueryClient()
-  const { toggleNav } = useShell()
+  const space = useSpace()
+  const [open, setOpen] = usePaneOpen('docs')
+  const head = useHeadSlot()
 
   const documentsQuery = useQuery({
     queryKey: ['documents'],
     queryFn: api.listDocuments,
   })
-  // The tree is one section per group, so it needs the names of the groups the reader is in.
+  // A page moves between homes, and the dialog that asks has to name them: this is every group the
+  // reader is in, while the tree below is only the one the address names.
   const groupsQuery = useQuery({
     queryKey: ['groups', 'mine'],
     queryFn: () => api.listGroups({ pageSize: 100 }),
   })
 
+  const homeKey = space.personal ? '' : space.key
+  const items = (documentsQuery.data?.items ?? []).filter(
+    (node) => (node.groupId ?? '') === homeKey,
+  )
+
   // A page is opened by its id: a name is only unique inside one tree.
-  const openDocument = (id: string) => navigate(`/doc/${encodeURIComponent(id)}`)
+  const openDocument = (id: string) => navigate(space.href(`/doc/${encodeURIComponent(id)}`))
 
   // A drop: the tree is redrawn from the answer rather than patched, because a move renumbers the
   // siblings it left and the ones it joined, and guessing that locally is how a tree drifts.
@@ -48,15 +58,17 @@ export function DocsPage() {
   }
 
   // A page is created before it is named. The name is typed in the editor, so the tree never
-  // interrupts anybody with a dialog asking what to call it.
-  const createDocument = async (
-    parentId: string | null,
-    format: DocumentFormat,
-    groupId: string | null,
-  ) => {
-    const { document: created } = await api.createDocument({ title: '', parentId, format, groupId })
+  // interrupts anybody with a dialog asking what to call it. Where it is created is not a question
+  // the tree asks either: it is the space the reader is standing in.
+  const createDocument = async (parentId: string | null, format: DocumentFormat) => {
+    const { document: created } = await api.createDocument({
+      title: '',
+      parentId,
+      format,
+      groupId: homeKey === '' ? null : homeKey,
+    })
     void client.invalidateQueries({ queryKey: ['documents'] })
-    openDocument(created.id)
+    navigate(space.href(`/doc/${encodeURIComponent(created.id)}`))
   }
 
   // Deleting belongs to the tree, so this has to answer the question the tree cannot: where the
@@ -64,14 +76,19 @@ export function DocsPage() {
   const deleteDocument = async (node: DocumentNode) => {
     await api.deleteDocument(node.id, node.version)
     void client.invalidateQueries({ queryKey: ['documents'] })
-    if (node.id === id) navigate('/doc')
+    if (node.id === id) navigate(space.href('/doc'))
   }
 
   return (
-    <>
-      <div className="wb-panel">
+    <WorkPane
+      label={t('docs.title')}
+      open={open}
+      onOpenChange={setOpen}
+      headSlot={head}
+      head={id ? null : <h1 className="wb-page-title">{t('docs.title')}</h1>}
+      panel={
         <DocumentsPanel
-          items={documentsQuery.data?.items ?? []}
+          items={items}
           loading={documentsQuery.isPending}
           activeId={id ?? null}
           groups={(groupsQuery.data?.items ?? []).map((group) => ({
@@ -79,35 +96,32 @@ export function DocsPage() {
             name: group.name,
           }))}
           onSelect={openDocument}
-          onNew={(parentId, format, groupId) => void createDocument(parentId, format, groupId)}
+          onNew={(parentId, format) => void createDocument(parentId, format)}
           onMove={(target, parentId, beforeId) => void moveDocument(target, parentId, beforeId)}
           onMoveHome={moveDocumentHome}
           viewerId={user?.id ?? null}
           onDelete={deleteDocument}
-          onCollapse={toggleNav}
         />
-      </div>
-      <main className="wb-main">
-        <PhoneMenuButton floating />
-        {id ? (
-          <DocumentEditor key={id} id={id} onSaved={() => undefined} />
-        ) : (
-          <div className="ag-empty-main">
-            <span className="ag-empty-glyph">
-              <NotePenIcon size={26} />
-            </span>
-            <h1 className="ag-empty-title">{t('docs.landingTitle')}</h1>
-            <p className="ag-empty-text">{t('docs.landingText')}</p>
-            <Button
-              variant="primary"
-              icon={<PlusIcon size={14} />}
-              onClick={() => void createDocument(null, 'markdown', null)}
-            >
-              {t('docs.new')}
-            </Button>
-          </div>
-        )}
-      </main>
-    </>
+      }
+    >
+      {id ? (
+        <DocumentEditor key={id} id={id} headSlot={head.node} onSaved={() => undefined} />
+      ) : (
+        <div className="ag-empty-main">
+          <span className="ag-empty-glyph">
+            <NotePenIcon size={26} />
+          </span>
+          <h1 className="ag-empty-title">{t('docs.landingTitle')}</h1>
+          <p className="ag-empty-text">{t('docs.landingText')}</p>
+          <Button
+            variant="primary"
+            icon={<PlusIcon size={14} />}
+            onClick={() => void createDocument(null, 'markdown')}
+          >
+            {t('docs.new')}
+          </Button>
+        </div>
+      )}
+    </WorkPane>
   )
 }

@@ -9,7 +9,8 @@ import { localizedText } from '@console/lib/text'
 import { Button, Field, Input, Select } from '@console/components/ui'
 import { CheckIcon, ChevronDownIcon, ConnectorIcon, PlusIcon, SendIcon, WeComIcon, WebhookIcon, WorkbenchIcon } from '@console/components/icons'
 import type { IMConnectorInput } from '@console/types'
-import { useShell } from '../shell/Shell'
+import { useSpace } from '../../state/space'
+import { PanelBar, usePaneOpen, WorkPane } from '../shell/Pane'
 
 type ConnectorKind = IMConnectorInput['kind']
 type ChannelId = 'wecom' | 'custom_webhook'
@@ -32,7 +33,8 @@ export function ConnectorsPage() {
   const { t, locale } = useI18n()
   const { connectorId } = useParams()
   const navigate = useNavigate()
-  const { toggleNav } = useShell()
+  const space = useSpace()
+  const [open, setOpen] = usePaneOpen('connectors')
   const queryClient = useQueryClient()
   const connectors = useQuery({ queryKey: ['im-connectors'], queryFn: api.listIMConnectors, refetchInterval: 10000 })
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.listAgents })
@@ -92,32 +94,32 @@ export function ConnectorsPage() {
       }
       const saved = current ? await api.updateIMConnector(current.id, payload) : await api.createIMConnector(payload)
       await queryClient.invalidateQueries({ queryKey: ['im-connectors'] })
-      navigate(`/connectors/${saved.connector.id}`, { replace: true })
+      navigate(space.href(`/connectors/${saved.connector.id}`), { replace: true })
     } catch (err) { setError(err instanceof ApiError ? Object.values(err.fields).join(' · ') || err.message : String(err)) }
     finally { setSaving(false) }
   }
   const remove = async () => {
     if (!current || !window.confirm(t('connector.deleteConfirm'))) return
-    try { await api.deleteIMConnector(current.id); await queryClient.invalidateQueries({ queryKey: ['im-connectors'] }); navigate('/connectors') }
+    try { await api.deleteIMConnector(current.id); await queryClient.invalidateQueries({ queryKey: ['im-connectors'] }); navigate(space.href('/connectors')) }
     catch (err) { setError(String(err)) }
   }
-  const select = (id: string) => { navigate(`/connectors/${id}`); if (window.innerWidth < 768) toggleNav() }
+  const select = (id: string) => navigate(space.href(`/connectors/${encodeURIComponent(id)}`))
 
-  return <>
-    <aside className="wb-panel">
-      <div className="wb-section-head">
-        <button type="button" className="wb-section-title" onClick={toggleNav}>{t('connector.title')} <ChevronDownIcon size={12} /></button>
-        <button className="ag-panel-new" type="button" aria-label={t('connector.new')} onClick={() => select('new')}><PlusIcon size={16} /></button>
-      </div>
-      <div className="wb-panel-scroll ag-list">
-        {(connectors.data?.items ?? []).map((c) => <button key={c.id} type="button" className={`ag-row${c.id === connectorId ? ' ag-row-active' : ''}`} onClick={() => select(c.id)}>
-          <span className="ag-row-icon"><ConnectorIcon size={16} /></span>
-          <span className="ag-row-text"><span className="ag-row-name">{c.name}</span><span className="ag-row-meta">{t(c.kind === 'wecom' ? 'connector.kind.bot' : c.kind === 'custom_webhook' ? 'connector.kind.customWebhook' : 'connector.kind.webhook')} · {t(`connector.status.${c.status}`)}</span></span>
+  return <WorkPane label={t('connector.title')} open={open} onOpenChange={setOpen}
+    head={<h1 className="wb-page-title">{t('connector.title')}</h1>}
+    panel={<>
+      <PanelBar label={t('connector.title')} count={connectors.data?.items.length}
+        action={<button className="wb-pane-btn" type="button" aria-label={t('connector.new')} onClick={() => select('new')}><PlusIcon size={16} /></button>} />
+      <div className="wb-pane-scroll">
+        {(connectors.data?.items ?? []).map((c) => <button key={c.id} type="button" className={`wb-row${c.id === connectorId ? ' wb-row-on' : ''}`} onClick={() => select(c.id)}>
+          <span className="wb-row-icon"><ConnectorIcon size={16} /></span>
+          <span className="wb-row-text"><span className="wb-row-title"><span className="wb-row-name">{c.name}</span></span>
+            <span className="wb-row-meta">{t(c.kind === 'wecom' ? 'connector.kind.bot' : c.kind === 'custom_webhook' ? 'connector.kind.customWebhook' : 'connector.kind.webhook')} · {t(`connector.status.${c.status}`)}</span></span>
         </button>)}
-        {!connectors.isPending && !connectors.data?.items.length && <p className="wb-nav-empty">{t('connector.empty')}</p>}
+        {!connectors.isPending && !connectors.data?.items.length && <p className="wb-pane-empty">{t('connector.empty')}</p>}
       </div>
-    </aside>
-    <main className="wb-main automation-main">
+    </>}>
+    <div className="automation-main">
       {connectorId && (connectorId === 'new' || current) ? <div className="automation-content connector-content" key={connectorId}>
         <div className="automation-heading"><span className="automation-heading-icon"><ConnectorIcon size={22} /></span>
           <div className="connector-heading-title"><h1>{current ? current.name : t('connector.new')}</h1>
@@ -170,7 +172,7 @@ export function ConnectorsPage() {
               <option value="">{t('connector.pickAgent')}</option>
               {(agents.data?.items ?? []).map((a) => <option key={a.id} value={a.id}>{localizedText(a.name, a.defaultLocale, locale)}</option>)}
             </Select></Field>
-            {agents.data?.items.length === 0 && <a className="automation-link" href="/agents/new">{t('connector.createAgent')}</a>}
+            {agents.data?.items.length === 0 && <a className="automation-link" href={space.href('/agents/new')}>{t('connector.createAgent')}</a>}
             <Field label={t('connector.allow')} htmlFor="connector-allowed" hint={t('connector.allowHint')}>
               <textarea id="connector-allowed" className="input automation-textarea" required rows={2} value={usersText} onChange={(e) => setUsersText(e.target.value)} placeholder="zhangsan\nlisi" /></Field>
             <div className="connector-group-settings">
@@ -212,8 +214,8 @@ export function ConnectorsPage() {
         </form>
       </div> : <div className="ag-empty-main"><span className="ag-empty-glyph"><ConnectorIcon size={26} /></span>
         <h1 className="ag-empty-title">{t('connector.landing')}</h1>
-        <Button variant="primary" icon={<PlusIcon size={14} />} onClick={() => navigate('/connectors/new')}>{t('connector.new')}</Button>
+        <Button variant="primary" icon={<PlusIcon size={14} />} onClick={() => select('new')}>{t('connector.new')}</Button>
       </div>}
-    </main>
-  </>
+    </div>
+  </WorkPane>
 }
