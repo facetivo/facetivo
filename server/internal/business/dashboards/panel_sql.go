@@ -1,0 +1,255 @@
+package dashboards
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/platform/datasource"
+	"github.com/facetivo/facetivo/server/internal/platform/dialect"
+)
+
+// A panel is a question over one declared dataset: what to select, how to group it, how to order it.
+// Writing that as a statement is this side's job — the panel model is ours — and it is written the
+// way a person would write it: the dataset by name, its columns by name, the values as constants.
+// The dataset side then resolves those names against the declaration and runs it.
+//
+// Nothing here decides what may be asked. That answer belongs to the declaration, and it is given
+// when the statement is checked.
+func (s *Service) panelStatement(ctx context.Context, actor *domain.User,
+	panel domain.DashboardPanel, conditions []panelCondition,
+) (string, error) {
+	if strings.TrimSpace(panel.Dataset) == "" && len(panel.Question) == 0 {
+		return "", fmt.Errorf("this panel asks nothing")
+	}
+	decl, err := s.declarations.Describe(ctx, actor, panel.Dataset)
+	if err != nil {
+		return "", err
+	}
+	written, ok := dialect.For(datasource.Engine(decl.SourceEngine))
+	if !ok {
+		return "", fmt.Errorf("this build cannot write statements for %s", decl.SourceEngine)
+	}
+	var question domain.Question
+	if len(panel.Question) > 0 {
+		if err := json.Unmarshal(panel.Question, &question); err != nil {
+			return "", fmt.Errorf("this panel's question could not be read")
+		}
+	}
+	if len(question.Select) == 0 {
+		return "", fmt.Errorf("this panel selects nothing")
+	}
+
+	selects := make([]string, 0, len(question.Select))
+	computed := map[string]bool{}
+	for _, one := range question.Select {
+		expression, err := exprSQL(one.Expr, decl, written)
+		if err != nil {
+			return "", err
+		}
+		selects = append(selects, expression+" AS "+written.Quote(one.Key))
+		computed[one.Key] = one.Expr.Kind == domain.ExprCall
+	}
+
+	statement := "SELECT " + strings.Join(selects, ", ") + " FROM " + written.Quote(decl.Slug)
+
+	where, having := whereAndHaving(panel, conditions, decl, computed)
+	if len(where) > 0 {
+		statement += " WHERE " + strings.Join(where, " AND ")
+	}
+	if len(question.Group) > 0 {
+		group := make([]string, 0, len(question.Group))
+		for _, at := range question.Group {
+			group = append(group, fmt.Sprint(at))
+		}
+		statement += " GROUP BY " + strings.Join(group, ", ")
+	}
+	if len(having) > 0 {
+		statement += " HAVING " + strings.Join(having, " AND ")
+	}
+	if len(question.Order) > 0 {
+		order := make([]string, 0, len(question.Order))
+		for _, one := range question.Order {
+			expression, err := exprSQL(one.Expr, decl, written)
+			if err != nil {
+				return "", err
+			}
+			if one.Desc {
+				expression += " DESC"
+			}
+			order = append(order, expression)
+		}
+		statement += " ORDER BY " + strings.Join(order, ", ")
+	}
+	if question.Limit > 0 {
+		statement += fmt.Sprintf(" LIMIT %d", question.Limit)
+	}
+	return statement, nil
+}
+
+// conditions writes the board's values and the panel's own conditions into the statement. A
+// condition on a column the panel grouped by belongs in WHERE; one on a number the panel computed
+// belongs in HAVING — the difference is what the name refers to, not where the condition came from.
+func whereAndHaving(panel domain.DashboardPanel, given []panelCondition,
+	decl *domain.Dataset, computed map[string]bool,
+) ([]string, []string) {
+	var where, having []string
+	seen := map[string]bool{}
+	// The panel's own conditions come first: a board's filter narrows a panel, it does not overrule it.
+	all := make([]panelCondition, 0, len(panel.Filters)+len(given))
+	for _, one := range panel.Filters {
+		all = append(all, panelCondition{Field: one.Field, Op: one.Op, Values: one.Values})
+	}
+	all = append(all, given...)
+	for _, one := range all {
+		field := strings.TrimSpace(one.Field)
+		if field == "" || len(one.Values) == 0 || seen[field] {
+			continue
+		}
+		seen[field] = true
+		clause, ok := comparison(field, one.Op, one.Values, decl)
+		if !ok {
+			continue
+		}
+		if computed[field] {
+			having = append(having, clause)
+			continue
+		}
+		where = append(where, clause)
+	}
+	return where, having
+}
+
+// comparison writes one condition: the column by name, the values as constants of its type.
+func comparison(field, op string, values []string, decl *domain.Dataset) (string, bool) {
+	written, ok := dialect.For(datasource.Engine(decl.SourceEngine))
+	if !ok {
+		return "", false
+	}
+	column, ok := columnOf(decl, field)
+	if !ok || len(values) == 0 {
+		return "", false
+	}
+	literal := func(value string) (string, bool) { return written.Literal(column.DataType, value) }
+	left := written.Quote(column.Name)
+	switch op {
+	case "", domain.OpEq, domain.OpIn:
+		if len(values) > 1 {
+			constants := make([]string, 0, len(values))
+			for _, one := range values {
+				constant, ok := literal(one)
+				if !ok {
+					return "", false
+				}
+				constants = append(constants, constant)
+			}
+			return left + " IN (" + strings.Join(constants, ", ") + ")", true
+		}
+		constant, ok := literal(values[0])
+		if !ok {
+			return "", false
+		}
+		return written.Compare(left, domain.OpEq, constant)
+	case domain.OpNotIn:
+		constants := make([]string, 0, len(values))
+		for _, one := range values {
+			constant, ok := literal(one)
+			if !ok {
+				return "", false
+			}
+			constants = append(constants, constant)
+		}
+		return left + " NOT IN (" + strings.Join(constants, ", ") + ")", true
+	// `contains` is the pattern the reader did not have to write: `%value%`. `like` is the pattern they
+	// did write, wildcards and all, and quoting it again would mean nobody could say `a%`.
+	case "contains":
+		constant, ok := literal("%" + values[0] + "%")
+		if !ok {
+			return "", false
+		}
+		return written.Compare(left, domain.OpLike, constant)
+	case "not_contains":
+		constant, ok := literal("%" + values[0] + "%")
+		if !ok {
+			return "", false
+		}
+		return written.Compare(left, domain.OpNotLike, constant)
+	case domain.OpLike, domain.OpNotLike:
+		constant, ok := literal(values[0])
+		if !ok {
+			return "", false
+		}
+		return written.Compare(left, op, constant)
+	}
+	constant, ok := literal(values[0])
+	if !ok {
+		return "", false
+	}
+	return written.Compare(left, op, constant)
+}
+
+// exprSQL writes one expression of a panel's question.
+func exprSQL(e domain.Expr, decl *domain.Dataset, written dialect.Dialect) (string, error) {
+	switch e.Kind {
+	case domain.ExprColumn:
+		column, ok := columnOf(decl, e.Name)
+		if !ok {
+			return "", fmt.Errorf("%q is not a column of %s", e.Name, decl.Slug)
+		}
+		quoted := written.Quote(column.Name)
+		if e.Grain == "" {
+			return quoted, nil
+		}
+		rounded, ok := written.Round(quoted, momentOf(column), e.Grain)
+		if !ok {
+			return "", fmt.Errorf("%q cannot be read at %s here", e.Name, e.Grain)
+		}
+		return rounded, nil
+	case domain.ExprCall:
+		args := make([]string, 0, len(e.Args))
+		for _, one := range e.Args {
+			inner, err := exprSQL(one, decl, written)
+			if err != nil {
+				return "", err
+			}
+			args = append(args, inner)
+		}
+		if translated, ok := written.Call(e.Fn, args, nil); ok {
+			return translated, nil
+		}
+		return strings.ToUpper(e.Fn) + "(" + strings.Join(args, ", ") + ")", nil
+	case domain.ExprLiteral:
+		constant, ok := written.Literal(e.Type, e.Value)
+		if !ok {
+			return "", fmt.Errorf("%q cannot be written as a constant", e.Value)
+		}
+		return constant, nil
+	}
+	return "", fmt.Errorf("a panel cannot use this kind of expression yet")
+}
+
+func columnOf(decl *domain.Dataset, name string) (domain.DatasetColumn, bool) {
+	for _, one := range decl.Columns {
+		if one.Name == name {
+			return one, true
+		}
+	}
+	return domain.DatasetColumn{}, false
+}
+
+func momentOf(column domain.DatasetColumn) dialect.Moment {
+	at := dialect.Moment{DataType: column.DataType}
+	var bag map[string]any
+	if len(column.Format) > 0 {
+		_ = json.Unmarshal(column.Format, &bag)
+	}
+	if layout, ok := bag["layout"].(string); ok {
+		at.Layout = layout
+	}
+	if unit, ok := bag["unit"].(string); ok {
+		at.EpochUnit = unit
+	}
+	return at
+}

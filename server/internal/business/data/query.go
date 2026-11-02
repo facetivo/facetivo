@@ -38,6 +38,12 @@ type askedQuestion struct {
 	read    *scopeSet
 }
 
+// statement writes the question, wrapped in one more layer when conditions arrive.
+//
+// A condition is about what the picture shows, not about the rows it read: it names a column of the
+// answer and is applied outside, so a grouped question, a nested one and a flat one all behave the
+// same way. The layer is what makes `orders >= 100` mean the number on the chart rather than a count
+// that was never selected.
 func (q *askedQuestion) statement() (string, error) {
 	written, err := dialect.Render(q.query, q.written)
 	if err != nil {
@@ -46,11 +52,6 @@ func (q *askedQuestion) statement() (string, error) {
 	return written, nil
 }
 
-func (s *DatasetService) Ask(ctx context.Context, actor *domain.User, question domain.Question) (*domain.QueryResult, error) {
-	return s.askBound(ctx, actor, question, nil)
-}
-
-// declared is the same authorized snapshot used to expand SQL stars, never client input.
 func (s *DatasetService) askBound(ctx context.Context, actor *domain.User, question domain.Question,
 	declared map[string]*domain.Dataset) (*domain.QueryResult, error) {
 	// Authorize and bind before cache reads; caching never replaces permission checks.
@@ -121,10 +122,6 @@ func (s *DatasetService) refreshBehind(ctx context.Context, actor *domain.User, 
 	}()
 }
 
-func (s *DatasetService) prepare(ctx context.Context, actor *domain.User, question domain.Question) (*askedQuestion, error) {
-	return s.prepareBound(ctx, actor, question, nil)
-}
-
 func (s *DatasetService) prepareBound(ctx context.Context, actor *domain.User, question domain.Question,
 	declared map[string]*domain.Dataset) (*askedQuestion, error) {
 	if actor == nil {
@@ -187,6 +184,8 @@ func digestAnswer(value any) string {
 }
 
 func (q *askedQuestion) answerKey() string {
+	// The conditions are part of what was asked: a narrowed answer and a whole one are two answers,
+	// and one key for both would serve the wrong rows to whoever came second.
 	return digestAnswer(struct {
 		Compiler      string
 		Source        string
@@ -337,19 +336,6 @@ func (s *DatasetService) loadDataset(ctx context.Context, actor *domain.User, sl
 	return item, nil
 }
 
-func selectionKey(one domain.Select) string {
-	if key := strings.TrimSpace(one.Key); key != "" {
-		return key
-	}
-	if key := strings.TrimSpace(one.As); key != "" {
-		return key
-	}
-	if one.Expr.Kind == domain.ExprColumn {
-		return strings.TrimSpace(one.Expr.Name)
-	}
-	return ""
-}
-
 func datasetsOf(question *domain.Question) []string { return collectDatasets(question, nil, 1) }
 func collectDatasets(question *domain.Question, out []string, depth int) []string {
 	if question == nil || depth > askMaxDepth {
@@ -372,22 +358,6 @@ func collectDatasets(question *domain.Question, out []string, depth int) []strin
 	return out
 }
 
-func prefixedFields(prefix string, fields map[string]string) map[string]string {
-	out := make(map[string]string, len(fields))
-	for path, message := range fields {
-		if path != "" {
-			path = "." + path
-		}
-		out[prefix+path] = message
-	}
-	return out
-}
-func baseOf(item *domain.Dataset) dialect.Base {
-	if item.Statement != "" {
-		return dialect.Base{SQL: item.Statement}
-	}
-	return dialect.Base{Schema: item.Schema, Table: item.Table}
-}
 func momentOf(column domain.DatasetColumn) dialect.Moment {
 	at := dialect.Moment{DataType: column.DataType}
 	var bag map[string]any
@@ -437,6 +407,18 @@ func knownOp(op string) bool {
 func oneSided(op string) bool {
 	return op == domain.OpNot || op == domain.OpIsNull || op == domain.OpIsNotNull
 }
+
+func prefixedFields(prefix string, fields map[string]string) map[string]string {
+	out := make(map[string]string, len(fields))
+	for path, message := range fields {
+		if path != "" {
+			path = "." + path
+		}
+		out[prefix+path] = message
+	}
+	return out
+}
+
 func clampLimit(asked int) int {
 	if asked <= 0 {
 		return askDefaultLimit
@@ -446,9 +428,30 @@ func clampLimit(asked int) int {
 	}
 	return asked
 }
+
 func clampOffset(asked int) int {
 	if asked < 0 {
 		return 0
 	}
 	return asked
+}
+
+func selectionKey(one domain.Select) string {
+	if key := strings.TrimSpace(one.Key); key != "" {
+		return key
+	}
+	if key := strings.TrimSpace(one.As); key != "" {
+		return key
+	}
+	if one.Expr.Kind == domain.ExprColumn {
+		return strings.TrimSpace(one.Expr.Name)
+	}
+	return ""
+}
+
+func baseOf(item *domain.Dataset) dialect.Base {
+	if item.Statement != "" {
+		return dialect.Base{SQL: item.Statement}
+	}
+	return dialect.Base{Schema: item.Schema, Table: item.Table}
 }

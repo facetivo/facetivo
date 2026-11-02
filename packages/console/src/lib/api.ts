@@ -5,6 +5,10 @@ import type {
   AgentPayload,
   AgentShareTargets,
   AuthConfig,
+  Dashboard,
+  DashboardBody,
+  DashboardFolder,
+  DashboardSummary,
   CreateDataSourcePayload,
   CreateGroupPayload,
   CreateProviderPayload,
@@ -19,12 +23,12 @@ import type {
   DocumentNode,
   DocumentPayload,
   Dataset,
+  DatasetShape,
   DatasetColumn,
   DatasetKind,
   DatasetPreview,
   DatasetAnswer,
   DatasetPayload,
-  DatasetShape,
   DatasourceGrant,
   Dialect,
   Group,
@@ -60,6 +64,20 @@ import type {
   User,
   UserListQuery,
 } from '../types'
+
+/**
+ * What a page sends when it saves a dashboard. `expectedVersion` is the version it was reading: a save
+ * that names an older one is refused rather than quietly overwriting somebody else's layout.
+ */
+export interface DashboardInput {
+  name: string
+  description: string
+  /** Where it lands when it is made; an update never moves it. */
+  folderId?: string | null
+  groupId?: string | null
+  body: DashboardBody
+  expectedVersion?: number
+}
 
 interface ErrorEnvelope {
   code: string
@@ -490,10 +508,46 @@ export const api = {
     }),
 
   // The statement names its own datasets; no caller can inject a second source.
-  askDataset: (question: { sql: string }) =>
+  // One question, asked one of two ways: a statement, or a dataset and the question over it. A chart
+  // fence, a dashboard panel and the tool that answers a conversation all arrive here.
+  //
+  // `filters` are the narrowing a dashboard or a page already decided on, and they travel beside the
+  // question rather than inside it: a value is not SQL, and the server is where a column's kind and
+  // a literal's spelling are known.
+  // A statement over the datasets it names. Whoever wrote it wrote it; this side resolves, checks
+  // and runs it.
+  askStatement: (sql: string) =>
     request<DatasetAnswer>('/datasets/ask', {
       method: 'POST',
-      body: JSON.stringify(question),
+      body: JSON.stringify({ sql }),
+    }),
+
+  // One panel: the dashboard side writes the statement from the panel's question, the dataset side
+  // runs it. Used by a panel that is not saved to any dashboard yet.
+  askPanel: (panel: Record<string, unknown>, conditions?: unknown[]) =>
+    request<DatasetAnswer>('/panels/ask', {
+      method: 'POST',
+      body: JSON.stringify(
+        conditions && conditions.length > 0 ? { panel, conditions } : { panel },
+      ),
+    }),
+
+  // The values a column actually holds, which is what a filter's list is made of: a panel that
+  // selects nothing but that column's distinct values.
+  listColumnValues: (slug: string, field: string) =>
+    request<DatasetAnswer>('/panels/ask', {
+      method: 'POST',
+      body: JSON.stringify({
+        panel: {
+          dataset: slug,
+          question: {
+            select: [{ expr: { kind: 'column', name: field }, key: field }],
+            group: [1],
+            order: [{ expr: { kind: 'column', name: field }, desc: false }],
+            limit: 500,
+          },
+        },
+      }),
     }),
 
   // The trail of changes to datasets and datasources, newest first. The database keeps the last
@@ -530,6 +584,8 @@ export const api = {
 
   // What a drawing reads before it knows what to put over a column: the columns by the name a
   // question writes, and the display name each carries. The answer only carries keys.
+  // What a panel's field list reads before it knows what to offer: the columns by the name a
+  // question writes, what each may be used for, and the display name it carries.
   datasetShape: (slug: string) =>
     request<{ dataset: DatasetShape }>(`/datasets/${encodeURIComponent(slug)}/shape`),
 
@@ -791,4 +847,52 @@ export const api = {
 
   removeGroupMember: (id: string, userId: string) =>
     request<void>(`/groups/${id}/members/${userId}`, { method: 'DELETE' }),
+
+  listDashboards: () => request<{ items: DashboardSummary[] }>('/dashboards'),
+
+  dashboard: (id: string) =>
+    request<{ dashboard: Dashboard }>(`/dashboards/${encodeURIComponent(id)}`),
+
+  // Where dashboards can be put. The page builds one tree from this and the list below.
+  listFolders: () => request<{ items: DashboardFolder[] }>('/dashboard-folders'),
+
+  createFolder: (payload: { name: string; parentId?: string | null; groupId?: string | null }) =>
+    request<{ folder: DashboardFolder }>('/dashboard-folders', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  renameFolder: (id: string, name: string) =>
+    request<{ folder: DashboardFolder }>(`/dashboard-folders/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    }),
+
+  deleteFolder: (id: string) =>
+    request<void>(`/dashboard-folders/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Moving a dashboard changes where it sits and nothing else: its body and its version are untouched.
+  moveDashboard: (id: string, folderId: string | null) =>
+    request<{ dashboard: Dashboard }>(`/dashboards/${encodeURIComponent(id)}/move`, {
+      method: 'POST',
+      body: JSON.stringify({ folderId }),
+    }),
+
+  createDashboard: (payload: DashboardInput) =>
+    request<{ dashboard: Dashboard }>('/dashboards', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // A whole body, so the verb is PUT: sending the same one twice leaves the same dashboard.
+  updateDashboard: (id: string, payload: DashboardInput) =>
+    request<{ dashboard: Dashboard }>(`/dashboards/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteDashboard: (id: string, version: number) =>
+    request<void>(`/dashboards/${encodeURIComponent(id)}${toQuery({ version })}`, {
+      method: 'DELETE',
+    }),
 }

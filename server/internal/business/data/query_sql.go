@@ -15,7 +15,13 @@ func (s *DatasetService) AskSQL(ctx context.Context, actor *domain.User, text st
 }
 
 // AskSQLInGroup accepts trusted server group context and reuses one authorized snapshot.
-func (s *DatasetService) AskSQLInGroup(ctx context.Context, actor *domain.User, groupID, text string) (*domain.QueryResult, error) {
+func (s *DatasetService) AskSQLInGroup(ctx context.Context, actor *domain.User, groupID,
+	text string) (*domain.QueryResult, error) {
+	return s.askSQL(ctx, actor, groupID, text)
+}
+
+func (s *DatasetService) askSQL(ctx context.Context, actor *domain.User, groupID,
+	text string) (*domain.QueryResult, error) {
 	if err := s.requireQueryGroup(ctx, actor, groupID); err != nil {
 		return nil, err
 	}

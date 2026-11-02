@@ -84,6 +84,12 @@
   /* What a chart is drawn in. One hue for every series: a bar and the line above it are the
      same answer, not two variables being compared. */
   --chart-stroke: var(--blue-600);
+  /* Several answers on one axis is a comparison, and a comparison has to be told apart. Same
+     primitives, in the order a reader meets them; a fifth series starts the list again. */
+  --chart-series-1: var(--blue-600);
+  --chart-series-2: var(--green-700);
+  --chart-series-3: var(--amber-700);
+  --chart-series-4: var(--red-600);
   /* Syntax colours, named by role so a code block reads the same anywhere it appears.
      Light uses the palette's dark end; the dark theme needs the light end of the same hues. */
   --code-keyword: var(--blue-600);
@@ -138,6 +144,10 @@
   --text-secondary: var(--gray-300);
   --stream-tint: var(--text-secondary);
   --chart-stroke: var(--blue-400);
+  --chart-series-1: var(--blue-400);
+  --chart-series-2: var(--green-500);
+  --chart-series-3: var(--amber-500);
+  --chart-series-4: var(--red-400);
   --code-keyword: var(--blue-400);
   --code-string: 134 239 172;
   --code-number: var(--amber-500);
@@ -315,7 +325,6 @@ body {
  *   ExpandedPanel.tsx  — the 52px icon rail, always present
  *   Sidebar.tsx <nav>  — the panel beside it, hidden when collapsed
  * 360px expanded and 52px collapsed come from UnifiedSidebar/constants.ts. */
-
 
 /* The page's name, in the header where its title is: `#notes`. It is what a conversation calls the
    page, so it is small, monospaced and clickable — clicking it is how it is changed. */
@@ -2797,10 +2806,6 @@ body {
 .wb-preset-chip[data-drop] {
   text-decoration: line-through;
 }
-
-
-
-
 
 /* A new chat is the composer on an empty page, not a form in a dialog. */
 .wb-landing {
@@ -6029,8 +6034,6 @@ body {
   }
 }
 
-
-
 /* A shared or platform agent sits in the same list as one's own, so the row says which it is
    without opening it. The name still ellipsizes; the tag keeps its width. */
 .wb-row-tag {
@@ -6297,7 +6300,6 @@ body {
 .ag-workspace-readonly .ag-group-check:disabled {
   cursor: default;
 }
-
 
 .ag-contentbar-hint {
   flex-basis: 100%;
@@ -6839,4 +6841,1658 @@ body {
     transition: none !important;
     scroll-behavior: auto !important;
   }
+}
+/* ── Dashboards ──────────────────────────────────────────────────────────────────────────────────
+   A dashboard is a page rather than a thread: it scrolls as a whole, and the grid inside it is
+   measured against the page instead of against a column of text. The header is a layout row that
+   participates in that flow — it has a hairline under it and nothing is laid over anything. */
+
+.wb-dashboard {
+  overflow-y: auto;
+}
+
+.wb-dashboard-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.5rem;
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.wb-dashboard-back:hover {
+  background: rgb(var(--surface-hover));
+}
+
+/* The title is an input with no box until it is looked at, and the same height either way: a
+   heading that grows a border on hover moves everything beside it by a pixel. */
+.wb-dashboard-name {
+  min-width: 10rem;
+  max-width: 32rem;
+  height: 2rem;
+  padding: 0 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: rgb(var(--text-primary));
+  font-size: 1.0625rem;
+  font-weight: 500;
+}
+
+.wb-dashboard-name:hover {
+  border-color: rgb(var(--border-light));
+}
+
+.wb-dashboard-name:focus {
+  outline: none;
+  border-color: rgb(var(--border-medium));
+}
+
+.wb-dashboard-actions .wb-dashboard-status {
+  display: inline-flex;
+  align-items: center;
+  /* As wide as its word, sitting against the buttons: the row's spare space lives to the left of the
+     separator, where nothing is anchored to it. */
+  margin-right: 0.25rem;
+  margin-left: 0.5rem;
+  padding-left: 0.875rem;
+  border-left: 1px solid rgb(var(--border-medium));
+  color: rgb(var(--text-tertiary));
+  font-size: 0.75rem;
+}
+
+.wb-dashboard-status {
+  font-size: 0.75rem;
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-dashboard-reload {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--text-destructive));
+  font-size: 0.75rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.wb-dashboard-settings {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.9375rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.wb-dashboard-settings:hover {
+  border-color: rgb(var(--border-light));
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--text-primary));
+}
+
+.wb-dashboard-actions {
+  display: flex;
+  /* One baseline for the whole row: a state label that is not centred against the buttons reads as
+     floating above them, which is exactly what it looks like. */
+  align-items: center;
+  /* Groups of things, not a pile: adding, then saving, then the rest. The gap inside a group is half
+     the gap between them, which is what makes them read as groups. */
+  gap: 0.75rem;
+  margin-left: auto;
+}
+
+/* The row has one filled control at a time. A disabled primary is still a filled rectangle, and two
+   of them side by side read as two things to press. */
+.wb-dashboard-actions .btn-primary:disabled {
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  border-color: transparent;
+}
+
+.wb-dashboard-group {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+/* ── Filters ───────────────────────────────────────────────────────────────────────────────── */
+
+.wb-dashboard-filters {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  /* A filter bar is a strip, not a section: lines sit one hairline apart, because everything below
+     them is the dashboard somebody came to look at. */
+  gap: 0.25rem;
+  padding: 0.75rem 2rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+}
+
+/* One filter is one item: the frame belongs to the filter, not to each of its four parts. Four
+   controls in a row with their own borders read as four settings that happen to be adjacent, and
+   with two filters on the bar nobody can tell where one ends and the next begins. */
+/* A filter is one card: which column, how it compares, and the values. The column and the
+   comparison share the first line and the values take the second — a list of values needs room, and
+   a row of four controls never gives it any. */
+/* A filter is one row: which column, how it compares, and the values, in one capsule with one
+   border. The parts inside are borderless so the group reads as one control rather than four. */
+.wb-dashboard-filter {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.125rem;
+  padding: 0.125rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.625rem;
+  background: rgb(var(--surface-secondary));
+}
+
+.wb-dashboard-filter:hover {
+  border-color: rgb(var(--border-medium));
+}
+
+/* The two wrappers exist for the markup's sake, not for layout: their children are the row. */
+.wb-dashboard-filter-top,
+.wb-dashboard-filter-value-row {
+  display: contents;
+}
+
+.wb-dashboard-filter-value-row > * {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.wb-dashboard-filter .menu-trigger {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 9rem;
+  height: 1.5rem;
+  padding: 0 0.375rem;
+  border-radius: 0.375rem;
+  justify-content: flex-start;
+}
+
+.wb-dashboard-filter .menu-trigger:hover {
+  background: rgb(var(--surface-primary));
+}
+
+.wb-dashboard-filter-top .menu-trigger + .menu-trigger {
+  max-width: 7rem;
+}
+
+.wb-filter-trigger {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  width: 100%;
+  min-width: 0;
+  font-size: 0.8125rem;
+}
+
+.wb-filter-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The column is what the filter is about; the comparison is only how. One of them carries weight. */
+.wb-dashboard-filter-top .menu-trigger:first-child .wb-filter-name {
+  font-weight: 500;
+  color: rgb(var(--text-primary));
+}
+
+.wb-filter-op .wb-filter-name {
+  color: rgb(var(--text-secondary));
+}
+
+.wb-filter-trigger svg {
+  flex: none;
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-dashboard-filter-input {
+  flex: 0 1 auto;
+  min-width: 5.5rem;
+  max-width: 9rem;
+  height: 1.5rem;
+  padding: 0 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: rgb(var(--text-primary));
+  font-size: 0.8125rem;
+}
+
+.wb-dashboard-filter-input:hover {
+  border-color: rgb(var(--border-light));
+  background: rgb(var(--surface-primary));
+}
+
+.wb-dashboard-filter-input:focus {
+  outline: none;
+  border-color: rgb(var(--border-medium));
+  background: rgb(var(--surface-primary));
+}
+
+.wb-dashboard-filter-dash {
+  flex: none;
+  font-size: 0.75rem;
+  color: rgb(var(--text-tertiary));
+}
+
+/* Deleting a condition is the rare thing, so it is not on the bar: it appears on the corner of the
+   capsule it would delete, where it covers nothing and takes no room. */
+.wb-dashboard-filter-drop {
+  position: absolute;
+  top: -0.375rem;
+  right: -0.375rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 9999px;
+  background: rgb(var(--surface-popover));
+  color: rgb(var(--text-tertiary));
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  transition: opacity 120ms ease;
+}
+
+.wb-dashboard-filter:hover .wb-dashboard-filter-drop,
+.wb-dashboard-filter:focus-within .wb-dashboard-filter-drop {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.wb-dashboard-filter-drop:hover {
+  border-color: rgb(var(--border-medium));
+  color: rgb(var(--text-danger));
+}
+
+/* A pointer that cannot hover still has to be able to delete. */
+@media (hover: none) {
+  .wb-dashboard-filter-drop {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.wb-dashboard-filter-drop:hover {
+  color: rgb(var(--text-danger));
+}
+
+.wb-dashboard-filter-empty {
+  font-size: 0.75rem;
+  color: rgb(var(--text-tertiary));
+}
+
+/* A line is a line: the author put these conditions together, so they stay on one line and the row
+   scrolls rather than reflowing into a shape nobody chose. */
+.wb-dashboard-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  overflow-x: auto;
+}
+
+.wb-dashboard-filter-add,
+.wb-dashboard-filter-row-drop {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 1px dashed rgb(var(--border-medium));
+  border-radius: 0.375rem;
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.875rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.wb-dashboard-filter-row-drop {
+  border-style: solid;
+  border-color: transparent;
+}
+
+.wb-dashboard-filter-add:hover,
+.wb-dashboard-filter-row-drop:hover {
+  border-color: rgb(var(--border-medium));
+  color: rgb(var(--text-primary));
+}
+
+.wb-dashboard-filter-newrow {
+  height: 1.5rem;
+  padding: 0 0.5rem;
+  border: 1px dashed rgb(var(--border-medium));
+  border-radius: 0.375rem;
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.wb-dashboard-filter-newrow:hover {
+  color: rgb(var(--text-primary));
+}
+
+/* A condition is carried to another line, not stepped there: the arrows took more room than the
+   condition itself. */
+.wb-dashboard-filter[draggable='true'] {
+  cursor: grab;
+}
+
+.wb-dashboard-filter[draggable='true']:active {
+  cursor: grabbing;
+}
+
+.wb-dashboard-filter-row[data-drop] {
+  border-radius: 0.625rem;
+  outline: 1px dashed rgb(var(--border-medium));
+  outline-offset: 2px;
+  background: rgb(var(--surface-secondary));
+}
+
+/* A column menu is a list of names, and some of them are long: wider than the dot-menu default. */
+.wb-filter-menu {
+  min-width: 12rem;
+}
+
+/* A picker is a button and a list under it: the list is drawn over the row rather than pushing the
+   grid down, because opening a filter must not move what is being filtered. */
+.wb-dashboard-picker {
+  position: relative;
+  display: inline-flex;
+  flex: 0 1 auto;
+}
+
+.wb-dashboard-picker-open {
+  cursor: pointer;
+  text-align: left;
+  min-width: 6rem;
+}
+
+/* Fixed, not absolute: a filter line scrolls sideways, and a scroller clips whatever leans out of
+   it. The page places this at the trigger's corner instead. */
+.wb-dashboard-picker-panel {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  /* Not `100%`: fixed positioning measures against the viewport, so a percentage here is the whole
+     window. The list is as wide as its values and no wider. */
+  min-width: 9rem;
+  max-height: 16rem;
+  overflow-y: auto;
+  padding: 0.375rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.625rem;
+  background: rgb(var(--surface-popover));
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+}
+
+/* One value per line inside a list: the shared field row is for a wrap of chips, not for this. */
+.wb-dashboard-picker-panel .dashboard-field {
+  display: flex;
+  padding: 0.25rem 0.375rem;
+  border-radius: 0.375rem;
+  cursor: pointer;
+}
+
+.wb-dashboard-picker-panel .dashboard-field:hover {
+  background: rgb(var(--surface-secondary));
+}
+
+/* What a click drilled into, said out loud: a narrowed dashboard that does not say why is a dashboard
+   somebody will report as broken. */
+.wb-dashboard-drill {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.5rem 2rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-secondary));
+}
+
+.wb-dashboard-drill-chip {
+  height: 1.5rem;
+  padding: 0 0.5rem;
+  border: 1px solid rgb(var(--border-medium));
+  border-radius: 0.5rem;
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-primary));
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+/* ── The grid and its cards ─────────────────────────────────────────────────────────────────── */
+
+.wb-dashboard-grid {
+  display: grid;
+  align-content: start;
+  padding: 1rem 2rem 2rem;
+}
+
+.wb-dashboard-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+  background: rgb(var(--surface-primary));
+  overflow: hidden;
+}
+
+.wb-dashboard-card[data-active] {
+  border-color: rgb(var(--border-medium));
+}
+
+/* The head is the grip: a card is dragged by its name, never by its body, where a table and a
+   chart both want the pointer for themselves. */
+.wb-dashboard-card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.5rem 0.375rem 0.75rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.wb-dashboard-grid[data-dragging='move'] .wb-dashboard-card-head {
+  cursor: grabbing;
+}
+
+.wb-dashboard-card-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.8125rem;
+  color: rgb(var(--text-primary));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Everything a card can say about its answer lives on the header's own line and only while the
+   card is looked at: a dashboard is read, not operated, and six steady control strips read as a table
+   of buttons. */
+.wb-dashboard-card-meta,
+.wb-dashboard-card-act {
+  flex: none;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.wb-dashboard-card:hover .wb-dashboard-card-meta,
+.wb-dashboard-card:hover .wb-dashboard-card-act,
+.wb-dashboard-card:focus-within .wb-dashboard-card-meta,
+.wb-dashboard-card:focus-within .wb-dashboard-card-act {
+  opacity: 1;
+}
+
+.wb-dashboard-card-meta {
+  font-size: 0.6875rem;
+  color: rgb(var(--text-tertiary));
+  white-space: nowrap;
+}
+
+.wb-dashboard-card-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.75rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.wb-dashboard-card-act:hover {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--text-primary));
+}
+
+.wb-dashboard-card-act:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.wb-dashboard-card-sql {
+  width: auto;
+  padding: 0 0.375rem;
+}
+
+.wb-dashboard-card-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* In a reply the chart is a card; on a dashboard the panel is the card, so the inner one is reduced to
+   its content and its strip stays as the room the controls need. */
+.wb-dashboard-card-body .wb-chart {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+/* A reply's chart is 176px because a reply is a column; on a dashboard the card is as tall as the grid
+   says, and a drawing that stopped at 176px would leave the rest of the card empty. */
+.wb-dashboard-card-body .wb-chart-canvas {
+  flex: 1;
+  height: auto;
+  min-height: 120px;
+}
+
+.wb-dashboard-card-grip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 0.875rem;
+  height: 0.875rem;
+  cursor: nwse-resize;
+  touch-action: none;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.wb-dashboard-card-grip::after {
+  content: '';
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 6px;
+  height: 6px;
+  border-right: 1px solid rgb(var(--border-heavy));
+  border-bottom: 1px solid rgb(var(--border-heavy));
+}
+
+.wb-dashboard-card:hover .wb-dashboard-card-grip {
+  opacity: 1;
+}
+
+.wb-dashboard-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  margin: 4rem 2rem;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.875rem;
+}
+
+/* The drop button on a dashboard row, which a list elsewhere does not have. */
+.access-row-drop {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.access-row:hover .access-row-drop,
+.access-row:focus-within .access-row-drop {
+  opacity: 1;
+}
+
+.access-row-drop:hover {
+  color: rgb(var(--text-destructive));
+}
+
+/* Fields picked from a list, as checkboxes in a row. */
+.dashboard-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.dashboard-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.8125rem;
+  color: rgb(var(--text-primary));
+}
+
+/* A window too narrow for twelve columns reads a dashboard as a list: the placement is kept, it is
+   simply not what the page is showing right now. */
+@media (max-width: 720px) {
+  .wb-dashboard-head,
+  .wb-dashboard-filters {
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
+
+  .wb-dashboard-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+    padding: 0.75rem 1rem 2rem;
+  }
+
+  .wb-dashboard-card {
+    grid-column: 1 / -1 !important;
+    grid-row: auto !important;
+  }
+}
+
+/* ── The panel workspace ─────────────────────────────────────────────────────────────────────
+   Three columns because the three questions are different: what there is to read, what is being
+   asked, and how it is drawn. Each column scrolls on its own; the page itself does not. */
+
+.wb-explore {
+  overflow: hidden;
+}
+
+.wb-explore-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1.25rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+  flex: none;
+}
+
+.wb-explore-title {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: rgb(var(--text-primary));
+}
+
+.wb-explore-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.75rem;
+  color: rgb(var(--text-destructive));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-explore-body {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr) 17.5rem;
+  flex: 1;
+  min-height: 0;
+}
+
+.wb-explore-fields,
+.wb-explore-config {
+  overflow-y: auto;
+  padding: 0.75rem 0.5rem 2rem;
+}
+
+.wb-explore-fields {
+  border-right: 1px solid rgb(var(--border-light));
+}
+
+.wb-explore-config {
+  border-left: 1px solid rgb(var(--border-light));
+  padding-left: 0.875rem;
+  padding-right: 0.875rem;
+}
+
+.wb-explore-search {
+  padding: 0 0.25rem 0.25rem;
+}
+
+.wb-explore-group {
+  margin: 0.75rem 0 0.25rem;
+  padding: 0 0.5rem;
+  font-size: 0.6875rem;
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-explore-list {
+  display: flex;
+  flex-direction: column;
+}
+
+/* A field is a row that can be picked: the name on the left, what kind of thing it is on the
+   right, and the picked ones stay picked while the picture says what they did. */
+.wb-explore-field {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  height: 1.75rem;
+  padding: 0 0.5rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: rgb(var(--text-primary));
+  font-size: 0.8125rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-explore-field:hover {
+  background: rgb(var(--surface-hover));
+}
+
+.wb-explore-field[data-on] {
+  background: rgb(var(--surface-nav-selected));
+}
+
+.wb-explore-field-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-explore-field-type {
+  margin-left: auto;
+  flex: none;
+  font-size: 0.6875rem;
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-explore-empty {
+  padding: 0 0.5rem;
+  font-size: 0.75rem;
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-explore-canvas {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.wb-explore-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  flex: none;
+  padding: 0.5rem 1.25rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+}
+
+.wb-explore-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2rem;
+}
+
+/* The plus opens under the chips it belongs to, not under the label beside them. */
+.wb-explore-add-menu {
+  left: 6rem;
+  min-width: 12rem;
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
+/* The label column is a fixed width so every row's first control starts at the same place. */
+.wb-explore-slot-name {
+  flex: none;
+  /* Wide enough for the longest label (): a fixed label column is what makes every row
+     start at the same x, and a word that overflows it takes the alignment with it. */
+  width: 5.25rem;
+  font-size: 0.75rem;
+  color: rgb(var(--text-tertiary));
+}
+
+/* As wide as its fields, no wider: the plus follows the last one, and on a row with nothing in it
+   the plus is the first thing after the label — the same x as the first field above. */
+.wb-explore-chips {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+/* A field is something to pick up, not only something to click: the click is the shortcut to the
+   side, and the drag is how the other slots are reached. */
+.wb-explore-field[draggable='true'] {
+  cursor: grab;
+}
+
+.wb-explore-field:active {
+  cursor: grabbing;
+}
+
+/* The slot that would take it says so while something is in the air. */
+.wb-explore-slot[data-drop] .wb-explore-chips {
+  min-height: 1.75rem;
+  padding: 0 0.25rem;
+  border-radius: 0.375rem;
+  outline: 1px dashed rgb(var(--border-medium));
+  outline-offset: 2px;
+  background: rgb(var(--surface-secondary));
+}
+
+.wb-explore-chip {
+  height: 1.5rem;
+  padding: 0 0.5rem;
+  border: 1px solid rgb(var(--border-medium));
+  border-radius: 0.375rem;
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-primary));
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.wb-explore-chip:hover {
+  color: rgb(var(--text-destructive));
+}
+
+.wb-explore-slot-count {
+  flex: none;
+  font-size: 0.6875rem;
+  color: rgb(var(--text-tertiary));
+}
+
+/* An aggregate is a chip with a choice in it: the function is part of the number, not a setting
+   hidden somewhere else. */
+.wb-explore-chip-calc {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.wb-explore-chip-calc select {
+  height: 1.25rem;
+  padding: 0 0.125rem;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.wb-explore-chip-calc button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.wb-explore-add {
+  height: 1.5rem;
+  width: 1.5rem;
+  padding: 0;
+  border: 1px dashed rgb(var(--border-medium));
+  border-radius: 0.375rem;
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.875rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.wb-explore-add:hover {
+  color: rgb(var(--text-primary));
+}
+
+/* The editor sits under the row it belongs to, and its first control starts where that row's chips
+   start: the label column plus the gap. */
+.wb-explore-condition {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0 0.5rem 4.25rem;
+}
+
+.wb-explore-condition select,
+.wb-explore-condition input {
+  height: 1.75rem;
+  font-size: 0.8125rem;
+}
+
+.wb-explore-condition input {
+  flex: 1;
+  min-width: 6rem;
+}
+
+.wb-explore-preview {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 1rem 1.25rem 1.25rem;
+}
+
+/* The preview is the picture, not a card with a picture in it: the workspace is the frame. */
+.wb-explore-preview .wb-chart {
+  flex: 1;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.wb-explore-preview .wb-chart-canvas {
+  flex: 1;
+  height: auto;
+  min-height: 12rem;
+}
+
+/* A statement is read and rewritten where it sits: monospaced, and tall enough to hold a join
+   without becoming a page. It is the one control in the source dialog a reader types into. */
+/* No  here: the suggestion list is drawn inside this box and would be clipped by it. The
+   radius is on the editor itself instead. */
+.wb-sql-editor {
+  height: 15rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.5rem;
+}
+
+.wb-sql-editor .monaco-editor,
+.wb-sql-editor .monaco-editor .overflow-guard {
+  border-radius: 0.4375rem;
+}
+
+/* monaco paints the list from its own theme variables, and a theme defined with no rules inherits
+   the app's text colour only where it is set: the rows were drawn white on white. */
+.wb-sql-editor .suggest-widget,
+.wb-sql-editor .suggest-widget .monaco-list-row,
+.wb-sql-editor .suggest-widget .monaco-list-row .label-name,
+.wb-sql-editor .suggest-widget .monaco-list-row .details-label {
+  color: rgb(var(--text-primary)) !important;
+}
+
+.wb-sql-editor .suggest-widget .monaco-list-row.focused,
+.wb-sql-editor .suggest-widget .monaco-list-row.focused .label-name {
+  color: rgb(var(--surface-primary)) !important;
+}
+
+/* Whatever monaco left transparent inside a row: a suggestion nobody can read is not a suggestion. */
+.wb-sql-editor .suggest-widget .monaco-list-row .monaco-highlighted-label,
+.wb-sql-editor .suggest-widget .monaco-list-row span {
+  color: inherit !important;
+  opacity: 1 !important;
+}
+
+.wb-explore-sql {
+  width: 100%;
+  min-height: 10rem;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.5rem;
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-primary));
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.wb-explore-sql:focus {
+  outline: none;
+  border-color: rgb(var(--border-medium));
+}
+
+/* Two ways to ask, side by side and the same size: one of them is not the default with an escape
+   underneath it. */
+.wb-source-choose {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.wb-source-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.375rem;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-secondary));
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-source-choice:hover {
+  border-color: rgb(var(--border-medium));
+  background: rgb(var(--surface-hover));
+}
+
+.wb-source-choice-name {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: rgb(var(--text-primary));
+}
+
+.wb-source-choice-hint {
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: rgb(var(--text-tertiary));
+}
+
+@media (max-width: 720px) {
+  .wb-source-choose {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A narrower window narrows the two side columns rather than folding one of them under the
+   picture: settings beside the thing they change is the whole reason this page is laid out in
+   three columns, and a settings strip at the bottom has to be scrolled away from the slots it
+   belongs to. */
+@media (max-width: 1180px) {
+  .wb-explore-body {
+    grid-template-columns: 12rem minmax(0, 1fr) 15rem;
+  }
+
+  .wb-explore-config {
+    padding-left: 0.625rem;
+    padding-right: 0.625rem;
+  }
+}
+
+/* A pivot is a table and scrolls like one: the grid can be wider than the card. */
+.wb-chart-scroll {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+}
+
+.wb-chart-grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+  color: rgb(var(--text-primary));
+}
+
+.wb-chart-grid th,
+.wb-chart-grid td {
+  padding: 0.3125rem 0.5rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+  text-align: right;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.wb-chart-grid thead th {
+  position: sticky;
+  top: 0;
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-chart-grid tbody th {
+  position: sticky;
+  left: 0;
+  background: rgb(var(--surface-primary));
+  text-align: left;
+  color: rgb(var(--text-secondary));
+}
+
+/* A join is "this column equals that one", so the pair is one field split down the middle: the
+   border belongs to the pair, each half is a chooser, and the equals sign sits on the seam. Two
+   separate boxes said the same thing twice and cost a column each. */
+.wb-join-pair .select-wrap,
+.wb-explore-placeholder {
+  margin: auto;
+  font-size: 0.875rem;
+  color: rgb(var(--text-tertiary));
+}
+
+/* Six shapes rather than six words: the drawing is the label, and the requirement rides along in
+   the button's own title. */
+.wb-explore-kinds {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.375rem;
+  padding: 0 0.25rem;
+}
+
+.wb-explore-kind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 2.125rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.375rem;
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  cursor: pointer;
+}
+
+.wb-explore-kind:hover {
+  border-color: rgb(var(--border-medium));
+  color: rgb(var(--text-primary));
+}
+
+.wb-explore-kind[data-on] {
+  border-color: rgb(var(--border-medium));
+  background: rgb(var(--surface-nav-selected));
+  color: rgb(var(--text-primary));
+}
+
+/* A chip is a thing with options: it opens a menu rather than deleting itself. */
+.wb-explore-chip-pick {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  padding: 0 0.25rem 0 0.375rem;
+}
+
+.wb-explore-chip-pick-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--text-primary));
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.wb-explore-chip-drop {
+  width: 1rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.75rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.wb-explore-chip-drop:hover {
+  color: rgb(var(--text-destructive));
+}
+
+/* The menu hangs under its chip, over the picture: opening it must not move the slots. */
+.wb-explore-menu {
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  left: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  min-width: 9rem;
+  padding: 0.25rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+  background: rgb(var(--surface-popover));
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+}
+
+.wb-explore-menu-label {
+  margin: 0.25rem 0 0.125rem;
+  padding: 0 0.5rem;
+  font-size: 0.6875rem;
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-explore-menuitem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  height: 1.75rem;
+  padding: 0 0.5rem;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: rgb(var(--text-primary));
+  font-size: 0.8125rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-explore-menuitem:hover {
+  background: rgb(var(--surface-hover));
+}
+
+.wb-explore-menuitem[data-on] {
+  color: rgb(var(--link));
+}
+
+/* The settings column is two pages, switched by icon: what the picture is, and what it is for. */
+.wb-explore-tabs {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0 0.25rem 0.5rem;
+  margin-bottom: 0.25rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+}
+
+.wb-explore-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  cursor: pointer;
+}
+
+.wb-explore-tabs button:hover {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--text-primary));
+}
+
+.wb-explore-tabs button[data-on] {
+  border-color: rgb(var(--border-medium));
+  color: rgb(var(--text-primary));
+}
+
+/* A kind that cannot be chosen says so by being greyed, not by accepting a click and doing nothing. */
+.wb-explore-kind:disabled {
+  color: rgb(var(--text-tertiary));
+  border-color: rgb(var(--border-light));
+  background: transparent;
+  cursor: default;
+  opacity: 0.45;
+}
+
+/* Two controls that belong to one setting sit on one line. */
+.wb-explore-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6.5rem;
+  gap: 0.375rem;
+}
+
+/* Conditions stack: each one is a row of its own, so three of them read as three conditions rather
+   than as one line of chips that has to be picked apart. */
+.wb-explore-slot-rows {
+  align-items: flex-start;
+}
+
+.wb-explore-condition-list {
+  display: flex;
+  flex: none;
+  /* Conditions sit side by side, the way the fields above them do: one per line reads as a list of
+     sections rather than as one row of conditions. */
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+/* One condition is one control, the same way a dashboard's filter is: a capsule with the parts bare
+   inside it. Four bordered boxes in a row read as four things to fill in, not as one condition. */
+.wb-explore-condition-row {
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+  align-self: flex-start;
+  /* No vertical padding: a date input cannot go under 28px, so any padding on top of it makes the
+     row taller than the chips above. */
+  padding: 0 0.25rem;
+  border: 1px solid rgb(var(--border-medium));
+  border-radius: 0.5rem;
+  background: rgb(var(--surface-primary));
+}
+
+/* 24 + a hairline border + 1px of padding on each side = 28, the height of a chip: the capsule is
+   a chip with three things in it, not a form field. */
+.wb-explore-condition-row .select-wrap,
+.wb-explore-condition-row .select,
+.wb-explore-condition-row select,
+.wb-explore-condition-row input {
+  height: 1.5rem;
+  padding: 0 0.375rem;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  font-size: 0.8125rem;
+}
+
+.wb-explore-condition-row select:hover,
+.wb-explore-condition-row input:hover,
+.wb-explore-condition-row select:focus,
+.wb-explore-condition-row input:focus {
+  background: rgb(var(--surface-secondary));
+}
+
+.wb-explore-condition-row > :nth-child(1) {
+  width: 7rem;
+}
+
+.wb-explore-condition-row > :nth-child(2) {
+  width: 4.5rem;
+}
+
+.wb-explore-condition-row > :nth-child(3) {
+  width: 8rem;
+}
+
+.wb-explore-condition-row select,
+.wb-explore-condition-row input {
+  height: 1.75rem;
+  font-size: 0.8125rem;
+}
+
+.wb-explore-condition-list .wb-explore-add {
+  align-self: flex-start;
+}
+
+.wb-explore-source {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 1rem;
+  grid-template-areas:
+    'name pencil'
+    'meta pencil';
+  align-items: center;
+  column-gap: 0.25rem;
+  width: 100%;
+  padding: 0.3125rem 0.375rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-explore-source:hover {
+  border-color: rgb(var(--border-light));
+  background: rgb(var(--surface-secondary));
+}
+
+.wb-explore-source svg {
+  grid-area: pencil;
+  color: rgb(var(--text-tertiary));
+  opacity: 0.45;
+}
+
+.wb-explore-source:hover svg {
+  opacity: 1;
+}
+
+/* The statement behind a drawing, opened: monospaced, small, and scrolled on its own so a long
+   join does not stretch the card it sits in. */
+.wb-chart-sql {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  max-height: 9rem;
+  overflow: auto;
+  border-bottom: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-secondary));
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* The word that opens it, at the weight of the metadata beside it. */
+.wb-chart-sql-toggle {
+  padding: 0 0.25rem;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.6875rem;
+  cursor: pointer;
+}
+
+.wb-chart-sql-toggle:hover {
+  color: rgb(var(--text-primary));
+}
+
+/* The chip names a table, which can be a long name; it truncates rather than pushing the row onto
+   a second line. */
+
+.wb-explore-source-name {
+  grid-area: name;
+  min-width: 0;
+  font-size: 0.8125rem;
+  color: rgb(var(--text-primary));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wb-explore-source-meta {
+  grid-area: meta;
+  font-size: 0.6875rem;
+  color: rgb(var(--text-tertiary));
+}
+
+/* The one thing an auto-saving page owes a reader: a way back from a click they did not mean. */
+.wb-dashboard-undo {
+  position: fixed;
+  left: 50%;
+  bottom: 1.5rem;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  padding: 0.5rem 0.875rem 0.5rem 1rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.625rem;
+  background: rgb(var(--surface-popover));
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  font-size: 0.8125rem;
+  color: rgb(var(--text-primary));
+}
+
+.wb-dashboard-undo button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--text-primary));
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.wb-dashboard-discard:hover {
+  color: rgb(var(--text-primary));
+}
+
+/* Somebody else saved. It sits in the corner the title is not in, and it waits for an answer. */
+.wb-notice {
+  position: fixed;
+  /* The top right corner, fixed: a notice that moved with the filter bar would not be in the same
+     place twice. It covers what is under it, which is what a layer above the page does. */
+  top: 4.25rem;
+  right: 1.25rem;
+  z-index: 50;
+  width: 20rem;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.625rem;
+  background: rgb(var(--surface-popover));
+  box-shadow: 0 10px 28px rgb(0 0 0 / 14%);
+}
+
+.wb-notice-title {
+  margin: 0 0 0.25rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: rgb(var(--text-primary));
+}
+
+.wb-notice-body {
+  margin: 0 0 0.625rem;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: rgb(var(--text-secondary));
+}
+
+.wb-notice-actions {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+
+/* Which dashboard you are looking at, said in the column you came from. */
+/* A column beside what you are reading is an index, not a wall of cards: rows, a hairline between
+   them, and one of them marked. */
+.wb-pane .access-row {
+  margin-bottom: 0;
+  /* No horizontal padding: the indent lives on the row's own content, so a folder and a dashboard at
+     the same depth start at the same x. */
+  padding: 0.25rem 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.wb-pane .access-row:hover {
+  background: rgb(var(--surface-secondary));
+}
+
+/* Hover is a suggestion, the row you are in is a fact: one step darker than hover, and the whole row
+   takes it — a bar alone says where a thing starts, not what is open. */
+.wb-pane .access-row.is-active {
+  background: rgb(var(--surface-active));
+  box-shadow: inset 2px 0 0 rgb(var(--text-primary));
+}
+
+/* A folder row in the column: a name you can fold, and the rest of it behind a hover. */
+.wb-pane .wb-fold {
+  padding: 0;
+}
+
+.wb-fold-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  flex: 1;
+  min-width: 0;
+  padding: 0.25rem 0;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font-size: 0.8125rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-fold-toggle:hover {
+  color: rgb(var(--text-primary));
+}
+
+.wb-fold-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-fold-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  /* The same width whether it holds a chevron or nothing: depth is measured from the icons. */
+  width: 12px;
+  transition: transform 120ms ease;
+}
+
+.wb-fold-mark.is-closed {
+  transform: rotate(-90deg);
+}
+
+.wb-fold-dot {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+.wb-fold-more {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-right: 0.5rem;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  opacity: 0;
+  cursor: pointer;
+}
+
+.access-row:hover .wb-fold-more,
+.wb-fold-more[aria-expanded='true'] {
+  opacity: 1;
+}
+
+/* One gap in the tree, whether the row starts with a chevron or with the blank that stands in for
+   one: a dashboard and a folder at the same depth have to measure the same from the left edge. */
+.wb-tree .access-row-name {
+  gap: 0.375rem;
+}
+
+/* A slot's plus sits on the row it adds to, aligned with its first line. */
+.wb-explore-slot > .wb-explore-add {
+  flex: none;
+  align-self: flex-start;
+}
+
+/* An empty list still costs a gap on both sides of it, which pushes the plus 12px past the column the
+   other rows start on. Nothing to list means nothing to space. */
+.wb-explore-condition-list:empty {
+  display: none;
+}
+
+/* A date input is as wide as a date, and the two of them read as one span. */
+/* A date input is as wide as a date — its own width, not a number I picked: `2026/11/24` takes what
+   it takes, and `datetime-local` takes more because it holds more. */
+.wb-explore-condition-row .wb-explore-condition-date {
+  flex: none;
+  width: auto;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 0 0.25rem;
+}
+
+.wb-explore-condition-dash {
+  color: rgb(var(--text-tertiary));
+  padding: 0 0.125rem;
+}
+
+/* Two buttons that answer the same question are the same size: `Cancel` and `Save` side by side at
+   different widths make the longer word look like the more important one. */
+.wb-explore-actions > .btn {
+  min-width: 5.5rem;
 }

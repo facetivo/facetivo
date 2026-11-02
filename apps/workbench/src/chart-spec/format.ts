@@ -2,6 +2,20 @@
 // room to write all of it.
 
 /** A blank is a blank rather than the word "null". */
+/**
+ * A lone figure, as a person reads one.
+ *
+ * The API sends numerics as strings to keep every digit, which is right for arithmetic and wrong
+ * for a card: `1119.5176991150442478` is a float artefact, not a measurement. Two decimals is where
+ * a figure stops saying anything more than that.
+ */
+export function figure(value: unknown): string {
+  const text = cell(value)
+  const parsed = Number(text)
+  if (text.trim() === '' || !Number.isFinite(parsed)) return text
+  return parsed.toLocaleString(undefined, { maximumFractionDigits: 2 })
+}
+
 export function cell(value: unknown): string {
   if (value === null || value === undefined) return ''
   if (typeof value === 'string') return value

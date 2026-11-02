@@ -87,6 +87,8 @@ export interface WorkPaneProps {
   panel: ReactNode
   head?: ReactNode
   headSlot?: HeadSlot
+  /** What the page does to the whole of itself: saving, settings, the rest of it. */
+  action?: ReactNode
   children: ReactNode
 }
 
@@ -100,7 +102,7 @@ export function paneVisibility(phone: boolean, detailSelected: boolean, open: bo
 
 export function WorkPane({
   label, listHref, detailSelected: selected, onShowList, className,
-  open, onOpenChange, panel, head, headSlot, children,
+  open, onOpenChange, panel, head, headSlot, action, children,
 }: WorkPaneProps) {
   const { phone } = useShell()
   const { pathname } = useLocation()
@@ -126,6 +128,7 @@ export function WorkPane({
   return (
     <main className={`wb-main${className ? ` ${className}` : ''}`} data-pane={open ? 'open' : 'closed'} data-list-view={phone && !detailSelected || undefined}>
       <PageHead
+        action={action}
         slotRef={headSlot?.ref}
         toggle={visible.switch ? (
           <button type="button" className="wb-pane-switch" aria-label={label} title={label}

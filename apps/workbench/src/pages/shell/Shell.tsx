@@ -8,6 +8,7 @@ import { useI18n } from '@console/i18n'
 import { useTheme } from '@console/state/theme'
 import type { ThemeChoice } from '@console/state/theme'
 import {
+  DashboardIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   KeyIcon,
@@ -48,7 +49,7 @@ interface ShellValue {
 
 const ShellContext = createContext<ShellValue | null>(null)
 
-type Section = 'chat' | 'docs' | 'presets' | 'datasets' | 'agents' | 'members'
+type Section = 'chat' | 'docs' | 'dashboards' | 'presets' | 'datasets' | 'agents' | 'members'
 
 export function useShell(): ShellValue {
   const value = useContext(ShellContext)
@@ -123,7 +124,9 @@ export function Shell() {
   const at = (root: string) => rest === root || rest.startsWith(root + '/')
   const section: Section = at('/doc')
     ? 'docs'
-    : at('/presets')
+    : at('/dashboard')
+      ? 'dashboards'
+      : at('/presets')
       ? 'presets'
       : at('/members')
         ? 'members'
@@ -137,6 +140,7 @@ export function Shell() {
   const sections: Array<{ path: string; section: Section; label: string; icon: ReactNode }> = [
     { path: '', section: 'chat', label: t('nav.workbench'), icon: <WorkbenchIcon size={18} /> },
     { path: '/doc', section: 'docs', label: t('docs.title'), icon: <NotePenIcon size={18} /> },
+    { path: '/dashboard', section: 'dashboards', label: t('dashboards.title'), icon: <DashboardIcon size={18} /> },
     { path: '/presets', section: 'presets', label: t('presets.title'), icon: <KeyIcon size={18} /> },
     { path: '/datasets', section: 'datasets', label: t('nav.datasets'), icon: <SchemaIcon size={18} /> },
     { path: '/agents', section: 'agents', label: t('agents.title'), icon: <RobotIcon size={18} /> },

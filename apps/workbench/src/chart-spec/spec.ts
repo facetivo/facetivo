@@ -12,32 +12,142 @@
 import { parse as parseYaml } from 'yaml'
 import type { Localized } from './text'
 
-export type ChartKind = 'table' | 'number' | 'line' | 'bar'
+export type ChartKind =
+  | 'table'
+  | 'number'
+  | 'line'
+  | 'bar'
+  | 'area'
+  | 'pie'
+  | 'sunburst'
+  | 'funnel'
+  | 'radar'
+  | 'heatmap'
+  | 'pivot'
+  | 'waterfall'
+  | 'sankey'
+  | 'boxplot'
+  | 'gauge'
+  | 'scatter'
 
+/**
+ * A picture's slots, named by the role they play rather than by the shape of one chart.
+ *
+ * Every kind reads a different set, and that is the whole point: an axis is what a line reads, a
+ * path of levels is what a sunburst reads, and a bar may also be split by a second dimension. A
+ * spec that named `x` and `y` for all of them would be a line chart's shape with holes in it.
+ */
 export interface ChartViz {
   kind: ChartKind
-  /** The key read along the bottom. Required by a line or a bar. */
+  /** What names a row: the axis of a line or a bar, the slice of a pie, the first level of a path. */
   x?: string
-  /** The key read as the value. Required by a line or a bar. */
+  /**
+   * The levels below the first, outermost first. Only a hierarchy reads them — a sunburst has no
+   * time axis and no single category, it has a path.
+   */
+  path?: string[]
+  /**
+   * A second dimension a bar is cut by: one bar per value of it, inside every category.
+   *
+   * Not the same thing as `series`, which is several numbers side by side. This is one number
+   * seen under another dimension, and the answer arrives one row per (category, value).
+   */
+  split?: string
+  /** How a split bar is drawn: beside each other, on top of each other, or each category to 100%. */
+  stack?: 'grouped' | 'stacked' | 'percent'
+  /**
+   * The single number, as panels stored before a list existed spell it. Read when `series` is absent.
+   */
   y?: string
+  /**
+   * The numbers, in the order they are drawn.
+   *
+   * An answer can carry several — revenue, orders, buyers — and drawing only the first is a
+   * decision nobody made. Each entry names a key and, for a cartesian kind, which side its numbers
+   * are read against.
+   */
+  series?: ChartSeries[]
 }
 
-/** One answer, drawn. It is a card: its own question, its own header, its own refresh. */
+/** One drawn key: a column of the answer, and how it is read. */
+export interface ChartSeries {
+  key: string
+  type: 'bar' | 'line'
+  /** Which value axis the numbers are read against. Two axes is the whole reason this exists. */
+  axis?: 'left' | 'right'
+}
+
+/** What a kind reads, and how much of it. One table, read by the parser and by the form. */
+export interface ChartSlots {
+  /** One value that names a row. */
+  x: boolean
+  /** A path of levels below `x`. */
+  path: boolean
+  /** A second dimension a bar is cut by. */
+  split: boolean
+  /** How many numbers the picture holds: none, exactly one, or as many as were named. */
+  series: 0 | 1 | 'many'
+  /** Whether stacking means anything here. */
+  stack: boolean
+}
+
+export const SLOTS: Record<ChartKind, ChartSlots> = {
+  table: { x: false, path: false, split: false, series: 0, stack: false },
+  number: { x: false, path: false, split: false, series: 0, stack: false },
+  line: { x: true, path: false, split: false, series: 'many', stack: false },
+  bar: { x: true, path: false, split: true, series: 'many', stack: true },
+  // An area is a line with the space under it filled, so it reads the same slots.
+  area: { x: true, path: false, split: true, series: 'many', stack: true },
+  // A pie is one cut of one number: no levels, nothing to stack, nothing to put on a second axis.
+  pie: { x: true, path: false, split: false, series: 1, stack: false },
+  // A funnel is one number falling away over one ordered dimension.
+  funnel: { x: true, path: false, split: false, series: 1, stack: false },
+  // A radar reads the axis as the things being compared, and each number as one closed shape.
+  radar: { x: true, path: false, split: false, series: 'many', stack: false },
+  // Two dimensions and one number is a grid; the same rows drawn as a flow is a sankey.
+  heatmap: { x: true, path: false, split: true, series: 1, stack: false },
+  sankey: { x: true, path: false, split: true, series: 1, stack: false },
+  // A pivot is the same grid as a table with one dimension across the top, and it is the one drawing
+  // where several numbers belong: each gets its own band of columns.
+  pivot: { x: true, path: false, split: true, series: 'many', stack: false },
+  // A waterfall is one number over one ordered axis, read as the steps between the values.
+  waterfall: { x: true, path: false, split: false, series: 1, stack: false },
+  // A box is the spread of one column inside each value of the axis.
+  boxplot: { x: true, path: false, split: false, series: 1, stack: false },
+  // A gauge is one number against a ceiling.
+  gauge: { x: false, path: false, split: false, series: 1, stack: false },
+  // A scatter reads one value against another: no category axis, no grouping, one point per row.
+  scatter: { x: false, path: false, split: false, series: 'many', stack: false },
+  // A sunburst is a path of levels and one number at the end of it.
+  sunburst: { x: true, path: true, split: false, series: 1, stack: false },
+}
+
+/** One answer, drawn. It is a card: its own statement, its own header, its own refresh. */
 export interface ChartPanel {
   /**
-   * The question, as SQL. A panel is a statement and how to draw its answer: the statement names its
-   * own dataset, so there is no second field saying which one, and no tree to keep in step with it.
-   */
-  sql: string
-  /**
-   * The language a label that has no line in the reader's own falls back to.
+   * The statement, naming its datasets by slug in FROM.
    *
-   * A panel is text somebody wrote, so it has no dataset to inherit a default from; without this the
-   * fallback is `en`, and a panel written in one language prints that language to everybody.
+   * A fence is always this: what a model writes, and what a page hands over. Several datasets on one
+   * panel is an ordinary join somebody wrote, not a special kind of panel.
    */
-  defaultLocale?: string
+  sql?: string
+  /**
+   * The dataset a panel asks, when it asks through the semantic layer instead of writing a statement.
+   *
+   * `question` is the tree its fields and measures compile to, and `dataset` is its root — the same
+   * shape a `domain.Question` has minus its `from`. A dashboard panel may be either; a fence never is.
+   */
+  dataset?: string
+  question?: Record<string, unknown>
   viz: ChartViz
-  /** Headers keyed by SQL answer columns; missing labels use keys, not dataset names. */
+  /**
+   * What to print over a column, by the name the answer carries it under.
+   *
+   * The alternative is `sum_amount` printed over a number, so a panel that knows better says so
+   * here. The names a statement gives its columns are the only ones a label can be keyed by, which
+   * is why a label for something the answer does not carry is a font nobody sees rather than an
+   * error: the statement is read, not predicted.
+   */
   labels?: Record<string, Localized>
   /**
    * What the panel is called. A reply has a title already — the sentence above the fence — so
@@ -46,6 +156,13 @@ export interface ChartPanel {
   title?: Localized
   /** How many shares of its row the panel takes. Only a panel in a row has one. */
   span?: number
+  /**
+   * The language a label with no match of the reader's own falls back to.
+   *
+   * A panel is written once and read by a team: `en` is the default, and a panel that was written
+   * for another language says so rather than printing whichever label happened to be first.
+   */
+  defaultLocale?: string
 }
 
 export interface ChartSpec {
@@ -58,7 +175,24 @@ export interface ChartSpec {
 
 export type ChartParse = { ok: true; spec: ChartSpec } | { ok: false; problem: string }
 
-const KINDS: ChartKind[] = ['table', 'number', 'line', 'bar']
+const KINDS: ChartKind[] = [
+  'table',
+  'number',
+  'line',
+  'bar',
+  'area',
+  'pie',
+  'sunburst',
+  'funnel',
+  'radar',
+  'heatmap',
+  'pivot',
+  'waterfall',
+  'sankey',
+  'boxplot',
+  'gauge',
+  'scatter',
+]
 
 export function parseChartSpec(source: string): ChartParse {
   let value: unknown
@@ -74,7 +208,7 @@ export function parseChartSpec(source: string): ChartParse {
     return { ok: false, problem: describeSyntax(error) }
   }
   if (!isObject(value)) {
-    return { ok: false, problem: 'a spec is a mapping: a SQL statement and how to draw its answer' }
+    return { ok: false, problem: 'a spec is a mapping: a statement and how to draw it' }
   }
 
   if (value.row !== undefined) return parseRow(value.row)
@@ -109,15 +243,16 @@ function parsePanel(
 
   const sql = value.sql
   if (typeof sql !== 'string' || sql.trim() === '') {
-    return { problem: `${where}\`sql\` is the statement to ask, over a dataset by slug` }
+    return {
+      problem: `${where}\`sql\` is the statement the panel runs, naming its datasets by slug in FROM`,
+    }
   }
 
-  // Validate config shape here; ChartCard checks columns and numeric values against the answer.
+  // A drawing names a key, and the keys are what the statement selects — read when the answer
+  // arrives, not here. A fence is parsed before any database is asked anything, so a name the
+  // statement does not carry is a card that says so rather than a panel that refuses to open.
   const viz = readViz(value.viz, where)
   if ('problem' in viz) return { problem: viz.problem }
-
-  const locale = readLocale(value.defaultLocale, where)
-  if ('problem' in locale) return { problem: locale.problem }
 
   const labels = readLabels(value.labels, where)
   if ('problem' in labels) return { problem: labels.problem }
@@ -128,35 +263,23 @@ function parsePanel(
   const span = readSpan(value.span, inRow, where)
   if ('problem' in span) return { problem: span.problem }
 
+  const locale = readDefaultLocale(value.defaultLocale, where)
+  if ('problem' in locale) return { problem: locale.problem }
+
   return {
     panel: {
       sql: sql.trim(),
-      defaultLocale: locale.defaultLocale,
       viz: viz.viz,
       labels: labels.labels,
       title: title.text,
       span: span.span,
+      defaultLocale: locale.locale,
     },
   }
 }
 
-// readLocale is the language this panel falls back to when its labels have no line in the reader's.
-//
-// It is the panel's own fact, not the dataset's: a statement read here names no dataset at parse time,
-// so the only default it can have is one it says itself.
-function readLocale(value: unknown, where: string): { defaultLocale?: string } | { problem: string } {
-  if (value === undefined) return {}
-  if (typeof value !== 'string' || !TAG.test(value.trim())) {
-    return { problem: `${where}defaultLocale is a language tag: en, zh or zh-CN` }
-  }
-  return { defaultLocale: value.trim() }
-}
-
 // Left out is a table: the answer a number arrived in, before anybody decided how to draw it.
-function readViz(
-  value: unknown,
-  where: string,
-): { viz: ChartViz } | { problem: string } {
+function readViz(value: unknown, where: string): { viz: ChartViz } | { problem: string } {
   if (value === undefined) return { viz: { kind: 'table' } }
   if (!isObject(value)) return { problem: `${where}\`viz\` is an object, or left out for a table` }
 
@@ -165,36 +288,167 @@ function readViz(
     return { problem: `${where}\`viz.type\` is one of ${KINDS.join(', ')}` }
   }
   const chart = (kind ?? 'table') as ChartKind
+  const rule = SLOTS[chart]
+
+  // A slot a kind does not read is refused rather than ignored: a pie with a `series` list is a line
+  // chart's shape wearing a pie's name, and it would draw the first number and say nothing about the
+  // rest.
+  const written = ['x', 'y', 'path', 'split', 'stack', 'series'].filter(
+    (name) => value[name] !== undefined,
+  )
+  const unread = written.find((name) => !allows(name, rule))
+  if (unread !== undefined) {
+    return { problem: `${where}a ${chart} reads no \`viz.${unread}\`` }
+  }
 
   const x = readKey(value.x)
   if ('problem' in x) return { problem: `${where}\`viz.x\` ${x.problem}` }
   const y = readKey(value.y)
   if ('problem' in y) return { problem: `${where}\`viz.y\` ${y.problem}` }
 
-  if ((chart === 'line' || chart === 'bar') && (!x.name || !y.name)) {
-    return {
-      problem: `${where}a line or a bar needs \`viz.x\` and \`viz.y\`: which key is the axis, which is the value`,
-    }
+  const path = readPath(value.path, x.name, where)
+  if ('problem' in path) return { problem: path.problem }
+
+  const split = readKey(value.split)
+  if ('problem' in split) return { problem: `${where}\`viz.split\` ${split.problem}` }
+  if (split.name && split.name === x.name) {
+    return { problem: `${where}\`viz.split\` is the same key as \`viz.x\`; splitting by the axis is nothing` }
   }
-  return { viz: { kind: chart, x: x.name, y: y.name } }
+
+  const stack = value.stack
+  if (stack !== undefined && stack !== 'grouped' && stack !== 'stacked' && stack !== 'percent') {
+    return { problem: `${where}\`viz.stack\` is \`grouped\`, \`stacked\` or \`percent\`` }
+  }
+
+  const series = readSeries(value.series, x.name, where)
+  if ('problem' in series) return { problem: series.problem }
+  // One number, or none, unless the kind reads a list. `y` is the older way of naming the one.
+  const numbers = series.list ?? (y.name ? [{ key: y.name, type: 'bar' as const, axis: 'left' as const }] : undefined)
+  if (rule.series === 1 && (!numbers || numbers.length !== 1)) {
+    return { problem: `${where}a ${chart} draws exactly one number: name it in \`viz.y\` or \`viz.series\`` }
+  }
+  if (rule.series === 'many' && !numbers) {
+    return { problem: `${where}a ${chart} needs \`viz.y\` or \`viz.series\`: which key is the value` }
+  }
+  if (rule.x && !x.name) {
+    return { problem: `${where}a ${chart} needs \`viz.x\`: which key names a row` }
+  }
+  // A split cuts one number by a dimension; two numbers cut the same way is two pictures.
+  if (split.name && numbers && numbers.length > 1) {
+    return { problem: `${where}a split bar draws one number: \`viz.split\` and one \`series\`` }
+  }
+  if (rule.path && !path.list) {
+    return { problem: `${where}a ${chart} needs \`viz.path\`: the levels below the first` }
+  }
+
+  return {
+    viz: {
+      kind: chart,
+      x: x.name,
+      path: path.list,
+      split: split.name,
+      stack: stack as ChartViz['stack'],
+      series: numbers,
+    },
+  }
 }
 
-// Check viz key types here; the answer determines whether columns exist.
+// Which slots a kind reads. `y` is the older single-value spelling of `series`, so it is allowed
+// wherever a list of numbers is.
+function allows(name: string, rule: ChartSlots): boolean {
+  switch (name) {
+    case 'x':
+      return rule.x
+    case 'path':
+      return rule.path
+    case 'split':
+      return rule.split
+    case 'stack':
+      return rule.stack
+    case 'y':
+    case 'series':
+      return rule.series !== 0
+    default:
+      return false
+  }
+}
+
+// A path is the levels below the axis, outermost first, and it is what a hierarchy is made of.
+function readPath(
+  value: unknown,
+  x: string | undefined,
+  where: string,
+): { list?: string[] } | { problem: string } {
+  if (value === undefined) return {}
+  if (!Array.isArray(value) || value.length === 0) {
+    return { problem: `${where}\`viz.path\` is a list of the levels below \`viz.x\`` }
+  }
+  const list: string[] = []
+  for (const [at, raw] of value.entries()) {
+    const key = readKey(raw)
+    if ('problem' in key) return { problem: `${where}\`viz.path[${at}]\` ${key.problem}` }
+    if (!key.name) return { problem: `${where}\`viz.path[${at}]\` names a column of the answer` }
+    if (key.name === x) return { problem: `${where}\`viz.path[${at}]\` repeats the first level` }
+    if (list.includes(key.name)) return { problem: `${where}\`viz.path[${at}]\` is already a level` }
+    list.push(key.name)
+  }
+  return { list }
+}
+
+// What is drawn, key by key. A series may not be the axis: the bottom of a picture is a value that
+// names a row, and a picture with two of those is a different kind of picture.
+function readSeries(
+  value: unknown,
+  x: string | undefined,
+  where: string,
+): { list?: ChartSeries[] } | { problem: string } {
+  if (value === undefined) return {}
+  if (!Array.isArray(value) || value.length === 0) {
+    return { problem: `${where}\`viz.series\` is a list of the keys to draw` }
+  }
+
+  const list: ChartSeries[] = []
+  for (const [at, raw] of value.entries()) {
+    const path = `${where}\`viz.series[${at}]\``
+    if (!isObject(raw)) {
+      return { problem: `${path} is an object: a key, how it is drawn, and which axis` }
+    }
+    const key = readKey(raw.key)
+    if ('problem' in key) return { problem: `${path}.key ${key.problem}` }
+    if (!key.name) return { problem: `${path}.key names a column of the answer` }
+    if (key.name === x) return { problem: `${path}.key is the axis; a series is a value` }
+
+    // A shape is only chosen per series where there is a shape to choose; a pie's type is optional.
+    const type = raw.type ?? 'bar'
+    if (type !== 'bar' && type !== 'line') {
+      return { problem: `${path}.type is \`bar\` or \`line\`` }
+    }
+    const axis = raw.axis
+    if (axis !== undefined && axis !== 'left' && axis !== 'right') {
+      return { problem: `${path}.axis is \`left\` or \`right\`` }
+    }
+    list.push({ key: key.name, type, axis: axis === 'right' ? 'right' : 'left' })
+  }
+  return { list }
+}
+
+// A drawing names a column of the answer, and there is nothing to check it against until the
+// answer exists: what the statement selected is known when it runs, not when the fence is read.
 function readKey(value: unknown): { name?: string } | { problem: string } {
   if (value === undefined) return {}
-  if (typeof value !== 'string') return { problem: 'is a column key in the SQL answer, as a string' }
-  return { name: value }
+  if (typeof value !== 'string') return { problem: 'is the name of a column in the answer, as a string' }
+  const name = value.trim()
+  if (!name) return { problem: 'is empty' }
+  return { name }
 }
 
-// Validate label types uniformly, without checking answer column names ahead of execution.
-function readLabels(
-  value: unknown,
-  where: string,
-): { labels?: Record<string, Localized> } | { problem: string } {
+// One header per column the statement cannot name well itself. A label for a column the answer does
+// not carry is a line nobody sees, which is the same thing every other unused label is.
+function readLabels(value: unknown, where: string): { labels?: Record<string, Localized> } | { problem: string } {
   if (value === undefined) return {}
   if (!isObject(value)) {
     return {
-      problem: `${where}\`labels\` maps a column key in the SQL answer to the text printed over it`,
+      problem: `${where}\`labels\` maps a column of the answer to the text printed over it`,
     }
   }
 
@@ -241,6 +495,16 @@ function readTitle(value: unknown, where: string): { text?: Localized } | { prob
   const text = readLocalized(value, '`title`', where)
   if ('problem' in text) return text
   return { text: text.text }
+}
+
+// The language a label falls back to when the reader's own has none. It has to be a tag rather than
+// free text: it is compared against the keys of a language map, and `english` matches nothing.
+function readDefaultLocale(value: unknown, where: string): { locale?: string } | { problem: string } {
+  if (value === undefined) return {}
+  if (typeof value !== 'string' || !TAG.test(value.trim())) {
+    return { problem: `${where}\`defaultLocale\` is a language tag — write en, zh or zh-CN` }
+  }
+  return { locale: value.trim() }
 }
 
 // A share of a row, not a column of a page: two panels at 2 and 1 split their line two to one, and

@@ -301,11 +301,6 @@ export interface ProbeResult {
   error?: string
 }
 
-/**
- * A datasource is a connection the server opens on someone's behalf. `engine`
- * is the dialect, not the driver: StarRocks and Doris are opened with the MySQL
- * driver but are not MySQL, and what differs between them lives server-side.
- */
 /** One entry in a connection's catalogue: the schema it lives in, its name, and its kind. */
 export interface DataSourceTable {
   schema: string
@@ -313,6 +308,11 @@ export interface DataSourceTable {
   type: string
 }
 
+/**
+ * A datasource is a connection the server opens on someone's behalf. `engine`
+ * is the dialect, not the driver: StarRocks and Doris are opened with the MySQL
+ * driver but are not MySQL, and what differs between them lives server-side.
+ */
 export interface DataSource {
   id: string
   slug: string
@@ -610,11 +610,6 @@ export type MessageRole = 'user' | 'assistant' | 'reasoning' | 'tool_call' | 'to
 // happened. `streaming` is a reply still arriving, `partial` one that was cut short.
 export type MessageStatus = 'streaming' | 'complete' | 'partial'
 
-/**
- * How full the conversation's window is. `used` is what the endpoint reported for the last
- * request; the three parts are that number apportioned by character share, because nothing in
- * this process counts tokens.
- */
 /** One thing the assistant was asked to remember, kept across threads. */
 export interface Memory {
   id: string
@@ -634,6 +629,11 @@ export interface Note {
   updatedAt: string
 }
 
+/**
+ * How full the conversation's window is. `used` is what the endpoint reported for the last
+ * request; the three parts are that number apportioned by character share, because nothing in
+ * this process counts tokens.
+ */
 export interface ChatContext {
   window: number
   used: number
@@ -938,7 +938,7 @@ export interface DatasetMeasureShape {
 
 /**
  * A dataset without its rows' location: the columns by the name a question writes, and the display
- * name each carries. It is what a drawing reads before it knows what to put over a column.
+ * name each carries. It is what a panel's field list reads before it knows what to offer.
  */
 export interface DatasetShape {
   slug: string
@@ -989,4 +989,199 @@ export interface QueryRecord {
   elapsedMs: number
   createdAt: string
   finishedAt?: string
+}
+/**
+ * One condition sent beside a statement rather than written into it.
+ *
+ * A dashboard's filter value is not SQL, and a client that pasted one in would be a second place that
+ * has to know how to quote it. The server folds these in before compiling, so the column's kind,
+ * the literal's spelling and the permission to compare it are all decided in one place.
+ */
+export interface QueryFilter {
+  /** A column the statement can see, optionally qualified by the name its source is written under. */
+  field: string
+  /**
+   * `contains` is what a reader is doing; `like` is what the database is written with, and the
+   * server is where that difference is already known.
+   */
+  op: 'eq' | 'ne' | 'in' | 'not_in' | 'contains' | 'not_contains' | 'gte' | 'gt' | 'lte' | 'lt'
+  /** Always strings: a value is what the column holds, and the literal is written from its type. */
+  values: string[]
+}
+
+/**
+ * One answer on a dashboard: where it sits, what it asks, and how it is drawn.
+ *
+ * A panel asks one of two ways, and the difference is where its meaning comes from. A **dataset** is
+ * the semantic layer's own declaration: which columns exist, what each may be used for, what it is
+ * called — and `question` is the tree the panel's fields and measures compile to. A **statement** is
+ * SQL, still checked against every dataset it names, with nothing declared behind it.
+ *
+ * Exactly one of the two is set; a panel carrying both would be two answers in one card.
+ */
+export interface DashboardPanel {
+  id: string
+  x: number
+  y: number
+  w: number
+  h: number
+  /** The root dataset, named once and outside the question. */
+  dataset?: string
+  /** A `domain.Question` without its `from`: the dataset is named above. */
+  question?: Record<string, unknown>
+  /** The panel's own source alias, when the question joins one. */
+  as?: string
+  /** A statement the panel runs instead of a declared dataset's question. */
+  sql?: string
+  viz: {
+    kind:
+      | 'table'
+      | 'number'
+      | 'line'
+      | 'bar'
+      | 'area'
+      | 'pie'
+      | 'sunburst'
+      | 'funnel'
+      | 'radar'
+      | 'heatmap'
+      | 'pivot'
+      | 'waterfall'
+      | 'sankey'
+      | 'boxplot'
+      | 'gauge'
+      | 'scatter'
+    x?: string
+    y?: string
+    /** The levels below `x`: what a hierarchy is made of. */
+    path?: string[]
+    /** A second dimension a bar is cut by. */
+    split?: string
+    stack?: 'grouped' | 'stacked' | 'percent'
+    series?: { key: string; type: 'bar' | 'line'; axis?: 'left' | 'right' }[]
+  }
+  title?: string | Record<string, string>
+  labels?: Record<string, string | Record<string, string>>
+  /** The language a label with no match of the reader's own falls back to. */
+  defaultLocale?: string
+  /** What this panel insists on, on top of whatever the dashboard narrows. */
+  filters?: PanelFilter[]
+}
+
+/** A condition a panel carries itself: one country, one channel, one slice of a warehouse. */
+export interface PanelFilter {
+  /** A column the question can see, optionally qualified by the name its source is written under. */
+  field: string
+  /**
+   * `range` reads two values, a start and an end: it is what a moment is asked about. `contains` is
+   * what a reader means; how the database spells it (`LIKE '%…%'`) is the server's business, which is
+   * why `like` is not one of these.
+   */
+  op: 'eq' | 'ne' | 'in' | 'not_in' | 'gt' | 'gte' | 'lt' | 'lte' | 'range' | 'contains' | 'not_contains'
+  /** Always strings: the value is what the column holds, and the literal is written from its type. */
+  values: string[]
+}
+
+/** What a filter compares with. The kind decides the control; the op decides the comparison. */
+export type FilterOp = 'in' | 'not_in' | 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'contains' | 'range'
+
+/**
+ * One slot of a dashboard's state: a column it may narrow, and the control that collects a value.
+ *
+ * The value itself is not here — it lives in the address, so a dashboard with its filters set is a link
+ * somebody can send, and nothing on the page holds state the link does not.
+ */
+export interface DashboardFilter {
+  id: string
+  name?: string | Record<string, string>
+  /**
+   * The column this narrows, by the name a statement can see.
+   *
+   * It does not name a dataset: a dashboard filter is one question about one column — "which region" —
+   * and a panel that reads two datasets joined on that region is exactly the panel it should reach.
+   */
+  slot: { field: string }
+  /**
+   * What the control collects: a set of values taken from the column, one line of text, or a range
+   * of days. The first is what most dashboards use; the other two are what a column that has too many
+   * values, or none worth listing, falls back to.
+   */
+  kind: 'enum' | 'date' | 'text' | 'number'
+  /** How it compares. Empty is the kind's default: `in` for a list, `contains` for text. */
+  op?: FilterOp
+  /** The rule the dashboard opens with when the address carries no value — `last7d`, or a fixed value. */
+  default?: string | string[]
+  /** The panels this filter deliberately leaves alone. */
+  muted?: string[]
+}
+
+/**
+ * One click, wired: a value picked out of a panel sets a filter on the dashboard.
+ *
+ * The value travels as the filter's value rather than as a second kind of state, so the whole dashboard
+ * has one source of truth — the address — and a link somebody followed is a link somebody can send.
+ */
+export interface DashboardLink {
+  from: { panel: string; field: string }
+  to: { filter: string }
+}
+
+export interface DashboardBody {
+  grid: { columns: number; rowHeight: number; gap: number }
+  panels: DashboardPanel[]
+  /**
+   * The lines of the filter bar, in order. The line is the structure: an empty line is a layout
+   * decision the author made, and a `row` on each condition would describe the same layout twice.
+   */
+  filterRows?: DashboardFilterRow[]
+  /** Dashboards saved before the bar had lines carry this flat list; read once, folded into one line. */
+  filters?: DashboardFilter[]
+  links: DashboardLink[]
+}
+
+/** One line of the filter bar. A line may be empty. */
+export interface DashboardFilterRow {
+  filters: DashboardFilter[]
+}
+
+export interface DashboardSummary {
+  /** The folder it is in, or nothing for one at the top. */
+  folderId?: string | null
+  id: string
+  slug: string
+  name: string
+  description: string
+  groupId?: string | null
+  panelCount: number
+  version: number
+  createdBy: string
+  updatedAt: string
+}
+
+export interface Dashboard {
+  id: string
+  slug: string
+  name: string
+  description: string
+  groupId?: string | null
+  body: DashboardBody
+  version: number
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+}
+
+/**
+ * A folder dashboards are put in. Folders nest; dashboards do not — a dashboard points at one folder
+ * and that is the whole of its place in the tree.
+ */
+export interface DashboardFolder {
+  id: string
+  name: string
+  parentId?: string | null
+  groupId?: string | null
+  createdBy: string
+  position: number
+  createdAt: string
+  updatedAt: string
 }

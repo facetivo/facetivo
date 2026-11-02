@@ -1,6 +1,6 @@
 import { useI18n } from '@console/i18n'
 import type { DatasetAnswer } from '@console/types'
-import { cell } from './format'
+import { figure } from './format'
 
 // A table is the one thing here that can be longer than a conversation should be, so it is cut —
 // and says so, rather than letting the foot account for rows nobody can see.
@@ -31,7 +31,7 @@ export function Table({ answer, headers }: { answer: DatasetAnswer; headers: str
             {rows.map((row, at) => (
               <tr key={at}>
                 {row.map((value, index) => (
-                  <td key={index}>{cell(value)}</td>
+                  <td key={index}>{figure(value)}</td>
                 ))}
               </tr>
             ))}

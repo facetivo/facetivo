@@ -26,6 +26,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/business/data"
 
+	"github.com/facetivo/facetivo/server/internal/business/dashboards"
 	"github.com/facetivo/facetivo/server/internal/business/documents"
 
 	"github.com/facetivo/facetivo/server/internal/business/groups"
@@ -144,6 +145,10 @@ func main() {
 	// Presets likewise: installing one from a run writes the same assembly the composer writes.
 	presetRepo := presets.NewRepo(conn)
 	presetsService := presets.New(presetRepo, groupsService)
+	// Dashboards are pages of answers rather than a capability: a panel asks its datasets when it is
+	// drawn, so a dashboard nobody may read a column of is a dashboard of refusals, not a leak.
+	dashboardsRepo := dashboards.NewRepo(conn)
+	dashboardsService := dashboards.New(dashboardsRepo, groupsService, datasets)
 	// The catalogue holds the preset tools, and installing a preset writes a conversation's record of
 	// what it works under — so the conversation exists before the catalogue that can change it.
 	threads := conversations.New(conversations.NewRepo(conn), providersService, nil, users).
@@ -204,7 +209,9 @@ func main() {
 
 	server := &http.Server{
 		Addr: cfg.Addr,
-		Handler: api.New(cfg, users, groupsService, roles, providers.NewHandler(providersService), data.NewHandler(sources, datasets), agents.NewHandler(agentsService, threads),
+		Handler: api.New(cfg, users, groupsService, roles, providers.NewHandler(providersService),
+			data.NewHandler(sources, datasets), dashboards.NewHandler(dashboardsService),
+			agents.NewHandler(agentsService, threads),
 			documents.NewHandler(documentsService), threads, presetsService, titles.NewHandler(titlesService),
 			memories.NewHandler(memory), notes.NewHandler(notesService),
 			signIn, session).Router(),

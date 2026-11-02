@@ -97,7 +97,7 @@ type Expr struct {
 	Value string `json:"value,omitempty" desc:"The literal itself, written out. A number is written as digits, everything else as the text it is."`
 	// Fn is a platform function analyzed by the compiler and translated by the dialect; Op is an operator.
 	Fn   string `json:"fn,omitempty" desc:"Platform function name; the compiler checks signatures and permissions."`
-	Op   string `json:"op,omitempty" enum:"add,sub,mul,div,mod,eq,ne,gt,gte,lt,lte,and,or,not,in,not_in,like,is_null,is_not_null" desc:"The operator, for a binary or unary node."`
+	Op   string `json:"op,omitempty" enum:"add,sub,mul,div,mod,eq,ne,gt,gte,lt,lte,and,or,not,in,not_in,like,not_like,is_null,is_not_null" desc:"The operator, for a binary or unary node."`
 	Args []Expr `json:"args,omitempty" desc:"The function's or operator's arguments."`
 	// Whens and Else are a `case`: a list of conditions and the value each answers with.
 	Whens []When `json:"whens,omitempty" desc:"The conditions of a case, in order."`
@@ -147,6 +147,7 @@ const (
 
 	OpIn        = "in"
 	OpNotIn     = "not_in"
+	OpNotLike   = "not_like"
 	OpLike      = "like"
 	OpIsNull    = "is_null"
 	OpIsNotNull = "is_not_null"
@@ -162,7 +163,7 @@ func Ops() []string {
 		OpAdd, OpSub, OpMul, OpDiv, OpMod,
 		OpEq, OpNe, OpGt, OpGte, OpLt, OpLte,
 		OpAnd, OpOr, OpNot,
-		OpIn, OpNotIn, OpLike, OpIsNull, OpIsNotNull,
+		OpIn, OpNotIn, OpLike, OpNotLike, OpIsNull, OpIsNotNull,
 	}
 }
 

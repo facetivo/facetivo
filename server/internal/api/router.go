@@ -15,6 +15,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/memories"
 	"github.com/facetivo/facetivo/server/internal/business/notes"
 
+	"github.com/facetivo/facetivo/server/internal/business/dashboards"
 	"github.com/facetivo/facetivo/server/internal/business/data"
 
 	"github.com/facetivo/facetivo/server/internal/business/documents"
@@ -36,6 +37,7 @@ type API struct {
 	roles            *accounts.RoleService
 	providers        *providers.Handler
 	dataHandler      *data.Handler
+	dashboards       *dashboards.Handler
 	agents           *agents.Handler
 	documents        *documents.Handler
 	conversations    *conversations.Service
@@ -51,7 +53,7 @@ type API struct {
 
 func New(cfg config.Config, users *accounts.UserService, groups *groups.Service,
 	roles *accounts.RoleService, providers *providers.Handler,
-	dataHandler *data.Handler,
+	dataHandler *data.Handler, dashboards *dashboards.Handler,
 	agents *agents.Handler, documents *documents.Handler,
 	threads *conversations.Service, presets *presets.Service,
 	titles *titles.Handler,
@@ -62,7 +64,7 @@ func New(cfg config.Config, users *accounts.UserService, groups *groups.Service,
 		dataHandler: dataHandler, agents: agents,
 		documents:     documents,
 		conversations: threads, conversationHTTP: conversations.NewHandler(threads),
-		presets: presets, titles: titles,
+		presets: presets, titles: titles, dashboards: dashboards,
 		memories: memories, notes: notes,
 		signIn: signIn, session: session, startedAt: time.Now(),
 	}
@@ -181,6 +183,8 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("POST /api/datasets", a.requireAuth(a.dataHandler.CreateDataset))
 	mux.Handle("POST /api/datasets/suggest", a.requireAuth(a.dataHandler.SuggestDataset))
 	mux.Handle("POST /api/datasets/preview", a.requireAuth(a.dataHandler.PreviewDataset))
+	// One door, one shape: a statement over the datasets it names. Whoever wants an answer writes the
+	// statement; this side resolves, checks and runs it.
 	mux.Handle("POST /api/datasets/ask", a.requireAuth(a.dataHandler.AskDataset))
 	// A drawing reads this: a panel names a dataset by slug, and the names over its columns come
 	// from here rather than from the answer, which only carries the keys.
@@ -190,6 +194,23 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("DELETE /api/datasets/{datasetID}", a.requireAuth(a.dataHandler.DeleteDataset))
 	mux.Handle("GET /api/datasets/{datasetID}/grants", a.requireAuth(a.dataHandler.ListDatasetGrants))
 	mux.Handle("PUT /api/datasets/{datasetID}/grants", a.requireAuth(a.dataHandler.SetDatasetGrants))
+
+	// A dashboard is a page of answers: no platform permission, because who may write one is answered by
+	// membership, and each panel still asks its own dataset for permission when it is drawn.
+	mux.Handle("GET /api/dashboards", a.requireAuth(a.dashboards.ListDashboards))
+	// Folders are their own thing: a tree of places, with dashboards at the leaves.
+	mux.Handle("GET /api/dashboard-folders", a.requireAuth(a.dashboards.ListFolders))
+	mux.Handle("POST /api/dashboard-folders", a.requireAuth(a.dashboards.CreateFolder))
+	mux.Handle("PATCH /api/dashboard-folders/{id}", a.requireAuth(a.dashboards.RenameFolder))
+	mux.Handle("DELETE /api/dashboard-folders/{id}", a.requireAuth(a.dashboards.DeleteFolder))
+	mux.Handle("POST /api/dashboards/{id}/move", a.requireAuth(a.dashboards.MoveDashboard))
+	mux.Handle("POST /api/dashboards", a.requireAuth(a.dashboards.CreateDashboard))
+	// A panel is a question this side writes and the dataset side runs: one door for the panel as it
+	// is being edited, before it is saved to any dashboard.
+	mux.Handle("POST /api/panels/ask", a.requireAuth(a.dashboards.AskPanel))
+	mux.Handle("GET /api/dashboards/{id}", a.requireAuth(a.dashboards.GetDashboard))
+	mux.Handle("PUT /api/dashboards/{id}", a.requireAuth(a.dashboards.UpdateDashboard))
+	mux.Handle("DELETE /api/dashboards/{id}", a.requireAuth(a.dashboards.DeleteDashboard))
 
 	// A saved way of working. An agent belongs to whoever wrote it, and a thread started from one
 	// copies its configuration rather than pointing at it — `docs/agent.md`.

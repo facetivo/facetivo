@@ -41,8 +41,8 @@ func (h *Handler) GetDataset(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"dataset": item})
 }
 
-// handleDatasetShape is what a drawing reads before it knows what to call its columns: the columns
-// by the name a question uses, and the display name each carries per language.
+// handleDatasetShape is what a panel's field list reads before it knows what to offer: the columns by
+// the name a question writes, what each may be used for, and the display name it carries per language.
 //
 // Addressed by slug, because a chart fence has one: a panel names its dataset the way a question
 // does, and the uuid is the editor's address for the row rather than a name anybody writes down.
@@ -83,38 +83,33 @@ func (h *Handler) UpdateDataset(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"dataset": item})
 }
 
-// askBody is one question, written as a statement.
+// askBody is a statement over the datasets it names, already written.
 //
-// Text and not a tree: a statement says what it reads, so there is no second field to disagree with
-// it, and the same text is what a panel, a page and a model all hand over.
+// It is not a tree and it is not a question: whoever wants an answer writes the statement — the
+// columns, the grouping, the conditions, the literals — and hands it over whole. This side resolves
+// the names in FROM against their declarations, checks every field it touches, and runs it. It does
+// not turn anybody's model into SQL, because a statement over a dataset is not a thing this side can
+// write better than the caller who knows what it wants.
 type askBody struct {
 	SQL string `json:"sql"`
 }
 
-// handleAskDataset answers one question about one dataset. The spec names things; the SQL it turns
-// into is the platform's, and the statement is recorded with `dataset` as its source so that a number
-// can be traced back to the question somebody asked for it.
+// AskDataset runs a statement. The datasets it names are resolved from FROM, each field it touches is
+// checked against the declaration that owns it, and the answer is recorded with its source.
 func (h *Handler) AskDataset(w http.ResponseWriter, r *http.Request) {
 	var body askBody
 	if err := httpx.DecodeJSON(r, &body); err != nil {
-		// A body this endpoint does not know is almost always the old tree. Saying "a question is a
-		// statement" is more use than naming the field it could not place.
-		if strings.Contains(err.Error(), "unknown field") {
-			httpx.Fail(w, r, httpx.ValidationError(map[string]string{
-				"sql": "A question is a statement: write it over a dataset by slug.",
-			}))
-			return
-		}
 		httpx.Fail(w, r, err)
 		return
 	}
-	if strings.TrimSpace(body.SQL) == "" {
+	statement := strings.TrimSpace(body.SQL)
+	if statement == "" {
 		httpx.Fail(w, r, httpx.ValidationError(map[string]string{
-			"sql": "A question is a statement: write it over a dataset by slug.",
+			"sql": "Ask with a statement.",
 		}))
 		return
 	}
-	result, err := h.datasets.AskSQL(r.Context(), httpx.Actor(r.Context()), body.SQL)
+	result, err := h.datasets.AskSQL(r.Context(), httpx.Actor(r.Context()), statement)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

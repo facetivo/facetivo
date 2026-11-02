@@ -246,6 +246,8 @@ func standardCompare(left, op, right string) (string, bool) {
 		return left + " NOT IN (" + right + ")", true
 	case domain.OpLike:
 		return left + " LIKE " + right, true
+	case domain.OpNotLike:
+		return left + " NOT LIKE " + right, true
 	case domain.OpIsNull:
 		return left + " IS NULL", true
 	case domain.OpIsNotNull:

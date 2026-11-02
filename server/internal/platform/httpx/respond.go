@@ -118,6 +118,12 @@ func PublicError(err error) error {
 		if sqlErr.SQLState() == "40001" {
 			return ErrConflict
 		}
+		// Class 22 is a data exception: the database was handed something it cannot read — an id that
+		// is not a uuid, a number that is not a number. That is the caller's mistake, not ours, and
+		// reporting it as a server fault sends every reader looking in the wrong place.
+		if strings.HasPrefix(sqlErr.SQLState(), "22") {
+			return NewError(http.StatusBadRequest, "invalid_input", "One of the values is not valid.")
+		}
 		return NewError(http.StatusInternalServerError, "internal_error", "Something went wrong on our side.")
 	}
 	return err

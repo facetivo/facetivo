@@ -21,12 +21,34 @@ function Svg({ size = 16, children, ...rest }: IconProps) {
   )
 }
 
+export const FolderIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h3.6a1.5 1.5 0 0 1 1.2.6l1 1.4h8.2A1.5 1.5 0 0 1 20 9.5v8A1.5 1.5 0 0 1 18.5 19h-14A1.5 1.5 0 0 1 3 17.5z" />
+  </Svg>
+)
+
 export const OverviewIcon = (props: IconProps) => (
   <Svg {...props}>
     <rect x="3" y="3" width="7" height="7" rx="1.5" />
     <rect x="14" y="3" width="7" height="7" rx="1.5" />
     <rect x="3" y="14" width="7" height="7" rx="1.5" />
     <rect x="14" y="14" width="7" height="7" rx="1.5" />
+  </Svg>
+)
+
+export const PencilIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M4 20h4l10-10a2.1 2.1 0 0 0-3-3L5 17v3Z" />
+    <path d="M13.5 6.5 17.5 10.5" />
+  </Svg>
+)
+
+export const DashboardIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <rect x="3" y="4" width="18" height="16" rx="2.5" />
+    <path d="M7 16v-4" />
+    <path d="M11 16v-7" />
+    <path d="M15 16v-2.5" />
   </Svg>
 )
 

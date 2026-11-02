@@ -1,13 +1,14 @@
-import { lazy, Suspense, useMemo, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { ApiError, api } from '@console/lib/api'
-import type { DatasetAnswer } from '@console/types'
-import { label } from './format'
+import type { DatasetAnswer, QueryFilter } from '@console/types'
+import { figure, label } from './format'
 import { Number as NumberView } from './Number'
 import { Table } from './Table'
-import type { ChartKind, ChartPanel } from './spec'
+import type { ChartPanel, ChartViz } from './spec'
+import type { Drawn, DrawnSeries, Slice, TreeNode } from './option'
 import { pickText } from './text'
 
 // The charting library arrives with the first chart and not before. A conversation is mostly
@@ -16,7 +17,43 @@ const Chart = lazy(() => import('./Chart'))
 
 // One panel, as a card: a fence of its own, an answer of its own, a header of its own. A row is
 // several of these side by side, which is why the card knows nothing about rows.
-export default function ChartCard({ panel }: { panel: ChartPanel }) {
+/** What a card can say about the answer it is holding, for whoever draws its header. */
+export interface ChartChrome {
+  rowCount: number
+  elapsedMs: number
+  hasSql: boolean
+  sqlOpen: boolean
+  refreshing: boolean
+  refresh: () => void
+  toggleSql: () => void
+}
+
+export default function ChartCard({
+  panel,
+  filters,
+  onPick,
+  bare = false,
+  onChrome,
+}: {
+  panel: ChartPanel
+  /**
+   * The narrowing a dashboard already decided on: its filters' values, folded onto the statement.
+   *
+   * Not part of the SQL: the values are not SQL, and a card that pasted them in would be a second
+   * place that knows how to quote one. The server folds them in before compiling, so a condition is
+   * checked against the declarations like every other one.
+   */
+  filters?: QueryFilter[]
+  /** What clicking a point means. A reply has no use for it; a dashboard wires it to a filter. */
+  onPick?: (label: string) => void
+  /**
+   * Draw the answer without a strip of its own. A dashboard puts those controls in the card's own
+   * header, where they belong, and a second strip under them is a line nobody needs.
+   */
+  bare?: boolean
+  /** Handed the answer's facts and controls, so a header somewhere above can show them. */
+  onChrome?: (chrome: ChartChrome | null) => void
+}) {
   const { t, locale } = useI18n()
   // The statement is folded away by default: a picture is read at a glance, and the SQL is what
   // somebody opens when the picture and the numbers disagree.
@@ -24,19 +61,57 @@ export default function ChartCard({ panel }: { panel: ChartPanel }) {
   // The panel's own title, in the reader's language: a fence written once reads the same everywhere,
   // one written per language says what this reader calls it.
   const title = pickText(panel.title, locale, panel.defaultLocale)
-  // The panel is the statement: there is nothing to assemble at the edge, which is the whole reason
-  // the panel holds text rather than a tree.
-  const question = useMemo(() => ({ sql: panel.sql }), [panel.sql])
-  // The question is an object, so the key is its text: two panels that ask the same thing share
-  // one answer, and a re-render does not look like a new question.
-  const asked = useMemo(() => JSON.stringify(question), [question])
+  // What is asked, and what narrows it, are both part of the question: two panels that read the same
+  // thing under different values are two answers, and a cached one must not stand in for the other.
+  //
+  // A panel asks one of two ways — a statement, or a declared dataset and the question over it — and
+  // the card does not care which: both go to the same endpoint, and the answer comes back the same.
+  // A panel asks one of two ways, and the two are two doors: the question it built over a
+  // declaration, or the statement it carries. The card does not turn one into the other.
+  const asked = useMemo(
+    () =>
+      JSON.stringify({
+        panel: panel.sql ? { sql: panel.sql } : { dataset: panel.dataset, question: panel.question },
+        filters: filters ?? [],
+      }),
+    [panel.sql, panel.dataset, panel.question, filters],
+  )
   const answer = useQuery({
     queryKey: ['chart', asked],
-    queryFn: () => api.askDataset(question),
+    queryFn: () =>
+      panel.sql
+        ? api.askStatement(panel.sql)
+        : api.askPanel(
+            { dataset: panel.dataset, question: panel.question },
+            filters && filters.length > 0 ? filters : undefined,
+          ),
     staleTime: Infinity,
     retry: false,
     refetchOnWindowFocus: false,
   })
+
+  // Reported upwards rather than drawn here: the card's header is somebody else's row.
+  const chrome = useMemo<ChartChrome | null>(
+    () =>
+      answer.data
+        ? {
+            rowCount: answer.data.rowCount,
+            elapsedMs: answer.data.elapsedMs,
+            hasSql: Boolean(answer.data.sql),
+            sqlOpen,
+            refreshing: answer.isFetching && !answer.isPending,
+            refresh: () => void answer.refetch(),
+            toggleSql: () => setSqlOpen(!sqlOpen),
+          }
+        : null,
+    [answer.data, answer.isFetching, answer.isPending, sqlOpen],
+  )
+  // The callback is read at report time: a header that re-renders must not re-report.
+  const report = useRef(onChrome)
+  report.current = onChrome
+  useEffect(() => {
+    report.current?.(chrome)
+  }, [chrome])
 
   return (
     <figure
@@ -49,6 +124,7 @@ export default function ChartCard({ panel }: { panel: ChartPanel }) {
       // answer that failed and can be asked for again.
       data-tools={(!answer.isPending && answer.isFetching) || answer.isError ? '' : undefined}
     >
+      {bare ? null : (
       <div className="wb-chart-tools">
         {/* A panel is named here; a reply is named by the sentence above it, so this is empty
             there and the strip is just the room the controls need. */}
@@ -86,6 +162,7 @@ export default function ChartCard({ panel }: { panel: ChartPanel }) {
           </button>
         </div>
       </div>
+      )}
 
       {sqlOpen && answer.data?.sql ? (
         <pre className="wb-chart-sql" aria-label={t('workbench.chartSqlTitle')}>
@@ -98,7 +175,7 @@ export default function ChartCard({ panel }: { panel: ChartPanel }) {
         <p className="wb-chart-note wb-chart-bad">{reason(answer.error)}</p>
       ) : null}
       {answer.data ? (
-        <Body panel={panel} answer={answer.data} locale={locale} />
+        <Body panel={panel} answer={answer.data} locale={locale} onPick={onPick} />
       ) : null}
       {/* Said only when it is true: a drawing that is not the whole answer has to say so, or it
           is read as the whole answer. */}
@@ -127,22 +204,25 @@ function Body({
   panel,
   answer,
   locale,
+  onPick,
 }: {
   panel: ChartPanel
   answer: DatasetAnswer
   locale: string
+  onPick?: (label: string) => void
 }) {
   const { t } = useI18n()
-  const { kind, x, y } = panel.viz
+  const { kind } = panel.viz
 
-  // Reading the two columns is the only work here worth keeping, and the answer does not change
-  // while a reply is still arriving — so a token of the sentence after the fence does not redraw
-  // the chart.
-  const drawn = useMemo(() => read(answer, kind, x, y), [answer, kind, x, y])
+  // What each column is called, before what is drawn: a series is named by its header.
   const headers = useMemo(
     () => headersOf(answer.columns, panel, locale),
     [answer.columns, panel, locale],
   )
+  // Reading the answer is the only work here worth keeping, and the answer does not change
+  // while a reply is still arriving — so a token of the sentence after the fence does not redraw
+  // the chart.
+  const read_ = useMemo(() => read(answer, panel.viz, headers), [answer, panel.viz, headers])
 
   if (answer.rows.length === 0) {
     return <p className="wb-chart-note">{t('workbench.chartEmpty')}</p>
@@ -157,71 +237,419 @@ function Body({
     return <Table answer={answer} headers={headers} />
   }
 
-  if (kind === 'line' || kind === 'bar') {
-    if (drawn.missing !== undefined) {
-      return (
-        <p className="wb-chart-note wb-chart-bad">
-          {t('workbench.chartMissingColumn', { column: drawn.missing })}
-        </p>
-      )
-    }
-    if (drawn.values.length === 0) {
-      return (
-        <p className="wb-chart-note wb-chart-bad">
-          {t('workbench.chartNotNumeric', { column: y ?? '' })}
-        </p>
-      )
-    }
-    // The box is held open while the library loads, so the sentence under the fence does not
-    // jump once the picture arrives.
+  if (kind === 'table') return <Table answer={answer} headers={headers} />
+
+  // Everything else is drawn, and each kind brings its own shape: an axis, a cut, or a path.
+  if (read_.needsSplit) {
+    return <p className="wb-chart-note">{t('workbench.chartNeedsSplit')}</p>
+  }
+  if (read_.needsRaw) {
+    return <p className="wb-chart-note">{t('workbench.chartNeedsRaw')}</p>
+  }
+  if (read_.missing !== undefined) {
     return (
-      <Suspense fallback={<div className="wb-chart-canvas" />}>
-        <Chart kind={kind} labels={drawn.labels} values={drawn.values} />
-      </Suspense>
+      <p className="wb-chart-note wb-chart-bad">
+        {t('workbench.chartMissingColumn', { column: read_.missing })}
+      </p>
     )
   }
+  const drawn = read_.drawn
+  // An answer whose numbers are all empty is a picture of nothing: it says so rather than drawing
+  // an empty frame that reads as "there were no rows".
+  const plotted = drawn !== undefined && hasData(drawn)
+  if (!drawn || !plotted) {
+    return (
+      <p className="wb-chart-note wb-chart-bad">
+        {t('workbench.chartNotNumeric', {
+          column: (drawn?.shape === 'cartesian' ? drawn.series.map((one) => one.name) : []).join(', '),
+        })}
+      </p>
+    )
+  }
+  // The box is held open while the library loads, so the sentence under the fence does not
+  // jump once the picture arrives.
+  // A pivot has no drawing: it is a table with one dimension across the top.
+  if (drawn.shape === 'grid') return <Pivot drawn={drawn} />
 
-  return <Table answer={answer} headers={headers} />
+  return (
+    <Suspense fallback={<div className="wb-chart-canvas" />}>
+      <Chart drawn={drawn} onPick={onPick} />
+    </Suspense>
+  )
 }
 
 /**
- * Resolve panel labels by locale, falling back to SQL answer keys, never dataset metadata.
+ * What to print over each column of the answer.
+ *
+ * Two places, in order of how close each one is to this drawing: the panel's own labels, then the
+ * name the statement gave the column. The last is not a failure — `revenue` is a perfectly readable
+ * header — it is what the answer is carried under, which is the only thing left once a panel has
+ * said nothing.
  */
-function headersOf(
-  columns: string[],
-  panel: ChartPanel,
-  locale: string,
-): string[] {
+function headersOf(columns: string[], panel: ChartPanel, locale: string): string[] {
   return columns.map(
     (key) => pickText(panel.labels?.[key], locale, panel.defaultLocale) ?? key,
   )
 }
 
-interface Drawn {
-  /** The column the answer does not have, when the spec named one it does not have. */
+/** What reading an answer produced, or why it could not produce anything. */
+interface Read {
+  /** The key the answer does not have, when the spec named one it does not have. */
   missing?: string
-  labels: string[]
-  values: number[]
+  /** A grid or a flow with no second dimension has nothing to shade or route between. */
+  needsSplit?: boolean
+  /** A scatter or a box reads raw columns, and a measure is already a folded number. */
+  needsRaw?: boolean
+  drawn?: Drawn
 }
 
-// A spec names its columns, and an answer that has none of those names is an answer to a
-// different question — which is a refusal, not an empty drawing.
-function read(answer: DatasetAnswer, kind: ChartKind, x?: string, y?: string): Drawn {
-  const drawn: Drawn = { labels: [], values: [] }
-  if (kind !== 'line' && kind !== 'bar') return drawn
+/**
+ * What to draw, from what came back.
+ *
+ * Three pictures come out of this: something over an axis (with a second dimension cutting it, if
+ * the spec said so), something cut into slices, and something nested by levels. Which one is a
+ * question about the kind, not about the answer.
+ */
+function read(answer: DatasetAnswer, viz: ChartViz, headers: string[]): Read {
+  const x = viz.x ?? ''
+  // The one number a fence names with `y` is drawn as the kind says: a line chart was drawing bars
+  // because this fallback had `bar` baked into it.
+  const numbers =
+    viz.series ??
+    (viz.y
+      ? [{ key: viz.y, type: viz.kind === 'line' ? ('line' as const) : ('bar' as const), axis: 'left' as const }]
+      : [])
+  const levels = viz.path ?? []
 
-  const missing = [x, y].find((name) => !name || !answer.columns.includes(name))
-  if (missing !== undefined) return { ...drawn, missing: missing ?? '' }
+  const keys = [x, ...levels, ...numbers.map((one) => one.key), ...(viz.split ? [viz.split] : [])]
+  // A box, a gauge and a scatter read the answer by position rather than by an axis, so they name
+  // no axis to look for; each checks its own columns below.
+  const positional = viz.kind === 'boxplot' || viz.kind === 'gauge' || viz.kind === 'scatter'
+  // A spec names its columns, and an answer that has none of those names is an answer to a
+  // different question — which is a refusal, not an empty drawing.
+  const missing = positional
+    ? undefined
+    : keys.find((name) => !name || !answer.columns.includes(name))
+  if (missing !== undefined) return { missing }
 
-  const xi = answer.columns.indexOf(x ?? '')
-  const yi = answer.columns.indexOf(y ?? '')
-  for (const row of answer.rows) {
-    const value = Number(row[yi])
-    // A row whose value is not a number cannot be drawn, and it is dropped rather than plotted as
-    // zero — zero would be a statement the answer never made.
-    if (!Number.isFinite(value)) continue
-    drawn.labels.push(label(row[xi]))
-    drawn.values.push(value)
+  const at = (name: string) => answer.columns.indexOf(name)
+  const name = (value: unknown) => label(value)
+  const number = (value: unknown) => {
+    // A cell that is not a number is a gap, not a zero: zero would be a statement the answer never
+    // made.
+    if (value === null || value === '' || value === undefined) return null
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : null
   }
-  return drawn
+
+  // Three drawings read the answer by position rather than by the slots a line reads: a scatter
+  // names two numbers, a box is five numbers after the label, a gauge is the one cell there is.
+  if (viz.kind === 'scatter') {
+    const xi = at(viz.series?.[0]?.key ?? '')
+    const yi = at(viz.series?.[1]?.key ?? '')
+    if (xi < 0 || yi < 0) return { missing: viz.series?.[1]?.key ?? viz.series?.[0]?.key ?? '' }
+    const points: [number, number][] = []
+    for (const row of answer.rows) {
+      const pointX = number(row[xi])
+      const pointY = number(row[yi])
+      if (pointX !== null && pointY !== null) points.push([pointX, pointY])
+    }
+    return {
+      drawn: {
+        shape: 'points',
+        points,
+        x: headers[xi] ?? '',
+        y: headers[yi] ?? '',
+      },
+    }
+  }
+
+  if (viz.kind === 'boxplot') {
+    if (answer.columns.length < 6) return { needsRaw: true }
+    return {
+      drawn: {
+        shape: 'boxes',
+        boxes: answer.rows.map((row) => ({
+          name: name(row[0]),
+          stats: [1, 2, 3, 4, 5].map((at) => number(row[at]) ?? 0) as [
+            number,
+            number,
+            number,
+            number,
+            number,
+          ],
+        })),
+      },
+    }
+  }
+
+  if (viz.kind === 'gauge') {
+    const value = number(answer.rows[0]?.[0]) ?? 0
+    return {
+      drawn: { shape: 'gauge', value, max: value > 0 ? Math.ceil(value * 1.25) : 1 },
+    }
+  }
+
+  // A pie and a funnel are the same read: one cut of one number. They differ in the drawing.
+  if (viz.kind === 'pie' || viz.kind === 'funnel') {
+    const yi = at(numbers[0].key)
+    return {
+      drawn: {
+        shape: viz.kind === 'funnel' ? 'funnel' : 'slice',
+        slices: answer.rows
+          .map((row) => ({ name: name(row[at(x)]), value: number(row[yi]) }))
+          .filter((one): one is Slice => one.value !== null)
+          .map((one) => ({ name: one.name, value: one.value })),
+      },
+    }
+  }
+
+  if (viz.kind === 'sunburst') {
+    const yi = at(numbers[0].key)
+    const paths: string[][] = []
+    const values: number[] = []
+    for (const row of answer.rows) {
+      const value = number(row[yi])
+      if (value === null) continue
+      paths.push([x, ...levels].map((key) => name(row[at(key)])))
+      values.push(value)
+    }
+    return { drawn: { shape: 'hierarchy', nodes: tree(paths, values) } }
+  }
+
+  const xi = at(x)
+
+  // A pivot is the one drawing that takes several numbers: each gets its own band of columns.
+  if (viz.kind === 'pivot') {
+    if (!viz.split) return { needsSplit: true }
+    const si = at(viz.split)
+    const ri = at(x)
+    const rows: string[] = []
+    const columns: string[] = []
+    for (const row of answer.rows) {
+      const name = label(row[ri])
+      const column = label(row[si])
+      if (!rows.includes(name)) rows.push(name)
+      if (!columns.includes(column)) columns.push(column)
+    }
+    const width = columns.length * numbers.length
+    const cells: (number | null)[] = new Array(rows.length * width).fill(null)
+    for (const row of answer.rows) {
+      const riAt = rows.indexOf(label(row[ri]))
+      const ciAt = columns.indexOf(label(row[si]))
+      numbers.forEach((one, mi) => {
+        cells[riAt * width + ciAt * numbers.length + mi] = number(row[at(one.key)])
+      })
+    }
+    return {
+      drawn: {
+        shape: 'grid',
+        rows,
+        columns,
+        measures: numbers.map((one) => headers[at(one.key)] ?? one.key),
+        cells,
+      },
+    }
+  }
+
+  // Two dimensions and one number: a grid or a flow. Both read the same rows.
+  if (viz.kind === 'heatmap' || viz.kind === 'sankey') {
+    // Without the column that cuts it there is one row and no grid: say so rather than draw a fan
+    // of sixty days into a single box.
+    if (!viz.split) return { needsSplit: true }
+    const si = at(viz.split)
+    const yi = at(numbers[0].key)
+    const rows: string[] = []
+    const columns: string[] = []
+    const cells = new Map<string, number | null>()
+    for (const row of answer.rows) {
+      const name = label(row[xi])
+      const column = label(row[si])
+      if (!rows.includes(name)) rows.push(name)
+      if (!columns.includes(column)) columns.push(column)
+      cells.set(`${name}\u0000${column}`, number(row[yi]))
+    }
+    const grid = rows.flatMap((name) => columns.map((column) => cells.get(`${name}\u0000${column}`) ?? null))
+    return { drawn: { shape: 'matrix', rows, columns, cells: grid, kind: viz.kind } }
+  }
+
+  // A radar reads the axis as the things being compared, and each number as one closed shape.
+  if (viz.kind === 'radar') {
+    return {
+      drawn: {
+        shape: 'radar',
+        indicators: answer.rows.map((row) => name(row[xi])),
+        series: numbers.map((one) => {
+          const yi = at(one.key)
+          return {
+            name: headers[yi] ?? one.key,
+            values: answer.rows.map((row) => number(row[yi])),
+          }
+        }),
+      },
+    }
+  }
+
+  // A waterfall reads one number as the steps between its values.
+  if (viz.kind === 'waterfall') {
+    const yi = at(numbers[0].key)
+    return {
+      drawn: {
+        shape: 'waterfall',
+        labels: answer.rows.map((row) => name(row[xi])),
+        values: answer.rows.map((row) => number(row[yi]) ?? 0),
+      },
+    }
+  }
+
+  // A split is one number seen under a second dimension: the answer arrives one row per pair, and
+  // the picture wants one series per value of the split.
+  if (viz.split) {
+    const si = at(viz.split)
+    const yi = at(numbers[0].key)
+    const categories: string[] = []
+    const groups: string[] = []
+    const cells = new Map<string, number | null>()
+    for (const row of answer.rows) {
+      const category = name(row[xi])
+      const group = name(row[si])
+      if (!categories.includes(category)) categories.push(category)
+      if (!groups.includes(group)) groups.push(group)
+      cells.set(`${category}\u0000${group}`, number(row[yi]))
+    }
+    return {
+      drawn: {
+        shape: 'cartesian',
+        labels: categories,
+        stack: viz.stack ?? 'grouped',
+        area: viz.kind === 'area',
+        series: groups.map((group) => ({
+          name: group,
+          // The pivot decides how many series; the panel decides what shape they are.
+          type: viz.kind === 'line' || viz.kind === 'area' ? 'line' : 'bar',
+          axis: 'left',
+          values: categories.map((category) => cells.get(`${category}\u0000${group}`) ?? null),
+        })),
+      },
+    }
+  }
+
+  const labels = answer.rows.map((row) => name(row[xi]))
+  const series: DrawnSeries[] = numbers.map((one) => {
+    const yi = at(one.key)
+    return {
+      name: headers[yi] ?? one.key,
+      type: one.type,
+      axis: one.axis ?? 'left',
+      values: answer.rows.map((row) => number(row[yi])),
+    }
+  })
+  return {
+    drawn: { shape: 'cartesian', labels, series, stack: viz.stack, area: viz.kind === 'area' },
+  }
+}
+
+/** Nested by level: the first key is the ring, the next one is what a slice of it is made of. */
+/** Whether there is anything to draw: a shape with no rows is a frame around nothing. */
+function hasData(drawn: Drawn): boolean {
+  switch (drawn.shape) {
+    case 'cartesian':
+      return drawn.series.some((one) => one.values.some((value) => value !== null))
+    case 'slice':
+    case 'funnel':
+      return drawn.slices.length > 0
+    case 'hierarchy':
+      return drawn.nodes.length > 0
+    case 'matrix':
+    case 'grid':
+      return drawn.cells.some((one) => one !== null)
+    case 'radar':
+      return drawn.series.length > 0
+    case 'waterfall':
+      return drawn.values.length > 0
+    case 'boxes':
+      return drawn.boxes.length > 0
+    case 'gauge':
+      return true
+    case 'points':
+      return drawn.points.length > 0
+  }
+}
+
+/**
+ * The grid as a table: rows down, one band of columns per number.
+ *
+ * One number needs no band — the header is the columns themselves. Several do, or the reader cannot
+ * tell which `84,337` belongs to the revenue and which to the count.
+ */
+function Pivot({
+  drawn,
+}: {
+  drawn: { rows: string[]; columns: string[]; measures: string[]; cells: (number | null)[] }
+}) {
+  const width = drawn.columns.length
+  const many = drawn.measures.length > 1
+  return (
+    <div className="wb-chart-scroll">
+      <table className="wb-chart-grid">
+        <thead>
+          {many ? (
+            <tr>
+              <th />
+              {drawn.measures.map((measure) => (
+                <th key={measure} colSpan={width}>
+                  {measure}
+                </th>
+              ))}
+            </tr>
+          ) : null}
+          <tr>
+            {many ? null : <th />}
+            {many
+              ? drawn.columns.flatMap((column) =>
+                  drawn.measures.map((measure) => (
+                    <th key={`${measure}-${column}`}>{column}</th>
+                  )),
+                )
+              : drawn.columns.map((column) => <th key={column}>{column}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {drawn.rows.map((row, ri) => (
+            <tr key={row}>
+              <th scope="row">{row}</th>
+              {drawn.columns.map((column, ci) =>
+                drawn.measures.map((measure, mi) => {
+                  const value = drawn.cells[(ri * width + ci) * drawn.measures.length + mi]
+                  return <td key={`${column}-${measure}`}>{value === null ? '—' : figure(value)}</td>
+                }),
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function tree(paths: string[][], values: number[]): TreeNode[] {
+  const roots: TreeNode[] = []
+  for (const [row, path] of paths.entries()) {
+    let layer = roots
+    for (const [depth, name] of path.entries()) {
+      let node = layer.find((one) => one.name === name)
+      if (!node) {
+        node = { name }
+        layer.push(node)
+      }
+      const last = depth === path.length - 1
+      if (last) {
+        node.value = (node.value ?? 0) + values[row]
+        continue
+      }
+      node.children ??= []
+      layer = node.children
+    }
+  }
+  return roots
 }

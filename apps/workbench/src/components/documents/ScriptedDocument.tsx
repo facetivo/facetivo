@@ -251,7 +251,7 @@ export default function ScriptedDocument({
           try {
             // The page writes a statement; it names the dataset it reads itself, so nothing is
             // assembled here.
-            const answer = await api.askDataset({ sql })
+            const answer = await api.askStatement(sql)
             onFailure?.(null)
             return {
               columns: answer.columns,

@@ -1,0 +1,1403 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { useQueries, useQuery } from '@tanstack/react-query'
+import { api } from '@console/lib/api'
+import { useI18n } from '@console/i18n'
+import { useSpace } from '../../state/space'
+import { dashboardDrafts } from '../../state/dashboardDraft'
+import { Button, Field, Input, Modal, Select, Spinner } from '@console/components/ui'
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  NotePenIcon,
+  PencilIcon,
+  SchemaIcon,
+} from '@console/components/icons'
+import type { DashboardPanel, DatasetAnswer, DatasetShape, PanelFilter } from '@console/types'
+import ChartCard from '../../chart-spec/ChartCard'
+import { KindIcon } from '../../chart-spec/kinds'
+import { pickText } from '../../chart-spec/text'
+import SqlEditor from './SqlEditor'
+import {filterRowsOf, filtersOf, GRID,
+  asChartPanel,
+  buildQuestion,
+  emptyForm,
+  figure,
+  measureBase,
+  measureFn,
+  measureKey,
+  nextRow,
+  panelFilters,
+  readPanelForm,
+  type PanelForm,
+  editorSlots,
+} from './dashboard'
+
+
+/** What a panel is called when nobody said: the axis and the numbers, in the reader's language. */
+function autoTitle(form: PanelForm): string {
+  const measure = form.measures
+    .filter(Boolean)
+    .map((spec) => {
+      const at = spec.indexOf(':')
+      return at < 0 ? spec.replace(/_/g, ' ') : `${spec.slice(0, at)} ${spec.slice(at + 1).replace(/_/g, ' ')}`
+    })
+    .join(' + ')
+  const axes = [...form.rows, ...form.columns].map((one) => one.replace(/_/g, ' ')).join(' · ')
+  return [axes, measure].filter(Boolean).join(' · ') || form.dataset || ''
+}
+
+// What a moment can be rounded to. The words are the platform's; each engine writes them its own
+// way, which is the whole reason `bucket` exists as a function and not as a format string.
+// How a moment is stored decides what it can be cut into: a string can be sliced to a day or a
+// month but a week is not a substring of anything, and a date has no hours. The server refuses the
+// rest; offering them here would be offering a refusal.
+const GRAIN_CHOICES: Record<string, string[]> = {
+  date: ['day', 'week', 'month', 'quarter', 'year'],
+  datetime: ['hour', 'day', 'week', 'month', 'quarter', 'year'],
+  time: ['minute', 'hour'],
+  text: ['day', 'month', 'year'],
+  number: ['hour', 'day', 'week', 'month', 'quarter', 'year'],
+}
+
+const GRAINS = {
+  '': 'dashboards.grainRaw',
+  minute: 'dashboards.grainMinute',
+  hour: 'dashboards.grainHour',
+  day: 'dashboards.grainDay',
+  week: 'dashboards.grainWeek',
+  month: 'dashboards.grainMonth',
+  quarter: 'dashboards.grainQuarter',
+  year: 'dashboards.grainYear',
+} as const
+
+// 「包含于」and 「包含」are not the same claim: the first says a value belongs to a set, the second
+// says a piece of text holds this string. Two words, two comparisons, and a reader picks by meaning.
+const OP_TEXT: Record<PanelFilter['op'], string> = {
+  eq: '等于',
+  ne: '不等于',
+  in: '属于',
+  not_in: '不属于',
+  gt: '大于',
+  gte: '大于等于',
+  lt: '小于',
+  lte: '小于等于',
+  range: '区间',
+  contains: '包含',
+  not_contains: '不包含',
+}
+
+/**
+ * The control a moment wants: a date, a date and a time, or a time of day. The native inputs size
+ * themselves from what they hold, which a fixed width cannot.
+ */
+function momentInput(type?: string) {
+  if (type === 'datetime') return 'datetime-local'
+  if (type === 'time') return 'time'
+  return 'date'
+}
+
+/**
+ * What can be asked of a column, by what it holds: a number is compared by size, a moment by span or by
+ * size, and anything else by being one of a set or by containing something.
+ */
+function opsFor(field?: { time?: boolean; type?: string }): PanelFilter['op'][] {
+  // A moment is a span or a bound; a number is a value or a bound; anything else is a value, a set, or
+  // something it contains.
+  if (field?.time) return ['range', 'gt', 'gte', 'lt', 'lte']
+  if (field?.type === 'number') return ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'not_in']
+  return ['eq', 'ne', 'in', 'not_in', 'contains', 'not_contains']
+}
+
+function newID(): string {
+  return Math.random().toString(36).slice(2, 10)
+}
+
+/**
+ * The workspace a panel is made in.
+ *
+ * Three columns, because the three questions are different: what there is to read on the left, what
+ * is being asked in the middle, and how it is drawn on the right. A form that asked all three in one
+ * stack of dropdowns made a person scroll to compare a field with the picture it produced.
+ */
+export function ExplorePage() {
+  const { id = '', panelId } = useParams()
+  const { t, locale } = useI18n()
+  const space = useSpace()
+  const navigate = useNavigate()
+
+  const dashboardQuery = useQuery({ queryKey: ['dashboard', id], queryFn: () => api.dashboard(id) })
+  const dashboard = dashboardQuery.data?.dashboard
+  const editing = dashboard?.body.panels.find((one) => one.id === panelId)
+
+  const [form, setForm] = useState<PanelForm | null>(null)
+  const [link, setLink] = useState('')
+  const [needle, setNeedle] = useState('')
+  const [problem, setProblem] = useState('')
+
+  // Which step of the source dialog is open. The choice comes first and is a choice rather than a
+  // default: a panel asks either through a declared dataset — where the columns, their names and what
+  // they may be used for are already written down — or through a statement it writes itself, which is
+  // checked like any other but has nothing declared behind it. Starting in one of them would be the
+  // platform deciding that for whoever is asking.
+  const [sourceMode, setSourceMode] = useState<'choose' | 'dataset' | 'sql' | null>(null)
+  const [draftSQL, setDraftSQL] = useState('')
+
+  // Opened once per address: a refetch after a save must not throw away what is being typed.
+  useEffect(() => {
+    if (!dashboard) return
+    if (editing) {
+      setForm(readPanelForm(editing))
+      setLink(
+        dashboard.body.links.find((one) => one.from.panel === editing.id)?.to.filter ?? '',
+      )
+      return
+    }
+    // A new panel begins by asking which way it asks: a dataset declares what it means, and a
+    // statement does not, so neither is a sensible thing to assume on somebody's behalf.
+    setForm((current) => current ?? emptyForm(''))
+    // The dialog edits a draft, so opening it without one leaves every control inert.
+    setSourceDraft({ dataset: '' })
+    setSourceMode('choose')
+  }, [dashboard, editing])
+
+  const datasetsQuery = useQuery({
+    queryKey: ['datasets'],
+    queryFn: () => api.listDatasets({ pageSize: 100 }),
+    staleTime: 60_000,
+  })
+  const datasets = datasetsQuery.data?.items ?? []
+
+  const [sourceDraft, setSourceDraft] = useState<{ dataset: string } | null>(null)
+
+  // The columns a panel can name come from one of two places, and nothing else on this page has to
+  // know which: a declared dataset answers with what it says about itself, and a statement answers
+  // with the columns it returned. The second is a reading of the answer, not a declaration — it is
+  // enough to offer a field, and it is never what authorization is decided on.
+  const shapeQuery = useQuery({
+    queryKey: ['dataset-shape', form?.dataset ?? ''],
+    queryFn: () => api.datasetShape(form!.dataset),
+    enabled: form?.mode === 'dataset' && Boolean(form?.dataset),
+    staleTime: Infinity,
+  })
+  const statement = form?.mode === 'sql' ? form.sql.trim() : ''
+  const answerQuery = useQuery({
+    queryKey: ['chart', JSON.stringify({ sql: statement })],
+    queryFn: () => api.askStatement(statement),
+    enabled: statement !== '',
+    staleTime: Infinity,
+    retry: false,
+  })
+  const shape: DatasetShape | undefined =
+    form?.mode === 'sql' ? shapeOfAnswer(answerQuery.data) : shapeQuery.data?.dataset
+
+  // A number that may be added up is a measure, so it is listed there and not among the things
+  // that name a row.
+  // Anything a value can be shown from names a row — a date and a timestamp included, which were
+  // missing here while the only thing that needed one was a chart nobody could build yet.
+  // A column that may be shown is a dimension here, even when it may also be added up: `quantity`
+  // grouped by and `sum(quantity)` are two different questions about the same column, and a list
+  // that hid it from one of them would be answering the platform's question instead of the reader's.
+  const dimensions = (shape?.columns ?? []).filter((one) => one.show)
+  const measures = shape?.measures ?? []
+  // Nothing until the panel is known: drawing every slot first and narrowing after is a page that
+  // rearranges itself in front of the reader.
+  const slots = form ? editorSlots(form.kind) : null
+  // A column the dataset says may be added up is a number even when nobody declared a measure for
+  // it: `sum(quantity)` is a real question, and the dataset already answered "yes, it may".
+  // A number that may be added up is a measure whether or not it is also a point in time.
+  const summable = (shape?.columns ?? []).filter((one) => one.aggregate)
+
+  // Which chip has its menu open. A chip is a thing with options, not a delete button.
+  const [menu, setMenu] = useState<
+    { kind: 'measure'; at: number } | { kind: 'dimension'; where: 'rows' | 'columns'; at: number } | null
+  >(null)
+  const [tab, setTab] = useState<'feature' | 'content'>('feature')
+
+  // How a field gets into a slot, in order of how deliberate it is: the plus opens the list a slot
+  // can hold, the drag puts it exactly where it is dropped, and a click on the left is the shortcut
+  // to the side, which is where most fields belong.
+  const [dragging, setDragging] = useState<{ name: string; kind: 'dimension' | 'measure' } | null>(
+    null,
+  )
+  const [adding, setAdding] = useState<'rows' | 'columns' | 'measures' | null>(null)
+
+  // Every condition is a row of its own: the column, the operator and the value live where the
+  // condition is read, and a row with no value simply contributes nothing.
+  const conditionValues = useQueries({
+    queries: (form?.filters ?? []).map((one) => {
+      const field = shape?.columns.find((two) => two.name === one.field)
+      return {
+        queryKey: ['dataset-values', form?.dataset ?? '', one.field],
+        queryFn: () => api.listColumnValues(form!.dataset, one.field),
+        // A moment or a number has too many values to be worth listing, and a statement has no
+        // declared column to list them from.
+        enabled:
+          form?.mode === 'dataset' &&
+          Boolean(form.dataset && one.field) &&
+          ['text', 'boolean'].includes(field?.type ?? ''),
+        staleTime: 60_000,
+      }
+    }),
+  })
+  const choicesFor = (at: number) =>
+    (conditionValues[at]?.data?.rows ?? [])
+      .map((row) => (row[0] === null ? '' : String(row[0])))
+      .filter((value) => value !== '')
+
+  const addCondition = (field?: string) => {
+    if (!form) return
+    // A column dropped here has to be one the dataset lets a condition read: the others cannot be
+    // compared, and a condition nobody can fill in is worse than not dropping it.
+    const chosen = field
+      ? (shape?.columns ?? []).find((one) => one.name === field && one.filter)?.name
+      : (shape?.columns ?? []).find((one) => one.filter)?.name
+    if (!chosen) return
+    // A moment is a span: arriving with `=` would ask for one instant and hide the second date.
+    const op = fieldOf(chosen)?.time ? 'range' : 'eq'
+    patch({ filters: [...form.filters, { field: chosen, op, values: [] }] })
+  }
+
+  const fieldOf = (name: string) => (shape?.columns ?? []).find((one) => one.name === name)
+
+  const setCondition = (at: number, next: Partial<PanelFilter>) => {
+    if (!form) return
+    patch({ filters: form.filters.map((one, index) => (index === at ? { ...one, ...next } : one)) })
+  }
+
+  const label = (one?: { labels?: Record<string, string>; name: string }) =>
+    pickText(one?.labels, locale) ?? one?.name ?? ''
+
+  // A chip's menu closes on a click elsewhere or on Escape, like any other menu: the only way out
+  // of one should not be picking something from it.
+  useEffect(() => {
+    if (!menu && !adding) return
+    const away = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null
+      if (
+        target?.closest('.wb-explore-menu') ||
+        target?.closest('.wb-explore-chip-pick') ||
+        target?.closest('.wb-explore-add')
+      ) {
+        return
+      }
+      setMenu(null)
+      setAdding(null)
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setMenu(null)
+      setAdding(null)
+    }
+    document.addEventListener('mousedown', away)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('mousedown', away)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [menu, adding])
+
+  const patch = (next: Partial<PanelForm>) => setForm((current) => (current ? { ...current, ...next } : current))
+
+  // A dimension clicked on the left lands in the rows: the side is what a question is usually cut by,
+  // and the chip's menu moves it across once it is there. Clicking it again takes it out.
+  const pickDimension = (name: string) => {
+    if (!form) return
+    // A level may carry a grain (`ordered_at@month`), so what is down the side is compared by the
+    // column it names, not by the whole string.
+    const same = (one: string) => one.split('@')[0] === name
+    if (form.rows.some(same)) return patch({ rows: form.rows.filter((one) => !same(one)) })
+    if (form.columns.some(same)) {
+      return patch({ columns: form.columns.filter((one) => !same(one)) })
+    }
+    patch({
+      rows: [...form.rows, name],
+    })
+  }
+
+  const moveDimension = (name: string, to: 'rows' | 'columns') => {
+    if (!form) return
+    if (to === 'columns') {
+      if (form.rows.length <= 1) return
+      return patch({
+        rows: form.rows.filter((one) => one !== name),
+        columns: [...form.columns.filter((one) => one !== name), name],
+      })
+    }
+    patch({
+      columns: form.columns.filter((one) => one !== name),
+      rows: [...form.rows.filter((one) => one !== name), name],
+    })
+  }
+
+  // A grain rewrites the dimension in place: one column, one axis, one of several pictures of it.
+  const setGrain = (where: 'rows' | 'columns', at: number, unit: string) => {
+    if (!form) return
+    const [column] = form[where][at].split('@')
+    const next = [...form[where]]
+    next[at] = unit ? `${column}@${unit}` : column
+    if (where === 'rows') return patch({ rows: next })
+    patch({ columns: next })
+  }
+
+  const placeDimension = (name: string, where: 'rows' | 'columns') => {
+    if (!form) return
+    if (where === 'columns') {
+      // Nothing can be cut by a column before something names a row, so the first field dropped on
+      // `Columns` goes down the side — which is what it would have been anyway.
+      if (form.rows.length === 0) {
+        return patch({ rows: [name], columns: form.columns.filter((one) => one !== name) })
+      }
+      if (form.rows.length <= 1 && form.rows[0] === name) return
+    }
+    const same = (one: string) => one.split('@')[0] === name
+    patch({
+      rows:
+        where === 'rows'
+          ? [...form.rows.filter((one) => !same(one)), name]
+          : form.rows.filter((one) => !same(one)),
+      columns:
+        where === 'columns'
+          ? [...form.columns.filter((one) => !same(one)), name]
+          : form.columns.filter((one) => !same(one)),
+    })
+  }
+
+  const placeMeasure = (spec: string) => {
+    if (!form) return
+    // Counting works on any column, so that is what a field lands as; the fold it should have is a
+    // choice, and the chip's menu is where it is made. Picking `sum` for somebody because their column
+    // happens to hold numbers is a guess, and a wrong one for an id.
+    const folded = spec.includes(':') ? spec : `count:${spec}`
+    if (form.measures.includes(folded)) return
+    pickMeasure(folded)
+  }
+
+  const pickMeasure = (name: string) => {
+    if (!form) return
+    // A scatter plots columns, so the column is what goes in — `sum:amount` would be one point.
+      if (form.measures.includes(name)) {
+      const rest = form.measures.filter((one) => one !== name)
+      return patch({ measures: rest.length > 0 ? rest : [''] })
+    }
+    const room = form.kind === 'pie' || form.kind === 'sunburst' ? 1 : 4
+    if (form.measures.filter(Boolean).length >= room) return
+    patch({ measures: [...form.measures.filter(Boolean), name] })
+  }
+
+  // A join is written where the rest of the panel is configured, and it is the one thing here that
+  // is not a single choice: a table, two keys, and what to bring back.
+  // A source change is structural — another table, another join — so it is edited as a draft and
+  // applied once. That gives the preview one honest moment instead of one per keystroke.
+  const openSource = () => {
+    if (!form) return
+    setSourceDraft({ dataset: form.dataset })
+    setDraftSQL(form.sql)
+    // A panel that already asks one way opens on that way; a new one is asked which.
+    setSourceMode(form.mode === 'dataset' && form.dataset ? 'dataset' : form.mode)
+  }
+
+  const closeSource = () => {
+    setSourceMode(null)
+    setSourceDraft(null)
+  }
+
+  const patchDraft = (next: Partial<{ dataset: string }>) =>
+    setSourceDraft((current) => (current ? { ...current, ...next } : current))
+
+  const applySource = () => {
+    if (!form) return
+    if (sourceMode === 'sql') {
+      if (draftSQL.trim() === '') return
+      // A statement has no declared columns to keep: what was chosen by name may not be in the
+      // answer, and a panel naming columns it does not have is a card that says so.
+      patch({
+        mode: 'sql',
+        sql: draftSQL.trim(),
+        dataset: '',
+        rows: [],
+        columns: [],
+        measures: [''],
+      })
+      closeSource()
+      return
+    }
+    if (!sourceDraft) return
+    const changed = sourceDraft.dataset !== form.dataset
+    patch({
+      mode: 'dataset',
+      sql: '',
+      dataset: sourceDraft.dataset,
+      // Another dataset means the columns named so far are not there any more.
+      ...(changed ? { rows: [], columns: [], measures: [''] } : {}),
+    })
+    closeSource()
+  }
+
+  const measureLabel = (spec: string) =>
+    label(measures.find((one) => one.name === measureBase(spec))) ||
+    label(shape?.columns.find((one) => one.name === measureBase(spec))) ||
+    measureBase(spec)
+
+  const setMeasureFn = (at: number, fn: string) => {
+    if (!form) return
+    const base = measureBase(form.measures[at])
+    const next = [...form.measures]
+    next[at] = fn ? `${fn}:${base}` : base
+    patch({ measures: next })
+  }
+
+  const onRight = (value: PanelForm, at: number) =>
+    value.rightAxis.includes(measureKey(value.measures[at]))
+
+  const toggleAxis = (at: number) => {
+    if (!form) return
+    const key = measureKey(form.measures[at])
+    patch({
+      rightAxis: form.rightAxis.includes(key)
+        ? form.rightAxis.filter((one) => one !== key)
+        : [...form.rightAxis, key],
+    })
+  }
+
+  // A statement is already a question; only a panel over a dataset has a tree to build. Building one
+  // for a statement would be a second opinion about what it reads.
+  const question = useMemo(
+    () => (form && form.mode === 'dataset' ? buildQuestion(form) : {}),
+    [form],
+  )
+  // A scatter reads two columns, not two numbers: it is ready only when both are there.
+  const needsAxes = form?.kind !== 'number' && form?.kind !== 'gauge'
+  const ready =
+    form !== null &&
+    (form.mode === 'sql'
+      ? form.sql.trim() !== ''
+      : Boolean(form.dataset)) &&
+    (form.kind === 'scatter'
+      ? form.measures.filter(Boolean).length >= 2
+      : form.measures.some(Boolean) && (!needsAxes || form.rows.length > 0))
+
+  // The preview is the panel itself, drawn by the same card a dashboard draws: a condition added here is
+  // a condition the picture already obeys, and both ways of asking go through one card.
+  const preview: DashboardPanel | null =
+    form && ready
+      ? {
+          id: 'preview',
+          x: 0,
+          y: 0,
+          w: 12,
+          h: 8,
+          ...(form.mode === 'sql'
+            ? { sql: form.sql.trim() }
+            : { dataset: form.dataset, question }),
+          viz: figure(form),
+          title: form.title,
+          filters: form.filters,
+        }
+      : null
+
+  // Nothing is awaited here: applying a panel is a write to memory and a route change, so there is no
+  // moment in between for the button to say it is working on it.
+  const apply = () => {
+    if (!dashboard || !form) return
+    setProblem('')
+    try {
+      // The panel's own id, not the dashboard's: the two are both called `id` in this page's scope,
+      // and using the wrong one saved a panel onto a dashboard that does not exist.
+      const panelID = editing?.id ?? newID()
+      const built: DashboardPanel = {
+        id: panelID,
+        x: editing?.x ?? 0,
+        y: editing?.y ?? nextRow(dashboard.body.panels),
+        w: editing?.w ?? (form.kind === 'number' ? 3 : 6),
+        h: editing?.h ?? (form.kind === 'number' ? 4 : 7),
+        ...(form.mode === 'sql'
+          ? { sql: form.sql.trim() }
+          : { dataset: form.dataset, question: buildQuestion(form) }),
+        viz: figure(form),
+        title: form.title || autoTitle(form),
+        filters: form.filters,
+      }
+      const panels = editing
+        ? dashboard.body.panels.map((one) => (one.id === editing.id ? built : one))
+        : [...dashboard.body.panels, built]
+      const links = dashboard.body.links
+        .filter((one) => one.from.panel !== panelID)
+        .concat(
+          link && form.rows.length + form.columns.length > 0
+            ? [
+                {
+                  from: { panel: panelID, field: [...form.rows, ...form.columns][0] },
+                  to: { filter: link },
+                },
+              ]
+            : [],
+        )
+      // A panel is applied to the dashboard, not saved to it: the reader goes back and looks at the
+      // whole thing before deciding, and until then nothing in the database has changed.
+      dashboardDrafts.set(id, { grid: GRID, panels, filterRows: filterRowsOf(dashboard.body), links })
+      navigate(space.href(`/dashboard/${id}`))
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  if (dashboardQuery.isPending || !dashboard || !form) {
+    return (
+      <main className="wb-main">
+        <div className="panel-loading">
+          <Spinner />
+        </div>
+      </main>
+    )
+  }
+
+  // What each drawing needs, said where the drawing is chosen: a word tells a reader nothing about
+  // whether two numbers fit in it.
+  const kinds: [PanelForm['kind'], string, string][] = [
+    ['bar', t('dashboards.chartBar'), t('dashboards.needBarLine')],
+    ['line', t('dashboards.chartLine'), t('dashboards.needBarLine')],
+    ['area', t('dashboards.chartArea'), t('dashboards.needBarLine')],
+    ['pie', t('dashboards.chartPie'), t('dashboards.needPie')],
+    ['sunburst', t('dashboards.chartSunburst'), t('dashboards.needSunburst')],
+    ['funnel', t('dashboards.chartFunnel'), t('dashboards.needFunnel')],
+    ['radar', t('dashboards.chartRadar'), t('dashboards.needRadar')],
+    ['heatmap', t('dashboards.chartHeatmap'), t('dashboards.needMatrix')],
+    ['pivot', t('dashboards.chartPivot'), t('dashboards.needMatrix')],
+    ['waterfall', t('dashboards.chartWaterfall'), t('dashboards.needFunnel')],
+    ['sankey', t('dashboards.chartSankey'), t('dashboards.needMatrix')],
+    ['boxplot', t('dashboards.chartBoxplot'), t('dashboards.needBox')],
+    ['gauge', t('dashboards.chartGauge'), t('dashboards.needGauge')],
+    ['scatter', t('dashboards.chartScatter'), t('dashboards.needScatter')],
+    ['table', t('dashboards.chartTable'), t('dashboards.needTable')],
+    ['number', t('dashboards.chartNumber'), t('dashboards.needNumber')],
+  ]
+  const needleLower = needle.trim().toLowerCase()
+  const kept = <T extends { name: string; labels?: Record<string, string> }>(list: T[]) =>
+    needleLower
+      ? list.filter((one) => `${one.name} ${label(one)}`.toLowerCase().includes(needleLower))
+      : list
+
+  // What a slot would take, filtered and with what is already there taken out: the list a plus
+  // opens is the same list as the left column, narrowed to what the slot can hold.
+
+  const addable = (where: 'rows' | 'columns' | 'measures') => {
+    if (where === 'measures') {
+      // The kind decides how many numbers it can hold, and a plus that opens a list of things it
+      // will refuse is worse than one that says there is nothing to add.
+      const room = form?.kind === 'pie' || form?.kind === 'sunburst' ? 1 : 4
+      if ((form?.measures.filter(Boolean).length ?? 0) >= room) return []
+      const taken = new Set((form?.measures ?? []).filter(Boolean))
+      return [
+        ...kept(measures)
+          .filter((one) => !taken.has(one.name))
+          .map((one) => ({ key: one.name, label: label(one), spec: one.name })),
+        ...kept(summable)
+          .filter((one) => !taken.has(`sum:${one.name}`))
+          .map((one) => ({ key: `sum:${one.name}`, label: label(one), spec: one.name })),
+      ]
+    }
+    const taken = new Set(
+      [...(form?.rows ?? []), ...(form?.columns ?? [])].map((one) => one.split('@')[0]),
+    )
+    return kept(dimensions)
+      .filter((one) => !taken.has(one.name))
+      .map((one) => ({ key: one.name, label: label(one), spec: one.name }))
+  }
+
+  const addField = (where: 'rows' | 'columns' | 'measures', spec: string) => {
+    if (where === 'measures') placeMeasure(spec)
+    else placeDimension(spec, where)
+    setAdding(null)
+  }
+
+  // One axis of the sheet: the side, or the top. Both are chips of the same kind; the menu on a chip
+  // is where its grain is chosen and where it moves across.
+  const axisSlot = (where: 'rows' | 'columns') => (
+    <div
+      className="wb-explore-slot"
+      data-drop={dragging?.kind === 'dimension' ? '' : undefined}
+      onDragOver={(event) => {
+        if (dragging?.kind !== 'dimension') return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'copy'
+      }}
+      onDrop={(event) => {
+        event.preventDefault()
+        if (dragging?.kind === 'dimension') placeDimension(dragging.name, where)
+        setDragging(null)
+      }}
+    >
+      <span
+        className="wb-explore-slot-name"
+        title={where === 'columns' ? t('dashboards.columnsHint') : undefined}
+      >
+        {t(where === 'rows' ? 'dashboards.rows' : 'dashboards.columns')}
+      </span>
+      <div className="wb-explore-chips">
+        {form[where].map((name, at) => {
+          const [column, grain] = name.split('@')
+          const field = shape?.columns.find((one) => one.name === column)
+          const open = menu?.kind === 'dimension' && menu.where === where && menu.at === at
+          return (
+            <span className="wb-explore-chip wb-explore-chip-pick" key={name}>
+              <button
+                type="button"
+                className="wb-explore-chip-pick-main"
+                aria-expanded={open}
+                onClick={() => setMenu(open ? null : { kind: 'dimension', where, at })}
+              >
+                <ChevronDownIcon size={11} />
+                {label(field) || column}
+                {grain ? ` · ${t(GRAINS[grain as keyof typeof GRAINS] ?? 'dashboards.grainRaw')}` : ''}
+              </button>
+              {open ? (
+                <div className="wb-explore-menu" role="menu">
+                  {field?.time ? (
+                    <>
+                      <p className="wb-explore-menu-label">{t('dashboards.grain')}</p>
+                      {['', ...(GRAIN_CHOICES[field.type] ?? [])].map((unit) => (
+                        <button
+                          key={unit || 'raw'}
+                          type="button"
+                          className="wb-explore-menuitem"
+                          data-on={(grain ?? '') === unit ? '' : undefined}
+                          onClick={() => {
+                            setGrain(where, at, unit)
+                            setMenu(null)
+                          }}
+                        >
+                          {t(GRAINS[unit as keyof typeof GRAINS] ?? 'dashboards.grainRaw')}
+                          {(grain ?? '') === unit ? <CheckIcon size={11} /> : null}
+                        </button>
+                      ))}
+                    </>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="wb-explore-menuitem"
+                    onClick={() => {
+                      moveDimension(name, where === 'rows' ? 'columns' : 'rows')
+                      setMenu(null)
+                    }}
+                  >
+                    {t(where === 'rows' ? 'dashboards.moveToColumns' : 'dashboards.moveToRows')}
+                  </button>
+                  <button
+                    type="button"
+                    className="wb-explore-menuitem"
+                    onClick={() => {
+                      pickDimension(name)
+                      setMenu(null)
+                    }}
+                  >
+                    {t('dashboards.remove')}
+                  </button>
+                </div>
+              ) : null}
+              <button
+                type="button"
+                className="wb-explore-chip-drop"
+                aria-label={t('dashboards.remove')}
+                onClick={() => pickDimension(name)}
+              >
+                ×
+              </button>
+            </span>
+          )
+        })}
+        <button
+          type="button"
+          className="wb-explore-add"
+          aria-label={t('dashboards.addField')}
+          title={t(where === 'rows' ? 'dashboards.addRowHint' : 'dashboards.addColumnHint')}
+          aria-expanded={adding === where}
+          onClick={() => setAdding(adding === where ? null : where)}
+        >
+          +
+        </button>
+        {adding === where ? (
+          <div className="wb-explore-menu wb-explore-add-menu" role="menu">
+            {addable(where).length === 0 ? (
+              <p className="wb-explore-menu-label">{t('dashboards.noMoreFields')}</p>
+            ) : null}
+            {addable(where).map((one) => (
+              <button
+                key={one.key}
+                type="button"
+                className="wb-explore-menuitem"
+                onClick={() => addField(where, one.spec)}
+              >
+                {one.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  )
+
+  return (
+    <main className="wb-main wb-explore">
+      <header className="wb-explore-head">
+        <button
+          type="button"
+          className="wb-dashboard-back"
+          aria-label={t('dashboards.back')}
+          onClick={() => navigate(space.href(`/dashboard/${id}`))}
+        >
+          ←
+        </button>
+        <span className="wb-explore-title">
+          {editing ? t('dashboards.exploreEdit') : t('dashboards.exploreNew')}
+        </span>
+        <span className="wb-explore-hint">{problem}</span>
+        <div className="wb-dashboard-actions wb-explore-actions">
+          <Button size="sm" onClick={() => navigate(space.href(`/dashboard/${id}`))}>
+            {t('common.cancel')}
+          </Button>
+          <Button size="sm" variant="primary" disabled={!ready} onClick={apply}>
+            {t('dashboards.savePanel')}
+          </Button>
+        </div>
+      </header>
+
+      <div className="wb-explore-body">
+        <aside className="wb-explore-fields">
+          {/* The source is the head of this column, not a row in the middle: the fields below it are
+              the ones it declares, and where they come from is what a reader asks first. It replaces
+              the plain title that used to sit here, so the column does not get taller. */}
+          <button
+            type="button"
+            className="wb-explore-source"
+            onClick={openSource}
+            title={t('dashboards.editSource')}
+          >
+            <span className="wb-explore-source-name">
+              {form.mode === 'sql'
+                ? t('dashboards.sourceSQL')
+                : (datasets.find((one) => one.slug === form.dataset)?.name ?? form.dataset) ||
+                  t('dashboards.sourceNone')}
+            </span>
+            <span className="wb-explore-source-meta">
+              {form.mode === 'sql'
+                ? t('dashboards.columnCount', { count: shape?.columns.length ?? 0 })
+                : t('dashboards.sourceTable')}
+            </span>
+            <PencilIcon size={12} />
+          </button>
+          <div className="wb-explore-search">
+            <Input
+              value={needle}
+              placeholder={t('dashboards.searchFields')}
+              onChange={(event) => setNeedle(event.target.value)}
+            />
+          </div>
+
+          {/* Two groups, because a field's meaning is not obvious from its name: this one names a
+              thing, that one is a number somebody may add up. Which slot accepts it is still decided
+              at the slot — a column dragged onto the numbers is counted. */}
+          <p className="wb-explore-group">{t('dashboards.dimension')}</p>
+          <div className="wb-explore-list">
+            {kept(dimensions).map((one) => {
+              const on = form.rows.includes(one.name) || form.columns.includes(one.name)
+              return (
+                <button
+                  key={one.name}
+                  type="button"
+                  className="wb-explore-field"
+                  data-on={on ? '' : undefined}
+                  title={t('dashboards.fieldDragHint')}
+                  draggable
+                  onDragStart={() => setDragging({ name: one.name, kind: 'dimension' })}
+                  onDragEnd={() => setDragging(null)}
+                  onClick={() => pickDimension(one.name)}
+                >
+                  <span className="wb-explore-field-name">{label(one)}</span>
+                  <span className="wb-explore-field-type">
+                    {one.time ? t('dashboards.fieldTime') : one.type}
+                  </span>
+                </button>
+              )
+            })}
+            {kept(dimensions).length === 0 ? (
+              <p className="wb-explore-empty">{t('dashboards.noFields')}</p>
+            ) : null}
+          </div>
+
+          {/* A declared measure is a fold somebody already wrote down; a column that may be added up
+              arrives here unfolded as `sum:column` and its fold is changed in the slot. */}
+          <p className="wb-explore-group">{t('dashboards.measure')}</p>
+          <div className="wb-explore-list">
+            {kept(measures).map((one) => (
+              <button
+                key={one.name}
+                type="button"
+                className="wb-explore-field"
+                data-on={form.measures.includes(one.name) ? '' : undefined}
+                title={t('dashboards.measureDragHint')}
+                draggable
+                onDragStart={() => setDragging({ name: one.name, kind: 'measure' })}
+                onDragEnd={() => setDragging(null)}
+                onClick={() => pickMeasure(one.name)}
+              >
+                <span className="wb-explore-field-name">{one.name}</span>
+                <span className="wb-explore-field-type">#</span>
+              </button>
+            ))}
+            {kept(measures).length === 0 ? (
+              <p className="wb-explore-empty">{t('dashboards.noMeasures')}</p>
+            ) : null}
+          </div>
+        </aside>
+
+        <section className="wb-explore-canvas">
+          <div className="wb-explore-slots">
+            {/* Only the slots this kind reads: a pie has no second dimension, a number has no
+                axis, and a field put there would never reach the picture. */}
+            {slots?.rows ? axisSlot('rows') : null}
+            {slots?.columns ? axisSlot('columns') : null}
+            <div
+              className="wb-explore-slot"
+              hidden={!slots?.measures}
+              data-drop={dragging?.kind === 'measure' ? '' : undefined}
+              onDragOver={(event) => {
+                // A column may be dropped here to be counted, so the browser has to be told this is a
+                // target: without preventDefault on dragover there is no drop at all, and the drag
+                // simply ends where it started.
+                if (dragging?.kind !== 'measure' && dragging?.kind !== 'dimension') return
+                event.preventDefault()
+                event.dataTransfer.dropEffect = 'copy'
+              }}
+              onDrop={(event) => {
+                event.preventDefault()
+                // A column dropped on the numbers is counted by it: `count(channel)` is an ordinary
+                // question, and which slot a field went to is what makes it one or the other.
+                if (dragging?.kind === 'measure') placeMeasure(dragging.name)
+                else if (dragging?.kind === 'dimension') placeMeasure(dragging.name)
+                setDragging(null)
+              }}
+            >
+              <span className="wb-explore-slot-name">{t('dashboards.measure')}</span>
+              <div className="wb-explore-chips">
+                {form.measures.filter(Boolean).map((name, at) => (
+                  <span className="wb-explore-chip wb-explore-chip-pick" key={name}>
+                    <button
+                      type="button"
+                      className="wb-explore-chip-pick-main"
+                      aria-expanded={menu?.kind === 'measure' && menu.at === at}
+                      onClick={() =>
+                        setMenu(
+                          menu?.kind === 'measure' && menu.at === at ? null : { kind: 'measure', at },
+                        )
+                      }
+                    >
+                      <ChevronDownIcon size={11} />
+                      {measureFn(name) ? `${measureFn(name)} · ` : ''}
+                      {measureLabel(name)}
+                    </button>
+                    {menu?.kind === 'measure' && menu.at === at ? (
+                      <div className="wb-explore-menu" role="menu">
+                        {/* A measure a dataset declares is already folded; a column that adds up
+                            is not, and that is the one this list is for. */}
+                        {form.mode === 'dataset' &&
+                        !measures.some((one) => one.name === measureBase(name)) ? (
+                          <>
+                        <p className="wb-explore-menu-label">{t('dashboards.aggregate')}</p>
+                        {[
+                          // A value as it stands is a number only when nothing groups the rows:
+                          // `amount` beside `group by region` is a column the answer has no single
+                          // value for, and the server says so. A scatter reads raw values, so it is
+                          // offered exactly where that is what the panel is doing.
+                          ...(form.rows.length + form.columns.length === 0
+                            ? [
+                                ['col', 'dashboards.aggregateRaw'],
+                                ['', 'dashboards.aggregateNone'],
+                              ]
+                            : []),
+                          ['count', 'dashboards.aggregateCount'],
+                          ['count_distinct', 'dashboards.aggregateCountDistinct'],
+                          ['sum', 'dashboards.aggregateSum'],
+                          ['avg', 'dashboards.aggregateAvg'],
+                          ['max', 'dashboards.aggregateMax'],
+                          ['min', 'dashboards.aggregateMin'],
+                          ['percentile', 'dashboards.aggregateP90'],
+                        ].map(([fn, key]) => (
+                          <button
+                            key={key}
+                            type="button"
+                            className="wb-explore-menuitem"
+                            data-on={measureFn(name) === fn ? '' : undefined}
+                            onClick={() => {
+                              setMeasureFn(at, fn)
+                              setMenu(null)
+                            }}
+                          >
+                            {t(key as 'dashboards.aggregateNone')}
+                            {measureFn(name) === fn ? <CheckIcon size={11} /> : null}
+                          </button>
+                        ))}
+                          </>
+                        ) : null}
+                        {form.measures.filter(Boolean).length > 1 ? (
+                          <>
+                            <p className="wb-explore-menu-label">{t('dashboards.axis')}</p>
+                            <button
+                              type="button"
+                              className="wb-explore-menuitem"
+                              onClick={() => {
+                                toggleAxis(at)
+                                setMenu(null)
+                              }}
+                            >
+                              {onRight(form, at) ? t('dashboards.axisRight') : t('dashboards.axisLeft')}
+                            </button>
+                          </>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="wb-explore-menuitem"
+                          onClick={() => {
+                            pickMeasure(name)
+                            setMenu(null)
+                          }}
+                        >
+                          {t('dashboards.remove')}
+                        </button>
+                      </div>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="wb-explore-chip-drop"
+                      aria-label={t('dashboards.removeMeasure')}
+                      onClick={() => pickMeasure(name)}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+                <button
+                  type="button"
+                  className="wb-explore-add"
+                  aria-label={t('dashboards.addField')}
+                  title={t('dashboards.addMeasureHint')}
+                  aria-expanded={adding === 'measures'}
+                  onClick={() => setAdding(adding === 'measures' ? null : 'measures')}
+                >
+                  +
+                </button>
+                {adding === 'measures' ? (
+                  <div className="wb-explore-menu wb-explore-add-menu" role="menu">
+                    {addable('measures').length === 0 ? (
+                      <p className="wb-explore-menu-label">{t('dashboards.noMoreFields')}</p>
+                    ) : null}
+                    {addable('measures').map((one) => (
+                      <button
+                        key={one.key}
+                        type="button"
+                        className="wb-explore-menuitem"
+                        onClick={() => addField('measures', one.spec)}
+                      >
+                        {one.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+              {/* The count only earns its place where the kind caps it: three numbers on a bar
+                  chart is not a number anybody needs to be told. */}
+              {form.kind === 'pie' || form.kind === 'sunburst' ? (
+                <span className="wb-explore-slot-count">
+                  {Math.min(form.measures.filter(Boolean).length, 1)} / 1
+                </span>
+              ) : null}
+            </div>
+            {form.mode === 'dataset' ? (
+            <div
+              className="wb-explore-slot wb-explore-slot-rows"
+              data-drop={dragging?.kind === 'dimension' ? '' : undefined}
+              onDragOver={(event) => {
+                if (dragging?.kind !== 'dimension') return
+                event.preventDefault()
+                event.dataTransfer.dropEffect = 'copy'
+              }}
+              onDrop={(event) => {
+                event.preventDefault()
+                if (dragging?.kind === 'dimension') addCondition(dragging.name)
+                setDragging(null)
+              }}
+            >
+              <span className="wb-explore-slot-name">{t('dashboards.conditions')}</span>
+              <div className="wb-explore-condition-list">
+                {form.filters.map((one, at) => (
+                  <div className="wb-explore-condition-row" key={`${one.field}-${at}`}>
+                    <Select
+                      aria-label={t('dashboards.filterColumn')}
+                      value={one.field}
+                      onChange={(event) => {
+                        const next = event.target.value
+                        // A moment is asked about as a span: arriving at a time column with `=` still
+                        // chosen leaves one date box asking for a single instant nobody wants.
+                        setCondition(at, {
+                          field: next,
+                          values: [],
+                          ...(fieldOf(next)?.time ? { op: 'range' as const } : {}),
+                        })
+                      }}
+                    >
+                      {(shape?.columns ?? [])
+                        .filter((two) => two.filter)
+                        .map((two) => (
+                          <option key={two.name} value={two.name}>
+                            {label(two)}
+                          </option>
+                        ))}
+                    </Select>
+                    <Select
+                      aria-label={t('dashboards.filterOp')}
+                      value={one.op}
+                      onChange={(event) =>
+                        setCondition(at, { op: event.target.value as PanelFilter['op'] })
+                      }
+                    >
+                      {opsFor(fieldOf(one.field)).map((op) => (
+                        <option key={op} value={op}>
+                          {OP_TEXT[op]}
+                        </option>
+                      ))}
+                    </Select>
+                    {/* A moment compared with a typed string is a string comparison: the value for a
+                        time is a date, and a span of them is two. */}
+                    {fieldOf(one.field)?.time ? (
+                      <>
+                        <input
+                          type={momentInput(fieldOf(one.field)?.type)}
+                          className="wb-explore-condition-date"
+                          aria-label={t('dashboards.from')}
+                          value={one.values[0] ?? ''}
+                          onChange={(event) =>
+                            setCondition(at, { values: [event.target.value, one.values[1] ?? ''] })
+                          }
+                        />
+                        {/* A span has two ends; `less than` has one, and a second box beside it would
+                            be a box with nothing to say. */}
+                        {one.op === 'range' ? (
+                          <>
+                            <span className="wb-explore-condition-dash">–</span>
+                            <input
+                              type={momentInput(fieldOf(one.field)?.type)}
+                              className="wb-explore-condition-date"
+                              aria-label={t('dashboards.to')}
+                              value={one.values[1] ?? ''}
+                              onChange={(event) =>
+                                setCondition(at, {
+                                  values: [one.values[0] ?? '', event.target.value],
+                                })
+                              }
+                            />
+                          </>
+                        ) : null}
+                      </>
+                    ) : (
+                      <Input
+                        value={one.values[0] ?? ''}
+                        placeholder={t('dashboards.conditionValue')}
+                        list={choicesFor(at).length > 0 ? `wb-cond-${at}` : undefined}
+                        onChange={(event) => setCondition(at, { values: [event.target.value] })}
+                      />
+                    )}
+                    {choicesFor(at).length > 0 ? (
+                      <datalist id={`wb-cond-${at}`}>
+                        {choicesFor(at).map((value) => (
+                          <option key={value} value={value} />
+                        ))}
+                      </datalist>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="wb-explore-chip-drop"
+                      aria-label={t('dashboards.remove')}
+                      onClick={() =>
+                        patch({ filters: form.filters.filter((_, index) => index !== at) })
+                      }
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+              {/* Beside the conditions, not under them: on its own line it reads as one more. */}
+              <button
+                type="button"
+                className="wb-explore-add"
+                aria-label={t('dashboards.addCondition')}
+                title={t('dashboards.addCondition')}
+                onClick={() => addCondition()}
+              >
+                +
+              </button>
+            </div>
+            ) : null}
+          </div>
+
+          <div className="wb-explore-preview">
+            {preview ? (
+              <ChartCard
+                panel={asChartPanel(preview)}
+                filters={panelFilters(preview, [], {})}
+              />
+            ) : (
+              <p className="wb-explore-placeholder">
+                {form.mode === 'sql' && statement === ''
+                  ? t('dashboards.statementFirst')
+                  : form.kind === 'scatter' && form.measures.filter(Boolean).length < 2
+                    ? t('dashboards.scatterNeedsTwo')
+                    : t('dashboards.previewHint')}
+              </p>
+            )}
+          </div>
+        </section>
+
+        <aside className="wb-explore-config">
+          {/* Two kinds of setting, so two tabs rather than one long scroll: what the picture is,
+              and what it is called and wired to. */}
+          <div className="wb-explore-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'feature'}
+              data-on={tab === 'feature' ? '' : undefined}
+              aria-label={t('dashboards.tabFeature')}
+              title={t('dashboards.tabFeature')}
+              onClick={() => setTab('feature')}
+            >
+              <SchemaIcon size={14} />
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'content'}
+              data-on={tab === 'content' ? '' : undefined}
+              aria-label={t('dashboards.tabContent')}
+              title={t('dashboards.tabContent')}
+              onClick={() => setTab('content')}
+            >
+              <NotePenIcon size={14} />
+            </button>
+          </div>
+
+          {tab === 'feature' ? (
+            <>
+              <div className="wb-explore-kinds">
+                {kinds.map(([value, text, need]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className="wb-explore-kind"
+                    data-on={form.kind === value ? '' : undefined}
+                    aria-label={text}
+                    aria-pressed={form.kind === value}
+                    title={`${text} · ${need}`}
+                    onClick={() => patch({ kind: value })}
+                  >
+                    <KindIcon kind={value} />
+                  </button>
+                ))}
+              </div>
+
+              {/* A grouped answer has an order, and the useful one is usually a number's rather
+                  than the axis's: "the biggest regions first" is a question about the answer. */}
+              {form.mode === 'dataset' && form.rows.length > 0 ? (
+                <Field label={t('dashboards.order')}>
+                  <div className="wb-explore-pair">
+                    <Select
+                      value={form.order?.by ?? ''}
+                      onChange={(event) =>
+                        patch({
+                          order: { by: event.target.value, desc: form.order?.desc ?? false },
+                        })
+                      }
+                    >
+                      <option value="">{t('dashboards.orderByAxis')}</option>
+                      {form.measures.filter(Boolean).map((spec) => (
+                        <option key={spec} value={spec}>
+                          {t('dashboards.orderByMeasure', { name: spec })}
+                        </option>
+                      ))}
+                    </Select>
+                    <Select
+                      value={form.order?.desc ? 'desc' : 'asc'}
+                      onChange={(event) =>
+                        patch({
+                          order: { by: form.order?.by ?? '', desc: event.target.value === 'desc' },
+                        })
+                      }
+                    >
+                      <option value="asc">{t('dashboards.orderAsc')}</option>
+                      <option value="desc">{t('dashboards.orderDesc')}</option>
+                    </Select>
+                  </div>
+                </Field>
+              ) : null}
+
+              {form.kind === 'bar' ? (
+                <Field label={t('dashboards.stack')} hint={t('dashboards.stackHint')}>
+                  <Select
+                    value={form.stack ?? 'grouped'}
+                    onChange={(event) => patch({ stack: event.target.value as PanelForm['stack'] })}
+                  >
+                    <option value="grouped">{t('dashboards.stackGrouped')}</option>
+                    <option value="stacked">{t('dashboards.stackStacked')}</option>
+                    <option value="percent">{t('dashboards.stackPercent')}</option>
+                  </Select>
+                </Field>
+              ) : null}
+
+            </>
+          ) : (
+            <>
+              <Field label={t('dashboards.panelTitle')}>
+                <Input
+                  value={form.title}
+                  maxLength={120}
+                  placeholder={t('dashboards.panelTitlePlaceholder')}
+                  onChange={(event) => patch({ title: event.target.value })}
+                />
+              </Field>
+
+              <Field label={t('dashboards.link')} hint={t('dashboards.linkHint')}>
+                <Select value={link} onChange={(event) => setLink(event.target.value)}>
+                  <option value="">{t('dashboards.linkNone')}</option>
+                  {filtersOf(filterRowsOf(dashboard.body)).map((one) => (
+                    <option key={one.id} value={one.id}>
+                      {pickText(one.name, locale) ?? one.slot.field}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+
+            </>
+          )}
+        </aside>
+
+      </div>
+
+      <Modal
+        open={sourceMode !== null}
+        onClose={closeSource}
+        size="xl"
+        title={t('dashboards.source')}
+        description={
+          sourceMode === 'choose'
+            ? t('dashboards.sourceChooseHint')
+            : sourceMode === 'sql'
+              ? t('dashboards.sourceSQLHint')
+              : t('dashboards.sourceHint')
+        }
+        footer={
+          sourceMode === 'choose' ? (
+            <Button onClick={closeSource}>{t('dashboards.cancel')}</Button>
+          ) : (
+            <>
+              <Button onClick={() => setSourceMode('choose')}>{t('dashboards.sourceBack')}</Button>
+              <Button
+                variant="primary"
+                disabled={sourceMode === 'sql' && draftSQL.trim() === ''}
+                onClick={applySource}
+              >
+                {t('dashboards.apply')}
+              </Button>
+            </>
+          )
+        }
+      >
+        {sourceMode === 'choose' ? (
+          /* Two ways to ask, said as two ways rather than as a default and an escape from it. */
+          <div className="wb-source-choose">
+            <button
+              type="button"
+              className="wb-source-choice"
+              onClick={() => setSourceMode('dataset')}
+            >
+              <SchemaIcon size={20} />
+              <span className="wb-source-choice-name">{t('dashboards.sourceDataset')}</span>
+              <span className="wb-source-choice-hint">{t('dashboards.sourceDatasetHint')}</span>
+            </button>
+            <button
+              type="button"
+              className="wb-source-choice"
+              onClick={() => setSourceMode('sql')}
+            >
+              <NotePenIcon size={20} />
+              <span className="wb-source-choice-name">{t('dashboards.sourceSQL')}</span>
+              <span className="wb-source-choice-hint">{t('dashboards.sourceSQLHint')}</span>
+            </button>
+          </div>
+        ) : sourceMode === 'sql' ? (
+          <div className="dialog-stack">
+            <Field label={t('dashboards.statement')} hint={t('dashboards.statementHint')}>
+              <SqlEditor
+                value={draftSQL}
+                onChange={setDraftSQL}
+                label={t('dashboards.statement')}
+                placeholder={t('dashboards.statementPlaceholder')}
+                tables={datasets.map((one) => one.slug)}
+                columns={(shapeQuery.data?.dataset.columns ?? []).map((one) => one.name)}
+              />
+            </Field>
+          </div>
+        ) : (
+        <div className="dialog-stack">
+          {/* One table. Anything that needs a second one is a statement, where the join is written
+              out and the answer's columns are named — a panel that asked for a chain would be a
+              second way of writing the same thing, with its own rules. */}
+          <Field label={t('dashboards.dataset')}>
+            <Select
+              aria-label={t('dashboards.dataset')}
+              value={sourceDraft?.dataset ?? ''}
+              onChange={(event) => patchDraft({ dataset: event.target.value })}
+            >
+              {datasets.map((one) => (
+                <option key={one.slug} value={one.slug}>
+                  {one.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+        )}
+      </Modal>
+    </main>
+  )
+}
+
+/**
+ * What a statement's answer offers as fields.
+ *
+ * A statement declares nothing, so the only thing that knows what it selects is the answer. This
+ * reads the columns back and classifies them by what they hold — a number to plot, text to name a row
+ * by — which is enough to offer a field. It is never what authorization is decided on: every column
+ * here is still checked against the dataset it came from when the panel runs.
+ *
+ * A time is deliberately not inferred. A grain is a declaration's word — it decides how the engine
+ * rounds a moment — and a statement that wants a month writes the month.
+ */
+function shapeOfAnswer(answer?: DatasetAnswer): DatasetShape | undefined {
+  if (!answer) return undefined
+  const columns = answer.columns.map((name, at) => {
+    const values = answer.rows
+      .map((row) => row[at])
+      .filter((one) => one !== null && one !== '')
+    const numeric = values.length > 0 && values.every((one) => Number.isFinite(Number(one)))
+    return {
+      name,
+      type: numeric ? 'number' : 'text',
+      show: true,
+      filter: true,
+      aggregate: numeric,
+      join: false,
+      time: false,
+    }
+  })
+  return { slug: '', name: '', defaultLocale: 'en', columns, measures: [] }
+}

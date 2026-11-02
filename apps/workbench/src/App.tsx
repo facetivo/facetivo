@@ -7,6 +7,8 @@ import { ChatPage } from './pages/chat/ChatPage'
 import { DocsPage } from './pages/docs/DocsPage'
 import { PresetsPage } from './pages/presets/PresetsPage'
 import { DatasetsPage } from './pages/datasets/DatasetsPage'
+import { DashboardPage } from './pages/dashboards/DashboardPage'
+import { ExplorePage } from './pages/dashboards/ExplorePage'
 import { AgentsPage } from './pages/agents/AgentsPage'
 import { MembersPage } from './pages/members/MembersPage'
 import { LegacyRedirect, SpaceHome, SpaceProvider, rememberedSpace } from './state/space'
@@ -53,6 +55,12 @@ export function App() {
           <Route path="doc/:id" element={<DocsPage />} />
           {/* The datasets this space may ask. */}
           <Route path="datasets" element={<DatasetsPage />} />
+          {/* A dashboard is a page of answers: the list, then one dashboard with its own address, then the
+              workspace a panel is made in — a statement and the drawing it becomes. */}
+          <Route path="dashboard" element={<DashboardPage />} />
+          <Route path="dashboard/:id" element={<DashboardPage />} />
+          <Route path="dashboard/:id/explore" element={<ExplorePage />} />
+          <Route path="dashboard/:id/explore/:panelId" element={<ExplorePage />} />
           {/* A preset is edited where the list points at: `presets/:key`. */}
           <Route path="presets" element={<PresetsPage />} />
           <Route path="presets/:key" element={<PresetsPage />} />

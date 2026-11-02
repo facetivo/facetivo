@@ -1,0 +1,323 @@
+package dashboards
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
+	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+
+	"github.com/facetivo/facetivo/server/internal/domain"
+)
+
+// Anything a create can say about the name is the caller's to decide; the table only holds rows.
+//
+// same way it decides one for a page.
+// scanner is what a one-row query and a result set have in common, so the same scan reads both.
+type scanner interface {
+	Scan(dest ...any) error
+}
+
+// Repo is this module's own tables. It holds a connection rather than reaching for one: every
+// domain owns its storage, and a dashboard's queries do not belong to a store shared with the rest.
+type Repo struct {
+	db platformdb.Conn
+}
+
+func NewRepo(pool *sql.DB) *Repo { return &Repo{db: platformdb.Fenced(pool)} }
+
+// DashboardWrite is one dashboard as it is created or replaced. Which space it lives in is the caller's
+// decision — by the time a write reaches here, the actor has been shown to belong there.
+type DashboardWrite struct {
+	OwnerID string
+	GroupID string
+	// FolderID is where it lands on creation; an update never moves it.
+	FolderID    *string
+	Name        string
+	Description string
+	Body        domain.DashboardBody
+}
+
+// A null column is a personal dashboard and reads as null rather than as an empty string: the two
+// spaces are told apart by whether there is a group, and "" is not a group.
+const dashboardColumns = `d.id, d.name, d.description, d.group_id::text,
+	d.folder_id::text, d.body, d.version, d.created_by, d.created_at, d.updated_at`
+
+// visibleToDashboards is the one rule: somebody's own dashboard, or a group's dashboard they are in. Written
+// once because a list and a read that disagreed would be a dashboard somebody can see but not open.
+const visibleToDashboards = `((d.group_id IS NULL AND d.created_by = $1)
+	OR (d.group_id IS NOT NULL AND EXISTS (
+		SELECT 1 FROM group_members m
+		WHERE m.group_id = d.group_id AND m.user_id = $1)))`
+
+// ListDashboards is every dashboard the reader may open. The panel count comes from the body rather than
+// a column of its own: a count that could disagree with the document it counts is a bug waiting for
+// the first drag.
+func (r *Repo) ListDashboards(ctx context.Context, userID string) ([]domain.DashboardSummary, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT d.id, d.name, d.description, d.group_id::text, d.folder_id::text,
+			jsonb_array_length(coalesce(d.body -> 'panels', '[]'::jsonb)),
+			d.version, d.created_by, d.updated_at
+		FROM dashboards d
+		WHERE `+visibleToDashboards+`
+		ORDER BY d.group_id NULLS FIRST, lower(d.name)`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list dashboards: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]domain.DashboardSummary, 0, 16)
+	for rows.Next() {
+		var item domain.DashboardSummary
+		if err := rows.Scan(&item.ID, &item.Name, &item.Description, &item.GroupID, &item.FolderID,
+			&item.PanelCount, &item.Version, &item.CreatedBy, &item.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("scan dashboard: %w", err)
+		}
+		item.UpdatedAt = item.UpdatedAt.UTC()
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+// GetDashboard reads one the reader may open. A dashboard in somebody else's space is not found rather
+// than forbidden: whether it exists is theirs to know.
+func (r *Repo) GetDashboard(ctx context.Context, id, userID string) (*domain.Dashboard, error) {
+	row := r.db.QueryRowContext(ctx,
+		`SELECT `+dashboardColumns+` FROM dashboards d WHERE d.id = $2 AND `+visibleToDashboards,
+		userID, id)
+	return scanDashboard(row)
+}
+
+func (r *Repo) CreateDashboard(ctx context.Context, in DashboardWrite) (*domain.Dashboard, error) {
+	now := time.Now().UTC().Truncate(time.Second)
+	id := platformdb.NewID()
+	body := in.Body
+	body.Normalize()
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	_, err = r.db.ExecContext(ctx, `
+		INSERT INTO dashboards (id, name, description, group_id, folder_id, body, version, created_by,
+			created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8, $8)`,
+		id, in.Name, in.Description, nullIfEmpty(in.GroupID), in.FolderID, payload, in.OwnerID, now)
+	if err != nil {
+		return nil, fmt.Errorf("create dashboard: %w", err)
+	}
+	return r.dashboardByID(ctx, id)
+}
+
+func (r *Repo) UpdateDashboard(ctx context.Context, id string, in DashboardWrite,
+	expectedVersion int64) (*domain.Dashboard, error) {
+	body := in.Body
+	body.Normalize()
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	result, err := r.db.ExecContext(ctx, `
+		UPDATE dashboards SET
+			name        = $2,
+			description = $3,
+			body        = $4,
+			version     = version + 1,
+			updated_at  = $5
+		WHERE id = $1 AND version = $6`,
+		id, in.Name, in.Description, payload, time.Now().UTC().Truncate(time.Second),
+		expectedVersion)
+	if err != nil {
+		return nil, fmt.Errorf("update dashboard: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if affected == 0 {
+		return nil, httpx.ErrConflict
+	}
+	return r.dashboardByID(ctx, id)
+}
+
+func (r *Repo) DeleteDashboard(ctx context.Context, id string, expectedVersion int64) error {
+	result, err := r.db.ExecContext(ctx,
+		`DELETE FROM dashboards WHERE id = $1 AND version = $2`, id, expectedVersion)
+	if err != nil {
+		return fmt.Errorf("delete dashboard: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return httpx.ErrConflict
+	}
+	return nil
+}
+
+func (r *Repo) dashboardByID(ctx context.Context, id string) (*domain.Dashboard, error) {
+	row := r.db.QueryRowContext(ctx, `SELECT `+dashboardColumns+` FROM dashboards d WHERE d.id = $1`, id)
+	return scanDashboard(row)
+}
+
+func scanDashboard(row scanner) (*domain.Dashboard, error) {
+	var (
+		item domain.Dashboard
+		body []byte
+	)
+	err := row.Scan(&item.ID, &item.Name, &item.Description, &item.GroupID, &item.FolderID, &body,
+		&item.Version, &item.CreatedBy, &item.CreatedAt, &item.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, httpx.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("scan dashboard: %w", err)
+	}
+	item.Body = decodeDashboardBody(body)
+	item.CreatedAt = item.CreatedAt.UTC()
+	item.UpdatedAt = item.UpdatedAt.UTC()
+	return &item, nil
+}
+
+// A body that cannot be read is an empty dashboard rather than an error: the page still has a name, a
+// slug and a version, and an empty grid is something somebody can fix by dragging a panel onto it.
+func decodeDashboardBody(raw []byte) domain.DashboardBody {
+	var body domain.DashboardBody
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &body)
+	}
+	body.Normalize()
+	return body
+}
+
+// nullIfEmpty writes "" as NULL: a personal dashboard has no group, and "" is not a group.
+func nullIfEmpty(id string) any {
+	if id == "" {
+		return nil
+	}
+	return id
+}
+
+// FolderWrite is what a folder is made of. A folder in a group is a group's folder; one with no group
+// is somebody's own, and its `created_by` is the whole access rule.
+type FolderWrite struct {
+	Name     string
+	ParentID *string
+	// GroupID is "" for a personal folder — the same spelling `DashboardWrite` uses.
+	GroupID string
+	OwnerID string
+}
+
+const folderColumns = `f.id, f.name, f.parent_id::text, f.group_id::text, f.created_by, f.position,
+	f.created_at, f.updated_at`
+
+// visibleToFolders is the dashboard rule again: one's own, or a group's that one is in. Folders and
+// dashboards share it so a folder nobody can open cannot appear in a tree beside one they can.
+const visibleToFolders = `((f.group_id IS NULL AND f.created_by = $1)
+	OR (f.group_id IS NOT NULL AND EXISTS (
+		SELECT 1 FROM group_members m
+		WHERE m.group_id = f.group_id AND m.user_id = $1)))`
+
+// ListFolders is every folder the reader may see, in the order they arranged them.
+func (r *Repo) ListFolders(ctx context.Context, userID string) ([]domain.DashboardFolder, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT `+folderColumns+`
+		FROM dashboard_folders f
+		WHERE `+visibleToFolders+`
+		ORDER BY f.position, lower(f.name)`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list folders: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]domain.DashboardFolder, 0, 16)
+	for rows.Next() {
+		var item domain.DashboardFolder
+		if err := rows.Scan(&item.ID, &item.Name, &item.ParentID, &item.GroupID, &item.CreatedBy,
+			&item.Position, &item.CreatedAt, &item.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("scan folder: %w", err)
+		}
+		item.CreatedAt = item.CreatedAt.UTC()
+		item.UpdatedAt = item.UpdatedAt.UTC()
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (r *Repo) CreateFolder(ctx context.Context, in FolderWrite) (*domain.DashboardFolder, error) {
+	id := platformdb.NewID()
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, err := r.db.ExecContext(ctx, `
+		INSERT INTO dashboard_folders (id, name, parent_id, group_id, created_by, position,
+			created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, 0, $6, $6)`,
+		id, in.Name, in.ParentID, nullIfEmpty(in.GroupID), in.OwnerID, now); err != nil {
+		return nil, fmt.Errorf("create folder: %w", err)
+	}
+	return r.folderByID(ctx, id)
+}
+
+func (r *Repo) folderByID(ctx context.Context, id string) (*domain.DashboardFolder, error) {
+	var item domain.DashboardFolder
+	err := r.db.QueryRowContext(ctx, `SELECT `+folderColumns+` FROM dashboard_folders f WHERE f.id = $1`,
+		id).Scan(&item.ID, &item.Name, &item.ParentID, &item.GroupID, &item.CreatedBy, &item.Position,
+		&item.CreatedAt, &item.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, httpx.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read folder: %w", err)
+	}
+	item.CreatedAt = item.CreatedAt.UTC()
+	item.UpdatedAt = item.UpdatedAt.UTC()
+	return &item, nil
+}
+
+// FolderFor reads one folder the reader may see. A folder in somebody else's space is not found
+// rather than forbidden: whether it exists is theirs to know.
+func (r *Repo) FolderFor(ctx context.Context, id, userID string) (*domain.DashboardFolder, error) {
+	var item domain.DashboardFolder
+	err := r.db.QueryRowContext(ctx, `
+		SELECT `+folderColumns+`
+		FROM dashboard_folders f
+		WHERE f.id = $2 AND `+visibleToFolders,
+		userID, id).Scan(&item.ID, &item.Name, &item.ParentID, &item.GroupID, &item.CreatedBy,
+		&item.Position, &item.CreatedAt, &item.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, httpx.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read folder: %w", err)
+	}
+	return &item, nil
+}
+
+func (r *Repo) RenameFolder(ctx context.Context, id, name string) (*domain.DashboardFolder, error) {
+	if _, err := r.db.ExecContext(ctx,
+		`UPDATE dashboard_folders SET name = $2, updated_at = now() WHERE id = $1`, id, name); err != nil {
+		return nil, fmt.Errorf("rename folder: %w", err)
+	}
+	return r.folderByID(ctx, id)
+}
+
+// DeleteFolder removes the folder. The dashboards in it move back to the top — the cascade drops the
+// folders inside it, not the work. That is the schema's answer, not this function's.
+func (r *Repo) DeleteFolder(ctx context.Context, id string) error {
+	if _, err := r.db.ExecContext(ctx, `DELETE FROM dashboard_folders WHERE id = $1`, id); err != nil {
+		return fmt.Errorf("delete folder: %w", err)
+	}
+	return nil
+}
+
+// MoveDashboard puts a dashboard in a folder, or at the top when the folder is nil.
+func (r *Repo) MoveDashboard(ctx context.Context, id string, folderID *string) error {
+	if _, err := r.db.ExecContext(ctx,
+		`UPDATE dashboards SET folder_id = $2, updated_at = now() WHERE id = $1`, id, folderID); err != nil {
+		return fmt.Errorf("move dashboard: %w", err)
+	}
+	return nil
+}

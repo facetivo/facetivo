@@ -175,6 +175,58 @@ HTML page bridge. They share the same compiler. EXISTS and IN subqueries are ref
 and multiple JOINs are supported. JOINs preserve row multiplicity and never synthesize grouping or
 deduplication. Expressions preserve arithmetic precedence.
 
+### Narrowing a statement without rewriting it
+
+A question arrives one of two ways, and either may carry conditions.
+
+By **statement** — what a fence writes, and what a page hands over:
+
+```json
+{"sql": "SELECT region AS region, count(*) AS orders FROM \"shop-orders\" GROUP BY region",
+ "filters": [{"field": "region", "op": "eq", "values": ["us-east"]}]}
+```
+
+By **dataset and question** — the semantic layer's own form, where the declaration says which columns
+exist and what each may be used for:
+
+```json
+{"dataset": "shop-orders",
+ "question": {"select": [...], "group": [1]},
+ "filters": [{"field": "region", "op": "eq", "values": ["us-east"]}]}
+```
+
+Exactly one of `sql` and `dataset` is set: a request carrying both is two answers, and the endpoint
+refuses it. A `from.dataset` written inside the question is replaced by `dataset` rather than believed
+— two opinions about which dataset this is, is one too many.
+
+Each entry names a column — a bare name, never a path — an operation (`eq`, `ne`, `in`, `not_in`,
+`contains`, `gte`, `gt`, `lte`, `lt`) and its values. A dotted name is refused rather than resolved:
+`o.region` would be a second spelling of the same condition, and two spellings of one identity is how a
+check ends up with two answers.
+
+The column named is a column **of the answer**, not of the table the answer read. A condition is
+applied by wrapping the question in one more layer — `SELECT * FROM (<the question>) AS "answer" WHERE …`
+— so a flat question, a grouped one and one built out of subqueries all behave the same way, and a
+number the question computed (`orders`) is as narrowable as a column it grouped by (`region`). The
+literal is written from the answer column's type; nothing about the source declaration is consulted.
+
+Two consequences worth knowing. The condition runs **after** the question, so it cannot be pushed into
+an index — a large table is scanned and then filtered. And a name the answer does not carry is
+**passed over**, not refused: a dashboard's filter is wider than one panel by design, and a picture whose
+answer has no `region` column is a picture the condition has nothing to say about. Select the column
+(under that name) if a panel should be narrowed by it.
+
+Two rules follow from that and they are worth stating because they look like leniency:
+
+- A field no source of this statement reads is **skipped**, not refused. One dashboard filter is wider
+  than one panel by design — a panel that does not read the column is a panel the filter has nothing
+  to say about — and a page of twenty refusals for one filter is not a better answer.
+- A field that exists and may not be compared is **refused**. Dropping the condition instead would
+  return rows nobody narrowed and look like a filtered answer.
+
+A filter never names a dataset, only a column. A dashboard's "which region" reaches every panel whose
+statement reads that column; see `dashboards.md`.
+
 ### Trusted access context
 
 `dataset_list`, `dataset_describe` and `dataset_ask` use the same `GroupID` from the server-side
@@ -190,14 +242,16 @@ authorized declarations under the same scope. Star expansion, field checks and e
 snapshot without falling back to personal mode during binding. Membership and dataset grants are
 checked again before each cache read; an existing cache entry cannot replace authorization.
 
-`AskSQL(ctx, actor, text)` remains the personal-mode compatibility entry point. The current HTTP ask
-body accepts only `sql`, and HTTP shape also reads in personal mode; neither endpoint is bound to a
-server-verified conversation or space group context yet. Documents, charts and the HTML bridge
-therefore still use personal-mode authorization through these HTTP endpoints, even when the page
-belongs to a group space. A dataset granted only to the group may return 403. Query identity must not
-be inferred from a group in the URL, page ownership or an unverified group in the request body, nor
-may authorization silently fall back to another scope. Future group-scoped reads must first obtain
-a server-verified conversation/space context and then explicitly call the group entry point.
+`AskSQL(ctx, actor, text)` remains the personal-mode compatibility entry point, and
+`AskSQLFiltered` is the same path with conditions folded in before compiling. The current HTTP ask
+body accepts `sql` or `dataset` — never both — and an optional `filters` array; HTTP shape also reads
+in personal mode; neither endpoint is bound to a server-verified conversation or space group context
+yet. Documents, charts and the HTML bridge therefore still use personal-mode authorization through
+these HTTP endpoints, even when the page belongs to a group space. A dataset granted only to the
+group may return 403. Query identity must not be inferred from a group in the URL, page ownership or
+an unverified group in the request body, nor may authorization silently fall back to another scope.
+Future group-scoped reads must first obtain a server-verified conversation/space context and then
+explicitly call the group entry point.
 
 Only administrators or roles explicitly granted the corresponding management capabilities may
 submit raw data-source SQL, preview arbitrary sources, or create and change dataset declarations.

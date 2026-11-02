@@ -1,0 +1,182 @@
+package dashboards
+
+import (
+	"net/http"
+	"strconv"
+
+	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+)
+
+// Handler is this module's HTTP surface. A dashboard is read and written whole, so there is no row-level
+// route here: `version` on the way out is the optimistic lock on the way in.
+type Handler struct {
+	service *Service
+}
+
+func NewHandler(service *Service) *Handler { return &Handler{service: service} }
+
+// panelAskBody is one panel and what narrows it: the board's values by filter id, and the filters
+// themselves so a condition can be written the way its column is declared.
+type panelAskBody struct {
+	Panel domain.DashboardPanel `json:"panel"`
+	// Conditions are what narrows the panel, already resolved: a board's filter value and a condition
+	// the panel carries are the same thing by the time they reach here.
+	Conditions []panelCondition `json:"conditions,omitempty"`
+}
+
+// panelCondition is one comparison, named the way its column is: the caller resolved its own filters,
+// this side only writes them.
+type panelCondition struct {
+	Field  string   `json:"field"`
+	Op     string   `json:"op"`
+	Values []string `json:"values"`
+}
+
+// AskPanel answers one panel. It writes the statement here — the panel model is this side's — and
+// hands it to the dataset side to resolve, check and run.
+func (h *Handler) AskPanel(w http.ResponseWriter, r *http.Request) {
+	var body panelAskBody
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	actor := httpx.Actor(r.Context())
+	statement, err := h.service.panelStatement(r.Context(), actor, body.Panel, body.Conditions)
+	if err != nil {
+		// A panel that names a column its dataset does not have is a mistake in the panel, not a
+		// failure here: the reader is told which name is wrong.
+		httpx.Fail(w, r, httpx.ValidationError(map[string]string{"panel": err.Error()}))
+		return
+	}
+	result, err := h.service.declarations.AskSQL(r.Context(), actor, statement)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, result)
+}
+
+func (h *Handler) ListDashboards(w http.ResponseWriter, r *http.Request) {
+	items, err := h.service.List(r.Context(), httpx.Actor(r.Context()))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// handleCreateDashboard writes one dashboard. Its id is the address, so a name can be changed
+// this: an address somebody sent has to keep meaning the same dashboard.
+func (h *Handler) CreateDashboard(w http.ResponseWriter, r *http.Request) {
+	var body DashboardInput
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	item, err := h.service.Create(r.Context(), httpx.Actor(r.Context()), body)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusCreated, map[string]any{"dashboard": item})
+}
+
+func (h *Handler) GetDashboard(w http.ResponseWriter, r *http.Request) {
+	item, err := h.service.Get(r.Context(), httpx.Actor(r.Context()), r.PathValue("id"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"dashboard": item})
+}
+
+func (h *Handler) UpdateDashboard(w http.ResponseWriter, r *http.Request) {
+	var body DashboardInput
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	item, err := h.service.Update(r.Context(), httpx.Actor(r.Context()), r.PathValue("id"), body)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"dashboard": item})
+}
+
+func (h *Handler) DeleteDashboard(w http.ResponseWriter, r *http.Request) {
+	version, _ := strconv.ParseInt(r.URL.Query().Get("version"), 10, 64)
+	if err := h.service.Delete(r.Context(), httpx.Actor(r.Context()),
+		r.PathValue("id"), version); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ListFolders says where dashboards can be put. The page builds the tree from this and the dashboard
+// list together: one tree, not one per endpoint.
+func (h *Handler) ListFolders(w http.ResponseWriter, r *http.Request) {
+	items, err := h.service.Folders(r.Context(), httpx.Actor(r.Context()))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *Handler) CreateFolder(w http.ResponseWriter, r *http.Request) {
+	var body FolderInput
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	item, err := h.service.CreateFolder(r.Context(), httpx.Actor(r.Context()), body)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusCreated, map[string]any{"folder": item})
+}
+
+func (h *Handler) RenameFolder(w http.ResponseWriter, r *http.Request) {
+	var body FolderInput
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	item, err := h.service.RenameFolder(r.Context(), httpx.Actor(r.Context()), r.PathValue("id"), body)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"folder": item})
+}
+
+func (h *Handler) DeleteFolder(w http.ResponseWriter, r *http.Request) {
+	if err := h.service.DeleteFolder(r.Context(), httpx.Actor(r.Context()), r.PathValue("id")); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// moveDashboardBody is only where: what a dashboard is does not change by being put somewhere.
+type moveDashboardBody struct {
+	FolderID *string `json:"folderId"`
+}
+
+func (h *Handler) MoveDashboard(w http.ResponseWriter, r *http.Request) {
+	var body moveDashboardBody
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	item, err := h.service.Move(r.Context(), httpx.Actor(r.Context()), r.PathValue("id"), body.FolderID)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"dashboard": item})
+}

@@ -6,6 +6,10 @@ import type { UserStatus } from '../types'
 import { catalogs, defaultLocale, isLocale } from './locales'
 import type { Locale, MessageKey, MessageParams } from './locales'
 
+// A page that keeps a table of keys — a list of drawings, a list of comparisons — types its entries
+// as `MessageKey` rather than `string`, so a key that was renamed is a compile error here.
+export type { Locale, MessageKey, MessageParams }
+
 const STORAGE_KEY = 'facetivo.locale'
 
 
