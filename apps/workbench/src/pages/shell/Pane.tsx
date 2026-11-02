@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode, Ref } from 'react'
 import { useBeforeUnload, useBlocker, useLocation, useNavigate } from 'react-router-dom'
 import type { NavigateOptions } from 'react-router-dom'
-import { PanelLeftIcon } from '@console/components/icons'
+import { MenuIcon, PanelLeftIcon } from '@console/components/icons'
+import { useI18n } from '@console/i18n'
 import { useShell } from './Shell'
 
 export interface HeadSlot {
@@ -67,8 +68,17 @@ export function PageHead({ toggle, slotRef, action, children }: {
   action?: ReactNode
   children?: ReactNode
 }) {
+  const { phone, openDrawer } = useShell()
+  const { t } = useI18n()
   return (
     <div className="wb-main-head">
+      {/* On a phone the sidebar is a drawer; this is its handle. Everything it used to hold —
+          sections, spaces, language, light, sign-out — is still in there, one tap away. */}
+      {phone ? (
+        <button type="button" className="wb-pane-switch" aria-label={t('nav.openSidebar')} title={t('nav.openSidebar')} onClick={openDrawer}>
+          <MenuIcon size={17} />
+        </button>
+      ) : null}
       {toggle}
       <div className="wb-main-slot" ref={slotRef}>{children}</div>
       {action}

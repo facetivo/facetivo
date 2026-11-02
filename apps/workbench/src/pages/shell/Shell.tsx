@@ -1,18 +1,13 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { Menu } from '@console/components/ui'
-import { Avatar } from '@console/components/ui'
-import { useAuth } from '@console/state/auth'
 import { useI18n } from '@console/i18n'
-import { useTheme } from '@console/state/theme'
-import type { ThemeChoice } from '@console/state/theme'
+import { useAuth } from '@console/state/auth'
 import {
   DashboardIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   KeyIcon,
-  LogOutIcon,
   NotePenIcon,
   SchemaIcon,
   PlusIcon,
@@ -21,6 +16,7 @@ import {
   WorkbenchIcon,
 } from '@console/components/icons'
 import { useSpace } from '../../state/space'
+import { AccountMenu } from './AccountMenu'
 import { SpaceSwitcher } from './SpaceSwitcher'
 
 // The shell is the furniture: the sidebar and the account menu. It knows which section the address
@@ -33,10 +29,14 @@ interface ShellValue {
   /** The sidebar itself: names beside the icons, or icons alone. */
   sidebarCollapsed: boolean
   toggleSidebar: () => void
-  /** A screen too narrow to hold two columns: the sidebar stays, the labels go. */
+  /** A screen too narrow to hold two columns: the sidebar goes, its choices move into the toolbar. */
   phone: boolean
   railHidden: boolean
   showRail: () => void
+  /** On a phone the sidebar is a drawer: this is whether it is showing. */
+  drawerOpen: boolean
+  openDrawer: () => void
+  closeDrawer: () => void
   shellRef: RefObject<HTMLDivElement | null>
   navRef: RefObject<HTMLDivElement | null>
   shellWidth: number
@@ -67,9 +67,6 @@ export function RequireUser() {
 
 export function Shell() {
   const { t } = useI18n()
-  const { user, logout } = useAuth()
-  const { choice: themeChoice, setChoice: setThemeChoice } = useTheme()
-  const { locale, setLocale } = useI18n()
   const navigate = useNavigate()
   const location = useLocation()
   const space = useSpace()
@@ -112,12 +109,24 @@ export function Shell() {
   const toggleSidebar = () => {
     if (!phone) setSidebarCollapsed((collapsed) => !collapsed)
   }
-  const folded = sidebarCollapsed || phone
-  const railHidden = false
+  // On a phone the drawer holds the full rail, labels and all: a column of icons at 52px is a
+  // sidebar that neither fits nor goes away.
+  const folded = phone ? false : sidebarCollapsed
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const railHidden = phone
 
   // An address is a space and a section: `/s/me/doc/42`. The shell reads only the part after the
   // space, which is why no section has to know which space it is being drawn in.
   const rest = location.pathname.slice(space.href().length) || '/'
+
+  // Picking something in the drawer is the end of the drawer: it covers the page it just changed.
+  useEffect(() => { setDrawerOpen(false) }, [location.pathname])
+  useEffect(() => {
+    if (!drawerOpen) return
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setDrawerOpen(false) }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [drawerOpen])
 
   const go = (path: string) => navigate(space.href(path))
 
@@ -164,6 +173,9 @@ export function Shell() {
       toggleSidebar,
       phone,
       railHidden,
+      drawerOpen,
+      openDrawer: () => setDrawerOpen(true),
+      closeDrawer: () => setDrawerOpen(false),
       showRail: () => setSidebarCollapsed(false),
       shellRef,
       navRef,
@@ -172,55 +184,8 @@ export function Shell() {
       artifactsExpanded,
       setArtifactsExpanded,
     }),
-    [folded, phone, railHidden, shellWidth, railWidth, artifactsExpanded],
+    [folded, phone, railHidden, drawerOpen, shellWidth, railWidth, artifactsExpanded],
   )
-
-  const accountMenu = (flat: boolean) =>
-    user ? (
-      <Menu
-        label={t('layout.accountMenu')}
-        panelWidth={232}
-        trigger={
-          <span className="wb-rail-account">
-            <Avatar name={user.name} size={28} plain />
-            {flat ? null : <span className="wb-rail-account-name">{user.name}</span>}
-          </span>
-        }
-        header={
-          <>
-            <p className="menu-panel-header-name">{user.name}</p>
-            <p className="menu-panel-header-meta">{user.email || `@${user.username}`}</p>
-          </>
-        }
-        selects={[
-          {
-            label: t('layout.language'),
-            value: locale,
-            options: [
-              { value: 'zh', label: 'Chinese' },
-              { value: 'en', label: 'English' },
-            ],
-            onChange: (next) => setLocale(next as typeof locale),
-          },
-          {
-            label: t('layout.appearance'),
-            value: themeChoice,
-            options: [
-              { value: 'light', label: t('layout.themeLight') },
-              { value: 'dark', label: t('layout.themeDark') },
-            ],
-            onChange: (next) => setThemeChoice(next as ThemeChoice),
-          },
-        ]}
-        items={[
-          {
-            label: t('layout.signOut'),
-            icon: <LogOutIcon size={14} />,
-            onSelect: () => logout(),
-          },
-        ]}
-      />
-    ) : null
 
   return (
     <div
@@ -230,8 +195,11 @@ export function Shell() {
       <ShellContext.Provider value={value}>
         {/* The sidebar: which space, which section, and who is signed in. It is always there — on a
             phone as icons, which is still a place to go rather than a drawer to open. */}
+        {railHidden && drawerOpen ? (
+          <div className="wb-rail-scrim" role="presentation" onClick={() => setDrawerOpen(false)} />
+        ) : null}
         <aside
-          className={`wb-rail${folded ? ' wb-rail-collapsed' : ''}`}
+          className={`wb-rail${folded ? ' wb-rail-collapsed' : ''}${railHidden ? ' wb-rail-drawer' : ''}${railHidden && drawerOpen ? ' wb-rail-drawer-open' : ''}`}
           ref={navRef}
         >
           <div className="wb-rail-head">
@@ -268,7 +236,7 @@ export function Shell() {
               the foot of the rail, so the head above stays one row of the same height either way and
               the list under it does not move when the rail narrows. */}
           <div className="wb-rail-bottom">
-            {accountMenu(folded)}
+            <AccountMenu flat={folded} />
             {!phone ? (
               <button
                 type="button"

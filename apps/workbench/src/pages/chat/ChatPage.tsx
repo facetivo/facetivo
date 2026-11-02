@@ -402,10 +402,23 @@ function ConversationPage({ scope, activeId, store, state }: {
           }} /> : <span className="wb-header-title">{t('workbench.new')}</span>}
         <div className="wb-header-spacer" />
         {active?.agentName ? <span className="wb-agent-chip"><RobotIcon size={12} />{active.agentName}</span> : null}
-        {activeId ? <IconButton label={t('workbench.expandArtifacts')} aria-pressed={artifacts.open} onClick={() => {
-          if (narrow) { if (openTab?.docId) openArtifact(openTab.docId); else setSearch((previous) => { const next = new URLSearchParams(previous); next.set('artifact', ''); return next }) }
-          else { artifacts.setOpen(!artifacts.open); if (artifacts.open) setArtifactsExpanded(false) }
-        }}><PanelRightIcon size={16} /></IconButton> : null}
+        {activeId ? <IconButton
+          label={artifactOnly || artifacts.open ? t('workbench.collapseArtifacts') : t('workbench.expandArtifacts')}
+          aria-pressed={artifactOnly || artifacts.open}
+          onClick={() => {
+            // One control, both ways. On a phone this used to only ever open, so leaving the
+            // document needed a second button somewhere else; a button that cannot be pressed
+            // again is half a button.
+            if (narrow) {
+              if (artifactOnly) artifacts.close()
+              else if (openTab?.docId) openArtifact(openTab.docId)
+              else setSearch((previous) => { const next = new URLSearchParams(previous); next.set('artifact', ''); return next })
+              return
+            }
+            artifacts.setOpen(!artifacts.open)
+            if (artifacts.open) setArtifactsExpanded(false)
+          }}
+        ><PanelRightIcon size={16} /></IconButton> : null}
       </header>}
       panel={<><PanelBar label={t('workbench.history')} count={threads.length} action={
         <button type="button" className="wb-pane-btn" aria-label={t('workbench.new')} title={t('workbench.new')}
@@ -491,7 +504,6 @@ function ConversationPage({ scope, activeId, store, state }: {
         {activeId ? <div className="wb-composer-band" hidden={Boolean(pending)}>{composer}</div> : null}
       </ThreadPrimitive.Root>
       {artifactOnly ? <section className="aui-artifact-route">
-        <button type="button" className="wb-option-reopen" onClick={artifacts.close}>{t('workbench.backToConversation')}</button>
         {artifactRoute ? <ArtifactBody documentId={artifactRoute} loading={documents.isPending}
           known={pages.some((page) => page.id === artifactRoute)} error={documents.error} />
           : <PagePicker pages={pages} loading={documents.isPending} onPick={openArtifact} />}
