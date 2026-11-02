@@ -1,0 +1,278 @@
+package groups
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/facetivo/facetivo/server/internal/business/accounts"
+	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/platform/authorization"
+	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
+	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+)
+
+// GroupService owns plain member sets. Groups hold no role and no capability;
+// they only answer "which accounts belong together", so a later grants layer can
+// target a group instead of enumerating accounts.
+// ErrGroupNameTaken is a group whose name is already in use. Names are how people name a place,
+// so they are unique rather than disambiguated by id.
+var ErrGroupNameTaken = errors.New("group name already in use")
+
+type Service struct {
+	repo  *Repo
+	users *accounts.UserService
+	// access answers the capability question for managing a group. It is the authorization source
+	// this deployment wired, not something groups decides for itself.
+	access authorization.Overrides
+}
+
+func New(repo *Repo, users *accounts.UserService, access authorization.Overrides) *Service {
+	return &Service{repo: repo, users: users, access: access}
+}
+
+type CreateInput struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+type UpdateInput struct {
+	Name            *string `json:"name"`
+	Description     *string `json:"description"`
+	ExpectedVersion int64   `json:"expectedVersion"`
+}
+
+func (s *Service) List(ctx context.Context, p ListParams) (ListResult, error) {
+	return s.repo.ListGroups(ctx, p)
+}
+
+func (s *Service) Get(ctx context.Context, id string) (*domain.Group, error) {
+	group, err := s.repo.GetGroup(ctx, id)
+	if errors.Is(err, platformdb.ErrNotFound) {
+		return nil, httpx.ErrNotFound
+	}
+	return group, err
+}
+
+// Count is how many groups exist, for the overview page that joins it with the account counts.
+func (s *Service) Count(ctx context.Context) (int, error) {
+	return s.repo.CountGroups(ctx)
+}
+
+// Create is open to anybody signed in: a group is a place to put work, and the person who makes one
+// owns it. Requiring a capability here meant the deployment's first group had to wait for an
+// administrator — while creating a page or an agent never did.
+func (s *Service) Create(ctx context.Context, actor *domain.User, in CreateInput) (*domain.Group, error) {
+	name, fields := validateGroupName(in.Name)
+	description := strings.TrimSpace(in.Description)
+	if len([]rune(description)) > 200 {
+		fields["description"] = "Keep the description under 200 characters."
+	}
+	if len(fields) > 0 {
+		return nil, httpx.ValidationError(fields)
+	}
+
+	group, err := s.repo.CreateGroup(ctx, name, description, actor.ID)
+	if errors.Is(err, ErrGroupNameTaken) {
+		return nil, httpx.ValidationError(map[string]string{"name": "A group with this name already exists."})
+	}
+	if err != nil {
+		return nil, err
+	}
+	// Whoever makes a group is in it. A group is also a home for pages now, and one its own creator
+	// is locked out of is a group that has to be debugged before it can be used.
+	if err := s.repo.AddGroupMember(ctx, group.ID, actor.ID); err != nil {
+		return nil, err
+	}
+	httpx.Logger(ctx).Info("group created", "actor_id", actor.ID, "group_id", group.ID)
+	return group, nil
+}
+
+func (s *Service) Update(ctx context.Context, actor *domain.User, id string, in UpdateInput) (*domain.Group, error) {
+	group, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.assertCanManageGroup(ctx, actor, group, domain.PermGroupsUpdate); err != nil {
+		return nil, err
+	}
+
+	fields := map[string]string{}
+	if in.Name != nil {
+		name, nameFields := validateGroupName(*in.Name)
+		if len(nameFields) > 0 {
+			fields["name"] = nameFields["name"]
+		} else {
+			in.Name = &name
+		}
+	}
+	if in.Description != nil {
+		description := strings.TrimSpace(*in.Description)
+		if len([]rune(description)) > 200 {
+			fields["description"] = "Keep the description under 200 characters."
+		}
+		in.Description = &description
+	}
+	if len(fields) > 0 {
+		return nil, httpx.ValidationError(fields)
+	}
+	if in.ExpectedVersion == 0 {
+		current, err := s.Get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		in.ExpectedVersion = current.Version
+	}
+
+	group, err = s.repo.UpdateGroup(ctx, id, in.Name, in.Description, in.ExpectedVersion)
+	if errors.Is(err, ErrGroupNameTaken) {
+		return nil, httpx.ValidationError(map[string]string{"name": "A group with this name already exists."})
+	}
+	if errors.Is(err, platformdb.ErrConflict) {
+		return nil, httpx.ErrConflict
+	}
+	if errors.Is(err, platformdb.ErrNotFound) {
+		return nil, httpx.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	httpx.Logger(ctx).Info("group updated", "actor_id", actor.ID, "group_id", id)
+	return group, nil
+}
+
+func (s *Service) Delete(ctx context.Context, actor *domain.User, id string, expectedVersion int64) error {
+	group, err := s.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := s.assertCanManageGroup(ctx, actor, group, domain.PermGroupsDelete); err != nil {
+		return err
+	}
+	if expectedVersion == 0 {
+		expectedVersion = group.Version
+	}
+
+	err = s.repo.DeleteGroup(ctx, id, expectedVersion)
+	if errors.Is(err, platformdb.ErrConflict) {
+		return httpx.ErrConflict
+	}
+	if errors.Is(err, platformdb.ErrNotFound) {
+		return httpx.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	httpx.Logger(ctx).Info("group deleted", "actor_id", actor.ID, "group_id", id)
+	return nil
+}
+
+func (s *Service) Members(ctx context.Context, id string) ([]domain.User, error) {
+	if _, err := s.Get(ctx, id); err != nil {
+		return nil, err
+	}
+	ids, err := s.repo.ListGroupMemberIDs(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.users.Users(ctx, ids)
+}
+
+func (s *Service) AddMember(ctx context.Context, actor *domain.User, groupID, userID string) error {
+	group, err := s.Get(ctx, groupID)
+	if err != nil {
+		return err
+	}
+	if err := s.assertCanManageGroup(ctx, actor, group, domain.PermGroupsMembers); err != nil {
+		return err
+	}
+	if _, err := s.users.Get(ctx, userID); err != nil {
+		if errors.Is(err, httpx.ErrNotFound) {
+			return httpx.ValidationError(map[string]string{"userId": "This account no longer exists."})
+		}
+		return err
+	}
+	if err := s.repo.AddGroupMember(ctx, groupID, userID); err != nil {
+		if errors.Is(err, platformdb.ErrNotFound) {
+			return httpx.ErrNotFound
+		}
+		return err
+	}
+	httpx.Logger(ctx).Info("group member added", "actor_id", actor.ID, "group_id", groupID, "user_id", userID)
+	return nil
+}
+
+func (s *Service) RemoveMember(ctx context.Context, actor *domain.User, groupID, userID string) error {
+	group, err := s.Get(ctx, groupID)
+	if err != nil {
+		return err
+	}
+	if err := s.assertCanManageGroup(ctx, actor, group, domain.PermGroupsMembers); err != nil {
+		return err
+	}
+	if err := s.repo.RemoveGroupMember(ctx, groupID, userID); err != nil {
+		if errors.Is(err, platformdb.ErrNotFound) {
+			return httpx.ErrNotFound
+		}
+		return err
+	}
+	httpx.Logger(ctx).Info("group member removed", "actor_id", actor.ID, "group_id", groupID, "user_id", userID)
+	return nil
+}
+
+func (s *Service) assertCanManageGroups(ctx context.Context, actor *domain.User, permission string) error {
+	return authorization.Require(ctx, s.access, actor, permission)
+}
+
+// assertCanManageGroup is the same question about one group. Its creator decides who is in it —
+// that is the point of ownership here, because membership is what every access rule reads — and an
+// administrator decides for every group, including one whose creator has left (empty).
+func (s *Service) assertCanManageGroup(ctx context.Context, actor *domain.User,
+	group *domain.Group, permission string) error {
+	if group.CreatedBy != "" && group.CreatedBy == actor.ID {
+		return nil
+	}
+	return s.assertCanManageGroups(ctx, actor, permission)
+}
+
+func validateGroupName(raw string) (string, map[string]string) {
+	name := strings.TrimSpace(raw)
+	switch {
+	case name == "":
+		return name, map[string]string{"name": "Name is required."}
+	case len([]rune(name)) > 60:
+		return name, map[string]string{"name": "Keep the name under 60 characters."}
+	}
+	return name, nil
+}
+
+// IsMember is the membership question other modules ask, answered by the module that owns the
+// table rather than by each caller.
+func (s *Service) IsMember(ctx context.Context, groupID, userID string) (bool, error) {
+	return s.repo.IsMember(ctx, groupID, userID)
+}
+
+// MemberGroups is every group this account is in, newest activity first.
+func (s *Service) MemberGroups(ctx context.Context, userID string) ([]domain.Group, error) {
+	return s.repo.MemberGroups(ctx, userID)
+}
+
+// ListForUser is the group picker for somebody who is not a group administrator: the groups they
+// are already in.
+func (s *Service) ListForUser(ctx context.Context, userID, query string, limit int) ([]domain.GroupRef, error) {
+	return s.repo.ListForUser(ctx, userID, query, limit)
+}
+
+// PrincipalsExist says whether every user and group a grant names is real. The users are the
+// accounts module's to answer; the groups are this one's.
+func (s *Service) PrincipalsExist(ctx context.Context, users, groups []string) (bool, error) {
+	haveUsers, err := s.users.CountExisting(ctx, users)
+	if err != nil {
+		return false, err
+	}
+	haveGroups, err := s.repo.CountExisting(ctx, groups)
+	if err != nil {
+		return false, err
+	}
+	return haveUsers == len(users) && haveGroups == len(groups), nil
+}

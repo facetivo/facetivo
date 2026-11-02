@@ -5,52 +5,72 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/facetivo/facetivo/server/internal/auth"
-	"github.com/facetivo/facetivo/server/internal/config"
-	"github.com/facetivo/facetivo/server/internal/httpx"
-	"github.com/facetivo/facetivo/server/internal/service"
+	"github.com/facetivo/facetivo/server/internal/business/connectors"
+	"github.com/facetivo/facetivo/server/internal/business/conversations"
+	"github.com/facetivo/facetivo/server/internal/business/presets"
+
+	"github.com/facetivo/facetivo/server/internal/business/titles"
+
+	"github.com/facetivo/facetivo/server/internal/business/providers"
+
+	"github.com/facetivo/facetivo/server/internal/business/memories"
+	"github.com/facetivo/facetivo/server/internal/business/notes"
+
+	"github.com/facetivo/facetivo/server/internal/business/data"
+
+	"github.com/facetivo/facetivo/server/internal/business/documents"
+
+	"github.com/facetivo/facetivo/server/internal/business/groups"
+
+	"github.com/facetivo/facetivo/server/internal/business/accounts"
+
+	"github.com/facetivo/facetivo/server/internal/business/agents"
+	"github.com/facetivo/facetivo/server/internal/platform/auth"
+	"github.com/facetivo/facetivo/server/internal/platform/config"
+	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
 type API struct {
-	cfg           config.Config
-	users         *service.UserService
-	groups        *service.GroupService
-	roles         *service.RoleService
-	providers     *service.ProviderService
-	datasources   *service.DataSourceService
-	datasets      *service.DatasetService
-	agents        *service.AgentService
-	documents     *service.DocumentService
-	conversations *service.ConversationService
-	presets       *service.PresetService
-	titles        *service.TitleService
-	connectors    *service.IMConnectorService
-	memories      *service.MemoryService
-	notes         *service.NoteService
-	signIn        *service.SignIn
-	session       *auth.Session
-	startedAt     time.Time
+	cfg              config.Config
+	users            *accounts.UserService
+	groups           *groups.Service
+	roles            *accounts.RoleService
+	providers        *providers.Handler
+	dataHandler      *data.Handler
+	agents           *agents.Handler
+	documents        *documents.Handler
+	conversations    *conversations.Service
+	conversationHTTP *conversations.Handler
+	connectors       *connectors.IMConnectorService
+	presets          *presets.Service
+	titles           *titles.Handler
+	memories         *memories.Handler
+	notes            *notes.Handler
+	signIn           *accounts.SignIn
+	session          *auth.Session
+	startedAt        time.Time
 }
 
-func New(cfg config.Config, users *service.UserService, groups *service.GroupService,
-	roles *service.RoleService, providers *service.ProviderService,
-	datasources *service.DataSourceService, datasets *service.DatasetService,
-	agents *service.AgentService, documents *service.DocumentService,
-	conversations *service.ConversationService, presets *service.PresetService,
-	titles *service.TitleService,
-	memories *service.MemoryService, notes *service.NoteService,
-	signIn *service.SignIn, session *auth.Session) *API {
+func New(cfg config.Config, users *accounts.UserService, groups *groups.Service,
+	roles *accounts.RoleService, providers *providers.Handler,
+	dataHandler *data.Handler,
+	agents *agents.Handler, documents *documents.Handler,
+	threads *conversations.Service, presets *presets.Service,
+	titles *titles.Handler,
+	memories *memories.Handler, notes *notes.Handler,
+	signIn *accounts.SignIn, session *auth.Session) *API {
 	return &API{
 		cfg: cfg, users: users, groups: groups, roles: roles, providers: providers,
-		datasources: datasources, datasets: datasets, agents: agents,
+		dataHandler: dataHandler, agents: agents,
 		documents:     documents,
-		conversations: conversations, presets: presets, titles: titles,
+		conversations: threads, conversationHTTP: conversations.NewHandler(threads),
+		presets: presets, titles: titles,
 		memories: memories, notes: notes,
 		signIn: signIn, session: session, startedAt: time.Now(),
 	}
 }
 
-func (a *API) WithConnectors(connectors *service.IMConnectorService) *API {
+func (a *API) WithConnectors(connectors *connectors.IMConnectorService) *API {
 	a.connectors = connectors
 	return a
 }
@@ -119,23 +139,23 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/roles/{roleKey}/members", a.requireAuth(a.handleListRoleMembers))
 	mux.Handle("GET /api/permissions", a.requireAuth(a.handleListPermissions))
 
-	mux.Handle("GET /api/settings/title-model", a.requireAuth(a.handleGetTitleModel))
-	mux.Handle("PUT /api/settings/title-model", a.requireAuth(a.handleSetTitleModel))
+	mux.Handle("GET /api/settings/title-model", a.requireAuth(a.titles.GetTitleModel))
+	mux.Handle("PUT /api/settings/title-model", a.requireAuth(a.titles.SetTitleModel))
 
-	mux.Handle("GET /api/providers", a.requireAuth(a.handleListProviders))
-	mux.Handle("POST /api/providers", a.requireAuth(a.handleCreateProvider))
-	mux.Handle("GET /api/providers/{providerID}", a.requireAuth(a.handleGetProvider))
-	mux.Handle("PATCH /api/providers/{providerID}", a.requireAuth(a.handleUpdateProvider))
-	mux.Handle("DELETE /api/providers/{providerID}", a.requireAuth(a.handleDeleteProvider))
-	mux.Handle("POST /api/providers/{providerID}/models", a.requireAuth(a.handleDiscoverProviderModels))
-	mux.Handle("POST /api/providers/{providerID}/test", a.requireAuth(a.handleTestProvider))
-	mux.Handle("POST /api/providers/discover", a.requireAuth(a.handleDiscoverDraft))
+	mux.Handle("GET /api/providers", a.requireAuth(a.providers.ListProviders))
+	mux.Handle("POST /api/providers", a.requireAuth(a.providers.CreateProvider))
+	mux.Handle("GET /api/providers/{providerID}", a.requireAuth(a.providers.GetProvider))
+	mux.Handle("PATCH /api/providers/{providerID}", a.requireAuth(a.providers.UpdateProvider))
+	mux.Handle("DELETE /api/providers/{providerID}", a.requireAuth(a.providers.DeleteProvider))
+	mux.Handle("POST /api/providers/{providerID}/models", a.requireAuth(a.providers.DiscoverProviderModels))
+	mux.Handle("POST /api/providers/{providerID}/test", a.requireAuth(a.providers.TestProvider))
+	mux.Handle("POST /api/providers/discover", a.requireAuth(a.providers.DiscoverDraft))
 
 	// One person's notes, not a shared workspace: the owner is the caller, never a parameter.
-	mux.Handle("GET /api/memories", a.requireAuth(a.handleListMemories))
-	mux.Handle("POST /api/memories", a.requireAuth(a.handleCreateMemory))
-	mux.Handle("PATCH /api/memories/{memoryID}", a.requireAuth(a.handleUpdateMemory))
-	mux.Handle("DELETE /api/memories/{memoryID}", a.requireAuth(a.handleDeleteMemory))
+	mux.Handle("GET /api/memories", a.requireAuth(a.memories.ListMemories))
+	mux.Handle("POST /api/memories", a.requireAuth(a.memories.CreateMemory))
+	mux.Handle("PATCH /api/memories/{memoryID}", a.requireAuth(a.memories.UpdateMemory))
+	mux.Handle("DELETE /api/memories/{memoryID}", a.requireAuth(a.memories.DeleteMemory))
 
 	// Presets are a workbench idea: written in somebody's own space or their group's, installed into
 	// one conversation's context. No platform permission — who may write is answered by membership.
@@ -145,84 +165,92 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("PATCH /api/presets/{presetID}", a.requireAuth(a.handleUpdatePreset))
 	mux.Handle("DELETE /api/presets/{presetID}", a.requireAuth(a.handleDeletePreset))
 	mux.Handle("GET /api/conversations/{conversationID}/presets",
-		a.requireAuth(a.handleConversationPresets))
+		a.requireAuth(a.conversationHTTP.ConversationPresets))
 	mux.Handle("PUT /api/conversations/{conversationID}/presets/{key}",
-		a.requireAuth(a.handleInstallPreset))
+		a.requireAuth(a.conversationHTTP.InstallPreset))
 	mux.Handle("DELETE /api/conversations/{conversationID}/presets/{key}",
-		a.requireAuth(a.handleDropPreset))
+		a.requireAuth(a.conversationHTTP.DropPreset))
 
-	mux.Handle("GET /api/conversations/{conversationID}/notes", a.requireAuth(a.handleListNotes))
-	mux.Handle("POST /api/conversations/{conversationID}/notes", a.requireAuth(a.handleCreateNote))
-	mux.Handle("DELETE /api/conversations/{conversationID}/notes/{noteID}", a.requireAuth(a.handleDeleteNote))
+	mux.Handle("GET /api/conversations/{conversationID}/notes", a.requireAuth(a.notes.ListNotes))
+	mux.Handle("POST /api/conversations/{conversationID}/notes", a.requireAuth(a.notes.CreateNote))
+	mux.Handle("DELETE /api/conversations/{conversationID}/notes/{noteID}", a.requireAuth(a.notes.DeleteNote))
 
 	// A database this platform can reach but does not own. The connection is opened server-side
 	// and never in the browser, which is why testing one is an endpoint of its own.
-	mux.Handle("GET /api/datasources", a.requireAuth(a.handleListDataSources))
-	mux.Handle("POST /api/datasources", a.requireAuth(a.handleCreateDataSource))
-	mux.Handle("GET /api/datasources/dialects", a.requireAuth(a.handleListDialects))
-	mux.Handle("POST /api/datasources/test", a.requireAuth(a.handleTestDataSourceDraft))
-	mux.Handle("GET /api/datasources/{slug}/tables", a.requireAuth(a.handleListDataSourceTables))
-	mux.Handle("GET /api/datasources/{dataSourceID}", a.requireAuth(a.handleGetDataSource))
-	mux.Handle("PATCH /api/datasources/{dataSourceID}", a.requireAuth(a.handleUpdateDataSource))
-	mux.Handle("DELETE /api/datasources/{dataSourceID}", a.requireAuth(a.handleDeleteDataSource))
-	mux.Handle("POST /api/datasources/{dataSourceID}/test", a.requireAuth(a.handleTestDataSource))
-	mux.Handle("GET /api/datasources/{dataSourceID}/grants", a.requireAuth(a.handleListDataSourceGrants))
-	mux.Handle("PUT /api/datasources/{dataSourceID}/grants", a.requireAuth(a.handleSetDataSourceGrants))
+	mux.Handle("GET /api/datasources", a.requireAuth(a.dataHandler.ListDataSources))
+	mux.Handle("POST /api/datasources", a.requireAuth(a.dataHandler.CreateDataSource))
+	mux.Handle("GET /api/datasources/dialects", a.requireAuth(a.dataHandler.ListDialects))
+	mux.Handle("POST /api/datasources/test", a.requireAuth(a.dataHandler.TestDataSourceDraft))
+	mux.Handle("GET /api/datasources/{slug}/tables", a.requireAuth(a.dataHandler.ListDataSourceTables))
+	mux.Handle("GET /api/datasources/{dataSourceID}", a.requireAuth(a.dataHandler.GetDataSource))
+	mux.Handle("PATCH /api/datasources/{dataSourceID}", a.requireAuth(a.dataHandler.UpdateDataSource))
+	mux.Handle("DELETE /api/datasources/{dataSourceID}", a.requireAuth(a.dataHandler.DeleteDataSource))
+	mux.Handle("POST /api/datasources/{dataSourceID}/test", a.requireAuth(a.dataHandler.TestDataSource))
+	mux.Handle("GET /api/datasources/{dataSourceID}/grants", a.requireAuth(a.dataHandler.ListDataSourceGrants))
+	mux.Handle("PUT /api/datasources/{dataSourceID}/grants", a.requireAuth(a.dataHandler.SetDataSourceGrants))
 
 	// What a table means, rather than where it is: the semantic layer a question is asked through.
-	mux.Handle("GET /api/datasets", a.requireAuth(a.handleListDatasets))
-	mux.Handle("POST /api/datasets", a.requireAuth(a.handleCreateDataset))
-	mux.Handle("POST /api/datasets/suggest", a.requireAuth(a.handleSuggestDataset))
-	mux.Handle("POST /api/datasets/preview", a.requireAuth(a.handlePreviewDataset))
-	mux.Handle("POST /api/datasets/ask", a.requireAuth(a.handleAskDataset))
+	mux.Handle("GET /api/audit/entities", a.requireAuth(a.dataHandler.AuditEntities))
+	mux.Handle("GET /api/audit/queries", a.requireAuth(a.dataHandler.AuditQueries))
+	mux.Handle("GET /api/audit/verify", a.requireAuth(a.dataHandler.VerifyAudit))
+	mux.Handle("GET /api/datasets", a.requireAuth(a.dataHandler.ListDatasets))
+	mux.Handle("POST /api/datasets", a.requireAuth(a.dataHandler.CreateDataset))
+	mux.Handle("POST /api/datasets/suggest", a.requireAuth(a.dataHandler.SuggestDataset))
+	mux.Handle("POST /api/datasets/preview", a.requireAuth(a.dataHandler.PreviewDataset))
+	mux.Handle("POST /api/datasets/ask", a.requireAuth(a.dataHandler.AskDataset))
 	// A drawing reads this: a panel names a dataset by slug, and the names over its columns come
 	// from here rather than from the answer, which only carries the keys.
-	mux.Handle("GET /api/datasets/{slug}/shape", a.requireAuth(a.handleDatasetShape))
-	mux.Handle("GET /api/datasets/{datasetID}", a.requireAuth(a.handleGetDataset))
-	mux.Handle("PATCH /api/datasets/{datasetID}", a.requireAuth(a.handleUpdateDataset))
-	mux.Handle("DELETE /api/datasets/{datasetID}", a.requireAuth(a.handleDeleteDataset))
-	mux.Handle("GET /api/datasets/{datasetID}/grants", a.requireAuth(a.handleListDatasetGrants))
-	mux.Handle("PUT /api/datasets/{datasetID}/grants", a.requireAuth(a.handleSetDatasetGrants))
+	mux.Handle("GET /api/datasets/{slug}/shape", a.requireAuth(a.dataHandler.DatasetShape))
+	mux.Handle("GET /api/datasets/{datasetID}", a.requireAuth(a.dataHandler.GetDataset))
+	mux.Handle("PATCH /api/datasets/{datasetID}", a.requireAuth(a.dataHandler.UpdateDataset))
+	mux.Handle("DELETE /api/datasets/{datasetID}", a.requireAuth(a.dataHandler.DeleteDataset))
+	mux.Handle("GET /api/datasets/{datasetID}/grants", a.requireAuth(a.dataHandler.ListDatasetGrants))
+	mux.Handle("PUT /api/datasets/{datasetID}/grants", a.requireAuth(a.dataHandler.SetDatasetGrants))
 
 	// A saved way of working. An agent belongs to whoever wrote it, and a thread started from one
 	// copies its configuration rather than pointing at it — `docs/agent.md`.
-	mux.Handle("GET /api/tools", a.requireAuth(a.handleListTools))
-	mux.Handle("GET /api/agents", a.requireAuth(a.handleListAgents))
-	mux.Handle("POST /api/agents", a.requireAuth(a.handleCreateAgent))
-	mux.Handle("GET /api/agents/share-targets", a.requireAuth(a.handleAgentShareTargets))
-	mux.Handle("GET /api/agents/{agentID}", a.requireAuth(a.handleGetAgent))
-	mux.Handle("PATCH /api/agents/{agentID}", a.requireAuth(a.handleUpdateAgent))
-	mux.Handle("DELETE /api/agents/{agentID}", a.requireAuth(a.handleDeleteAgent))
-	mux.Handle("GET /api/agents/{agentID}/grants", a.requireAuth(a.handleListAgentGrants))
-	mux.Handle("PUT /api/agents/{agentID}/grants", a.requireAuth(a.handleSetAgentGrants))
+	mux.Handle("GET /api/tools", a.requireAuth(a.agents.ListTools))
+	mux.Handle("GET /api/agents", a.requireAuth(a.agents.ListAgents))
+	mux.Handle("POST /api/agents", a.requireAuth(a.agents.CreateAgent))
+	mux.Handle("GET /api/agents/share-targets", a.requireAuth(a.agents.AgentShareTargets))
+	mux.Handle("GET /api/agents/{agentID}", a.requireAuth(a.agents.GetAgent))
+	mux.Handle("PATCH /api/agents/{agentID}", a.requireAuth(a.agents.UpdateAgent))
+	mux.Handle("DELETE /api/agents/{agentID}", a.requireAuth(a.agents.DeleteAgent))
+	mux.Handle("GET /api/agents/{agentID}/grants", a.requireAuth(a.agents.ListAgentGrants))
+	mux.Handle("PUT /api/agents/{agentID}/grants", a.requireAuth(a.agents.SetAgentGrants))
 
-	mux.Handle("GET /api/documents", a.requireAuth(a.handleListDocuments))
-	mux.Handle("POST /api/documents", a.requireAuth(a.handleCreateDocument))
-	mux.Handle("GET /api/documents/{id}", a.requireAuth(a.handleGetDocument))
+	// Which documents run as written is a setting about a document, a writer or a place — never a
+	// property of the document being read.
+	mux.Handle("GET /api/document-trust", a.requireAuth(a.documents.Trusts))
+	mux.Handle("PUT /api/document-trust", a.requireAuth(a.documents.SetTrust))
+
+	mux.Handle("GET /api/documents", a.requireAuth(a.documents.List))
+	mux.Handle("POST /api/documents", a.requireAuth(a.documents.Create))
+	mux.Handle("GET /api/documents/{id}", a.requireAuth(a.documents.Get))
 	// The text, on its own resource: a page is kilobytes of words beside a few hundred bytes of
 	// metadata, and only the words are worth a conditional request.
-	mux.Handle("GET /api/documents/{id}/body", a.requireAuth(a.handleGetDocumentBody))
-	mux.Handle("GET /api/documents/{id}/draft/body", a.requireAuth(a.handleGetDraftBody))
-	mux.Handle("PATCH /api/documents/{id}", a.requireAuth(a.handleUpdateDocument))
-	mux.Handle("PUT /api/documents/{id}/draft", a.requireAuth(a.handleSaveDraft))
-	mux.Handle("DELETE /api/documents/{id}/draft", a.requireAuth(a.handleDiscardDraft))
-	mux.Handle("POST /api/documents/{id}/move", a.requireAuth(a.handleMoveDocument))
-	mux.Handle("DELETE /api/documents/{id}", a.requireAuth(a.handleDeleteDocument))
+	mux.Handle("GET /api/documents/{id}/body", a.requireAuth(a.documents.GetBody))
+	mux.Handle("GET /api/documents/{id}/draft/body", a.requireAuth(a.documents.GetDraftBody))
+	mux.Handle("PATCH /api/documents/{id}", a.requireAuth(a.documents.Update))
+	mux.Handle("PUT /api/documents/{id}/draft", a.requireAuth(a.documents.SaveDraft))
+	mux.Handle("DELETE /api/documents/{id}/draft", a.requireAuth(a.documents.DiscardDraft))
+	mux.Handle("POST /api/documents/{id}/move", a.requireAuth(a.documents.Move))
+	mux.Handle("DELETE /api/documents/{id}", a.requireAuth(a.documents.Delete))
 
 	mux.Handle("POST /api/agents/{agentID}/conversations",
-		a.requireAuth(a.handleStartAgentConversation))
+		a.requireAuth(a.agents.StartAgentConversation))
 
-	mux.Handle("GET /api/conversations", a.requireAuth(a.handleListConversations))
-	mux.Handle("POST /api/conversations", a.requireAuth(a.handleCreateConversation))
-	mux.Handle("GET /api/conversations/{conversationID}", a.requireAuth(a.handleGetConversation))
-	mux.Handle("PATCH /api/conversations/{conversationID}", a.requireAuth(a.handleUpdateConversation))
-	mux.Handle("DELETE /api/conversations/{conversationID}", a.requireAuth(a.handleDeleteConversation))
-	mux.Handle("GET /api/conversations/{conversationID}/messages", a.requireAuth(a.handleListMessages))
-	mux.Handle("POST /api/conversations/{conversationID}/messages", a.requireAuth(a.handleSendMessage))
-	mux.Handle("POST /api/conversations/{conversationID}/skip", a.requireAuth(a.handleSkipQuestion))
-	mux.Handle("POST /api/conversations/{conversationID}/cancel",
-		a.requireAuth(a.handleCancelConversation))
-	mux.Handle("PUT /api/messages/{messageID}/feedback", a.requireAuth(a.handleRateMessage))
+	mux.Handle("GET /api/conversations", a.requireAuth(a.conversationHTTP.ListConversations))
+	mux.Handle("POST /api/conversations", a.requireAuth(a.conversationHTTP.CreateConversation))
+	mux.Handle("GET /api/conversations/{conversationID}", a.requireAuth(a.conversationHTTP.GetConversation))
+	mux.Handle("PATCH /api/conversations/{conversationID}", a.requireAuth(a.conversationHTTP.UpdateConversation))
+	mux.Handle("DELETE /api/conversations/{conversationID}", a.requireAuth(a.conversationHTTP.DeleteConversation))
+	mux.Handle("POST /api/conversations/{conversationID}/turns", a.requireAuth(a.conversationHTTP.SubmitTurn))
+	mux.Handle("GET /api/conversations/{conversationID}/snapshot", a.requireAuth(a.conversationHTTP.ConversationSnapshot))
+	mux.Handle("GET /api/conversations/{conversationID}/events", a.requireAuth(a.conversationHTTP.ConversationEvents))
+	mux.Handle("POST /api/turns/{turnID}/cancel", a.requireAuth(a.conversationHTTP.CancelTurn))
+	mux.Handle("POST /api/interactions/{interactionID}/respond", a.requireAuth(a.conversationHTTP.RespondInteraction))
+	mux.Handle("PUT /api/messages/{messageID}/feedback", a.requireAuth(a.conversationHTTP.RateMessage))
 
 	mux.Handle("GET /api/groups", a.requireAuth(a.handleListGroups))
 	mux.Handle("POST /api/groups", a.requireAuth(a.handleCreateGroup))

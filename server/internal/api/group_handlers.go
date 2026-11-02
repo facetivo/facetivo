@@ -3,10 +3,10 @@ package api
 import (
 	"net/http"
 
+	"github.com/facetivo/facetivo/server/internal/business/groups"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
-	"github.com/facetivo/facetivo/server/internal/httpx"
-	"github.com/facetivo/facetivo/server/internal/service"
-	"github.com/facetivo/facetivo/server/internal/store"
+	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
 type groupListResponse struct {
@@ -29,11 +29,11 @@ func (a *API) handleListGroups(w http.ResponseWriter, r *http.Request) {
 	if query.Get("mine") == "1" {
 		mine = actorFrom(r.Context()).ID
 	}
-	result, err := a.groups.List(r.Context(), store.GroupListParams{
+	result, err := a.groups.List(r.Context(), groups.ListParams{
 		Query:    query.Get("q"),
 		Mine:     mine,
-		Page:     intQuery(query.Get("page"), 1),
-		PageSize: intQuery(query.Get("pageSize"), 20),
+		Page:     httpx.IntQuery(query.Get("page"), 1),
+		PageSize: httpx.IntQuery(query.Get("pageSize"), 20),
 	})
 	if err != nil {
 		httpx.Fail(w, r, err)
@@ -54,7 +54,7 @@ func (a *API) handleGetGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
-	var body service.CreateGroupInput
+	var body groups.CreateInput
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -68,7 +68,7 @@ func (a *API) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
-	var body service.UpdateGroupInput
+	var body groups.UpdateInput
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -82,7 +82,7 @@ func (a *API) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
-	version := int64(intQuery(r.URL.Query().Get("version"), 0))
+	version := int64(httpx.IntQuery(r.URL.Query().Get("version"), 0))
 	if err := a.groups.Delete(r.Context(), actorFrom(r.Context()), r.PathValue("groupID"), version); err != nil {
 		httpx.Fail(w, r, err)
 		return

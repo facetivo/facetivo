@@ -10,7 +10,7 @@ const TABLE_ROWS = 50
  * A table is the answer's columns under the names a reader should see.
  *
  * The headers come in already resolved: an answer carries keys (`revenue`, `ordered_on`), and
- * turning one into "收入" is three lookups deep — the panel's own label, the dataset column's
+ * turning one into "Revenue" is three lookups deep — the panel's own label, the dataset column's
  * display name, the key itself — which is a decision about the panel rather than about the table.
  */
 export function Table({ answer, headers }: { answer: DatasetAnswer; headers: string[] }) {

@@ -102,7 +102,7 @@ in `standalone`, and an `external` process only ever verifies. See `docs/identit
 
 ## Console
 
-Both apps carry a light/dark theme and an English/中文 switch. Styles and design tokens live in
+Both apps carry a light/dark theme and an English/Chinese switch. Styles and design tokens live in
 `packages/console/src/styles.css`, under the Click UI names the LibreChat admin panel uses
 (`--cui-color-*`, `--cui-radii-sm`, `--z-*`).
 

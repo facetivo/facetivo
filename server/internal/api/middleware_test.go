@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/facetivo/facetivo/server/internal/auth"
-	"github.com/facetivo/facetivo/server/internal/config"
+	"github.com/facetivo/facetivo/server/internal/platform/auth"
+	"github.com/facetivo/facetivo/server/internal/platform/config"
 )
 
 // The carrier decides what a stale token means: a browser that dropped its cookie and a script that

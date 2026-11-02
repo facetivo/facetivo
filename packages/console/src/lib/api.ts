@@ -1,6 +1,7 @@
 import type {
   Agent,
   AgentGrant,
+  AuditEvent,
   AgentPayload,
   AgentShareTargets,
   AuthConfig,
@@ -23,6 +24,7 @@ import type {
   DatasetPreview,
   DatasetAnswer,
   DatasetPayload,
+  DatasetShape,
   DatasourceGrant,
   Dialect,
   Group,
@@ -32,10 +34,11 @@ import type {
   Note,
   Overview,
   Paginated,
-  PendingQuestion,
-  ChatContext,
+  QueryRecord,
   ChatMessage,
   Conversation,
+  ConversationSnapshot,
+  ConversationTurn,
   CreateConversationPayload,
   ProbeResult,
   IMConnector,
@@ -52,7 +55,6 @@ import type {
   TestDataSourcePayload,
   TitleModel,
   ToolInfo,
-  TurnState,
   UpdateDataSourcePayload,
   UpdateGroupPayload,
   UpdateProviderPayload,
@@ -497,6 +499,43 @@ export const api = {
       body: JSON.stringify(question),
     }),
 
+  // The trail of changes to datasets and datasources, newest first. The database keeps the last
+  // thirty days; older rows are in the archive and are not read from here.
+  listAuditEntities: (params: {
+    entityType?: string
+    entityId?: string
+    actorId?: string
+    action?: string
+    from?: string
+    to?: string
+    pageSize?: number
+    offset?: number
+  }) => request<{ items: AuditEvent[] }>(`/audit/entities${toQuery(params)}`),
+
+  // Walks the digest chain: whether the audit still says what it said when it was written.
+  verifyAudit: () =>
+    request<{ intact: boolean; checked?: number; brokenAt?: number; why?: string }>(
+      '/audit/verify',
+    ),
+
+  // The other trail: what the platform ran, how long it took and whether it worked. Separate door,
+  // separate permission, and a much larger population than the changes above.
+  listAuditQueries: (params: {
+    datasetId?: string
+    dataSourceId?: string
+    actorId?: string
+    status?: string
+    from?: string
+    to?: string
+    pageSize?: number
+    offset?: number
+  }) => request<{ items: QueryRecord[] }>(`/audit/queries${toQuery(params)}`),
+
+  // What a drawing reads before it knows what to put over a column: the columns by the name a
+  // question writes, and the display name each carries. The answer only carries keys.
+  datasetShape: (slug: string) =>
+    request<{ dataset: DatasetShape }>(`/datasets/${encodeURIComponent(slug)}/shape`),
+
   // What a dataset form offers instead of asking somebody to type a table name: the schemas this
   // connection has, and the tables inside them.
   dataSourceTables: (slug: string) =>
@@ -597,6 +636,18 @@ export const api = {
   // decides — and a nested reply would have to answer what happens to a page whose parent is gone.
   listDocuments: () => request<{ items: DocumentNode[] }>('/documents'),
 
+  // Which documents run as written without asking: one document as it is, one writer's, one space's.
+  // Kept by the server, so the answer is the same in every browser this person signs in from.
+  documentTrusts: () =>
+    request<{ items: { type: 'user' | 'group' | 'document'; id: string; bodySha256?: string }[] }>(
+      '/document-trust',
+    ),
+  setDocumentTrust: (type: 'user' | 'group' | 'document', id: string, trusted: boolean) =>
+    request<void>('/document-trust', {
+      method: 'PUT',
+      body: JSON.stringify({ type, id, trusted }),
+    }),
+
   // One call, and the polled one: the metadata every few seconds, the text only when its digest
   // moved. See `getDocument` above.
   getDocument,
@@ -674,11 +725,21 @@ export const api = {
   getConversation: (id: string) =>
     request<{ conversation: Conversation }>(`/conversations/${id}`),
 
-  // A stop is a request against the conversation, not against the socket: the writer
-  // may be in another process, and the browser has no id for a reply that has not
-  // started yet. The stream itself ends once the writer notices.
-  cancelConversation: (id: string) =>
-    request<void>(`/conversations/${id}/cancel`, { method: 'POST' }),
+  conversationSnapshot: (id: string) =>
+    request<ConversationSnapshot>(`/conversations/${encodeURIComponent(id)}/snapshot`),
+
+  submitConversationTurn: (id: string, payload: { clientMessageId: string; content: string }) =>
+    request<{ turn: ConversationTurn; message: ChatMessage }>(`/conversations/${encodeURIComponent(id)}/turns`, {
+      method: 'POST', body: JSON.stringify(payload),
+    }),
+
+  cancelTurn: (id: string) =>
+    request<{ turn: ConversationTurn }>(`/turns/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+
+  respondInteraction: (id: string, payload: { requestId: string; expectedVersion: number; action: 'answer' | 'skip'; content?: string }) =>
+    request<{ turn: ConversationTurn }>(`/interactions/${encodeURIComponent(id)}/respond`, {
+      method: 'POST', body: JSON.stringify(payload),
+    }),
 
   createConversation: (payload: CreateConversationPayload) =>
     request<{ conversation: Conversation }>('/conversations', {
@@ -694,14 +755,6 @@ export const api = {
 
   deleteConversation: (id: string, version: number) =>
     request<void>(`/conversations/${id}${toQuery({ version })}`, { method: 'DELETE' }),
-
-  listMessages: (id: string) =>
-    request<{
-      items: ChatMessage[]
-      pending: PendingQuestion | null
-      context: ChatContext
-      turn: TurnState
-    }>(`/conversations/${id}/messages`),
 
   // 1 up, -1 down, 0 withdrawn. The response is empty: the page already drew the choice.
   rateMessage: (id: string, rating: number) =>

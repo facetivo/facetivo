@@ -123,10 +123,12 @@ const (
 	PermDataSourcesUpdate = "data:datasources:update"
 	PermDataSourcesDelete = "data:datasources:delete"
 	PermDataSourcesTest   = "data:datasources:test"
+	PermDataSourcesQuery  = "data:datasources:query"
 
 	PermDatasetsCreate = "data:datasets:create"
 	PermDatasetsUpdate = "data:datasets:update"
 	PermDatasetsDelete = "data:datasets:delete"
+	PermDatasetsQuery  = "data:datasets:query"
 )
 
 type Overview struct {

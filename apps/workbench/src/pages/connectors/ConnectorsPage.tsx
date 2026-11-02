@@ -105,7 +105,7 @@ export function ConnectorsPage() {
   }
   const select = (id: string) => navigate(space.href(`/connectors/${encodeURIComponent(id)}`))
 
-  return <WorkPane label={t('connector.title')} open={open} onOpenChange={setOpen}
+  return <WorkPane label={t('connector.title')} listHref={space.href('/connectors')} open={open} onOpenChange={setOpen}
     head={<h1 className="wb-page-title">{t('connector.title')}</h1>}
     panel={<>
       <PanelBar label={t('connector.title')} count={connectors.data?.items.length}

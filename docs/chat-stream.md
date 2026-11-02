@@ -1,378 +1,194 @@
-# Chat stream protocol v1
+# Chat conversation protocol v2
 
-The contract for one workbench turn: the browser posts a message, the server streams
-the reply back. Server side lives in `server/internal/api/conversation_handlers.go`
-(`streamTurn`, which both entry points share); client side in
-`apps/workbench/src/stream.ts`.
+v2 separates execution commands from read subscriptions: POST accepts work, a background executor runs it, and the browser projects the same persistent state through a snapshot + replayable SSE. An HTTP request or page exit no longer determines a turn's lifecycle. This document describes the current implementation, without carrying forward v1's POST stream, `done/error/awaiting` terminal frames, or disconnect-to-cancel semantics.
 
-## 1. Principles
+## 1. Entities and lifecycle
 
-1. **The server is the only writer.** The browser stores no messages; it renders
-   events, and replaces its own concatenation with the stored message when `done`
-   arrives.
-2. **One terminal event per request.** Either `done` or `error` — never both, and
-   never anything after it.
-3. **What the wire showed, the database holds.** Any text already sent to the browser
-   must be readable from `GET /api/conversations/{id}/messages` after the connection
-   drops, or a page refresh is silent data loss.
-4. **The event name is the semantics.** No `type` field inside `data`; two
-   definitions of the same thing drift.
+- **Conversation** is a private thread owned by its creator; `groupId` only determines the workspace and accessible tools, not conversation sharing among group members. All reads and control commands verify `createdBy == actor.ID`; access by anyone else is treated as 404.
+- **Turn** is one user submission and its subsequent model/tool steps, not an HTTP request or a single assistant message.
+- **Message** is a stored piece of the transcript: a user's input, assistant text, reasoning, a tool request, or a tool result. These use the roles `user`, `assistant`, `reasoning`, `tool_call`, and `tool_result`. One turn can contain several messages. `seq` orders those messages within the conversation; the event cursor instead orders updates, so one message can receive several events without changing its `seq`.
+- **Tool** is one backend call; its status is `pending | ok | failed | awaiting_input | cancelled | interrupted`. An `ask_user` call awaiting an answer is also an interaction, whose ID is the tool call ID.
 
-## 2. Transport
-
+```text
+queued → running → completed | failed | cancelled | interrupted
+             └→ waiting → queued → running …
+queued / waiting → cancelled
 ```
-POST /api/conversations/{conversationId}/messages
-Content-Type: application/json
+
+`queued/running/waiting` are all active states; a conversation can have only one active turn. `waiting` releases the worker/lease but retains the conversation's active constraint. `completed/failed/cancelled/interrupted` are terminal states; replaying a request or reconnecting does not execute the turn again.
+
+Public Turn fields: `id, conversationId, userMessageId, clientMessageId, status, stepIndex, version, createdAt, updatedAt`, with optional `cancelRequestedAt, errorCode, errorMessage`. A new turn starts with `stepIndex = 0`, incremented before each model step begins; answering an interaction preserves this counter and the 1000-step budget.
+
+Message `status = streaming | complete | partial` is independent of Turn status; a step's messages being `complete` does not mean the entire turn has ended. New messages may include `turnId/stepIndex`; these fields are not fabricated for old history that lacks them.
+
+## 2. HTTP commands and reads
+
+All paths in the table below have the `/api` prefix; POST uses JSON and returns ordinary JSON, not SSE.
+
+| Method and path | Request | Success response |
+| --- | --- | --- |
+| `POST /conversations/{conversationId}/turns` | `{clientMessageId, content}` | **202** `{turn, message}`; `message` is the stored user row |
+| `GET /conversations/{conversationId}/snapshot` | None | **200** `{conversation, items, tools, turn, pending, context, cursor}` |
+| `GET /conversations/{conversationId}/events?after={cursor}` | None; `Last-Event-ID` is also supported | **200** continuous SSE |
+| `POST /turns/{turnId}/cancel` | None | **202** `{turn}`, acknowledging the cancellation request without guaranteeing execution has already stopped |
+| `POST /interactions/{interactionId}/respond` | `{requestId, expectedVersion, action, content?}` | **202** `{turn}`, resuming the same turn as `queued` |
+| `PUT /messages/{messageId}/feedback` | `{rating: -1 \| 0 \| 1}` | **204**; 0 withdraws the rating |
+
+`clientMessageId/requestId` must be nonempty and at most **200 bytes**; the browser generates UUIDs, but the server does not require UUID format. `content` must contain non-whitespace text; `answer` requires non-whitespace `content`, while `skip` does not accept `content` (the current decoder treats `null` as omitted). The service layer limits text to **1 MiB**, and the HTTP JSON decoder reads only the first **1 MiB** of the entire body, so JSON overhead also counts toward the limit; unknown fields return 422.
+
+The turn-creation transaction writes only the Turn + user message, without reserving a visible empty answer; separate assistant/reasoning segments are opened when the background model produces output. A tool-only step may leave an empty assistant storage row, which the UI does not render as an answer.
+
+Implementation: `server/internal/api/router.go:208`, `server/internal/api/turn_handlers.go:15`, `server/internal/service/turns.go:52`.
+
+## 3. Snapshot as a consistent read baseline
+
+Snapshot reads the conversation, messages, tools, latest turn, pending, context, and cursor in a single **read-only repeatable-read** transaction, preventing messages and the cursor from representing different points in time.
+
+- `items` returns all messages ordered by `seq`, **including the persisted prefix of streaming rows**: `messages.content + message_chunks concatenated by chunk.seq`. Text still in process buffers is not included in the snapshot.
+- `turn` is the latest Turn object, which may already be terminal; it is `null` only when no v2 turn exists, not v1's `idle/running/parked` string.
+- `pending` is `null` when there is no question; otherwise it is `{id, version, turnId, question, options?: [{label, description?}], multiple?}`. `version` is the interaction/tool version, not turn.version.
+- `tools` provides call identity, `name/arguments`, status, version, and timestamps; v2 `items` no longer duplicates `call.arguments`.
+- `context` is `{window, used, system, tools, conversation, measured}`. `used` comes from the actual `promptTokens` of the most recent assistant/reasoning message; the three components are estimates apportioned by character count, not exact tokenizer results. Without usage data, `measured=false`.
+- Message metadata preserves `provider, modelId, reasoningEffort, contextWindow, usage, feedback, version, createdAt`; `usage` is `{promptTokens, completionTokens, cachedTokens, cacheWriteTokens}`, with cache-read tokens being a subset of prompt tokens.
+- `ReasoningSignature` is used only by the server to continue model calls; snapshots, events, and public Message JSON never return the signature. Turn actor/locale/lease tokens are not public either; authentication or provider credentials are not protocol fields.
+
+Load the snapshot first, then subscribe to events using its cursor; new commits between the two HTTP requests remain replayable, with no message-loss window between snapshot and subscription.
+
+Implementation: `server/internal/service/turns.go:75`, `server/internal/store/turn_store.go:142`, `server/internal/store/turn_store.go:567`.
+
+## 4. SSE and replay
+
+```text
+GET /api/conversations/{conversationId}/events?after=41
 Accept: text/event-stream
 
-{"content": "hello", "clientMessageId": "9f1c…"}
-```
-
-Response:
-
-```
-HTTP/1.1 200 OK
+HTTP 200
 Content-Type: text/event-stream
 Cache-Control: no-cache
-Connection: keep-alive
 X-Accel-Buffering: no
-```
 
-- POST + SSE rather than `EventSource`: `EventSource` cannot send a body, and cannot
-  set `Accept-Language`. The browser uses `fetch` + `response.body.getReader()`.
-- `X-Accel-Buffering: no` disables nginx's response buffering; without it deltas are
-  collected into one delivery.
-- Once the headers are out, **every failure must be an `error` event**. HTTP status
-  codes are only for a stream that never started (§9).
-- The response is not compressed. The missing `Content-Encoding` is deliberate:
-  compression buffers would swallow the framing.
+id: 42
+data: {"cursor":42,"conversationId":"c1","type":"message.delta","messageId":"m1","text":"suffix"}
 
-## 3. Framing
-
-A subset of W3C SSE:
+: keep-alive
 
 ```
-event: <name>\n
-data: <single-line JSON>\n
-\n
-```
 
-- `data` is always **one line** of JSON. Multi-line `data:` joining is not used and
-  clients need not implement it.
-- `id:` is not sent, but clients must tolerate it (ignore unknown fields).
-- A comment frame `: keep-alive` is the heartbeat and **is not an event**; clients must skip
-  every line starting with `:`. The server writes one every 15 seconds while a turn is open,
-  because a reverse proxy idles a connection out around 60 seconds and a model that is
-  thinking says nothing for longer than that.
+- Only `id:` and single-line JSON `data:` are sent; **no `event:` is sent**. Semantics are expressed solely by the JSON `type`. `id` matches `data.cursor`.
+- The cursor is a persistent, consecutively increasing integer within a conversation; reads strictly select `cursor > after`. `Last-Event-ID`, when present, takes precedence over query `after`; if neither is present, replay starts from 0. Invalid/negative cursors return 422.
+- Each query returns at most **256** events in ascending cursor order; the HTTP handler queries and flushes every **250ms**. A `: keep-alive` comment is sent every **15s**; it is not an event and consumes no cursor. Each write sets a **10s** deadline.
+- The stream belongs to a conversation, not a turn: waiting and terminal states **do not close the subscription**, and subsequent turns continue on the same stream. There are no v1 `done/error/awaiting` or separate `usage/step/compacting/compacted/title` wire events.
 
-## 4. Events
+Every event contains `{cursor, conversationId, type}` and exactly one of the following payloads:
 
-Sent today:
+| `type` | payload | Client behavior |
+| --- | --- | --- |
+| `message.upsert` | `{message}` | Insert or fully replace by persistent message ID, including final content/status/usage |
+| `message.delta` | `{messageId, text}` | Append the committed prefix to the corresponding message content; reasoning uses this event too, with the role on the message |
+| `tool.upsert` | `{tool}` | Update call status and associations by tool ID, without producing an assistant answer |
+| `turn.upsert` | `{turn}` | Update execution lifecycle, step, and cancellation state |
+| `conversation.upsert` | `{conversation}` | Update title and configuration metadata |
+| `context.upsert` | `{context}` | Update context usage |
 
-| event | data | count | meaning |
-| --- | --- | --- | --- |
-| `delta` | `{text}` | 0..n | Text increment. `text` is non-empty; the client appends it |
-| `reasoning` | `{text}` | 0..n | The working-out a thinking model keeps on its own channel. Not part of the answer: a client that does not know this event must not append it to `delta` |
-| `step` | `{index}` | 0..n | A new model call inside the same turn. Each step has its own working-out, stored on its own row; a client that is not told where one ends renders two thoughts as one block. Sent before the step's first event |
-| `compacting` | `{}` | 0..n | A compaction is about to spend a model call replacing the older part of the conversation. Sent before that call, not after: it is the only warning the reader gets that the pause has a reason |
-| `compacted` | `{…message}` or `null` | 0..n | The summary row, written; `null` if the attempt was abandoned. Same shape as an item from `GET /messages`, with `replacesThrough` and a `user` role. A client draws the seam from this row instead of refetching |
-| `awaiting` | `{…message}` or `null` | 0..1 | **Not a failure and not an ending**: the run is parked on a question, and the next message resumes it. Terminal for this request, not for the turn |
-| `done` | `{…message}` | 1 | Terminal. `message` is the stored assistant row (same shape as an item from `GET /messages`) |
-| `error` | `{code, message, retryable}` | 1 | Terminal. `message` is for humans, `code` is from §8 |
+A segment's initial `message.upsert` precedes its deltas; the closing upsert **replaces** content with the same ID instead of appending again to the locally concatenated result. Completing a step/message does not require clearing the UI or refetching the transcript.
 
-A request ends with exactly one of `done`, `error`, `awaiting`.
+A cursor beyond the latest position or a gap in the replay sequence returns **409 `resync_required`**; the client keeps the displayed prefix, reloads the snapshot, and resumes subscribing. Duplicate/old cursors do not append again. The event table is currently retained with the conversation, with **no automatic trimming**; retention, trimming, and history invalidation strategies remain future policy, with no existing TTL claimed.
 
-`compacting` and `compacted` are not part of the answer and not its boundaries: they can arrive
-before the first `delta` — that is the common case, since the check runs before every step — or
-between two of them, when a mid-turn compaction makes room for a later step. A client that
-ignores both loses nothing but the explanation for the wait; the summary still reaches it with
-the next read.
+Before opening the stream, the server completes authentication, conversation ownership, cursor/initial replay, and Flusher checks; failures use the ordinary HTTP error envelope. DB/write errors after opening the stream end the connection rather than injecting a v1 `error` frame; execution failures are expressed through persistent `turn.upsert` events. The browser must check HTTP status/errors first, then verify `Content-Type` and the body, rather than treating 401/403 JSON as SSE.
 
-`reasoning` frames arrive before and between `delta` ones, and follow the same rule the text
-does: buffered on the same cadence, written to `message_chunks` with `kind = 'reasoning'`, and
-only then sent. A reader who is watching sees the model think; a reader who arrives later reads
-it back from `done.message.reasoning`. A run killed mid-thought now keeps both halves — the
-sweeper reassembles them by kind.
+Implementation: `server/internal/api/turn_handlers.go:57`, `server/internal/store/turn_store.go:530`, `apps/workbench/src/stream.ts:6`.
 
-Designed, not sent yet — a client must not depend on these today:
+## 5. Persistence, execution, and fencing
 
-| event | data | count | meaning |
-| --- | --- | --- | --- |
-| `message.start` | `{messageId, conversationId, role, modelId, …}` | 1 | First frame, carrying the reply's final id. Today the id first appears in `done` |
-| `usage` | `{promptTokens, completionTokens, totalTokens}` | 0..1 | The turn's tokens. Today they are stored on the reply row instead, and read back with it |
+1. Business mutations and events are persisted in **the same PostgreSQL transaction**: triggers allocate the conversation cursor and write `conversation_events`; SSE reads only committed events. Deltas must **persist then emit**: text visible in the browser is already readable in the DB.
+2. Text is written in chunk batches at **2048 bytes** or when a delta callback observes that **250ms** have elapsed since the last flush; role switches and step completion also flush. This is neither a frame per token nor a separate timer guaranteed to flush every 250ms without tokens. Closing a segment consolidates its content into the Message and deletes the chunks; persistent events remain replayable.
+3. PostgreSQL's `(conversation_id, client_message_id)` unique constraint guarantees submission idempotency; an active partial unique index guarantees at most one `queued/running/waiting` turn per conversation. This does not rely solely on frontend buttons or in-process locks.
+4. Each API process starts an executor with at most **4** concurrent workers, claiming `queued` turns on a **250ms** tick using PostgreSQL `FOR UPDATE … SKIP LOCKED`. No external broker, sticky session, or online browser is required.
+5. Claiming generates a new lease token valid for **30s**; workers send a heartbeat every **500ms** to renew the lease to 30s into the future and read the cancellation flag. **30s is the lease duration, not the heartbeat interval**. Writer transactions and DB triggers check running status, the token, an unexpired lease, and immutable associations; an old writer that loses its lease cannot continue writing message/chunk/tool data or performing server-side fenced effects.
+6. The executor checks expired running turns and marks them `interrupted/lease_expired`, preserves persistent prefixes as `partial`, settles unfinished tools, and releases the active constraint; it **does not requeue or automatically re-execute** unknown side effects. Process shutdown uses `interrupted/process_stopped`; HTTP/SSE disconnection does not take this path.
 
-`reasoning` used to be on this list. It is sent now, as its own event name — never as a
-variant of `delta`, because it is not what the model said.
+v2 has a single authoritative copy of call parameters in `tool_calls.name/arguments`; a `tool_call` message records the call position and `toolCallId` (equal to row.id), with empty content. A terminal tool result is stored in exactly one `tool_result` message, with a unique constraint preventing two results for the same call; for new turns, the tool `result` column holds only pending interaction payloads, not a duplicate of terminal text. Old history is read from legacy data.
 
-## 5. Ordering and invariants
+Terminal `tools[]` and `tool.upsert.tool` contain only `resultMessageId`, without duplicating the `result` body; the result body exists only in the `content` of the `tool_result` Message. The frontend associates results through that reference when projecting the display, rather than storing another copy in conversation state. The `result` of `awaiting_input` is an unsettled interaction payload and is still returned with the tool; the server can read complete tool results when constructing model requests.
 
-```
-(compacting? compacted?)*
-delta* (reasoning* delta* | compacting* compacted*)*
-  └─ done | error | awaiting
-```
+Events are a replayable UI mutation log, **not full event sourcing**: entity tables remain authoritative, old history is not backfilled into events, and changes such as feedback do not all emit events; replay cannot restore model checkpoints or automatically redo tools. Single-copy result storage does not imply exactly-once external side effects.
 
-- The terminal — `done`, `error`, or `awaiting` — is the last frame, exactly once.
-- The concatenation of `delta.text` equals `done.message.content`, **unless** the
-  reply was interrupted (§7); then `done.message.status` is `partial`.
-- An empty reply is still a success: zero `delta`, one `done`, `message.content` is
-  the empty string.
-- `compacting` and `compacted` always come in that order, and nothing is asked of the model
-  between them: the pair is the cost of the summary. `compacted` carries `null` when the
-  summary could not be written — the attempt is over either way, and a client that only clears
-  its own "working" state on a row would leave the label up for the rest of the turn.
-- Until `message.start` exists, the client has no id for a reply until it ends: that is why
-  cancelling is conversation-scoped (§7).
+Implementation: `server/internal/db/migrations/20261031110000_conversation_turns.sql:21`, `server/internal/store/turn_store.go:236`, `server/internal/service/turns.go:171`, `server/internal/store/tool_store.go:83`.
 
-## 6. Persistence
+## 6. Control commands and idempotency
 
-This is the part that is easiest to get wrong and most needs to be pinned down.
+### Submission
 
-`messages.seq` is the **conversation's offset**, like a broker offset: a thread's
-turns are numbered 1, 2, 3 and reads are always `ORDER BY seq`. Two rows created
-within the same second therefore do not sort by uuid.
+The same `(conversationId, clientMessageId)` and identical original `content` replay the existing turn + user message, without appending messages or executing again; the response contains **the latest turn status at that time**, not necessarily queued. The same key with different content returns **409 `turn_conflict`**; another key encountering an active turn also returns 409. Do not identify requests by text equality or automatically generate a new key after a network failure.
 
-| Stage | What the database holds |
+### Cancellation
+
+Cancellation explicitly targets `turnId`. A queued/waiting turn can be cancelled directly within the command transaction; for a running turn, `cancelRequestedAt` is recorded first, with worker/model cancellation checks on a nominal **500ms** interval (not a stop SLA that includes DB/upstream latency). 202 means only that the request was accepted; the UI waits for subsequent upserts to settle the state. Cancellation must not be implemented by closing the SSE socket. Repeated cancellation or cancellation of a terminal turn is a side-effect-free acknowledgement.
+
+Already emitted content is retained, with unfinished segments marked `partial/user_cancelled`; pending/awaiting_input tools are settled as cancelled, with error result messages written. When no answer exists to preserve before the first token, the user message and cancelled turn are still retained, without fabricating an empty answer or clearing history.
+
+### Answering an interaction
+
+`action = answer | skip`; `expectedVersion` uses the snapshot.pending/tool version. Only `ask_user` calls in `awaiting_input` whose Turn is waiting and has not been cancelled are allowed. The transaction writes one `tool_result` (answer uses the original content; skip uses `{"skipped":true}`), sets the tool to ok, and resumes **the same turn** as queued, preserving stepIndex.
+
+An identical `requestId` + complete body (including expectedVersion/action/content) for the same interaction replays **the originally saved response turn**; a different body, another requestId, an old version, or a cancelled/already handled interaction returns 409. Retrying the original request must not change the choice, body, or key; interactions are not answered through ordinary new user messages or assistant-ui `addResult`.
+
+Implementation: `server/internal/store/turn_store.go:184`, `server/internal/store/turn_store.go:354`, `server/internal/store/turn_store.go:441`.
+
+## 7. assistant-ui projection and local state
+
+Workbench pins `@assistant-ui/react` to **0.15.32**, using `useExternalStoreRuntime` (ExternalStoreRuntime) with `AssistantRuntimeProvider`, `ThreadPrimitive`, `MessagePrimitive`, and `ComposerPrimitive`. It **does not use assistant-ui Cloud or execute models or tools in the browser**, register tool `execute`, or write backend results through UI `addResult`.
+
+- The `ConversationStore` reducer is the sole conversation projection, handling snapshots, SSE, optimistic user rows, and command ACKs. React Query manages only conversation navigation/other resources, not a second source of message truth.
+- Valid new events must have consecutive cursors; duplicate cursors, events from other conversations, and old versions do not overwrite current facts. ACKs are matched by `clientMessageId/userMessageId`; a late queued ACK cannot regress an already received terminal state or overwrite a newer turn.
+- Each persistent reasoning/text row retains its own order and step, rather than concatenating multi-step tool answers into one paragraph. Part IDs use `messageId:text/reasoning`; tools are synthesized by call ID into stable `tool:{callId}` IDs, and results are not rendered again as another assistant answer.
+- The waiting state displays structured questions, single/multiple selection, free text, and skip; old pending data without a valid version/turnId is read-only and does not call the new respond endpoint. General approval for sensitive operations is outside the current interaction capabilities.
+- Terminal states are updated in place through complete message/tool/turn upserts, retaining prefixes and existing history, **not by clearing and then refetching**. Snapshots are reloaded only on paths such as initial entry, synchronization errors/disconnection, or explicit reconnection.
+- Connection state is independent as `loading/connected/reconnecting/disconnected`, and request errors are also independent of execution/connection state. Automatic reconnection uses bounded **500/1500/4000/8000ms** backoff; only consuming a genuinely new cursor or receiving a keep-alive resets the budget, not opening a connection or replaying duplicates. 401/403/404 stop automatic retries; users can reconnect manually. Subscriptions never automatically POST.
+- Unconfirmed submissions/answers retain their original key and body in sessionStorage, isolated by account, workspace, and conversation, for explicit retry; they are temporary request state, not another server transcript. Switching conversations/unmounting only unsubscribes, without cancelling the turn.
+- Page headers use the same left-hand list control. Conversation history is a page-owned left column, like document, preset, and agent lists, not a right-hand drawer. On mobile, `/history` shows the list and the conversation address shows the content; the 52px sidebar remains visible. A new conversation still lives at the space's root address. Preset creation uses `?create=1`; unsaved preset and agent editors block route changes, including browser Back, until the reader confirms or cancels. The router provides this guard rather than a separate sidebar-only interception.
+- `metadata.custom.sourceId/source` preserves the real source Message. `ActionBarPrimitive.Copy` and `ExportMarkdown` operate on its text part, preserving source Markdown and excluding reasoning. `ActionBarMorePrimitive` provides the accessible overflow menu. Feedback keeps the existing source-ID API path, including repeat-click withdrawal and failure rollback; the library's local feedback overlay is not substituted for persistence. Only the last non-active, nonempty, complete assistant reply displays the answer action row; summary/reasoning/tool content is not a ratable answer. User messages have separate copy and populate-again actions.
+- `ThreadPrimitive.Suggestions` with `SuggestionPrimitive.Trigger/Title` displays only configured starters for an empty conversation. There are no fixed generic follow-up buttons. These populate the composer for editing and never automatically submit. Composer subscriptions keep draft storage synchronized with primitive actions.
+- `ask_user` uses a dedicated answer form, not the next-message composer. Single and multiple selections require explicit confirmation; a custom answer is always available. Question drafts are scoped to account, space, turn, call ID and version. The normal composer draft stays untouched while the form is open. Submitting, unconfirmed and rejected states are distinct; an unconfirmed request displays the frozen original answer and can only retry the same request. Replays also validate the turn ID, and cancellation disables answer controls. Accepted answers remain visible in the persisted tool result.
+- `MessagePartPrimitive.InProgress` drives activity markers from real part status. New output blocks enter briefly without artificial token delays; reasoning collapses smoothly, executing tools show activity, and waiting questions do not spin. Connection loss pauses stream animation; reduced-motion preferences disable it. No empty assistant message is fabricated to host an indicator.
+- `SelectionToolbarPrimitive.Quote` and the answer menu can quote text into `ComposerPrimitive.Quote/QuoteText/QuoteDismiss`. Submission converts the quote into Markdown blockquote text in the existing `content` field, so it reaches the model and persists without a new endpoint or a claimed server-side reply relation. Quote state is local to the current composer. These controls are unavailable during active execution.
+- `replacesThrough` is projected separately as a summary boundary, without fabricating a user turn. `documentId/artifact.ref` in tool results can open existing artifact panels, with workspace verification; this does not imply support for an attachment protocol or incremental artifact events.
+
+Implementation: `apps/workbench/package.json:14`, `apps/workbench/src/pages/chat/ChatPage.tsx:315`, `apps/workbench/src/pages/chat/conversationStore.ts:102`, `apps/workbench/src/pages/chat/conversationProjection.ts:84`, `apps/workbench/src/pages/chat/ConversationThread.tsx:62`.
+
+## 8. Error boundaries
+
+Failures before opening the stream and command failures uniformly return `{"error":{"code":"…","message":"…","fields":{…}}}`, with optional `fields`. Do not conflate successful HTTP acceptance, connection health, and successful Turn execution.
+
+| Condition | HTTP / representation |
 | --- | --- |
-| Request received, before the upstream call | One transaction: allocate two offsets, insert the user row, insert an assistant placeholder with `status = 'streaming'` and empty content. That id is what `message.start` will carry |
-| While streaming | Every 250ms or 2KB, what has been received becomes one `message_chunks(message_id, seq, kind)` row — `kind` is `text` or `reasoning`. A dropped connection loses at most one flush window |
-| `done` | Compaction: one UPDATE writes the text and `status = 'complete'`, and the same transaction deletes that message's chunks. `done` carries this row |
-| Error after output | Same compaction, but `status = 'partial'` and `error_code` records why; `error` is sent instead of `done` |
-| Error before any delta | The placeholder is deleted (chunks cascade), and only `error` is sent |
-| The writing process dies | The row stays `streaming` and its chunks stay behind. A sweeper runs every 30 seconds over rows whose last flush is older than 2 minutes: it assembles both kinds into `partial` (`error_code = 'stream_aborted'`), and only deletes the row when neither half arrived |
+| Missing/invalid authentication | 401 `unauthorized` |
+| Rejected at the authentication entry point or required initial password change | 403, such as `forbidden/password_change_required` |
+| Missing conversation/turn/interaction or a conversation not owned by the actor | 404 `not_found` |
+| Invalid JSON, content, key, action/version, or cursor format | 422 `validation_failed` |
+| Different idempotency body, active turn conflict, or interaction CAS/state conflict | 409 `turn_conflict` |
+| Cursor ahead of the latest position or a replay gap | 409 `resync_required`, reload the snapshot |
+| Changing runtime configuration such as model, window, or prompts during an active turn | 409 `conflict` |
+| Legacy `POST /conversations/{id}/messages` or `/skip` | 409 `turn_protocol_required` (after ownership/required JSON validation) |
+| No Flusher / internal read failure | 500 `stream_unsupported/internal_error`, without sending SSE headers first |
 
-Readers never see `streaming` rows: `GET /messages` filters them out, so another tab
-never shows a reply whose text does not exist yet.
+Execution errors are stored in Turn `errorCode/errorMessage` and returned through `turn.upsert`; there is no v1 `retryable` field or one terminal error frame per request. Common codes: `upstream_unavailable`, `upstream_auth`, `upstream_rate_limited`, `upstream_rejected`, `upstream_stalled`, `tool_budget`; cancellation uses `user_cancelled`, and lease/process interruption uses `lease_expired/process_stopped`. Ordinary tool failures record tool failed + result, and the model may continue, **without necessarily failing the turn**. No retry strategy may unilaterally re-execute a terminal turn.
 
-**The database is the authority, and the wire follows it.** A `delta` is emitted only
-after the flush that stored it, and carries exactly the text that flush wrote — the
-browser can never show a character the database does not already hold. The visible
-consequence: `delta` granularity is the flush window (250ms / 2KB), not the provider's
-token rate, so one event may carry several upstream tokens. A reader landing on the
-transcript between two flushes sees the same prefix the browser has.
+Implementation: `server/internal/httpx/respond.go:45`, `server/internal/api/middleware.go:31`, `server/internal/service/turns.go:37`, `server/internal/service/conversations.go:413`.
 
-**Why compaction can be asynchronous**: on the normal path the text is still in the
-writer's memory, so one UPDATE is enough — no need to read the chunks back. The only
-case that needs assembling is a writer that is gone, and nobody is waiting on that
-result, so the sweeper does it on its own clock.
+## 9. Upgrade and capability boundaries
 
-**Concurrency**: `messages.version` is the optimistic lock. Compaction is
-`UPDATE … WHERE id = $1 AND version = $2 AND status = 'streaming'`; losing it means
-somebody else finished the turn, and the writer reads that row instead of overwriting
-it. The chunk primary key `(message_id, seq)` is the second gate: a second writer
-numbering from the same offset collides immediately instead of interleaving its text
-into the same reply.
+**Stop all old writer/API processes first, then apply `20261031110000_conversation_turns.sql` and start v2**; the migration is not a compatibility layer for running old and new writers in parallel. Old streaming/awaiting messages retain their persisted prefixes and become partial; old pending/awaiting tools become interrupted, with an interruption result added where missing. Old history is not backfilled with fabricated Turn/step data and does not resume automatically.
 
-## 7. Interruption and cancellation
+Legacy `GET /messages` preserves the five roles, call display, and reads of `pending/context/turn` (the old string), but still excludes streaming rows and is not a v2 consistent snapshot. The old conversation-scoped `/cancel` retains a **204** compatibility endpoint; the new UI uses only turn-scoped cancellation. Deprecated write endpoints no longer execute the v1 stream.
 
-There are two different endings, and they are recorded differently.
+Conversation group sharing, attachments/branches, multiple candidates, model checkpoint recovery, browser tool execution, and general approval for sensitive operations are not currently supported; the only current interaction is structured `ask_user` answers/skip. Event retention/trimming strategies remain to be defined, and event replay is not claimed to provide full event sourcing.
 
-**The reader stops the reply.** The browser calls
+## 10. Verification entry points
 
-```
-POST /api/conversations/{conversationId}/cancel   → 204
-```
-
-which sets `messages.cancel_requested_at` on whatever is being written in that
-conversation. The writer polls that column every 500ms — including while the model has
-not produced a token yet, when no flush would ever look — and cancels its upstream call
-when it sees it. A closed socket is *not* the signal: a proxy can keep one alive, and
-once reads become polling there is no connection to close at all.
-
-The stream then ends on its own terms: with text already delivered, `done` carries the
-row with `status = 'partial'` and `error_code = 'user_cancelled'` — a stop is not a
-failure, so it is not an `error` event. With nothing delivered, the placeholder is
-dropped and an `error` with code `user_cancelled` is sent, which the client shows as
-nothing at all.
-
-**The client vanishes.** The request context is cancelled with the connection, so **the
-writes that finish a turn must use a context of their own** (`context.WithoutCancel`
-plus a timeout). Otherwise "write down the text that already arrived" is itself the
-thing that fails when the client leaves — which is exactly when it matters. The reply
-is compacted as `status = 'partial'` with `error_code = 'stream_aborted'`, and no
-terminal event is sent, because nobody is left to receive one.
-
-The distinction matters when reading history: `user_cancelled` means a person asked,
-`stream_aborted` means the writer disappeared.
-
-- The browser may still abort the fetch as a fallback when the cancel request cannot
-  land; that path degrades to `stream_aborted`.
-- After either ending the client must refetch `GET /messages`; its local text is not
-  proof of what was stored.
-
-**The reader skips a parked question.** A turn suspended on `ask_user` is resumed by the
-same frames, from a different URL:
-
-```
-POST /api/conversations/{conversationId}/skip   → 200 text/event-stream
-```
-
-The body is empty and the response is §5's sequence unchanged: `delta*` then
-`done`. Skipping is an answer with nothing in it — the tool result becomes
-`{"skipped": true}` and the run continues — so it is not a cancellation and must not be
-reported as one. What differs from a message is only what the request carries; the events,
-the persistence and the concurrency gates are identical.
-
-## 8. Error codes
-
-`error.code` is a stable enum. Wording may change; codes may not.
-
-| code | meaning | retryable |
-| --- | --- | --- |
-| `upstream_unavailable` | Cannot reach the upstream (DNS, refused, timeout) | true |
-| `upstream_stalled` | The stream was accepted and then went silent: no byte for 120s, connection still open | true |
-| `upstream_auth` | Upstream 401/403, credential rejected | false |
-| `upstream_rate_limited` | Upstream 429 | true |
-| `upstream_rejected` | Any other upstream 4xx/5xx | false |
-| `user_cancelled` | A reader pressed stop | — |
-| `tool_budget` | The turn used its model calls (1000) with work still to do. Saying "go on" starts a turn with a fresh budget | — |
-| `stream_aborted` | The client disconnected, or the writer died | — |
-| `internal_error` | Local failure (for example a write) | true |
-| `validation_failed` | The request was refused before any upstream call | false |
-| `nothing_pending` | `skip` was called with no question parked | false |
-| `not_found` | The conversation is gone or not the caller's | false |
-
-A refusal decided by this server keeps its own code: an HTTP-level error travels into the
-stream unchanged rather than being relabelled as an upstream failure, because a client that
-reads `upstream_unavailable` would retry something that cannot succeed.
-
-`retryable` means "resending *may* work", not "retrying automatically"; the UI decides.
-
-## 9. Failure before the stream starts
-
-These are ordinary HTTP JSON errors (`{"error": {"code", "message", "fields"?}}`), not
-SSE:
-
-| Case | Status | code |
-| --- | --- | --- |
-| Conversation missing or not the caller's | 404 | `not_found` |
-| Empty `content` | 422 | `validation_failed` |
-| Missing the relevant `ai:conversations:*` capability | 403 | `forbidden` |
-| Upstream credential known to be invalid before the call | 422 | `validation_failed` |
-
-The client must check `response.ok` and read the JSON first, then check that
-`response.headers.get('content-type')` is `text/event-stream`.
-
-## 10. Idempotency
-
-Not implemented. When it is, `clientMessageId` (a UUID the browser generates) in the request
-body is the idempotency key:
-
-- Repeating the same `(conversationId, clientMessageId)` does not append a second user
-  message; the first result is replayed instead.
-- A unique index on `(conversation_id, client_message_id)` backstops concurrent
-  submissions.
-- Purpose: resends after a flaky network, double clicks, browser retries.
-
-## 11. Reconnecting
-
-The data plane can already resume: every piece of a reply is in `message_chunks`, and
-`(message_id, seq)` is a replayable position —
-`GET /conversations/{id}/messages/{messageId}/chunks?after=` returns the tail.
-
-The v1 **client still refetches the whole transcript** rather than resuming a stream
-across connections: after a reconnect, reading the database's actual state is easier
-to keep consistent than holding half a stream in the browser. Once `id:` sequencing
-lands, "attach to the reply that was cut off" becomes an explicit capability.
-
-Note the semantic edge: the sweeper finalises a reply after 2 minutes of silence. A
-stream that really stopped that long reconnects to a finalised `partial`, not to a
-draft that can still be appended to.
-
-## 12. Reading whether the turn is open
-
-`GET /conversations/{id}/messages` answers with `{ items, pending, context, turn }`.
-
-`turn` is `idle`, `running`, or `parked`, and it is not derivable from `items`: every finished
-step leaves a `complete` row of its own, so a turn in its fifth step looks as settled as a turn
-that ended — and the step that is still running is exactly the row the transcript leaves out.
-
-Anything drawn per reply needs it. A rating row belongs under the answer, and while the run is
-still going the last row is a step, not the answer: a client that guesses from what it can see
-puts that row in the middle of a reply. A resumed turn is where the guess fails visibly, because
-the step before the answer stays last for the whole time the rest is streaming.
-
-`pending` is the same fact with the question attached: it is what `parked` means.
-
-## 13. Client state machine
-
-```
-idle ──send──▶ pending ──message.start──▶ streaming ──done──▶ settled
-                (today: pending ──delta──▶ streaming, no start frame)
-                  │                          │
-                  └──────── error ───────────┴──▶ failed
-```
-
-- `pending`: the request is out, no frame yet. Disable the composer, but do **not**
-  render an empty reply bubble.
-- `streaming`: on `message.start`, insert the placeholder (keyed by `messageId`) and
-  append `delta` text to it.
-- `settled`: replace the placeholder with `done.message`, then invalidate the
-  conversation list.
-- `failed`: keep the rendered text (the server may have stored it as `partial`), show
-  `error.message`, and refetch the transcript in the background.
-- User abort: takes the `failed` branch without the error toast, and refetches too.
-
-## 14. Wire examples
-
-A reply:
-
-```
-event: delta
-data: {"text":"Hello"}
-
-event: delta
-data: {"text":" from the mock endpoint."}
-
-event: done
-data: {"id":"4a1e…","conversationId":"99e2…","role":"assistant","seq":2,"content":"Hello from the mock endpoint.","status":"complete","provider":"Mock","modelId":"mock-large","reasoningEffort":"high","contextWindow":131072,"usage":{"promptTokens":1280,"completionTokens":42,"cachedTokens":896,"cacheWriteTokens":0},"feedback":0,"version":2,"createdAt":"2026-10-20T05:20:07Z"}
-```
-
-A run that parks on a question — the request is over, the turn is not:
-
-```
-event: delta
-data: {"text":"Which one?"}
-
-event: awaiting
-data: {"id":"…","role":"assistant","seq":4,"content":"Which one?","status":"complete",…}
-```
-
-The next message to the same conversation resumes it; a skip does the same through
-`POST /conversations/{id}/skip`.
-
-Upstream unreachable:
-
-```
-event: error
-data: {"code":"upstream_unavailable","message":"dial tcp 127.0.0.1:9911: connect: connection refused","retryable":true}
-```
-
-## 15. Today
-
-What a reply is: offsets handed out in one transaction (`BeginTurn`), text flushed to
-`message_chunks` every 250ms/2KB, then compacted into the row. `messages.version` is the
-optimistic lock and `(message_id, seq)` the second gate. `GET /messages` reads by `seq` and
-never shows a `streaming` placeholder.
-
-Interruption: the writes that finish a turn run on `context.WithoutCancel`, so a client that
-disconnects still gets its text stored; a writer that dies is finished by a sweeper every 30
-seconds. A stop travels through `messages.cancel_requested_at`, not through the socket.
-
-Two entry points, one shape: `handleSendMessage` and `handleSkipQuestion` both hand a run to
-`streamTurn`, so a resumed turn streams exactly like a new one and the client has one reader.
-
-Usage is stored rather than streamed — the endpoint's `usage` chunk becomes columns on the
-reply row and the client reads them back with the message.
-
-Not yet: `message.start`, the `usage` event, cancelling by message id,
-`client_message_id` (idempotency, §10), and the §13 client state machine separating `pending`
-from `streaming`.
-
-## 16. Non-goals for v1
-
-- Streaming structures for tool calls / function calling
-- More than one candidate reply per user message (`n > 1`) and branching
-- Incremental artifact pushes
-- Mid-stream resume in the client (§11)
-- Locating a stream across instances (broker / sticky sessions)
+- `apps/workbench/src/pages/chat/conversation.test.ts:27`: prefixes/full replacement, duplicate and gapped cursors, out-of-order ACKs, stable IDs, tool/summary/feedback projection, bounded reconnection, and actual API request shapes. The test source is retained, with no standalone npm execution entry point.
+- `apps/workbench/src/pages/chat/conversation.ssr.test.ts`: real assistant-ui Provider, message primitives, all six tool states, waiting state, and editable drafts. The test source is retained, with no standalone npm execution entry point; this is not browser visual/scroll acceptance testing.
+- `server/internal/api/turn_handlers_test.go:8`: query/header cursor precedence and format.
+- `server/internal/store/turn_store_integration_test.go:75`, `server/internal/store/turn_hardening_integration_test.go:15`: concurrent idempotency, active mutual exclusion, CAS, lease fencing, consistent snapshots of prefixes, no re-execution after expiry, and authoritative tool results.
+- `server/internal/service/turns_integration_test.go:86`, `server/internal/service/turn_hardening_integration_test.go:21`: reasoning/signature privacy, mixed delta/context, first-token/tool cancellation, and execution decoupled from submission requests.
+- `server/internal/db/turn_migration_integration_test.go:13`: legacy database upgrades, prefix retention and interruption of in-flight tools. PostgreSQL cases require explicit configuration of an isolated `TURN_TEST_DATABASE_URL` and skip when it is not configured; a successful ordinary `go test` must not be treated as migration or real HTTP end-to-end verification.

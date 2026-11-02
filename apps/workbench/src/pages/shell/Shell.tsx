@@ -35,7 +35,6 @@ interface ShellValue {
   toggleSidebar: () => void
   /** A screen too narrow to hold two columns: the sidebar stays, the labels go. */
   phone: boolean
-  /** A phone with the sidebar put away, to let the work have the whole screen. */
   railHidden: boolean
   showRail: () => void
   shellRef: RefObject<HTMLDivElement | null>
@@ -46,11 +45,6 @@ interface ShellValue {
   /** The artifacts column, widened to take the thread's place. Only a conversation has one. */
   artifactsExpanded: boolean
   setArtifactsExpanded: (expanded: boolean) => void
-  /**
-   * A section with unsaved work asks the shell to let it answer first. The sidebar is outside every
-   * page, so a page cannot intercept a button it does not draw — this is how it can.
-   */
-  setLeaveGate: (gate: ((next: string) => boolean) | null) => void
 }
 
 const ShellContext = createContext<ShellValue | null>(null)
@@ -80,48 +74,52 @@ export function Shell() {
   const location = useLocation()
   const space = useSpace()
 
-  // Folded on arrival where a column of names would cost too much of the page: three columns need
-  // about 1180 to be worth drawing, and below that the sidebar gives up its names rather than its
-  // place. A phone arrives with it open — 52px of icons is the map of where you are — but it can be
-  // put away, which is the one thing a phone can do with it that a wider screen cannot.
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => window.innerWidth < 1180 && window.innerWidth >= 768,
   )
   const [artifactsExpanded, setArtifactsExpanded] = useState(false)
-  const [leaveGate, setLeaveGate] = useState<((next: string) => boolean) | null>(null)
   const shellRef = useRef<HTMLDivElement>(null)
   const navRef = useRef<HTMLDivElement>(null)
 
-  // Measured rather than assumed: the composer and the artifacts column are sized against what is
-  // actually on screen, and a window that was resized is not the window this rendered against.
-  const shellWidth = shellRef.current?.clientWidth ?? window.innerWidth
-  const railWidth = navRef.current?.offsetWidth ?? 0
-
   const [phone, setPhone] = useState(() => window.innerWidth < 768)
+  const [{ shellWidth, railWidth }, setSize] = useState(() => ({
+    shellWidth: window.innerWidth,
+    railWidth: window.innerWidth < 768 ? 52 : 0,
+  }))
   useEffect(() => {
-    const measure = () => setPhone(window.innerWidth < 768)
+    const measure = () => {
+      setPhone(window.innerWidth < 768)
+      const next = {
+        shellWidth: shellRef.current?.clientWidth ?? window.innerWidth,
+        railWidth: navRef.current?.offsetWidth ?? 52,
+      }
+      setSize((current) => current.shellWidth === next.shellWidth && current.railWidth === next.railWidth ? current : next)
+      shellRef.current?.style.setProperty('--wb-viewport-height', `${window.visualViewport?.height ?? window.innerHeight}px`)
+    }
+    const observer = new ResizeObserver(measure)
+    if (shellRef.current) observer.observe(shellRef.current)
+    if (navRef.current) observer.observe(navRef.current)
+    measure()
     window.addEventListener('resize', measure)
-    return () => window.removeEventListener('resize', measure)
+    window.visualViewport?.addEventListener('resize', measure)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', measure)
+      window.visualViewport?.removeEventListener('resize', measure)
+    }
   }, [])
 
-  const toggleSidebar = () => setSidebarCollapsed((collapsed) => !collapsed)
-  // A phone has no room for names: the icons stay, and nothing slides over the page.
+  const toggleSidebar = () => {
+    if (!phone) setSidebarCollapsed((collapsed) => !collapsed)
+  }
   const folded = sidebarCollapsed || phone
-  // On a phone the same switch means something else: not "drop the names" — there are none — but
-  // "put the whole rail away", which is what a 338px screen asks for once somebody is reading.
-  const railHidden = phone && sidebarCollapsed
+  const railHidden = false
 
   // An address is a space and a section: `/s/me/doc/42`. The shell reads only the part after the
   // space, which is why no section has to know which space it is being drawn in.
   const rest = location.pathname.slice(space.href().length) || '/'
 
-  // Every way out of a section goes through here, so a page that is holding unsaved work hears
-  // about it whichever button was pressed.
-  const go = (path: string) => {
-    const target = space.href(path)
-    if (leaveGate && !leaveGate(target)) return
-    navigate(target)
-  }
+  const go = (path: string) => navigate(space.href(path))
 
   const at = (root: string) => rest === root || rest.startsWith(root + '/')
   const section: Section = at('/doc')
@@ -172,7 +170,6 @@ export function Shell() {
       railWidth,
       artifactsExpanded,
       setArtifactsExpanded,
-      setLeaveGate,
     }),
     [folded, phone, railHidden, shellWidth, railWidth, artifactsExpanded],
   )
@@ -199,7 +196,7 @@ export function Shell() {
             label: t('layout.language'),
             value: locale,
             options: [
-              { value: 'zh', label: '中文' },
+              { value: 'zh', label: 'Chinese' },
               { value: 'en', label: 'English' },
             ],
             onChange: (next) => setLocale(next as typeof locale),
@@ -233,7 +230,7 @@ export function Shell() {
         {/* The sidebar: which space, which section, and who is signed in. It is always there — on a
             phone as icons, which is still a place to go rather than a drawer to open. */}
         <aside
-          className={`wb-rail${folded ? ' wb-rail-collapsed' : ''}${railHidden ? ' wb-rail-hidden' : ''}`}
+          className={`wb-rail${folded ? ' wb-rail-collapsed' : ''}`}
           ref={navRef}
         >
           <div className="wb-rail-head">
@@ -271,17 +268,7 @@ export function Shell() {
               the list under it does not move when the rail narrows. */}
           <div className="wb-rail-bottom">
             {accountMenu(folded)}
-            {phone ? (
-              <button
-                type="button"
-                className="wb-rail-btn wb-rail-toggle"
-                aria-label={t('nav.collapseSidebar')}
-                title={t('nav.collapseSidebar')}
-                onClick={() => setSidebarCollapsed(true)}
-              >
-                <ChevronLeftIcon size={18} />
-              </button>
-            ) : (
+            {!phone ? (
               <button
                 type="button"
                 className="wb-rail-btn wb-rail-toggle"
@@ -292,7 +279,7 @@ export function Shell() {
               >
                 {folded ? <ChevronRightIcon size={18} /> : <ChevronLeftIcon size={18} />}
               </button>
-            )}
+            ) : null}
           </div>
         </aside>
         <Outlet />

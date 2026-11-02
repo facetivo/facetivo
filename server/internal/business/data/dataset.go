@@ -1,0 +1,619 @@
+package data
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
+
+	"github.com/facetivo/facetivo/server/internal/domain"
+)
+
+var ErrDatasetSlugTaken = errors.New("dataset slug already in use")
+
+const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_name, d.table_name,
+	d.origin, COALESCE(d.created_by::text, ''), COALESCE(d.group_id::text, ''),
+	d.statement, d.description, d.default_locale, d.enabled, d.restricted, d.version,
+	d.query_timeout_seconds, d.answer_ttl_s, d.refresh_seconds,
+	d.created_at, d.updated_at,
+	s.slug, s.name, s.engine,
+	(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
+	(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)`
+
+// ReachableDatasets is what this person may ask, as `dataset_list` hands it over.
+//
+// Filtered by the same rule a question is checked against — enabled, and either unrestricted or
+// granted to them — so the list cannot name a dataset the call it invites would then refuse.
+// Projected rather than loaded: a listing is a short answer, and the columns of one dataset are
+// `dataset_describe`'s business.
+// ReachableDatasets is what this workspace may ask. A personal workspace uses the person's own
+// grants; a group workspace uses that group's, and never the person's — a permission somebody holds
+// as themselves is not a permission of the group they happen to be working in.
+func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string) ([]domain.DatasetSummary, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT d.slug, d.name, d.description, d.kind, s.slug,
+			(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
+			(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)
+		FROM datasets d
+		JOIN datasources s ON s.id = d.datasource_id
+		WHERE d.enabled
+		  AND (
+			(d.origin = 'workbench' AND (d.created_by = $1
+				OR (d.group_id IS NOT NULL AND EXISTS (
+					SELECT 1 FROM group_members wm
+					WHERE wm.group_id = d.group_id AND wm.user_id = $1))))
+			OR (d.origin <> 'workbench' AND (
+			NOT d.restricted
+			OR EXISTS (
+				SELECT 1 FROM dataset_grants g
+				WHERE g.dataset_id = d.id
+				  AND (($2 = '' AND g.principal_type = 'user' AND g.principal_id = $1)
+				    OR ($2 <> '' AND g.principal_type = 'group'
+				        AND g.principal_id = NULLIF($2, '')::uuid)))
+			))
+		)
+		ORDER BY lower(d.name), d.slug`, actorID, groupID)
+	if err != nil {
+		return nil, fmt.Errorf("list reachable datasets: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]domain.DatasetSummary, 0, 8)
+	for rows.Next() {
+		var item domain.DatasetSummary
+		if err := rows.Scan(&item.Slug, &item.Name, &item.Description, &item.Kind,
+			&item.DataSource, &item.ColumnCount, &item.MeasureCount); err != nil {
+			return nil, fmt.Errorf("scan reachable dataset: %w", err)
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+type DatasetListParams struct {
+	Query        string
+	DataSourceID string
+	// VisibleTo is who is looking. When it is set, the list holds only what that person may ask —
+	// switched on, and either open to everybody or granted to them — because what a reader may see
+	// and what a reader may ask should be the same list. Empty lists everything, which is what a page
+	// that manages datasets needs: it cannot hide the switched off or the restricted.
+	VisibleTo string
+	Page      int
+	PageSize  int
+}
+
+type DatasetListResult struct {
+	Items    []domain.Dataset
+	Total    int
+	Page     int
+	PageSize int
+}
+
+// DatasetWrite is the whole desired state of one dataset, children included. The service resolves
+// every optional field first, so the store never has to guess what "absent" meant.
+type DatasetWrite struct {
+	// GroupID is the group whose conversations this dataset is offered in; empty means everywhere.
+	GroupID      string
+	Slug         string
+	Name         string
+	DataSourceID string
+	Kind         domain.DatasetKind
+	Schema       string
+	Table        string
+	Statement    string
+	Description  string
+	// DefaultLocale is the language the columns' labels are written in. The service settles it, so
+	// the store only writes what it is given.
+	DefaultLocale string
+	Enabled       bool
+	Restricted    bool
+	// Origin and CreatedBy are `admin` and empty for a dataset an engineer described, and
+	// `workbench` plus its maker for one built in a conversation.
+	Origin    string
+	CreatedBy string
+
+	// QueryTimeoutSeconds, AnswerTTLSeconds and RefreshSeconds are the dataset's own bounds. Nil writes no
+	// override — which is also what clears one: this is a whole-state write, and a field left out is
+	// a field this dataset no longer sets.
+	QueryTimeoutSeconds *int
+	AnswerTTLSeconds    *int
+	RefreshSeconds      *int
+
+	// Columns and Measures are written only when the request named them: nil is "leave what is
+	// there", not "there are none".
+	Columns  *[]domain.DatasetColumn
+	Measures *[]domain.DatasetMeasure
+}
+
+// DatasetReach says how each of these datasets reached one person: granted to them as themselves, or
+// granted to a group they are in. It is visibility rather than ownership — a dataset somebody made and
+// then shared with a group reaches its makers as themselves and its teammates through the group — so
+// it is asked of the grants rather than read off the row.
+func (r *Repo) DatasetReach(ctx context.Context, ids []string, actorID string) (direct, viaGroup map[string]bool, err error) {
+	direct, viaGroup = map[string]bool{}, map[string]bool{}
+	if len(ids) == 0 {
+		return direct, viaGroup, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT g.dataset_id::text,
+		       bool_or(g.principal_type = 'user' AND g.principal_id = $2),
+		       bool_or(g.principal_type = 'group' AND g.principal_id IN (
+		           SELECT m.group_id FROM group_members m WHERE m.user_id = $2))
+		FROM dataset_grants g
+		WHERE g.dataset_id = ANY($1::uuid[])
+		GROUP BY g.dataset_id`, ids, actorID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("dataset reach: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var asSelf, asGroup bool
+		if err := rows.Scan(&id, &asSelf, &asGroup); err != nil {
+			return nil, nil, fmt.Errorf("scan dataset reach: %w", err)
+		}
+		if asSelf {
+			direct[id] = true
+		}
+		if asGroup {
+			viaGroup[id] = true
+		}
+	}
+	return direct, viaGroup, rows.Err()
+}
+
+func (r *Repo) ListDatasets(ctx context.Context, p DatasetListParams) (DatasetListResult, error) {
+	clause, args := datasetListWhere(p)
+
+	var total int
+	if err := r.db.QueryRowContext(ctx, platformdb.Parametrize(
+		`SELECT COUNT(1) FROM datasets d `+clause), args...).Scan(&total); err != nil {
+		return DatasetListResult{}, fmt.Errorf("count datasets: %w", err)
+	}
+
+	page, pageSize := platformdb.ClampPage(p.Page, p.PageSize)
+	rows, err := r.db.QueryContext(ctx, platformdb.Parametrize(
+		`SELECT `+datasetColumns+` FROM datasets d JOIN datasources s ON s.id = d.datasource_id `+
+			clause+` ORDER BY lower(s.name), lower(d.name) LIMIT ? OFFSET ?`),
+		append(args, pageSize, (page-1)*pageSize)...)
+	if err != nil {
+		return DatasetListResult{}, fmt.Errorf("list datasets: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]domain.Dataset, 0, pageSize)
+	for rows.Next() {
+		item, err := scanDataset(rows)
+		if err != nil {
+			return DatasetListResult{}, err
+		}
+		items = append(items, *item)
+	}
+	if err := rows.Err(); err != nil {
+		return DatasetListResult{}, err
+	}
+	return DatasetListResult{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// datasetListWhere is the narrowing a listing searches with, and what it binds in order.
+//
+// Split out because it is the part that is easy to lose: a list that quietly stopped narrowing to one
+// person's grants returns rows that look exactly like rows somebody may ask about, and nothing about
+// the answer says which happened. The placeholders are `?` and are numbered by `parametrize`, so the
+// order of the arguments here is the order the clauses are written in.
+func datasetListWhere(p DatasetListParams) (string, []any) {
+	var (
+		where []string
+		args  []any
+	)
+	if q := strings.TrimSpace(p.Query); q != "" {
+		// The wildcards in what somebody typed are escaped, so a search for "50%" looks for the
+		// characters rather than for everything after a 50.
+		escaped := strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(q)
+		like := "%" + strings.ToLower(escaped) + "%"
+		where = append(where, `(lower(d.name) LIKE ? ESCAPE '\' OR lower(d.slug) LIKE ? ESCAPE '\'
+			OR lower(d.table_name) LIKE ? ESCAPE '\')`)
+		args = append(args, like, like, like)
+	}
+	if id := strings.TrimSpace(p.DataSourceID); id != "" {
+		where = append(where, `d.datasource_id = ?`)
+		args = append(args, id)
+	}
+	if visible := strings.TrimSpace(p.VisibleTo); visible != "" {
+		// What somebody may see is what they may ask: switched on, and either open to everybody or
+		// granted to them. The same predicate `Reachable` and a question use, so three lists cannot
+		// drift into three different answers.
+		where = append(where, `d.enabled AND (
+			(d.origin = 'workbench' AND (d.created_by = ?
+				OR (d.group_id IS NOT NULL AND EXISTS (
+					SELECT 1 FROM group_members wm
+					WHERE wm.group_id = d.group_id AND wm.user_id = ?))))
+			OR (d.origin <> 'workbench' AND (
+			NOT d.restricted
+			OR EXISTS (
+				SELECT 1 FROM dataset_grants g
+				WHERE g.dataset_id = d.id
+				  AND ((g.principal_type = 'user' AND g.principal_id = ?)
+				    OR (g.principal_type = 'group' AND g.principal_id IN (
+				          SELECT m.group_id FROM group_members m WHERE m.user_id = ?)))))))`)
+		args = append(args, visible, visible, visible, visible)
+	}
+	if len(where) == 0 {
+		return "", args
+	}
+	return "WHERE " + strings.Join(where, " AND "), args
+}
+
+// GetDataset reads one dataset with its columns and measures. The children come from two more
+// queries rather than a join because they are two shapes, and a joined cross product would need
+// de-duplicating by hand.
+func (r *Repo) GetDataset(ctx context.Context, id string) (*domain.Dataset, error) {
+	// Storage location and field permissions must come from the same committed definition.
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("begin dataset snapshot: %w", err)
+	}
+	defer tx.Rollback()
+	row := tx.QueryRowContext(ctx,
+		`SELECT `+datasetColumns+` FROM datasets d JOIN datasources s ON s.id = d.datasource_id
+		 WHERE d.id = $1`, id)
+	item, err := scanDataset(row)
+	if err != nil {
+		return nil, err
+	}
+	if item.Columns, err = datasetColumnsIn(ctx, tx, id); err != nil {
+		return nil, err
+	}
+	if item.Measures, err = datasetMeasuresIn(ctx, tx, id); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit dataset snapshot: %w", err)
+	}
+	return item, nil
+}
+
+func datasetColumnsIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.DatasetColumn, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT name, native_type, data_type, expression, is_temporal, is_filterable, is_dimension,
+			is_aggregatable, is_joinable, format, description, labels, tags, position
+		FROM dataset_columns WHERE dataset_id = $1 ORDER BY position, name`, id)
+	if err != nil {
+		return nil, fmt.Errorf("list dataset columns: %w", err)
+	}
+	defer rows.Close()
+
+	columns := make([]domain.DatasetColumn, 0, 16)
+	for rows.Next() {
+		var (
+			column      domain.DatasetColumn
+			format      []byte
+			description []byte
+			labels      []byte
+			tags        []byte
+		)
+		if err := rows.Scan(&column.Name, &column.NativeType, &column.DataType,
+			&column.Expression, &column.Temporal, &column.Filterable, &column.Dimension,
+			&column.Aggregatable, &column.Joinable, &format, &description, &labels, &tags,
+			&column.Position); err != nil {
+			return nil, fmt.Errorf("scan dataset column: %w", err)
+		}
+		column.Format = format
+		column.Description = decodeContent(description)
+		column.Labels = decodeContent(labels)
+		column.Tags = decodeTags(tags)
+		if len(column.Format) == 0 {
+			column.Format = []byte("{}")
+		}
+		columns = append(columns, column)
+	}
+	return columns, rows.Err()
+}
+
+func datasetMeasuresIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.DatasetMeasure, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT name, expression, description, labels, tags, position
+		FROM dataset_measures WHERE dataset_id = $1 ORDER BY position, name`, id)
+	if err != nil {
+		return nil, fmt.Errorf("list dataset measures: %w", err)
+	}
+	defer rows.Close()
+
+	measures := make([]domain.DatasetMeasure, 0, 8)
+	for rows.Next() {
+		var measure domain.DatasetMeasure
+		var description []byte
+		var labels []byte
+		var tags []byte
+		if err := rows.Scan(&measure.Name, &measure.Expression, &description,
+			&labels, &tags, &measure.Position); err != nil {
+			return nil, fmt.Errorf("scan dataset measure: %w", err)
+		}
+		measure.Description = decodeContent(description)
+		measure.Labels = decodeContent(labels)
+		measure.Tags = decodeTags(tags)
+		measures = append(measures, measure)
+	}
+	return measures, rows.Err()
+}
+
+func (r *Repo) CreateDataset(ctx context.Context, in DatasetWrite) (*domain.Dataset, error) {
+	now := time.Now().UTC().Truncate(time.Second)
+	id := platformdb.NewID()
+
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin dataset create: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO datasets (id, slug, name, datasource_id, kind, schema_name, table_name,
+			statement, description, default_locale, enabled, restricted, origin, created_by, group_id,
+			query_timeout_seconds, answer_ttl_s, refresh_seconds,
+			version, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14, '')::uuid,
+			NULLIF($15, '')::uuid, $16, $17, $18, 1, $19, $19)`,
+		id, strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
+		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
+		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
+		in.Origin, in.CreatedBy, in.GroupID, in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds, now); err != nil {
+		if platformdb.UniqueConstraint(err) == "datasets_slug_uniq" {
+			return nil, ErrDatasetSlugTaken
+		}
+		return nil, fmt.Errorf("create dataset: %w", err)
+	}
+	if err := writeDatasetChildren(ctx, tx, id, in); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit dataset create: %w", err)
+	}
+	return r.GetDataset(ctx, id)
+}
+
+func (r *Repo) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
+	expectedVersion int64) (*domain.Dataset, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin dataset update: %w", err)
+	}
+	defer tx.Rollback()
+
+	result, err := tx.ExecContext(ctx, `
+		UPDATE datasets SET
+			slug         = $1,
+			name         = $2,
+			datasource_id = $3,
+			kind         = $4,
+			schema_name  = $5,
+			table_name   = $6,
+			statement    = $7,
+			description  = $8,
+			default_locale = $9,
+			enabled      = $10,
+			restricted   = $11,
+			query_timeout_seconds = $12,
+			answer_ttl_s     = $13,
+			refresh_seconds     = $14,
+			group_id         = NULLIF($15, '')::uuid,
+			version      = version + 1,
+			updated_at   = $16
+		WHERE id = $17 AND version = $18`,
+		strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
+		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
+		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
+		in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds, in.GroupID, time.Now().UTC(), id,
+		expectedVersion)
+	if err != nil {
+		if platformdb.UniqueConstraint(err) == "datasets_slug_uniq" {
+			return nil, ErrDatasetSlugTaken
+		}
+		return nil, fmt.Errorf("update dataset: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if affected == 0 {
+		current, err := r.GetDataset(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: current version is %d", platformdb.ErrConflict, current.Version)
+	}
+
+	// The children are replaced rather than diffed: a column is identified by its name, and a name
+	// that changed is a different column — diffing would quietly carry the old meaning across.
+	// Only the list the write named is cleared; a body that says nothing about measures leaves them
+	// alone, which is what makes an update of one field safe.
+	if in.Columns != nil {
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM dataset_columns WHERE dataset_id = $1`, id); err != nil {
+			return nil, fmt.Errorf("clear dataset columns: %w", err)
+		}
+	}
+	if in.Measures != nil {
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM dataset_measures WHERE dataset_id = $1`, id); err != nil {
+			return nil, fmt.Errorf("clear dataset measures: %w", err)
+		}
+	}
+	if err := writeDatasetChildren(ctx, tx, id, in); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit dataset update: %w", err)
+	}
+	return r.GetDataset(ctx, id)
+}
+
+// formatOf is the bag as jsonb, and an empty bag when a column has none — the column is NOT NULL,
+// so "no format" is an empty object rather than a null.
+func formatOf(column domain.DatasetColumn) []byte {
+	if len(column.Format) == 0 {
+		return []byte("{}")
+	}
+	return column.Format
+}
+
+// tagsOf is the list as jsonb, and an empty list when a column carries none.
+func tagsOf(tags []string) []byte {
+	if len(tags) == 0 {
+		return []byte("[]")
+	}
+	encoded, err := json.Marshal(tags)
+	if err != nil {
+		return []byte("[]")
+	}
+	return encoded
+}
+
+func decodeTags(raw []byte) []string {
+	tags := []string{}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &tags)
+	}
+	return tags
+}
+
+// contentOf is an authored text — a display name, a description — as jsonb, and an empty map when
+// there is none: the columns are NOT NULL, so "nothing written" is no entries rather than a null.
+func contentOf(text map[string]string) []byte {
+	if len(text) == 0 {
+		return []byte("{}")
+	}
+	encoded, err := json.Marshal(text)
+	if err != nil {
+		return []byte("{}")
+	}
+	return encoded
+}
+
+// decodeContent is nil rather than an empty map when a row carries none, so the JSON stays short:
+// a dataset of forty columns would otherwise carry forty `{}`s through every read.
+func decodeContent(raw []byte) map[string]string {
+	if len(raw) == 0 {
+		return nil
+	}
+	text := map[string]string{}
+	if err := json.Unmarshal(raw, &text); err != nil {
+		return nil
+	}
+	if len(text) == 0 {
+		return nil
+	}
+	return text
+}
+
+func writeDatasetChildren(ctx context.Context, tx *sql.Tx, id string, in DatasetWrite) error {
+	columns := []domain.DatasetColumn{}
+	if in.Columns != nil {
+		columns = *in.Columns
+	}
+	measures := []domain.DatasetMeasure{}
+	if in.Measures != nil {
+		measures = *in.Measures
+	}
+	for position, column := range columns {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO dataset_columns (dataset_id, name, native_type, data_type, expression,
+				is_temporal, is_filterable, is_dimension, is_aggregatable, is_joinable, format,
+				description, labels, tags, position)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+			id, column.Name, column.NativeType, column.DataType, column.Expression, column.Temporal,
+			column.Filterable, column.Dimension, column.Aggregatable, column.Joinable, formatOf(column),
+			contentOf(column.Description), contentOf(column.Labels), tagsOf(column.Tags),
+			position); err != nil {
+			return fmt.Errorf("write dataset column %s: %w", column.Name, err)
+		}
+	}
+	for position, measure := range measures {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO dataset_measures (dataset_id, name, expression, description, labels, tags,
+				position)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			id, measure.Name, measure.Expression, contentOf(measure.Description),
+			contentOf(measure.Labels), tagsOf(measure.Tags), position); err != nil {
+			return fmt.Errorf("write dataset measure %s: %w", measure.Name, err)
+		}
+	}
+	return nil
+}
+
+func (r *Repo) DeleteDataset(ctx context.Context, id string, expectedVersion int64) error {
+	result, err := r.db.ExecContext(ctx,
+		`DELETE FROM datasets WHERE id = $1 AND version = $2`, id, expectedVersion)
+	if err != nil {
+		return fmt.Errorf("delete dataset: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		if _, err := r.GetDataset(ctx, id); err != nil {
+			return err
+		}
+		return platformdb.ErrConflict
+	}
+	return nil
+}
+
+// DatasetsBySlug is how a run finds a dataset by the name it was told about.
+func (r *Repo) DatasetBySlug(ctx context.Context, slug string) (*domain.Dataset, error) {
+	var id string
+	err := r.db.QueryRowContext(ctx,
+		`SELECT id FROM datasets WHERE lower(slug) = lower($1)`, strings.TrimSpace(slug)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, platformdb.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find dataset: %w", err)
+	}
+	return r.GetDataset(ctx, id)
+}
+
+func scanDataset(row scanner) (*domain.Dataset, error) {
+	var item domain.Dataset
+	var timeout, ttl, refresh sql.NullInt64
+	var group string
+	err := row.Scan(&item.ID, &item.Slug, &item.Name, &item.DataSourceID, &item.Kind,
+		&item.Schema, &item.Table, &item.Origin, &item.CreatedBy, &group,
+		&item.Statement, &item.Description, &item.DefaultLocale,
+		&item.Enabled, &item.Restricted, &item.Version, &timeout, &ttl, &refresh,
+		&item.CreatedAt, &item.UpdatedAt,
+		&item.DataSourceSlug, &item.DataSourceName, &item.SourceEngine,
+		&item.ColumnCount, &item.MeasureCount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, platformdb.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("scan dataset: %w", err)
+	}
+	if group != "" {
+		item.GroupID = &group
+	}
+	if timeout.Valid {
+		ms := int(timeout.Int64)
+		item.QueryTimeoutSeconds = &ms
+	}
+	if ttl.Valid {
+		seconds := int(ttl.Int64)
+		item.AnswerTTLSeconds = &seconds
+	}
+	if refresh.Valid {
+		seconds := int(refresh.Int64)
+		item.RefreshSeconds = &seconds
+	}
+	item.CreatedAt = item.CreatedAt.UTC()
+	item.UpdatedAt = item.UpdatedAt.UTC()
+	item.Columns = []domain.DatasetColumn{}
+	item.Measures = []domain.DatasetMeasure{}
+	return &item, nil
+}

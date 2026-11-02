@@ -1,15 +1,16 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { ActionBarMorePrimitive, ActionBarPrimitive, useAuiState } from '@assistant-ui/react'
 import {
   CheckIcon,
   CopyIcon,
   DatabaseIcon,
+  MoreIcon,
   ThumbDownIcon,
   ThumbUpIcon,
 } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { ChatMessage } from '@console/types'
-import { copyText } from '../clipboard'
 
 // A token count is a fact you sometimes want in full and mostly want out of the way, so the
 // pill carries a rounded total and the breakdown lives one hover away. The rounding is
@@ -32,7 +33,7 @@ function thousands(count: number): string {
 // The breakdown: what the turn was asked with, how much of that was already known, and what
 // came out. `Cached` is a part of `Prompt`, so the uncached row is the subtraction — showing
 // the three numbers without that relationship is how a usage panel ends up lying.
-function UsageBreakdown({ message }: { message: ChatMessage }) {
+function UsageBreakdown({ message, id }: { message: ChatMessage; id: string }) {
   const { t } = useI18n()
   const { promptTokens, completionTokens, cachedTokens, cacheWriteTokens } = message.usage
   const total = promptTokens + completionTokens
@@ -51,7 +52,7 @@ function UsageBreakdown({ message }: { message: ChatMessage }) {
   rows.push({ label: t('workbench.usageOutput'), value: `${thousands(completionTokens)} tok` })
 
   return (
-    <div className="wb-usage-pop" role="tooltip">
+    <div className="wb-usage-pop" id={id} role="dialog" aria-label={t('workbench.usageTitle')}>
       <div className="wb-usage-pop-head">
         <span className="wb-usage-pop-title">
           <DatabaseIcon size={15} />
@@ -87,12 +88,9 @@ const CLOSE_DELAY = 150
 
 // The usage pill, its popover, and the fact that the popover must escape the transcript's
 // scroll box: it is portalled and positioned from the trigger, the way the model picker is.
-//
-// It opens on a hover that settles, not on a click: the numbers are read far more often than
-// they are acted on, and a click is a commitment. Delayed opening is what makes hovering safe
-// to do by accident — crossing a reply must not fling a panel open over the text.
 function UsagePill({ message }: { message: ChatMessage }) {
   const { t } = useI18n()
+  const panelId = useId()
   // Where the panel goes, before it has been measured: `top` is above the pill with the
   // panel's own height subtracted, `bottom` is where it goes if there is no room above.
   const [anchor, setAnchor] = useState<
@@ -102,6 +100,7 @@ function UsagePill({ message }: { message: ChatMessage }) {
   const panelRef = useRef<HTMLDivElement>(null)
   const openTimer = useRef<number | null>(null)
   const closeTimer = useRef<number | null>(null)
+  const pinned = useRef(false)
 
   const cancel = (timer: { current: number | null }) => {
     if (timer.current !== null) {
@@ -110,23 +109,43 @@ function UsagePill({ message }: { message: ChatMessage }) {
     }
   }
 
+  const open = () => {
+    const rect = triggerRef.current?.getBoundingClientRect()
+    if (rect) {
+      setAnchor({ left: rect.left, top: rect.top - 10, bottom: rect.bottom + 10, below: false })
+    }
+  }
+
+  const close = () => {
+    cancel(openTimer)
+    cancel(closeTimer)
+    pinned.current = false
+    setAnchor(null)
+  }
+
+  const toggle = () => {
+    cancel(openTimer)
+    cancel(closeTimer)
+    if (anchor && pinned.current) {
+      close()
+    } else {
+      pinned.current = true
+      open()
+    }
+  }
+
   const scheduleOpen = () => {
     cancel(closeTimer)
     if (anchor || openTimer.current !== null) return
     openTimer.current = window.setTimeout(() => {
       openTimer.current = null
-      const rect = triggerRef.current?.getBoundingClientRect()
-      // Clear of the pill rather than flush against it: a panel touching the thing it
-      // describes reads as one block and crowds the reply above it.
-      if (rect) {
-        setAnchor({ left: rect.left, top: rect.top - 10, bottom: rect.bottom + 10, below: false })
-      }
+      open()
     }, OPEN_DELAY)
   }
 
   const scheduleClose = () => {
     cancel(openTimer)
-    if (closeTimer.current !== null) return
+    if (pinned.current || closeTimer.current !== null) return
     closeTimer.current = window.setTimeout(() => {
       closeTimer.current = null
       setAnchor(null)
@@ -160,10 +179,19 @@ function UsagePill({ message }: { message: ChatMessage }) {
   useEffect(() => {
     if (!anchor) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setAnchor(null)
+      if (event.key === 'Escape') close()
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (!(event.target instanceof Node)) return
+      if (triggerRef.current?.contains(event.target) || panelRef.current?.contains(event.target)) return
+      close()
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('pointerdown', onPointerDown)
+    }
   }, [anchor])
 
   // A reply that scrolls out of view while its panel is open leaves the panel behind.
@@ -185,10 +213,11 @@ function UsagePill({ message }: { message: ChatMessage }) {
         className="wb-usage"
         aria-label={t('workbench.usageTitle')}
         aria-expanded={anchor !== null}
+        aria-haspopup="dialog"
+        aria-controls={panelId}
+        onClick={toggle}
         onMouseEnter={scheduleOpen}
         onMouseLeave={scheduleClose}
-        // Keyboard has no hover: focusing the pill is the equivalent of resting on it.
-        onFocus={scheduleOpen}
         onBlur={scheduleClose}
       >
         <DatabaseIcon size={13} />
@@ -204,7 +233,7 @@ function UsagePill({ message }: { message: ChatMessage }) {
               onMouseEnter={() => cancel(closeTimer)}
               onMouseLeave={scheduleClose}
             >
-              <UsageBreakdown message={message} />
+              <UsageBreakdown message={message} id={panelId} />
             </div>,
             document.body,
           )
@@ -222,21 +251,18 @@ function UsagePill({ message }: { message: ChatMessage }) {
 export default function MessageActions({
   message,
   onRate,
+  onQuote,
   latest,
 }: {
   message: ChatMessage
   onRate: (rating: number) => void
+  onQuote?: () => void
   /** The newest reply keeps its row on screen; the ones above it are hover-only. */
   latest?: boolean
 }) {
   const { t, locale } = useI18n()
-  const [copied, setCopied] = useState(false)
-
-  const copy = async () => {
-    if (!(await copyText(message.content))) return
-    setCopied(true)
-    window.setTimeout(() => setCopied(false), 1400)
-  }
+  const copied = useAuiState((state) => state.message.isCopied)
+  const quoteAfterClose = useRef(false)
 
   // Clicking the rating already given takes it back: one control, two states, no separate
   // "clear" to find.
@@ -249,18 +275,20 @@ export default function MessageActions({
   )
 
   return (
-    <div className="wb-msg-actions" data-latest={latest || undefined}>
+    <ActionBarPrimitive.Root
+      autohide="never"
+      className="wb-msg-actions"
+      data-latest={latest || undefined}
+    >
       <div className="wb-msg-tools">
-        <button
-          type="button"
+        <ActionBarPrimitive.Copy
+          copiedDuration={1400}
           className="wb-msg-action"
-          data-copied={copied || undefined}
           title={copied ? t('workbench.copied') : t('workbench.copyMessage')}
-          aria-label={t('workbench.copyMessage')}
-          onClick={() => void copy()}
+          aria-label={copied ? t('workbench.copied') : t('workbench.copyMessage')}
         >
           {copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
-        </button>
+        </ActionBarPrimitive.Copy>
         <button
           type="button"
           className="wb-msg-action"
@@ -283,6 +311,46 @@ export default function MessageActions({
         >
           <ThumbDownIcon size={14} />
         </button>
+        <ActionBarMorePrimitive.Root>
+          <ActionBarMorePrimitive.Trigger asChild>
+            <button
+              type="button"
+              className="wb-msg-action"
+              title={t('workbench.moreActions')}
+              aria-label={t('workbench.moreActions')}
+            >
+              <MoreIcon size={14} />
+            </button>
+          </ActionBarMorePrimitive.Trigger>
+          <ActionBarMorePrimitive.Content
+            className="wb-action-menu"
+            side="top"
+            align="start"
+            aria-label={t('workbench.moreActions')}
+            onCloseAutoFocus={(event) => {
+              if (!quoteAfterClose.current) return
+              event.preventDefault()
+              quoteAfterClose.current = false
+              onQuote?.()
+            }}
+          >
+            <ActionBarMorePrimitive.Item asChild>
+              <ActionBarPrimitive.ExportMarkdown
+                className="wb-action-menu-item"
+                filename={`${message.id}.md`}
+              >
+                {t('workbench.exportMarkdown')}
+              </ActionBarPrimitive.ExportMarkdown>
+            </ActionBarMorePrimitive.Item>
+            {onQuote ? (
+              <ActionBarMorePrimitive.Item asChild>
+                <button type="button" className="wb-action-menu-item" onClick={() => { quoteAfterClose.current = true }}>
+                  {t('workbench.quoteReply')}
+                </button>
+              </ActionBarMorePrimitive.Item>
+            ) : null}
+          </ActionBarMorePrimitive.Content>
+        </ActionBarMorePrimitive.Root>
       </div>
 
       {message.usage.promptTokens > 0 || message.usage.completionTokens > 0 ? (
@@ -296,6 +364,6 @@ export default function MessageActions({
       <time className="wb-msg-time" dateTime={message.createdAt}>
         {at}
       </time>
-    </div>
+    </ActionBarPrimitive.Root>
   )
 }

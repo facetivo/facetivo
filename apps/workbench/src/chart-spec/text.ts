@@ -8,14 +8,14 @@
 // The two spellings are one type and one reader, not two: a title and a panel's own label answer
 // the same question, so they are resolved the same way.
 
-/** A string, or one string per language tag: `Revenue` or `{en: Revenue, zh: 收入}`. */
+/** A string or a map of text by language tag. */
 export type Localized = string | Record<string, string>
 
 /**
  * The text a reader of `locale` sees.
  *
- * 先匹配读者语言，再匹配面板指定的 fallbackLocale（缺省为 en），最后取首个非空标签。
- * 带地区的语言先精确匹配再尝试主语言，匹配不区分大小写；不再继承 dataset 的默认语言。
+ * Try the reader's locale, the panel fallback (en), then the first nonempty label.
+ * Match tags case-insensitively, full tag before base language; ignore dataset defaults.
  */
 export function pickText(
   value: Localized | undefined,
