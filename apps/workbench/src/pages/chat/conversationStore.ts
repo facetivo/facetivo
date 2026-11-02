@@ -291,6 +291,14 @@ export class ConversationStore {
           this.dispatch({ type: 'snapshot', snapshot })
         }
         if (stopped || current !== epoch) return
+        // A conversation that is not doing anything has nothing to stream. Holding the request
+        // open anyway costs a connection per open page and, worse, turns a proxy dropping that
+        // idle response into "reconnecting" for a conversation that is finished. Submitting a
+        // turn calls reconnect(), which lands here again with a turn to follow.
+        if (!turnIsActive(this.state.snapshot?.turn)) {
+          this.dispatch({ type: 'status', connection: 'connected' })
+          return
+        }
         closeEvents = subscribeConversation(conversationId, this.state.snapshot!.cursor,
           (event) => {
             if (stopped || current !== epoch) return
@@ -298,6 +306,12 @@ export class ConversationStore {
               const previousCursor = this.state.snapshot?.cursor
               this.dispatch({ type: 'event', event })
               if (this.state.snapshot?.cursor !== previousCursor) failures = 0
+              // The event that finished the turn is the last one this stream will carry: stop
+              // reading rather than wait for the server to fall silent and a proxy to cut it.
+              if (!turnIsActive(this.state.snapshot?.turn)) {
+                disconnect()
+                this.dispatch({ type: 'status', connection: 'connected' })
+              }
             } catch (error) {
               ++epoch
               retry(error instanceof Error ? error : new Error('conversation_sync_failed'), true)
@@ -307,8 +321,24 @@ export class ConversationStore {
             if (stopped || current !== epoch) return
             this.dispatch({ type: 'status', connection: 'connected' })
           },
-          (error) => { if (!stopped && current === epoch) retry(error, true) },
+          (error) => {
+            if (stopped || current !== epoch) return
+            // Losing a stream nobody needed is not a fault: a finished conversation reports itself
+            // connected, which is what it is.
+            if (!turnIsActive(this.state.snapshot?.turn)) {
+              this.dispatch({ type: 'status', connection: 'connected' })
+              return
+            }
+            retry(error, true)
+          },
           () => { if (!stopped && current === epoch) failures = 0 },
+          () => {
+            // The server said the stream is finished: nothing is being written any more, so this
+            // is a clean end rather than something to retry.
+            if (stopped || current !== epoch) return
+            disconnect()
+            this.dispatch({ type: 'status', connection: 'connected' })
+          },
         )
       } catch (error) {
         if (!stopped && current === epoch) retry(error instanceof Error ? error : new Error('conversation_load_failed'), true)

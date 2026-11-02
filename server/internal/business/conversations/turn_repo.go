@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
@@ -488,6 +489,21 @@ func (r *Repo) ConversationCursor(ctx context.Context, cid string) (int64, error
 	err := r.db.QueryRowContext(ctx, `SELECT event_cursor FROM conversations WHERE id=$1`, cid).Scan(&n)
 	return n, err
 }
+
+// HasActiveTurn reports whether a turn of this conversation is still being written. The index on
+// the open turns makes it a lookup rather than a scan, which matters: the stream asks this every
+// quarter second while it is open.
+func (r *Repo) HasActiveTurn(ctx context.Context, cid string) (bool, error) {
+	var active bool
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM conversation_turns
+		 WHERE conversation_id = $1 AND status IN ('queued','running','waiting'))`, cid).Scan(&active)
+	if err != nil {
+		return false, fmt.Errorf("read active turn: %w", err)
+	}
+	return active, nil
+}
+
 func (r *Repo) ConversationEvents(ctx context.Context, cid string, after int64) ([]domain.StoredEvent, error) {
 	var events []domain.StoredEvent
 	err := r.ReadSnapshot(ctx, func(read *Repo) error {

@@ -9,10 +9,12 @@ export class ConversationEventDecoder {
   private data: string[] = []
   private lastEventId = ''
   private heartbeat = false
+  private named = ''
   constructor(
     private readonly conversationId: string,
     private readonly onEvent: (event: ConversationEvent) => void,
     private readonly onHeartbeat: () => void = () => undefined,
+    private readonly onEnd: () => void = () => undefined,
   ) {}
 
   push(chunk: string) {
@@ -31,6 +33,15 @@ export class ConversationEventDecoder {
 
   private consumeLine(line: string) {
     if (!line) {
+      // The server's own farewell: nothing more is coming, and the stream is over on purpose. Read
+      // as an event it would fail every identity check there is, which is why it is named.
+      if (this.named === 'end') {
+        this.data = []
+        this.heartbeat = false
+        this.named = ''
+        this.onEnd()
+        return
+      }
       if (this.data.length) {
         const event = JSON.parse(this.data.join('\n')) as ConversationEvent
         if (!event || !Number.isSafeInteger(event.cursor) || event.cursor < 1 ||
@@ -42,6 +53,7 @@ export class ConversationEventDecoder {
       if (this.heartbeat) this.onHeartbeat()
       this.data = []
       this.heartbeat = false
+      this.named = ''
       return
     }
     if (line.startsWith(':')) {
@@ -52,7 +64,8 @@ export class ConversationEventDecoder {
     const field = colon < 0 ? line : line.slice(0, colon)
     const raw = colon < 0 ? '' : line.slice(colon + 1)
     const value = raw.startsWith(' ') ? raw.slice(1) : raw
-    if (field === 'data') this.data.push(value)
+    if (field === 'event') this.named = value
+    else if (field === 'data') this.data.push(value)
     else if (field === 'id' && !value.includes('\0')) this.lastEventId = value
   }
 }
@@ -64,6 +77,7 @@ export function subscribeConversation(
   onOpen: () => void,
   onError: (error: Error) => void,
   onHeartbeat: () => void = () => undefined,
+  onEnd: () => void = () => undefined,
 ): () => void {
   const controller = new AbortController()
   let closed = false
@@ -90,6 +104,12 @@ export function subscribeConversation(
       const decoder = new ConversationEventDecoder(conversationId,
         (event) => { if (!closed) onEvent(event) },
         () => { if (!closed) onHeartbeat() },
+        () => {
+          if (closed) return
+          closed = true
+          controller.abort()
+          onEnd()
+        },
       )
       onOpen()
       while (!closed) {

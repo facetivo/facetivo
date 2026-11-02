@@ -74,7 +74,7 @@ func (h *Handler) ConversationEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	cid := r.PathValue("conversationID")
 	actor := httpx.Actor(r.Context())
-	initial, err := h.service.Events(r.Context(), actor, cid, after)
+	initial, active, err := h.service.Follow(r.Context(), actor, cid, after)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -100,10 +100,25 @@ func (h *Handler) ConversationEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		return true
 	}
+	// The frame that says nothing more is coming. Without it a stream that can never carry another
+	// event stays open until something in the middle decides the silence is a fault — which is how
+	// a finished conversation ends up showing "reconnecting".
+	end := func() bool {
+		_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		if _, err := fmt.Fprintf(w, "event: end\ndata: {\"cursor\": %d}\n\n", after); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
 	if !send(initial) {
 		return
 	}
 	flusher.Flush()
+	if !active {
+		end()
+		return
+	}
 	poll := time.NewTicker(250 * time.Millisecond)
 	alive := time.NewTicker(keepAliveInterval)
 	defer poll.Stop()
@@ -113,11 +128,15 @@ func (h *Handler) ConversationEvents(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-poll.C:
-			events, err := h.service.Events(r.Context(), actor, cid, after)
+			events, active, err := h.service.Follow(r.Context(), actor, cid, after)
 			if err != nil {
 				return
 			}
 			if !send(events) {
+				return
+			}
+			if !active {
+				end()
 				return
 			}
 		case <-alive.C:

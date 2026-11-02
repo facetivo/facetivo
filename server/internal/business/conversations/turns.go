@@ -122,6 +122,22 @@ func (s *Service) Events(ctx context.Context, actor *domain.User, cid string, af
 	events, err := s.repo.ConversationEvents(ctx, cid, after)
 	return events, turnError(err)
 }
+
+// Follow is Events plus the one fact a stream needs to end itself: whether anything is still being
+// written. One call, because the stream asks every quarter second and a conversation that has
+// finished has no business holding a connection open.
+func (s *Service) Follow(ctx context.Context, actor *domain.User, cid string, after int64) ([]domain.StoredEvent, bool, error) {
+	if _, err := s.Get(ctx, actor, cid); err != nil {
+		return nil, false, err
+	}
+	active, err := s.repo.HasActiveTurn(ctx, cid)
+	if err != nil {
+		return nil, false, turnError(err)
+	}
+	events, err := s.repo.ConversationEvents(ctx, cid, after)
+	return events, active, turnError(err)
+}
+
 func (s *Service) CancelTurn(ctx context.Context, actor *domain.User, id string) (*domain.Turn, error) {
 	t, err := s.repo.GetTurn(ctx, id)
 	if err != nil {
