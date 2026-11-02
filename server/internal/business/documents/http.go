@@ -20,6 +20,33 @@ type Handler struct {
 
 func NewHandler(docs *Service) *Handler { return &Handler{docs: docs} }
 
+// Trusts is what this person has vouched for: documents as they are, writers, and places.
+func (h *Handler) Trusts(w http.ResponseWriter, r *http.Request) {
+	items, err := h.docs.Trusts(r.Context(), httpx.Actor(r.Context()))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *Handler) SetTrust(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Type    string `json:"type"`
+		ID      string `json:"id"`
+		Trusted bool   `json:"trusted"`
+	}
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	if err := h.docs.SetTrust(r.Context(), httpx.Actor(r.Context()), body.Type, body.ID, body.Trusted); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	items, err := h.docs.List(r.Context(), httpx.Actor(r.Context()))
 	if err != nil {

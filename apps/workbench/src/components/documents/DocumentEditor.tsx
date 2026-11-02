@@ -17,7 +17,10 @@ import { useTheme } from '@console/state/theme'
 import { useAuth } from '@console/state/auth'
 import { Button, Modal } from '@console/components/ui'
 import { copyText } from '../../clipboard'
-import { allow, allowedBy } from './runConsent'
+import { allow, allowedBy, declineBody, declinedBody } from './runConsent'
+import { useDocumentTrust } from '../../state/documentTrust'
+import { RunDocumentDialog, type RunScope } from './RunDocumentDialog'
+import { decideRun } from './runDecision'
 import { inspectMarkup, needsFrame } from './inspectMarkup'
 import type { AskFailure } from './ScriptedDocument'
 
@@ -135,6 +138,9 @@ export default function DocumentEditor({
   // Storage is the answer for "may this page run"; this is what makes the render after an answer
   // happen now rather than at the next keystroke.
   const [, bump] = useState(0)
+  // The question is asked in a dialog, and a dialog that reopened on every render would be worse
+  // than the row it replaced: this is the reader asking for it again after saying no.
+  const [askAgain, setAskAgain] = useState(false)
   const reading = mode === 'read'
   // The preview beside the source is the page; widening it is a way of reading that page, not a
   // third room. Which is why the control for it sits in the preview's own corner.
@@ -469,14 +475,48 @@ export default function DocumentEditor({
   const wantsFrame = needs !== null && needsFrame(needs)
   const allowed = allowedBy(id)
   const digest = stored?.bodySha256 ?? ''
-  const running = wantsFrame && (authoring || (digest !== '' && allowed.includes(digest)))
+  // A space that was trusted runs its pages without asking — that is the preference, and it is
+  // read every render so turning it off in the space menu takes effect on the next one.
+  // Three standing answers can let a document run: this text, this writer's documents, or this
+  // place's. All are the server's, and all are the reader's to revoke.
+  const documentTrust = useDocumentTrust(user?.id)
+  const writer = published?.ownerId ?? ''
+  const decision = decideRun({
+    wantsFrame,
+    authoring,
+    trustedDocument: documentTrust.trustsDocument(published?.id, digest),
+    trustedWriter: documentTrust.trustsWriter(writer),
+    trustedSpace: documentTrust.trustsSpace(published?.groupId),
+    allowed,
+    digest,
+    declined: declinedBody(id),
+    askAgain,
+  })
+  const running = decision.running
+  const askOpen = decision.ask
+  // Three answers, each remembered where it belongs: this body (a session), this space (a
+  // preference), or this page for now (a decline, which the row above can reopen).
+  const answerRun = (choice: 'once' | 'always' | 'never', scope: RunScope = 'document') => {
+    if (choice === 'always') {
+      // The scope is the reader's choice; the digest behind "this page" is the server's.
+      if (scope === 'document') documentTrust.setTrust('document', id, true)
+      else if (scope === 'writer' && writer !== '') documentTrust.setTrust('user', writer, true)
+      else if (scope === 'space' && published?.groupId)
+        documentTrust.setTrust('group', published.groupId, true)
+      else if (scope === 'space' && user?.id) documentTrust.setTrust('user', user.id, true)
+    }
+    if (choice === 'once' && digest !== '') allow(id, digest)
+    if (choice === 'never' && digest !== '') declineBody(id, digest)
+    setAskAgain(false)
+    bump((count) => count + 1)
+  }
   // A body of this page was allowed, but not this one: the row says so rather than pretending to be
   // the first time.
   const changed = !running && allowed.length > 0 && !allowed.includes(digest)
   // A handler is code, so it is disclosed as code. Styling is not, and saying "runs code" about a
   // page that only wanted its own colours would be a warning about nothing.
   const offer =
-    wantsFrame && !running
+    decision.offer && needs !== null
       ? needs.script || needs.handler
         ? changed
           ? t('docs.scriptsChanged')
@@ -724,9 +764,21 @@ export default function DocumentEditor({
         {unpublished ? (
           <p className="wb-doc-unpublished">{t('docs.neverPublished')}</p>
         ) : null}
-        {/* Whose page this is, said once, because everything missing from the header above would
-            otherwise read as something that failed to load. */}
-        {writable ? null : <p className="wb-doc-readonly">{t('docs.readOnly')}</p>}
+        {/* Reading somebody else's page says nothing: the actions that are missing are the sentence,
+            and a band announcing their absence read as a fault rather than as a state. */}
+        {/* A page running because its writer is trusted says so, and says how to stop: a standing
+            answer somebody gave weeks ago should not be invisible from the page it applies to. */}
+        {decision.reason === 'writer' ? (
+          <p className="wb-doc-offer" data-trust="writer">
+            <span>{t('docs.trustedWriterRunning')}</span>
+            <button
+              type="button"
+              onClick={() => documentTrust.setTrust('user', writer, false)}
+            >
+              {t('docs.trustedWriterStop')}
+            </button>
+          </p>
+        ) : null}
         {offer ? (
           <p className="wb-doc-offer">
             <span>{offer}</span>
@@ -734,8 +786,7 @@ export default function DocumentEditor({
               type="button"
               disabled={digest === ''}
               onClick={() => {
-                if (digest === '') return
-                allow(id, digest)
+                setAskAgain(true)
                 bump((count) => count + 1)
               }}
             >
@@ -862,6 +913,15 @@ export default function DocumentEditor({
           )}
         </div>
       )}
+
+      <RunDocumentDialog
+        open={askOpen}
+        scripts={needs !== null && (needs.script || needs.handler)}
+        changed={changed}
+        onRunOnce={() => answerRun('once')}
+        onRunAlways={(scope) => answerRun('always', scope)}
+        onDecline={() => answerRun('never')}
+      />
 
       <Modal
         open={askingDiscard}

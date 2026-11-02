@@ -203,6 +203,11 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/agents/{agentID}/grants", a.requireAuth(a.agents.ListAgentGrants))
 	mux.Handle("PUT /api/agents/{agentID}/grants", a.requireAuth(a.agents.SetAgentGrants))
 
+	// Which documents run as written is a setting about a document, a writer or a place — never a
+	// property of the document being read.
+	mux.Handle("GET /api/document-trust", a.requireAuth(a.documents.Trusts))
+	mux.Handle("PUT /api/document-trust", a.requireAuth(a.documents.SetTrust))
+
 	mux.Handle("GET /api/documents", a.requireAuth(a.documents.List))
 	mux.Handle("POST /api/documents", a.requireAuth(a.documents.Create))
 	mux.Handle("GET /api/documents/{id}", a.requireAuth(a.documents.Get))

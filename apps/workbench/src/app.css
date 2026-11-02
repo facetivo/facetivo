@@ -1434,16 +1434,6 @@ body {
 
 /* A page somebody else wrote: the same band, no action, and it says why nothing up there can be
    pressed. */
-.wb-doc-readonly {
-  margin: 0;
-  padding: 0.4375rem 0.75rem;
-  border-bottom: 1px solid rgb(var(--border-light));
-  background: rgb(var(--surface-secondary));
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
-  line-height: 1.5;
-}
-
 /* Who may read it, as a fact at the end of the header row: quiet when it is private, because "only
    my groups" is the default and does not need saying, and marked when it is not. */
 .wb-doc-share {
