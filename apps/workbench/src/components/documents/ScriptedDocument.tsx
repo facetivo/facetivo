@@ -245,11 +245,13 @@ export default function ScriptedDocument({
         if (!element) return
         element.contentWindow?.postMessage({ facetivoAskHeight: true }, '*')
         unlink.current?.()
-        unlink.current = openBridge(element, async (dataset, question, label) => {
+        unlink.current = openBridge(element, async (sql, label) => {
           // The reader's own credentials, through the same request a chart fence makes: a page
           // asks, and what it is allowed to see is answered by what the reader is allowed to see.
           try {
-            const answer = await api.askDataset(dataset, question)
+            // The page writes a statement; it names the dataset it reads itself, so nothing is
+            // assembled here.
+            const answer = await api.askDataset({ sql })
             onFailure?.(null)
             return {
               columns: answer.columns,
@@ -269,7 +271,7 @@ export default function ScriptedDocument({
               message: refused.message ?? String(error),
               fields: refused.fields ?? {},
               label,
-              query: clippedQuery(question),
+              query: clippedQuery({ sql }),
             })
             // The page still gets its rejection: this is a second reader of the same failure,
             // not a replacement for the one the page asked for.

@@ -235,23 +235,25 @@ not to one somebody typed.
 A page that has been confirmed may ask for live data:
 
 ```js
-const answer = await facetivo.ask('shop-orders-pg', {
-  select: [{ expr: { kind: 'call', fn: 'count', args: [{ kind: 'column', name: 'order_id' }] }, as: 'orders' }]
-}, { label: 'region filter' })
+const answer = await facetivo.ask(
+  'select count(*) as orders from "shop-orders-pg"',
+  { label: 'region filter' },
+)
 // { columns: ['orders'], rows: [[600]], rowCount: 1, truncated: false, elapsedMs: 12 }
 ```
 
-The third argument names what is being read, in the page's own words. It goes nowhere on success;
+A statement, not a tree: it names the dataset it reads, so the page says one thing instead of two
+that have to agree. The second argument names what is being read, in the page's own words. It goes nowhere on success;
 it is what a refusal is reported under, because "some fields need attention" does not say which
 part of the page is broken.
 
 It also says how long the page is willing to wait, in `timeoutMs`:
 
 ```js
-const answer = await facetivo.ask('dwd_tracklog_sample_rt', {
-  select: [{ expr: { kind: 'column', name: 'creative_id' }, as: 'creative' }],
-  where: [{ column: 'dt', op: 'between', value: [from, to] }]
-}, { label: 'seven-day scan', timeoutMs: 600000 })
+const answer = await facetivo.ask(
+  `select creative_id as creative from "dwd_tracklog_sample_rt" where dt between '${from}' and '${to}'`,
+  { label: 'seven-day scan', timeoutMs: 600000 },
+)
 ```
 
 Left out, the page waits five minutes — the platform's own default query timeout, so the page does
@@ -259,10 +261,10 @@ not give up before the server does. The value is clamped to one second … one h
 expire the promise rejects with `code: 'timeout'`, and the query is **not** cancelled: it finishes
 on the server and its answer is cached, so asking again inside the dataset's lifetime is free.
 
-A question about a series writes its dates into the question — two dates are two conditions, and the
+A question about a series writes its dates into the statement — two dates are two conditions, and the
 answer cache is what makes a second read of the same span cheap.
 
-The question is the same tree a `chart` fence carries, and the answer is the same answer a chart
+The statement is the same one a `chart` fence carries, and the answer is the same answer a chart
 receives. A rejected ask throws an `Error` carrying `code` — `dataset_not_found`, `forbidden`, and so
 on — and, when the refusal is about the question itself, `fields`: the paths that were refused
 (`where[2]`), repeated into `message` as well, so a page that only logs that still reads them. The

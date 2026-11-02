@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/httpx"
@@ -84,13 +85,12 @@ func (a *API) handleUpdateDataset(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"dataset": item})
 }
 
-// askBody is one question, and optionally the window it is asked over.
+// askBody is one question, written as a statement.
 //
-// The window is beside the question rather than inside it on purpose: a question asked over a window
-// that moves with the clock would be a different question every day, and then nothing computed
-// yesterday could be reused today.
+// Text and not a tree: a statement says what it reads, so there is no second field to disagree with
+// it, and the same text is what a panel, a page and a model all hand over.
 type askBody struct {
-	domain.Question
+	SQL string `json:"sql"`
 }
 
 // handleAskDataset answers one question about one dataset. The spec names things; the SQL it turns
@@ -99,10 +99,24 @@ type askBody struct {
 func (a *API) handleAskDataset(w http.ResponseWriter, r *http.Request) {
 	var body askBody
 	if err := httpx.DecodeJSON(r, &body); err != nil {
+		// A body this endpoint does not know is almost always the old tree. Saying "a question is a
+		// statement" is more use than naming the field it could not place.
+		if strings.Contains(err.Error(), "unknown field") {
+			httpx.Fail(w, r, httpx.ValidationError(map[string]string{
+				"sql": "A question is a statement: write it over a dataset by slug.",
+			}))
+			return
+		}
 		httpx.Fail(w, r, err)
 		return
 	}
-	result, err := a.datasets.Ask(r.Context(), actorFrom(r.Context()), body.Question)
+	if strings.TrimSpace(body.SQL) == "" {
+		httpx.Fail(w, r, httpx.ValidationError(map[string]string{
+			"sql": "A question is a statement: write it over a dataset by slug.",
+		}))
+		return
+	}
+	result, err := a.datasets.AskSQL(r.Context(), actorFrom(r.Context()), body.SQL)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

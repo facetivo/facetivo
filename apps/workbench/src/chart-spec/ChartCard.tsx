@@ -3,12 +3,12 @@ import { useQuery } from '@tanstack/react-query'
 import { RefreshIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { ApiError, api } from '@console/lib/api'
-import type { DatasetAnswer, DatasetShape } from '@console/types'
+import type { DatasetAnswer } from '@console/types'
 import { label } from './format'
 import { Number as NumberView } from './Number'
 import { Table } from './Table'
 import type { ChartKind, ChartPanel } from './spec'
-import { pickText, sourceOf } from './text'
+import { pickText } from './text'
 
 // The charting library arrives with the first chart and not before. A conversation is mostly
 // text, and a table and a single number are drawn by this app rather than by a library.
@@ -23,23 +23,16 @@ export default function ChartCard({ panel }: { panel: ChartPanel }) {
   const [sqlOpen, setSqlOpen] = useState(false)
   // The panel's own title, in the reader's language: a fence written once reads the same everywhere,
   // one written per language says what this reader calls it.
-  const title = pickText(panel.title, locale)
+  const title = pickText(panel.title, locale, panel.defaultLocale)
+  // The panel is the statement: there is nothing to assemble at the edge, which is the whole reason
+  // the panel holds text rather than a tree.
+  const question = useMemo(() => ({ sql: panel.sql }), [panel.sql])
   // The question is an object, so the key is its text: two panels that ask the same thing share
   // one answer, and a re-render does not look like a new question.
-  const asked = useMemo(() => JSON.stringify(panel.question), [panel.question])
+  const asked = useMemo(() => JSON.stringify(question), [question])
   const answer = useQuery({
-    queryKey: ['chart', panel.dataset, asked],
-    queryFn: () => api.askDataset(panel.dataset, panel.question),
-    staleTime: Infinity,
-    retry: false,
-    refetchOnWindowFocus: false,
-  })
-  // What the columns are called. A second request because it is a second question — the answer
-  // carries keys, and the display name of a column is the dataset's business rather than the
-  // answer's — and it is asked once per dataset rather than once per panel.
-  const shape = useQuery({
-    queryKey: ['dataset-shape', panel.dataset],
-    queryFn: () => api.datasetShape(panel.dataset),
+    queryKey: ['chart', asked],
+    queryFn: () => api.askDataset(question),
     staleTime: Infinity,
     retry: false,
     refetchOnWindowFocus: false,
@@ -105,7 +98,7 @@ export default function ChartCard({ panel }: { panel: ChartPanel }) {
         <p className="wb-chart-note wb-chart-bad">{reason(answer.error)}</p>
       ) : null}
       {answer.data ? (
-        <Body panel={panel} answer={answer.data} shape={shape.data?.dataset} locale={locale} />
+        <Body panel={panel} answer={answer.data} locale={locale} />
       ) : null}
       {/* Said only when it is true: a drawing that is not the whole answer has to say so, or it
           is read as the whole answer. */}
@@ -133,12 +126,10 @@ function reason(error: unknown): string {
 function Body({
   panel,
   answer,
-  shape,
   locale,
 }: {
   panel: ChartPanel
   answer: DatasetAnswer
-  shape?: DatasetShape
   locale: string
 }) {
   const { t } = useI18n()
@@ -149,8 +140,8 @@ function Body({
   // the chart.
   const drawn = useMemo(() => read(answer, kind, x, y), [answer, kind, x, y])
   const headers = useMemo(
-    () => headersOf(answer.columns, panel, shape, locale),
-    [answer.columns, panel, shape, locale],
+    () => headersOf(answer.columns, panel, locale),
+    [answer.columns, panel, locale],
   )
 
   if (answer.rows.length === 0) {
@@ -194,35 +185,17 @@ function Body({
 }
 
 /**
- * What to print over each column of the answer.
- *
- * Three places, in order of how close each one is to this drawing: the panel's own labels, then the
- * display name the dataset gives the column the key came from, then the key. The last is not a
- * failure — `revenue` is a perfectly readable header — it is what the answer is carried under, and
- * it is the only thing left when neither the panel nor the dataset has said anything.
- *
- * The dataset is consulted across its measures as well as its columns: `select: {column: revenue}`
- * names a measure as often as a column, and both carry display names.
+ * SQL 答案列的表头：先按当前语言和面板 defaultLocale 读取面板标签，缺省时显示答案列名。
+ * 不查询 dataset shape，也不从旧 selection 推导标签来源。
  */
 function headersOf(
   columns: string[],
   panel: ChartPanel,
-  shape: DatasetShape | undefined,
   locale: string,
 ): string[] {
-  const named = new Map<string, string>()
-  for (const one of [...(shape?.columns ?? []), ...(shape?.measures ?? [])]) {
-    if (!one.labels) continue
-    const text = pickText(one.labels, locale, shape?.defaultLocale)
-    if (text) named.set(one.name, text)
-  }
-
-  return columns.map((key) => {
-    const own = pickText(panel.labels?.[key], locale)
-    if (own) return own
-    const source = sourceOf(panel.question, key)
-    return (source && named.get(source)) ?? key
-  })
+  return columns.map(
+    (key) => pickText(panel.labels?.[key], locale, panel.defaultLocale) ?? key,
+  )
 }
 
 interface Drawn {

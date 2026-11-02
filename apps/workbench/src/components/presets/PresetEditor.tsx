@@ -1,11 +1,10 @@
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, Input, Select } from '@console/components/ui'
-import { ArrowLeftIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import { PhoneMenuButton } from '../../pages/shell/Shell'
 import { api } from '@console/lib/api'
-import type { Group, Preset, PresetKind, PresetPayload } from '@console/types'
+import type { Preset, PresetKind, PresetPayload } from '@console/types'
 
 /**
  * One preset, edited in the place the list points at.
@@ -16,17 +15,18 @@ import type { Group, Preset, PresetKind, PresetPayload } from '@console/types'
  */
 export default function PresetEditor({
   preset,
-  spaces,
+  home,
   onSaved,
   onDeleted,
-  onBack,
+  headSlot,
 }: {
   preset: Preset | null
-  /** The groups this person may write into. Their own space is this page's first option, not a row. */
-  spaces: Group[]
+  /** The space a new preset is written into: '' is the person's own, otherwise a group. */
+  home: string
   onSaved: (preset: Preset) => void
   onDeleted: () => void
-  onBack: () => void
+  /** The page's title row, where this editor is one surface of a page rather than the page. */
+  headSlot?: HTMLElement | null
 }) {
   const { t, errorText } = useI18n()
   const queryClient = useQueryClient()
@@ -35,7 +35,6 @@ export default function PresetEditor({
   const [kind, setKind] = useState<PresetKind>(preset?.kind ?? 'guideline')
   const [title, setTitle] = useState(preset?.title ?? '')
   const [body, setBody] = useState(preset?.body ?? '')
-  const [space, setSpace] = useState(preset?.groupId ?? '')
   const [error, setError] = useState('')
 
   const refresh = () => {
@@ -51,9 +50,9 @@ export default function PresetEditor({
         body,
         expectedVersion: preset?.version,
       }
-      // A space is chosen when the preset is written, not when it is edited: moving one would change
-      // who can see it, and that is a different decision from fixing a typo in it.
-      if (!preset && space) payload.groupId = space
+      // A preset is written into the space it is written in; moving one later would change who can
+      // see it, and that is a different decision from fixing a typo in it.
+      if (!preset && home) payload.groupId = home
       return preset ? api.updatePreset(preset.id, payload) : api.createPreset(payload)
     },
     onSuccess: (answer) => {
@@ -73,23 +72,19 @@ export default function PresetEditor({
     onError: (err) => setError(errorText(err)),
   })
 
-  return (
-    <div className="wb-doc-editor wb-preset-editor">
+  const head = (
       <header className="wb-doc-head">
-        <PhoneMenuButton />
-        <button
-          type="button"
-          className="wb-rail-btn"
-          aria-label={t('common.back')}
-          onClick={onBack}
-        >
-          <ArrowLeftIcon size={16} />
-        </button>
-        <span className="wb-doc-kind">{preset ? t('presets.title') : t('presets.new')}</span>
+        <span className="wb-doc-kind">{t('presets.title')}</span>
+        <h1 className="wb-doc-read-title">{title.trim() || t('presets.new')}</h1>
         <div className="preset-actions">
           {preset ? (
-            <Button variant="ghost" size="sm" className="btn-danger-text" loading={remove.isPending}
-              onClick={() => remove.mutate()}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="btn-danger-text"
+              loading={remove.isPending}
+              onClick={() => remove.mutate()}
+            >
               {t('common.delete')}
             </Button>
           ) : null}
@@ -98,6 +93,13 @@ export default function PresetEditor({
           </Button>
         </div>
       </header>
+  )
+
+  return (
+    <>
+      {headSlot ? createPortal(head, headSlot) : null}
+      <div className="wb-doc-editor wb-preset-editor">
+        {headSlot ? null : head}
 
       <div className="preset-form">
         <div className="form-row">
@@ -120,16 +122,6 @@ export default function PresetEditor({
             onChange={(event) => setTitle(event.target.value)} />
         </Field>
 
-        <Field label={t('presets.space')} htmlFor="preset-space">
-          <Select id="preset-space" value={space} disabled={Boolean(preset)}
-            onChange={(event) => setSpace(event.target.value)}>
-            <option value="">{t('presets.spacePersonal')}</option>
-            {spaces.map((group) => (
-              <option key={group.id} value={group.id}>{group.name}</option>
-            ))}
-          </Select>
-        </Field>
-
         <Field label={t('presets.body')} htmlFor="preset-body">
           <textarea id="preset-body" className="text-area mono" rows={18} value={body}
             spellCheck={false} onChange={(event) => setBody(event.target.value)} />
@@ -137,6 +129,7 @@ export default function PresetEditor({
 
         {error ? <p className="field-error">{error}</p> : null}
       </div>
-    </div>
+      </div>
+    </>
   )
 }

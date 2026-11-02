@@ -114,12 +114,19 @@ type DatasetColumn struct {
 	// answer different questions: the native name says how a value is stored, this says what may be
 	// done with it. A test for "is this a time" over native names is a guess that is wrong the
 	// moment a fourth engine is added.
-	DataType     string `json:"dataType"`
-	Expression   string `json:"expression"`
-	Temporal     bool   `json:"temporal"`
-	Filterable   bool   `json:"filterable"`
-	Dimension    bool   `json:"dimension"`
-	Aggregatable bool   `json:"aggregatable"`
+	DataType   string `json:"dataType"`
+	Expression string `json:"expression"`
+	Temporal   bool   `json:"temporal"`
+	Filterable bool   `json:"filterable"`
+	// Joinable is whether this column may be a key: projected into a subquery, or named on either side
+	// of a join condition.
+	//
+	// It is a decision of its own and not a consequence of Filterable. A condition compares one value
+	// and reveals one bit; a column that reaches a subquery can be grouped and counted, which reveals
+	// every value at once. Whoever ticks this is accepting that the column may be probed.
+	Joinable     bool `json:"joinable"`
+	Dimension    bool `json:"dimension"`
+	Aggregatable bool `json:"aggregatable"`
 	// Format is how this column's values are written, as a bag of specs: a time's `kind` and
 	// `layout` or `unit` and `tz`, and whatever else a format needs later — a currency, a number
 	// pattern. One bag rather than a field per setting, and keys the platform does not know are

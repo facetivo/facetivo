@@ -6,9 +6,10 @@ import { api, ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { localizedText } from '@console/lib/text'
 import { Button, Field, Input, Select } from '@console/components/ui'
-import { ChevronDownIcon, ClockIcon, PlusIcon } from '@console/components/icons'
+import { ClockIcon, PlusIcon } from '@console/components/icons'
 import type { ScheduledTaskInput } from '@console/types'
-import { useShell } from '../shell/Shell'
+import { useSpace } from '../../state/space'
+import { PanelBar, usePaneOpen, WorkPane } from '../shell/Pane'
 
 const days = [0, 1, 2, 3, 4, 5, 6]
 const empty = (): ScheduledTaskInput => ({
@@ -23,7 +24,8 @@ export function SchedulesPage() {
   const { t, locale } = useI18n()
   const { taskId } = useParams()
   const navigate = useNavigate()
-  const { toggleNav } = useShell()
+  const space = useSpace()
+  const [open, setOpen] = usePaneOpen('schedules')
   const queryClient = useQueryClient()
   const tasks = useQuery({ queryKey: ['scheduled-tasks'], queryFn: api.listScheduledTasks })
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.listAgents })
@@ -77,13 +79,13 @@ export function SchedulesPage() {
         ? await api.updateScheduledTask(taskId, payload)
         : await api.createScheduledTask(payload)
       await queryClient.invalidateQueries({ queryKey: ['scheduled-tasks'] })
-      navigate(`/schedules/${saved.task.id}`, { replace: true })
+      navigate(space.href(`/schedules/${saved.task.id}`), { replace: true })
     } catch (err) { setError(err instanceof ApiError ? Object.values(err.fields).join(' · ') || err.message : String(err)) }
     finally { setSaving(false) }
   }
   const remove = async () => {
     if (!current || !window.confirm(t('schedule.deleteConfirm'))) return
-    try { await api.deleteScheduledTask(current.id); await queryClient.invalidateQueries({ queryKey: ['scheduled-tasks'] }); navigate('/schedules') }
+    try { await api.deleteScheduledTask(current.id); await queryClient.invalidateQueries({ queryKey: ['scheduled-tasks'] }); navigate(space.href('/schedules')) }
     catch (err) { setError(String(err)) }
   }
   const run = async () => {
@@ -93,28 +95,25 @@ export function SchedulesPage() {
     catch (err) { setError(err instanceof Error ? err.message : String(err)) }
     finally { setRunning(false) }
   }
-  const select = (id: string) => { navigate(`/schedules/${id}`); if (window.innerWidth < 768) toggleNav() }
+  const select = (id: string) => navigate(space.href(`/schedules/${encodeURIComponent(id)}`))
 
-  return <>
-    <aside className="wb-panel">
-      <div className="wb-section-head">
-        <button type="button" className="wb-section-title" onClick={toggleNav} aria-label={t('schedule.title')}>
-          {t('schedule.title')} <ChevronDownIcon size={12} />
-        </button>
-        <button className="ag-panel-new" type="button" aria-label={t('schedule.new')} onClick={() => select('new')}><PlusIcon size={16} /></button>
-      </div>
-      <div className="wb-panel-scroll ag-list">
-        {(tasks.data?.items ?? []).map((task) => <button className={`ag-row${task.id === taskId ? ' ag-row-active' : ''}`}
+  return <WorkPane label={t('schedule.title')} open={open} onOpenChange={setOpen}
+    head={<h1 className="wb-page-title">{t('schedule.title')}</h1>}
+    panel={<>
+      <PanelBar label={t('schedule.title')} count={tasks.data?.items.length}
+        action={<button className="wb-pane-btn" type="button" aria-label={t('schedule.new')} onClick={() => select('new')}><PlusIcon size={16} /></button>} />
+      <div className="wb-pane-scroll">
+        {(tasks.data?.items ?? []).map((task) => <button className={`wb-row${task.id === taskId ? ' wb-row-on' : ''}`}
           type="button" key={task.id} onClick={() => select(task.id)}>
-          <span className="ag-row-icon"><ClockIcon size={16} /></span>
-          <span className="ag-row-text"><span className="ag-row-name">{task.name}</span>
-            <span className="ag-row-meta">{task.enabled ? task.nextRunAt ? date(task.nextRunAt, task.timezone) : t('schedule.waiting') : t('schedule.paused')}</span>
+          <span className="wb-row-icon"><ClockIcon size={16} /></span>
+          <span className="wb-row-text"><span className="wb-row-title"><span className="wb-row-name">{task.name}</span></span>
+            <span className="wb-row-meta">{task.enabled ? task.nextRunAt ? date(task.nextRunAt, task.timezone) : t('schedule.waiting') : t('schedule.paused')}</span>
           </span>
         </button>)}
-        {!tasks.isPending && !tasks.data?.items.length && <p className="wb-nav-empty">{t('schedule.empty')}</p>}
+        {!tasks.isPending && !tasks.data?.items.length && <p className="wb-pane-empty">{t('schedule.empty')}</p>}
       </div>
-    </aside>
-    <main className="wb-main automation-main">
+    </>}>
+    <div className="automation-main">
       {taskId && (taskId === 'new' || current) ? <div className="automation-content" key={taskId}>
         <div className="automation-heading"><span className="automation-heading-icon"><ClockIcon size={22} /></span>
           <div><h1>{current ? t('schedule.edit') : t('schedule.new')}</h1><p>{t('schedule.description')}</p></div>
@@ -137,7 +136,7 @@ export function SchedulesPage() {
                 {(agents.data?.items ?? []).map((a) => <option key={a.id} value={a.id}>{localizedText(a.name, a.defaultLocale, locale)}</option>)}
               </Select>
             </Field>
-            {agents.data?.items.length === 0 && <Link className="automation-link" to="/agents/new">{t('connector.createAgent')}</Link>}
+            {agents.data?.items.length === 0 && <Link className="automation-link" to={space.href('/agents/new')}>{t('connector.createAgent')}</Link>}
           </> : <>
             <div className="automation-row"><Field label={t('schedule.provider')} htmlFor="schedule-provider">
               <Select id="schedule-provider" required value={draft.providerId} onChange={(e) => setDraft((p) => ({ ...p, providerId: e.target.value, modelId: '', contextWindow: 0, reasoningEffort: '' }))}>
@@ -208,7 +207,7 @@ export function SchedulesPage() {
               </option>)}
             </Select>
           </Field>
-          {(connectors.data?.items.length ?? 0) === 0 && <Link className="automation-link" to="/connectors/new">{t('schedule.setupConnector')}</Link>}
+          {(connectors.data?.items.length ?? 0) === 0 && <Link className="automation-link" to={space.href('/connectors/new')}>{t('schedule.setupConnector')}</Link>}
           {draft.notifyConnectorId && selectedConnector?.kind === 'wecom_webhook' && <p className="automation-warning">{t('schedule.webhookWarning')}</p>}
           {draft.notifyConnectorId && selectedConnector?.kind === 'custom_webhook' && <p className="automation-warning">{t('schedule.customWebhookWarning')}</p>}
           {draft.notifyConnectorId && selectedConnector?.kind === 'wecom' && <div className="automation-row">
@@ -234,7 +233,7 @@ export function SchedulesPage() {
           {!runs.data?.items.length && <p className="automation-hint">{t('schedule.noRuns')}</p>}
           {(runs.data?.items ?? []).map((one) => <article className="automation-run" key={one.id}>
             <div className="automation-run-head"><strong>{t(`schedule.status.${one.status}`)}</strong><time>{date(one.startedAt)}</time>
-              {one.conversationId && <Link to={`/c/${one.conversationId}`}>{t('schedule.openChat')}</Link>}</div>
+              {one.conversationId && <Link to={space.href(`/c/${one.conversationId}`)}>{t('schedule.openChat')}</Link>}</div>
             {one.error && <p className="automation-error">{one.error}</p>}
             {one.deliveryStatus !== 'none' && <p className="automation-hint">{t('schedule.delivery')}: {t(`schedule.delivery.${one.deliveryStatus}`)}
               {one.deliveryAttempts > 1 && ` (${one.deliveryAttempts})`}{one.deliveryError && ` · ${one.deliveryError}`}</p>}
@@ -243,8 +242,8 @@ export function SchedulesPage() {
         </section>}
       </div> : <div className="ag-empty-main"><span className="ag-empty-glyph"><ClockIcon size={26} /></span>
         <h1 className="ag-empty-title">{t('schedule.landing')}</h1><p className="ag-empty-text">{t('schedule.description')}</p>
-        <Button variant="primary" icon={<PlusIcon size={14} />} onClick={() => navigate('/schedules/new')}>{t('schedule.new')}</Button>
+        <Button variant="primary" icon={<PlusIcon size={14} />} onClick={() => select('new')}>{t('schedule.new')}</Button>
       </div>}
-    </main>
-  </>
+    </div>
+  </WorkPane>
 }

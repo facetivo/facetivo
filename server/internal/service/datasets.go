@@ -71,8 +71,7 @@ type DatasetInput struct {
 	DefaultLocale string `json:"defaultLocale"`
 	Enabled       *bool  `json:"enabled"`
 	Restricted    bool   `json:"restricted"`
-	// Origin is where this one is being described: `admin` for the platform's catalogue, which needs
-	// the capability that governs it; anything else is a workbench dataset, its maker's own.
+	// Origin 仅区分管理目录与工作台；所有来源都需要数据集创建能力。
 	Origin string `json:"origin"`
 	// GroupID files the dataset in a group, which is what the catalogue reads it by and whose
 	// conversations are offered it. Empty means personal: its maker's, and offered everywhere they
@@ -148,6 +147,10 @@ func (s *DatasetService) Get(ctx context.Context, id string) (*domain.Dataset, e
 
 func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 	in DatasetInput) (*domain.Dataset, error) {
+	if actor == nil {
+		return nil, httpx.ErrForbidden
+	}
+	// 列、指标与来源声明都是授权政策，工作台来源也不能绕过管理能力。
 	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsCreate); err != nil {
 		return nil, err
 	}
@@ -173,6 +176,13 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 		}
 		write.Origin = "admin"
 	}
+	// This is the one moment the connection's grant list is consulted: binding a dataset to a
+	// connection is a decision about who may read it, and the side that has to hold the grant is
+	// the dataset's owner — its group, or the person it belongs to. Afterwards the dataset is the
+	// door: readers of it are not asked about the connection again.
+	if err := s.bindConnection(ctx, write.DataSourceID, actor.ID, write.GroupID); err != nil {
+		return nil, err
+	}
 	item, err := s.store.CreateDataset(ctx, write)
 	if err != nil {
 		return nil, translateDataset(err)
@@ -182,23 +192,28 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 
 func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id string,
 	in UpdateDatasetInput) (*domain.Dataset, error) {
+	if actor == nil {
+		return nil, httpx.ErrForbidden
+	}
+	// 所有者身份不授予修改声明范围的能力，更新统一由管理能力控制。
+	if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsUpdate); err != nil {
+		return nil, err
+	}
 	existing, err := s.store.GetDataset(ctx, id)
 	if err != nil {
 		return nil, translateDataset(err)
-	}
-	// A workbench dataset belongs to whoever made it: they may keep it up to date without holding
-	// the capability that governs the platform's own datasets. Its origin never changes, so a
-	// personal dataset cannot be turned into a grantable one by editing it.
-	if !ownsWorkbenchDataset(existing, actor) {
-		if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsUpdate); err != nil {
-			return nil, err
-		}
 	}
 	write, err := s.resolve(ctx, in.DatasetInput)
 	if err != nil {
 		return nil, err
 	}
 	write.Origin, write.CreatedBy = existing.Origin, existing.CreatedBy
+	// Moving a dataset to another connection is a new binding, and is checked like the first one:
+	// against its owner, which is the group it belongs to or the person it was made by — never
+	// whoever happens to be holding the pen.
+	if err := s.bindConnection(ctx, write.DataSourceID, existing.CreatedBy, write.GroupID); err != nil {
+		return nil, err
+	}
 	item, err := s.store.UpdateDataset(ctx, id, write, in.ExpectedVersion)
 	if err != nil {
 		return nil, translateDataset(err)
@@ -208,11 +223,18 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 
 func (s *DatasetService) Delete(ctx context.Context, actor *domain.User, id string,
 	expectedVersion int64) error {
+	if actor == nil {
+		return httpx.ErrForbidden
+	}
 	existing, err := s.store.GetDataset(ctx, id)
 	if err != nil {
 		return translateDataset(err)
 	}
-	if !ownsWorkbenchDataset(existing, actor) {
+	owns, err := s.ownsWorkbenchDataset(ctx, existing, actor)
+	if err != nil {
+		return err
+	}
+	if !owns {
 		if err := requireCapability(ctx, s.store, actor, domain.PermDatasetsDelete); err != nil {
 			return err
 		}
@@ -228,6 +250,12 @@ func (s *DatasetService) Delete(ctx context.Context, actor *domain.User, id stri
 // stored, so a numeric `status_code` can be told it is not a quantity.
 func (s *DatasetService) Suggest(ctx context.Context, actor *domain.User,
 	in SuggestDatasetInput) ([]domain.DatasetColumn, error) {
+	if actor == nil {
+		return nil, httpx.ErrForbidden
+	}
+	if err := requireCapability(ctx, s.store, actor, domain.PermDataSourcesUpdate); err != nil {
+		return nil, err
+	}
 	item, err := s.store.GetDataSource(ctx, in.DataSourceID)
 	if err != nil {
 		return nil, err
@@ -299,6 +327,12 @@ const previewRows = 20
 // reading the columns proves the SQL parses, not that it returns what somebody meant.
 func (s *DatasetService) Preview(ctx context.Context, actor *domain.User,
 	in PreviewInput) (*domain.QueryResult, error) {
+	if actor == nil {
+		return nil, httpx.ErrForbidden
+	}
+	if err := requireCapability(ctx, s.store, actor, domain.PermDataSourcesUpdate); err != nil {
+		return nil, err
+	}
 	item, err := s.store.GetDataSource(ctx, in.DataSourceID)
 	if err != nil {
 		return nil, translateDataset(err)
@@ -422,10 +456,49 @@ func (s *DatasetService) SetGrants(ctx context.Context, actor *domain.User, id s
 	return s.store.DatasetGrants(ctx, item.ID)
 }
 
-// ownsWorkbenchDataset reports whether this actor is the maker of a dataset that was built in a
-// conversation — the one case where looking after a dataset does not need the platform capability.
-func ownsWorkbenchDataset(item *domain.Dataset, actor *domain.User) bool {
-	return item != nil && item.Origin == "workbench" && actor != nil && item.CreatedBy == actor.ID
+// bindConnection decides whether a dataset may live on a connection: the dataset's owner has to be
+// able to read that connection, because from then on the dataset is what stands in for it.
+//
+// The owner and not the editor: a group's dataset carries the group's grant, and a person who
+// happens to have a grant of their own does not lend it to the group by editing the dataset. That
+// is the difference between a dataset that reflects who it belongs to and one that quietly widens
+// as people pass through.
+func (s *DatasetService) bindConnection(ctx context.Context, datasourceID, createdBy, groupID string) error {
+	source, err := s.store.GetDataSource(ctx, datasourceID)
+	if err != nil {
+		return translateDataset(err)
+	}
+	if !source.Restricted {
+		return nil
+	}
+	owner := ownerOf(groupID, createdBy)
+	allowed, err := s.store.CanQueryDatasourceFor(ctx, source.ID, owner.kind, owner.id)
+	if err != nil {
+		return err
+	}
+	if allowed {
+		return nil
+	}
+	return httpx.ValidationError(map[string]string{
+		"dataSourceId": fmt.Sprintf("this dataset belongs to a side that may not read data source "+
+			"%q, so it cannot be built on it", source.Slug),
+	})
+}
+
+// ownsWorkbenchDataset 用于工作台对象的删除授权；所有者不能据此修改声明政策。
+func (s *DatasetService) ownsWorkbenchDataset(ctx context.Context, item *domain.Dataset,
+	actor *domain.User) (bool, error) {
+	if item == nil || item.Origin != "workbench" || actor == nil {
+		return false, nil
+	}
+	if item.CreatedBy == actor.ID {
+		return true, nil
+	}
+	// A dataset made for a group belongs to that group, so its members look after it too.
+	if item.GroupID == nil {
+		return false, nil
+	}
+	return s.store.IsGroupMember(ctx, *item.GroupID, actor.ID)
 }
 
 // noZero turns a cleared box into no override: zero is not a wall clock and not a lifetime, it is the
@@ -777,6 +850,12 @@ func flagsThatFollow(column domain.DatasetColumn) domain.DatasetColumn {
 	// may not carry a condition is a column the platform stores and cannot ask about. An HLL and a
 	// percentile have no such question: a measure merges them into a number, and that is all.
 	if isState(column.DataType) {
+		// A state is never a value. A bitmap keeps one thing — it may be compared, because membership
+		// is the only question a set answers; an hll and a percentile keep nothing.
+		//
+		// None of them may be aggregated, and the row itself says so (`dataset_columns` refuses it):
+		// merging a set is a measure, not something a query writes. That is also why a cohort cannot
+		// be built in a join condition yet — see the note in the handler's docs.
 		column.Temporal, column.Dimension, column.Aggregatable = false, false, false
 		column.Format = []byte("{}")
 		if !isSet(column.DataType) {

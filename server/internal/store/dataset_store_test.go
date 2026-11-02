@@ -48,16 +48,22 @@ func TestDatasetListWhere(t *testing.T) {
 		clause, args := datasetListWhere(DatasetListParams{VisibleTo: "user-1"})
 		for _, want := range []string{
 			"d.enabled", "NOT d.restricted", "dataset_grants", "d.id",
-			"d.origin = 'workbench' AND d.created_by",
+			"d.origin = 'workbench' AND (d.created_by", "group_members wm",
 		} {
 			if !strings.Contains(clause, want) {
 				t.Errorf("clause does not mention %q: %s", want, clause)
 			}
 		}
-		// The same principal is bound three times: as the maker of a dataset built in a
-		// conversation, as the person a grant names, and as the member of a granted group.
-		if len(args) != 3 || args[0] != "user-1" || args[1] != "user-1" || args[2] != "user-1" {
-			t.Errorf("args = %v", args)
+		// The same principal is bound four times: as the maker of a dataset built in a
+		// conversation, as the member of the group that dataset was made for, as the person a grant
+		// names, and as the member of a granted group.
+		if len(args) != 4 {
+			t.Fatalf("args = %v", args)
+		}
+		for index, arg := range args {
+			if arg != "user-1" {
+				t.Errorf("arg %d = %v", index, arg)
+			}
 		}
 	})
 
@@ -70,7 +76,7 @@ func TestDatasetListWhere(t *testing.T) {
 		if got := strings.Count(clause, "?"); got != len(args) {
 			t.Fatalf("%d placeholders, %d arguments: %s", got, len(args), clause)
 		}
-		if len(args) != 7 {
+		if len(args) != 8 {
 			t.Fatalf("args = %v", args)
 		}
 		if args[0] != "%shop%" || args[3] != "source-1" || args[4] != "user-1" {

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
@@ -11,7 +12,6 @@ import {
   Toggle,
 } from '@console/components/ui'
 import {
-  ArrowLeftIcon,
   CheckIcon,
   ChevronDownIcon,
   CloseIcon,
@@ -77,13 +77,17 @@ interface FormState {
 interface Props {
   agentId?: string
   providers: Provider[]
-  /** The groups a new agent can be made in; the empty slot in the picker is the caller's own. */
-  homes: { id: string; name: string }[]
+  /** The space a new agent is made in: an empty id is the person's own, otherwise a group. */
+  home: string
+  homeName: string
   onDirtyChange: (dirty: boolean) => void
   onSaved: (agent: Agent) => void
   onDeleted: () => void
   onStartChat: (conversationId: string) => void
+  /** The way out of a page that could not be opened: the list this agent was chosen from. */
   onBack: () => void
+  /** The page's title row, where this editor is one surface of a page rather than the page. */
+  headSlot?: HTMLElement | null
 }
 
 const emptyForm = (): FormState => ({
@@ -188,12 +192,14 @@ function signatureOf(form: FormState): string {
 export default function AgentEditor({
   agentId,
   providers,
-  homes,
+  home,
+  homeName,
   onDirtyChange,
   onSaved,
   onDeleted,
   onStartChat,
   onBack,
+  headSlot,
 }: Props) {
   const { t, errorText, locale } = useI18n()
   const { push } = useToast()
@@ -418,10 +424,6 @@ export default function AgentEditor({
     patch({ description: { ...form.description, [contentLocale]: value } })
   }
 
-  // Only while creating: moving an agent between homes is a decision of its own, and this form does
-  // not make it.
-  const [home, setHome] = useState('')
-
   const save = useMutation({
     mutationFn: () => {
       const payload = payloadOf(form)
@@ -529,13 +531,9 @@ export default function AgentEditor({
     form.providerId !== '' &&
     form.modelId !== ''
 
-  return (
-    <div className={`ag-workspace${readOnly ? ' ag-workspace-readonly' : ''}`}>
+  const head = (
       <header className="ag-header">
         <div className="ag-header-inner">
-        <button type="button" className="ag-back" aria-label={t('agents.backToList')} onClick={onBack}>
-          <ArrowLeftIcon size={17} />
-        </button>
         <span className="ag-header-glyph">
           <AgentGlyph icon={form.icon} size={18} />
         </span>
@@ -580,6 +578,13 @@ export default function AgentEditor({
         </div>
         </div>
       </header>
+  )
+
+  return (
+    <>
+      {headSlot ? createPortal(head, headSlot) : null}
+      <div className={`ag-workspace${readOnly ? ' ag-workspace-readonly' : ''}`}>
+        {headSlot ? null : head}
 
       <nav className="ag-toc" aria-label={t('agents.sections')}>
         <div className="ag-toc-inner">
@@ -665,27 +670,9 @@ export default function AgentEditor({
 
             {agentId ? (
               <Field label={t('agents.home')}>
-                <p className="ag-home-static">
-                  {homes.find((one) => one.id === agent?.groupId)?.name ?? t('agents.homePersonal')}
-                </p>
+                <p className="ag-home-static">{homeName}</p>
               </Field>
-            ) : (
-              <Field label={t('agents.home')} htmlFor="ag-home">
-                <select
-                  id="ag-home"
-                  className="ag-select"
-                  value={home}
-                  onChange={(event) => setHome(event.target.value)}
-                >
-                  <option value="">{t('agents.homePersonal')}</option>
-                  {homes.map((group) => (
-                    <option key={group.id} value={group.id}>
-                      {group.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            )}
+            ) : null}
 
             <Field label={t('agents.icon')}>
               <div className="ag-icon-row" role="radiogroup" aria-label={t('agents.icon')}>
@@ -1106,6 +1093,7 @@ export default function AgentEditor({
           onClose={() => setShareOpen(false)}
         />
       ) : null}
-    </div>
+      </div>
+    </>
   )
 }

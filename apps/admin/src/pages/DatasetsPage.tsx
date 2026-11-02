@@ -182,6 +182,7 @@ export function DatasetsPage() {
       <DatasetEditor
         open={creating || Boolean(editTarget)}
         origin="admin"
+        canWrite={can('data:datasets:create') || can('data:datasets:update')}
         dataset={editTarget}
         sources={sourceQuery.data?.items ?? []}
         onClose={() => {
