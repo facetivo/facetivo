@@ -175,25 +175,29 @@ HTML page bridge. They share the same compiler. EXISTS and IN subqueries are ref
 and multiple JOINs are supported. JOINs preserve row multiplicity and never synthesize grouping or
 deduplication. Expressions preserve arithmetic precedence.
 
-### 可信访问上下文
+### Trusted access context
 
-`dataset_list`、`dataset_describe` 与 `dataset_ask` 使用服务端会话 runtime 的同一个
-`GroupID`，工具参数不接受客户端指定群组。`dataset_describe` 复用 `Shape`，
-`dataset_ask` 调用 `AskSQLInGroup(ctx, actor, groupID, text)`。群组非空时，每次工具调用
-或直接调用群组查询/Shape 都先通过既有 `IsGroupMember` 验证 actor 是该群组成员；创建者、
-管理员和自定义角色都不能跳过这一步，成员身份也不代替既有数据集授权。
+`dataset_list`, `dataset_describe` and `dataset_ask` use the same `GroupID` from the server-side
+conversation runtime; tool arguments do not accept a client-selected group. `dataset_describe` reuses
+`Shape`, and `dataset_ask` calls `AskSQLInGroup(ctx, actor, groupID, text)`. For a nonempty group,
+every tool invocation or direct group query/Shape call first uses the existing `IsGroupMember` check
+to verify that the actor belongs to that group. Creators, administrators and custom roles cannot
+bypass this check, and membership does not replace the existing dataset grants.
 
-空群组表示个人模式，只使用个人 grant；非空群组只使用该群组的 grant，不借用个人 grant。
-同一 SQL 的所有 FROM、JOIN 与嵌套来源按同一个作用域加载授权声明，星号展开、字段检查与
-执行复用该快照，不在绑定阶段重新退回个人模式。成员和数据集授权在每次调用读取缓存前
-重新检查，已有缓存不能代替授权。
+An empty group means personal mode and uses only personal grants; a nonempty group uses only that
+group's grants, never personal grants. Every FROM, JOIN and nested source in a statement loads its
+authorized declarations under the same scope. Star expansion, field checks and execution reuse that
+snapshot without falling back to personal mode during binding. Membership and dataset grants are
+checked again before each cache read; an existing cache entry cannot replace authorization.
 
-`AskSQL(ctx, actor, text)` 保留个人模式兼容入口。当前 HTTP ask 请求体仅接受 `sql`，
-HTTP shape 同样以个人模式读取；这两个入口尚未绑定服务端已验证的会话或 space 群组上下文。
-因此文档、图表或 HTML bridge 经当前 HTTP 接口取数时，即使页面属于群组 space，也仍按
-个人模式授权，只有群组 grant 的数据集可能返回 403。不能从 URL 的 group、页面归属或
-请求体中的未验证 group 推导查询身份，也不能静默回退借用另一作用域的授权；将来绑定
-群组取数必须先取得服务端已验证的会话/space 上下文，再显式调用群组入口。
+`AskSQL(ctx, actor, text)` remains the personal-mode compatibility entry point. The current HTTP ask
+body accepts only `sql`, and HTTP shape also reads in personal mode; neither endpoint is bound to a
+server-verified conversation or space group context yet. Documents, charts and the HTML bridge
+therefore still use personal-mode authorization through these HTTP endpoints, even when the page
+belongs to a group space. A dataset granted only to the group may return 403. Query identity must not
+be inferred from a group in the URL, page ownership or an unverified group in the request body, nor
+may authorization silently fall back to another scope. Future group-scoped reads must first obtain
+a server-verified conversation/space context and then explicitly call the group entry point.
 
 Only administrators or roles explicitly granted the corresponding management capabilities may
 submit raw data-source SQL, preview arbitrary sources, or create and change dataset declarations.

@@ -8,12 +8,8 @@ import (
 	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
-	"github.com/facetivo/facetivo/server/internal/httpx"
+	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
-
-type ctxKey int
-
-const actorKey ctxKey = iota
 
 // errFirstPassword refuses the work of an account whose password was typed by
 // somebody else. It is a rule rather than a hint: a client that ignores the
@@ -23,10 +19,7 @@ var errFirstPassword = httpx.NewError(http.StatusForbidden, "password_change_req
 
 // actorFrom returns the authenticated caller; handlers behind requireAuth can
 // rely on it being present.
-func actorFrom(ctx context.Context) *domain.User {
-	actor, _ := ctx.Value(actorKey).(*domain.User)
-	return actor
-}
+func actorFrom(ctx context.Context) *domain.User { return httpx.Actor(ctx) }
 
 func (a *API) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +61,7 @@ func (a *API) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 			httpx.Fail(w, r, errFirstPassword)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), actorKey, actor)))
+		next.ServeHTTP(w, r.WithContext(httpx.WithActor(r.Context(), actor)))
 	}
 }
 

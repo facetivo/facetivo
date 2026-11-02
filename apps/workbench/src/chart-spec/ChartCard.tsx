@@ -185,8 +185,7 @@ function Body({
 }
 
 /**
- * SQL 答案列的表头：先按当前语言和面板 defaultLocale 读取面板标签，缺省时显示答案列名。
- * 不查询 dataset shape，也不从旧 selection 推导标签来源。
+ * Resolve panel labels by locale, falling back to SQL answer keys, never dataset metadata.
  */
 function headersOf(
   columns: string[],

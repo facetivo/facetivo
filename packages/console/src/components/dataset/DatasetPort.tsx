@@ -70,8 +70,8 @@ export function parse(text: string): DatasetFile {
 
 export type MergeMode = 'merge' | 'replace'
 
-// 合并保留当前列的语义、权限声明和文件未提及的列；替换使用传入声明。
-// 旧输入未声明 joinable 时默认关闭，不从其他标志推导连接权限。
+// Merge preserves existing semantics, permissions and unmentioned columns; replace uses the input.
+// Missing joinable defaults to false, independently of other flags.
 export function mergeColumns(
   current: DatasetColumn[],
   incoming: DatasetColumn[],

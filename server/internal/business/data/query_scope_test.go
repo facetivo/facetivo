@@ -1,0 +1,45 @@
+package data
+
+import (
+	"testing"
+	"time"
+
+	"github.com/facetivo/facetivo/server/internal/domain"
+)
+
+// The strictest dataset a question read decides the lifetime: a join against a table allowed to be a
+// minute stale cannot make the answer outlive the one that may not be stale at all.
+func TestScopeTTLIsTheStrictestDataset(t *testing.T) {
+	thirty, five, ninety := 30, 5, 90
+	scope := newScope()
+	if got := scope.answerTTLOf(); got != answerTTL {
+		t.Errorf("an empty scope = %v, want the platform default", got)
+	}
+	scope.add(&domain.Dataset{ID: "a", Version: 1, AnswerTTLSeconds: &thirty})
+	scope.add(&domain.Dataset{ID: "b", Version: 1, AnswerTTLSeconds: &five})
+	scope.add(&domain.Dataset{ID: "c", Version: 1, AnswerTTLSeconds: &ninety})
+	if got := scope.answerTTLOf(); got != 5*time.Second {
+		t.Errorf("scope = %v, want the shortest of the three", got)
+	}
+	// A dataset that says nothing does not lower the answer.
+	scope.add(&domain.Dataset{ID: "d", Version: 1})
+	if got := scope.answerTTLOf(); got != 5*time.Second {
+		t.Errorf("scope = %v after a dataset with no bound", got)
+	}
+}
+
+// The refresh interval is the same rule one step earlier, and a dataset that says nothing does not
+// invent one: no interval means the answer is only replaced when it expires.
+func TestScopeRefreshIsTheStrictestDataset(t *testing.T) {
+	sixty, ten := 60, 10
+	scope := newScope()
+	if got := scope.refreshOf(); got != 0 {
+		t.Errorf("an empty scope = %v, want no refresh", got)
+	}
+	scope.add(&domain.Dataset{ID: "a", Version: 1, RefreshSeconds: &sixty})
+	scope.add(&domain.Dataset{ID: "b", Version: 1, RefreshSeconds: &ten})
+	scope.add(&domain.Dataset{ID: "c", Version: 1})
+	if got := scope.refreshOf(); got != 10*time.Second {
+		t.Errorf("scope = %v, want the shortest of the two", got)
+	}
+}

@@ -3,8 +3,8 @@ package api
 import (
 	"net/http"
 
-	"github.com/facetivo/facetivo/server/internal/httpx"
-	"github.com/facetivo/facetivo/server/internal/service"
+	"github.com/facetivo/facetivo/server/internal/business/connectors"
+	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
 func (a *API) listIMConnectors(w http.ResponseWriter, r *http.Request) {
@@ -24,7 +24,7 @@ func (a *API) listIMDestinations(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
 }
 func (a *API) createIMConnector(w http.ResponseWriter, r *http.Request) {
-	var in service.IMConnectorInput
+	var in connectors.IMConnectorInput
 	if err := httpx.DecodeJSON(r, &in); err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -37,7 +37,7 @@ func (a *API) createIMConnector(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusCreated, map[string]any{"connector": item})
 }
 func (a *API) updateIMConnector(w http.ResponseWriter, r *http.Request) {
-	var in service.IMConnectorInput
+	var in connectors.IMConnectorInput
 	if err := httpx.DecodeJSON(r, &in); err != nil {
 		httpx.Fail(w, r, err)
 		return

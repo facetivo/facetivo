@@ -37,7 +37,7 @@ export interface ChartPanel {
    */
   defaultLocale?: string
   viz: ChartViz
-  /** 按 SQL 答案列名指定表头；未提供标签时直接显示答案列名，不继承 dataset 显示名。 */
+  /** Headers keyed by SQL answer columns; missing labels use keys, not dataset names. */
   labels?: Record<string, Localized>
   /**
    * What the panel is called. A reply has a title already — the sentence above the fence — so
@@ -112,8 +112,7 @@ function parsePanel(
     return { problem: `${where}\`sql\` is the statement to ask, over a dataset by slug` }
   }
 
-  // SQL 答案返回前不校验列名引用。未知 labels 不影响表头；viz 缺列或无可绘制数值时，
-  // 由 ChartCard 根据实际答案显示运行时错误。这里只校验配置类型和必填字段。
+  // Validate config shape here; ChartCard checks columns and numeric values against the answer.
   const viz = readViz(value.viz, where)
   if ('problem' in viz) return { problem: viz.problem }
 
@@ -180,14 +179,14 @@ function readViz(
   return { viz: { kind: chart, x: x.name, y: y.name } }
 }
 
-// viz 引用 SQL 答案的列名；这里保留字符串类型检查，是否存在由实际答案决定。
+// Check viz key types here; the answer determines whether columns exist.
 function readKey(value: unknown): { name?: string } | { problem: string } {
   if (value === undefined) return {}
   if (typeof value !== 'string') return { problem: 'is a column key in the SQL answer, as a string' }
   return { name: value }
 }
 
-// 标签按答案列名读取，不静态校验列名引用；未知列名仍按相同规则校验标签类型。
+// Validate label types uniformly, without checking answer column names ahead of execution.
 function readLabels(
   value: unknown,
   where: string,

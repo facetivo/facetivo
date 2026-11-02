@@ -67,9 +67,9 @@ export function DatasetEditor({
   onClose: () => void
   onSaved: () => void
   onDelete: (dataset: Dataset) => void
-  /** 页面决定是否可保存；创建/更新仍分别要求对应的平台能力。 */
+  /** Page-level write access still requires the create or update capability. */
   canWrite?: boolean
-  /** 删除独立于修改声明；工作台页面可传入既有 own/delete 规则的结果。 */
+  /** Delete access is independent; workbench pages may pass the existing own/delete decision. */
   canDelete?: boolean
   /** Where this form is describing a dataset: `admin` in the console's catalogue, `workbench` in
    *  somebody's own. Left out, the workbench — a page that does not say is not the console. */
@@ -80,7 +80,7 @@ export function DatasetEditor({
 }) {
   const { t, errorText, fieldText, locale } = useI18n()
   const { can } = useAuth()
-  // 直接读取来源要求来源管理能力；已定义 metadata 的保存只看数据集能力。
+  // Source reads require source management; saving declared metadata requires dataset access.
   const canReadSource = can('data:datasources:update')
   const canWrite =
     (canWriteProp ?? true) && can(dataset ? 'data:datasets:update' : 'data:datasets:create')

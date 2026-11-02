@@ -82,6 +82,8 @@ const (
 type Message struct {
 	ID             string      `json:"id"`
 	ConversationID string      `json:"conversationId"`
+	TurnID         string      `json:"turnId,omitempty"`
+	StepIndex      *int        `json:"stepIndex,omitempty"`
 	Role           MessageRole `json:"role"`
 	Seq            int64       `json:"seq"`
 	// ReplacesThrough marks a summary: this message stands in for every message up to that

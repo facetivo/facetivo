@@ -48,20 +48,14 @@ const fieldKeys: Record<string, MessageKey> = {
   'This account no longer exists.': 'groups.memberGone',
 }
 
-// Falls back to the language tag prefix, so zh-CN/zh-TW both land on zh and any
-// future locale works without touching this function.
 function storedLocale(): Locale {
   try {
     const value = localStorage.getItem(STORAGE_KEY)
     if (isLocale(value)) return value
   } catch {
-    // Private mode: fall through to the browser preference.
+    // Use the default when storage is unavailable.
   }
-  const tag = (navigator.language ?? '').toLowerCase()
-  const match = (Object.keys(catalogs) as Locale[]).find(
-    (candidate) => candidate !== defaultLocale && tag.startsWith(candidate),
-  )
-  return match ?? defaultLocale
+  return defaultLocale
 }
 
 function interpolate(template: string, params?: MessageParams): string {

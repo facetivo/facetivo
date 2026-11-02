@@ -1,0 +1,366 @@
+package data
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/platform/datasource"
+	"github.com/facetivo/facetivo/server/internal/platform/tooling"
+)
+
+// datasetListIn takes no arguments. Which datasets exist is data rather than instruction — the
+// prompt is the same for every deployment and every person — and a list narrowed by a guess hides
+// the one that was needed.
+type datasetListIn struct{}
+
+// datasetBrief is what picking one takes: the slug to name it by, what it is for, and how much is in
+// it. Not the kind or the connection — a question may name neither, and a list that carries them is
+// a list a model copies back into `from` as though the question had to repeat them.
+type datasetBrief struct {
+	Slug         string `json:"slug"`
+	Name         string `json:"name"`
+	Description  string `json:"description,omitempty"`
+	ColumnCount  int    `json:"columnCount"`
+	MeasureCount int    `json:"measureCount"`
+}
+
+func briefOf(one domain.DatasetSummary) datasetBrief {
+	return datasetBrief{
+		Slug:         one.Slug,
+		Name:         one.Name,
+		Description:  one.Description,
+		ColumnCount:  one.ColumnCount,
+		MeasureCount: one.MeasureCount,
+	}
+}
+
+// NewDatasetListTool is where a run over the semantic layer starts: what there is to ask, under the
+// slugs every other dataset tool takes.
+func NewDatasetListTool(datasets *DatasetService) tooling.Tool {
+	return tooling.Define("dataset_list",
+		"List the datasets this conversation may ask: a slug to call each one by, what it is for, and "+
+			"how many columns and numbers it declares. A dataset is a table described by what its "+
+			"columns mean, and a business question should be asked of one rather than of a table.",
+		func(ctx context.Context, in datasetListIn) (any, error) {
+			rt, ok := tooling.RuntimeFrom(ctx)
+			if !ok {
+				return nil, fmt.Errorf("datasets are not reachable from this run")
+			}
+			if err := datasets.requireQueryGroup(ctx, rt.Actor, rt.GroupID); err != nil {
+				return nil, err
+			}
+			items, err := datasets.Reachable(ctx, rt.Actor, rt.GroupID)
+			if err != nil {
+				return nil, err
+			}
+			listed := make([]datasetBrief, 0, len(items))
+			for _, one := range items {
+				listed = append(listed, briefOf(one))
+			}
+			return map[string]any{"datasets": listed}, nil
+		},
+		tooling.Appearance{Icon: "schema"})
+}
+
+// datasetDescribeIn is one look at one dataset.
+type datasetDescribeIn struct {
+	Dataset string `json:"dataset" desc:"The slug of a dataset, as dataset_list returned it."`
+}
+
+// datasetShape is what a question author is told about a dataset: the meaning of its columns and the
+// numbers it declares.
+//
+// Not the dataset itself. Where the rows live — a table, a statement — is not something a question
+// may name, and handing it over would invite a question to reason about storage instead of meaning.
+type datasetShape struct {
+	Slug        string         `json:"slug"`
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	Columns     []columnShape  `json:"columns"`
+	Measures    []measureShape `json:"measures"`
+	// DefaultLocale is the language the labels are written in, which is what a reader falls back to
+	// when their own language has none. A drawing needs it for the same reason a reader does.
+	DefaultLocale string `json:"defaultLocale"`
+	Engine        string `json:"engine"`
+	// EngineNotes is what that engine does differently, said once, next to the columns it applies to.
+	EngineNotes string `json:"engineNotes,omitempty"`
+}
+
+// columnShape says what a column may be used for, in the words of the thing a question does with it.
+type columnShape struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+	// Show governs display/group/order; Filter, Aggregate and Join govern WHERE, statistics and ON.
+	// Internal projections need no Show or Join, but preserve source declarations across layers.
+	Show        bool   `json:"show"`
+	Filter      bool   `json:"filter"`
+	Aggregate   bool   `json:"aggregate"`
+	Join        bool   `json:"join"`
+	Time        bool   `json:"time"`
+	Description string `json:"description,omitempty"`
+	// Labels is the display name per language. A question is written with `name`; a table is read
+	// under `labels`, and a panel that wants neither says so with its own label.
+	Labels map[string]string `json:"labels,omitempty"`
+	Tags   []string          `json:"tags,omitempty"`
+}
+
+// measureShape is a number the dataset declares, already aggregated.
+type measureShape struct {
+	Name        string            `json:"name"`
+	Description string            `json:"description,omitempty"`
+	Labels      map[string]string `json:"labels,omitempty"`
+	Tags        []string          `json:"tags,omitempty"`
+}
+
+// oneDescription is the description a question works from. A model reads one language, so the map
+// is resolved before it is handed over: the dataset's default language, then whatever is written if
+// that one is empty. Sending the map would invite a question to answer in both.
+func oneDescription(text map[string]string, defaultLocale string) string {
+	if value := domain.LocalizedText(text, defaultLocale, defaultLocale); value != "" {
+		return value
+	}
+	for _, locale := range domain.ContentLocales {
+		if value := text[locale]; value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func shapeOf(item *domain.Dataset) datasetShape {
+	shape := datasetShape{
+		Slug:          item.Slug,
+		Name:          item.Name,
+		Description:   item.Description,
+		DefaultLocale: item.DefaultLocale,
+		Engine:        item.SourceEngine,
+		EngineNotes:   datasource.Notes(datasource.Engine(item.SourceEngine)),
+		Columns:       make([]columnShape, 0, len(item.Columns)),
+		Measures:      make([]measureShape, 0, len(item.Measures)),
+	}
+	for _, column := range item.Columns {
+		shape.Columns = append(shape.Columns, columnShape{
+			Name:        column.Name,
+			Type:        column.DataType,
+			Show:        column.Dimension,
+			Filter:      column.Filterable,
+			Aggregate:   column.Aggregatable,
+			Join:        column.Joinable,
+			Time:        column.Temporal,
+			Description: oneDescription(column.Description, item.DefaultLocale),
+			Labels:      column.Labels,
+			Tags:        column.Tags,
+		})
+	}
+	for _, measure := range item.Measures {
+		shape.Measures = append(shape.Measures, measureShape{
+			Name:        measure.Name,
+			Description: oneDescription(measure.Description, item.DefaultLocale),
+			Labels:      measure.Labels,
+			Tags:        measure.Tags,
+		})
+	}
+	return shape
+}
+
+// Shape is one dataset as a question author sees it — what `dataset_describe` tells a run, and what
+// a drawing reads to put a name over a column.
+//
+// Addressed by slug rather than by id because that is what the caller has: a chart fence names a
+// dataset by slug, and the id is a row's address rather than a name. The same two checks apply —
+// the capability to ask datasets, and reach — so this cannot become a way of reading the description
+// of a dataset the question would refuse.
+func (s *DatasetService) Shape(ctx context.Context, actor *domain.User,
+	slug, groupID string) (datasetShape, error) {
+	if err := s.requireQueryGroup(ctx, actor, groupID); err != nil {
+		return datasetShape{}, err
+	}
+	item, err := s.loadDataset(ctx, actor, slug, groupID)
+	if err != nil {
+		return datasetShape{}, err
+	}
+	return shapeOf(item), nil
+}
+
+// NewDatasetDescribeTool is how a run learns what it may do with a dataset. Asking a dataset without
+// reading it first is how a model selects a column the dataset does not show, or aggregates one it
+// does not allow — refusals that read as the platform being difficult rather than as a question that
+// was never going to work.
+func NewDatasetDescribeTool(datasets *DatasetService) tooling.Tool {
+	return tooling.Define("dataset_describe",
+		"Describe one dataset: every column with what it may be used for (shown in an answer, named "+
+			"in a condition, aggregated, read at a grain) and the numbers it declares. Read this "+
+			"before asking a dataset anything. Take every name in a question from here.",
+		func(ctx context.Context, in datasetDescribeIn) (any, error) {
+			rt, ok := tooling.RuntimeFrom(ctx)
+			if !ok {
+				return nil, fmt.Errorf("datasets are not reachable from this run")
+			}
+			return datasets.Shape(ctx, rt.Actor, in.Dataset, rt.GroupID)
+		},
+		tooling.Appearance{Icon: "schema", Summary: []string{"dataset"}})
+}
+
+// NewDatasetAskTool answers one question about one dataset, written as SQL.
+//
+// The statement is the platform's SQL rather than the database's: `from` names a dataset, `*` means
+// the columns that dataset declares, and a measure is used by name instead of being aggregated again.
+// That is why the dataset is read first — every name in the statement has to come from it.
+func NewDatasetAskTool(datasets *DatasetService) tooling.Tool {
+	return tooling.Define("dataset_ask",
+		"Ask one dataset a question, written as SQL. Read the dataset first with dataset_describe: "+
+			"every name in the statement — column or measure — has to come from it. The statement is "+
+			"the platform's SQL, not the database's: from names a dataset, * means the columns the "+
+			"dataset declares, a declared measure is used by its own name rather than aggregated "+
+			"again, and a column typed bitmap is a set: build it with bitmap_union, combine two with "+
+			"bitmap_and, bitmap_or, bitmap_andnot or bitmap_xor, size it with bitmap_count, "+
+			"ask about a member with bitmap_contains (or array_contains, for an array). Returns the columns, the rows, "+
+			"and whether there were more. A refusal names the line and column of the statement, or "+
+			"the path in the question it was read into; read it and say what it says.",
+		func(ctx context.Context, in askInput) (any, error) {
+			rt, ok := tooling.RuntimeFrom(ctx)
+			if !ok {
+				return nil, fmt.Errorf("datasets are not reachable from this run")
+			}
+			return datasets.AskSQLInGroup(ctx, rt.Actor, rt.GroupID, in.SQL)
+		},
+		// The slug is the call's subject in a list of calls; the statement is a paragraph nobody
+		// reads at a glance.
+		tooling.Appearance{Icon: "schema", Summary: []string{"sql"}})
+}
+
+// askInput is one statement. There is no second input: a window, a filter, a grouping are all in the
+// text, which is the point of taking text.
+type askInput struct {
+	SQL string `json:"sql" desc:"One SELECT over a dataset, in the platform's SQL."`
+}
+
+// datasetInstructions is the semantic layer's own section: the order to work in, and the four things
+// a model gets wrong when it treats a dataset as a table with nicer names.
+//
+// It carries no inventory — which datasets exist is data, and `dataset_list` is how a run finds out.
+const datasetInstructions = `## Datasets
+
+A dataset is a table described by what its columns mean, and it is what a business question should
+be asked of. Nothing about the ones you can reach is written here: ` + "`dataset_list`" + ` names them,
+` + "`dataset_describe`" + ` says what each column may be used for. Read a dataset before asking it, and take
+every name in a question from its description.
+
+A question is a SELECT over a dataset, written as SQL:
+
+    select region, total from "orders" where region = 'east' group by 1 order by total desc
+
+What that statement is not, and each of these is refused rather than guessed at:
+
+- from names a dataset, not a table: from "orders". A slug with a dash in it needs the quotes.
+- A measure is a name, not an expression: total, never sum(total). What it is made of is the
+  dataset's business. Every name — column or measure — comes from dataset_describe.
+- show, filter, aggregate and join are independent administrator declarations, not type properties.
+  Final values and GROUP/ORDER at any depth need source show; WHERE needs filter; ON needs join.
+  Internal projections may carry any declared field from an accessible dataset, but aliases and
+  nested queries preserve all unreleased sources. sum/avg/min/max/percentile check input aggregate
+  before releasing only their own statistic. count(*) reads no field; direct count/count_distinct
+  may count presence, while computed inputs require source filter. A CASE condition inside a
+  statistic also requires filter. Declared measures are fixed, approved statistical expressions.
+- * is the columns the dataset declares. A column that may not be shown makes * fail, which answers
+  "which columns may I print" rather than inviting a guess: name what you need.
+- group by takes a column, or its position in the select list. A column that is grouped and not
+  selected is refused, because a group is a position here.
+- Conditions: = <> < <= > >=, in (...), like, between, is null, and a membership test — one name
+  per kind of set: bitmap_contains(bitmap, value) and array_contains(array, value).
+- A column typed bitmap or hll is a set, not a value: it cannot be printed, and a question asks two
+  things of it — how many it holds, and whether something is in it. A bitmap is exact and can be
+  combined; an hll is an estimate and can only be counted. The operations, all of them:
+
+      bitmap_union(col)              one set, built from the rows an aggregate folded (many rows -> one)
+      bitmap_and(a, b)               intersect two sets
+      bitmap_or(a, b)                union two
+      bitmap_andnot(a, b)            a without b
+      bitmap_xor(a, b)               in one or the other, not both
+      bitmap_count(set)              how many it holds
+      bitmap_contains(set, value)    whether this value is in it
+      hll_union(col)                 one hll, built the same way a bitmap is
+      hll_cardinality(hll)           how many it estimates
+      array_contains(array, value)   whether this value is in an array (a list, not a bitmap)
+
+  Bitmap/HLL/percentile/blob states cannot be returned or grouped, even if marked show by mistake.
+  Merging and combining collections preserves every source declaration and grants no permission.
+  The displayed number from bitmap_count/hll_cardinality needs source aggregate or a declared
+  measure; returning number is not authorization. WHERE/ON still check source filter/join.
+  bitmap_contains takes a bitmap and a numeric UID; array_contains takes an array and a value.
+- Standard signatures (documentation only, not an engine registry or authorization source):
+  sum(number), avg(number), min(value), max(value), percentile(number, constant_probability),
+  count() / count(value), count_distinct(value), substr(text, number, number),
+  upper(text), lower(text), trim(text), length(text), concat(text,...),
+  coalesce(value,value,...) (matching types, at least two), abs(number), round(number,number).
+  CASE result branches must have matching types; scalar, arithmetic and CASE retain source rules.
+- Not read: with, union, window functions, exists, in (subquery), cast, select distinct.
+
+HAVING checks showable group values or approved statistics; SQL grouping is checked independently.
+JOIN reads a bare dataset or a subquery, supports multiple joins, and never invents grouping or
+changes multiplicity. WHERE/ON cannot hold SQL aggregation at their level; approved statistics
+from a nested query are ordinary row values in the enclosing query.
+
+The result says when it was ` + "`truncated`" + `, and ` + "`queryId`" + ` is what to quote if a number is questioned
+later.
+
+When a dataset cannot answer — a column it does not show, a number it does not declare, a rule that
+refuses you — explain what authorization or declaration is missing. Do not bypass it with
+` + "`datasource_query`" + ` or a new dataset: raw access and declaration changes require explicit management
+capabilities, and a user's request does not grant those capabilities.
+
+An answer worth looking at is drawn, not listed: a series over time, a comparison across a few
+groups, and a handful of numbers that belong together — three numbers side by side are a row of
+three panels, not a sentence with three numbers in it. Write it as a fence named ` + "`chart`" + ` whose
+body is the statement and how to draw its answer, never the rows themselves — the answer is read
+when the reply is read, so the drawing stays the size of the sentence that introduces it:
+
+` + "```chart" + `
+{"sql": "select ordered_on as day, sum(amount) as revenue from \"shop-orders-pg\" group by 1",
+ "viz": {"type": "line", "x": "day", "y": "revenue"}}
+` + "```" + `
+
+` + "`viz`" + ` is left out for a table, and is otherwise ` + "`number`" + `, ` + "`line`" + ` or ` + "`bar`" + `; a line and a bar
+also name the key along the bottom and the key of values, which have to be keys the answer carries.
+One fence is one answer: a question that comes back with several columns is a
+table, and a table standing where a number should be is a card nobody can read at that width — a
+number is one cell.
+
+A table is read under the name each column carries in the answer, and a panel says what to print
+over it in ` + "`labels`" + ` — one line of text, or one per language. A panel is text somebody wrote, so it
+has no dataset to inherit a name from: what the dataset calls a column is for the answer, and what
+the reader reads over it is the panel's own. A panel written in one language says so in
+` + "`defaultLocale`" + `, or a reader of another language is shown that language:
+
+` + "```chart" + `
+{"sql": "select region, sum(amount) as revenue from \"shop-orders-pg\" group by 1",
+ "labels": {"revenue": {"en": "Revenue", "zh": "` + "\u6536\u5165" + `"}, "region": "Region"},
+ "defaultLocale": "en"}
+` + "```" + `
+
+Answers that belong on one line go in one fence as a ` + "`row`" + `:
+
+` + "```chart" + `
+{"row": [
+  {"sql": "select count(*) as orders from \"shop-orders-pg\"", "viz": {"type": "number"}},
+  {"sql": "select sum(amount) as revenue from \"shop-orders-pg\"", "viz": {"type": "number"}}
+]}
+` + "```" + `
+
+Each panel in a row is its own card with its own answer. A row divides its width into shares: a
+panel without a ` + "`span`" + ` takes one, and ` + "`span`" + ` says how many it takes — so ` + "`2`" + ` beside ` + "`1`" + ` is two
+thirds and a third. A fence with no ` + "`row`" + ` is one panel on a line of its own: the whole width, and
+a ` + "`span`" + ` there means nothing.
+
+A panel can carry a ` + "`title`" + `, and in a reply it should not: the sentence above the fence is its
+title already, and two titles over one drawing is one too many. The field exists for a dashboard
+panel, which has no sentence above it. A title, like a label, is a line of text or one line per
+language: ` + "`\"title\": \"\u6536\u5165\"`" + ` or ` + "`\"title\": {\"en\": \"Revenue\", \"zh\": \"\u6536\u5165\"}`" + "."
+
+// DatasetTools is the semantic layer as a provider: what there is, what it means, and how to ask it.
+func DatasetTools(datasets *DatasetService) tooling.Provider {
+	return tooling.ProviderOf("datasets", datasetInstructions,
+		NewDatasetListTool(datasets), NewDatasetDescribeTool(datasets), NewDatasetAskTool(datasets),
+	)
+}

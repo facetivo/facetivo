@@ -106,8 +106,8 @@ type Row = DatasetColumn & { derived?: boolean }
 /**
  * A dataset's columns.
  *
- * 行摘要包含名称、类型和五个标志；展开后显示计算表达式、标签、描述和时间格式。
- * 详情紧随对应行，连接键声明始终独立，不受时间标志隐含开启。
+ * Rows summarize names, types and five flags; details show expressions, labels and formats.
+ * Join permission remains independent of temporal flags.
  */
 export function ColumnTable({
   columns,

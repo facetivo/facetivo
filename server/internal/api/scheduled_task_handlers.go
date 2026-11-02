@@ -3,8 +3,8 @@ package api
 import (
 	"net/http"
 
-	"github.com/facetivo/facetivo/server/internal/httpx"
-	"github.com/facetivo/facetivo/server/internal/service"
+	"github.com/facetivo/facetivo/server/internal/business/scheduledtasks"
+	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
 func (a *API) listScheduledTasks(w http.ResponseWriter, r *http.Request) {
@@ -16,7 +16,7 @@ func (a *API) listScheduledTasks(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
 }
 func (a *API) createScheduledTask(w http.ResponseWriter, r *http.Request) {
-	var in service.ScheduledTaskInput
+	var in scheduledtasks.ScheduledTaskInput
 	if err := httpx.DecodeJSON(r, &in); err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -29,7 +29,7 @@ func (a *API) createScheduledTask(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusCreated, map[string]any{"task": task})
 }
 func (a *API) updateScheduledTask(w http.ResponseWriter, r *http.Request) {
-	var in service.ScheduledTaskInput
+	var in scheduledtasks.ScheduledTaskInput
 	if err := httpx.DecodeJSON(r, &in); err != nil {
 		httpx.Fail(w, r, err)
 		return

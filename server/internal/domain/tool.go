@@ -1,6 +1,9 @@
 package domain
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 // ToolSpec is how a tool is described to a model: a name to call, a sentence to choose
 // it by, and a JSON Schema over the arguments.
@@ -40,9 +43,18 @@ type ToolDisclosure struct {
 // ToolCall is one invocation the model asked for. Arguments stay raw: a provider sends
 // them as a JSON string, and re-encoding them here would only lose what the model wrote.
 type ToolCall struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Arguments string `json:"arguments"`
+	ID              string     `json:"id"`
+	ConversationID  string     `json:"conversationId"`
+	TurnID          string     `json:"turnId,omitempty"`
+	Name            string     `json:"name"`
+	Arguments       string     `json:"arguments"`
+	Result          string     `json:"result,omitempty"`
+	ResultMessageID string     `json:"resultMessageId,omitempty"`
+	Status          ToolStatus `json:"status"`
+	ErrorCode       string     `json:"errorCode,omitempty"`
+	Version         int64      `json:"version"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	FinishedAt      *time.Time `json:"finishedAt,omitempty"`
 }
 
 // ToolCallView is the invocation behind a result, as a page draws it: which tool, the glyph its
@@ -71,8 +83,10 @@ type ToolResult struct {
 type ToolStatus string
 
 const (
-	ToolPending  ToolStatus = "pending"
-	ToolOK       ToolStatus = "ok"
-	ToolFailed   ToolStatus = "failed"
-	ToolAwaiting ToolStatus = "awaiting_input"
+	ToolPending     ToolStatus = "pending"
+	ToolOK          ToolStatus = "ok"
+	ToolFailed      ToolStatus = "failed"
+	ToolAwaiting    ToolStatus = "awaiting_input"
+	ToolCancelled   ToolStatus = "cancelled"
+	ToolInterrupted ToolStatus = "interrupted"
 )

@@ -97,7 +97,7 @@ export function SchedulesPage() {
   }
   const select = (id: string) => navigate(space.href(`/schedules/${encodeURIComponent(id)}`))
 
-  return <WorkPane label={t('schedule.title')} open={open} onOpenChange={setOpen}
+  return <WorkPane label={t('schedule.title')} listHref={space.href('/schedules')} open={open} onOpenChange={setOpen}
     head={<h1 className="wb-page-title">{t('schedule.title')}</h1>}
     panel={<>
       <PanelBar label={t('schedule.title')} count={tasks.data?.items.length}

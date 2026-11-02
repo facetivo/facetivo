@@ -36,6 +36,32 @@ what an administrator was allowed to read would not be an audit trail.
 What audit does not do: grant access to the result, or act as a recovery mechanism for a
 lost response.
 
+### Two trails, because they answer two questions
+
+The model is CloudTrail beside CloudWatch: the control plane records decisions, the data
+plane records reads. They are different populations and are kept differently.
+
+| | `audit_events` — control plane | `queries` — data plane |
+|---|---|---|
+| answers | who changed a dataset or a datasource, and how | who ran what against which table, and what it cost |
+| volume | a handful a week | thousands a day |
+| kept | indefinitely | thirty days, then deleted |
+| tamper evidence | every row hashes itself and the row before it | none; it is a log |
+| read by | whoever may change what it records | the same, for now |
+
+Both live in PostgreSQL. There is no archive bucket: the audit trail is small enough that
+deleting it for age would be deleting evidence to save nothing, and the query log is the
+one that grows.
+
+`GET /api/audit/verify` walks the digest chain and names the first row that does not add up.
+Deleting or rewriting a row breaks every row after it, which is the property that makes the
+trail worth keeping. Rows written before the chain existed carry no digest; the chain starts
+after them and `verify` says so rather than reporting a break.
+
+The query log's thirty days is a constant in the process that sweeps it
+(`queryLogRetentionDays`). The audit trail is never swept: its head is what makes the rest
+checkable.
+
 ## Ledger
 
 One row per model call: provider, model, caller, conversation, tokens in and out, and what

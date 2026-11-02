@@ -1,0 +1,260 @@
+import { useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from '@console/components/icons'
+import { useI18n } from '@console/i18n'
+import type { PendingQuestion, ProviderModel, ReasoningEffort } from '@console/types'
+
+export interface ModelChoice {
+  providerId: string
+  providerName: string
+  model: ProviderModel
+}
+
+export function ModelPicker({ choices, current, fallbackLabel, contextWindow, effort, disabled, onPick }: {
+  choices: ModelChoice[]
+  current: ModelChoice | null
+  fallbackLabel?: string
+  contextWindow: number
+  effort: ReasoningEffort
+  disabled: boolean
+  onPick: (choice: ModelChoice, contextWindow: number, effort: ReasoningEffort) => void
+}) {
+  const { t } = useI18n()
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [anchor, setAnchor] = useState<{ bottom: number; right: number } | null>(null)
+  useEffect(() => {
+    if (!open) return
+    const place = () => {
+      const rect = trigger.current?.getBoundingClientRect()
+      if (rect) setAnchor({ bottom: window.innerHeight - rect.top + 6, right: Math.max(8, window.innerWidth - rect.right) })
+    }
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    place()
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('keydown', close)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('keydown', close)
+    }
+  }, [open])
+  const groups = new Map<string, ModelChoice[]>()
+  for (const choice of choices) groups.set(choice.providerId, [...(groups.get(choice.providerId) ?? []), choice])
+  const model = current?.model
+  return <div className="wb-picker">
+    <button type="button" ref={trigger} className="wb-picker-trigger" disabled={disabled || !choices.length}
+      aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <span className="wb-picker-label">{model?.displayName || model?.id || fallbackLabel || t('workbench.noModels')}</span>
+      <ChevronDownIcon size={14} />
+    </button>
+    {open && anchor ? createPortal(<>
+      <div className="wb-popover-scrim" onClick={() => setOpen(false)} />
+      <div className="wb-popover" style={anchor} role="dialog" aria-label={t('workbench.model')}>
+        {[...groups].map(([id, items]) => <div className="wb-popover-group" key={id}>
+          <div className="wb-popover-group-label">{items[0].providerName}</div>
+          {items.map((choice) => <button type="button" key={choice.model.id} className="wb-popover-row"
+            disabled={disabled} onClick={() => {
+              onPick(choice, choice.model.contextWindows.at(-1)?.value ?? 0, choice.model.reasoningEfforts[0] ?? '')
+              setOpen(false)
+            }}>
+            <span className="wb-popover-row-text">
+              <span className="wb-popover-row-title">{choice.model.displayName || choice.model.id}</span>
+              <span className="wb-popover-row-meta">{choice.model.contextWindows.at(-1)?.label}</span>
+            </span>
+            {current?.providerId === id && current.model.id === choice.model.id ? <CheckIcon size={14} /> : null}
+          </button>)}
+        </div>)}
+        {model && current ? <div className="wb-popover-fields">
+          {model.contextWindows.length ? <label className="wb-popover-field">
+            <span>{t('workbench.context')}</span>
+            <select value={contextWindow} disabled={disabled} onChange={(event) => onPick(current, Number(event.target.value), effort)}>
+              {model.contextWindows.map((option) => <option key={option.value} value={option.value}>{option.label || option.value}</option>)}
+            </select>
+          </label> : null}
+          {model.reasoningEfforts.length ? <label className="wb-popover-field">
+            <span>{t('workbench.effort')}</span>
+            <select value={effort} disabled={disabled} onChange={(event) => onPick(current, contextWindow, event.target.value as ReasoningEffort)}>
+              {model.reasoningEfforts.map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </label> : null}
+        </div> : null}
+      </div>
+    </>, document.body) : null}
+  </div>
+}
+
+function validQuestionChoices(question: PendingQuestion, selected: string[]): string[] {
+  const labels = new Set(selected)
+  const allowed = [...new Set((question.options ?? []).map((option) => option.label))]
+    .filter((label) => labels.has(label))
+  return question.multiple ? allowed : allowed.slice(0, 1)
+}
+
+export function toggleQuestionChoice(question: PendingQuestion, selected: string[], label: string): string[] {
+  const current = validQuestionChoices(question, selected)
+  if (!(question.options ?? []).some((option) => option.label === label)) return current
+  if (!question.multiple) return [label]
+  return validQuestionChoices(question, current.includes(label)
+    ? current.filter((choice) => choice !== label) : [...current, label])
+}
+
+export function questionAnswer(question: PendingQuestion, selected: string[], own: string): string {
+  const text = own.trim()
+  if (!question.multiple && text) return text
+  return [...validQuestionChoices(question, selected), text].filter(Boolean).join('\n')
+}
+
+export function questionDraftKey(scope: string, question: PendingQuestion): string {
+  return `facetivo.chat.question:${scope}:${question.turnId ?? 'legacy'}:${question.id}:${question.version ?? 0}`
+}
+
+export function readQuestionDraft(scope: string | undefined, question: PendingQuestion): { selected: string[]; own: string } {
+  const empty = { selected: [], own: '' }
+  if (!scope || typeof sessionStorage === 'undefined') return empty
+  try {
+    const raw = sessionStorage.getItem(questionDraftKey(scope, question))
+    if (!raw) return empty
+    const draft: unknown = JSON.parse(raw)
+    if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return empty
+    const value = draft as { selected?: unknown; own?: unknown }
+    const own = typeof value.own === 'string' ? value.own : ''
+    const selected = validQuestionChoices(question, Array.isArray(value.selected)
+      ? value.selected.filter((label): label is string => typeof label === 'string') : [])
+    return { selected: !question.multiple && own.trim() ? [] : selected, own }
+  } catch {
+    return empty
+  }
+}
+
+export function QuestionPanel({ question, busy, onAnswer, onSkip, scope, phase = 'ready', request = null,
+  error, onRetry, onCancel, onReconnect, reveal = 0, cancelling = false }: {
+  question: PendingQuestion
+  busy: boolean
+  onAnswer: (answer: string) => void
+  onSkip: () => void
+  scope?: string
+  phase?: 'ready' | 'submitting' | 'unconfirmed' | 'rejected'
+  request?: { action: 'answer' | 'skip'; content?: string } | null
+  error?: string
+  onRetry?: () => void
+  onCancel?: () => void
+  onReconnect?: () => void
+  reveal?: number
+  cancelling?: boolean
+}) {
+  const { t } = useI18n()
+  const id = useId()
+  const input = useRef<HTMLTextAreaElement>(null)
+  const [hidden, setHidden] = useState(false)
+  const draftKey = questionDraftKey(scope ?? '', question)
+  const [draft, setDraft] = useState<{ key: string; selected: string[]; own: string } | null>(null)
+  const checked = validQuestionChoices(question, draft?.key === draftKey ? draft.selected : [])
+  const own = draft?.key === draftKey ? draft.own : ''
+  const options = question.options ?? []
+  const canEdit = !busy && (phase === 'ready' || phase === 'rejected')
+  const answer = questionAnswer(question, checked, own)
+  const status = t(cancelling ? 'workbench.questionCancelling' : phase === 'submitting' ? 'workbench.questionSubmitting'
+    : phase === 'unconfirmed' ? 'workbench.questionUnconfirmed'
+      : phase === 'rejected' ? 'workbench.questionRejected' : 'workbench.questionWaiting')
+
+  useEffect(() => {
+    setDraft((previous) => previous?.key === draftKey ? previous
+      : { key: draftKey, ...readQuestionDraft(scope, question) })
+  }, [draftKey, scope, question])
+
+  const updateDraft = (selected: string[], own: string) => {
+    const next = { selected, own }
+    setDraft({ key: draftKey, ...next })
+    if (!scope) return
+    try { sessionStorage.setItem(draftKey, JSON.stringify(next)) } catch {}
+  }
+
+  useEffect(() => { setHidden(false) }, [draftKey, reveal])
+
+  useEffect(() => {
+    if (!hidden && canEdit) input.current?.focus({ preventScroll: true })
+  }, [hidden, canEdit, draftKey])
+
+  if (hidden) return <div className="wb-option-band" data-collapsed="true" data-state={phase}>
+    <button type="button" className="wb-option-reopen" aria-expanded={false} aria-controls={`${id}-form`}
+      onClick={() => setHidden(false)}>
+      <ChevronUpIcon size={15} />{t('workbench.expandQuestion')}
+      <span className="wb-option-status" role="status" aria-live="polite" aria-atomic="true">{status}</span>
+    </button>
+  </div>
+
+  return <div className="wb-option-band" data-state={phase}>
+    <form id={`${id}-form`} className="wb-option-list" data-state={phase} aria-labelledby={`${id}-head`}
+      aria-describedby={`${id}-status${options.length ? ` ${id}-selection` : ''}`}
+      aria-busy={phase === 'submitting'} onSubmit={(event) => {
+        event.preventDefault()
+        if (canEdit && answer) onAnswer(answer)
+      }} onKeyDown={(event) => {
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+          event.preventDefault()
+          event.stopPropagation()
+          setHidden(true)
+        }
+      }}>
+      <div className="wb-option-top">
+        <p id={`${id}-head`} className="wb-option-head">{question.question}</p>
+        <button type="button" className="wb-option-hide" aria-label={t('workbench.collapseQuestion')}
+          aria-expanded={true} aria-controls={`${id}-form`} onClick={() => setHidden(true)}>
+          <ChevronDownIcon size={15} />
+        </button>
+      </div>
+      <p id={`${id}-status`} className="wb-option-status" role="status" aria-live="polite" aria-atomic="true">{status}</p>
+      {error ? <p className="wb-option-status" role="alert">{error}</p> : null}
+      {request ? <blockquote className="wb-option-receipt">
+        <p>{t('workbench.questionOriginalAnswer')}</p>
+        <p style={{ whiteSpace: 'pre-wrap' }}>{request.action === 'skip' ? t('workbench.skip') : request.content ?? ''}</p>
+      </blockquote> : null}
+      {options.length ? <p id={`${id}-selection`} className="wb-option-status">
+        {t(question.multiple ? 'workbench.questionSelectMany' : 'workbench.questionSelectOne')}
+      </p> : null}
+      {options.length ? <div className="wb-option-choices">{options.map((option, index) => <label className="wb-option-row" key={option.label}
+        data-selected={checked.includes(option.label) || undefined}>
+        <input className="wb-option-choice" type={question.multiple ? 'checkbox' : 'radio'} name={`${id}-choice`}
+          value={option.label} checked={checked.includes(option.label)} disabled={!canEdit}
+          aria-describedby={option.description ? `${id}-description-${index}` : undefined} onChange={() => {
+            updateDraft(toggleQuestionChoice(question, checked, option.label), question.multiple ? own : '')
+          }} />
+        <span className="wb-option-text">
+          <span className="wb-option-label">{option.label}</span>
+          {option.description ? <span id={`${id}-description-${index}`} className="wb-option-desc">{option.description}</span> : null}
+        </span>
+      </label>)}</div> : null}
+      <div className="wb-option-write">
+        <label className="wb-option-label" htmlFor={`${id}-answer`}>{t('workbench.questionAnswerLabel')}</label>
+        <textarea ref={input} id={`${id}-answer`} className="wb-option-input" rows={3} value={own} disabled={!canEdit}
+          placeholder={t('workbench.answerOwn')} onChange={(event) => {
+            const value = event.target.value
+            updateDraft(!question.multiple && value.trim() ? [] : checked, value)
+          }} onKeyDown={(event) => {
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+              event.preventDefault()
+              if (canEdit && answer) event.currentTarget.form?.requestSubmit()
+            }
+          }} />
+        {scope ? <p className="wb-option-status">{t('workbench.questionDraftHint')}</p> : null}
+      </div>
+      <div className="wb-option-footer">
+        <span className="wb-option-count">{options.length && question.multiple
+          ? t('workbench.selectedOf', { count: checked.length, total: options.length }) : ''}</span>
+        <div className="wb-option-actions">
+          {onReconnect ? <button type="button" className="wb-option-skip" disabled={phase === 'submitting'}
+            onClick={onReconnect}>{t('workbench.loadRetry')}</button> : null}
+          {onRetry && request && (phase === 'unconfirmed' || phase === 'rejected')
+            ? <button type="button" className="wb-option-confirm" disabled={busy}
+              onClick={onRetry}>{t('workbench.retryAnswer')}</button> : null}
+          {onCancel ? <button type="button" className="wb-option-skip" disabled={cancelling}
+            onClick={onCancel}>{t('workbench.cancelExecution')}</button> : null}
+          <button type="button" className="wb-option-skip" disabled={!canEdit} onClick={onSkip}>{t('workbench.skip')}</button>
+          <button type="submit" className="wb-option-confirm" disabled={!canEdit || !answer}>{t('workbench.confirm')}</button>
+        </div>
+      </div>
+    </form>
+  </div>
+}

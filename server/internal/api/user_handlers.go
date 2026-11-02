@@ -2,13 +2,12 @@ package api
 
 import (
 	"net/http"
-	"strconv"
 	"time"
 
+	"github.com/facetivo/facetivo/server/internal/business/accounts"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
-	"github.com/facetivo/facetivo/server/internal/httpx"
-	"github.com/facetivo/facetivo/server/internal/service"
-	"github.com/facetivo/facetivo/server/internal/store"
+	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
 // Version is overridable at build time via -ldflags "-X ...api.Version=x.y.z".
@@ -23,12 +22,12 @@ type userListResponse struct {
 
 func (a *API) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	result, err := a.users.List(r.Context(), store.ListParams{
+	result, err := a.users.List(r.Context(), accounts.ListParams{
 		Query:    query.Get("q"),
 		Role:     query.Get("role"),
 		Status:   query.Get("status"),
-		Page:     intQuery(query.Get("page"), 1),
-		PageSize: intQuery(query.Get("pageSize"), 20),
+		Page:     httpx.IntQuery(query.Get("page"), 1),
+		PageSize: httpx.IntQuery(query.Get("pageSize"), 20),
 		Sort:     query.Get("sort"),
 		Order:    query.Get("order"),
 	})
@@ -51,7 +50,7 @@ func (a *API) handleGetUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleCreateUser(w http.ResponseWriter, r *http.Request) {
-	var body service.CreateUserInput
+	var body accounts.CreateUserInput
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -65,7 +64,7 @@ func (a *API) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
-	var body service.UpdateUserInput
+	var body accounts.UpdateUserInput
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -79,7 +78,7 @@ func (a *API) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
-	version := int64(intQuery(r.URL.Query().Get("version"), 0))
+	version := int64(httpx.IntQuery(r.URL.Query().Get("version"), 0))
 	if err := a.users.Delete(r.Context(), actorFrom(r.Context()), r.PathValue("userID"), version); err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -102,6 +101,14 @@ func (a *API) handleOverview(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
+	// The group count belongs to groups, so the page asks both and joins them here rather than
+	// making one module read the other's table.
+	count, err := a.groups.Count(r.Context())
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	overview.GroupCount = count
 	httpx.JSON(w, http.StatusOK, overview)
 }
 
@@ -134,15 +141,4 @@ func (a *API) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"time":          time.Now().UTC(),
 		"uptimeSeconds": int(time.Since(a.startedAt).Seconds()),
 	})
-}
-
-func intQuery(value string, fallback int) int {
-	if value == "" {
-		return fallback
-	}
-	parsed, err := strconv.Atoi(value)
-	if err != nil {
-		return fallback
-	}
-	return parsed
 }

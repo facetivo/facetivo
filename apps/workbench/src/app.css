@@ -45,6 +45,10 @@
   --font-size-sm: 0.875rem;
   --font-size-base: 1rem;
   --markdown-font-size: 0.875rem;
+  --conversation-font-size: 0.9375rem;
+  --conversation-detail-size: 0.875rem;
+  --conversation-meta-size: 0.8125rem;
+  --conversation-line-height: 1.7;
   --ui-scale: 1;
 
   /* rounded-theme-control / rounded-theme-surface / rounded-theme-surface-lg */
@@ -76,9 +80,7 @@
 
   --text-primary: var(--gray-800);
   --text-secondary: var(--gray-600);
-  /* Text that has arrived but not settled: paler than ink, so the newest block reads as
-     still arriving and darkens into place. */
-  --stream-tint: var(--gray-400);
+  --stream-tint: var(--text-secondary);
   /* What a chart is drawn in. One hue for every series: a bar and the line above it are the
      same answer, not two variables being compared. */
   --chart-stroke: var(--blue-600);
@@ -112,6 +114,7 @@
   --surface-popover: var(--surface-primary);
   --surface-canvas: var(--surface-primary-alt);
   --surface-chat: var(--white);
+  --surface-transcript: var(--white);
   --surface-composer: var(--surface-chat);
   --surface-user-message: var(--surface-tertiary);
   --surface-nav-hover: var(--surface-active-alt);
@@ -133,7 +136,7 @@
 [data-theme='dark'] {
   --text-primary: var(--gray-100);
   --text-secondary: var(--gray-300);
-  --stream-tint: var(--gray-500);
+  --stream-tint: var(--text-secondary);
   --chart-stroke: var(--blue-400);
   --code-keyword: var(--blue-400);
   --code-string: 134 239 172;
@@ -162,6 +165,7 @@
   --surface-popover: var(--surface-secondary);
   --surface-canvas: var(--surface-primary-alt);
   --surface-chat: var(--gray-700);
+  --surface-transcript: var(--gray-850);
   --surface-composer: var(--surface-chat);
   --surface-user-message: var(--surface-tertiary);
   --surface-nav-hover: var(--surface-active-alt);
@@ -550,20 +554,18 @@ body {
   padding: 0.125rem;
 }
 
-/* A page's list, inside the page. It is not a fourth column of chrome — it is the page's own
-   contents, pulled out for as long as somebody is looking at them. Wide, it takes width and the work
-   reflows beside it; on a phone there is no beside, so it slides over the work and a scrim closes it.
-   The fixed width lives on the inner element: while the outer one animates, the list is not re-laid
-   out at every frame. */
+/* Lists occupy the left column on desktop and a routed page on mobile. */
 .wb-main-head {
+  box-sizing: border-box;
   display: flex;
+  min-width: 0;
   height: var(--header-height);
   flex: none;
   align-items: center;
-  gap: 0.25rem;
+  gap: 0.5rem;
   padding: 0 0.5rem 0 0.375rem;
   border-bottom: 1px solid rgb(var(--border-light));
-  background: rgb(var(--surface-canvas));
+  background: rgb(var(--surface-primary));
 }
 
 .wb-main-slot {
@@ -572,6 +574,7 @@ body {
   height: 100%;
   flex: 1;
   align-items: center;
+  gap: 0.5rem;
 }
 
 /* An editor's header, carried into the band. It keeps its name — its own rules hang off it — and
@@ -634,45 +637,91 @@ body {
   color: rgb(var(--text-tertiary));
 }
 
-.wb-main-slot {
-  gap: 0.5rem;
-}
-
 .wb-main-slot > .wb-doc-head,
 .wb-main-slot > .ag-header,
 .wb-main-slot > .wb-header {
+  box-sizing: border-box;
   width: 100%;
+  min-width: 0;
   height: 100%;
   min-height: 0;
+  gap: 0.5rem;
   padding: 0;
   border-bottom: 0;
   background: transparent;
 }
 
-/* The agent's header was drawn for a page of its own, centered on a 52rem column. In the band it
-   starts where the band starts and fills what is left of it. */
+/* Editors share the title row's baseline and action spacing. */
 .wb-main-slot > .ag-header .ag-header-inner {
+  min-width: 0;
   max-width: none;
+  gap: 0.5rem;
   margin: 0;
   padding: 0;
 }
 
-/* Two lines in a 52px row: the name at the size a title is read at, the line under it small enough
-   to fit without pushing the name off the middle. */
+.wb-main-slot .ag-header-text {
+  flex-direction: row;
+  align-items: center;
+  gap: 0;
+}
+
+.wb-main-slot .wb-page-title,
+.wb-main-slot .wb-title,
+.wb-main-slot .wb-header-title,
+.wb-main-slot .wb-doc-title,
+.wb-main-slot .wb-doc-read-title,
 .wb-main-slot .ag-name-input {
-  height: 1.25rem;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  height: 2rem;
+  margin: 0;
   padding: 0 0.25rem;
+  overflow: hidden;
+  border: 1px solid transparent;
   font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: calc(2rem - 2px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.wb-main-slot .ag-header-meta {
-  padding: 0 0.25rem;
-  font-size: 0.6875rem;
-  line-height: 0.875rem;
+.wb-main-slot :is(.wb-title, .wb-doc-title, .ag-name-input):hover {
+  border-color: rgb(var(--border-light));
 }
 
-.wb-main-slot .ag-header-glyph {
+.wb-main-slot :is(.wb-title, .wb-doc-title, .ag-name-input):focus {
+  border-color: rgb(var(--border-heavy));
+  outline: none;
+}
+
+.wb-main-slot .ag-header-glyph,
+.wb-main-slot .ag-header-meta,
+.wb-main-slot .ag-back {
+  display: none;
+}
+
+.wb-main-slot .ag-header-actions {
+  gap: 0.5rem;
+}
+
+.wb-main-head .icon-btn,
+.wb-main-head .menu-trigger {
+  width: 1.75rem;
+  height: 1.75rem;
   flex: none;
+  padding: 0;
+}
+
+.wb-main-head .btn,
+.wb-main-slot :is(.wb-doc-mode, .wb-doc-save, .wb-doc-discard, .wb-doc-quit, .wb-doc-share) {
+  box-sizing: border-box;
+  min-height: 1.75rem;
+  height: 1.75rem;
+  padding-top: 0;
+  padding-bottom: 0;
+  white-space: nowrap;
 }
 
 /* The switch at the left end of the title row: same weight as the controls beside the title. */
@@ -705,6 +754,7 @@ body {
 .wb-main-body {
   position: relative;
   display: flex;
+  min-width: 0;
   min-height: 0;
   flex: 1;
 }
@@ -718,7 +768,9 @@ body {
 }
 
 .wb-pane {
+  box-sizing: border-box;
   width: var(--pane-width);
+  min-width: 0;
   flex: none;
   min-height: 0;
   overflow: hidden;
@@ -740,10 +792,6 @@ body {
   height: 100%;
   flex-direction: column;
   min-height: 0;
-}
-
-.wb-pane-scrim {
-  display: none;
 }
 
 /* What the list is, and the one thing that can be done to all of it. Not a band: the page has the
@@ -978,8 +1026,6 @@ body {
   white-space: nowrap;
 }
 
-/* The quiet end of a row: a time, a count. Tabular and at a floor width, so a column of titles all
-   truncate at the same place instead of stepping in and out with "3天前" and "28分钟前". */
 .wb-row-aside {
   flex: none;
   min-width: 3.75rem;
@@ -1388,16 +1434,6 @@ body {
 
 /* A page somebody else wrote: the same band, no action, and it says why nothing up there can be
    pressed. */
-.wb-doc-readonly {
-  margin: 0;
-  padding: 0.4375rem 0.75rem;
-  border-bottom: 1px solid rgb(var(--border-light));
-  background: rgb(var(--surface-secondary));
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
-  line-height: 1.5;
-}
-
 /* Who may read it, as a fact at the end of the header row: quiet when it is private, because "only
    my groups" is the default and does not need saying, and marked when it is not. */
 .wb-doc-share {
@@ -1937,11 +1973,183 @@ body {
   flex: 1;
 }
 
-/* The message column: h-full overflow-y-auto. */
-.wb-scroll {
+.wb-chat-layout {
+  display: flex;
+  min-width: 0;
   min-height: 0;
   flex: 1;
+}
+
+.wb-chat-thread,
+.wb-aui-thread,
+.wb-conversation {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.wb-conversation {
+  --surface-composer: var(--surface-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--conversation-font-size);
+}
+
+.wb-conversation,
+.wb-conversation .wb-composer-band {
+  background: rgb(var(--surface-transcript));
+}
+
+.wb-viewport-wrap {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.wb-scroll,
+.wb-aui-viewport {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+  scroll-padding-bottom: 1rem;
+}
+
+.wb-aui-message {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.wb-aui-message[data-role='assistant'] {
+  max-width: var(--thread-max-width);
+  font-size: var(--conversation-font-size);
+  line-height: var(--conversation-line-height);
+}
+
+.wb-aui-message[data-role='user'] {
+  align-items: flex-end;
+}
+
+.wb-scroll-to-bottom {
+  position: absolute;
+  z-index: 11;
+  right: var(--wb-gutter);
+  bottom: 1rem;
+  display: inline-flex;
+  width: 2.25rem;
+  height: 2.25rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgb(var(--border-medium));
+  border-radius: 999px;
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-secondary));
+  box-shadow: 0 3px 12px rgb(0 0 0 / 0.12);
+  cursor: pointer;
+}
+
+.wb-scroll-to-bottom:hover {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--text-primary));
+}
+
+.wb-scroll-to-bottom:disabled {
+  display: none;
+}
+
+.wb-connection-state,
+.wb-turn-state,
+.wb-turn-error,
+.wb-conversation .aui-connection,
+.wb-conversation .aui-submit-retry,
+.wb-conversation .aui-interaction-retry,
+.wb-conversation .aui-turn-status {
+  display: flex;
+  margin: 0;
+  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.5rem var(--wb-gutter);
+  border-top: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.wb-turn-error,
+.wb-turn-state[data-state='failed'],
+.wb-connection-state[data-state='failed'],
+.wb-connection-state[data-state='disconnected'] {
+  border-color: rgb(var(--text-destructive) / 0.35);
+  background: rgb(var(--text-destructive) / 0.08);
+  color: rgb(var(--text-destructive));
+}
+
+.wb-turn-state[data-state='cancelled'],
+.wb-turn-state[data-state='interrupted'],
+.wb-connection-state[data-state='connecting'],
+.wb-connection-state[data-state='reconnecting'],
+.wb-conversation .aui-connection,
+.wb-conversation .aui-submit-retry,
+.wb-conversation .aui-interaction-retry,
+.wb-conversation .aui-turn-status {
+  border-color: rgb(var(--text-warning) / 0.35);
+  background: rgb(var(--text-warning) / 0.08);
+  color: rgb(var(--text-warning));
+}
+
+.wb-turn-state button,
+.wb-turn-error button,
+.wb-connection-state button,
+.wb-conversation .aui-connection button,
+.wb-conversation .aui-submit-retry button,
+.wb-conversation .aui-interaction-retry button {
+  padding: 0.25rem 0.5rem;
+  border: 1px solid currentColor;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.wb-turn-state button:disabled,
+.wb-turn-error button:disabled,
+.wb-connection-state button:disabled,
+.wb-conversation .aui-connection button:disabled,
+.wb-conversation .aui-submit-retry button:disabled,
+.wb-conversation .aui-interaction-retry button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.wb-conversation .aui-turn-status[data-state='failed'],
+.wb-conversation .aui-connection[data-state='disconnected'] {
+  border-color: rgb(var(--text-destructive) / 0.35);
+  background: rgb(var(--text-destructive) / 0.08);
+  color: rgb(var(--text-destructive));
+}
+
+.aui-artifact-route {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .wb-thread {
@@ -1952,9 +2160,7 @@ body {
   flex-direction: column;
   gap: 1.25rem;
   margin: 0 auto;
-  /* A gutter wide enough to read against on a phone, where the message column is the whole
-     window: six pixels of padding is text touching the edge. */
-  padding: var(--theme-space-normal) var(--wb-gutter);
+  padding: 1.5rem var(--wb-gutter) 1rem;
 }
 
 @media (min-width: 640px) {
@@ -1966,13 +2172,18 @@ body {
 
 @media (min-width: 1280px) {
   .wb-thread {
-    max-width: 56rem; /* xl:max-w-4xl */
+    max-width: calc(var(--thread-max-width) + var(--wb-gutter-wide) * 2);
   }
 }
 
-/* A turn is the message sent and the reply under it, and the transcript is a list of those.
-   The gap inside a pair is smaller than the gap between pairs, which is what makes the
-   grouping read without a rule drawn between them. */
+.wb-aui-message[data-compact] {
+  margin-top: -0.875rem;
+}
+
+.wb-aui-message[data-kind='reasoning'] .wb-reasoning {
+  margin-bottom: 0;
+}
+
 .wb-pair {
   display: flex;
   min-width: 0;
@@ -2004,37 +2215,47 @@ body {
   flex-direction: column;
 }
 
-/* The user turn: ml-auto w-fit max-w-[85%]. */
 .wb-turn {
   display: flex;
   min-width: 0;
-  max-width: 85%;
+  max-width: 100%;
   flex-direction: column;
 }
 
 .wb-msg-user .wb-turn {
+  max-width: min(85%, 36rem);
   margin-left: auto;
   align-items: flex-end;
 }
 
 .wb-msg-agent .wb-turn {
+  width: 100%;
+  max-width: var(--thread-max-width);
   flex: 1;
 }
 
-/* rounded-theme-surface with rounded-br-theme-control, px-theme-normal py-2.5. */
+.wb-msg-agent .wb-bubble,
+.wb-msg-agent .wb-markdown,
+.wb-aui-message[data-role='assistant'] .wb-bubble,
+.wb-aui-message[data-role='assistant'] .wb-markdown {
+  font-size: var(--conversation-font-size);
+  line-height: var(--conversation-line-height);
+}
+
 .wb-bubble {
   width: fit-content;
   max-width: 100%;
   border-radius: var(--theme-surface-radius);
-  padding: 0.375rem 0.75rem;
+  padding: 0.5rem 0.875rem;
   background: rgb(var(--surface-user-message));
-  font-size: var(--markdown-font-size);
-  line-height: 1.55;
+  font-size: var(--conversation-font-size);
+  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.wb-msg-agent .wb-bubble {
+.wb-msg-agent .wb-bubble,
+.wb-aui-message[data-role='assistant'] .wb-bubble {
   width: 100%;
   border-radius: 0;
   padding: 0;
@@ -2047,9 +2268,125 @@ body {
   opacity: 0.65;
 }
 
-/* The row under a reply: what to do about it, what it cost, and when it happened. It only
-   exists once the reply has stopped moving — a rating for a sentence still being written is
-   a rating of nothing. */
+.wb-user-actions {
+  align-self: flex-end;
+}
+
+.wb-reuse-input {
+  padding: 0.25rem 0.375rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.wb-action-menu {
+  z-index: 80;
+  min-width: 11rem;
+  max-width: calc(100vw - 1rem);
+  padding: 0.375rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.75rem;
+  background: rgb(var(--surface-popover));
+  color: rgb(var(--text-primary));
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+}
+
+.wb-action-menu-item {
+  display: flex;
+  width: 100%;
+  min-height: 2rem;
+  align-items: center;
+  padding: 0.375rem 0.5rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--conversation-meta-size);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-action-menu-item[data-highlighted],
+.wb-action-menu-item:hover,
+.wb-reuse-input:hover {
+  background: rgb(var(--surface-hover));
+  outline: none;
+}
+
+.wb-action-menu-item[data-disabled] {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.wb-composer-quote {
+  display: flex;
+  min-width: 0;
+  gap: 0.5rem;
+  padding: 0.375rem 0.625rem;
+  border-left: 2px solid rgb(var(--border-heavy));
+  color: rgb(var(--text-secondary));
+  font-size: var(--conversation-meta-size);
+}
+
+.wb-composer-quote-text {
+  display: -webkit-box;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wb-selection-toolbar {
+  display: flex;
+  max-width: calc(100vw - 1rem);
+  padding: 0.25rem;
+  border: 1px solid rgb(var(--border-medium));
+  border-radius: 0.5rem;
+  background: rgb(var(--surface-popover));
+  color: rgb(var(--text-primary));
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.14);
+}
+
+.wb-selection-quote {
+  padding: 0.375rem 0.625rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--conversation-meta-size);
+  cursor: pointer;
+}
+
+.wb-selection-quote:hover {
+  background: rgb(var(--surface-hover));
+}
+
+.wb-thread .wb-starters {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+  padding-top: 0;
+}
+
+.wb-thread .wb-starters .wb-starter {
+  min-height: 2rem;
+  padding: 0.375rem 0.625rem;
+  font-size: var(--conversation-meta-size);
+}
+
+/* Message actions share the runtime's copy and menu state. */
 .wb-msg-actions {
   display: flex;
   align-items: center;
@@ -2275,12 +2612,6 @@ body {
   white-space: nowrap;
 }
 
-@keyframes wb-blink {
-  to {
-    visibility: hidden;
-  }
-}
-
 /* The composer band: bg-surface-canvas relative z-10 w-full. */
 .wb-composer-band {
   position: relative;
@@ -2293,7 +2624,8 @@ body {
 /* md:max-w-3xl xl:max-w-4xl, rounded-theme-surface-lg, on the composer surface.
  * The box holds two rows: the text, then the tool bar. It — not the textarea — is
  * what gets resized, so the text stays borderless and can simply fill it. */
-.wb-composer {
+.wb-composer,
+.wb-aui-composer {
   display: flex;
   width: 100%;
   max-width: var(--thread-max-width);
@@ -2358,8 +2690,8 @@ body {
   background: none;
   color: rgb(var(--text-primary));
   font: inherit;
-  font-size: var(--markdown-font-size);
-  line-height: 1.5;
+  font-size: var(--conversation-font-size);
+  line-height: 1.6;
   resize: none;
   overflow-y: auto;
   box-sizing: border-box;
@@ -2695,8 +3027,17 @@ body {
 
 /* Expanded, the panel is the chat column: the thread steps aside instead of being
  * squeezed to a sliver, which is what a share-of-the-split could never avoid. */
-.wb-artifacts-expanded .wb-main {
+.wb-artifacts-expanded .wb-main:not(.wb-chat-pane) {
   display: none;
+}
+
+/* Expanded artifacts retain the shared title row and its controls. */
+@media (min-width: 768px) {
+  .wb-artifacts-expanded .wb-chat-pane .wb-aui-thread,
+  .wb-artifacts-expanded .wb-chat-pane .wb-conversation,
+  .wb-artifacts-expanded .wb-chat-layout > .wb-chat-thread {
+    display: none;
+  }
 }
 
 .wb-artifacts-expanded .wb-resize {
@@ -2770,6 +3111,19 @@ body {
   background: rgb(var(--surface-primary));
   box-shadow: inset 0 0 0 1px rgb(var(--border-light));
   color: rgb(var(--text-primary));
+}
+
+.wb-tab-select {
+  display: inline-flex;
+  min-width: 0;
+  height: 100%;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
 
 .wb-tab-title {
@@ -2966,16 +3320,6 @@ body {
   width: 100%;
 }
 
-/* A step that only thought is its own block, and the calls it led to sit right under it: the gap
-   inside a turn is for two things said, not for a label and the body it labels. */
-.wb-msg[data-sole='reasoning'] .wb-think {
-  margin-bottom: 0;
-}
-
-.wb-msg[data-sole='reasoning'] + .wb-msg-tool {
-  margin-top: -0.75rem;
-}
-
 .wb-call {
   width: 100%;
 }
@@ -2984,13 +3328,15 @@ body {
   display: flex;
   width: 100%;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.1rem 0;
+  gap: 0.5rem;
+  min-height: 2rem;
+  padding: 0.1875rem 0;
   border: 0;
   background: transparent;
-  color: rgb(var(--text-tertiary));
+  color: rgb(var(--text-secondary));
   font: inherit;
-  font-size: 0.8125rem;
+  font-size: var(--conversation-detail-size);
+  line-height: 1.5;
   text-align: left;
   cursor: pointer;
   transition: color var(--theme-motion-fast) ease;
@@ -3003,10 +3349,10 @@ body {
 .wb-call-chevron {
   flex-shrink: 0;
   opacity: 0.6;
-  transition: transform 200ms cubic-bezier(0.32, 0.72, 0, 1);
+  transition: transform 180ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-.wb-call[data-open] .wb-call-chevron {
+.wb-call[data-open]:not([data-open='false']) .wb-call-chevron {
   transform: rotate(90deg);
 }
 
@@ -3017,59 +3363,182 @@ body {
 }
 
 .wb-call-name {
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 60%;
+  flex-shrink: 1;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* What the call was about, in the tool's own words: one line, cut rather than wrapped, because a
-   chip that grows to three lines has stopped being a chip.
- *
- * Centred by the box rather than by the line: at this size the mono font's ascender and descender
- * are not symmetric, and a line box centres the type rather than the ink — which reads as the
- * text sitting high in its own chip, and as the row drifting upwards as it goes right. */
+/* A one-line summary yields space to the tool name and status. */
 .wb-call-chip {
   display: inline-flex;
   min-width: 0;
   align-items: center;
   overflow: hidden;
-  padding: 0.2rem 0.4rem;
-  border-radius: 0.35rem;
+  flex: 0 10 auto;
+  padding: 0.125rem 0.375rem;
+  border-radius: 0.375rem;
   background: rgb(var(--surface-secondary));
   color: rgb(var(--text-secondary));
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.7rem;
-  line-height: 1;
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* The tick is the whole status: a call that got a result is in the transcript because it
-   finished, so there is nothing to say beyond "done". It follows the line rather than the row's
-   right edge — a mark pinned 500px away from the words it belongs to reads as floating, which is
-   what a row this wide makes of a layout that was drawn for one 24rem wide. */
 .wb-call-state {
-  display: flex;
-  width: 1rem;
+  display: inline-flex;
+  min-width: 0;
   flex-shrink: 0;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 0.25rem;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+
+.wb-call-state[data-state='pending'] {
+  color: rgb(var(--text-secondary));
+}
+
+.wb-call-state[data-state='ok'] {
   color: rgb(var(--status-positive));
+}
+
+.wb-call-state[data-state='ok'][data-state-changed='true'] > svg {
+  animation: wb-call-confirm 160ms ease-out;
+  transform-origin: center;
+}
+
+@keyframes wb-call-confirm {
+  from {
+    opacity: 0.5;
+    transform: scale(0.85);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.wb-call-activity {
+  display: none;
+  flex: none;
+  align-items: center;
+  gap: 0.1875rem;
+  color: rgb(var(--text-secondary));
+}
+
+.wb-call[data-state='pending']:not(:has(.wb-call-state[data-state='awaiting_input'])) .wb-call-activity {
+  display: inline-flex;
+  animation: wb-stream-enter 150ms ease-out;
+}
+
+.wb-call-activity > span {
+  width: 0.25rem;
+  height: 0.25rem;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+  animation: wb-activity-pulse 1.2s ease-in-out infinite;
+}
+
+.wb-call-activity > span:nth-child(2) {
+  animation-delay: 120ms;
+}
+
+.wb-call-activity > span:nth-child(3) {
+  animation-delay: 240ms;
+}
+
+.wb-call-state[data-state='awaiting_input'] > svg {
+  animation: none;
+}
+
+@keyframes wb-activity-pulse {
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+.wb-call-state[data-state='failed'] {
+  color: rgb(var(--text-destructive));
+}
+
+.wb-call-state[data-state='awaiting_input'],
+.wb-call-state[data-state='cancelled'],
+.wb-call-state[data-state='interrupted'] {
+  color: rgb(var(--text-warning));
+}
+
+.wb-call[data-state='failed'] .wb-call-head {
+  color: rgb(var(--text-destructive));
+}
+
+.wb-call-error {
+  max-width: 100%;
+  max-height: 4.5em;
+  margin: 0.15rem 0 0.35rem 2.2rem;
+  overflow: auto;
+  color: rgb(var(--text-destructive));
+  font-size: var(--conversation-meta-size);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.wb-call-details + .wb-call-details {
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid rgb(var(--border-light));
+}
+
+.wb-call-details > summary {
+  width: fit-content;
+  padding: 0.25rem 0;
+  cursor: pointer;
+}
+
+.wb-steps-states {
+  display: inline-flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.wb-steps-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Indented to the name rather than to the chevron: the panel is that call's payload, and a block
    whose left edge lands between two columns reads as belonging to neither. */
 .wb-call-panel {
-  margin: 0.15rem 0 0.35rem 2.2rem;
-  padding: 0.45rem 0.6rem;
+  margin: 0.25rem 0 0.5rem 2.25rem;
+  padding: 0.625rem 0.75rem;
   border: 1px solid rgb(var(--border-light));
   border-radius: var(--theme-control-radius);
   background: rgb(var(--surface-secondary));
 }
 
 .wb-call-label {
-  margin: 0 0 0.2rem;
-  color: rgb(var(--text-tertiary));
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.68rem;
+  margin: 0 0 0.25rem;
+  color: rgb(var(--text-secondary));
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  line-height: 1.5;
 }
 
 /* The one thing a call row can hand to: the page it wrote, opened where it can be worked on while
@@ -3105,8 +3574,8 @@ body {
   overflow: auto;
   color: rgb(var(--text-primary));
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: var(--font-size-xs);
-  line-height: 1.55;
+  font-size: var(--conversation-meta-size);
+  line-height: 1.65;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -3125,6 +3594,9 @@ body {
 
 .wb-steps-head {
   display: flex;
+  min-height: 1.75rem;
+  max-width: 100%;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
   padding: 0.1rem 0;
@@ -3182,6 +3654,14 @@ body {
 .wb-markdown blockquote,
 .wb-markdown .wb-code {
   margin: 0 0 0.5rem;
+}
+
+.wb-conversation .wb-markdown :is(p, ul, ol, table, blockquote, .wb-code) {
+  margin-bottom: 0.625rem;
+}
+
+.wb-conversation .wb-markdown > :last-child {
+  margin-bottom: 0;
 }
 
 .wb-markdown h1,
@@ -3864,7 +4344,7 @@ body {
 
 /* The working-out, above the answer. It is a row with a dot and a label while it is running,
    and a shut drawer afterwards — the reader can open it, but the answer is what they came for. */
-.wb-think {
+.wb-reasoning {
   display: flex;
   max-width: 100%;
   flex-direction: column;
@@ -3872,36 +4352,36 @@ body {
   margin-bottom: 0.375rem;
 }
 
-.wb-think-head {
+.wb-reasoning-head {
   display: flex;
   width: fit-content;
+  min-height: 2rem;
   align-items: center;
-  gap: 0.375rem;
-  padding: 0;
+  gap: 0.5rem;
+  padding: 0.1875rem 0;
   border: 0;
   background: none;
-  color: rgb(var(--text-tertiary));
-  font-size: 0.75rem;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--conversation-meta-size);
+  font-weight: 500;
+  line-height: 1.5;
   cursor: pointer;
 }
 
-.wb-think-head:hover {
+.wb-reasoning-head:hover {
   color: rgb(var(--text-secondary));
 }
 
-.wb-think-head svg {
+.wb-reasoning-head svg {
   transition: transform var(--theme-motion-fast) ease;
 }
 
-/* Closed points right, open points down: the arrow says which way the block grows, and an arrow
-   that turns over says the block folded up into itself. */
-.wb-think[data-open] .wb-think-head svg {
+.wb-reasoning[data-open]:not([data-open='false']) .wb-reasoning-head svg {
   transform: rotate(90deg);
 }
 
-/* The dot is the only thing that says "still going": it pulses while the model works and
-   goes still once the notes are history. */
-.wb-think-dot {
+.wb-reasoning-dot {
   width: 0.4rem;
   height: 0.4rem;
   flex-shrink: 0;
@@ -3909,82 +4389,93 @@ body {
   background: rgb(var(--text-tertiary));
 }
 
-.wb-think[data-open] .wb-think-dot {
-  animation: wb-think-pulse 1.4s ease-in-out infinite;
+.wb-aui-message[data-state='running'] .wb-reasoning[data-active]:not([data-active='false']):not([data-stalled]) .wb-reasoning-dot {
+  animation: wb-reasoning-pulse 1.4s ease-in-out infinite;
 }
 
-@keyframes wb-think-pulse {
+@keyframes wb-reasoning-pulse {
   0%,
   100% {
     opacity: 0.35;
-    transform: scale(0.85);
   }
 
   50% {
     opacity: 1;
-    transform: scale(1);
   }
 }
 
-/* The label fades in on change, keyed on the string itself: the same trick assistant-ui's
-   indicator uses, and the reason it re-animates when "Thinking" becomes "Reasoning". */
-.wb-think-label {
-  animation: wb-think-in 320ms ease-out both;
+.wb-reasoning-label {
+  animation: wb-stream-enter 150ms ease-out;
 }
 
-@keyframes wb-think-in {
-  from {
-    opacity: 0;
-    filter: blur(2px);
-  }
-
-  to {
-    opacity: 1;
-    filter: blur(0);
-  }
-}
-
-.wb-think-elapsed {
+.wb-reasoning-elapsed {
   font-variant-numeric: tabular-nums;
   opacity: 0.7;
 }
 
-.wb-think-body {
-  max-height: 14rem;
-  overflow-y: auto;
-  padding: 0.45rem 0.6rem;
-  border-left: 2px solid rgb(var(--border-heavy));
+.wb-reasoning-reveal {
+  display: grid;
+  min-width: 0;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+  transition: grid-template-rows 180ms ease, opacity 150ms ease;
+}
+
+.wb-reasoning[data-open]:not([data-open='false']) .wb-reasoning-reveal:not([data-open='false']),
+.wb-reasoning-reveal[data-open]:not([data-open='false']) {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.wb-reasoning-body {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
   color: rgb(var(--text-secondary));
-  font-size: 0.8125rem;
-  line-height: 1.55;
+  font-size: var(--conversation-detail-size);
+  line-height: 1.7;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-/* Streaming, after assistant-ui's streaming-text: what just arrived is lighter and settles
-   into ink rather than snapping in. The unit is the block, not the word — a word cannot be
-   wrapped in markdown without cutting a `**bold` or a fence in half — so the block still
-   being written is the one that is pale.
- *
- * `transition` sits on the settled rule, not the streaming one, so the 700ms fade happens
- * when the tint is removed: when the block stops being the last one, and when the reply ends. */
-.wb-markdown > * {
-  transition: color 700ms ease-out;
+.wb-reasoning-text {
+  box-sizing: border-box;
+  min-width: 0;
+  max-height: 14rem;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: 0.375rem 0.875rem;
+  border-left: 1px solid rgb(var(--border-medium));
 }
 
-.wb-markdown[data-streaming] > :last-child {
-  color: rgb(var(--stream-tint));
+.wb-conversation .wb-reasoning-text .wb-markdown {
+  font-size: inherit;
+  line-height: inherit;
 }
 
-/* A block that appears while the reply is streaming fades up instead of popping. React keeps
-   the nodes it already made, so this plays once per block, not once per delta. */
-.wb-markdown[data-streaming] > * {
-  animation: wb-settle 420ms ease-out both;
+.wb-conversation .wb-aui-message[data-kind='answer'] .wb-markdown > * {
+  animation: wb-block-enter 160ms ease-out;
 }
 
-@keyframes wb-settle {
+@keyframes wb-block-enter {
   from {
-    opacity: 0.45;
+    opacity: 0.65;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.wb-aui-message[data-role='assistant'] {
+  animation: wb-stream-enter 160ms ease-out;
+}
+
+@keyframes wb-stream-enter {
+  from {
+    opacity: 0.6;
     translate: 0 2px;
   }
 
@@ -3994,9 +4485,80 @@ body {
   }
 }
 
-/* The caret belongs at the end of the last thing written, wherever markdown ended it:
-   inside the last block, on its last line. */
-.wb-markdown[data-streaming] > :last-child::after {
+.wb-stream-marker {
+  display: none;
+  min-width: 0.75rem;
+  height: 0.875rem;
+  flex: none;
+  align-self: flex-start;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.1875rem;
+  margin-top: 0.25rem;
+  color: rgb(var(--text-secondary));
+  vertical-align: middle;
+  animation: wb-stream-enter 150ms ease-out;
+}
+
+.wb-aui-message[data-kind='answer'][data-state='running'] .wb-stream-marker,
+.wb-stream-status:is([data-state='running'], [data-state='queued']) .wb-stream-marker {
+  display: inline-flex;
+}
+
+.wb-stream-marker:empty {
+  min-width: 0;
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 50%;
+  background: currentColor;
+  animation: wb-activity-pulse 1.2s ease-in-out infinite;
+}
+
+.wb-stream-marker > span {
+  width: 0.25rem;
+  height: 0.25rem;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+  animation: wb-activity-pulse 1.2s ease-in-out infinite;
+}
+
+.wb-stream-marker > span:nth-child(2) {
+  animation-delay: 120ms;
+}
+
+.wb-stream-marker > span:nth-child(3) {
+  animation-delay: 240ms;
+}
+
+.wb-stream-status {
+  box-sizing: border-box;
+  display: none;
+  width: 100%;
+  max-width: var(--thread-max-width);
+  min-width: 0;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 auto;
+  padding: 0.375rem var(--wb-gutter);
+  color: rgb(var(--text-secondary));
+  font-size: var(--conversation-meta-size);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.wb-stream-status:is([data-state='running'], [data-state='queued']) {
+  display: flex;
+}
+
+.wb-stream-status .wb-stream-marker {
+  align-self: center;
+  margin-top: 0;
+}
+
+.wb-aui-message[data-kind='answer'][data-state='running'] .wb-markdown[data-streaming] > p:last-child:not(:empty)::after,
+.wb-aui-message[data-kind='answer'][data-state='running'] .wb-markdown[data-streaming] > :is(ul, ol):last-child > li:last-child:not(:empty):not(:has(> :is(p, ul, ol, pre, table, blockquote, .wb-code)))::after {
   content: '';
   display: inline-block;
   width: 2px;
@@ -4004,7 +4566,42 @@ body {
   margin-left: 2px;
   background: rgb(var(--text-secondary));
   vertical-align: text-bottom;
-  animation: wb-blink 1s steps(1) infinite;
+  animation: wb-activity-pulse 1s ease-in-out infinite;
+}
+
+.wb-bubble:has(> .wb-markdown[data-streaming] > p:last-child:not(:empty)) > .wb-stream-marker,
+.wb-bubble:has(> .wb-markdown[data-streaming] > :is(ul, ol):last-child > li:last-child:not(:empty)):not(:has(> .wb-markdown[data-streaming] > :is(ul, ol):last-child > li:last-child > :is(p, ul, ol, pre, table, blockquote, .wb-code))) > .wb-stream-marker {
+  display: none;
+}
+
+@media (min-width: 640px) {
+  .wb-stream-status {
+    padding-left: var(--wb-gutter-wide);
+    padding-right: var(--wb-gutter-wide);
+  }
+}
+
+@media (min-width: 1280px) {
+  .wb-stream-status {
+    max-width: calc(var(--thread-max-width) + var(--wb-gutter-wide) * 2);
+  }
+}
+
+.wb-conversation[data-stream-paused='true'] *,
+.wb-conversation[data-stream-paused='true'] *::before,
+.wb-conversation[data-stream-paused='true'] *::after {
+  animation-play-state: paused !important;
+}
+
+.wb-conversation[data-stream-paused='true'] .wb-stream-marker,
+.wb-conversation[data-stream-paused='true'] .wb-markdown[data-streaming] p::after,
+.wb-conversation[data-stream-paused='true'] .wb-markdown[data-streaming] li::after {
+  visibility: hidden;
+}
+
+.wb-conversation[data-stream-paused='true'] .wb-reasoning-dot,
+.wb-reasoning[data-stalled] .wb-reasoning-dot {
+  opacity: 1;
 }
 
 /* A fenced block is a small control, not a paragraph: what language it is, how to take
@@ -4074,8 +4671,15 @@ body {
   scrollbar-color: rgb(var(--border-heavy)) transparent;
   color: rgb(var(--text-primary));
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: var(--font-size-xs);
-  line-height: 1.55;
+  font-size: var(--conversation-meta-size);
+  line-height: 1.65;
+}
+
+.wb-code-body code {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  font: inherit;
 }
 
 /* Syntax highlighting: highlight.js walks the code and tags tokens, this says what the tags
@@ -4366,69 +4970,140 @@ body {
   padding: 0 0 0.375rem;
 }
 
-/* Option list: rows in a bordered group, no heading — the question is the assistant's
-   message above it. A committed answer collapses to the chosen rows (data-state=receipt),
-   so a decision already made never shows a live control again. */
-/* A decision is a small thing: a panel docked to the bottom-right of the thread, over
-   the composer's right edge, rather than a full-width band across the page. */
+.wb-call-response {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 0.375rem;
+  margin: 0.25rem 0 0.5rem 2.25rem;
+  color: rgb(var(--text-secondary));
+  font-size: var(--conversation-meta-size);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wb-call-response > svg {
+  flex: none;
+  color: rgb(var(--status-positive));
+}
+
+.wb-composer-band[hidden] {
+  display: none;
+}
+
 .wb-option-band {
+  box-sizing: border-box;
   display: flex;
   width: 100%;
   max-width: var(--thread-max-width);
-  justify-content: flex-end;
+  min-width: 0;
+  min-height: 0;
+  flex: none;
+  flex-direction: column;
   margin: 0 auto;
   padding: 0 var(--wb-gutter);
+  container-type: inline-size;
+}
+
+@media (min-width: 640px) {
+  .wb-option-band {
+    padding-left: var(--wb-gutter-wide);
+    padding-right: var(--wb-gutter-wide);
+  }
 }
 
 @media (min-width: 1280px) {
   .wb-option-band {
-    max-width: 56rem;
+    max-width: calc(var(--thread-max-width) + var(--wb-gutter-wide) * 2);
   }
 }
 
 .wb-option-list {
-  width: min(22rem, 100%);
+  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-height: min(70vh, 36rem);
+  flex-direction: column;
+  margin: 0;
   border: 1px solid rgb(var(--border-light));
   border-radius: var(--theme-control-radius);
   background: rgb(var(--surface-primary));
-  box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.08), 0 4px 6px -4px rgb(0 0 0 / 0.08);
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  animation: wb-stream-enter 160ms ease-out;
 }
 
-.wb-option-list[data-state='receipt'] {
-  box-shadow: none;
+.wb-option-list > * {
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.wb-option-choices {
+  min-width: 0;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .wb-option-row {
+  box-sizing: border-box;
   display: flex;
   width: 100%;
+  min-width: 0;
+  min-height: 2.25rem;
   align-items: flex-start;
   gap: 0.625rem;
-  padding: 0.75rem 1rem;
-  border: 0;
+  padding: 0.5rem 0.75rem;
   background: transparent;
   color: rgb(var(--text-primary));
   font: inherit;
-  text-align: left;
+  font-size: var(--conversation-detail-size);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
   cursor: pointer;
-  transition: background-color var(--theme-motion-fast) ease;
+  transition: background-color 150ms ease, box-shadow 150ms ease;
 }
 
-/* Rows are separated from each other, and from whatever follows them, exactly once. */
 .wb-option-row + .wb-option-row {
   border-top: 1px solid rgb(var(--border-light));
 }
 
-.wb-option-row:hover:not(:disabled) {
-  background: rgb(var(--surface-hover));
-}
-
-.wb-option-row[data-selected] {
+.wb-option-list:is([data-state='ready'], [data-state='rejected']):not([aria-busy='true']) .wb-option-row:not(:has(.wb-option-choice:disabled)):hover {
   background: rgb(var(--surface-secondary));
 }
 
-.wb-option-row:disabled {
+.wb-option-row:has(.wb-option-choice:checked) {
+  background: rgb(var(--link) / 0.08);
+  box-shadow: inset 2px 0 0 rgb(var(--link));
+}
+
+.wb-option-row:has(.wb-option-choice:focus-visible) {
+  outline: 2px solid rgb(var(--focus-control));
+  outline-offset: -2px;
+}
+
+.wb-option-choice:is([type='radio'], [type='checkbox']) {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+  margin: 0.1875rem 0 0;
+  appearance: auto;
+  accent-color: rgb(var(--link));
+  cursor: inherit;
+}
+
+.wb-option-row:has(.wb-option-choice:disabled),
+.wb-option-list:is([data-state='submitting'], [data-state='unconfirmed'], [aria-busy='true']) .wb-option-row {
   cursor: default;
+}
+
+.wb-option-choice:disabled {
+  opacity: 1;
 }
 
 .wb-option-text {
@@ -4440,122 +5115,158 @@ body {
 }
 
 .wb-option-label {
-  font-size: var(--font-size-sm);
+  font-size: var(--conversation-detail-size);
   font-weight: 500;
 }
 
 .wb-option-desc {
   color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
+  font-size: var(--conversation-meta-size);
   line-height: 1.45;
 }
 
-/* The checkbox of a multiple selection: a small square, ticked when chosen. */
-.wb-option-box {
-  width: 1rem;
-  height: 1rem;
-  flex-shrink: 0;
-  margin-top: 1px;
-  border: 1px solid rgb(var(--border-heavy));
-  border-radius: 0.25rem;
-  background: transparent;
+.wb-option-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0.375rem 0.75rem;
+  color: rgb(var(--text-secondary));
+  font-size: var(--conversation-meta-size);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
-.wb-option-box[data-checked] {
-  border-color: rgb(var(--surface-submit));
-  background: rgb(var(--surface-submit));
-  box-shadow: inset 0 0 0 3px rgb(var(--surface-primary));
+.wb-option-list[data-state='submitting'] .wb-option-status,
+.wb-option-list[data-state='unconfirmed'] .wb-option-status {
+  background: rgb(var(--text-warning) / 0.06);
+  color: rgb(var(--text-warning));
+}
+
+.wb-option-list[data-state='rejected'] .wb-option-status {
+  background: rgb(var(--text-destructive) / 0.06);
+  color: rgb(var(--text-destructive));
+}
+
+.wb-option-receipt {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-primary));
+  font-size: var(--conversation-detail-size);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wb-option-receipt > :first-child {
+  margin-top: 0;
+}
+
+.wb-option-receipt > :last-child {
+  margin-bottom: 0;
 }
 
 .wb-option-footer {
   display: flex;
+  min-width: 0;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.5rem 1rem;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  padding: 0.5rem 0.75rem;
   border-top: 1px solid rgb(var(--border-light));
   background: rgb(var(--surface-secondary));
 }
 
 .wb-option-count {
+  min-width: 0;
   color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
+  font-size: var(--conversation-meta-size);
+  overflow-wrap: anywhere;
 }
 
 .wb-option-actions {
   display: flex;
+  min-width: 0;
+  max-width: 100%;
   align-items: center;
-  gap: 0.25rem;
-  flex-shrink: 0;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin-left: auto;
 }
 
-/* Skipping is the second way out, so it reads quieter than confirming: text, not a chip. */
-.wb-option-skip {
-  padding: 0.25rem 0.5rem;
+.wb-option-actions > button {
+  min-width: 0;
+  min-height: 2.25rem;
+  max-width: 100%;
+  padding: 0.375rem 0.625rem;
   border: 0;
   border-radius: 0.375rem;
   background: transparent;
   color: rgb(var(--text-secondary));
   font: inherit;
-  font-size: var(--font-size-xs);
+  font-size: var(--conversation-meta-size);
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
-.wb-option-skip:hover:not(:disabled) {
+.wb-option-actions > button:hover:not(:disabled) {
   background: rgb(var(--surface-hover));
   color: rgb(var(--text-primary));
 }
 
-.wb-option-skip:disabled {
+.wb-option-actions > button:disabled {
+  opacity: 1;
   color: rgb(var(--text-disabled));
   cursor: not-allowed;
 }
 
-.wb-option-confirm {
-  padding: 0.25rem 0.75rem;
-  border: 0;
-  border-radius: 0.375rem;
+.wb-option-actions > .wb-option-confirm {
   background: rgb(var(--surface-submit));
   color: rgb(var(--text-inverted));
-  font: inherit;
-  font-size: var(--font-size-xs);
-  cursor: pointer;
 }
 
-.wb-option-confirm:disabled {
+.wb-option-actions > .wb-option-confirm:hover:not(:disabled) {
+  background: rgb(var(--surface-submit-hover));
+  color: rgb(var(--text-inverted));
+}
+
+.wb-option-actions > .wb-option-confirm:disabled {
   background: rgb(var(--surface-secondary-alt));
   color: rgb(var(--text-disabled));
-  cursor: not-allowed;
 }
 
-/* A pending commit: the rows stay put but stop taking input. */
-.wb-option-list[data-state='pending'] .wb-option-row {
-  opacity: 0.6;
+.wb-option-actions > button:focus-visible,
+.wb-option-reopen:focus-visible,
+.wb-option-hide:focus-visible {
+  outline: 2px solid rgb(var(--focus-control));
+  outline-offset: 2px;
 }
 
-.wb-option-list[data-state='receipt'] .wb-option-row {
-  color: rgb(var(--text-secondary));
-}
-
-/* Collapsing the panel is the third way out, and the only local one: the turn stays
-   parked, so what is left behind is a way back in. */
-.wb-option-band[data-collapsed] {
+.wb-option-band[data-collapsed]:not([data-collapsed='false']) {
   padding-bottom: 0.25rem;
 }
 
 .wb-option-reopen {
   display: inline-flex;
+  min-height: 2.25rem;
+  align-self: flex-start;
   align-items: center;
   gap: 0.375rem;
   padding: 0.375rem 0.75rem;
   border: 1px solid rgb(var(--border-light));
-  border-radius: 999px;
+  border-radius: 0.5rem;
   background: rgb(var(--surface-primary));
   color: rgb(var(--text-secondary));
   font: inherit;
-  font-size: var(--font-size-xs);
+  font-size: var(--conversation-meta-size);
   cursor: pointer;
-  box-shadow: 0 4px 6px -4px rgb(0 0 0 / 0.1);
 }
 
 .wb-option-reopen:hover {
@@ -4563,9 +5274,9 @@ body {
   color: rgb(var(--text-primary));
 }
 
-/* The question and the control that folds it away share the first row. */
 .wb-option-top {
   display: flex;
+  min-width: 0;
   align-items: flex-start;
   gap: 0.25rem;
   padding-right: 0.375rem;
@@ -4573,12 +5284,12 @@ body {
 
 .wb-option-hide {
   display: flex;
-  flex-shrink: 0;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex: none;
   align-items: center;
   justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  margin-top: 0.5rem;
+  margin-top: 0.25rem;
   padding: 0;
   border: 0;
   border-radius: 0.375rem;
@@ -4587,53 +5298,97 @@ body {
   cursor: pointer;
 }
 
-.wb-option-hide:hover {
+.wb-option-hide:hover:not(:disabled) {
   background: rgb(var(--surface-hover));
   color: rgb(var(--text-primary));
 }
 
-/* The question sits at the top of the list: it is what the rows answer. */
 .wb-option-head {
+  display: flex;
   min-width: 0;
   flex: 1;
+  flex-direction: column;
+  gap: 0.25rem;
   margin: 0;
-  padding: 0.75rem 1rem 0.5rem;
+  padding: 0.625rem 0.75rem 0.5rem;
   color: rgb(var(--text-primary));
-  font-size: var(--font-size-sm);
+  font-size: var(--conversation-detail-size);
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .wb-option-top .wb-option-head {
   padding-right: 0.25rem;
 }
 
-/* An answer of their own gets its own row: the field is a field, not something with a
-   button wedged beside it. Committing is the footer's job. */
 .wb-option-write {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.375rem;
   padding: 0.5rem 0.75rem;
   border-top: 1px solid rgb(var(--border-light));
+  color: rgb(var(--text-secondary));
+  font-size: var(--conversation-meta-size);
 }
 
 .wb-option-input {
-  width: 100%;
   box-sizing: border-box;
-  height: 2rem;
-  padding: 0 0.5rem;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 3rem;
+  max-height: 6rem;
+  padding: 0.375rem 0.5rem;
   border: 1px solid rgb(var(--border-light));
   border-radius: 0.375rem;
   background: rgb(var(--surface-primary));
   color: rgb(var(--text-primary));
   font: inherit;
-  font-size: var(--font-size-sm);
+  font-size: var(--conversation-detail-size);
+  line-height: 1.5;
+  overflow-y: auto;
+  resize: vertical;
 }
 
 .wb-option-input:focus {
-  border-color: rgb(var(--border-heavy));
-  outline: none;
+  border-color: rgb(var(--focus-control));
+  outline: 2px solid rgb(var(--focus-control) / 0.2);
+  outline-offset: 1px;
 }
 
-.wb-option-input:disabled {
-  color: rgb(var(--text-disabled));
+.wb-option-input::placeholder {
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-option-input:disabled,
+.wb-option-input[readonly] {
+  opacity: 1;
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-secondary));
+  cursor: default;
+}
+
+@container (max-width: 28rem) {
+  .wb-option-footer {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .wb-option-actions {
+    width: 100%;
+  }
+
+  .wb-option-input {
+    max-height: 5rem;
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 767px) {
+  .wb-option-input {
+    font-size: 16px;
+  }
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -5236,18 +5991,6 @@ body {
   max-width: 32rem;
 }
 
-.wb-starter-label {
-  margin: 0 0 0.5rem;
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
-}
-
-.wb-starter-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.375rem;
-}
-
 .wb-starter {
   padding: 0.5rem 0.75rem;
   border: 1px solid rgb(var(--border-light));
@@ -5823,52 +6566,73 @@ body {
 }
 
 @media (max-width: 767px) {
-  /* The sidebar stays here, as icons. 52px of a 390px screen is a tenth of it, and it is the only
-     map of where you are: a drawer that has to be opened to answer that question is a drawer nobody
-     opens twice. It folds for good at this width — a phone has no room for names — and the toggle
-     that would unfold it is not drawn. */
-
-  /* A phone has no "beside", so the list slides over the work instead, and the scrim beside it is the
-     way back. The work underneath never moves: a tap on a row closes the list and shows what it
-     opened, which is the same gesture as on a wide screen, minus the width. */
+  /* The 52px sidebar stays visible beside the routed list or detail. */
   .wb-pane,
-  .wb-main[data-pane='closed'] .wb-pane {
-    position: absolute;
-    z-index: 21;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: min(17.5rem, 86vw);
-    border-right: 1px solid rgb(var(--border-light));
-    box-shadow: 12px 0 34px -18px rgb(0 0 0 / 0.32);
-    transition:
-      transform 160ms ease,
-      opacity 160ms ease;
-  }
-
-  .wb-main[data-pane='closed'] .wb-pane {
-    width: min(17.5rem, 86vw);
-    transform: translateX(-6px);
-    opacity: 0;
-    visibility: hidden;
+  .wb-main[data-pane='closed'] .wb-pane,
+  .wb-main[data-list-view='true'] .wb-pane {
+    width: 100%;
+    flex: 1;
+    border-right: 0;
+    transition: none;
   }
 
   .wb-pane-inner {
     width: 100%;
   }
 
-  .wb-pane-scrim {
-    position: absolute;
-    z-index: 20;
-    inset: 0;
-    display: block;
-    border: 0;
-    padding: 0;
-    background: rgb(0 0 0 / 0.2);
+  .wb-main .wb-step-aside {
+    display: none;
+  }
+
+  /* All page headers share safe-area handling. */
+  .wb-main {
+    box-sizing: border-box;
+    padding-right: env(safe-area-inset-right);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .wb-main-head {
+    height: calc(var(--header-height) + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .wb-main-slot > .wb-page-title {
+    max-width: 40%;
+    flex: 0 0 auto;
+  }
+
+  .wb-main-slot .wb-band-search {
+    width: auto;
+    min-width: 0;
+    max-width: 12rem;
+    flex: 0 1 12rem;
+  }
+
+  .wb-main-head .icon-btn,
+  .wb-main-head .menu-trigger,
+  .wb-main-head .wb-pane-switch {
+    width: 2rem;
+    height: 2rem;
+  }
+
+  .wb-main-head .btn,
+  .wb-main-slot :is(.wb-doc-mode, .wb-doc-save, .wb-doc-discard, .wb-doc-quit, .wb-doc-share) {
+    min-height: 2rem;
+    height: 2rem;
   }
 
   .wb-shell {
-    --artifacts-width: 100vw;
+    --rail-width-collapsed: 52px;
+    height: min(100dvh, var(--wb-viewport-height, 100dvh));
+  }
+
+  .wb-rail,
+  .wb-rail-collapsed {
+    width: 52px;
+    min-width: 52px;
+    max-width: 52px;
+    padding-top: max(0.5rem, env(safe-area-inset-top));
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
   }
 
   .wb-rail-btn {
@@ -5876,16 +6640,50 @@ body {
     height: 2.25rem;
   }
 
-  /* Put away, the rail is gone rather than narrow: on 338px of screen the 52px it was holding is
-     the difference between two lines of prose and three. The way back is in the title row. */
-  .wb-rail-hidden {
+  .wb-rail-hidden,
+  .wb-artifacts-expanded .wb-rail {
+    display: flex;
+    width: 52px;
+  }
+
+  .wb-chat-layout {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .wb-chat-pane .wb-view:has(> .wb-artifacts),
+  .wb-chat-pane .wb-view:has(> .aui-artifact-route) {
+    overflow-y: auto;
+  }
+
+  .wb-artifacts,
+  .wb-artifacts-expanded .wb-artifacts,
+  .aui-artifact-route {
+    width: 100% !important;
+    max-width: 100%;
+    height: 480px;
+    max-height: 480px;
+    flex: 0 0 480px;
+    border-top: 1px solid rgb(var(--border-light));
+  }
+
+  .wb-chat-layout:has(> .wb-artifacts) > :is(.wb-chat-thread, .wb-aui-thread, .wb-conversation),
+  .wb-chat-pane .wb-view:has(> .wb-artifacts) > :is(.wb-chat-thread, .wb-aui-thread, .wb-conversation) {
+    flex: 0 0 min(32rem, 70dvh);
+    min-height: min(28rem, 70dvh);
+  }
+
+  .wb-chat-pane .wb-resize {
     display: none;
   }
 
-  /* An open artifact is the whole screen on a phone: beside a 52px sidebar it would be 338px of
-     two-column layout, which is what a postage stamp looks like. */
-  .wb-artifacts-expanded .wb-rail {
-    display: none;
+  .wb-composer-band {
+    padding-bottom: var(--theme-space-normal);
+  }
+
+  .wb-composer-input {
+    font-size: 1rem;
+    max-height: 35dvh;
   }
 
   /* A page's header on a phone is one line with room for four things: the way back, what the page
@@ -6078,3 +6876,58 @@ body {
 .connector-choice-title { font-size: 0.86rem; font-weight: 650; line-height: 1.3; }
 .connector-choice-check { position: absolute; top: 0.6rem; right: 0.6rem; display: grid; place-items: center; width: 1.1rem; height: 1.1rem; border-radius: 50%; color: rgb(var(--surface-primary)); background: rgb(var(--link)); }
 @media (max-width: 640px) { .automation-row { grid-template-columns: 1fr; } .automation-content { padding-bottom: 3rem; } .connector-channel-grid, .connector-type-grid { grid-template-columns: 1fr; } }
+.wb-pane-switch:focus-visible,
+.wb-pane-btn:focus-visible,
+.wb-call-head:focus-visible,
+.wb-steps-head:focus-visible,
+.wb-reasoning-head:focus-visible,
+.wb-tab-select:focus-visible,
+.wb-tab-close:focus-visible,
+.wb-scroll-to-bottom:focus-visible {
+  outline: 2px solid rgb(var(--focus-control));
+  outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  .wb-call-head {
+    gap: 0.25rem;
+  }
+
+  .wb-call-state {
+    max-width: 45%;
+  }
+
+  .wb-call-state > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .wb-call-state > svg {
+    flex: none;
+  }
+
+  .wb-call-panel,
+  .wb-call-error {
+    margin-left: 1rem;
+  }
+
+  .wb-steps-body {
+    padding-left: 0.5rem;
+  }
+
+  .wb-scroll-to-bottom {
+    right: 0.75rem;
+    bottom: max(0.75rem, env(safe-area-inset-bottom));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-shell *,
+  .wb-shell *::before,
+  .wb-shell *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
