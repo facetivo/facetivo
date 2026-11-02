@@ -196,7 +196,12 @@ func exprSQL(e domain.Expr, decl *domain.Dataset, written dialect.Dialect) (stri
 	case domain.ExprColumn:
 		column, ok := columnOf(decl, e.Name)
 		if !ok {
-			return "", fmt.Errorf("%q is not a column of %s", e.Name, decl.Slug)
+			// A measure is a fold somebody wrote down under a name: `impressions` is `sum(impressions)`
+			// and a panel that names it means that expression, not a column that never existed.
+			if measure, ok := measureOf(decl, e.Name); ok {
+				return measure.Expression, nil
+			}
+			return "", fmt.Errorf("%q is not a column or a measure of %s", e.Name, decl.Slug)
 		}
 		quoted := written.Quote(column.Name)
 		if e.Grain == "" {
@@ -228,6 +233,16 @@ func exprSQL(e domain.Expr, decl *domain.Dataset, written dialect.Dialect) (stri
 		return constant, nil
 	}
 	return "", fmt.Errorf("a panel cannot use this kind of expression yet")
+}
+
+// measureOf finds a measure the dataset declares, by the name a panel would use for it.
+func measureOf(decl *domain.Dataset, name string) (domain.DatasetMeasure, bool) {
+	for _, one := range decl.Measures {
+		if one.Name == name {
+			return one, true
+		}
+	}
+	return domain.DatasetMeasure{}, false
 }
 
 func columnOf(decl *domain.Dataset, name string) (domain.DatasetColumn, bool) {

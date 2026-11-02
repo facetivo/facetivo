@@ -368,7 +368,11 @@ export function ExplorePage() {
     // Counting works on any column, so that is what a field lands as; the fold it should have is a
     // choice, and the chip's menu is where it is made. Picking `sum` for somebody because their column
     // happens to hold numbers is a guess, and a wrong one for an id.
-    const folded = spec.includes(':') ? spec : `count:${spec}`
+    //
+    // A declared measure is already a fold under a name: `impressions` is not a column to count, it is
+    // `sum(impressions)` written down, and wrapping it again asks for a column nobody has.
+    const declared = (shape?.measures ?? []).some((one) => one.name === spec)
+    const folded = declared || spec.includes(':') ? spec : `count:${spec}`
     if (form.measures.includes(folded)) return
     pickMeasure(folded)
   }
@@ -825,8 +829,31 @@ export function ExplorePage() {
             ) : null}
           </div>
 
-          {/* A declared measure is a fold somebody already wrote down; a column that may be added up
-              arrives here unfolded as `sum:column` and its fold is changed in the slot. */}
+          {/* A column that may be folded is not a measure: a measure is already folded, and folding it
+              again is not a question anybody can ask. Two lists, because they answer differently. */}
+          <p className="wb-explore-group">{t('dashboards.aggregatable')}</p>
+          <div className="wb-explore-list">
+            {kept(summable).map((one) => (
+              <button
+                key={`agg-${one.name}`}
+                type="button"
+                className="wb-explore-field"
+                data-on={form.measures.some((spec) => spec.endsWith(`:${one.name}`)) ? '' : undefined}
+                title={t('dashboards.measureColumnHint')}
+                draggable
+                onDragStart={() => setDragging({ name: one.name, kind: 'dimension' })}
+                onDragEnd={() => setDragging(null)}
+                onClick={() => pickMeasure(`count:${one.name}`)}
+              >
+                <span className="wb-explore-field-name">{label(one)}</span>
+                <span className="wb-explore-field-type">{one.type}</span>
+              </button>
+            ))}
+            {kept(summable).length === 0 ? (
+              <p className="wb-explore-empty">{t('dashboards.noMeasures')}</p>
+            ) : null}
+          </div>
+
           <p className="wb-explore-group">{t('dashboards.measure')}</p>
           <div className="wb-explore-list">
             {kept(measures).map((one) => (

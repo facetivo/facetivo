@@ -1204,6 +1204,8 @@ export const en = {
   'dashboards.folderName': 'Folder name',
   'dashboards.fields': 'Fields',
   'dashboards.fieldDragHint': 'Drag onto a row, a column, or the measures',
+  'dashboards.measureColumnHint': 'Drag onto a row, a column, or the measures',
+  'dashboards.aggregatable': 'Aggregatable',
   'dashboards.removePanel': 'Remove panel',
   'dashboards.noFilters': 'No filters',
   'dashboards.emptyBoardHint': 'An empty dashboard. Add a panel to put an answer on it.',

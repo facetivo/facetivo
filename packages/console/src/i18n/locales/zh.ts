@@ -1173,6 +1173,8 @@ export const zh: Record<MessageKey, string> = {
   'dashboards.folderName': '文件夹名称',
   'dashboards.fields': '字段',
   'dashboards.fieldDragHint': '拖到行、列或指标上',
+  'dashboards.measureColumnHint': '拖到行、列或指标上',
+  'dashboards.aggregatable': '可聚合',
   'dashboards.removePanel': '删除面板',
   'dashboards.noFilters': '没有筛选',
   'dashboards.emptyBoardHint': '空看板。加一个面板放一个答案上来。',
