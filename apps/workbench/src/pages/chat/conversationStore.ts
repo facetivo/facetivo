@@ -291,14 +291,11 @@ export class ConversationStore {
           this.dispatch({ type: 'snapshot', snapshot })
         }
         if (stopped || current !== epoch) return
-        // A conversation that is not doing anything has nothing to stream. Holding the request
-        // open anyway costs a connection per open page and, worse, turns a proxy dropping that
-        // idle response into "reconnecting" for a conversation that is finished. Submitting a
-        // turn calls reconnect(), which lands here again with a turn to follow.
-        if (!turnIsActive(this.state.snapshot?.turn)) {
-          this.dispatch({ type: 'status', connection: 'connected' })
-          return
-        }
+        // Ask even when nothing is running. Whether there is something to follow is the server's
+        // answer, not a guess made here: it sends the backlog, and when no turn is being written it
+        // ends the stream with a frame that says so. A client that decided by itself would have to
+        // know when a turn appears, and the one place it does appear — a send — is exactly where a
+        // decision made one render too early leaves the answer waiting forever.
         closeEvents = subscribeConversation(conversationId, this.state.snapshot!.cursor,
           (event) => {
             if (stopped || current !== epoch) return
