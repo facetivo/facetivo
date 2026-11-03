@@ -10,11 +10,13 @@ func starRocksDialect(name string) Dialect {
 		Name: name,
 		// `date_trunc` is the standard round and both engines have it; an instant is read with
 		// `from_unixtime`, which is the vocabulary they share with MySQL rather than Postgres'.
-		Round:   standardRound(func(fraction string) string { return "from_unixtime(" + fraction + ")" }),
+		Round:   standardRound(name, func(fraction string) string { return "from_unixtime(" + fraction + ")" }),
 		Literal: binaryStringLiteral,
 		Compare: standardCompare,
-		Quote:   quoteBacktick,
-		Call:    starRocksCall,
+		Zone:    mysqlZone,
+
+		Quote: quoteBacktick,
+		Call:  starRocksCall,
 	}
 }
 
@@ -36,6 +38,9 @@ func starRocksCall(name string, args, types []string) (string, bool) {
 			return "", false
 		}
 		return name + "(" + strings.Join(args, ", ") + ")", true
+	}
+	if sql, ok := mysqlTimeCall(name, args); ok {
+		return sql, true
 	}
 	return standardCall(name, args)
 }

@@ -72,10 +72,10 @@ export default function ChartCard({
   const asked = useMemo(
     () =>
       JSON.stringify({
-        panel: panel.sql ? { sql: panel.sql } : { dataset: panel.dataset, question: panel.question },
+        panel: panel.sql ? { sql: panel.sql } : { dataset: panel.dataset, question: panel.question, timezone: panel.timezone },
         filters: filters ?? [],
       }),
-    [panel.sql, panel.dataset, panel.question, filters],
+    [panel.sql, panel.dataset, panel.question, panel.timezone, filters],
   )
   const answer = useQuery({
     queryKey: ['chart', asked],
@@ -83,7 +83,7 @@ export default function ChartCard({
       panel.sql
         ? api.askStatement(panel.sql)
         : api.askPanel(
-            { dataset: panel.dataset, question: panel.question },
+            { dataset: panel.dataset, question: panel.question, timezone: panel.timezone },
             filters && filters.length > 0 ? filters : undefined,
           ),
     staleTime: Infinity,

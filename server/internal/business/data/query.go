@@ -369,6 +369,7 @@ func collectDatasets(question *domain.Question, out []string, depth int) []strin
 
 func momentOf(column domain.DatasetColumn) dialect.Moment {
 	at := dialect.Moment{DataType: column.DataType}
+	at.Kind, at.Zone = column.TimeSpec()
 	var bag map[string]any
 	if len(column.Format) > 0 {
 		_ = json.Unmarshal(column.Format, &bag)

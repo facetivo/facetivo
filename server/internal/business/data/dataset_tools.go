@@ -294,7 +294,9 @@ What that statement is not, and each of these is refused rather than guessed at:
   sum(number), avg(number), min(value), max(value), percentile(number, constant_probability),
   count() / count(value), count_distinct(value), substr(text, number, number),
   upper(text), lower(text), trim(text), length(text), concat(text,...),
-  coalesce(value,value,...) (matching types, at least two), abs(number), round(number,number).
+  coalesce(value,value,...) (matching types, at least two), abs(number), round(number,number),
+  now(), date_trunc(grain, time), date_add(grain, number, time), date_sub(grain, number, time),
+  date_diff(grain, time, time), to_date(time), at_time_zone(zone, time).
   CASE result branches must have matching types; scalar, arithmetic and CASE retain source rules.
 - A step can be named once and read by that name:
 
@@ -314,6 +316,31 @@ What that statement is not, and each of these is refused rather than guessed at:
   engine is the declaration's business — a moment is truncated, a text moment is sliced by its
   layout, an epoch is divided — and reading a column by a grain it cannot answer is refused rather
   than rounded to something plausible.
+
+  The value may also be one the statement computes, the clock included:
+
+      select count(*) as n from "orders" where ordered_on >= date_trunc('day', now())
+
+  A time is moved and compared with the same grain vocabulary — the first argument says what the
+  number counts, so nothing has to write an interval or guess a unit:
+
+      date_sub('day', 7, now())            seven days before now
+      date_add('month', 1, ordered_on)     a month later
+      date_diff('day', ordered_on, now())  how many days between the two, earlier one first
+      to_date(ordered_on)                  the day a moment falls on
+
+  date_diff refuses month, quarter and year: a month is not a fixed number of days, so ask for days
+  and read the time at the month instead.
+
+  A time column's declaration says what the engine holds: kind is instant (an absolute moment) or
+  wall (a local clock reading), and tz names its zone. at_time_zone('Asia/Shanghai', ordered_on)
+  reads that moment as a wall clock in another zone; a column that says neither what it holds nor
+  where is refused rather than guessed at. A text moment cannot be moved between zones — it has no
+  instant to move.
+
+  now() is the database's clock at the moment the statement runs, so the same statement asked again
+  later answers a later window — that is the point of it, and it is also why such a statement is not
+  an answer that can be quoted twice.
 
 - Not read: union, window functions, exists, in (subquery), cast, select distinct.
 

@@ -237,6 +237,19 @@ func TestInstructionsSayAWithClauseIsRead(t *testing.T) {
 	}
 }
 
+// A grain is how a statement says "by the day", so the instructions have to name the function that
+// sets one; nothing else in the grammar can.
+func TestInstructionsSayATimeColumnIsReadAtAGrain(t *testing.T) {
+	if !strings.Contains(datasetInstructions, "date_trunc('day'") {
+		t.Fatal("the instructions do not show a column read at a grain")
+	}
+	for _, grain := range []string{"second", "minute", "hour", "day", "week", "month", "quarter", "year"} {
+		if !strings.Contains(datasetInstructions, grain) {
+			t.Errorf("the instructions do not name the %s grain", grain)
+		}
+	}
+}
+
 func TestQuestionSchemaDoesNotOfferExpressionSubqueries(t *testing.T) {
 	for _, branch := range (domain.Expr{}).SchemaDef()["oneOf"].([]any) {
 		properties := branch.(map[string]any)["properties"].(map[string]any)

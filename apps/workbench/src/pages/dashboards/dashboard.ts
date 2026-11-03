@@ -208,6 +208,7 @@ export function asChartPanel(panel: DashboardPanel): ChartPanel {
     // would be the same words twice, two lines apart.
     labels: panel.labels,
     defaultLocale: panel.defaultLocale,
+    ...(panel.timezone ? { timezone: panel.timezone } : {}),
   }
 }
 
@@ -403,6 +404,8 @@ export interface PanelForm {
   rightAxis: string[]
   kind: ChartKind
   title: string
+  /** One zone for the panel: dimension buckets and time filter boundaries both read it. */
+  timezone: string
 }
 
 interface StoredQuestion {
@@ -433,6 +436,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
       rightAxis: (viz.series ?? []).filter((one) => one.axis === 'right').map((one) => one.key),
       kind: viz.kind,
       title: typeof panel.title === 'string' ? panel.title : '',
+      timezone: panel.timezone ?? '',
     }
   }
   const question = panel.question as StoredQuestion
@@ -492,6 +496,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
       .map((one) => one.key),
     kind: panel.viz.kind,
     title: typeof panel.title === 'string' ? panel.title : '',
+    timezone: panel.timezone ?? '',
   }
 }
 
@@ -509,6 +514,7 @@ export function emptyForm(dataset = '', mode: PanelMode = 'dataset'): PanelForm 
     rightAxis: [],
     kind: 'bar',
     title: '',
+    timezone: '',
   }
 }
 

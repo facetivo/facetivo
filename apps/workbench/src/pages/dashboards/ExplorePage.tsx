@@ -521,6 +521,7 @@ export function ExplorePage() {
         viz: figure(form),
         title: form.title || autoTitle(form),
         filters: form.filters,
+        ...(form.timezone ? { timezone: form.timezone } : {}),
       }
       const panels = editing
         ? dashboard.body.panels.map((one) => (one.id === editing.id ? built : one))
@@ -1290,6 +1291,19 @@ export function ExplorePage() {
                   placeholder={t('dashboards.panelTitlePlaceholder')}
                   onChange={(event) => patch({ title: event.target.value })}
                 />
+              </Field>
+
+              <Field label={t('dashboards.timezone')} hint={t('dashboards.timezoneHint')}>
+                <Select value={form.timezone} onChange={(event) => patch({ timezone: event.target.value })}>
+                  <option value="">{t('dashboards.timezoneColumn')}</option>
+                  <option value="UTC">UTC</option>
+                  <option value="Asia/Shanghai">Asia/Shanghai</option>
+                  <option value="Asia/Singapore">Asia/Singapore</option>
+                  <option value="Asia/Tokyo">Asia/Tokyo</option>
+                  <option value="Europe/London">Europe/London</option>
+                  <option value="America/New_York">America/New_York</option>
+                  <option value="America/Los_Angeles">America/Los_Angeles</option>
+                </Select>
               </Field>
 
               <Field label={t('dashboards.link')} hint={t('dashboards.linkHint')}>

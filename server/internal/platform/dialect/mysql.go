@@ -35,20 +35,33 @@ var mysql = Dialect{
 	Round: func(expression string, at Moment, grain string) (string, bool) {
 		switch at.DataType {
 		case datasource.TypeText:
+			if at.Target != "" {
+				return "", false
+			}
 			return sliced(expression, at.Layout, grain)
 		case datasource.TypeNumber:
 			divisor, ok := divisorOf(at.EpochUnit)
 			if !ok {
 				return "", false
 			}
-			return mysqlTrunc("from_unixtime("+expression+" / "+divisor+")", grain)
+			moment, ok := inZone("from_unixtime("+expression+" / "+divisor+")", "mysql", at)
+			if !ok {
+				return "", false
+			}
+			return mysqlTrunc(moment, grain)
 		}
-		return mysqlTrunc(expression, grain)
+		moment, ok := inZone(expression, "mysql", at)
+		if !ok {
+			return "", false
+		}
+		return mysqlTrunc(moment, grain)
 	},
 	Literal: mysqlLiteral,
 	Compare: standardCompare,
-	Quote:   quoteBacktick,
-	Call:    mysqlCall,
+	Zone:    mysqlZone,
+
+	Quote: quoteBacktick,
+	Call:  mysqlCall,
 }
 
 // mysqlCall covers what MySQL does not have: a percentile (an average is not one) and a collection
@@ -59,5 +72,37 @@ func mysqlCall(name string, args, types []string) (string, bool) {
 		"bitmap_andnot", "bitmap_xor", "bitmap_count", "bitmap_contains", "hll_union", "hll_cardinality":
 		return "", false
 	}
+	if sql, ok := mysqlTimeCall(name, args); ok {
+		return sql, true
+	}
 	return standardCall(name, args)
+}
+
+// mysqlTimeCall is the date vocabulary MySQL and the StarRocks family share: a unit after `interval`,
+// and `timestampdiff` for the distance between two moments.
+func mysqlTimeCall(name string, args []string) (string, bool) {
+	switch name {
+	case "date_add", "date_sub":
+		if len(args) != 3 {
+			return "", false
+		}
+		return name + "(" + args[2] + ", interval " + args[1] + " " + args[0] + ")", true
+	case "date_diff":
+		if len(args) != 3 {
+			return "", false
+		}
+		switch args[0] {
+		case "day":
+			return "datediff(" + args[2] + ", " + args[1] + ")", true
+		case "week":
+			return "floor(datediff(" + args[2] + ", " + args[1] + ") / 7)", true
+		}
+		return "timestampdiff(" + args[0] + ", " + args[1] + ", " + args[2] + ")", true
+	case "to_date":
+		if len(args) != 1 {
+			return "", false
+		}
+		return "date(" + args[0] + ")", true
+	}
+	return "", false
 }

@@ -135,6 +135,10 @@ type DatasetColumn struct {
 	// For a time it is what a filter has to be written in. The direction matters: a constant is
 	// rendered in the column's own representation, never the column cast into a time, because a
 	// cast in a predicate is an index nobody can use.
+	// For a time, Format may also say what the engine holds: kind is `instant` (an absolute moment,
+	// such as timestamptz) or `wall` (a local clock reading, such as timestamp without time zone),
+	// and tz is the IANA zone it is held in. Both are absent on columns declared before zones were
+	// configurable, and an absent kind means the statement is written exactly as it always was.
 	Format json.RawMessage `json:"format"`
 
 	// Description is what the column means, per interface language — the same map keyed by a real
@@ -181,4 +185,28 @@ type DatasetSummary struct {
 	DataSource   string `json:"dataSource"`
 	ColumnCount  int    `json:"columnCount"`
 	MeasureCount int    `json:"measureCount"`
+}
+
+// TimeSpec is what a column's declaration says about the two questions a timezone has to answer
+// before any conversion: is the stored value an instant or a wall-clock reading, and which zone is
+// it written in. The zero value means "no declaration", which leaves old columns untouched.
+func (c DatasetColumn) TimeSpec() (kind, zone string) {
+	if len(c.Format) == 0 {
+		return "", ""
+	}
+	var bag map[string]any
+	if err := json.Unmarshal(c.Format, &bag); err != nil {
+		return "", ""
+	}
+	kind, _ = bag["kind"].(string)
+	zone, _ = bag["tz"].(string)
+	switch kind {
+	case "instant", "wall":
+	default:
+		return "", ""
+	}
+	if zone == "" {
+		zone = "UTC"
+	}
+	return kind, zone
 }

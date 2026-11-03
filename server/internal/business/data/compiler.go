@@ -28,6 +28,9 @@ type expression struct {
 	children   []expression
 	precedence int
 	countable  bool // Only direct field transport preserves presence-count permission.
+	// moment is how the source stores time, carried so a conversion can be written without parsing
+	// the SQL it came from.
+	moment dialect.Moment
 }
 
 type name struct {
@@ -331,6 +334,180 @@ func (s *DatasetService) compileQuestion(ctx context.Context, actor *domain.User
 	return out, fields
 }
 
+// analyzeAtZone reads `at_time_zone('Asia/Shanghai', ordered_on)`: the same moment as a wall clock
+// reading in another zone. An instant is one moment shown differently; a wall time has to be read
+// as an instant in its own zone first — the declaration says which of the two this column holds.
+func (r *resolver) analyzeAtZone(e domain.Expr, path string, inside bool) (expression, bool) {
+	if len(e.Args) != 2 {
+		return r.error(path, "at_time_zone takes a zone and a time")
+	}
+	zone := e.Args[0]
+	if zone.Kind != domain.ExprLiteral || zone.Type != datasource.TypeText || strings.TrimSpace(zone.Value) == "" {
+		return r.error(path, "the first argument of at_time_zone is a zone written as text: "+
+			"'UTC', 'Asia/Shanghai', 'Etc/GMT+8'")
+	}
+	value, ok := r.timeValue(e.Args[1], path+".args[1]", inside)
+	if !ok {
+		return expression{}, false
+	}
+	if value.moment.Kind == "" {
+		return r.error(path+".args[1]", "the column does not say whether it holds an instant or a "+
+			"wall time, so there is no conversion that is not a guess")
+	}
+	sql, ok := r.dialect.Zone(value.sql, value.moment, zone.Value)
+	if !ok {
+		return r.error(path, "this database cannot read that time in "+zone.Value)
+	}
+	out := value
+	out.sql, out.returns, out.countable, out.precedence = sql, datasource.TypeDateTime, false, 100
+	return out, true
+}
+
+// grainWord is the grain an argument names. Every date operation here takes it the same way — as the
+// first argument, written as text — so a statement never has to say what a `2` means.
+func (r *resolver) grainWord(arg domain.Expr, path, what string) (string, bool) {
+	if arg.Kind != domain.ExprLiteral || arg.Type != datasource.TypeText || !domain.IsGrain(arg.Value) {
+		r.error(path, "the first argument of "+what+" is a grain written as text: one of "+
+			strings.Join(domain.Grains(), ", "))
+		return "", false
+	}
+	return arg.Value, true
+}
+
+// timeValue analyzes an argument that has to be a moment, and says so if it is not.
+func (r *resolver) timeValue(arg domain.Expr, path string, inside bool) (expression, bool) {
+	value, ok := r.analyze(arg, path, inside)
+	if !ok {
+		return expression{}, false
+	}
+	if value.returns != datasource.TypeDate && value.returns != datasource.TypeDateTime {
+		return r.error(path, fmt.Sprintf("%q is not a time", value.returns))
+	}
+	return value, true
+}
+
+// analyzeShift reads `date_add('day', 7, ordered_on)` and its subtraction: a time moved by a count of
+// grains. The grain is the platform's own vocabulary, so no statement has to say what a bare number
+// counts.
+func (r *resolver) analyzeShift(e domain.Expr, path string, inside bool) (expression, bool) {
+	fn := strings.ToLower(strings.TrimSpace(e.Fn))
+	if len(e.Args) != 3 {
+		return r.error(path, fn+" takes a grain, a count and a time")
+	}
+	unit, ok := r.grainWord(e.Args[0], path+".args[0]", fn)
+	if !ok {
+		return expression{}, false
+	}
+	amount, ok := r.analyze(e.Args[1], path+".args[1]", inside)
+	if !ok {
+		return expression{}, false
+	}
+	if amount.returns != datasource.TypeNumber {
+		return r.error(path+".args[1]", "the count is a number")
+	}
+	value, ok := r.timeValue(e.Args[2], path+".args[2]", inside)
+	if !ok {
+		return expression{}, false
+	}
+	sql, ok := r.dialect.Call(fn, []string{unit, operand(amount, 50, false), value.sql}, nil)
+	if !ok {
+		return r.error(path, "this database cannot move a time by the "+unit)
+	}
+	out := value
+	out.sql, out.countable, out.precedence = sql, false, 100
+	return out, true
+}
+
+// analyzeDiff reads `date_diff('day', started_at, ended_at)`: how many of a fixed grain lie between
+// two moments. Months and years are not fixed — a month is 28 to 31 days — so a difference in them is
+// refused rather than answered with a number that looks like the others and is not.
+func (r *resolver) analyzeDiff(e domain.Expr, path string, inside bool) (expression, bool) {
+	if len(e.Args) != 3 {
+		return r.error(path, "date_diff takes a grain and two times")
+	}
+	unit, ok := r.grainWord(e.Args[0], path+".args[0]", "date_diff")
+	if !ok {
+		return expression{}, false
+	}
+	switch unit {
+	case domain.GrainMonth, domain.GrainQuarter, domain.GrainYear:
+		return r.error(path, "a "+unit+" is not a fixed number of days: ask for the difference in "+
+			"days and read the time at the "+unit+" instead")
+	}
+	from, ok := r.timeValue(e.Args[1], path+".args[1]", inside)
+	if !ok {
+		return expression{}, false
+	}
+	to, ok := r.timeValue(e.Args[2], path+".args[2]", inside)
+	if !ok {
+		return expression{}, false
+	}
+	sql, ok := r.dialect.Call("date_diff", []string{unit, from.sql, to.sql}, nil)
+	if !ok {
+		return r.error(path, "this database cannot tell the "+unit+" between two times")
+	}
+	return expression{sql: sql, returns: datasource.TypeNumber, precedence: 100, children: append(append([]expression{}, from), to)}, true
+}
+
+// analyzeToDate reads `to_date(<time>)`: the day a moment falls on, without a clock.
+func (r *resolver) analyzeToDate(e domain.Expr, path string, inside bool) (expression, bool) {
+	if len(e.Args) != 1 {
+		return r.error(path, "to_date takes one time")
+	}
+	value, ok := r.timeValue(e.Args[0], path+".args[0]", inside)
+	if !ok {
+		return expression{}, false
+	}
+	sql, ok := r.dialect.Call("to_date", []string{value.sql}, nil)
+	if !ok {
+		return r.error(path, "this database has no way to take the day of a time")
+	}
+	out := value
+	out.sql, out.returns, out.countable, out.precedence = sql, datasource.TypeDate, false, 100
+	return out, true
+}
+
+// analyzeGrain reads `date_trunc('day', <value>)` when the value is not a bare column — the clock,
+// or a time the statement computed. A column carries its own grain (the parser puts it there); this
+// is the same operation over something that has no declaration to consult, so the engine's word for
+// the bucket is what is left to decide.
+func (r *resolver) analyzeGrain(e domain.Expr, path string, inside bool) (expression, bool) {
+	if len(e.Args) != 2 {
+		return r.error(path, "date_trunc takes a grain and a value")
+	}
+	unit := e.Args[0]
+	if unit.Kind != domain.ExprLiteral || unit.Type != datasource.TypeText || !domain.IsGrain(unit.Value) {
+		return r.error(path, "the first argument of date_trunc is a grain written as text: one of "+strings.Join(domain.Grains(), ", "))
+	}
+	value, ok := r.analyze(e.Args[1], path+".args[1]", inside)
+	if !ok {
+		return expression{}, false
+	}
+	switch value.returns {
+	case datasource.TypeDate, datasource.TypeDateTime:
+	case datasource.TypeText:
+		// A text moment is sliced by the layout its declaration gives it, and a value that is not a
+		// column has no declaration here.
+		return r.error(path, "a text value has no layout to read at a grain: give the column the "+
+			"grain instead, or hold the moment as a time")
+	case datasource.TypeNumber:
+		return r.error(path, "a number carries no unit here, so it cannot be read at a grain")
+	default:
+		return r.error(path, fmt.Sprintf("%q is not a time", value.returns))
+	}
+	at := value.moment
+	if at.DataType == "" {
+		at.DataType = value.returns
+	}
+	sql, ok := r.dialect.Round(value.sql, at, unit.Value)
+	if !ok {
+		return r.error(path, "this database cannot read that value by the "+unit.Value)
+	}
+	out := value
+	out.sql, out.returns, out.countable, out.precedence = sql, datasource.TypeDateTime, false, 100
+	return out, true
+}
+
 func groupCompatible(value expression, groups map[string]bool) bool {
 	if groups[value.sql] {
 		return true
@@ -418,7 +595,7 @@ func (r *resolver) source(source domain.Source, alias string) (dialect.Base, *di
 		if column.Expression != "" {
 			sql = column.Expression
 		}
-		value := expression{sql: sql, returns: column.DataType, refs: []reference{{dataset: datasetIdentity(item), column: column}}, row: true, precedence: 100, countable: true}
+		value := expression{sql: sql, returns: column.DataType, refs: []reference{{dataset: datasetIdentity(item), column: column}}, row: true, precedence: 100, countable: true, moment: momentOf(column)}
 		if column.Expression != "" {
 			// Parenthesize declared SQL as a whole inside arithmetic or comparisons.
 			value.precedence = 0
@@ -523,7 +700,24 @@ func (r *resolver) analyze(e domain.Expr, path string, insideAggregate bool) (ex
 			return value, true
 		}
 		if found.column == nil {
-			return r.error(path, fmt.Sprintf("%q is not a column of this dataset", e.Name))
+			// A derived source has no declaration of its own, but its outputs still carry the moment
+			// they were read from. A bucket over one is the same round, with no second permission
+			// path and no declaration to invent.
+			at := value.moment
+			if at.DataType != datasource.TypeDate && at.DataType != datasource.TypeDateTime &&
+				at.DataType != datasource.TypeTime &&
+				!(at.DataType == datasource.TypeNumber && at.EpochUnit != "") {
+				// A measure or an ordinary derived name has no moment to read at a grain: allowing
+				// one would be a second, unchecked way to bucket an answer.
+				return r.error(path, fmt.Sprintf("%q is not a column of this dataset", e.Name))
+			}
+			at.Target = e.Zone
+			sql, ok := r.dialect.Round(operand(value, 50, false), at, e.Grain)
+			if !ok {
+				return r.error(path, fmt.Sprintf("this database cannot read %q by the %s", e.Name, e.Grain))
+			}
+			value.sql, value.countable, value.precedence = sql, false, 100
+			return value, true
 		}
 		column := *found.column
 		if !column.Temporal {
@@ -536,7 +730,9 @@ func (r *resolver) analyze(e domain.Expr, path string, insideAggregate bool) (ex
 		if column.DataType == datasource.TypeNumber {
 			roundSQL = operand(value, 50, false)
 		}
-		sql, ok := r.dialect.Round(roundSQL, momentOf(column), e.Grain)
+		at := momentOf(column)
+		at.Target = e.Zone
+		sql, ok := r.dialect.Round(roundSQL, at, e.Grain)
 		if !ok {
 			return r.error(path, fmt.Sprintf("this database cannot read %q by the %s", e.Name, e.Grain))
 		}
@@ -761,12 +957,26 @@ func (r *resolver) analyzeBinary(e domain.Expr, path string, inside bool) (expre
 
 func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (expression, bool) {
 	fn := strings.ToLower(strings.TrimSpace(e.Fn))
+	switch fn {
+	case "date_trunc":
+		return r.analyzeGrain(e, path, inside)
+	case "date_add", "date_sub":
+		return r.analyzeShift(e, path, inside)
+	case "date_diff":
+		return r.analyzeDiff(e, path, inside)
+	case "to_date":
+		return r.analyzeToDate(e, path, inside)
+	case "at_time_zone":
+		return r.analyzeAtZone(e, path, inside)
+	}
 	arity, sqlAggregate, discharge := -1, false, false
 	switch fn {
 	case "sum", "avg", "min", "max":
 		arity, sqlAggregate, discharge = 1, true, true
 	case "percentile":
 		arity, sqlAggregate, discharge = 2, true, true
+	case "now":
+		arity = 0
 	case "count":
 		sqlAggregate = true
 	case "count_distinct":
@@ -858,6 +1068,8 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	case "array_contains":
 		valid = require(0, datasource.TypeArray) && len(types) == 2 && !isOpaque(types[1]) && types[1] != datasource.TypeArray && types[1] != datasource.TypeJSON
 		out.returns = datasource.TypeBoolean
+	case "now":
+		out.returns = datasource.TypeDateTime
 	case "count", "count_distinct":
 		// Direct fields may count presence; computed inputs require filter access to every source.
 		if len(values) != 0 && !(e.Args[0].Kind == domain.ExprColumn && values[0].countable) {

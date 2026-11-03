@@ -1066,6 +1066,8 @@ export interface DashboardPanel {
   defaultLocale?: string
   /** What this panel insists on, on top of whatever the dashboard narrows. */
   filters?: PanelFilter[]
+  /** The IANA zone the panel's dimension buckets and time filters are read in. */
+  timezone?: string
 }
 
 /** A condition a panel carries itself: one country, one channel, one slice of a warehouse. */

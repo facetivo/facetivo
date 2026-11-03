@@ -163,6 +163,8 @@ export interface ChartPanel {
    * for another language says so rather than printing whichever label happened to be first.
    */
   defaultLocale?: string
+  /** The IANA zone the panel's buckets and time filter boundaries are read in. */
+  timezone?: string
 }
 
 export interface ChartSpec {

@@ -105,6 +105,10 @@ type DashboardPanel struct {
 	// Filters are part of what this panel asks — a panel about one country is a panel, not a dashboard
 	// with a filter somebody might change. A dashboard filter narrows further; both apply.
 	Filters []DashboardPanelFilter `json:"filters,omitempty"`
+	// TimeZone is the IANA zone the whole panel is read in. Dimension buckets and the constants
+	// of time filters are both interpreted here; a column declares what it stores, and this says
+	// what the reader means. Empty keeps every column in its own zone.
+	TimeZone string `json:"timezone,omitempty"`
 }
 
 // DashboardPanelFilter is one condition a panel carries itself.

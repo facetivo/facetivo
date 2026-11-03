@@ -37,20 +37,33 @@ var clickHouse = Dialect{
 	Round: func(expression string, at Moment, grain string) (string, bool) {
 		switch at.DataType {
 		case datasource.TypeText:
+			if at.Target != "" {
+				return "", false
+			}
 			return sliced(expression, at.Layout, grain)
 		case datasource.TypeNumber:
 			divisor, ok := divisorOf(at.EpochUnit)
 			if !ok {
 				return "", false
 			}
-			return chTrunc("toDateTime("+expression+" / "+divisor+")", grain)
+			moment, ok := inZone("toDateTime("+expression+" / "+divisor+")", "clickhouse", at)
+			if !ok {
+				return "", false
+			}
+			return chTrunc(moment, grain)
 		}
-		return chTrunc(expression, grain)
+		moment, ok := inZone(expression, "clickhouse", at)
+		if !ok {
+			return "", false
+		}
+		return chTrunc(moment, grain)
 	},
 	Literal: binaryStringLiteral,
 	Compare: standardCompare,
-	Quote:   quoteDouble,
-	Call:    clickHouseCall,
+	Zone:    chZone,
+
+	Quote: quoteDouble,
+	Call:  clickHouseCall,
 }
 
 // clickHouseCall translates platform names, preserving bitmap states without HLL approximations.
@@ -71,6 +84,28 @@ func clickHouseCall(name string, args, types []string) (string, bool) {
 			return "", false
 		}
 		return "substring(" + strings.Join(args, ", ") + ")", true
+	case "date_add", "date_sub":
+		if len(args) != 3 || chInterval(args[0]) == "" {
+			return "", false
+		}
+		sign := "+"
+		if name == "date_sub" {
+			sign = "-"
+		}
+		return "(" + args[2] + ") " + sign + " toInterval" + chInterval(args[0]) + "(" + args[1] + ")", true
+	case "date_diff":
+		if len(args) != 3 {
+			return "", false
+		}
+		if args[0] == "week" {
+			return "floor(dateDiff('day', " + args[1] + ", " + args[2] + ") / 7)", true
+		}
+		return "dateDiff('" + args[0] + "', " + args[1] + ", " + args[2] + ")", true
+	case "to_date":
+		if len(args) != 1 {
+			return "", false
+		}
+		return "toDate(" + args[0] + ")", true
 	case "bitmap_union":
 		if len(args) != 1 {
 			return "", false
@@ -105,4 +140,28 @@ func clickHouseCall(name string, args, types []string) (string, bool) {
 		return "", false
 	}
 	return standardCall(name, args)
+}
+
+// chInterval is the word ClickHouse puts after `toInterval`, or empty for a grain that is not one.
+// Its intervals are functions rather than a unit after a number, which is the whole difference here.
+func chInterval(grain string) string {
+	switch grain {
+	case "second":
+		return "Second"
+	case "minute":
+		return "Minute"
+	case "hour":
+		return "Hour"
+	case "day":
+		return "Day"
+	case "week":
+		return "Week"
+	case "month":
+		return "Month"
+	case "quarter":
+		return "Quarter"
+	case "year":
+		return "Year"
+	}
+	return ""
 }

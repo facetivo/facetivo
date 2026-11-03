@@ -36,6 +36,14 @@ type Moment struct {
 	Layout string
 	// EpochUnit is what a number counts: s, ms, us or ns. Empty for the other two.
 	EpochUnit string
+	// Kind is what the stored value is: `instant` (an absolute moment) or `wall` (a local clock
+	// reading). Zone is the IANA name of the zone it is held in; both empty means the column says
+	// nothing about zones, and the statement is written exactly as it was before.
+	Kind string
+	Zone string
+	// Target is the zone this expression is being read in — a panel's timezone, or a zone a
+	// statement asked for. Empty means no conversion.
+	Target string
 }
 
 // Dialect is what one engine can write. Every function answers `false` for a thing it cannot.
@@ -50,6 +58,9 @@ type Dialect struct {
 	Literal func(dataType, value string) (string, bool)
 	// Compare writes one comparison. Right is already a constant or an expression.
 	Compare func(left, op, right string) (string, bool)
+	// Zone writes a time as a wall-clock reading in another zone. An instant is one moment shown
+	// differently; a wall time has to be read in its own zone before it can be shown in the new one.
+	Zone func(expression string, at Moment, target string) (string, bool)
 	// Call translates known platform functions with compiler-provided SQL and types.
 	// Distinct bitmap/array names encode semantics; unknown native functions are rejected.
 	Call func(name string, args, types []string) (string, bool)
@@ -97,6 +108,11 @@ func standardCall(name string, args []string) (string, bool) {
 		if len(args) == 0 {
 			return "", false
 		}
+	case "now":
+		if len(args) != 0 {
+			return "", false
+		}
+		return "now()", true
 	case "coalesce":
 		if len(args) < 2 {
 			return "", false
@@ -217,19 +233,30 @@ func dateTrunc(expression, grain string) (string, bool) {
 // that is the one thing the engines genuinely do not share. Everything above it is the same
 // statement in all of them, which is why it lives here rather than in whichever dialect happened to
 // be written first.
-func standardRound(clock func(fraction string) string) func(string, Moment, string) (string, bool) {
+func standardRound(engine string, clock func(fraction string) string) func(string, Moment, string) (string, bool) {
 	return func(expression string, at Moment, grain string) (string, bool) {
 		switch at.DataType {
 		case datasource.TypeText:
+			if at.Target != "" {
+				return "", false
+			}
 			return sliced(expression, at.Layout, grain)
 		case datasource.TypeNumber:
 			divisor, ok := divisorOf(at.EpochUnit)
 			if !ok {
 				return "", false
 			}
-			return dateTrunc(clock(expression+" / "+divisor), grain)
+			moment, ok := inZone(clock(expression+" / "+divisor), engine, at)
+			if !ok {
+				return "", false
+			}
+			return dateTrunc(moment, grain)
 		}
-		return dateTrunc(expression, grain)
+		moment, ok := inZone(expression, engine, at)
+		if !ok {
+			return "", false
+		}
+		return dateTrunc(moment, grain)
 	}
 }
 

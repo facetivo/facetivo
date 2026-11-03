@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
+	_ "time/tzdata"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
@@ -40,6 +42,13 @@ func (s *Service) panelStatement(ctx context.Context, actor *domain.User,
 	}
 	if len(question.Select) == 0 {
 		return "", fmt.Errorf("this panel selects nothing")
+	}
+	// One zone for the whole panel: a bucket and a filter boundary in the same answer have to
+	// mean the same midnight.
+	for i := range question.Select {
+		if question.Select[i].Expr.Grain != "" && question.Select[i].Expr.Zone == "" {
+			question.Select[i].Expr.Zone = panel.TimeZone
+		}
 	}
 
 	selects := make([]string, 0, len(question.Select))
@@ -109,7 +118,7 @@ func whereAndHaving(panel domain.DashboardPanel, given []panelCondition,
 			continue
 		}
 		seen[field] = true
-		clause, ok := comparison(field, one.Op, one.Values, decl)
+		clause, ok := comparison(field, one.Op, one.Values, decl, panel.TimeZone)
 		if !ok {
 			continue
 		}
@@ -123,7 +132,7 @@ func whereAndHaving(panel domain.DashboardPanel, given []panelCondition,
 }
 
 // comparison writes one condition: the column by name, the values as constants of its type.
-func comparison(field, op string, values []string, decl *domain.Dataset) (string, bool) {
+func comparison(field, op string, values []string, decl *domain.Dataset, panelZone string) (string, bool) {
 	written, ok := dialect.For(datasource.Engine(decl.SourceEngine))
 	if !ok {
 		return "", false
@@ -132,7 +141,9 @@ func comparison(field, op string, values []string, decl *domain.Dataset) (string
 	if !ok || len(values) == 0 {
 		return "", false
 	}
-	literal := func(value string) (string, bool) { return written.Literal(column.DataType, value) }
+	literal := func(value string) (string, bool) {
+		return written.Literal(column.DataType, inPanelZone(value, column, panelZone))
+	}
 	left := written.Quote(column.Name)
 	switch op {
 	case "", domain.OpEq, domain.OpIn:
@@ -207,11 +218,20 @@ func exprSQL(e domain.Expr, decl *domain.Dataset, written dialect.Dialect) (stri
 		if e.Grain == "" {
 			return quoted, nil
 		}
-		rounded, ok := written.Round(quoted, momentOf(column), e.Grain)
-		if !ok {
+		// A panel writes the platform's statement, not the engine's: AskPanel hands this text back
+		// to the dataset side, which parses it and only then chooses the engine's words. Writing
+		// `date_format` or `AT TIME ZONE` here would be a second grammar nobody can read back.
+		if !domain.IsGrain(e.Grain) {
 			return "", fmt.Errorf("%q cannot be read at %s here", e.Name, e.Grain)
 		}
-		return rounded, nil
+		moment := quoted
+		if e.Zone != "" {
+			if _, err := time.LoadLocation(e.Zone); err != nil {
+				return "", fmt.Errorf("%q is not a zone", e.Zone)
+			}
+			moment = "at_time_zone('" + e.Zone + "', " + quoted + ")"
+		}
+		return "date_trunc('" + e.Grain + "', " + moment + ")", nil
 	case domain.ExprCall:
 		args := make([]string, 0, len(e.Args))
 		for _, one := range e.Args {
@@ -256,6 +276,7 @@ func columnOf(decl *domain.Dataset, name string) (domain.DatasetColumn, bool) {
 
 func momentOf(column domain.DatasetColumn) dialect.Moment {
 	at := dialect.Moment{DataType: column.DataType}
+	at.Kind, at.Zone = column.TimeSpec()
 	var bag map[string]any
 	if len(column.Format) > 0 {
 		_ = json.Unmarshal(column.Format, &bag)
@@ -267,4 +288,49 @@ func momentOf(column domain.DatasetColumn) dialect.Moment {
 		at.EpochUnit = unit
 	}
 	return at
+}
+
+// inPanelZone moves a filter's constant into the zone the column is written in. The column itself
+// is never cast in a predicate — a cast there is an index nobody can use — so the constant is the
+// side that moves. A value that is not a written moment (a name, a pattern, a number) is left as it
+// is, and a column that says nothing about zones keeps the statement it always had.
+func inPanelZone(value string, column domain.DatasetColumn, panelZone string) string {
+	kind, zone := column.TimeSpec()
+	if kind == "" || panelZone == "" || panelZone == zone {
+		return value
+	}
+	if column.DataType != datasource.TypeDate && column.DataType != datasource.TypeDateTime &&
+		column.DataType != datasource.TypeText {
+		return value
+	}
+	from, err := time.LoadLocation(panelZone)
+	if err != nil {
+		return value
+	}
+	to, err := time.LoadLocation(zone)
+	if err != nil {
+		return value
+	}
+	var moment time.Time
+	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02T15:04:05Z07:00", "2006-01-02"} {
+		if parsed, err := time.ParseInLocation(layout, value, from); err == nil {
+			moment = parsed
+			break
+		}
+	}
+	if moment.IsZero() {
+		return value
+	}
+	local := moment.In(to)
+	switch column.DataType {
+	case datasource.TypeDate:
+		return local.Format("2006-01-02")
+	case datasource.TypeDateTime:
+		return local.Format("2006-01-02 15:04:05")
+	case datasource.TypeText:
+		if layout := momentOf(column).Layout; layout != "" {
+			return local.Format(layout)
+		}
+	}
+	return value
 }

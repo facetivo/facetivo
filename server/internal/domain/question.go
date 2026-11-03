@@ -59,7 +59,7 @@ type Source struct {
 	// body into a `with` clause and reads it by this name, so the engine may materialize it once
 	// instead of running it at every place it is read.
 	CTE string `json:"cte,omitempty" desc:"The name a WITH clause gave this nested question; the engine reads it by this name."`
-	As    string    `json:"as,omitempty" desc:"Local source alias; optional for one source, required with JOIN. Outer correlation is unsupported."`
+	As  string `json:"as,omitempty" desc:"Local source alias; optional for one source, required with JOIN. Outer correlation is unsupported."`
 }
 
 // Join is a second source read with this one, on a condition that answers whether a row here has
@@ -96,6 +96,8 @@ type Expr struct {
 	From string `json:"from,omitempty" desc:"Which source the name belongs to: empty for this question's own, otherwise the name a joined answer was given."`
 	// Grain rounds a moment to a calendar unit. Only a column that holds one may carry it.
 	Grain string `json:"grain,omitempty" enum:"second,minute,hour,day,week,month,quarter,year" desc:"Read the column at this grain. Only a column a dataset declares as a time may carry it."`
+	// Zone is the IANA name of the zone a grained column is read in. Empty means the column's own.
+	Zone string `json:"zone,omitempty" desc:"The timezone a grained column is bucketed in."`
 	// Type and Value are a literal: its classification, and the value written out.
 	Type  string `json:"type,omitempty" desc:"A literal's classification: text, number, boolean, date, time or datetime."`
 	Value string `json:"value,omitempty" desc:"The literal itself, written out. A number is written as digits, everything else as the text it is."`

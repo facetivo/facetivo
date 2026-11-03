@@ -401,7 +401,41 @@ func (p *parser) call(fn token) (Expr, error) {
 		// A function is spelled in a case nobody chose; a quoted one is a name somebody wrote.
 		name = strings.ToLower(name)
 	}
+	if name == "date_trunc" && !fn.quoted {
+		return p.grainOf(fn, args)
+	}
 	return Expr{Kind: domain.ExprCall, Fn: name, Args: args}, nil
+}
+
+// grainOf reads `date_trunc('day', ordered_on)` as that column read at that grain.
+//
+// It is the platform's operation, not an engine's function: a text column is a slice of itself, an
+// epoch is divided, a moment is truncated by the engine's own word for it, and which of those
+// applies is decided from the column's declaration — `Dialect.Round`. Returning the column with a
+// grain rather than a call is what keeps the meaning in one place: the same tree the model builds,
+// the same permission checks, the same per-engine SQL.
+func (p *parser) grainOf(fn token, args []Expr) (Expr, error) {
+	if len(args) != 2 {
+		return Expr{}, p.failAt(fn.at, "`date_trunc` takes a grain and a column, as in "+
+			"date_trunc('day', ordered_on)")
+	}
+	unit := args[0]
+	if unit.Kind != domain.ExprLiteral || unit.Type != datasource.TypeText || !domain.IsGrain(unit.Value) {
+		return Expr{}, p.failAt(fn.at, "the first argument of `date_trunc` is a grain written as "+
+			"text: one of %s", strings.Join(domain.Grains(), ", "))
+	}
+	// A column read at a grain is the tree's own shape: it carries the declaration checks and the
+	// per-engine round. Anything else — a time the statement computed, the clock — is a value, and
+	// stays a call for the compiler to translate.
+	column := args[1]
+	if column.Kind != domain.ExprColumn {
+		return Expr{Kind: domain.ExprCall, Fn: "date_trunc", Args: args}, nil
+	}
+	if column.Grain != "" {
+		return Expr{}, p.failAt(fn.at, "`%s` is already read by the %s", column.Name, column.Grain)
+	}
+	column.Grain = unit.Value
+	return column, nil
 }
 
 func (p *parser) caseOf() (Expr, error) {
