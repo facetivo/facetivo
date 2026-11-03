@@ -141,7 +141,7 @@ func (c *converter) source(one Relation) (domain.Source, error) {
 		if err != nil {
 			return domain.Source{}, err
 		}
-		return domain.Source{Query: inner, As: one.As}, nil
+		return domain.Source{Query: inner, As: one.As, CTE: one.CTE}, nil
 	}
 	if one.Dataset == "" {
 		return domain.Source{}, &Error{Clause: "from", Message: "a relation names no dataset"}

@@ -99,8 +99,15 @@ func (s *DatasetService) compileQuestion(ctx context.Context, actor *domain.User
 	}
 	r.sources[own] = names
 	out.asked.From, out.asked.FromAlias = base, own
+	if q.From.CTE != "" && q.From.CTE == own {
+		// `from recent` reads a table called recent: writing `as recent` again says nothing and is
+		// one more name for a reader to reconcile.
+		out.asked.FromAlias = ""
+	}
 	if depth == 1 {
 		out.asked.Limit, out.asked.Offset = clampLimit(q.Limit), clampOffset(q.Offset)
+		// Whatever the statement named belongs to the statement, not to the question inside it.
+		out.asked.With = scope.withs
 	}
 	for i, join := range q.Joins {
 		alias := strings.TrimSpace(join.As)
@@ -358,6 +365,24 @@ func (r *resolver) source(source domain.Source, alias string) (dialect.Base, *di
 		inner, fields := r.service.compileQuestion(r.ctx, r.actor, source.Query, r.dialect, r.depth+1, r.scope)
 		if len(fields) != 0 {
 			return dialect.Base{}, nil, nil, prefixedFields("query", fields)
+		}
+		// A question the statement named is read by its name: written once, into the `with` clause,
+		// and materialized or inlined by the engine as it sees fit. Writing the body here instead
+		// would take that decision away, which is the reason a step is named at all.
+		if source.CTE != "" {
+			written, err := dialect.Render(inner.asked, r.dialect)
+			if err != nil {
+				return bad(err.Error())
+			}
+			cte := r.scope.keepWith(source.CTE, written, inner.asked)
+			qualified := func(field string) string {
+				return r.dialect.Quote(cte) + "." + r.dialect.Quote(field)
+			}
+			for key, value := range inner.outputs {
+				value.sql, value.aggregate, value.row, value.children, value.precedence = qualified(key), false, true, nil, 100
+				names[key] = name{value: value}
+			}
+			return dialect.Base{Table: cte}, nil, names, nil
 		}
 		sql, err := dialect.Render(inner.asked, r.dialect)
 		if err != nil {

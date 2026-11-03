@@ -19,8 +19,22 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
+// CTE is one question a statement named before reading it, as `with recent as (…)`.
+//
+// It is a name for a question, and both halves are kept: the name is what the engine is asked for,
+// and the question is what everything checked on the way here read. Writing the body out at each
+// place the name is used would answer the same rows and take away the engine's choice of
+// materializing it once, which is the whole reason to name it.
+type CTE struct {
+	Name  string
+	Query *Query
+}
+
 // Query is one statement read: the rows a dataset is made of.
 type Query struct {
+	// With is what the statement named before its own `select`, in the order it named them. A later
+	// name may read an earlier one, which is what makes a chain read the way it looks.
+	With []CTE
 	// Select is what the row set carries, in order. A `*` is kept as a star rather than expanded,
 	// because expanding it is the schema's business — this layer has no schema.
 	Select []Projection
@@ -67,6 +81,10 @@ type Relation struct {
 	// nested, which is why it needs no node of its own.
 	Dataset string
 	Query   *Query
+	// CTE is set when the name is one the statement gave a question. Query is still filled — it is
+	// the body, and every check on the way here reads it — but what the engine is handed is
+	// `from CTE`, so the body is written once and materialized at the engine's discretion.
+	CTE string
 	// As is the name the statement gave this relation, which is what a qualified column refers to.
 	As string
 	// Join is empty for the base relation, otherwise `inner`, `left` or `cross`.

@@ -21,9 +21,12 @@ import (
 )
 
 const (
-	askDefaultLimit      = 1000
-	askMaxLimit          = 20000
-	askMaxDepth          = 4
+	askDefaultLimit = 1000
+	askMaxLimit     = 20000
+	// Sources nested this deep are refused. A `with` chain is nesting too — every step reads the
+	// one before it — so the number has to hold a chain somebody would actually write, not only the
+	// brackets they typed.
+	askMaxDepth          = 12
 	sourceDataset        = "dataset"
 	answerTTL            = 60 * time.Second
 	answerCacheLimit     = 256 * 1024
@@ -198,6 +201,12 @@ func (q *askedQuestion) answerKey() string {
 
 type scopeSet struct {
 	datasource string
+	// withs is what this statement has named so far, and named is the body each name stands for:
+	// a name read twice is one `with` entry, not two.
+	withs []dialect.With
+	// named is the statement each name stands for, written out: the same name written twice with one
+	// body is one entry, and a name standing for a different body is given a name of its own.
+	named      map[string]string
 	versions   map[string]int64
 	bound      map[string]*domain.Dataset
 	ttl        time.Duration
@@ -454,4 +463,28 @@ func baseOf(item *domain.Dataset) dialect.Base {
 		return dialect.Base{SQL: item.Statement}
 	}
 	return dialect.Base{Schema: item.Schema, Table: item.Table}
+}
+
+// keepWith registers a named question and answers the name the SQL reads it by. A name written twice
+// with the same body is one entry — that is what makes `from b l join b r` one materialized result
+// rather than two — and a name that already stands for a different body is given a name of its own
+// rather than silently replacing the first.
+func (s *scopeSet) keepWith(name, written string, asked dialect.Asked) string {
+	if s.named == nil {
+		s.named = map[string]string{}
+	}
+	final := name
+	for at := 2; ; at++ {
+		previous, taken := s.named[final]
+		if !taken {
+			break
+		}
+		if previous == written {
+			return final
+		}
+		final = fmt.Sprintf("%s_%d", name, at)
+	}
+	s.named[final] = written
+	s.withs = append(s.withs, dialect.With{Name: final, Body: asked})
+	return final
 }

@@ -55,6 +55,10 @@ type Source struct {
 	Dataset string `json:"dataset,omitempty" desc:"The slug of the dataset, as dataset_list returned it."`
 	// A question inside a question is the same shape as this one, all the way down.
 	Query *Question `json:"query,omitempty" desc:"A question whose answer stands in for a table: the same object as this one, nested."`
+	// CTE is the name the statement gave this question, when it gave it one. The compiler writes the
+	// body into a `with` clause and reads it by this name, so the engine may materialize it once
+	// instead of running it at every place it is read.
+	CTE string `json:"cte,omitempty" desc:"The name a WITH clause gave this nested question; the engine reads it by this name."`
 	As    string    `json:"as,omitempty" desc:"Local source alias; optional for one source, required with JOIN. Outer correlation is unsupported."`
 }
 

@@ -284,6 +284,9 @@ func For(engine datasource.Engine) (Dialect, bool) {
 // is where they go. Strings rather than names because by this point every decision that needed a
 // dataset has been made — a generator that still held names would have to ask about them.
 type Asked struct {
+	// With is what the statement named before its own `select`, in the order it named them. Each
+	// body is a whole question, and the statement reads each name as a table.
+	With   []With
 	Select []Selection
 	From   Base
 	// FromAlias is what the question called its own source. Empty is "no alias", which is what a
@@ -343,6 +346,12 @@ type Sort struct {
 // Render writes the statement. Nothing here decides anything: the select list is in the order the
 // question named it, grouping is by position (so an expression is written once), and the order list
 // is written as it was resolved.
+// With is one question a statement named, and the name it reads it by.
+type With struct {
+	Name string
+	Body Asked
+}
+
 func Render(asked Asked, written Dialect) (string, error) {
 	if len(asked.Select) == 0 {
 		return "", fmt.Errorf("a question that selects nothing has no answer in it")
@@ -413,6 +422,21 @@ func Render(asked Asked, written Dialect) (string, error) {
 	}
 	if asked.Offset > 0 {
 		statement += " OFFSET " + strconv.Itoa(asked.Offset)
+	}
+	// What the statement named goes in front of what it asks. The bodies are written by this same
+	// function, so a name means the same thing at every depth — and whether the engine materializes
+	// one is the engine's decision, which is the whole reason to name a step instead of writing it
+	// out at every place it is read.
+	if len(asked.With) > 0 {
+		named := make([]string, 0, len(asked.With))
+		for _, one := range asked.With {
+			body, err := Render(one.Body, written)
+			if err != nil {
+				return "", err
+			}
+			named = append(named, written.Quote(one.Name)+" AS ("+body+")")
+		}
+		statement = "WITH " + strings.Join(named, ", ") + " " + statement
 	}
 	if written.Name == "clickhouse" {
 		// Bound input names must not be substituted with same-level output aliases.

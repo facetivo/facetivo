@@ -213,7 +213,8 @@ func NewDatasetAskTool(datasets *DatasetService) tooling.Tool {
 			"every name in the statement — column or measure — has to come from it. The statement is "+
 			"the platform's SQL, not the database's: from names a dataset, * means the columns the "+
 			"dataset declares, a declared measure is used by its own name rather than aggregated "+
-			"again, and a column typed bitmap is a set: build it with bitmap_union, combine two with "+
+			"again, `with` names a step the statement then reads by that name, and a column typed "+
+			"bitmap is a set: build it with bitmap_union, combine two with "+
 			"bitmap_and, bitmap_or, bitmap_andnot or bitmap_xor, size it with bitmap_count, "+
 			"ask about a member with bitmap_contains (or array_contains, for an array). Returns the columns, the rows, "+
 			"and whether there were more. A refusal names the line and column of the statement, or "+
@@ -295,7 +296,26 @@ What that statement is not, and each of these is refused rather than guessed at:
   upper(text), lower(text), trim(text), length(text), concat(text,...),
   coalesce(value,value,...) (matching types, at least two), abs(number), round(number,number).
   CASE result branches must have matching types; scalar, arithmetic and CASE retain source rules.
-- Not read: with, union, window functions, exists, in (subquery), cast, select distinct.
+- A step can be named once and read by that name:
+
+      with paid as (select order_id, amount from "orders" where is_paid)
+      select count(*) as n, sum(amount) as total from paid
+
+  The name is handed to the engine as written, so a step read from two places is computed once.
+  Use one when the same rows are read more than once, or when naming a step is easier to read than
+  the whole statement. Not read inside a with: recursive, a column list after the name, and
+  materialized.
+
+- A time column is read at a grain instead of being cut with the engine's own date functions:
+
+      select date_trunc('day', ordered_on) as day, sum(amount) as total from "orders" group by 1
+
+  The grains are second, minute, hour, day, week, month, quarter and year. What that becomes in the
+  engine is the declaration's business — a moment is truncated, a text moment is sliced by its
+  layout, an epoch is divided — and reading a column by a grain it cannot answer is refused rather
+  than rounded to something plausible.
+
+- Not read: union, window functions, exists, in (subquery), cast, select distinct.
 
 HAVING checks showable group values or approved statistics; SQL grouping is checked independently.
 JOIN reads a bare dataset or a subquery, supports multiple joins, and never invents grouping or

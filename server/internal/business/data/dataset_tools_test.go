@@ -220,6 +220,23 @@ func TestDatasetDescriptionHasNoFunctionRegistry(t *testing.T) {
 	}
 }
 
+// The grammar is the only thing a model reads before writing a statement, so what it says is
+// refused has to be what the reader refuses. `with` is read now; the instructions have to say so,
+// or every model keeps writing the step out three times.
+func TestInstructionsSayAWithClauseIsRead(t *testing.T) {
+	if strings.Contains(datasetInstructions, "Not read: with") {
+		t.Fatal("the instructions still refuse `with`")
+	}
+	if !strings.Contains(datasetInstructions, "with paid as (") {
+		t.Fatal("the instructions do not show a `with` clause being read")
+	}
+	for _, refused := range []string{"recursive", "materialized"} {
+		if !strings.Contains(datasetInstructions, refused) {
+			t.Errorf("the instructions do not name %q among what a `with` may not carry", refused)
+		}
+	}
+}
+
 func TestQuestionSchemaDoesNotOfferExpressionSubqueries(t *testing.T) {
 	for _, branch := range (domain.Expr{}).SchemaDef()["oneOf"].([]any) {
 		properties := branch.(map[string]any)["properties"].(map[string]any)

@@ -232,7 +232,6 @@ func TestRefuses(t *testing.T) {
 		clause string
 		want   string
 	}{
-		{"a CTE", "with x as (select 1) select a from x", "", "a `with` clause is not read here"},
 		{"a union", "select a from a union select a from b", "", "a set operation is not read here"},
 		{"distinct", "select distinct a from t", "", "`distinct` is not read here"},
 		// A question in brackets is a source now, so the only thing in brackets that is still

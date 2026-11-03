@@ -17,7 +17,7 @@ func Parse(text string) (*Query, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &parser{src: text, tokens: tokens}
+	p := &parser{src: text, tokens: tokens, defining: map[string]bool{}}
 	return p.query()
 }
 
@@ -31,6 +31,14 @@ type parser struct {
 	// nested is how many brackets deep this question is. A question in brackets ends at the bracket
 	// that opened it, not at the end of the statement, and it cannot carry the statement's `;`.
 	nested int
+	// ctes is the questions this statement has named so far, and defining is the one being read
+	// right now: a name in there stands in for a question rather than a dataset, and reading it
+	// from its own body is the loop a `recursive` clause exists for.
+	ctes     map[string]*Query
+	defining map[string]bool
+	// nodes is how much statement the engine would be handed so far: a named question read twice
+	// is written twice, and a chain of those doubles at every level.
+	nodes int
 }
 
 func (p *parser) peek() token { return p.tokens[p.at] }
@@ -137,9 +145,17 @@ func (p *parser) endsClause(t token) bool {
 }
 
 func (p *parser) query() (*Query, error) {
+	// A `with` binds for the query it introduces and no further: the names it made are gone once
+	// this statement ends, which is what lets a question in brackets name its own.
+	saved, savedDefining := p.ctes, p.defining
+	defer func() { p.ctes, p.defining = saved, savedDefining }()
+	q := &Query{}
 	if p.isWord("with") {
-		return nil, p.fail("a `with` clause is not read here: a CTE is a second query, and a " +
-			"dataset is defined by one")
+		p.at++
+		p.defining = map[string]bool{}
+		if err := p.withClause(q); err != nil {
+			return nil, err
+		}
 	}
 	if err := p.wantWord("select", "a statement begins with `select`"); err != nil {
 		return nil, err
@@ -147,7 +163,6 @@ func (p *parser) query() (*Query, error) {
 	if p.isWord("distinct") {
 		return nil, p.fail("`distinct` is not read here: say which column names the row")
 	}
-	q := &Query{}
 	p.clause = "select"
 	for {
 		one, err := p.projection()
@@ -388,7 +403,9 @@ func parenthesised(p *parser) string {
 func (p *parser) relation() (Relation, error) {
 	// `( select … ) name` is a table standing where one would, and it is the same query nested
 	// rather than a second grammar: the tree already holds a question in that position.
-	if p.isPunct("(") && p.isWordAt(1, "select") {
+	// A question in brackets may open with a `with`: the clause belongs to the question inside the
+	// bracket, not to the statement that holds it.
+	if p.isPunct("(") && (p.isWordAt(1, "select") || p.isWordAt(1, "with")) {
 		return p.derived()
 	}
 	if p.isPunct("(") {
@@ -402,7 +419,13 @@ func (p *parser) relation() (Relation, error) {
 		return Relation{}, p.fail("a relation is a dataset, not `schema.table`: the dataset already " +
 			"holds the table it reads, and a statement that named one would reach a table nothing granted")
 	}
-	rel := Relation{Dataset: first.ident()}
+	rel, named, err := p.sourceName(first)
+	if err != nil {
+		return Relation{}, err
+	}
+	if !named {
+		rel = Relation{Dataset: first.ident()}
+	}
 	if p.eatWord("as") {
 		alias, err := p.name("a name after `as`")
 		if err != nil {
