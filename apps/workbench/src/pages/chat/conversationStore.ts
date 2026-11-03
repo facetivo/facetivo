@@ -232,7 +232,7 @@ export class ConversationStore {
   }
   private listeners = new Set<() => void>()
   private stopConnection: (() => void) | null = null
-  private restart: (() => void) | null = null
+  private restart: ((quiet?: boolean) => void) | null = null
   readonly getState = () => this.state
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -257,6 +257,9 @@ export class ConversationStore {
   }
   readonly release = () => this.dispatch({ type: 'busy', busy: false })
   readonly reconnect = () => this.restart?.()
+  // A send just created a turn on a connection that is already up. Reading it is not a reconnect:
+  // marking the page `reconnecting` here would put a banner over the first message every time.
+  readonly follow = () => this.restart?.(true)
 
   connect(conversationId: string): () => void {
     this.stopConnection?.()
@@ -341,13 +344,21 @@ export class ConversationStore {
         if (!stopped && current === epoch) retry(error instanceof Error ? error : new Error('conversation_load_failed'), true)
       }
     }
-    this.restart = () => {
+    this.restart = (quiet = false) => {
       failures = 0
       ++epoch
-      this.dispatch({ type: 'status', connection: this.state.snapshot ? 'reconnecting' : 'loading' })
+      if (quiet) {
+        this.dispatch({ type: 'status', connection: 'connected' })
+      } else {
+        this.dispatch({ type: 'status', connection: this.state.snapshot ? 'reconnecting' : 'loading' })
+      }
       void start(true)
     }
-    this.restart()
+    // The first connect is not a reconnect. A store that already carries a snapshot — the send
+    // that just opened this conversation acknowledged it — is connected, not recovering from a
+    // dropped stream; saying otherwise puts a "Reconnecting" banner over the first message.
+    this.dispatch({ type: 'status', connection: this.state.snapshot ? 'connected' : 'loading' })
+    void start(true)
     const stop = () => {
       stopped = true
       ++epoch

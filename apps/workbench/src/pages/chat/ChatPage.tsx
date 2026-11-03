@@ -184,8 +184,9 @@ function ConversationPage({ scope, activeId, store, state }: {
       })
       target.dispatch({ type: 'ack', ...result })
       // The turn exists now, so this is the moment to read it: the stream that was open before the
-      // send ended on the server's own "nothing to follow" frame.
-      target.reconnect()
+      // send ended on the server's own "nothing to follow" frame. Follow it without announcing a
+      // reconnect — the request that created the turn just succeeded.
+      target.follow()
       if (!activeId && mounted.current) writeStorage(sessionStorage, `facetivo.chat.draft:${scope}:${id}`, draftRef.current)
     } catch (error) {
       if (error instanceof ApiError && error.status < 500 && target.getState().submission?.clientMessageId === submission.clientMessageId) {
