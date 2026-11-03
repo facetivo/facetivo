@@ -133,3 +133,56 @@ func TestDatasetSlugPattern(t *testing.T) {
 		}
 	}
 }
+
+// A form that ticks a flag the kind refuses used to be saved with the tick silently cleared. The
+// reader had no way to tell the save had changed what was asked. It must be refused by name instead.
+func TestStateFlagsAreRefusedRatherThanSilentlyCleared(t *testing.T) {
+	cases := []struct {
+		name   string
+		column domain.DatasetColumn
+		want   string
+	}{
+		{
+			name:   "a bitmap asked to be aggregatable",
+			column: domain.DatasetColumn{Name: "user_bitmap", DataType: "bitmap", Aggregatable: true},
+			want:   "aggregatable",
+		},
+		{
+			name:   "a bitmap asked to be a dimension and a time",
+			column: domain.DatasetColumn{Name: "user_bitmap", DataType: "bitmap", Dimension: true, Temporal: true},
+			want:   "temporal, dimension",
+		},
+		{
+			name:   "an hll asked to be filterable",
+			column: domain.DatasetColumn{Name: "users", DataType: "hll", Filterable: true},
+			want:   "filterable",
+		},
+		{
+			name:   "a bitmap kept comparable",
+			column: domain.DatasetColumn{Name: "user_bitmap", DataType: "bitmap", Filterable: true},
+			want:   "",
+		},
+		{
+			name:   "an ordinary number is the form's own decision",
+			column: domain.DatasetColumn{Name: "amount", DataType: "number", Aggregatable: true},
+			want:   "",
+		},
+	}
+	for _, one := range cases {
+		t.Run(one.name, func(t *testing.T) {
+			got := stateFlagConflict(one.column)
+			if one.want == "" {
+				if got != "" {
+					t.Fatalf("refused a valid opinion: %s", got)
+				}
+				return
+			}
+			if !strings.Contains(got, one.want) {
+				t.Fatalf("refusal = %q, want it to name %q", got, one.want)
+			}
+			if !strings.Contains(got, one.column.Name) {
+				t.Fatalf("refusal = %q, want it to name the column", got)
+			}
+		})
+	}
+}

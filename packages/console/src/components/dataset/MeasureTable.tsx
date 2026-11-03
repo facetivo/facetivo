@@ -38,7 +38,7 @@ export function MeasureTable({
   return (
     <div className="table-card dataset-grid">
       <div className="table-scroll">
-        <table className="table table-columns">
+        <table className="table table-columns table-measures">
           <thead>
             <tr>
               <th>{t('datasets.measureName')}</th>
@@ -56,7 +56,7 @@ export function MeasureTable({
             ) : null}
 
             {measures.map((measure, index) => [
-              <tr key={`${measure.name}-${index}`} data-open={expanded === index}>
+              <tr key={index} data-open={expanded === index}>
                 <td>
                   <div className="cell-row">
                     <button
@@ -95,7 +95,7 @@ export function MeasureTable({
               </tr>,
 
               expanded === index ? (
-                <tr key={`${measure.name}-${index}-detail`} className="row-detail">
+                <tr key={`detail-${index}`} className="row-detail">
                   <td colSpan={3}>
                     <div className="row-detail-grid">
                       <Field label={t('datasets.tags')} htmlFor={`measure-tags-${index}`}>

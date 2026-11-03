@@ -873,6 +873,7 @@ export const zh: Record<MessageKey, string> = {
   'datasets.flagJoinable': "连接键",
   'datasets.flagDimension': "维度",
   'datasets.flagAggregatable': "可聚合",
+  'datasets.stateFlagLocked': '集合列由声明的指标合并，不能作为值、时间或可聚合列。',
   'datasets.temporalImplies': "时间列可过滤、可作维度、可聚合。",
   'datasets.temporalByType': "列类型已经说明它是时间。",
   'datasets.timeEncoding': "时间编码",

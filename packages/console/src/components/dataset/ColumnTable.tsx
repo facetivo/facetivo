@@ -29,6 +29,9 @@ type TypeLabel = (typeof DATA_TYPES)[number]['label']
 const typeLabel = (dataType: string): TypeLabel =>
   DATA_TYPES.find((one) => one.value === dataType)?.label ?? 'datasets.typeOther'
 
+// The three aggregate states: their flags are decided by the kind, not by the form.
+const STATE_TYPES = new Set(['bitmap', 'hll', 'percentile'])
+
 const FLAGS = [
   { key: 'temporal', label: 'datasets.flagTemporal' },
   { key: 'filterable', label: 'datasets.flagFilterable' },
@@ -174,7 +177,7 @@ export function ColumnTable({
               {columns.map((column, index) => {
                 const impliedTime = isMomentType(column.dataType)
                 return [
-                  <tr key={`${column.name}-${index}`} data-open={expanded === index}>
+                  <tr key={index} data-open={expanded === index}>
                     <td>
                       <div className="cell-row">
                         <button
@@ -225,10 +228,21 @@ export function ColumnTable({
                     {FLAGS.map((flag) => {
                       const isTime = flag.key === 'temporal'
                       const impliedByTime = flag.key !== 'joinable' && !isTime && column.temporal
-                      const locked = isTime ? impliedTime : impliedByTime
-                      const on = isTime
-                        ? column.temporal || impliedTime
-                        : Boolean(column[flag.key]) || impliedByTime
+                      // A set is merged by a declared measure, not by ticking a flag: letting the
+                      // box be ticked and then clearing it on save is a silent change to what was
+                      // asked. Show why it is closed instead.
+                      const stateRefused =
+                        STATE_TYPES.has(column.dataType) &&
+                        (flag.key === 'temporal' ||
+                          flag.key === 'dimension' ||
+                          flag.key === 'aggregatable' ||
+                          (flag.key === 'filterable' && column.dataType !== 'bitmap'))
+                      const locked = stateRefused || (isTime ? impliedTime : impliedByTime)
+                      const on = stateRefused
+                        ? false
+                        : isTime
+                          ? column.temporal || impliedTime
+                          : Boolean(column[flag.key]) || impliedByTime
                       return (
                         <td key={flag.key} className="col-flag">
                           <input
@@ -238,11 +252,13 @@ export function ColumnTable({
                             disabled={locked}
                             aria-label={t(flag.label)}
                             title={
-                              isTime && impliedTime
-                                ? t('datasets.temporalByType')
-                                : impliedByTime
-                                  ? t('datasets.temporalImplies')
-                                  : undefined
+                              stateRefused
+                                ? t('datasets.stateFlagLocked')
+                                : isTime && impliedTime
+                                  ? t('datasets.temporalByType')
+                                  : impliedByTime
+                                    ? t('datasets.temporalImplies')
+                                    : undefined
                             }
                             onChange={() =>
                               onChange(
@@ -274,7 +290,7 @@ export function ColumnTable({
                   </tr>,
 
                   expanded === index ? (
-                    <tr key={`${column.name}-${index}-detail`} className="row-detail">
+                    <tr key={`detail-${index}`} className="row-detail">
                       <td colSpan={FLAGS.length + 3}>
                         <div className="row-detail-grid">
                           <Field label={t('datasets.tags')} htmlFor={`tags-${index}`}>

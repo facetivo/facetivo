@@ -3447,6 +3447,29 @@ select:focus-visible {
   text-align: center;
 }
 
+/* A measure is a name and a long expression. The columns grid fixes its second column at 7rem
+   because that one holds a type picker; inheriting it truncates `bitmap_count(bitmap_union(...))`
+   to its first word. Here the expression takes what is left, and the name is as wide as the
+   columns grid's own name column, so the two tabs line up when a reader switches between them. */
+.table.table-measures {
+  min-width: 30rem;
+}
+
+.table.table-measures th:first-child,
+.table.table-measures td:first-child {
+  width: 22rem;
+}
+
+.table.table-measures th:nth-child(2),
+.table.table-measures td:nth-child(2) {
+  width: auto;
+}
+
+.table.table-measures th:nth-child(3),
+.table.table-measures td:nth-child(3) {
+  width: 3rem;
+}
+
 /* The flags are checkboxes in a centred column: one question per column, scanned downwards. */
 .flag-box {
   width: 15px;

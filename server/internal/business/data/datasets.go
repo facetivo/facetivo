@@ -693,6 +693,13 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 				fields["columns"] = message
 			}
 		}
+		// A form that asks an aggregate state to be a value used to be silently rewritten here.
+		// Silence is the bug: somebody ticks `aggregatable`, presses save, and the tick vanishes
+		// with no word about why. Refuse the opinion instead, so the form can say what happened.
+		if message := stateFlagConflict(column); message != "" {
+			fields["columns"] = message
+			continue
+		}
 		column = flagsThatFollow(column)
 		column.Expression = strings.TrimSpace(column.Expression)
 		labels, problem := domain.NormalizeContent(column.Labels, maxDatasetLabelRunes)
@@ -877,6 +884,34 @@ func meaningOf(dataType string) (temporal, dimension, aggregatable bool) {
 	// An aggregate state is not a value, and json/array are not things a group is made of: all of
 	// them are listed and described, and none of them may be picked.
 	return false, false, false
+}
+
+// stateFlagConflict is what a form must be told when it asks an aggregate state to be a value.
+// flagsThatFollow still clears those flags for a row read back from the engine; this is only about
+// an opinion somebody actually sent, which must never be dropped without saying so.
+func stateFlagConflict(column domain.DatasetColumn) string {
+	if !isState(column.DataType) {
+		return ""
+	}
+	asked := make([]string, 0, 4)
+	if column.Temporal {
+		asked = append(asked, "temporal")
+	}
+	if column.Dimension {
+		asked = append(asked, "dimension")
+	}
+	if column.Aggregatable {
+		asked = append(asked, "aggregatable")
+	}
+	if !isSet(column.DataType) && column.Filterable {
+		asked = append(asked, "filterable")
+	}
+	if len(asked) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(
+		"%q is a %s; %s cannot be set on it. To count it, declare a measure that merges the state.",
+		column.Name, column.DataType, strings.Join(asked, ", "))
 }
 
 // flagsThatFollow is what a column's flags end as, once its type has had its say. A form sends an

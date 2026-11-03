@@ -896,6 +896,7 @@ export const en = {
   'datasets.flagJoinable': "Joinable",
   'datasets.flagDimension': "Dimension",
   'datasets.flagAggregatable': "Aggregatable",
+  'datasets.stateFlagLocked': 'A set is merged by a declared measure; it cannot be a value, a time or aggregatable.',
   'datasets.temporalImplies': "A time is filterable, a dimension and aggregatable.",
   'datasets.temporalByType': "The column type already says it is a time.",
   'datasets.timeEncoding': "Time encoding",

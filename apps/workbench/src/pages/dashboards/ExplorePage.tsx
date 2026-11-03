@@ -1058,7 +1058,7 @@ export function ExplorePage() {
               <span className="wb-explore-slot-name">{t('dashboards.conditions')}</span>
               <div className="wb-explore-condition-list">
                 {form.filters.map((one, at) => (
-                  <div className="wb-explore-condition-row" key={`${one.field}-${at}`}>
+                  <div className="wb-explore-condition-row" key={at}>
                     <Select
                       aria-label={t('dashboards.filterColumn')}
                       value={one.field}
