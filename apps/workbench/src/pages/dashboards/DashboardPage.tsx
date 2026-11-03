@@ -20,6 +20,7 @@ import { ChevronDownIcon, CloseIcon, PlusIcon, TrashIcon } from '@console/compon
 import { pickText } from '../../chart-spec/text'
 import { useSpace } from '../../state/space'
 import { WorkPane } from '../shell/Pane'
+import { JsonEditor } from '../../components/JsonEditor'
 import { dashboardDrafts } from '../../state/dashboardDraft'
 import { DashboardGrid } from './DashboardGrid'
 import DashboardsPanel from './DashboardsPanel'
@@ -211,6 +212,28 @@ export function DashboardPage() {
     const id = window.setTimeout(() => setDropped(null), 8000)
     return () => window.clearTimeout(id)
   }, [dropped, droppedAt])
+
+  // Parsing is the whole validation a text box can do: the shape is checked by whoever wrote the
+  // dashboard, on save. A body that is not JSON is not worth sending anywhere.
+  const applyJson = (text: string) => {
+    if (!draft) return
+    try {
+      const body = JSON.parse(text) as { panels?: unknown; filterRows?: unknown; links?: unknown }
+      if (!body || !Array.isArray(body.panels)) {
+        setJsonProblem(t('dashboards.jsonShape'))
+        return
+      }
+      setJsonProblem('')
+      commit({
+        ...draft,
+        panels: body.panels as Draft['panels'],
+        filterRows: (body.filterRows as Draft['filterRows']) ?? draft.filterRows,
+        links: (body.links as Draft['links']) ?? draft.links,
+      })
+    } catch (error) {
+      setJsonProblem(error instanceof Error ? error.message : String(error))
+    }
+  }
 
   const filters = draft ? filtersOf(draft.filterRows) : []
   const rows = draft?.filterRows.length ?? 1
@@ -435,6 +458,19 @@ export function DashboardPage() {
 
   // A dashboard has two things of its own to edit — what it is called and what it is for.
   const [settings, setSettings] = useState(false)
+  // The body as text, for editing somewhere else and pasting back. Held here rather than derived so
+  // that a half-typed document survives re-renders.
+  const [jsonOpen, setJsonOpen] = useState(false)
+  const [json, setJson] = useState('')
+  const [jsonProblem, setJsonProblem] = useState('')
+
+  // Opening the dialog writes the body out once, so the box is never a stale copy of the draft.
+  useEffect(() => {
+    if (!jsonOpen || !draft) return
+    setJson(JSON.stringify({ grid: GRID, panels: draft.panels, filterRows: draft.filterRows, links: draft.links }, null, 2))
+    setJsonProblem('')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jsonOpen])
   const [confirming, setConfirming] = useState(false)
   const [paneOpen, setPaneOpen] = useState(true)
   const listQuery = useQuery({ queryKey: ['dashboards'], queryFn: () => api.listDashboards(), staleTime: 30_000 })
@@ -646,6 +682,7 @@ export function DashboardPage() {
             }
             items={[
               { label: t('dashboards.menuSettings'), onSelect: () => setSettings(true) },
+              { label: t('dashboards.menuJson'), onSelect: () => setJsonOpen(true) },
               { label: t('dashboards.menuDelete'), tone: 'danger', onSelect: () => setConfirming(true) },
             ]}
           />
@@ -984,7 +1021,10 @@ export function DashboardPage() {
 
       <Modal
         open={settings}
-        onClose={() => setSettings(false)}
+        onClose={() => {
+          setSettings(false)
+          setJsonProblem('')
+        }}
         title={t('dashboards.settings')}
         description={t('dashboards.settingsHint')}
         footer={
@@ -1008,6 +1048,83 @@ export function DashboardPage() {
               onChange={(event) => commit({ ...draft, description: event.target.value })}
             />
           </Field>
+        </div>
+      </Modal>
+
+      <Modal
+        open={jsonOpen}
+        size="lg"
+        onClose={() => {
+          setJsonOpen(false)
+          setJsonProblem('')
+        }}
+        title={t('dashboards.menuJson')}
+        description={t('dashboards.jsonHint')}
+        footer={
+          <Button variant="primary" onClick={() => setJsonOpen(false)}>
+            {t('dashboards.done')}
+          </Button>
+        }
+      >
+        <div className="dialog-stack">
+          {/* The body as text, in a dialog of its own: pasting one replaces every panel, which is
+              not a setting and does not belong in a form about a name. */}
+          <div className="wb-json">
+            <div className="wb-json-head">
+              <span className="wb-json-actions">
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    const blob = new Blob(
+                      [
+                        JSON.stringify(
+                          { grid: GRID, panels: draft.panels, filterRows: draft.filterRows, links: draft.links },
+                          null,
+                          2,
+                        ),
+                      ],
+                      { type: 'application/json' },
+                    )
+                    const url = URL.createObjectURL(blob)
+                    const link = document.createElement('a')
+                    link.href = url
+                    link.download = `${draft.name || 'dashboard'}.json`
+                    link.click()
+                    URL.revokeObjectURL(url)
+                  }}
+                >
+                  {t('dashboards.jsonDownload')}
+                </Button>
+                <label className="btn btn-secondary btn-sm">
+                  {t('dashboards.jsonLoad')}
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    hidden
+                    onChange={async (event) => {
+                      const file = event.target.files?.[0]
+                      event.target.value = ''
+                      if (!file) return
+                      const text = await file.text()
+                      setJson(text)
+                      applyJson(text)
+                    }}
+                  />
+                </label>
+                <Button size="sm" variant="primary" onClick={() => applyJson(json)}>
+                  {t('dashboards.jsonApply')}
+                </Button>
+              </span>
+            </div>
+            <JsonEditor
+              value={json}
+              onChange={(next) => {
+                setJson(next)
+                setJsonProblem('')
+              }}
+            />
+            {jsonProblem ? <p className="wb-json-problem">{jsonProblem}</p> : null}
+          </div>
         </div>
       </Modal>
     </WorkPane>

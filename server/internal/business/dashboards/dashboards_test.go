@@ -180,3 +180,24 @@ func TestABoardIsBounded(t *testing.T) {
 		t.Fatalf("a dashboard with no name was accepted: %v", fields)
 	}
 }
+
+// The domain offers three tools and says what they are for. A section without a heading is
+// appended to the prompt as prose glued to whatever came before it, which is how a prompt becomes
+// unreadable one paragraph at a time.
+func TestDashboardProviderOffersThreeToolsUnderAHeading(t *testing.T) {
+	provider := DashboardProvider(nil)
+	if got := provider.Name(); got != "dashboards" {
+		t.Fatalf("provider named %q", got)
+	}
+	if !strings.HasPrefix(provider.Instructions(), "## Dashboards") {
+		t.Fatalf("instructions do not start with a section heading: %q", provider.Instructions()[:40])
+	}
+	names := make([]string, 0, 3)
+	for _, one := range provider.Tools() {
+		names = append(names, one.Name())
+	}
+	want := "dashboard_list,dashboard_read,dashboard_create"
+	if joined := strings.Join(names, ","); joined != want {
+		t.Fatalf("tools %s, want %s", joined, want)
+	}
+}

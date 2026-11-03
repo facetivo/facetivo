@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSPropertie
 import { useQuery } from '@tanstack/react-query'
 import { RefreshIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
+import { Modal } from '@console/components/ui'
 import { ApiError, api } from '@console/lib/api'
 import type { DatasetAnswer, QueryFilter } from '@console/types'
 import { figure, label } from './format'
@@ -164,12 +165,22 @@ export default function ChartCard({
       </div>
       )}
 
-      {sqlOpen && answer.data?.sql ? (
-        <pre className="wb-chart-sql" aria-label={t('workbench.chartSqlTitle')}>
-          {answer.data.source ? `-- ${answer.data.source}\n` : ''}
-          {answer.data.sql}
-        </pre>
-      ) : null}
+      {/* The statement opens over the page rather than inside the card: a card that grows a
+          scrollable block rearranges the dashboard underneath it, and the SQL is read — not
+          compared with the neighbours. */}
+      <Modal
+        open={sqlOpen && Boolean(answer.data?.sql)}
+        size="lg"
+        onClose={() => setSqlOpen(false)}
+        title={t('workbench.chartSqlTitle')}
+        description={
+          answer.data?.source
+            ? t('workbench.chartSqlOn', { source: answer.data.source })
+            : undefined
+        }
+      >
+        <pre className="wb-chart-sql">{answer.data?.sql ?? ''}</pre>
+      </Modal>
       {answer.isPending ? <p className="wb-chart-note">{t('workbench.chartReading')}</p> : null}
       {answer.isError ? (
         <p className="wb-chart-note wb-chart-bad">{reason(answer.error)}</p>

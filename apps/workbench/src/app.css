@@ -8287,12 +8287,14 @@ body {
 
 /* The statement behind a drawing, opened: monospaced, small, and scrolled on its own so a long
    join does not stretch the card it sits in. */
+/* A page of statement, not a strip inside a card: the reader opened it to read it, so it gets the
+   dialog's height and wraps where the statement wraps. */
 .wb-chart-sql {
   margin: 0;
-  padding: 0.5rem 0.75rem;
-  max-height: 9rem;
+  padding: 0.75rem 1rem;
+  max-height: 60vh;
   overflow: auto;
-  border-bottom: 1px solid rgb(var(--border-light));
+  border-radius: 0.5rem;
   background: rgb(var(--surface-secondary));
   color: rgb(var(--text-secondary));
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -8536,4 +8538,40 @@ body {
    different widths make the longer word look like the more important one. */
 .wb-explore-actions > .btn {
   min-width: 5.5rem;
+}
+
+/* The body as text: monospaced, with a floor high enough to see a panel or two, and no horizontal
+   scrolling for the shapes people actually edit. */
+.wb-json {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.wb-json-head {
+  display: flex;
+  align-items: center;
+  /* Only the actions are left in this row: the dialog's own title is what the block is called. */
+  justify-content: flex-end;
+  gap: 0.75rem;
+}
+
+.wb-json-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+/* The editor draws its own surface; the frame is the same hairline as every other input, so it reads
+   as a field rather than as a panel dropped into the dialog. */
+.wb-json-editor {
+  overflow: hidden;
+  border: 1px solid rgb(var(--border-medium));
+  border-radius: 0.5rem;
+}
+
+.wb-json-problem {
+  margin: 0;
+  font-size: 0.75rem;
+  color: rgb(var(--danger, 220 38 38));
 }

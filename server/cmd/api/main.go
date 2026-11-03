@@ -160,6 +160,7 @@ func main() {
 		memories.MemoryTools(memory), notes.NoteTools(notesService),
 		data.DataSourceTools(sources), data.DatasetTools(datasets),
 		documents.DocumentTools(documentsService), conversations.PresetTools(presetsService, threads),
+		dashboards.DashboardProvider(dashboardsService),
 		conversations.ContextTools())
 	threads.WithTools(toolset)
 
