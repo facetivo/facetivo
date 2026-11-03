@@ -3431,10 +3431,11 @@ select:focus-visible {
   table-layout: fixed;
 }
 
-/* The kind is one word — Text, Number, Datetime — and the select that picks it is no wider. */
+/* The kind is one word — Text, Number, Datetime — except a map, which carries its shape. Sized to
+   `map<text,datetime>`, the longest shape a reader will meet in practice. */
 .table-columns th:nth-child(2),
 .table-columns td:nth-child(2) {
-  width: 7rem;
+  width: 10.5rem;
 }
 
 .table-columns td {

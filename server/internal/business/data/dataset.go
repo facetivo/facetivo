@@ -281,7 +281,7 @@ func (r *Repo) GetDataset(ctx context.Context, id string) (*domain.Dataset, erro
 func datasetColumnsIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.DatasetColumn, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT name, native_type, data_type, expression, is_temporal, is_filterable, is_dimension,
-			is_aggregatable, is_joinable, format, description, labels, tags, position
+			is_aggregatable, is_joinable, allow_map_keys, format, description, labels, tags, position
 		FROM dataset_columns WHERE dataset_id = $1 ORDER BY position, name`, id)
 	if err != nil {
 		return nil, fmt.Errorf("list dataset columns: %w", err)
@@ -299,8 +299,8 @@ func datasetColumnsIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.Data
 		)
 		if err := rows.Scan(&column.Name, &column.NativeType, &column.DataType,
 			&column.Expression, &column.Temporal, &column.Filterable, &column.Dimension,
-			&column.Aggregatable, &column.Joinable, &format, &description, &labels, &tags,
-			&column.Position); err != nil {
+			&column.Aggregatable, &column.Joinable, &column.AllowMapKeys, &format, &description,
+			&labels, &tags, &column.Position); err != nil {
 			return nil, fmt.Errorf("scan dataset column: %w", err)
 		}
 		column.Format = format
@@ -523,13 +523,13 @@ func writeDatasetChildren(ctx context.Context, tx *sql.Tx, id string, in Dataset
 	for position, column := range columns {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO dataset_columns (dataset_id, name, native_type, data_type, expression,
-				is_temporal, is_filterable, is_dimension, is_aggregatable, is_joinable, format,
-				description, labels, tags, position)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+				is_temporal, is_filterable, is_dimension, is_aggregatable, is_joinable, allow_map_keys,
+				format, description, labels, tags, position)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
 			id, column.Name, column.NativeType, column.DataType, column.Expression, column.Temporal,
-			column.Filterable, column.Dimension, column.Aggregatable, column.Joinable, formatOf(column),
-			contentOf(column.Description), contentOf(column.Labels), tagsOf(column.Tags),
-			position); err != nil {
+			column.Filterable, column.Dimension, column.Aggregatable, column.Joinable,
+			column.AllowMapKeys, formatOf(column), contentOf(column.Description),
+			contentOf(column.Labels), tagsOf(column.Tags), position); err != nil {
 			return fmt.Errorf("write dataset column %s: %w", column.Name, err)
 		}
 	}

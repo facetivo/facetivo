@@ -127,6 +127,10 @@ type DatasetColumn struct {
 	Joinable     bool `json:"joinable"`
 	Dimension    bool `json:"dimension"`
 	Aggregatable bool `json:"aggregatable"`
+	// AllowMapKeys is whether a question may enumerate a map's keys. It is not implied by anything:
+	// looking up one value and learning every key name are different questions, and a key can name
+	// a condition a value alone would not reveal.
+	AllowMapKeys bool `json:"allowMapKeys"`
 	// Format is how this column's values are written, as a bag of specs: a time's `kind` and
 	// `layout` or `unit` and `tz`, and whatever else a format needs later — a currency, a number
 	// pattern. One bag rather than a field per setting, and keys the platform does not know are

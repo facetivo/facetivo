@@ -93,11 +93,14 @@ type columnShape struct {
 	Type string `json:"type"`
 	// Show governs display/group/order; Filter, Aggregate and Join govern WHERE, statistics and ON.
 	// Internal projections need no Show or Join, but preserve source declarations across layers.
-	Show        bool   `json:"show"`
-	Filter      bool   `json:"filter"`
-	Aggregate   bool   `json:"aggregate"`
-	Join        bool   `json:"join"`
-	Time        bool   `json:"time"`
+	Show      bool `json:"show"`
+	Filter    bool `json:"filter"`
+	Aggregate bool `json:"aggregate"`
+	Join      bool `json:"join"`
+	Time      bool `json:"time"`
+	// Keys is whether this map's key names may be read. Said only when true: it is a permission of
+	// its own, so a map without it can still be looked up by key.
+	Keys        bool   `json:"keys,omitempty"`
 	Description string `json:"description,omitempty"`
 	// Labels is the display name per language. A question is written with `name`; a table is read
 	// under `labels`, and a panel that wants neither says so with its own label.
@@ -148,6 +151,7 @@ func shapeOf(item *domain.Dataset) datasetShape {
 			Aggregate:   column.Aggregatable,
 			Join:        column.Joinable,
 			Time:        column.Temporal,
+			Keys:        column.AllowMapKeys,
 			Description: oneDescription(column.Description, item.DefaultLocale),
 			Labels:      column.Labels,
 			Tags:        column.Tags,
@@ -216,7 +220,10 @@ func NewDatasetAskTool(datasets *DatasetService) tooling.Tool {
 			"again, `with` names a step the statement then reads by that name, and a column typed "+
 			"bitmap is a set: build it with bitmap_union, combine two with "+
 			"bitmap_and, bitmap_or, bitmap_andnot or bitmap_xor, size it with bitmap_count, "+
-			"ask about a member with bitmap_contains (or array_contains, for an array). Returns the columns, the rows, "+
+			"ask about a member with bitmap_contains (or array_contains, for an array); a column typed "+
+			"map<key,value> is a lookup table: element_at(map, key) for the value under one key, "+
+			"map_size(map) for how many it holds, and map_keys(map) for the names when the column says "+
+			"keys: true. Returns the columns, the rows, "+
 			"and whether there were more. A refusal names the line and column of the statement, or "+
 			"the path in the question it was read into; read it and say what it says.",
 		func(ctx context.Context, in askInput) (any, error) {
@@ -290,13 +297,26 @@ What that statement is not, and each of these is refused rather than guessed at:
   The displayed number from bitmap_count/hll_cardinality needs source aggregate or a declared
   measure; returning number is not authorization. WHERE/ON still check source filter/join.
   bitmap_contains takes a bitmap and a numeric UID; array_contains takes an array and a value.
+- A column typed map<key,value> is a lookup table, not a value: it cannot be printed or grouped, and
+  a question asks three things of it, and only these three:
+
+      element_at(map, key)           the value under one key, written in the key's own kind
+      map_size(map)                  how many entries the map holds
+      map_keys(map)                  the key names, as an array (only when the column says keys: true)
+
+  A lookup releases one value of the value's kind: map<text,number> may be summed, map<text,datetime>
+  may be shown or filtered as a time, map<text,text> may be shown. Listing the keys is a permission
+  of its own and is not implied by a lookup; a key can name a condition a single value would not.
+  element_at takes exactly one key, so it answers "what is this metric" — not "which metrics exist".
+  That question is map_keys.
 - Standard signatures (documentation only, not an engine registry or authorization source):
   sum(number), avg(number), min(value), max(value), percentile(number, constant_probability),
   count() / count(value), count_distinct(value), substr(text, number, number),
   upper(text), lower(text), trim(text), length(text), concat(text,...),
   coalesce(value,value,...) (matching types, at least two), abs(number), round(number,number),
   now(), date_trunc(grain, time), date_add(grain, number, time), date_sub(grain, number, time),
-  date_diff(grain, time, time), to_date(time), at_time_zone(zone, time).
+  date_diff(grain, time, time), to_date(time), at_time_zone(zone, time),
+  element_at(map, key), map_size(map), map_keys(map).
   CASE result branches must have matching types; scalar, arithmetic and CASE retain source rules.
 - A step can be named once and read by that name:
 

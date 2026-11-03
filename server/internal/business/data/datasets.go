@@ -672,6 +672,12 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 			continue
 		}
 		seen[strings.ToLower(column.Name)] = true
+		// Before the time format check: a map is never a time, and its flags are not the form's to
+		// set. Checking here keeps a contradictory tick from being reported as a bad time layout.
+		if message := mapFlagConflict(column); message != "" {
+			fields["columns"] = message
+			continue
+		}
 		// The type decides when it can: a `timestamp` is a time whatever a form says, and the flag
 		// is only an opinion for the types that do not carry it — a varchar of "2026-10-21" or an
 		// int of 20261021 is a date because somebody said so.
@@ -886,6 +892,31 @@ func meaningOf(dataType string) (temporal, dimension, aggregatable bool) {
 	return false, false, false
 }
 
+// mapFlagConflict keeps the value kind's decision from silently rewriting a form. A map's flags
+// describe what a lookup releases, so the reader has no flag to set; saying so is better than
+// ticking three boxes and finding them changed after a save.
+func mapFlagConflict(column domain.DatasetColumn) string {
+	shape, ok := datasource.MapShapeOf(column.DataType)
+	if !ok {
+		if column.AllowMapKeys {
+			return fmt.Sprintf("%q is not a map, so it has no keys to list.", column.Name)
+		}
+		return ""
+	}
+	want := flagsThatFollow(domain.DatasetColumn{DataType: column.DataType})
+	// A tick that the value kind would clear is a lost opinion; a flag it adds is only an implied
+	// one, and filling those in is what lets a column read from the engine be saved unchanged.
+	lost := (column.Temporal && !want.Temporal) || (column.Joinable && !want.Joinable) ||
+		(column.Dimension && !want.Dimension) || (column.Filterable && !want.Filterable) ||
+		(column.Aggregatable && !want.Aggregatable)
+	if lost {
+		return fmt.Sprintf(
+			"%q is a map of %s values: its flags follow that value kind (dimension=%t, filterable=%t, aggregatable=%t), not the form.",
+			column.Name, shape.Value, want.Dimension, want.Filterable, want.Aggregatable)
+	}
+	return ""
+}
+
 // stateFlagConflict is what a form must be told when it asks an aggregate state to be a value.
 // flagsThatFollow still clears those flags for a row read back from the engine; this is only about
 // an opinion somebody actually sent, which must never be dropped without saying so.
@@ -921,6 +952,21 @@ func stateFlagConflict(column domain.DatasetColumn) string {
 // It is a function of the column alone, which is why it is here rather than inline: the rule is the
 // interesting part, and the rules in this file are tested without a database.
 func flagsThatFollow(column domain.DatasetColumn) domain.DatasetColumn {
+	// A map's flags describe what a lookup releases, not the whole map: the map itself is opaque and
+	// can never be shown, grouped or compared. Its value kind decides whether `element_at` yields
+	// something that may be added up, or something that may be shown as a value.
+	if shape, ok := datasource.MapShapeOf(column.DataType); ok {
+		column.Temporal, column.Joinable = false, false
+		column.Dimension, column.Filterable, column.Aggregatable = false, false, false
+		switch shape.Value {
+		case datasource.TypeNumber:
+			column.Filterable, column.Aggregatable = true, true
+		case datasource.TypeText, datasource.TypeBoolean,
+			datasource.TypeDate, datasource.TypeTime, datasource.TypeDateTime:
+			column.Filterable, column.Dimension = true, true
+		}
+		return column
+	}
 	// A time carries the other three with it: a temporal column with "aggregatable: false" is a
 	// contradiction somebody would later have to reason about.
 	if column.Temporal && !isState(column.DataType) {

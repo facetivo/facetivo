@@ -186,3 +186,31 @@ func TestStateFlagsAreRefusedRatherThanSilentlyCleared(t *testing.T) {
 		})
 	}
 }
+
+// A map's flags are the flags of what a lookup releases. The map itself is opaque; the value kind
+// decides whether that released thing may be added up or shown.
+func TestMapFlagsFollowItsValueKind(t *testing.T) {
+	cases := []struct {
+		dataType     string
+		dimension    bool
+		filterable   bool
+		aggregatable bool
+	}{
+		{"map<text,number>", false, true, true},
+		{"map<text,text>", true, true, false},
+		{"map<number,boolean>", true, true, false},
+		{"map<text,json>", false, false, false},
+		{"map<text,array>", false, false, false},
+	}
+	for _, one := range cases {
+		got := flagsThatFollow(domain.DatasetColumn{
+			Name: "metric_values", DataType: one.dataType,
+			Temporal: true, Joinable: true, Dimension: true, Filterable: true, Aggregatable: true,
+		})
+		if got.Temporal || got.Joinable || got.Dimension != one.dimension ||
+			got.Filterable != one.filterable || got.Aggregatable != one.aggregatable {
+			t.Errorf("%s = %+v, want dim=%v filter=%v agg=%v and no temporal/joinable",
+				one.dataType, got, one.dimension, one.filterable, one.aggregatable)
+		}
+	}
+}

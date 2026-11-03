@@ -226,7 +226,7 @@ func (Expr) SchemaDef() map[string]any {
 	args := map[string]any{"type": "array", "items": map[string]any{"$ref": "#/$defs/expr"},
 		"description": "The operands: one column for an aggregate, two for a binary operator."}
 	// Documentation grants no access; the compiler checks semantics and dialects only translate.
-	fn := map[string]any{"type": "string", "description": "Platform functions: sum, avg, min, max, count, count_distinct, percentile, substr, upper, lower, trim, length, concat, coalesce, abs, round, bitmap_union, bitmap_and, bitmap_or, bitmap_andnot, bitmap_xor, bitmap_count, bitmap_contains, hll_union, hll_cardinality, array_contains."}
+	fn := map[string]any{"type": "string", "description": "Platform functions: sum, avg, min, max, count, count_distinct, percentile, substr, upper, lower, trim, length, concat, coalesce, abs, round, bitmap_union, bitmap_and, bitmap_or, bitmap_andnot, bitmap_xor, bitmap_count, bitmap_contains, hll_union, hll_cardinality, array_contains, element_at, map_size, map_keys."}
 	op := map[string]any{"type": "string", "enum": Ops(), "description": "The operator, for a binary or unary node."}
 	grain := map[string]any{"type": "string", "enum": Grains(), "description": "Read a time column at this grain."}
 	branch := func(kind string, properties map[string]any, required ...string) map[string]any {

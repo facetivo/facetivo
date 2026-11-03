@@ -25,6 +25,7 @@ const (
 	TypeBitmap     = "bitmap"
 	TypeHLL        = "hll"
 	TypePercentile = "percentile"
+	TypeMap        = "map"
 	TypeOther      = "other"
 )
 
@@ -37,12 +38,97 @@ func Types() []string {
 	}
 }
 
-// KnownType is whether that is one of them.
+// KnownType is whether that is one of them, or a normalised map carrying its key and value kinds.
+// A bare `map` is not a classification: without its value kind nothing downstream can say what a
+// lookup returns.
 func KnownType(name string) bool {
 	for _, one := range Types() {
 		if one == name {
 			return true
 		}
+	}
+	_, ok := MapShapeOf(name)
+	return ok
+}
+
+// MapShape is a MAP's key and value, each in the platform's own words. An engine may call the key
+// `varchar(65533)` and the value `bigint(20)`; downstream only needs `text` and `number`. Keeping
+// both is what lets a lookup be written in the key's own kind rather than assuming every key is a
+// name.
+type MapShape struct {
+	Key   string
+	Value string
+}
+
+// MapDataType is the classification stored on a column: `map<text,number>`.
+func MapDataType(shape MapShape) string {
+	return TypeMap + "<" + shape.Key + "," + shape.Value + ">"
+}
+
+// MapShapeOf reads that classification back.
+func MapShapeOf(dataType string) (MapShape, bool) {
+	name := strings.TrimSpace(strings.ToLower(dataType))
+	if !strings.HasPrefix(name, TypeMap+"<") || !strings.HasSuffix(name, ">") {
+		return MapShape{}, false
+	}
+	key, value, ok := mapParts(name[len(TypeMap)+1 : len(name)-1])
+	if !ok || !primitiveKey(key) || !KnownType(value) {
+		return MapShape{}, false
+	}
+	return MapShape{Key: key, Value: value}, true
+}
+
+// MapOf normalises an engine's own name for a map. The key must be a primitive: the engine permits
+// one, and we need to be able to write a literal in that kind for a lookup.
+func MapOf(engine Engine, native string) (MapShape, bool) {
+	return mapShape(engine, strings.ToLower(strings.TrimSpace(native)))
+}
+
+func mapShape(engine Engine, name string) (MapShape, bool) {
+	// Only the engines that spell a map with angle brackets and whose functions we can translate.
+	// ClickHouse's `Map(...)` stays `other` until its own function set is declared.
+	if engine != StarRocks && engine != Doris {
+		return MapShape{}, false
+	}
+	if !strings.HasPrefix(name, "map<") || !strings.HasSuffix(name, ">") {
+		return MapShape{}, false
+	}
+	key, value, ok := mapParts(name[len("map<") : len(name)-1])
+	if !ok {
+		return MapShape{}, false
+	}
+	// A value may itself be a map or an array, so classification recurses through TypeOf rather
+	// than through the plain engine vocabulary.
+	ks, vs := TypeOf(engine, key), TypeOf(engine, value)
+	if !primitiveKey(ks) {
+		return MapShape{}, false
+	}
+	return MapShape{Key: ks, Value: vs}, true
+}
+
+// mapParts splits at the comma belonging to the outer pair: `map<varchar, map<int,string>>` has
+// one comma at depth zero and one inside the nested map.
+func mapParts(inner string) (string, string, bool) {
+	depth := 0
+	for i, r := range inner {
+		switch r {
+		case '<', '(':
+			depth++
+		case '>', ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				return strings.TrimSpace(inner[:i]), strings.TrimSpace(inner[i+1:]), true
+			}
+		}
+	}
+	return "", "", false
+}
+
+func primitiveKey(kind string) bool {
+	switch kind {
+	case TypeText, TypeNumber, TypeBoolean, TypeDate, TypeTime, TypeDateTime:
+		return true
 	}
 	return false
 }
@@ -57,6 +143,15 @@ func TypeOf(engine Engine, native string) string {
 	if name == "" {
 		return TypeOther
 	}
+	if shape, ok := mapShape(engine, name); ok {
+		return MapDataType(shape)
+	}
+	return classify(engine, name)
+}
+
+// classify is the engine's vocabulary for a plain (non-map) type. It is separate so mapShape can
+// classify a key and a value without recursing into another map.
+func classify(engine Engine, name string) string {
 	switch engine {
 	case PostgreSQL:
 		return postgresType(name)

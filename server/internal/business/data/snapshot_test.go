@@ -329,8 +329,9 @@ func datasetSnapshotRowsFor(kind string, d *domain.Dataset) *datasetSnapshotRows
 		column := d.Columns[0]
 		values = []driver.Value{
 			column.Name, column.NativeType, column.DataType, column.Expression, column.Temporal,
-			column.Filterable, column.Dimension, column.Aggregatable, column.Joinable, []byte(column.Format),
-			contentOf(column.Description), contentOf(column.Labels), tagsOf(column.Tags), int64(column.Position),
+			column.Filterable, column.Dimension, column.Aggregatable, column.Joinable, column.AllowMapKeys,
+			[]byte(column.Format), contentOf(column.Description), contentOf(column.Labels),
+			tagsOf(column.Tags), int64(column.Position),
 		}
 	case "measures":
 		measure := d.Measures[0]

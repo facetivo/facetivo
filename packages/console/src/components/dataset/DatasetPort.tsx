@@ -104,6 +104,7 @@ export function mergeColumns(
       joinable: here.joinable,
       dimension: here.dimension,
       aggregatable: here.aggregatable,
+      allowMapKeys: here.allowMapKeys ?? coming.allowMapKeys,
       expression: here.expression || coming.expression,
       format: Object.keys(here.format ?? {}).length > 0 ? here.format : coming.format,
       labels: Object.keys(here.labels ?? {}).length > 0 ? here.labels : coming.labels,

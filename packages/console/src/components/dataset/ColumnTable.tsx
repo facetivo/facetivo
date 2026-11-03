@@ -1,6 +1,7 @@
 import { ChevronRightIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { Button, Field, IconButton, Input, Select } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
+import type { MessageKey } from '@console/i18n'
 import type { Locale } from '@console/i18n/locales'
 import type { DatasetColumn } from '@console/types'
 import { ContentLanguageTabs } from './ContentLanguageTabs'
@@ -23,11 +24,14 @@ const DATA_TYPES = [
   { value: 'other', label: 'datasets.typeOther' },
 ] as const
 
-type TypeLabel = (typeof DATA_TYPES)[number]['label']
-
-// A kind the server sent that this build does not know reads as "other" rather than as blank.
-const typeLabel = (dataType: string): TypeLabel =>
+// A normalised map carries its key and value kinds in the classification itself. It is not one of
+// the twelve kinds a form may pick — only the engine can say what a map holds.
+const typeLabel = (dataType: string): MessageKey =>
   DATA_TYPES.find((one) => one.value === dataType)?.label ?? 'datasets.typeOther'
+
+// A map is printed as the shape it is, `map<text,number>`: "Map" alone says nothing about what a
+// lookup returns, and that is what decides whether the column may be summed or shown.
+const isMap = (dataType: string) => dataType.startsWith('map<')
 
 // The three aggregate states: their flags are decided by the kind, not by the form.
 const STATE_TYPES = new Set(['bitmap', 'hll', 'percentile'])
@@ -220,6 +224,10 @@ export function ColumnTable({
                               </option>
                             ))}
                           </select>
+                        ) : isMap(column.dataType) ? (
+                          <span className="cell-static mono" title={column.dataType}>
+                            {column.dataType}
+                          </span>
                         ) : (
                           <span className="cell-static">{t(typeLabel(column.dataType))}</span>
                         )}
@@ -237,12 +245,17 @@ export function ColumnTable({
                           flag.key === 'dimension' ||
                           flag.key === 'aggregatable' ||
                           (flag.key === 'filterable' && column.dataType !== 'bitmap'))
-                      const locked = stateRefused || (isTime ? impliedTime : impliedByTime)
+                      // A map's flags are decided by what a lookup releases. Show them, but do not
+                      // offer them to be edited: a tick here would be cleared on save.
+                      const mapKind = column.dataType.startsWith('map<')
+                      const locked = stateRefused || mapKind || (isTime ? impliedTime : impliedByTime)
                       const on = stateRefused
                         ? false
-                        : isTime
-                          ? column.temporal || impliedTime
-                          : Boolean(column[flag.key]) || impliedByTime
+                        : mapKind
+                          ? Boolean(column[flag.key])
+                          : isTime
+                            ? column.temporal || impliedTime
+                            : Boolean(column[flag.key]) || impliedByTime
                       return (
                         <td key={flag.key} className="col-flag">
                           <input
@@ -252,8 +265,10 @@ export function ColumnTable({
                             disabled={locked}
                             aria-label={t(flag.label)}
                             title={
-                              stateRefused
-                                ? t('datasets.stateFlagLocked')
+                              mapKind
+                                ? t('datasets.mapFlagLocked')
+                                : stateRefused
+                                  ? t('datasets.stateFlagLocked')
                                 : isTime && impliedTime
                                   ? t('datasets.temporalByType')
                                   : impliedByTime
@@ -317,6 +332,32 @@ export function ColumnTable({
                               {column.derived ? '—' : column.nativeType}
                             </span>
                           </Field>
+
+                          {/* A map's keys are a permission of their own: looking up one value
+                              does not let a reader learn what the keys are called. Offered only
+                              where there are keys to list. */}
+                          {column.dataType.startsWith('map<') ? (
+                            <div className="span-2">
+                              <Field
+                                label={t('datasets.allowMapKeys')}
+                                hint={t('datasets.allowMapKeysHint')}
+                              >
+                                <label className="cell-row">
+                                  <input
+                                    type="checkbox"
+                                    className="flag-box"
+                                    checked={Boolean(column.allowMapKeys)}
+                                    onChange={(event) =>
+                                      onChange(index, { allowMapKeys: event.target.checked })
+                                    }
+                                  />
+                                  <span className="cell-static">
+                                    {t('datasets.allowMapKeysLabel')}
+                                  </span>
+                                </label>
+                              </Field>
+                            </div>
+                          ) : null}
 
                           {/* Which language the name and the description below are written in.
                               Below the tags and the type because those read the same in every

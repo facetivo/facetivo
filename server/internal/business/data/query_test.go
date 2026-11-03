@@ -54,6 +54,8 @@ func fixture() map[string]*domain.Dataset {
 			{Name: "tags", DataType: datasource.TypeArray, Dimension: true, Filterable: true},
 			{Name: "people", DataType: datasource.TypeBitmap, Dimension: true, Filterable: true},
 			{Name: "profile", DataType: datasource.TypeJSON, Dimension: true, Filterable: true},
+			{Name: "metrics", DataType: "map<text,number>", Filterable: true, Aggregatable: true},
+			{Name: "labels", DataType: "map<text,text>", Filterable: true, Dimension: true, AllowMapKeys: true},
 		},
 		Measures: []domain.DatasetMeasure{
 			{Name: "revenue", Expression: "sum(amount)"},
@@ -2180,5 +2182,79 @@ func TestIdentifiersAreQuoted(t *testing.T) {
 				t.Errorf("the table alone is not quoted: no %q in\n  %s", want, alone)
 			}
 		})
+	}
+}
+
+// A map is opaque: only a lookup by key or the number of entries may reach a result. The lookup's
+// key literal is written in the normalised key kind, and its result carries the value kind, so a
+// numeric map may be summed while a text map may be shown.
+func TestMapLookupAndSize(t *testing.T) {
+	lookup := call("element_at", column("metrics"), literal(datasource.TypeText, "impressions"))
+	if got := statementOn(t, datasource.StarRocks,
+		over("orders", call("sum", lookup), "v")); !strings.Contains(got, "sum(element_at(metrics, 'impressions'))") {
+		t.Errorf("numeric lookup = %s, want the sum of element_at", got)
+	}
+	if got := statementOn(t, datasource.Doris,
+		over("orders", call("map_size", column("metrics")), "n")); !strings.Contains(got, "map_size(metrics)") {
+		t.Errorf("map size = %s, want map_size(metrics)", got)
+	}
+	if got := statementOn(t, datasource.StarRocks,
+		over("orders", call("element_at", column("labels"), literal(datasource.TypeText, "name")), "v")); !strings.Contains(got, "element_at(labels, 'name')") {
+		t.Errorf("text lookup = %s, want element_at(labels, 'name')", got)
+	}
+
+	// The whole map is never an answer, and a key written in the wrong kind is not a lookup.
+	fields := refusal(t, over("orders", column("metrics"), "v"))
+	if !strings.Contains(strings.Join(mapValues(fields), " "), "opaque") {
+		t.Errorf("showing a whole map was refused for another reason: %v", fields)
+	}
+	for _, question := range []domain.Question{
+		over("orders", call("element_at", column("metrics"), literal(datasource.TypeNumber, "1")), "v"),
+		over("orders", call("element_at", column("amount"), literal(datasource.TypeText, "x")), "v"),
+		over("orders", call("map_size", column("amount")), "n"),
+	} {
+		if fields := refusal(t, question); !strings.Contains(strings.Join(mapValues(fields), " "), "incompatible") {
+			t.Errorf("want an incompatible-argument refusal, got %v", fields)
+		}
+	}
+	// Postgres has no MAP: the question must say so rather than emit a function it cannot run.
+	if fields := refusal(t, over("orders", call("map_size", column("metrics")), "n")); !strings.Contains(strings.Join(mapValues(fields), " "), "cannot write") {
+		t.Errorf("a map on Postgres was refused for another reason: %v", fields)
+	}
+}
+
+func mapValues(fields map[string]string) []string {
+	out := make([]string, 0, len(fields))
+	for _, one := range fields {
+		out = append(out, one)
+	}
+	return out
+}
+
+// Listing a map's keys is its own permission: the column must say so, and a lookup by value does not
+// imply it. The names are what was authorized, so no other flag is consulted.
+func TestMapKeysAreTheirOwnPermission(t *testing.T) {
+	if got := statementOn(t, datasource.StarRocks,
+		over("orders", call("map_keys", column("labels")), "k")); !strings.Contains(got, "map_keys(labels)") {
+		t.Errorf("map_keys = %s, want map_keys(labels)", got)
+	}
+	if got := statementOn(t, datasource.Doris,
+		over("orders", call("map_keys", column("labels")), "k")); !strings.Contains(got, "map_keys(labels)") {
+		t.Errorf("map_keys on Doris = %s", got)
+	}
+
+	// metrics is a map too, but nobody said its keys may be listed.
+	if fields := refusal(t, over("orders", call("map_keys", column("metrics")), "k")); !strings.Contains(
+		strings.Join(mapValues(fields), " "), "does not allow its keys") {
+		t.Errorf("want a keys refusal, got %v", fields)
+	}
+	// A non-map has no keys, and Postgres cannot write the function at all.
+	if fields := refusal(t, over("orders", call("map_keys", column("amount")), "k")); !strings.Contains(
+		strings.Join(mapValues(fields), " "), "incompatible") {
+		t.Errorf("want an incompatible-argument refusal, got %v", fields)
+	}
+	if fields := refusal(t, over("orders", call("map_keys", column("labels")), "k")); !strings.Contains(
+		strings.Join(mapValues(fields), " "), "cannot write") {
+		t.Errorf("want a cannot-write refusal on Postgres, got %v", fields)
 	}
 }

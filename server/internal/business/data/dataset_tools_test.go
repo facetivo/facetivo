@@ -598,12 +598,13 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 		}
 		return &datasetGroupRows{count: 26}, nil
 	case strings.Contains(query, "FROM dataset_columns WHERE dataset_id = $1"):
-		rows := &datasetGroupRows{count: 14}
+		rows := &datasetGroupRows{count: 15}
 		for _, item := range state.items {
 			if item.ID == arg(0) {
 				for _, column := range item.Columns {
 					rows.values = append(rows.values, []driver.Value{column.Name, column.NativeType, column.DataType, column.Expression,
 						column.Temporal, column.Filterable, column.Dimension, column.Aggregatable, column.Joinable,
+						column.AllowMapKeys,
 						[]byte(`{}`), []byte(`{}`), []byte(`{}`), []byte(`[]`), int64(column.Position)})
 				}
 			}
@@ -656,4 +657,31 @@ func (r *datasetGroupRows) Next(dest []driver.Value) error {
 	copy(dest, r.values[0])
 	r.values = r.values[1:]
 	return nil
+}
+
+// A map has to reach the question author: the tool that writes statements says what may be asked of
+// one, and the shape says whether its keys may be listed, because that permission is separate.
+func TestMapsReachTheQuestionAuthor(t *testing.T) {
+	tool := NewDatasetAskTool(&DatasetService{})
+	described := tool.Description()
+	if !strings.Contains(described, "element_at") || !strings.Contains(described, "map_keys") {
+		t.Errorf("dataset_ask does not describe a map: %s", described)
+	}
+
+	shape := shapeOf(&domain.Dataset{
+		Slug: "tags",
+		Columns: []domain.DatasetColumn{
+			{Name: "metrics", DataType: "map<text,number>", AllowMapKeys: true, Aggregatable: true},
+			{Name: "labels", DataType: "map<text,text>"},
+		},
+	})
+	if !shape.Columns[0].Keys {
+		t.Error("a map that allows its keys does not say so in the shape")
+	}
+	if shape.Columns[1].Keys {
+		t.Error("a map without the permission must not claim it")
+	}
+	if shape.Columns[0].Type != "map<text,number>" {
+		t.Errorf("type = %q, want the whole shape", shape.Columns[0].Type)
+	}
 }

@@ -38,6 +38,18 @@ func starRocksCall(name string, args, types []string) (string, bool) {
 			return "", false
 		}
 		return name + "(" + strings.Join(args, ", ") + ")", true
+	case "element_at":
+		// A lookup by key. The platform only offers this and the size of a map, so there is nothing
+		// to specialise: StarRocks spells both the way the question does.
+		if len(args) != 2 {
+			return "", false
+		}
+		return "element_at(" + strings.Join(args, ", ") + ")", true
+	case "map_size", "map_keys":
+		if len(args) != 1 {
+			return "", false
+		}
+		return name + "(" + args[0] + ")", true
 	}
 	if sql, ok := mysqlTimeCall(name, args); ok {
 		return sql, true

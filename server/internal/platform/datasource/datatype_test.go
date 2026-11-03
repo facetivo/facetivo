@@ -100,3 +100,44 @@ func TestTypesAreClosed(t *testing.T) {
 		}
 	}
 }
+
+// A MAP is normalised once, when the engine's columns are read: the engine's vocabulary for the key
+// and the value is replaced by the platform's, so no rule downstream parses `varchar(65533)` again.
+func TestMapNormalisation(t *testing.T) {
+	cases := []struct {
+		engine Engine
+		native string
+		want   string
+	}{
+		{StarRocks, "map<varchar(65533),bigint(20)>", "map<text,number>"},
+		{Doris, "MAP<VARCHAR(32),DOUBLE>", "map<text,number>"},
+		{StarRocks, "map<int,string>", "map<number,text>"},
+		{StarRocks, "map<date,decimal(18,2)>", "map<date,number>"},
+		{StarRocks, "map<varchar,array<int>>", "map<text,array>"},
+		{StarRocks, "map<varchar,map<varchar,int>>", "map<text,map<text,number>>"},
+		{ClickHouse, "Map(String, Int64)", "other"},
+		// A composite key cannot be written as a literal, so the column stays unclassified.
+		{StarRocks, "map<array<int>,bigint>", "other"},
+		{PostgreSQL, "jsonb", "json"},
+	}
+	for _, one := range cases {
+		got := TypeOf(one.engine, one.native)
+		if got != one.want {
+			t.Errorf("TypeOf(%s, %q) = %q, want %q", one.engine, one.native, got, one.want)
+		}
+		if !KnownType(got) {
+			t.Errorf("%q is not a known classification", got)
+		}
+	}
+
+	shape, ok := MapShapeOf("map<text,number>")
+	if !ok || shape.Key != TypeText || shape.Value != TypeNumber {
+		t.Fatalf("MapShapeOf = %+v, %v", shape, ok)
+	}
+	if KnownType(TypeMap) {
+		t.Error("a bare map without a value kind is not a classification")
+	}
+	if _, ok := MapShapeOf("map<array,number>"); ok {
+		t.Error("a composite key must not come back as a map")
+	}
+}

@@ -654,7 +654,31 @@ func checkReferences(refs []reference, use string) string {
 	return ""
 }
 
+// columnOf is the column an expression names directly, for the rules that need the column rather
+// than its value.
+func (r *resolver) columnOf(e domain.Expr) (*domain.DatasetColumn, bool) {
+	if e.Kind != domain.ExprColumn {
+		return nil, false
+	}
+	alias := e.From
+	if alias == "" {
+		alias = r.own
+	}
+	table, ok := r.sources[alias]
+	if !ok {
+		return nil, false
+	}
+	found, ok := table[e.Name]
+	if !ok || found.column == nil {
+		return nil, false
+	}
+	return found.column, true
+}
+
 func isOpaque(kind string) bool {
+	if _, ok := datasource.MapShapeOf(kind); ok {
+		return true
+	}
 	return isState(kind) || kind == "blob" || kind == datasource.TypeOther
 }
 
@@ -983,9 +1007,9 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 		arity, sqlAggregate = 1, true
 	case "bitmap_union", "hll_union":
 		arity, sqlAggregate = 1, true
-	case "upper", "lower", "trim", "length", "abs", "bitmap_count", "hll_cardinality":
+	case "upper", "lower", "trim", "length", "abs", "bitmap_count", "hll_cardinality", "map_size", "map_keys":
 		arity = 1
-	case "round", "bitmap_and", "bitmap_or", "bitmap_andnot", "bitmap_xor", "bitmap_contains", "array_contains":
+	case "round", "bitmap_and", "bitmap_or", "bitmap_andnot", "bitmap_xor", "bitmap_contains", "array_contains", "element_at":
 		arity = 2
 	case "substr":
 		arity = 3
@@ -1068,6 +1092,30 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	case "array_contains":
 		valid = require(0, datasource.TypeArray) && len(types) == 2 && !isOpaque(types[1]) && types[1] != datasource.TypeArray && types[1] != datasource.TypeJSON
 		out.returns = datasource.TypeBoolean
+	case "element_at":
+		// A lookup releases one value. The key literal must be written in the key's own kind, which
+		// is why normalisation kept it; the result carries the value's kind, so every rule below
+		// sees a number or a text rather than a map.
+		if len(types) != 2 {
+			valid = false
+			break
+		}
+		if shape, ok := datasource.MapShapeOf(types[0]); ok && types[1] == shape.Key {
+			out.returns = shape.Value
+		} else {
+			valid = false
+		}
+	case "map_size":
+		_, ok := datasource.MapShapeOf(types[0])
+		valid = len(types) == 1 && ok
+	case "map_keys":
+		// The key names are a permission of their own, checked below against the column itself:
+		// a reader who may look up one value has not been allowed to learn what the keys are.
+		_, ok := datasource.MapShapeOf(types[0])
+		valid = len(types) == 1 && ok
+		if valid {
+			out.returns = datasource.TypeArray
+		}
 	case "now":
 		out.returns = datasource.TypeDateTime
 	case "count", "count_distinct":
@@ -1080,6 +1128,15 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	}
 	if !valid {
 		return r.error(path, fmt.Sprintf("%s has incompatible argument types: %s", fn, strings.Join(types, ", ")))
+	}
+	if fn == "map_keys" {
+		column, ok := r.columnOf(e.Args[0])
+		if !ok || !column.AllowMapKeys {
+			return r.error(path, "this column does not allow its keys to be listed")
+		}
+		// The names are what was authorized, not a value read off the column, so the reference ends
+		// here rather than being checked again as a projection of the map.
+		out.refs = nil
 	}
 	if fn == "percentile" && (values[1].aggregate || !groupCompatible(values[1], nil) || len(values[1].refs) != 0) {
 		return r.error(path, "percentile probability must be a constant")
@@ -1096,7 +1153,7 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	if discharge || fn == "count" || fn == "count_distinct" {
 		out.refs = nil
 	}
-	if fn == "bitmap_count" || fn == "hll_cardinality" {
+	if fn == "bitmap_count" || fn == "hll_cardinality" || fn == "map_size" {
 		refs := append([]reference(nil), out.refs...)
 		for i := range refs {
 			refs[i].statistic = true

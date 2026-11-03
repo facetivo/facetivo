@@ -757,3 +757,28 @@ func TestInstant(t *testing.T) {
 		t.Errorf("an epoch in +08:00 was written as %q", got)
 	}
 }
+
+// Only the engines that spell a map with angle brackets can write a lookup or its size. A question
+// on PostgreSQL or ClickHouse must be told "cannot be written here", not sent as a native function.
+func TestMapLookupAndSizeAreStarRocksAndDorisOnly(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"element_at", []string{"metric_values", "'impressions'"}, "element_at(metric_values, 'impressions')"},
+		{"map_size", []string{"metric_values"}, "map_size(metric_values)"},
+	}
+	for _, test := range cases {
+		for engine, one := range engines(t) {
+			want := ""
+			if engine == datasource.StarRocks || engine == datasource.Doris {
+				want = test.want
+			}
+			got, ok := one.Call(test.name, test.args, nil)
+			if got != want || ok != (want != "") {
+				t.Errorf("%s: Call(%s, %v) = %q, %v; want %q", engine, test.name, test.args, got, ok, want)
+			}
+		}
+	}
+}

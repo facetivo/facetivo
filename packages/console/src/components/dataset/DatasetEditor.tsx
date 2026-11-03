@@ -814,6 +814,7 @@ export function DatasetEditor({
                     joinable: false,
                     dimension: true,
                     aggregatable: false,
+                    allowMapKeys: false,
                     format: {},
                     description: {},
                     tags: [],

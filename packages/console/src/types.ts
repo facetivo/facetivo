@@ -794,6 +794,11 @@ export interface DatasetColumn {
   /** Allows raw values, grouping and sorting. */
   dimension: boolean
   /**
+   * Whether a question may list this map's keys. A lookup by key and learning every key name are
+   * different questions: a key can name a condition that a single value would not reveal.
+   */
+  allowMapKeys?: boolean
+  /**
    * How the column's values are written, as a bag of specs — a time's `kind` and `layout` or
    * `unit` and `tz`, and whatever else a format grows later. Empty for a plain column.
    */
