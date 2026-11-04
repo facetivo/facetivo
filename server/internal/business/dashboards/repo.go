@@ -49,22 +49,24 @@ const dashboardColumns = `d.id, d.name, d.description, d.group_id::text,
 
 // visibleToDashboards is the one rule: somebody's own dashboard, or a group's dashboard they are in. Written
 // once because a list and a read that disagreed would be a dashboard somebody can see but not open.
-const visibleToDashboards = `((d.group_id IS NULL AND d.created_by = $1)
-	OR (d.group_id IS NOT NULL AND EXISTS (
-		SELECT 1 FROM group_members m
-		WHERE m.group_id = d.group_id AND m.user_id = $1)))`
+// visibleToDashboards is "mine, or in a space I can see". The groups are a list the caller resolved
+// once, so this query never joins the group tables.
+func visibleToDashboards(actor, groups string) string {
+	return `((d.group_id IS NULL AND d.created_by = ` + actor + `)
+		OR (d.group_id = ANY(` + groups + `::uuid[])))`
+}
 
 // ListDashboards is every dashboard the reader may open. The panel count comes from the body rather than
 // a column of its own: a count that could disagree with the document it counts is a bug waiting for
 // the first drag.
-func (r *Repo) ListDashboards(ctx context.Context, userID string) ([]domain.DashboardSummary, error) {
+func (r *Repo) ListDashboards(ctx context.Context, userID string, visibleGroups []string) ([]domain.DashboardSummary, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT d.id, d.name, d.description, d.group_id::text, d.folder_id::text,
 			jsonb_array_length(coalesce(d.body -> 'panels', '[]'::jsonb)),
 			d.version, d.created_by, d.updated_at
 		FROM dashboards d
-		WHERE `+visibleToDashboards+`
-		ORDER BY d.group_id NULLS FIRST, lower(d.name)`, userID)
+		WHERE `+visibleToDashboards("$1", "$2")+`
+		ORDER BY d.group_id NULLS FIRST, lower(d.name)`, userID, platformdb.UUIDArray(visibleGroups))
 	if err != nil {
 		return nil, fmt.Errorf("list dashboards: %w", err)
 	}
@@ -85,10 +87,10 @@ func (r *Repo) ListDashboards(ctx context.Context, userID string) ([]domain.Dash
 
 // GetDashboard reads one the reader may open. A dashboard in somebody else's space is not found rather
 // than forbidden: whether it exists is theirs to know.
-func (r *Repo) GetDashboard(ctx context.Context, id, userID string) (*domain.Dashboard, error) {
+func (r *Repo) GetDashboard(ctx context.Context, id, userID string, visibleGroups []string) (*domain.Dashboard, error) {
 	row := r.db.QueryRowContext(ctx,
-		`SELECT `+dashboardColumns+` FROM dashboards d WHERE d.id = $2 AND `+visibleToDashboards,
-		userID, id)
+		`SELECT `+dashboardColumns+` FROM dashboards d WHERE d.id = $2 AND `+visibleToDashboards("$1", "$3"),
+		userID, id, platformdb.UUIDArray(visibleGroups))
 	return scanDashboard(row)
 }
 

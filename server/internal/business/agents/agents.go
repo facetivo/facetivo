@@ -62,6 +62,8 @@ func New(repo *Repo, providers *providers.Service, tools *tooling.ToolRegistry,
 // picker a sharing dialog draws. Sharing an agent to a place is a question only groups can answer.
 type Spaces interface {
 	IsMember(ctx context.Context, groupID, userID string) (bool, error)
+	CanSee(ctx context.Context, groupID, userID string) (bool, error)
+	VisibleTo(ctx context.Context, actor *domain.User) ([]string, error)
 	PrincipalsExist(ctx context.Context, users, groups []string) (bool, error)
 	List(ctx context.Context, p groups.ListParams) (groups.ListResult, error)
 	ListForUser(ctx context.Context, userID, query string, limit int) ([]domain.GroupRef, error)
@@ -101,7 +103,11 @@ type AgentInput struct {
 }
 
 func (s *Service) List(ctx context.Context, actor *domain.User) ([]domain.Agent, error) {
-	return s.repo.ListAgentsFor(ctx, actor.ID)
+	visible, err := s.groups.VisibleTo(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.ListAgentsFor(ctx, actor.ID, visible)
 }
 
 // Get is every agent this person may use, not only the ones they wrote. Access is attached to the
@@ -126,12 +132,24 @@ func (s *Service) Get(ctx context.Context, actor *domain.User, id string) (*doma
 	if err != nil {
 		return nil, err
 	}
-	if access == "" {
-		return nil, httpx.ErrNotFound
-	}
 	item, err := s.repo.GetAgent(ctx, id)
 	if err != nil {
 		return nil, translateAgent(err)
+	}
+	// Reaching it through its home is the same question the list asks: may this reader see that
+	// group at all. Asked here rather than joined into the access query, so the group's own rules
+	// stay in the group module.
+	if access == "" && item.GroupID != "" {
+		seen, err := s.groups.CanSee(ctx, item.GroupID, actor.ID)
+		if err != nil {
+			return nil, err
+		}
+		if seen {
+			access = domain.AgentAccessShared
+		}
+	}
+	if access == "" {
+		return nil, httpx.ErrNotFound
 	}
 	item.Access = access
 	return item, nil

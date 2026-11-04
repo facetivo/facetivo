@@ -58,6 +58,7 @@ func New(repo *Repo, providers *providers.Service,
 // Spaces is the group question a thread asks before it is created in one.
 type Spaces interface {
 	IsMember(ctx context.Context, groupID, userID string) (bool, error)
+	CanSee(ctx context.Context, groupID, userID string) (bool, error)
 }
 
 // Agents is what a thread started from an agent needs: the agent itself, and whether this person
@@ -178,7 +179,7 @@ func (s *Service) Create(ctx context.Context, actor *domain.User, in CreateConve
 	write := ConversationWrite{Asks: true}
 	// A scope has to be a group the author is in: it decides what the run may read.
 	if scope := strings.TrimSpace(in.GroupID); scope != "" {
-		inGroup, err := s.spaces.IsMember(ctx, scope, actor.ID)
+		inGroup, err := s.spaces.CanSee(ctx, scope, actor.ID)
 		if err != nil {
 			return nil, err
 		}

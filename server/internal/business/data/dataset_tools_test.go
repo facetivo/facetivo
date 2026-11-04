@@ -597,6 +597,10 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 			}
 		}
 		return &datasetGroupRows{count: 26}, nil
+	case strings.Contains(query, "FROM group_members m WHERE m.user_id = $1"):
+		// Nobody is in a group in these cases; the visible set is empty and the filters fall back
+		// to the reader's own rows.
+		return &datasetGroupRows{count: 1}, nil
 	case strings.Contains(query, "FROM dataset_columns WHERE dataset_id = $1"):
 		rows := &datasetGroupRows{count: 15}
 		for _, item := range state.items {

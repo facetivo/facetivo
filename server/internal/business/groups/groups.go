@@ -34,11 +34,13 @@ func New(repo *Repo, users *accounts.UserService, access authorization.Overrides
 type CreateInput struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	Everyone    bool   `json:"everyone"`
 }
 
 type UpdateInput struct {
 	Name            *string `json:"name"`
 	Description     *string `json:"description"`
+	Everyone        *bool   `json:"everyone"`
 	ExpectedVersion int64   `json:"expectedVersion"`
 }
 
@@ -72,7 +74,7 @@ func (s *Service) Create(ctx context.Context, actor *domain.User, in CreateInput
 		return nil, httpx.ValidationError(fields)
 	}
 
-	group, err := s.repo.CreateGroup(ctx, name, description, actor.ID)
+	group, err := s.repo.CreateGroup(ctx, name, description, in.Everyone, actor.ID)
 	if errors.Is(err, ErrGroupNameTaken) {
 		return nil, httpx.ValidationError(map[string]string{"name": "A group with this name already exists."})
 	}
@@ -124,7 +126,7 @@ func (s *Service) Update(ctx context.Context, actor *domain.User, id string, in 
 		in.ExpectedVersion = current.Version
 	}
 
-	group, err = s.repo.UpdateGroup(ctx, id, in.Name, in.Description, in.ExpectedVersion)
+	group, err = s.repo.UpdateGroup(ctx, id, in.Name, in.Description, in.Everyone, in.ExpectedVersion)
 	if errors.Is(err, ErrGroupNameTaken) {
 		return nil, httpx.ValidationError(map[string]string{"name": "A group with this name already exists."})
 	}
@@ -248,6 +250,26 @@ func validateGroupName(raw string) (string, map[string]string) {
 
 // IsMember is the membership question other modules ask, answered by the module that owns the
 // table rather than by each caller.
+// VisibleTo is the group question every list asks before it asks its own: which groups this reader
+// may see. Entity rules come after, on the entity's own terms.
+func (s *Service) VisibleTo(ctx context.Context, actor *domain.User) ([]string, error) {
+	if actor == nil {
+		return nil, httpx.ErrForbidden
+	}
+	return s.repo.VisibleGroupsFor(ctx, actor.ID)
+}
+
+// IsManager is whether this person made the group, which is what lets them tidy it.
+func (s *Service) IsManager(ctx context.Context, groupID, userID string) (bool, error) {
+	return s.repo.IsManager(ctx, groupID, userID)
+}
+
+// CanSee is what a reader asks of a group: may I read what is in it. It is true for a member and
+// for a group open to everyone; writing asks IsMember instead.
+func (s *Service) CanSee(ctx context.Context, groupID, userID string) (bool, error) {
+	return s.repo.CanSee(ctx, groupID, userID)
+}
+
 func (s *Service) IsMember(ctx context.Context, groupID, userID string) (bool, error) {
 	return s.repo.IsMember(ctx, groupID, userID)
 }

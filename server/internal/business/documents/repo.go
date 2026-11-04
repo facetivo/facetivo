@@ -56,17 +56,15 @@ type DocumentWrite struct {
 // Flat rather than nested, because the tree is the page's to assemble and a server that decided a
 // nesting shape would have to decide what happens to an orphan. Nothing here is recursive: a page
 // appears once, under its parent, and the client walks it.
-func (r *Repo) ListDocumentNodes(ctx context.Context, userID string) ([]domain.DocumentNode, error) {
+func (r *Repo) ListDocumentNodes(ctx context.Context, userID string, visibleGroups []string) ([]domain.DocumentNode, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, owner_id, group_id, parent_id, position, title, slug, format, visibility, version,
 		       updated_at
 		FROM documents d
 		WHERE (d.group_id IS NULL AND d.owner_id = $1)
-		   OR (d.group_id IS NOT NULL AND EXISTS (
-		        SELECT 1 FROM group_members m
-		        WHERE m.group_id = d.group_id AND m.user_id = $1))
+		   OR (d.group_id = ANY($2::uuid[]))
 		ORDER BY d.group_id NULLS FIRST, d.position, d.created_at, d.id
-		LIMIT 500`, userID)
+		LIMIT 500`, userID, platformdb.UUIDArray(visibleGroups))
 	if err != nil {
 		return nil, fmt.Errorf("list documents: %w", err)
 	}

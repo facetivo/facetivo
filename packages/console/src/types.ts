@@ -86,6 +86,8 @@ export interface Group {
   description: string
   /** Who made it: the person who decides who is in it. Empty on groups older than the column. */
   createdBy?: string
+  /** Whether any account holder may see this group, besides its members. It adds no members. */
+  everyone: boolean
   memberCount: number
   createdAt: string
   updatedAt: string
@@ -103,11 +105,13 @@ export interface GroupListQuery {
 export interface CreateGroupPayload {
   name: string
   description?: string
+  everyone?: boolean
 }
 
 export interface UpdateGroupPayload {
   name?: string
   description?: string
+  everyone?: boolean
   expectedVersion: number
 }
 

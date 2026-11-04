@@ -34,7 +34,7 @@ const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_
 // ReachableDatasets is what this workspace may ask. A personal workspace uses the person's own
 // grants; a group workspace uses that group's, and never the person's — a permission somebody holds
 // as themselves is not a permission of the group they happen to be working in.
-func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string) ([]domain.DatasetSummary, error) {
+func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string, visibleGroups []string) ([]domain.DatasetSummary, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT d.slug, d.name, d.description, d.kind, s.slug,
 			(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
@@ -43,10 +43,7 @@ func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string) (
 		JOIN datasources s ON s.id = d.datasource_id
 		WHERE d.enabled
 		  AND (
-			(d.origin = 'workbench' AND (d.created_by = $1
-				OR (d.group_id IS NOT NULL AND EXISTS (
-					SELECT 1 FROM group_members wm
-					WHERE wm.group_id = d.group_id AND wm.user_id = $1))))
+			(d.origin = 'workbench' AND (d.created_by = $1 OR (d.group_id = ANY($3::uuid[]))))
 			OR (d.origin <> 'workbench' AND (
 			NOT d.restricted
 			OR EXISTS (
@@ -57,7 +54,7 @@ func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string) (
 				        AND g.principal_id = NULLIF($2, '')::uuid)))
 			))
 		)
-		ORDER BY lower(d.name), d.slug`, actorID, groupID)
+		ORDER BY lower(d.name), d.slug`, actorID, groupID, platformdb.UUIDArray(visibleGroups))
 	if err != nil {
 		return nil, fmt.Errorf("list reachable datasets: %w", err)
 	}
@@ -83,8 +80,11 @@ type DatasetListParams struct {
 	// and what a reader may ask should be the same list. Empty lists everything, which is what a page
 	// that manages datasets needs: it cannot hide the switched off or the restricted.
 	VisibleTo string
-	Page      int
-	PageSize  int
+	// VisibleGroups is the groups that reader may see, which is what makes a shared dataset visible
+	// to somebody who is not in its home. Filled when VisibleTo is.
+	VisibleGroups []string
+	Page          int
+	PageSize      int
 }
 
 type DatasetListResult struct {
@@ -229,10 +229,7 @@ func datasetListWhere(p DatasetListParams) (string, []any) {
 		// granted to them. The same predicate `Reachable` and a question use, so three lists cannot
 		// drift into three different answers.
 		where = append(where, `d.enabled AND (
-			(d.origin = 'workbench' AND (d.created_by = ?
-				OR (d.group_id IS NOT NULL AND EXISTS (
-					SELECT 1 FROM group_members wm
-					WHERE wm.group_id = d.group_id AND wm.user_id = ?))))
+			(d.origin = 'workbench' AND (d.created_by = ? OR (d.group_id = ANY(?::uuid[]))))
 			OR (d.origin <> 'workbench' AND (
 			NOT d.restricted
 			OR EXISTS (
@@ -241,7 +238,7 @@ func datasetListWhere(p DatasetListParams) (string, []any) {
 				  AND ((g.principal_type = 'user' AND g.principal_id = ?)
 				    OR (g.principal_type = 'group' AND g.principal_id IN (
 				          SELECT m.group_id FROM group_members m WHERE m.user_id = ?)))))))`)
-		args = append(args, visible, visible, visible, visible)
+		args = append(args, visible, platformdb.UUIDArray(p.VisibleGroups), visible, visible)
 	}
 	if len(where) == 0 {
 		return "", args

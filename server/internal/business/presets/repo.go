@@ -40,15 +40,12 @@ const presetColumns = `p.id, p.owner_id, coalesce(p.group_id::text, ''), p.key, 
 
 // ListPresets is every preset the reader may install: their own, and the ones owned by a group they
 // are in. A group preset is a team's own writing, not a second kind of thing.
-func (r *Repo) ListPresets(ctx context.Context, userID string) ([]domain.Preset, error) {
+func (r *Repo) ListPresets(ctx context.Context, userID string, visibleGroups []string) ([]domain.Preset, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT `+presetColumns+`
 		FROM presets p
-		WHERE (p.group_id IS NULL AND p.owner_id = $1)
-		   OR (p.group_id IS NOT NULL AND EXISTS (
-		        SELECT 1 FROM group_members m
-		        WHERE m.group_id = p.group_id AND m.user_id = $1))
-		ORDER BY p.group_id NULLS FIRST, p.kind, lower(p.title)`, userID)
+		WHERE (p.group_id IS NULL AND p.owner_id = $1) OR (p.group_id = ANY($2::uuid[]))
+		ORDER BY p.group_id NULLS FIRST, p.kind, lower(p.title)`, userID, platformdb.UUIDArray(visibleGroups))
 	if err != nil {
 		return nil, fmt.Errorf("list presets: %w", err)
 	}
@@ -67,31 +64,25 @@ func (r *Repo) ListPresets(ctx context.Context, userID string) ([]domain.Preset,
 
 // GetPreset reads one the reader may see. A preset in somebody else's space is not found rather than
 // forbidden: whether it exists is theirs to know.
-func (r *Repo) GetPreset(ctx context.Context, id, userID string) (*domain.Preset, error) {
+func (r *Repo) GetPreset(ctx context.Context, id, userID string, visibleGroups []string) (*domain.Preset, error) {
 	row := r.db.QueryRowContext(ctx, `
 		SELECT `+presetColumns+`
 		FROM presets p
-		WHERE p.id = $2 AND (
-		       (p.group_id IS NULL AND p.owner_id = $1)
-		    OR (p.group_id IS NOT NULL AND EXISTS (
-		         SELECT 1 FROM group_members m
-		         WHERE m.group_id = p.group_id AND m.user_id = $1)))`, userID, id)
+		WHERE p.id = $2 AND ((p.group_id IS NULL AND p.owner_id = $1)
+		    OR (p.group_id = ANY($3::uuid[])))`, userID, id, platformdb.UUIDArray(visibleGroups))
 	return scanPreset(row)
 }
 
 // PresetByKey finds one by the name a person or a model calls it by. The caller's own space is
 // searched first: a personal `colors` is how somebody says "not the team's colours, this time".
-func (r *Repo) PresetByKey(ctx context.Context, userID, key string) (*domain.Preset, error) {
+func (r *Repo) PresetByKey(ctx context.Context, userID, key string, visibleGroups []string) (*domain.Preset, error) {
 	row := r.db.QueryRowContext(ctx, `
 		SELECT `+presetColumns+`
 		FROM presets p
-		WHERE p.key = $2 AND (
-		       (p.group_id IS NULL AND p.owner_id = $1)
-		    OR (p.group_id IS NOT NULL AND EXISTS (
-		         SELECT 1 FROM group_members m
-		         WHERE m.group_id = p.group_id AND m.user_id = $1)))
+		WHERE p.key = $2 AND ((p.group_id IS NULL AND p.owner_id = $1)
+		    OR (p.group_id = ANY($3::uuid[])))
 		ORDER BY p.group_id NULLS FIRST
-		LIMIT 1`, userID, key)
+		LIMIT 1`, userID, key, platformdb.UUIDArray(visibleGroups))
 	return scanPreset(row)
 }
 

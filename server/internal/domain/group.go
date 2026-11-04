@@ -17,9 +17,12 @@ type Group struct {
 	// CreatedBy is who made it. Membership is what every access rule reads, so the person who made
 	// a group decides who is in it — and an administrator decides for every group, including one
 	// whose creator has left (empty).
-	CreatedBy   string    `json:"createdBy,omitempty"`
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
+	CreatedBy   string `json:"createdBy,omitempty"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	// Everyone is whether any account holder may see this group and what it holds, besides its
+	// members. It adds no members: a grant made to the group is still a grant to the people in it.
+	Everyone    bool      `json:"everyone"`
 	MemberCount int       `json:"memberCount"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`

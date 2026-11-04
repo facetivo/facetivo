@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -66,6 +67,9 @@ type Service struct {
 // somebody's own list or in a group's, and which one is decided once, when it is created.
 type GroupSpaces interface {
 	IsMember(ctx context.Context, groupID, userID string) (bool, error)
+	CanSee(ctx context.Context, groupID, userID string) (bool, error)
+	IsManager(ctx context.Context, groupID, userID string) (bool, error)
+	VisibleTo(ctx context.Context, actor *domain.User) ([]string, error)
 }
 
 func New(repo *Repo, spaces GroupSpaces, declarations *datamodule.DatasetService) *Service {
@@ -74,12 +78,20 @@ func New(repo *Repo, spaces GroupSpaces, declarations *datamodule.DatasetService
 
 func (s *Service) List(ctx context.Context,
 	actor *domain.User) ([]domain.DashboardSummary, error) {
-	return s.repo.ListDashboards(ctx, actor.ID)
+	visible, err := s.spaces.VisibleTo(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.ListDashboards(ctx, actor.ID, visible)
 }
 
 func (s *Service) Get(ctx context.Context, actor *domain.User,
 	id string) (*domain.Dashboard, error) {
-	item, err := s.repo.GetDashboard(ctx, id, actor.ID)
+	visible, err := s.spaces.VisibleTo(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	item, err := s.repo.GetDashboard(ctx, id, actor.ID, visible)
 	if err != nil {
 		return nil, dashboardFailure(err)
 	}
@@ -133,7 +145,11 @@ func (s *Service) Create(ctx context.Context, actor *domain.User,
 
 func (s *Service) Update(ctx context.Context, actor *domain.User, id string,
 	in DashboardInput) (*domain.Dashboard, error) {
-	current, err := s.repo.GetDashboard(ctx, id, actor.ID)
+	visible, err := s.spaces.VisibleTo(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	current, err := s.repo.GetDashboard(ctx, id, actor.ID, visible)
 	if err != nil {
 		return nil, dashboardFailure(err)
 	}
@@ -165,9 +181,29 @@ func (s *Service) Update(ctx context.Context, actor *domain.User, id string,
 
 func (s *Service) Delete(ctx context.Context, actor *domain.User, id string,
 	expectedVersion int64) error {
-	current, err := s.repo.GetDashboard(ctx, id, actor.ID)
+	visible, err := s.spaces.VisibleTo(ctx, actor)
+	if err != nil {
+		return err
+	}
+	current, err := s.repo.GetDashboard(ctx, id, actor.ID, visible)
 	if err != nil {
 		return dashboardFailure(err)
+	}
+	// Seeing a board is not owning it: the same rule a page has. The person who made the space can
+	// tidy it; a reader who only sees it cannot.
+	if current.CreatedBy != actor.ID {
+		manager := false
+		if current.GroupID != nil {
+			var err error
+			manager, err = s.spaces.IsManager(ctx, *current.GroupID, actor.ID)
+			if err != nil {
+				return err
+			}
+		}
+		if !manager {
+			return httpx.NewError(http.StatusForbidden, "forbidden",
+				"Only the person who made this dashboard, or the person who made its space, can delete it.")
+		}
 	}
 	if expectedVersion == 0 {
 		expectedVersion = current.Version
@@ -332,11 +368,11 @@ func homeOf(ctx context.Context, spaces GroupSpaces, actor *domain.User,
 	if groupID == nil || strings.TrimSpace(*groupID) == "" {
 		return "", nil
 	}
-	member, err := spaces.IsMember(ctx, *groupID, actor.ID)
+	seen, err := spaces.CanSee(ctx, *groupID, actor.ID)
 	if err != nil {
 		return "", err
 	}
-	if !member {
+	if !seen {
 		return "", httpx.ErrNotFound
 	}
 	return *groupID, nil
@@ -412,7 +448,11 @@ func (s *Service) DeleteFolder(ctx context.Context, actor *domain.User, id strin
 // untouched: where a thing sits is not part of what it is.
 func (s *Service) Move(ctx context.Context, actor *domain.User, id string,
 	folderID *string) (*domain.Dashboard, error) {
-	if _, err := s.repo.GetDashboard(ctx, id, actor.ID); err != nil {
+	visible, err := s.spaces.VisibleTo(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.repo.GetDashboard(ctx, id, actor.ID, visible); err != nil {
 		return nil, err
 	}
 	if folderID != nil && *folderID != "" {
@@ -423,7 +463,7 @@ func (s *Service) Move(ctx context.Context, actor *domain.User, id string,
 	if err := s.repo.MoveDashboard(ctx, id, trimID(folderID)); err != nil {
 		return nil, err
 	}
-	return s.repo.GetDashboard(ctx, id, actor.ID)
+	return s.repo.GetDashboard(ctx, id, actor.ID, visible)
 }
 
 func trimID(id *string) *string {

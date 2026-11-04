@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 
@@ -46,6 +47,8 @@ type Service struct {
 type GroupSpaces interface {
 	MemberGroups(ctx context.Context, userID string) ([]domain.Group, error)
 	IsMember(ctx context.Context, groupID, userID string) (bool, error)
+	IsManager(ctx context.Context, groupID, userID string) (bool, error)
+	VisibleTo(ctx context.Context, actor *domain.User) ([]string, error)
 }
 
 func New(repo *Repo, groups GroupSpaces) *Service {
@@ -53,7 +56,11 @@ func New(repo *Repo, groups GroupSpaces) *Service {
 }
 
 func (s *Service) List(ctx context.Context, actor *domain.User) ([]domain.Preset, error) {
-	return s.repo.ListPresets(ctx, actor.ID)
+	visible, err := s.groups.VisibleTo(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.ListPresets(ctx, actor.ID, visible)
 }
 
 // Spaces is where this person may write a preset: their own space, plus every group they are in.
@@ -100,7 +107,11 @@ func (s *Service) Create(ctx context.Context, actor *domain.User,
 
 func (s *Service) Update(ctx context.Context, actor *domain.User, id string,
 	in Input) (*domain.Preset, error) {
-	current, err := s.repo.GetPreset(ctx, id, actor.ID)
+	visible, err := s.groups.VisibleTo(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	current, err := s.repo.GetPreset(ctx, id, actor.ID, visible)
 	if err != nil {
 		return nil, presetFailure(err)
 	}
@@ -142,9 +153,28 @@ func (s *Service) Update(ctx context.Context, actor *domain.User, id string,
 
 func (s *Service) Delete(ctx context.Context, actor *domain.User, id string,
 	expectedVersion int64) error {
-	current, err := s.repo.GetPreset(ctx, id, actor.ID)
+	visible, err := s.groups.VisibleTo(ctx, actor)
+	if err != nil {
+		return err
+	}
+	current, err := s.repo.GetPreset(ctx, id, actor.ID, visible)
 	if err != nil {
 		return presetFailure(err)
+	}
+	// A preset in a space is deleted by the person who made it, or by the person who made the space.
+	if current.OwnerID != actor.ID {
+		manager := false
+		if current.GroupID != "" {
+			var err error
+			manager, err = s.groups.IsManager(ctx, current.GroupID, actor.ID)
+			if err != nil {
+				return err
+			}
+		}
+		if !manager {
+			return httpx.NewError(http.StatusForbidden, "forbidden",
+				"Only the person who made this preset, or the person who made its space, can delete it.")
+		}
 	}
 	if expectedVersion == 0 {
 		expectedVersion = current.Version
@@ -209,7 +239,11 @@ func presetFailure(err error) error {
 // job; deciding to install it is the conversation's.
 func (s *Service) ByKey(ctx context.Context, actor *domain.User,
 	key string) (*domain.Preset, error) {
-	preset, err := s.repo.PresetByKey(ctx, actor.ID, strings.TrimSpace(key))
+	visible, err := s.groups.VisibleTo(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	preset, err := s.repo.PresetByKey(ctx, actor.ID, strings.TrimSpace(key), visible)
 	if err != nil {
 		return nil, presetFailure(err)
 	}

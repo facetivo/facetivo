@@ -53,7 +53,7 @@ type Write struct {
 // ListAgentsFor is every agent this person may use: their own, the ones a grant names them or a
 // group they belong to in, and the ones open to the platform. The access case is the same rule the
 // single-agent check uses; the list must not be a second, slightly different answer.
-func (r *Repo) ListAgentsFor(ctx context.Context, userID string) ([]domain.Agent, error) {
+func (r *Repo) ListAgentsFor(ctx context.Context, userID string, visibleGroups []string) ([]domain.Agent, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT `+agentColumns+`, CASE
 				WHEN a.owner_id = $1 THEN 'owner'
@@ -63,8 +63,7 @@ func (r *Repo) ListAgentsFor(ctx context.Context, userID string) ([]domain.Agent
 		FROM agents a
 		JOIN users u ON u.id = a.owner_id
 		WHERE (a.owner_id = $1 AND a.group_id IS NULL)
-		   OR EXISTS (SELECT 1 FROM group_members m
-		              WHERE m.group_id = a.group_id AND m.user_id = $1)
+		   OR (a.group_id = ANY($2::uuid[]))
 		   OR a.visibility = 'platform'
 		   OR EXISTS (
 		        SELECT 1 FROM agent_grants g
@@ -74,7 +73,7 @@ func (r *Repo) ListAgentsFor(ctx context.Context, userID string) ([]domain.Agent
 		                  SELECT m.group_id FROM group_members m WHERE m.user_id = $1)))
 		   )
 		ORDER BY (a.owner_id = $1) DESC, a.updated_at DESC, a.id DESC
-		LIMIT 200`, userID)
+		LIMIT 200`, userID, platformdb.UUIDArray(visibleGroups))
 	if err != nil {
 		return nil, fmt.Errorf("list agents: %w", err)
 	}

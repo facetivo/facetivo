@@ -92,8 +92,11 @@ export function GroupsTab({ onCreate }: { onCreate: () => void }) {
                 }}
               >
                 <span className="access-row-name">{group.name}</span>
-                {group.description ? (
-                  <span className="access-row-meta">{group.description}</span>
+                {group.everyone || group.description ? (
+                  <span className="access-row-meta">
+                    {group.everyone ? `${t('access.everyoneBadge')} · ` : ''}
+                    {group.description}
+                  </span>
                 ) : null}
               </button>
               <IconButton

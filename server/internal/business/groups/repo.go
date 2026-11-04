@@ -20,7 +20,7 @@ type Repo struct {
 
 func NewRepo(pool *sql.DB) *Repo { return &Repo{db: platformdb.Fenced(pool)} }
 
-const groupColumns = `g.id, g.name, g.description, COALESCE(g.created_by::text, ''),
+const groupColumns = `g.id, g.name, g.description, g.everyone, COALESCE(g.created_by::text, ''),
 	g.version, g.created_at, g.updated_at,
 	(SELECT COUNT(1) FROM group_members m JOIN users u ON u.id = m.user_id
 	  WHERE m.group_id = g.id AND u.deleted_at IS NULL)`
@@ -128,13 +128,13 @@ func (r *Repo) CountGroups(ctx context.Context) (int, error) {
 	return count, nil
 }
 
-func (r *Repo) CreateGroup(ctx context.Context, name, description, createdBy string) (*domain.Group, error) {
+func (r *Repo) CreateGroup(ctx context.Context, name, description string, everyone bool, createdBy string) (*domain.Group, error) {
 	now := time.Now().UTC().Truncate(time.Second)
 	id := platformdb.NewID()
 	if _, err := r.db.ExecContext(ctx, `
-		INSERT INTO groups (id, name, description, created_by, version, created_at, updated_at)
-		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, 1, $5, $5)`,
-		id, strings.TrimSpace(name), strings.TrimSpace(description), createdBy, now,
+		INSERT INTO groups (id, name, description, everyone, created_by, version, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, NULLIF($5, '')::uuid, 1, $6, $6)`,
+		id, strings.TrimSpace(name), strings.TrimSpace(description), everyone, createdBy, now,
 	); err != nil {
 		if platformdb.UniqueConstraint(err) == "groups_name_lower_uniq" {
 			return nil, ErrGroupNameTaken
@@ -146,15 +146,17 @@ func (r *Repo) CreateGroup(ctx context.Context, name, description, createdBy str
 
 // UpdateGroup bumps the version so two admins editing the same group cannot
 // silently overwrite each other.
-func (r *Repo) UpdateGroup(ctx context.Context, id string, name, description *string, expectedVersion int64) (*domain.Group, error) {
+func (r *Repo) UpdateGroup(ctx context.Context, id string, name, description *string, everyone *bool, expectedVersion int64) (*domain.Group, error) {
 	result, err := r.db.ExecContext(ctx, `
 		UPDATE groups SET
 			name        = COALESCE($1, name),
 			description = COALESCE($2, description),
+			everyone    = COALESCE($3::boolean, everyone),
 			version     = version + 1,
-			updated_at  = $3
-		WHERE id = $4 AND version = $5`,
+			updated_at  = $4
+		WHERE id = $5 AND version = $6`,
 		platformdb.NullableString(name, strings.TrimSpace), platformdb.NullableString(description, strings.TrimSpace),
+		platformdb.NullableBool(everyone),
 		time.Now().UTC(), id, expectedVersion)
 	if err != nil {
 		if platformdb.UniqueConstraint(err) == "groups_name_lower_uniq" {
@@ -272,7 +274,7 @@ func (r *Repo) RemoveGroupMember(ctx context.Context, groupID, userID string) er
 
 func scanGroup(row scanner) (*domain.Group, error) {
 	var group domain.Group
-	err := row.Scan(&group.ID, &group.Name, &group.Description, &group.CreatedBy, &group.Version,
+	err := row.Scan(&group.ID, &group.Name, &group.Description, &group.Everyone, &group.CreatedBy, &group.Version,
 		&group.CreatedAt, &group.UpdatedAt, &group.MemberCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, platformdb.ErrNotFound
@@ -283,6 +285,57 @@ func scanGroup(row scanner) (*domain.Group, error) {
 	group.CreatedAt = group.CreatedAt.UTC()
 	group.UpdatedAt = group.UpdatedAt.UTC()
 	return &group, nil
+}
+
+// VisibleGroupsFor is every group this reader can see: the ones they are in, and the ones open to
+// everyone. A list query asks this once and filters by the answer, so it never joins the group
+// tables itself — membership and visibility are a question only this module answers.
+func (r *Repo) VisibleGroupsFor(ctx context.Context, userID string) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT m.group_id::text FROM group_members m WHERE m.user_id = $1
+		UNION
+		SELECT g.id::text FROM groups g WHERE g.everyone`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list visible groups: %w", err)
+	}
+	defer rows.Close()
+	ids := make([]string, 0, 8)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan visible group: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// IsManager is whether this person made the group. It is not a role: the person who made a space is
+// the one who can clean up what others leave in it, and nobody else can.
+func (r *Repo) IsManager(ctx context.Context, groupID, userID string) (bool, error) {
+	var manager bool
+	err := r.db.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM groups
+		               WHERE id = $1 AND COALESCE(created_by::text, '') = $2)`,
+		groupID, userID).Scan(&manager)
+	if err != nil {
+		return false, fmt.Errorf("is group manager: %w", err)
+	}
+	return manager, nil
+}
+
+// CanSee is the question reading asks: is this person in the group, or is the group open to
+// everyone. Writing still asks IsMember — being able to read a group does not hand anybody a pen.
+func (r *Repo) CanSee(ctx context.Context, groupID, userID string) (bool, error) {
+	var seen bool
+	err := r.db.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM group_members WHERE group_id = $1 AND user_id = $2)
+		    OR COALESCE((SELECT everyone FROM groups WHERE id = $1), false)`,
+		groupID, userID).Scan(&seen)
+	if err != nil {
+		return false, fmt.Errorf("can see group: %w", err)
+	}
+	return seen, nil
 }
 
 // IsMember is the one question a group page asks before it is shown or written: is this person in

@@ -122,6 +122,11 @@ func (s *DatasetService) List(ctx context.Context, actor *domain.User,
 	}
 	if !manages {
 		p.VisibleTo = actor.ID
+		visible, err := s.groups.VisibleTo(ctx, actor)
+		if err != nil {
+			return DatasetListResult{}, err
+		}
+		p.VisibleGroups = visible
 	}
 	result, err := s.repo.ListDatasets(ctx, p)
 	if err != nil {
@@ -418,7 +423,11 @@ func (s *DatasetService) Preview(ctx context.Context, actor *domain.User,
 // door, and the list of what is behind it is not a way of opening it.
 func (s *DatasetService) Reachable(ctx context.Context,
 	actor *domain.User, groupID string) ([]domain.DatasetSummary, error) {
-	return s.repo.ReachableDatasets(ctx, actor.ID, groupID)
+	visible, err := s.groups.VisibleTo(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.ReachableDatasets(ctx, actor.ID, groupID, visible)
 }
 
 // Describe reads one dataset as a question author needs it: the meaning of its columns and the

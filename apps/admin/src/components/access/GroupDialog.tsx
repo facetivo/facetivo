@@ -25,6 +25,7 @@ export function GroupDialog({
   const [tab, setTab] = useState<Tab>('details')
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
+  const [everyone, setEveryone] = useState(false)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -40,6 +41,7 @@ export function GroupDialog({
     setTab(group ? 'members' : 'details')
     setName(group?.name ?? '')
     setDescription(group?.description ?? '')
+    setEveryone(group?.everyone ?? false)
     setError('')
     setAddSearch('')
     setDebounced('')
@@ -73,7 +75,9 @@ export function GroupDialog({
   const suggestions = (candidates.data?.items ?? []).filter((user) => !takenIds.has(user.id))
 
   const detailsDirty =
-    name.trim() !== (group?.name ?? '') || description.trim() !== (group?.description ?? '')
+    name.trim() !== (group?.name ?? '') ||
+    description.trim() !== (group?.description ?? '') ||
+    everyone !== (group?.everyone ?? false)
   const membersDirty = pendingAdds.length > 0 || pendingRemoves.size > 0
   const canSave = name.trim().length > 0 && (!group || detailsDirty || membersDirty)
 
@@ -90,6 +94,7 @@ export function GroupDialog({
         const created = await api.createGroup({
           name: name.trim(),
           description: description.trim(),
+          everyone,
         })
         push('success', t('access.groupCreated'), created.group.name)
       } else {
@@ -97,6 +102,7 @@ export function GroupDialog({
           const payload: UpdateGroupPayload = { expectedVersion: group.version }
           if (name.trim() !== group.name) payload.name = name.trim()
           if (description.trim() !== group.description) payload.description = description.trim()
+          if (everyone !== group.everyone) payload.everyone = everyone
           await api.updateGroup(group.id, payload)
         }
         await Promise.all([
@@ -167,6 +173,17 @@ export function GroupDialog({
                 onChange={(event) => setDescription(event.target.value)}
                 autoComplete="off"
               />
+            </Field>
+            <Field label={t('access.everyone')} hint={t('access.everyoneHint')}>
+              <label className="cell-row">
+                <input
+                  type="checkbox"
+                  className="flag-box"
+                  checked={everyone}
+                  onChange={(event) => setEveryone(event.target.checked)}
+                />
+                <span className="cell-static">{t('access.everyoneLabel')}</span>
+              </label>
             </Field>
           </>
         ) : null}

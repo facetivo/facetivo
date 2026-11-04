@@ -41,9 +41,13 @@ type Service struct {
 	members Membership
 }
 
-// Membership is the group question a page asks: is this person in the home that owns it.
+// Membership is the group question a page asks: is this person in the home that owns it, and which
+// groups may they see at all. The second is asked once per list; the page then decides the rest.
 type Membership interface {
 	IsMember(ctx context.Context, groupID, userID string) (bool, error)
+	CanSee(ctx context.Context, groupID, userID string) (bool, error)
+	IsManager(ctx context.Context, groupID, userID string) (bool, error)
+	VisibleTo(ctx context.Context, actor *domain.User) ([]string, error)
 }
 
 func New(repo *Repo, authz authorization.Overrides, members Membership) *Service {
@@ -82,11 +86,11 @@ func (s *Service) home(ctx context.Context, actor *domain.User, groupID *string)
 	if groupID == nil || *groupID == "" {
 		return nil, nil
 	}
-	member, err := s.members.IsMember(ctx, *groupID, actor.ID)
+	seen, err := s.members.CanSee(ctx, *groupID, actor.ID)
 	if err != nil {
 		return nil, err
 	}
-	if !member {
+	if !seen {
 		return nil, httpx.ErrNotFound
 	}
 	return groupID, nil
@@ -124,7 +128,11 @@ func documentVisibility(in *string) (*domain.DocumentVisibility, error) {
 }
 
 func (s *Service) List(ctx context.Context, actor *domain.User) ([]domain.DocumentNode, error) {
-	return s.repo.ListDocumentNodes(ctx, actor.ID)
+	visible, err := s.members.VisibleTo(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.ListDocumentNodes(ctx, actor.ID, visible)
 }
 
 // Get is reading a page by its identity. A URL carries the id because a name is a name inside a
@@ -533,7 +541,11 @@ func (s *Service) Move(ctx context.Context, actor *domain.User, id string,
 		return nil, err
 	}
 
-	nodes, err := s.repo.ListDocumentNodes(ctx, actor.ID)
+	visible, err := s.members.VisibleTo(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	nodes, err := s.repo.ListDocumentNodes(ctx, actor.ID, visible)
 	if err != nil {
 		return nil, err
 	}
@@ -675,9 +687,21 @@ func (s *Service) Delete(ctx context.Context, actor *domain.User, slug string,
 		return err
 	}
 	if doc.OwnerID != actor.ID {
-		return httpx.ValidationError(map[string]string{
-			"slug": "only the page's owner can delete it",
-		})
+		// The person who made the space can tidy it: a page somebody else left behind is still in
+		// their space. A member who can edit is not a manager, so editing still does not delete.
+		manager := false
+		if doc.GroupID != nil {
+			var err error
+			manager, err = s.members.IsManager(ctx, *doc.GroupID, actor.ID)
+			if err != nil {
+				return err
+			}
+		}
+		if !manager {
+			return httpx.ValidationError(map[string]string{
+				"slug": "only the page's owner, or the person who made the space, can delete it",
+			})
+		}
 	}
 	return translateDocument(s.repo.DeleteDocument(ctx, doc.ID, expectedVersion))
 }
@@ -722,11 +746,11 @@ func (s *Service) readable(ctx context.Context, actor *domain.User, doc *domain.
 	if doc.GroupID == nil {
 		return httpx.ErrNotFound
 	}
-	member, err := s.members.IsMember(ctx, *doc.GroupID, actor.ID)
+	seen, err := s.members.CanSee(ctx, *doc.GroupID, actor.ID)
 	if err != nil {
 		return err
 	}
-	if !member {
+	if !seen {
 		return httpx.ErrNotFound
 	}
 	return nil

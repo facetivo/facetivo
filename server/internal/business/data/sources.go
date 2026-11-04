@@ -43,6 +43,7 @@ func NewSources(repo *Repo, authz authorization.Overrides, groups groupScope,
 type groupScope interface {
 	IsMember(ctx context.Context, groupID, userID string) (bool, error)
 	PrincipalsExist(ctx context.Context, users, groups []string) (bool, error)
+	VisibleTo(ctx context.Context, actor *domain.User) ([]string, error)
 }
 
 type CreateDataSourceInput struct {
