@@ -100,6 +100,14 @@ func standardCall(name string, args []string) (string, bool) {
 		if len(args) != 2 {
 			return "", false
 		}
+	case "floor", "ceil":
+		if len(args) != 1 {
+			return "", false
+		}
+	case "trunc":
+		if len(args) != 1 && len(args) != 2 {
+			return "", false
+		}
 	case "substr":
 		if len(args) != 3 {
 			return "", false

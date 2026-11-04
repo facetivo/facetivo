@@ -33,6 +33,15 @@ func starRocksCall(name string, args, types []string) (string, bool) {
 			return "", false
 		}
 		return name + "(" + args[0] + ")", true
+	case "trunc":
+		// This family has no one-argument trunc: `truncate(x, 0)` is the same question.
+		switch len(args) {
+		case 1:
+			return "truncate(" + args[0] + ", 0)", true
+		case 2:
+			return "truncate(" + args[0] + ", " + args[1] + ")", true
+		}
+		return "", false
 	case "bitmap_and", "bitmap_or", "bitmap_andnot", "bitmap_xor", "bitmap_contains", "array_contains":
 		if len(args) != 2 {
 			return "", false

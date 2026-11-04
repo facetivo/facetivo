@@ -795,7 +795,6 @@ func TestOperators(t *testing.T) {
 			Where:  []domain.Expr{expression},
 		}
 	}
-	n := func(value string) domain.Expr { return literal(datasource.TypeNumber, value) }
 	s := func(value string) domain.Expr { return literal(datasource.TypeText, value) }
 
 	written := []struct {
@@ -803,17 +802,17 @@ func TestOperators(t *testing.T) {
 		expression domain.Expr
 		want       string
 	}{
-		{"add", binary(domain.OpAdd, column("amount"), n("1")), "amount + 1"},
-		{"subtract", binary(domain.OpSub, column("amount"), n("1")), "amount - 1"},
-		{"multiply", binary(domain.OpMul, column("amount"), n("2")), "amount * 2"},
-		{"divide", binary(domain.OpDiv, column("amount"), n("2")), "amount / 2"},
-		{"remainder", binary(domain.OpMod, column("amount"), n("2")), "amount % 2"},
+		{"add", binary(domain.OpAdd, column("amount"), literal(datasource.TypeNumber, "1")), "amount + 1"},
+		{"subtract", binary(domain.OpSub, column("amount"), literal(datasource.TypeNumber, "1")), "amount - 1"},
+		{"multiply", binary(domain.OpMul, column("amount"), literal(datasource.TypeNumber, "2")), "amount * 2"},
+		{"divide", binary(domain.OpDiv, column("amount"), literal(datasource.TypeNumber, "2")), "amount / 2"},
+		{"remainder", binary(domain.OpMod, column("amount"), literal(datasource.TypeNumber, "2")), "amount % 2"},
 		{"equals", binary(domain.OpEq, column("status"), s("a")), "status = 'a'"},
 		{"not equals", binary(domain.OpNe, column("status"), s("a")), "status <> 'a'"},
-		{"greater", binary(domain.OpGt, column("amount"), n("1")), "amount > 1"},
-		{"greater or equal", binary(domain.OpGte, column("amount"), n("1")), "amount >= 1"},
-		{"less", binary(domain.OpLt, column("amount"), n("1")), "amount < 1"},
-		{"less or equal", binary(domain.OpLte, column("amount"), n("1")), "amount <= 1"},
+		{"greater", binary(domain.OpGt, column("amount"), literal(datasource.TypeNumber, "1")), "amount > 1"},
+		{"greater or equal", binary(domain.OpGte, column("amount"), literal(datasource.TypeNumber, "1")), "amount >= 1"},
+		{"less", binary(domain.OpLt, column("amount"), literal(datasource.TypeNumber, "1")), "amount < 1"},
+		{"less or equal", binary(domain.OpLte, column("amount"), literal(datasource.TypeNumber, "1")), "amount <= 1"},
 		{"in", binary(domain.OpIn, column("status"), list(s("a"), s("b"))), "status IN ('a', 'b')"},
 		{"not in", binary(domain.OpNotIn, column("status"), list(s("a"))), "status NOT IN ('a')"},
 		{"like", binary(domain.OpLike, column("status"), s("%a%")), "status LIKE '%a%'"},
@@ -827,7 +826,7 @@ func TestOperators(t *testing.T) {
 			switch expression.Op {
 			case domain.OpAdd, domain.OpSub, domain.OpMul, domain.OpDiv, domain.OpMod:
 				// Arithmetic values need an explicit comparison in WHERE.
-				expression = binary(domain.OpGt, expression, n("0"))
+				expression = binary(domain.OpGt, expression, literal(datasource.TypeNumber, "0"))
 				want += " > 0"
 			}
 			got := statement(t, where(expression))
@@ -858,7 +857,7 @@ func TestOperators(t *testing.T) {
 	})
 
 	t.Run("an operator nobody declared", func(t *testing.T) {
-		expects(t, where(binary("between", column("amount"), n("1"))), "where[0]",
+		expects(t, where(binary("between", column("amount"), literal(datasource.TypeNumber, "1"))), "where[0]",
 			`"between" is not an operator this build knows`)
 	})
 
@@ -2257,4 +2256,37 @@ func TestMapKeysAreTheirOwnPermission(t *testing.T) {
 		strings.Join(mapValues(fields), " "), "cannot write") {
 		t.Errorf("want a cannot-write refusal on Postgres, got %v", fields)
 	}
+}
+
+// Sampling and bucketing need a remainder and a direction, not a rounding that depends on the
+// boundary: `mod` is the same question as `%`, and `trunc` cuts toward zero where `round` decides.
+func TestRemainderAndTruncation(t *testing.T) {
+	sampled := over("orders", column("status"), "status")
+	sampled.Where = []domain.Expr{binary(domain.OpEq, binary(domain.OpMod, column("amount"), literal(datasource.TypeNumber, "100")), literal(datasource.TypeNumber, "0"))}
+	if got := statementOn(t, datasource.StarRocks, sampled); !strings.Contains(got, "amount % 100 = 0") {
+		t.Errorf("sampling = %s, want amount %% 100 = 0", got)
+	}
+
+	truncated := over("orders", column("status"), "status")
+	truncated.Where = []domain.Expr{binary(domain.OpEq, call("trunc", column("amount")), literal(datasource.TypeNumber, "0"))}
+	if got := statementOn(t, datasource.StarRocks, truncated); !strings.Contains(got, "truncate(amount, 0) = 0") {
+		t.Errorf("trunc on StarRocks = %s, want truncate(amount, 0)", got)
+	}
+	if got := statementOn(t, datasource.PostgreSQL, truncated); !strings.Contains(got, "trunc(amount) = 0") {
+		t.Errorf("trunc on PostgreSQL = %s, want trunc(amount)", got)
+	}
+
+	bucketed := over("orders", column("status"), "status")
+	bucketed.Where = []domain.Expr{binary(domain.OpGte, call("floor", column("amount")), literal(datasource.TypeNumber, "0"))}
+	if got := statementOn(t, datasource.PostgreSQL, bucketed); !strings.Contains(got, "floor(amount) >= 0") {
+		t.Errorf("floor = %s, want floor(amount) >= 0", got)
+	}
+
+	// A remainder takes two numbers; a floor takes one, and one that is a number.
+	expects(t, over("orders", binary(domain.OpMod, column("status"), literal(datasource.TypeNumber, "2")), "m"), "select[0]", "arithmetic requires two numbers")
+	expects(t, over("orders", call("floor", column("amount"), literal(datasource.TypeNumber, "1")), "f"), "select[0]", "takes 1 argument")
+	expects(t, over("orders", call("floor", column("status")), "f"), "select[0]", "incompatible")
+	// There is no mod function: a remainder is the operator, and a function form is refused by name.
+	expects(t, over("orders", call("mod", column("amount"), literal(datasource.TypeNumber, "2")), "m"),
+		"select[0]", "is not a function this build knows")
 }

@@ -685,3 +685,13 @@ func TestMapsReachTheQuestionAuthor(t *testing.T) {
 		t.Errorf("type = %q, want the whole shape", shape.Columns[0].Type)
 	}
 }
+
+// The guidance a model reads before writing a statement is where a function has to appear: a
+// function the build knows and the prompt does not mention is a function nobody uses.
+func TestTheDatasetGuidanceNamesSamplingAndMaps(t *testing.T) {
+	for _, needle := range []string{"floor(number)", "ceil(number)", "trunc(number", "element_at(map"} {
+		if !strings.Contains(datasetInstructions, needle) {
+			t.Errorf("the dataset guidance never mentions %q", needle)
+		}
+	}
+}

@@ -782,3 +782,27 @@ func TestMapLookupAndSizeAreStarRocksAndDorisOnly(t *testing.T) {
 		}
 	}
 }
+
+// Every engine rounds toward zero with its own spelling: `trunc` on PostgreSQL, `truncate` on the
+// MySQL family and ClickHouse, whose second argument is optional there.
+func TestTruncIsSpelledPerEngine(t *testing.T) {
+	expect := map[datasource.Engine]struct{ one, two string }{
+		datasource.PostgreSQL: {"trunc(x)", "trunc(x, 1)"},
+		datasource.MySQL:      {"truncate(x, 0)", "truncate(x, 1)"},
+		datasource.StarRocks:  {"truncate(x, 0)", "truncate(x, 1)"},
+		datasource.Doris:      {"truncate(x, 0)", "truncate(x, 1)"},
+		datasource.ClickHouse: {"truncate(x)", "truncate(x, 1)"},
+	}
+	for engine, one := range engines(t) {
+		want, ok := expect[engine]
+		if !ok {
+			t.Fatalf("no expectation for %s", engine)
+		}
+		if got, ok := one.Call("trunc", []string{"x"}, nil); !ok || got != want.one {
+			t.Errorf("%s: trunc(x) = %q, %v; want %q", engine, got, ok, want.one)
+		}
+		if got, ok := one.Call("trunc", []string{"x", "1"}, nil); !ok || got != want.two {
+			t.Errorf("%s: trunc(x, 1) = %q, %v; want %q", engine, got, ok, want.two)
+		}
+	}
+}

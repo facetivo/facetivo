@@ -1009,10 +1009,16 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 		arity, sqlAggregate = 1, true
 	case "upper", "lower", "trim", "length", "abs", "bitmap_count", "hll_cardinality", "map_size", "map_keys":
 		arity = 1
+	case "floor", "ceil":
+		arity = 1
 	case "round", "bitmap_and", "bitmap_or", "bitmap_andnot", "bitmap_xor", "bitmap_contains", "array_contains", "element_at":
 		arity = 2
 	case "substr":
 		arity = 3
+	case "trunc":
+		// One argument truncates to a whole number, two truncate to that many decimals; the engines
+		// that cannot spell the one-argument form are given `truncate(x, 0)` instead.
+		arity = -1
 	case "concat", "coalesce":
 	default:
 		return r.error(path, fmt.Sprintf("%q is not a function this build knows", e.Fn))
@@ -1060,8 +1066,10 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	}
 	valid := true
 	switch fn {
-	case "sum", "avg", "percentile", "abs", "round":
+	case "sum", "avg", "percentile", "abs", "round", "floor", "ceil":
 		valid = all(datasource.TypeNumber)
+	case "trunc":
+		valid = (len(types) == 1 || len(types) == 2) && all(datasource.TypeNumber)
 	case "min", "max":
 		out.returns = types[0]
 		valid = !isOpaque(types[0]) && types[0] != datasource.TypeArray && types[0] != datasource.TypeJSON

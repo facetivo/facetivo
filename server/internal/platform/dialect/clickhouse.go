@@ -69,6 +69,15 @@ var clickHouse = Dialect{
 // clickHouseCall translates platform names, preserving bitmap states without HLL approximations.
 func clickHouseCall(name string, args, types []string) (string, bool) {
 	switch name {
+	case "trunc":
+		// ClickHouse rounds toward zero with `truncate`, and its second argument is optional.
+		if len(args) == 1 {
+			return "truncate(" + args[0] + ")", true
+		}
+		if len(args) == 2 {
+			return "truncate(" + args[0] + ", " + args[1] + ")", true
+		}
+		return "", false
 	case "count_distinct":
 		if len(args) != 1 {
 			return "", false

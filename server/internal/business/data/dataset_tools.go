@@ -314,6 +314,7 @@ What that statement is not, and each of these is refused rather than guessed at:
   count() / count(value), count_distinct(value), substr(text, number, number),
   upper(text), lower(text), trim(text), length(text), concat(text,...),
   coalesce(value,value,...) (matching types, at least two), abs(number), round(number,number),
+  floor(number), ceil(number), trunc(number[, number]),
   now(), date_trunc(grain, time), date_add(grain, number, time), date_sub(grain, number, time),
   date_diff(grain, time, time), to_date(time), at_time_zone(zone, time),
   element_at(map, key), map_size(map), map_keys(map).
