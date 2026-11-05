@@ -7,6 +7,7 @@ import {
   DashboardIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  ConnectorIcon,
   KeyIcon,
   NotePenIcon,
   SchemaIcon,
@@ -49,7 +50,7 @@ interface ShellValue {
 
 const ShellContext = createContext<ShellValue | null>(null)
 
-type Section = 'chat' | 'docs' | 'dashboards' | 'presets' | 'datasets' | 'agents' | 'members'
+type Section = 'chat' | 'docs' | 'dashboards' | 'presets' | 'datasets' | 'agents' | 'members' | 'connectors'
 
 export function useShell(): ShellValue {
   const value = useContext(ShellContext)
@@ -143,9 +144,11 @@ export function Shell() {
           ? 'agents'
           : at('/datasets')
             ? 'datasets'
-            : 'chat'
+            : at('/connectors')
+              ? 'connectors'
+              : 'chat'
 
-  // The same six everywhere, plus the one only a group has: who else is here.
+  // Connectors run with their owner's permissions and therefore live in personal space only.
   const sections: Array<{ path: string; section: Section; label: string; icon: ReactNode }> = [
     { path: '', section: 'chat', label: t('nav.workbench'), icon: <WorkbenchIcon size={18} /> },
     { path: '/doc', section: 'docs', label: t('docs.title'), icon: <NotePenIcon size={18} /> },
@@ -154,7 +157,7 @@ export function Shell() {
     { path: '/datasets', section: 'datasets', label: t('nav.datasets'), icon: <SchemaIcon size={18} /> },
     { path: '/agents', section: 'agents', label: t('agents.title'), icon: <RobotIcon size={18} /> },
     ...(space.personal
-      ? []
+      ? [{ path: '/connectors', section: 'connectors' as Section, label: t('connector.title'), icon: <ConnectorIcon size={18} /> }]
       : [
           {
             path: '/members',

@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useParams } from 'react-router-dom'
 import { useAuth } from '@console/state/auth'
 import { FirstPasswordPage } from './pages/FirstPassword'
 import { LoginPage } from './pages/Login'
@@ -12,7 +12,8 @@ import { ExplorePage } from './pages/dashboards/ExplorePage'
 import { AgentsPage } from './pages/agents/AgentsPage'
 import { AgentEntry } from './pages/agents/AgentEntry'
 import { MembersPage } from './pages/members/MembersPage'
-import { LegacyRedirect, SpaceHome, SpaceProvider, rememberedSpace } from './state/space'
+import { ConnectorsPage } from './pages/connectors/ConnectorsPage'
+import { LegacyRedirect, SpaceHome, SpaceProvider, rememberedSpace, useSpace } from './state/space'
 
 // Every address names a space first: `/s/me/...` is the person's own, `/s/<groupId>/...` is that
 // group's. Which space you are in is not a filter on a page — it is what the page is, so it lives in
@@ -21,6 +22,14 @@ import { LegacyRedirect, SpaceHome, SpaceProvider, rememberedSpace } from './sta
 // The sections are routes, not flags: the shell draws the rail once and each address says which
 // page fills the column beside it. A seventh section is a new route and a new icon, and nothing in
 // the shell learns about it.
+function PersonalConnectorsPage() {
+  const space = useSpace()
+  const { connectorId } = useParams()
+  return space.personal
+    ? <ConnectorsPage />
+    : <Navigate to={`/s/me/connectors${connectorId ? `/${encodeURIComponent(connectorId)}` : ''}`} replace />
+}
+
 export function App() {
   const { user, ready, config } = useAuth()
 
@@ -74,6 +83,9 @@ export function App() {
           <Route path="agents/:agentId" element={<AgentsPage />} />
           {/* An agent's own address: open it and you are back in the last thread with it. */}
           <Route path="a/:agentId" element={<AgentEntry />} />
+          {/* Connectors belong to the signed-in owner, not the current group space. */}
+          <Route path="connectors" element={<PersonalConnectorsPage />} />
+          <Route path="connectors/:connectorId" element={<PersonalConnectorsPage />} />
           {/* Inside a space that exists, an unknown section is the space's front page. */}
           <Route path="*" element={<SpaceHome />} />
         </Route>

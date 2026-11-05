@@ -958,6 +958,45 @@ export interface DatasetShape {
   measures: DatasetMeasureShape[]
 }
 
+export interface ConnectorInput {
+  category: 'im'
+  kind: 'wecom' | 'wecom_webhook' | 'custom_webhook'
+  name: string
+  enabled: boolean
+  im: IMConnectorSettings
+  secret: string
+  webhookUrl: string
+  headers?: Record<string, string>
+}
+
+export interface IMConnectorSettings {
+  botId: string
+  agentId: string
+  allowedUsers: string[]
+  allowedChats: string[]
+  mentionName: string
+}
+
+export interface ConnectorDestination {
+  chatType: 'single' | 'group'
+  chatId: string
+  lastSeenAt: string
+}
+
+export interface Connector {
+  id: string
+  ownerId: string
+  category: 'im'
+  kind: ConnectorInput['kind']
+  name: string
+  enabled: boolean
+  status: 'disconnected' | 'connecting' | 'connected' | 'ready' | 'error'
+  lastError: string
+  createdAt: string
+  updatedAt: string
+  im?: IMConnectorSettings & { secretHint: string }
+}
+
 /** One field of a change in the audit trail, before and after, as they were. */
 export interface AuditChange {
   field: string
