@@ -660,8 +660,14 @@ export const api = {
   deleteAgent: (id: string, version: number) =>
     request<void>(`/agents/${id}${toQuery({ version })}`, { method: 'DELETE' }),
 
-  // The thread copies the agent's configuration here, on the server: the page cannot be the
-  // place that decides what a thread was made from.
+  /** The last thread this reader had with the agent, empty when there is none. */
+  latestAgentConversation: (id: string) =>
+    request<{ conversationId: string }>(
+      `/conversations/latest?agentId=${encodeURIComponent(id)}`,
+    ),
+
+  // The thread copies the agent's configuration on the server: the page cannot be the place that
+  // decides what a thread was made from.
   startAgentConversation: (id: string) =>
     request<{ conversation: Conversation }>(`/agents/${id}/conversations`, { method: 'POST' }),
 

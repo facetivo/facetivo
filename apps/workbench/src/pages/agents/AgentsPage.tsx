@@ -69,9 +69,15 @@ export function AgentsPage() {
               if (creating) navigation.afterSave(space.href(`/agents/${agent.id}`), { replace: true })
             }}
             onDeleted={() => { setDirty(false); navigation.afterSave(listHref) }}
-            onStartChat={(conversationId) => {
+            onStartChat={(conversationId, groupId) => {
               setDirty(false)
-              navigation.afterSave(space.href(`/c/${conversationId}`))
+              // The thread belongs to the agent's space, not to the one it was opened from: going
+              // to the current space would land on a page whose list does not hold it.
+              const href =
+                groupId && groupId !== space.key
+                  ? `/s/${groupId}/c/${conversationId}`
+                  : space.href(`/c/${conversationId}`)
+              navigation.afterSave(href)
             }}
             onBack={showList}
           />

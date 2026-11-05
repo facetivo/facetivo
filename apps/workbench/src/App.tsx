@@ -10,6 +10,7 @@ import { DatasetsPage } from './pages/datasets/DatasetsPage'
 import { DashboardPage } from './pages/dashboards/DashboardPage'
 import { ExplorePage } from './pages/dashboards/ExplorePage'
 import { AgentsPage } from './pages/agents/AgentsPage'
+import { AgentEntry } from './pages/agents/AgentEntry'
 import { MembersPage } from './pages/members/MembersPage'
 import { LegacyRedirect, SpaceHome, SpaceProvider, rememberedSpace } from './state/space'
 
@@ -71,6 +72,8 @@ export function App() {
           {/* `agents/new` is a value of the same parameter, not a route of its own: an address
               without a parameter hands the page no `agentId`, and the page then draws the list. */}
           <Route path="agents/:agentId" element={<AgentsPage />} />
+          {/* An agent's own address: open it and you are back in the last thread with it. */}
+          <Route path="a/:agentId" element={<AgentEntry />} />
           {/* Inside a space that exists, an unknown section is the space's front page. */}
           <Route path="*" element={<SpaceHome />} />
         </Route>

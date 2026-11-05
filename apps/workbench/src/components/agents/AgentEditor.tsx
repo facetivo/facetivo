@@ -83,7 +83,7 @@ interface Props {
   onDirtyChange: (dirty: boolean) => void
   onSaved: (agent: Agent) => void
   onDeleted: () => void
-  onStartChat: (conversationId: string) => void
+  onStartChat: (conversationId: string, groupId?: string) => void
   /** The way out of a page that could not be opened: the list this agent was chosen from. */
   onBack: () => void
   /** The page's title row, where this editor is one surface of a page rather than the page. */
@@ -454,11 +454,18 @@ export default function AgentEditor({
     },
   })
 
+  // Opening an agent's chat continues the last thread with it: a new one is made only when there is
+  // nothing to continue, which is the same rule its address follows.
   const start = useMutation({
-    mutationFn: () => api.startAgentConversation(agentId!),
-    onSuccess: (result) => {
+    mutationFn: async () => {
+      const { conversationId } = await api.latestAgentConversation(agentId!)
+      if (conversationId) return { id: conversationId, groupId: agent?.groupId }
+      const result = await api.startAgentConversation(agentId!)
+      return { id: result.conversation.id, groupId: result.conversation.groupId }
+    },
+    onSuccess: ({ id, groupId }) => {
       queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      onStartChat(result.conversation.id)
+      onStartChat(id, groupId)
     },
     onError: (failure) => push('error', t('agents.startChat'), errorText(failure)),
   })

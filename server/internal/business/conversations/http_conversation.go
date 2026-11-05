@@ -15,6 +15,16 @@ type Handler struct {
 
 func NewHandler(service *Service) *Handler { return &Handler{service: service} }
 
+func (h *Handler) LatestForAgent(w http.ResponseWriter, r *http.Request) {
+	id, err := h.service.LatestForAgent(r.Context(), httpx.Actor(r.Context()),
+		r.URL.Query().Get("agentId"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"conversationId": id})
+}
+
 func (h *Handler) ListConversations(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	limit, _ := strconv.Atoi(query.Get("limit"))

@@ -138,6 +138,15 @@ const (
 	maxPageSize     = 100
 )
 
+// LatestForAgent is the thread an agent's address opens on: the last one this reader had with it,
+// or empty when they have not talked to it yet.
+func (s *Service) LatestForAgent(ctx context.Context, actor *domain.User, agentID string) (string, error) {
+	if actor == nil || strings.TrimSpace(agentID) == "" {
+		return "", nil
+	}
+	return s.repo.LatestForAgent(ctx, agentID, actor.ID)
+}
+
 // `groupID` is the space the page is looking at: empty for the person's own, a group for a
 // conversation started inside one.
 func (s *Service) List(ctx context.Context, actor *domain.User, cursor, groupID string,
@@ -198,12 +207,18 @@ func (s *Service) Create(ctx context.Context, actor *domain.User, in CreateConve
 		if err != nil {
 			return nil, err
 		}
+		if scope := strings.TrimSpace(in.GroupID); scope != "" && scope != agent.GroupID {
+			return nil, httpx.ValidationError(map[string]string{
+				"groupId": "A thread with an agent works in the agent's own space.",
+			})
+		}
 		agentName := domain.LocalizedText(agent.Name, agent.DefaultLocale, locale)
 		if title == "" {
 			title = agentName
 		}
 		write = ConversationWrite{
-			GroupID:            write.GroupID,
+			// The agent's home is the scope; there is no other one this thread could have.
+			GroupID:            agent.GroupID,
 			Title:              title,
 			ProviderID:         agent.Provider,
 			ModelID:            agent.ModelID,
