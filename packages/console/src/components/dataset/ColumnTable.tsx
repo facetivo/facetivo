@@ -5,6 +5,7 @@ import type { MessageKey } from '@console/i18n'
 import type { Locale } from '@console/i18n/locales'
 import type { DatasetColumn } from '@console/types'
 import { ContentLanguageTabs } from './ContentLanguageTabs'
+import { nameProblem, timeProblem } from '../../lib/validation'
 
 // The twelve kinds a column may be. A physical column's is read from the engine and shown; a
 // calculated one is picked here, because an expression has no catalogue to be read from and the
@@ -180,6 +181,12 @@ export function ColumnTable({
             <tbody>
               {columns.map((column, index) => {
                 const impliedTime = isMomentType(column.dataType)
+                const timeIssue = timeProblem(column)
+                const nameIssue = column.derived && column.name.trim()
+                  ? nameProblem(column.name, columns.some(
+                      (other) => other !== column && other.name.trim().toLowerCase() === column.name.trim().toLowerCase(),
+                    ))
+                  : ''
                 return [
                   <tr key={index} data-open={expanded === index}>
                     <td>
@@ -195,10 +202,11 @@ export function ColumnTable({
                         </button>
                         {column.derived ? (
                           <input
-                            className="cell-input"
+                            className={`cell-input${nameIssue ? ' cell-input-invalid' : ''}`}
                             autoFocus={!column.name && index === columns.length - 1}
                             value={column.name}
                             placeholder="column"
+                            title={nameIssue ? t(nameIssue) : undefined}
                             onChange={(event) => onChange(index, { name: event.target.value })}
                             spellCheck={false}
                           />
@@ -506,6 +514,7 @@ export function ColumnTable({
                                   <Field
                                     label={t('datasets.timeLayout')}
                                     htmlFor={`layout-${index}`}
+                                    error={timeIssue ? t(timeIssue) : undefined}
                                   >
                                     <Input
                                       id={`layout-${index}`}

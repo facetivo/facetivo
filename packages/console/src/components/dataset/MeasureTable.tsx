@@ -1,8 +1,9 @@
 import { ChevronRightIcon, PlusIcon, TrashIcon } from '@console/components/icons'
-import { Field, IconButton, Input } from '@console/components/ui'
+import { Field, IconButton, Input, cn } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import type { Locale } from '@console/i18n/locales'
 import type { DatasetMeasure } from '@console/types'
+import { expressionProblem, nameProblem } from '../../lib/validation'
 import { ContentLanguageTabs } from './ContentLanguageTabs'
 
 /**
@@ -55,7 +56,15 @@ export function MeasureTable({
               </tr>
             ) : null}
 
-            {measures.map((measure, index) => [
+            {measures.map((measure, index) => {
+              // A problem is only shown once there is something to be wrong about: a row somebody
+              // just added is empty on purpose, and marking it red would be scolding them for
+              // starting. Format problems appear as they are typed.
+              const nameIssue = measure.name.trim() ? nameProblem(measure.name, measures.some(
+                (other) => other !== measure && other.name.trim().toLowerCase() === measure.name.trim().toLowerCase(),
+              )) : ''
+              const expressionIssue = measure.expression.trim() ? expressionProblem(measure.expression) : ''
+              return [
               <tr key={index} data-open={expanded === index}>
                 <td>
                   <div className="cell-row">
@@ -69,23 +78,27 @@ export function MeasureTable({
                       <ChevronRightIcon size={13} />
                     </button>
                     <input
-                      className="cell-input"
+                      className={cn('cell-input', nameIssue && 'cell-input-invalid')}
                       autoFocus={!measure.name && index === measures.length - 1}
                       value={measure.name}
                       placeholder="revenue"
+                      title={nameIssue ? t(nameIssue) : undefined}
                       onChange={(event) => onChange(index, { name: event.target.value })}
                       spellCheck={false}
                     />
                   </div>
+                  {nameIssue ? <p className="cell-error">{t(nameIssue)}</p> : null}
                 </td>
                 <td>
                   <input
-                    className="cell-input mono"
+                    className={cn('cell-input mono', expressionIssue && 'cell-input-invalid')}
                     value={measure.expression}
                     placeholder="SUM(amount)"
+                    title={expressionIssue ? t(expressionIssue) : undefined}
                     onChange={(event) => onChange(index, { expression: event.target.value })}
                     spellCheck={false}
                   />
+                  {expressionIssue ? <p className="cell-error">{t(expressionIssue)}</p> : null}
                 </td>
                 <td className="col-action">
                   <IconButton label={t('datasets.remove')} onClick={() => onRemove(index)}>
@@ -174,7 +187,7 @@ export function MeasureTable({
                   </td>
                 </tr>
               ) : null,
-            ])}
+            ]})}
 
             <tr>
               <td colSpan={3} className="table-add-cell">

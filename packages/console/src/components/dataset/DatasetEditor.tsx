@@ -2,6 +2,7 @@ import { PlusIcon } from '@console/components/icons'
 import { Button, Field, IconButton, Input, Modal, Select, Tabs, Toggle } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { DatasetImportSection, mergeColumns } from './DatasetPort'
+import { expressionProblem, nameProblem, slugProblem, timeProblem } from '../../lib/validation'
 import type { DatasetFile, MergeMode } from './DatasetPort'
 import { catalogs, isLocale, locales, type Locale } from '@console/i18n/locales'
 import { ApiError, api } from '@console/lib/api'
@@ -49,6 +50,14 @@ const loadEditor = () => (editorReady ??= import('../../lib/monaco'))
  * read down a column at a glance. What does not fit in a row (the query, which can be pages long)
  * opens in a drawer instead of stretching the form around it.
  */
+// A time column says how it is stored: that is what every filter on it is written in. The dropdown
+// shows "layout" for a column that has not said yet, so it is written down when the column enters the
+// form — a chooser that displays a value it has not stored is showing something untrue.
+function withTimeKind<T extends DatasetColumn & { derived?: boolean }>(column: T): T {
+  if (!column.temporal || column.format?.kind) return column
+  return { ...column, format: { ...column.format, kind: 'layout' } }
+}
+
 export function DatasetEditor({
   open,
   dataset,
@@ -172,7 +181,7 @@ export function DatasetEditor({
   // columns is not a statement that the other ten are gone.
   const applyFile = (file: DatasetFile, mode: MergeMode) => {
     const merged = mergeColumns(columns, file.dataset.columns, mode)
-    setColumns(merged.columns)
+    setColumns(merged.columns.map(withTimeKind))
     // A file without measures says nothing about them; clearing this row's would be an inference
     // the file did not make, and the one thing nobody expects an import to do.
     if (file.dataset.measures.length > 0) setMeasures(file.dataset.measures)
@@ -246,7 +255,7 @@ export function DatasetEditor({
     setAnswerTtl(full?.answerTtlSeconds ? String(full.answerTtlSeconds) : '')
     setRefresh(full?.refreshSeconds ? String(full.refreshSeconds) : '')
     setGroup(full?.groupId ?? homeProp ?? '')
-    setColumns((full?.columns ?? []).map((column) => ({
+    setColumns((full?.columns ?? []).map((column) => withTimeKind({
       ...column,
       joinable: column.joinable ?? false,
       derived: Boolean(column.expression),
@@ -288,11 +297,40 @@ export function DatasetEditor({
 
   const columnCount = columns.length
 
+  // Whatever makes a column a time — ticking it, reading it from the source — also decides how it is
+  // stored, so the default encoding is recorded at that moment rather than left for the save to guess.
   const updateColumn = (index: number, patch: Partial<DatasetColumn>) => {
     setColumns((current) =>
-      current.map((column, at) => (at === index ? { ...column, ...patch } : column)),
+      current.map((column, at) => (at === index ? withTimeKind({ ...column, ...patch }) : column)),
     )
   }
+
+  // The same rules the server checks, asked here so the button says "not yet" instead of the dialog
+  // saying "no" after a round trip. The server still decides; this only stops an obvious mistake.
+  const blocking = (() => {
+    if (slugProblem(slug)) return true
+    const names = new Map<string, number>()
+    for (const column of columns) {
+      const key = column.name.trim().toLowerCase()
+      if (key) names.set(key, (names.get(key) ?? 0) + 1)
+    }
+    for (const column of columns) {
+      const key = column.name.trim().toLowerCase()
+      if (column.derived && nameProblem(column.name, (names.get(key) ?? 0) > 1)) return true
+      if (timeProblem(column)) return true
+    }
+    const measureNames = new Map<string, number>()
+    for (const measure of measures) {
+      const key = measure.name.trim().toLowerCase()
+      if (key) measureNames.set(key, (measureNames.get(key) ?? 0) + 1)
+    }
+    for (const measure of measures) {
+      const key = measure.name.trim().toLowerCase()
+      if (nameProblem(measure.name, (measureNames.get(key) ?? 0) > 1)) return true
+      if (expressionProblem(measure.expression)) return true
+    }
+    return false
+  })()
 
   const updateMeasure = (index: number, patch: Partial<DatasetMeasure>) => {
     setMeasures((current) =>
@@ -347,7 +385,7 @@ export function DatasetEditor({
         const added = result.columns
           .filter((read) => !current.some((column) => column.name === read.name))
           .map((read) => ({ ...read, joinable: read.joinable ?? false, derived: false }))
-        return [...merged, ...added]
+        return [...merged, ...added].map(withTimeKind)
       })
     } catch (err) {
       setError(errorText(err))
@@ -462,7 +500,7 @@ export function DatasetEditor({
             <Button variant="ghost" onClick={onClose} disabled={saving}>
               {t('common.cancel')}
             </Button>
-            <Button variant="primary" loading={saving} disabled={!canWrite} onClick={() => save()}>
+            <Button variant="primary" loading={saving} disabled={!canWrite || blocking} onClick={() => save()}>
               {dataset ? t('common.saveChanges') : t('datasets.new')}
             </Button>
           </>
@@ -790,6 +828,12 @@ export function DatasetEditor({
           ) : null}
 
           {tab === 'columns' ? (
+            <>
+              {fields.columns ? (
+                <p className="form-warning" role="alert">
+                  {fields.columns}
+                </p>
+              ) : null}
             <ColumnTable
               columns={columns}
               expanded={expanded}
@@ -827,6 +871,7 @@ export function DatasetEditor({
                 setColumns((current) => current.filter((_, at) => at !== index))
               }
             />
+            </>
           ) : null}
 
           {tab === 'measures' ? (
