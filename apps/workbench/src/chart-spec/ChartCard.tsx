@@ -10,7 +10,7 @@ import { Number as NumberView } from './Number'
 import { Table } from './Table'
 import type { ChartPanel, ChartViz } from './spec'
 import type { Drawn, DrawnSeries, Slice, TreeNode } from './option'
-import { pickText } from './text'
+import { fieldLabelsOf, pickLanguage, pickText, type Localized } from './text'
 
 // The charting library arrives with the first chart and not before. A conversation is mostly
 // text, and a table and a single number are drawn by this app rather than by a library.
@@ -90,6 +90,23 @@ export default function ChartCard({
     retry: false,
     refetchOnWindowFocus: false,
   })
+
+  // The answer carries keys, not names. A declaration says what each field is called in the
+  // reader's language, so the dataset this panel named is asked for its shape — the same query
+  // the dashboard and the panel editor already made, whose cached answer this one shares.
+  const datasetSlug = panel.dataset?.trim() ?? ''
+  const shapeQuery = useQuery({
+    queryKey: ['dataset-shape', datasetSlug],
+    queryFn: () => api.datasetShape(datasetSlug),
+    enabled: Boolean(datasetSlug),
+    staleTime: Infinity,
+    retry: false,
+  })
+  const fieldLabels = useMemo(
+    () => fieldLabelsOf(shapeQuery.data?.dataset, panel.question),
+    [shapeQuery.data?.dataset, panel.question],
+  )
+  const fieldLocale = shapeQuery.data?.dataset.defaultLocale
 
   // Reported upwards rather than drawn here: the card's header is somebody else's row.
   const chrome = useMemo<ChartChrome | null>(
@@ -186,7 +203,14 @@ export default function ChartCard({
         <p className="wb-chart-note wb-chart-bad">{reason(answer.error)}</p>
       ) : null}
       {answer.data ? (
-        <Body panel={panel} answer={answer.data} locale={locale} onPick={onPick} />
+        <Body
+          panel={panel}
+          answer={answer.data}
+          locale={locale}
+          fieldLabels={fieldLabels}
+          fieldLocale={fieldLocale}
+          onPick={onPick}
+        />
       ) : null}
       {/* Said only when it is true: a drawing that is not the whole answer has to say so, or it
           is read as the whole answer. */}
@@ -215,11 +239,15 @@ function Body({
   panel,
   answer,
   locale,
+  fieldLabels,
+  fieldLocale,
   onPick,
 }: {
   panel: ChartPanel
   answer: DatasetAnswer
   locale: string
+  fieldLabels: Record<string, Localized>
+  fieldLocale?: string
   onPick?: (label: string) => void
 }) {
   const { t } = useI18n()
@@ -227,8 +255,8 @@ function Body({
 
   // What each column is called, before what is drawn: a series is named by its header.
   const headers = useMemo(
-    () => headersOf(answer.columns, panel, locale),
-    [answer.columns, panel, locale],
+    () => headersOf(answer.columns, panel, locale, fieldLabels, fieldLocale),
+    [answer.columns, panel, locale, fieldLabels, fieldLocale],
   )
   // Reading the answer is the only work here worth keeping, and the answer does not change
   // while a reply is still arriving — so a token of the sentence after the fence does not redraw
@@ -292,15 +320,30 @@ function Body({
 /**
  * What to print over each column of the answer.
  *
- * Two places, in order of how close each one is to this drawing: the panel's own labels, then the
- * name the statement gave the column. The last is not a failure — `revenue` is a perfectly readable
- * header — it is what the answer is carried under, which is the only thing left once a panel has
- * said nothing.
+ * Two sources of a name, in order of how close each one is to this drawing: the panel's own
+ * label and the display name the dataset declares for that field. Language comes before source:
+ * a name in the reader's language wins, then the same name in another language (the declared
+ * default first, then whichever was written), and only then the machine name the answer carries.
+ * A field nobody wrote a display name for is printed as it is.
  */
-function headersOf(columns: string[], panel: ChartPanel, locale: string): string[] {
-  return columns.map(
-    (key) => pickText(panel.labels?.[key], locale, panel.defaultLocale) ?? key,
-  )
+function headersOf(
+  columns: string[],
+  panel: ChartPanel,
+  locale: string,
+  fieldLabels: Record<string, Localized>,
+  fieldLocale?: string,
+): string[] {
+  return columns.map((key) => {
+    const own = panel.labels?.[key]
+    const declared = fieldLabels[key]
+    return (
+      pickLanguage(own, locale) ??
+      pickLanguage(declared, locale) ??
+      pickText(own, locale, panel.defaultLocale) ??
+      pickText(declared, locale, fieldLocale) ??
+      key
+    )
+  })
 }
 
 /** What reading an answer produced, or why it could not produce anything. */
