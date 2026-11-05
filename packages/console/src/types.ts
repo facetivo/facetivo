@@ -994,7 +994,57 @@ export interface Connector {
   lastError: string
   createdAt: string
   updatedAt: string
-  im?: IMConnectorSettings & { secretHint: string }
+  im?: IMConnectorSettings & { secretHint: string; webhookUrl: string; webhookHeaders: Record<string, string> }
+}
+
+export type ScheduledTaskChat = 'single' | 'group' | 'webhook'
+
+export interface ScheduledTask {
+  id: string
+  ownerId: string
+  name: string
+  prompt: string
+  agentId: string
+  notifyConnectorId: string
+  notifyChatType: ScheduledTaskChat
+  notifyChatId: string
+  timezone: string
+  hour: number
+  minute: number
+  weekdays: number[]
+  cronExpression: string
+  enabled: boolean
+  nextRunAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ScheduledTaskInput {
+  name: string
+  prompt: string
+  agentId: string
+  notifyConnectorId: string
+  notifyChatType: ScheduledTaskChat
+  notifyChatId: string
+  timezone: string
+  hour: number
+  minute: number
+  weekdays: number[]
+  cronExpression: string
+  enabled: boolean
+}
+
+export interface ScheduledTaskRun {
+  id: string
+  taskId: string
+  scheduledFor: string
+  status: 'running' | 'completed' | 'failed'
+  conversationId: string
+  result: string
+  error: string
+  deliveryStatus: 'none' | 'pending' | 'sending' | 'sent' | 'failed'
+  startedAt: string
+  finishedAt: string | null
 }
 
 /** One field of a change in the audit trail, before and after, as they were. */

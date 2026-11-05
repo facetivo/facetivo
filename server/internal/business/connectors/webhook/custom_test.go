@@ -53,27 +53,6 @@ func TestCustomWebhookHeaders(t *testing.T) {
 	}
 }
 
-func TestCustomWebhookCredentialChange(t *testing.T) {
-	original := Credential{URL: "https://one.example.com/hook", Headers: map[string]string{"Authorization": "Bearer old"}}
-	if err := UpdateCredential(&original, "https://two.example.com/hook", nil); err == nil {
-		t.Fatal("URL change carried old Authorization header")
-	}
-	if original.URL != "https://one.example.com/hook" {
-		t.Fatal("failed update modified URL")
-	}
-	clear := map[string]string{}
-	if err := UpdateCredential(&original, "https://two.example.com/hook", &clear); err != nil || original.URL != "https://two.example.com/hook" || len(original.Headers) != 0 {
-		t.Fatalf("explicit clear failed: %+v, err=%v", original, err)
-	}
-	old := map[string]string{"Authorization": "Bearer new"}
-	if err := UpdateCredential(&original, "", &old); err != nil {
-		t.Fatal(err)
-	}
-	if err := UpdateCredential(&original, "", nil); err != nil || original.Headers["Authorization"] != "Bearer new" {
-		t.Fatal("keeping existing URL should keep headers")
-	}
-}
-
 func TestCustomWebhookPOSTAndErrorPrivacy(t *testing.T) {
 	secret := "test-secret-only"
 	status := http.StatusAccepted

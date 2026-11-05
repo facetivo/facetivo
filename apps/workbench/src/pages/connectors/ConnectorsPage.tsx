@@ -54,12 +54,12 @@ export function ConnectorsPage() {
     setDraft(current ? { category: current.category, kind: current.kind, name: current.name, enabled: current.enabled,
       im: current.im ? { botId: current.im.botId, agentId: current.im.agentId, allowedUsers: current.im.allowedUsers,
         allowedChats: current.im.allowedChats, mentionName: current.im.mentionName } : blankIM(),
-      secret: '', webhookUrl: '' } : blank())
+      secret: '', webhookUrl: current?.im?.webhookUrl ?? '' } : blank())
     setChannelId(current ? channels.find((channel) => channel.kinds.includes(current.kind))?.id ?? null : null)
     setSelectedKind(current?.kind ?? null)
     setGroupExpanded(!!current?.im && (!!current.im.mentionName || current.im.allowedChats.length > 0))
     setUsersText((current?.im?.allowedUsers ?? []).join('\n'))
-    setHeadersText('')
+    setHeadersText(current?.im?.webhookHeaders ? JSON.stringify(current.im.webhookHeaders, null, 2) : '')
     setError('')
   }, [current?.id, current?.updatedAt, connectorId])
   const patch = <K extends keyof ConnectorInput>(key: K, value: ConnectorInput[K]) =>
@@ -89,8 +89,8 @@ export function ConnectorsPage() {
     event.preventDefault(); setSaving(true); setError('')
     const payload = { ...draft, im: { ...draft.im, allowedUsers: usersText.split(/[\s,，]+/).map((v) => v.trim()).filter(Boolean) } }
     try {
-      if (draft.kind === 'custom_webhook' && headersText.trim()) {
-        const parsed: unknown = JSON.parse(headersText)
+      if (draft.kind === 'custom_webhook') {
+        const parsed: unknown = JSON.parse(headersText.trim() || '{}')
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
           !Object.values(parsed).every((v) => typeof v === 'string')) {
           throw new Error(t('connector.customHeadersError'))
@@ -199,15 +199,15 @@ export function ConnectorsPage() {
               </div>
             </div>
           </> : draft.kind === 'wecom_webhook' ? <>
-            <Field label={t('connector.webhookUrl')} htmlFor="connector-webhook-url" hint={current ? t('connector.webhookKeep') : undefined}>
-              <Input id="connector-webhook-url" type="password" required={!current} value={draft.webhookUrl} onChange={(e) => patch('webhookUrl', e.target.value)}
-                autoComplete="new-password" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…" /></Field>
+            <Field label={t('connector.webhookUrl')} htmlFor="connector-webhook-url">
+              <Input id="connector-webhook-url" type="text" required value={draft.webhookUrl} onChange={(e) => patch('webhookUrl', e.target.value)}
+                placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…" /></Field>
             <a className="automation-link" href="https://open.work.weixin.qq.com/help2/pc/14931" target="_blank" rel="noopener noreferrer">{t('connector.webhookDocs')}</a>
           </> : <>
-            <Field label={t('connector.customUrl')} htmlFor="connector-custom-url" hint={current ? t('connector.customUrlKeep') : t('connector.customUrlHint')}>
-              <Input id="connector-custom-url" type="password" required={!current} maxLength={2048} value={draft.webhookUrl}
-                onChange={(e) => patch('webhookUrl', e.target.value)} autoComplete="new-password" placeholder="https://hooks.example.com/facetivo" /></Field>
-            <Field label={t('connector.customHeaders')} htmlFor="connector-custom-headers" hint={current ? t('connector.customHeadersKeep') : undefined}>
+            <Field label={t('connector.customUrl')} htmlFor="connector-custom-url" hint={t('connector.customUrlHint')}>
+              <Input id="connector-custom-url" type="text" required maxLength={2048} value={draft.webhookUrl}
+                onChange={(e) => patch('webhookUrl', e.target.value)} placeholder="https://hooks.example.com/facetivo" /></Field>
+            <Field label={t('connector.customHeaders')} htmlFor="connector-custom-headers">
               <textarea id="connector-custom-headers" className="input automation-textarea" rows={2} spellCheck={false}
                 value={headersText} onChange={(e) => setHeadersText(e.target.value)} placeholder='{"Authorization":"Bearer …"}' /></Field>
           </>}

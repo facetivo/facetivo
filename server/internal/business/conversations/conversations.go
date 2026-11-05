@@ -168,6 +168,14 @@ func (s *Service) List(ctx context.Context, actor *domain.User, cursor, groupID 
 	return items, next, nil
 }
 
+// DisableAsks keeps unattended message channels from waiting for a browser interaction.
+func (s *Service) DisableAsks(ctx context.Context, actor *domain.User, id string) error {
+	if _, err := s.Get(ctx, actor, id); err != nil {
+		return err
+	}
+	return s.repo.DisableConversationAsks(ctx, id, actor.ID)
+}
+
 func (s *Service) Get(ctx context.Context, actor *domain.User, id string) (*domain.Conversation, error) {
 	item, err := s.repo.GetConversation(ctx, id)
 	if errors.Is(err, platformdb.ErrNotFound) {

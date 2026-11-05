@@ -48,6 +48,9 @@ import type {
   Connector,
   ConnectorInput,
   ConnectorDestination,
+  ScheduledTask,
+  ScheduledTaskInput,
+  ScheduledTaskRun,
   Preset,
   PresetAssembly,
   PresetPayload,
@@ -653,6 +656,17 @@ export const api = {
   updateConnector: (id: string, payload: ConnectorInput) =>
     request<{ connector: Connector }>(`/connectors/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteConnector: (id: string) => request<void>(`/connectors/${id}`, { method: 'DELETE' }),
+
+  listScheduledTasks: () => request<{ items: ScheduledTask[] }>('/scheduled-tasks'),
+  createScheduledTask: (payload: ScheduledTaskInput) =>
+    request<{ task: ScheduledTask }>('/scheduled-tasks', { method: 'POST', body: JSON.stringify(payload) }),
+  updateScheduledTask: (id: string, payload: ScheduledTaskInput) =>
+    request<{ task: ScheduledTask }>(`/scheduled-tasks/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteScheduledTask: (id: string) => request<void>(`/scheduled-tasks/${id}`, { method: 'DELETE' }),
+  listScheduledTaskRuns: (id: string) =>
+    request<{ items: ScheduledTaskRun[] }>(`/scheduled-tasks/${id}/runs`),
+  runScheduledTaskNow: (id: string) =>
+    request<{ run: ScheduledTaskRun }>(`/scheduled-tasks/${id}/run`, { method: 'POST' }),
 
   // A saved way of working. The tool catalogue comes from the registry rather than a table kept
   // in this page: a page's copy of what a tool does would be somebody else's knowledge, and the

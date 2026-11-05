@@ -100,19 +100,6 @@ func ValidHeaders(headers map[string]string) bool {
 	return true
 }
 
-func UpdateCredential(credential *Credential, newURL string, headers *map[string]string) error {
-	if newURL != "" {
-		if credential.URL != "" && newURL != credential.URL && headers == nil && len(credential.Headers) > 0 {
-			return errors.New("changing the URL requires explicitly setting or clearing existing headers")
-		}
-		credential.URL = newURL
-	}
-	if headers != nil {
-		credential.Headers = *headers
-	}
-	return nil
-}
-
 // DNS resolution is pinned to the dial attempt; no system proxy or redirect can
 // bypass the public-IP check. TLS still authenticates the original hostname.
 func NewClient() *http.Client {

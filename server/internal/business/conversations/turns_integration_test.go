@@ -228,3 +228,25 @@ func TestTurnPostgresExecutorOutlivesSubmitContext(t *testing.T) {
 		}
 	}
 }
+
+func TestTurnPostgresUnattendedReply(t *testing.T) {
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Bot answer\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer mock.Close()
+	s, _, user, conversation := serviceTurnFixture(t, mock.URL)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.DisableAsks(ctx, user, conversation.ID); err != nil {
+		t.Fatal(err)
+	}
+	process, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); s.RunExecutor(process) }()
+	defer func() { stop(); <-done }()
+	answer, err := s.RunUnattended(ctx, user, conversation.ID, "Hello", "zh")
+	if err != nil || answer != "Bot answer" {
+		t.Fatalf("unattended reply = %q, error = %v", answer, err)
+	}
+}

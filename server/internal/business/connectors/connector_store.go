@@ -12,15 +12,17 @@ import (
 )
 
 const connectorColumns = `c.id::text,c.owner_id::text,c.category,c.kind,c.name,c.enabled,c.status,c.last_error,c.created_at,c.updated_at,
- COALESCE(im.bot_id,''),COALESCE(im.secret_hint,''),COALESCE(im.agent_id::text,''),COALESCE(im.allowed_users,'[]'),COALESCE(im.allowed_chats,'[]'),COALESCE(im.mention_name,'')`
+ COALESCE(im.bot_id,''),COALESCE(im.secret_hint,''),COALESCE(im.agent_id::text,''),COALESCE(im.allowed_users,'[]'),COALESCE(im.allowed_chats,'[]'),COALESCE(im.mention_name,''),
+ COALESCE(im.webhook_url,''),COALESCE(im.webhook_headers,'{}')`
 const connectorTable = ` FROM connectors c LEFT JOIN im_connectors im ON im.connector_id=c.id AND im.owner_id=c.owner_id`
 
 func scanConnector(row interface{ Scan(...any) error }) (*domain.Connector, error) {
 	var c domain.Connector
 	var im domain.IMConnector
-	var users, chats []byte
+	var users, chats, headers []byte
 	err := row.Scan(&c.ID, &c.OwnerID, &c.Category, &c.Kind, &c.Name, &c.Enabled, &c.Status, &c.LastError, &c.CreatedAt, &c.UpdatedAt,
-		&im.BotID, &im.SecretHint, &im.AgentID, &users, &chats, &im.MentionName)
+		&im.BotID, &im.SecretHint, &im.AgentID, &users, &chats, &im.MentionName,
+		&im.WebhookURL, &headers)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, platformdb.ErrNotFound
@@ -31,6 +33,9 @@ func scanConnector(row interface{ Scan(...any) error }) (*domain.Connector, erro
 		return nil, err
 	}
 	if err = json.Unmarshal(chats, &im.AllowedChats); err != nil {
+		return nil, err
+	}
+	if err = json.Unmarshal(headers, &im.WebhookHeaders); err != nil {
 		return nil, err
 	}
 	c.IM = &im
@@ -103,6 +108,10 @@ func (s *Repo) SaveConnector(ctx context.Context, c domain.Connector, sealed []b
 	}
 	users, _ := json.Marshal(im.AllowedUsers)
 	chats, _ := json.Marshal(im.AllowedChats)
+	if im.WebhookHeaders == nil {
+		im.WebhookHeaders = map[string]string{}
+	}
+	headers, _ := json.Marshal(im.WebhookHeaders)
 	if c.ID == "" {
 		c.ID = platformdb.NewID()
 	}
@@ -130,12 +139,17 @@ func (s *Repo) SaveConnector(ctx context.Context, c domain.Connector, sealed []b
 			return platformdb.ErrNotFound
 		}
 		_, err = s.db.ExecContext(ctx, `UPDATE im_connectors SET bot_id=NULLIF($2,''),secret_ciphertext=COALESCE($3::bytea,secret_ciphertext),secret_hint=$4,
- agent_id=NULLIF($5,'')::uuid,allowed_users=$6,allowed_chats=$7,mention_name=$8 WHERE connector_id=$1 AND owner_id=$9`,
-			c.ID, im.BotID, sealed, im.SecretHint, im.AgentID, users, chats, im.MentionName, c.OwnerID)
+ agent_id=NULLIF($5,'')::uuid,allowed_users=$6,allowed_chats=$7,mention_name=$8,webhook_url=$10,webhook_headers=$11
+ WHERE connector_id=$1 AND owner_id=$9`,
+			c.ID, im.BotID, sealed, im.SecretHint, im.AgentID, users, chats, im.MentionName, c.OwnerID,
+			im.WebhookURL, headers)
 		return err
 	}
-	if len(sealed) == 0 {
+	if c.Kind == "wecom" && len(sealed) == 0 {
 		return errors.New("connector credential required")
+	}
+	if sealed == nil {
+		sealed = []byte{}
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -146,9 +160,10 @@ func (s *Repo) SaveConnector(ctx context.Context, c domain.Connector, sealed []b
  VALUES($1,$2,$3,$4,$5,$6,$7)`, c.ID, c.OwnerID, c.Category, c.Kind, c.Name, c.Enabled, status); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO im_connectors(connector_id,owner_id,bot_id,secret_ciphertext,secret_hint,agent_id,allowed_users,allowed_chats,mention_name)
- VALUES($1,$2,NULLIF($3,''),$4,$5,NULLIF($6,'')::uuid,$7,$8,$9)`,
-		c.ID, c.OwnerID, im.BotID, sealed, im.SecretHint, im.AgentID, users, chats, im.MentionName); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO im_connectors(connector_id,owner_id,bot_id,secret_ciphertext,secret_hint,agent_id,allowed_users,allowed_chats,mention_name,webhook_url,webhook_headers)
+ VALUES($1,$2,NULLIF($3,''),$4,$5,NULLIF($6,'')::uuid,$7,$8,$9,$10,$11)`,
+		c.ID, c.OwnerID, im.BotID, sealed, im.SecretHint, im.AgentID, users, chats, im.MentionName,
+		im.WebhookURL, headers); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -13,6 +13,7 @@ import { AgentsPage } from './pages/agents/AgentsPage'
 import { AgentEntry } from './pages/agents/AgentEntry'
 import { MembersPage } from './pages/members/MembersPage'
 import { ConnectorsPage } from './pages/connectors/ConnectorsPage'
+import { SchedulesPage } from './pages/schedules/SchedulesPage'
 import { LegacyRedirect, SpaceHome, SpaceProvider, rememberedSpace, useSpace } from './state/space'
 
 // Every address names a space first: `/s/me/...` is the person's own, `/s/<groupId>/...` is that
@@ -28,6 +29,14 @@ function PersonalConnectorsPage() {
   return space.personal
     ? <ConnectorsPage />
     : <Navigate to={`/s/me/connectors${connectorId ? `/${encodeURIComponent(connectorId)}` : ''}`} replace />
+}
+
+function PersonalSchedulesPage() {
+  const space = useSpace()
+  const { taskId } = useParams()
+  return space.personal
+    ? <SchedulesPage />
+    : <Navigate to={`/s/me/schedules${taskId ? `/${encodeURIComponent(taskId)}` : ''}`} replace />
 }
 
 export function App() {
@@ -86,6 +95,8 @@ export function App() {
           {/* Connectors belong to the signed-in owner, not the current group space. */}
           <Route path="connectors" element={<PersonalConnectorsPage />} />
           <Route path="connectors/:connectorId" element={<PersonalConnectorsPage />} />
+          <Route path="schedules" element={<PersonalSchedulesPage />} />
+          <Route path="schedules/:taskId" element={<PersonalSchedulesPage />} />
           {/* Inside a space that exists, an unknown section is the space's front page. */}
           <Route path="*" element={<SpaceHome />} />
         </Route>

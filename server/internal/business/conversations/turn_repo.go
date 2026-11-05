@@ -136,6 +136,12 @@ const turnColumns = `conversation_turn_json(t),t.actor_id,t.locale,t.lease_token
 func (r *Repo) GetTurn(ctx context.Context, id string) (*domain.Turn, error) {
 	return scanTurn(r.db.QueryRowContext(ctx, `SELECT `+turnColumns+` FROM conversation_turns t WHERE id=$1`, id))
 }
+
+// TurnAnswer reads the final assistant message for the specified completed turn.
+func (r *Repo) TurnAnswer(ctx context.Context, id string) (*domain.Message, error) {
+	return scanMessage(r.db.QueryRowContext(ctx, `SELECT `+messageColumns+`
+ FROM messages WHERE turn_id=$1 AND role='assistant' ORDER BY seq DESC LIMIT 1`, id))
+}
 func (r *Repo) LatestTurn(ctx context.Context, cid string) (*domain.Turn, error) {
 	t, err := scanTurn(r.db.QueryRowContext(ctx, `SELECT `+turnColumns+` FROM conversation_turns t WHERE conversation_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1`, cid))
 	if errors.Is(err, platformdb.ErrNotFound) {

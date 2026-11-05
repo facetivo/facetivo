@@ -17,15 +17,18 @@ type Connector struct {
 	IM *IMConnector `json:"im,omitempty"`
 }
 
-// IMConnector is the IM category's own settings. A webhook keeps only its
-// credential hint; a bot adds a bot, an agent and the members allowed to reach it.
+// IMConnector is the IM category's own settings. A webhook is public
+// configuration and is returned as-is; a bot keeps its Bot Secret sealed and
+// adds an agent and the members allowed to reach it.
 type IMConnector struct {
-	BotID        string   `json:"botId"`
-	SecretHint   string   `json:"secretHint"`
-	AgentID      string   `json:"agentId"`
-	AllowedUsers []string `json:"allowedUsers"`
-	AllowedChats []string `json:"allowedChats"`
-	MentionName  string   `json:"mentionName"`
+	BotID          string            `json:"botId"`
+	SecretHint     string            `json:"secretHint"`
+	AgentID        string            `json:"agentId"`
+	AllowedUsers   []string          `json:"allowedUsers"`
+	AllowedChats   []string          `json:"allowedChats"`
+	MentionName    string            `json:"mentionName"`
+	WebhookURL     string            `json:"webhookUrl"`
+	WebhookHeaders map[string]string `json:"webhookHeaders"`
 }
 
 type IMDestination struct {

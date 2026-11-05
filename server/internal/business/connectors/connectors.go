@@ -2,7 +2,6 @@ package connectors
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -109,19 +108,6 @@ func (s *ConnectorService) Send(ctx context.Context, connectorID string, m Messa
 	if err != nil {
 		return err
 	}
-	sealed, err := s.store.ConnectorSecret(ctx, connectorID)
-	if err != nil {
-		return err
-	}
-	raw, err := s.cipher.Open(sealed)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		for i := range raw {
-			raw[i] = 0
-		}
-	}()
 	text := m.Content
 	if m.Title != "" {
 		text = "**" + m.Title + "**\n\n" + m.Content
@@ -149,16 +135,13 @@ func (s *ConnectorService) Send(ctx context.Context, connectorID string, m Messa
 	case "wecom_webhook":
 		client := webhook.NewClient()
 		for _, content := range im.SplitWecomPush(text) {
-			if err := im.SendWebhookRequest(ctx, client, string(raw), content); err != nil {
+			if err := im.SendWebhookRequest(ctx, client, c.IM.WebhookURL, content); err != nil {
 				return err
 			}
 		}
 		return nil
 	case "custom_webhook":
-		var credential webhook.Credential
-		if err := json.Unmarshal(raw, &credential); err != nil {
-			return err
-		}
+		credential := webhook.Credential{URL: c.IM.WebhookURL, Headers: c.IM.WebhookHeaders}
 		return webhook.Send(ctx, webhook.NewClient(), credential, webhook.Payload{Title: m.Title, Content: m.Content})
 	}
 	return fmt.Errorf("unsupported connector kind %q", c.Kind)
@@ -206,20 +189,17 @@ func (s *ConnectorService) Save(ctx context.Context, actor *domain.User, id stri
 	}
 	if in.Kind == "wecom_webhook" {
 		in.WebhookURL = strings.TrimSpace(in.WebhookURL)
-		if in.WebhookURL == "" && prev == nil {
+		if in.WebhookURL == "" && prev != nil {
+			in.WebhookURL = prev.IM.WebhookURL
+		}
+		if in.WebhookURL == "" {
 			return nil, httpx.ValidationError(map[string]string{"webhookUrl": "Enter the WeCom group message push URL."})
 		}
-		if in.WebhookURL != "" && !im.ValidWecomWebhookURL(in.WebhookURL) {
+		if !im.ValidWecomWebhookURL(in.WebhookURL) {
 			return nil, httpx.ValidationError(map[string]string{"webhookUrl": "Enter an HTTPS WeCom webhook/send URL containing only its key."})
 		}
-		var sealed []byte
-		if in.WebhookURL != "" {
-			var err error
-			if sealed, err = s.cipher.Seal([]byte(in.WebhookURL)); err != nil {
-				return nil, err
-			}
-		}
-		return s.saveConnector(ctx, actor, prev, in, domain.Connector{Kind: "wecom_webhook", IM: &domain.IMConnector{SecretHint: "configured"}}, sealed)
+		return s.saveConnector(ctx, actor, prev, in, domain.Connector{Kind: "wecom_webhook",
+			IM: &domain.IMConnector{SecretHint: "configured", WebhookURL: in.WebhookURL}}, nil)
 	}
 	if in.Kind == "custom_webhook" {
 		return s.saveCustomWebhook(ctx, actor, prev, in)
@@ -796,54 +776,29 @@ func limitWecomReply(s string) string {
 }
 
 func (s *ConnectorService) saveCustomWebhook(ctx context.Context, actor *domain.User, prev *domain.Connector, in ConnectorInput) (*domain.Connector, error) {
-	in.WebhookURL = strings.TrimSpace(in.WebhookURL)
+	url := strings.TrimSpace(in.WebhookURL)
+	headers := map[string]string{}
+	if prev != nil {
+		if url == "" {
+			url = prev.IM.WebhookURL
+		}
+		if prev.IM.WebhookHeaders != nil {
+			headers = prev.IM.WebhookHeaders
+		}
+	}
+	if in.Headers != nil {
+		headers = *in.Headers
+	}
 	fields := map[string]string{}
-	if in.WebhookURL != "" && !webhook.ValidURL(in.WebhookURL) {
+	if !webhook.ValidURL(url) {
 		fields["webhookUrl"] = "Enter a public HTTPS URL (port 443 only)."
 	}
-	if in.Headers != nil && !webhook.ValidHeaders(*in.Headers) {
+	if !webhook.ValidHeaders(headers) {
 		fields["headers"] = "Enter up to 20 valid headers (without Content-Type), at most 4 KB total."
 	}
 	if len(fields) > 0 {
 		return nil, httpx.ValidationError(fields)
 	}
-
-	credential := webhook.Credential{Headers: map[string]string{}}
-	if prev != nil {
-		sealed, err := s.store.ConnectorSecret(ctx, prev.ID)
-		if err != nil {
-			return nil, err
-		}
-		plaintext, err := s.cipher.Open(sealed)
-		if err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(plaintext, &credential); err != nil {
-			return nil, errors.New("invalid stored webhook configuration")
-		}
-		for i := range plaintext {
-			plaintext[i] = 0
-		}
-	}
-	if err := webhook.UpdateCredential(&credential, in.WebhookURL, in.Headers); err != nil {
-		return nil, httpx.ValidationError(map[string]string{"headers": err.Error()})
-	}
-	if !webhook.ValidURL(credential.URL) {
-		return nil, httpx.ValidationError(map[string]string{"webhookUrl": "Enter a public HTTPS URL."})
-	}
-	if !webhook.ValidHeaders(credential.Headers) {
-		return nil, httpx.ValidationError(map[string]string{"headers": "Invalid webhook headers."})
-	}
-	plaintext, err := json.Marshal(credential)
-	if err != nil {
-		return nil, err
-	}
-	sealed, err := s.cipher.Seal(plaintext)
-	for i := range plaintext {
-		plaintext[i] = 0
-	}
-	if err != nil {
-		return nil, err
-	}
-	return s.saveConnector(ctx, actor, prev, in, domain.Connector{Kind: "custom_webhook", IM: &domain.IMConnector{SecretHint: "configured"}}, sealed)
+	return s.saveConnector(ctx, actor, prev, in, domain.Connector{Kind: "custom_webhook",
+		IM: &domain.IMConnector{SecretHint: "configured", WebhookURL: url, WebhookHeaders: headers}}, nil)
 }

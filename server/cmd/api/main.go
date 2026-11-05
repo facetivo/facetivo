@@ -15,6 +15,8 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/business/agents"
 	"github.com/facetivo/facetivo/server/internal/business/connectors"
+	"github.com/facetivo/facetivo/server/internal/business/messagepush"
+	"github.com/facetivo/facetivo/server/internal/business/scheduledtasks"
 
 	"github.com/facetivo/facetivo/server/internal/business/conversations"
 
@@ -175,8 +177,14 @@ func main() {
 	threads.WithAgents(agentsService)
 	go threads.RunExecutor(ctx)
 	connectorsService := connectors.New(ctx, connectors.NewRepo(conn), agentsService, cipher)
+	pushes := messagepush.New(ctx, conn, connectorsService, users, threads)
+	connectorsService.OnMessage(pushes.HandleMessage)
+	scheduledTasks := scheduledtasks.New(ctx, scheduledtasks.NewRepo(conn), connectors.NewRepo(conn),
+		users, agentsService, threads, pushes)
 	if cfg.HasRole(config.RoleAdmin) || cfg.HasRole(config.RoleWorkbench) {
 		connectorsService.Start()
+		pushes.Start()
+		scheduledTasks.Start()
 	}
 
 	// A stream that dies leaves its reply half-written: the row was reserved when the
@@ -220,7 +228,7 @@ func main() {
 			agents.NewHandler(agentsService, threads),
 			documents.NewHandler(documentsService), threads, presetsService, titles.NewHandler(titlesService),
 			memories.NewHandler(memory), notes.NewHandler(notesService),
-			signIn, session).WithConnectors(connectorsService).Router(),
+			signIn, session).WithConnectors(connectorsService).WithScheduledTasks(scheduledTasks).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		// A turn is a stream, and a stream is as long as the work: a write deadline here would
