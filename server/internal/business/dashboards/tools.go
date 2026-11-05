@@ -67,6 +67,10 @@ type dashboardCreateOut struct {
 	Version     int64  `json:"version"`
 }
 
+// dashboardToolPage is how many dashboards a run is shown at once: a list in a tool result is read,
+// not scrolled.
+const dashboardToolPage = 200
+
 // NewDashboardListTool is where a request about dashboards starts.
 func NewDashboardListTool(service *Service) tooling.Tool {
 	return tooling.Define("dashboard_list",
@@ -78,12 +82,13 @@ func NewDashboardListTool(service *Service) tooling.Tool {
 			if !ok {
 				return nil, fmt.Errorf("dashboards are not reachable from this run")
 			}
-			items, err := service.List(ctx, rt.Actor)
+			// One page, because a list in a tool result is read rather than scrolled.
+			listed, err := service.List(ctx, rt.Actor, 1, dashboardToolPage)
 			if err != nil {
 				return nil, err
 			}
-			out := make([]dashboardBrief, 0, len(items))
-			for _, one := range items {
+			out := make([]dashboardBrief, 0, len(listed.Items))
+			for _, one := range listed.Items {
 				brief := dashboardBrief{
 					ID:          one.ID,
 					Name:        one.Name,

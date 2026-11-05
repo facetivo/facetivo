@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { localizedText } from '@console/lib/text'
@@ -8,8 +8,11 @@ import { Button, Modal } from '@console/components/ui'
 import { PlusIcon, RobotIcon } from '@console/components/icons'
 import AgentsPanel from '../../components/agents/AgentsPanel'
 import AgentEditor from '../../components/agents/AgentEditor'
+import { nextPage, useLoaded } from '../../paging'
 import { useSpace } from '../../state/space'
 import { useHeadSlot, usePaneOpen, useUnsavedNavigation, WorkPane } from '../shell/Pane'
+
+const PAGE_SIZE = 20
 
 export function AgentsPage() {
   const { t, locale } = useI18n()
@@ -20,13 +23,30 @@ export function AgentsPage() {
   const navigation = useUnsavedNavigation(dirty)
   const [open, setOpen] = usePaneOpen('agents')
   const head = useHeadSlot()
-  const agentsQuery = useQuery({ queryKey: ['agents'], queryFn: api.listAgents })
+  const homeKey = space.personal ? '' : space.key
+  // The column is this space's agents. The word typed into its search box goes to the server with
+  // the page, because a filter over the rows that happen to have arrived is a filter that hides
+  // the one you wanted until you scroll far enough to have it.
+  const [search, setSearch] = useState('')
+  const [query, setQuery] = useState('')
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(search.trim()), 240)
+    return () => window.clearTimeout(timer)
+  }, [search])
+
+  const agentsQuery = useInfiniteQuery({
+    queryKey: ['agents', homeKey, query],
+    queryFn: ({ pageParam }) =>
+      api.listAgents({ home: homeKey, q: query, page: pageParam, pageSize: PAGE_SIZE }),
+    initialPageParam: 1,
+    getNextPageParam: nextPage,
+  })
   const providers = useQuery({
     queryKey: ['providers'],
     queryFn: () => api.listProviders({ pageSize: 100 }),
   })
-  const homeKey = space.personal ? '' : space.key
-  const agents = (agentsQuery.data?.items ?? []).filter((one) => (one.groupId ?? '') === homeKey)
+  const agents = useLoaded(agentsQuery.data)
+  const total = agentsQuery.data?.pages.at(-1)?.total ?? 0
   const homeName = space.group?.name ?? t('spaces.personal')
   const creating = agentId === 'new'
   const listHref = space.href('/agents')
@@ -47,7 +67,14 @@ export function AgentsPage() {
         panel={
           <AgentsPanel
             items={agents}
+            total={total}
             loading={agentsQuery.isPending}
+            fetching={agentsQuery.isFetchingNextPage}
+            hasMore={Boolean(agentsQuery.hasNextPage)}
+            onLoadMore={() => void agentsQuery.fetchNextPage()}
+            search={search}
+            onSearch={setSearch}
+            searching={query !== ''}
             activeId={agentId ?? null}
             creating={creating}
             onSelect={(id) => { if (id !== agentId) navigate(space.href(`/agents/${id}`)) }}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
@@ -56,33 +57,62 @@ func visibleToDashboards(actor, groups string) string {
 		OR (d.group_id = ANY(` + groups + `::uuid[])))`
 }
 
-// ListDashboards is every dashboard the reader may open. The panel count comes from the body rather than
-// a column of its own: a count that could disagree with the document it counts is a bug waiting for
-// the first drag.
-func (r *Repo) ListDashboards(ctx context.Context, userID string, visibleGroups []string) ([]domain.DashboardSummary, error) {
+// DashboardListParams is one page of the dashboards the reader may open.
+type DashboardListParams struct {
+	UserID        string
+	VisibleGroups []string
+	Page          int
+	PageSize      int
+}
+
+type DashboardListResult struct {
+	Items    []domain.DashboardSummary
+	Total    int
+	Page     int
+	PageSize int
+}
+
+// ListDashboards is every dashboard the reader may open, one page at a time. The panel count comes
+// from the body rather than a column of its own: a count that could disagree with the document it
+// counts is a bug waiting for the first drag. The order ends in the id so two dashboards sharing a
+// name cannot land on two pages at once.
+func (r *Repo) ListDashboards(ctx context.Context, p DashboardListParams) (DashboardListResult, error) {
+	var total int
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM dashboards d WHERE `+visibleToDashboards("$1", "$2"),
+		p.UserID, platformdb.UUIDArray(p.VisibleGroups)).Scan(&total); err != nil {
+		return DashboardListResult{}, fmt.Errorf("count dashboards: %w", err)
+	}
+
+	page, pageSize := platformdb.ClampPage(p.Page, p.PageSize)
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT d.id, d.name, d.description, d.group_id::text, d.folder_id::text,
 			jsonb_array_length(coalesce(d.body -> 'panels', '[]'::jsonb)),
 			d.version, d.created_by, d.updated_at
 		FROM dashboards d
 		WHERE `+visibleToDashboards("$1", "$2")+`
-		ORDER BY d.group_id NULLS FIRST, lower(d.name)`, userID, platformdb.UUIDArray(visibleGroups))
+		ORDER BY d.group_id NULLS FIRST, lower(d.name), d.id
+		LIMIT $3 OFFSET $4`, p.UserID, platformdb.UUIDArray(p.VisibleGroups),
+		pageSize, (page-1)*pageSize)
 	if err != nil {
-		return nil, fmt.Errorf("list dashboards: %w", err)
+		return DashboardListResult{}, fmt.Errorf("list dashboards: %w", err)
 	}
 	defer rows.Close()
 
-	items := make([]domain.DashboardSummary, 0, 16)
+	items := make([]domain.DashboardSummary, 0, pageSize)
 	for rows.Next() {
 		var item domain.DashboardSummary
 		if err := rows.Scan(&item.ID, &item.Name, &item.Description, &item.GroupID, &item.FolderID,
 			&item.PanelCount, &item.Version, &item.CreatedBy, &item.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scan dashboard: %w", err)
+			return DashboardListResult{}, fmt.Errorf("scan dashboard: %w", err)
 		}
 		item.UpdatedAt = item.UpdatedAt.UTC()
 		items = append(items, item)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return DashboardListResult{}, err
+	}
+	return DashboardListResult{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
 // GetDashboard reads one the reader may open. A dashboard in somebody else's space is not found rather
@@ -224,15 +254,32 @@ const visibleToFolders = `((f.group_id IS NULL AND f.created_by = $1)
 		SELECT 1 FROM group_members m
 		WHERE m.group_id = f.group_id AND m.user_id = $1)))`
 
+// folderCeiling is how much of the tree comes back at once. A folder is a place, not a document:
+// there are tens of them and not thousands, so this is a ceiling rather than a page — and the caller
+// is told the total, so a tree that hit it can say so instead of looking complete.
+const folderCeiling = 500
+
+type FolderListResult struct {
+	Items []domain.DashboardFolder
+	Total int
+}
+
 // ListFolders is every folder the reader may see, in the order they arranged them.
-func (r *Repo) ListFolders(ctx context.Context, userID string) ([]domain.DashboardFolder, error) {
+func (r *Repo) ListFolders(ctx context.Context, userID string) (FolderListResult, error) {
+	var total int
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM dashboard_folders f WHERE `+visibleToFolders, userID).Scan(&total); err != nil {
+		return FolderListResult{}, fmt.Errorf("count folders: %w", err)
+	}
+
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT `+folderColumns+`
 		FROM dashboard_folders f
 		WHERE `+visibleToFolders+`
-		ORDER BY f.position, lower(f.name)`, userID)
+		ORDER BY f.position, lower(f.name), f.id
+		LIMIT `+strconv.Itoa(folderCeiling), userID)
 	if err != nil {
-		return nil, fmt.Errorf("list folders: %w", err)
+		return FolderListResult{}, fmt.Errorf("list folders: %w", err)
 	}
 	defer rows.Close()
 
@@ -241,13 +288,16 @@ func (r *Repo) ListFolders(ctx context.Context, userID string) ([]domain.Dashboa
 		var item domain.DashboardFolder
 		if err := rows.Scan(&item.ID, &item.Name, &item.ParentID, &item.GroupID, &item.CreatedBy,
 			&item.Position, &item.CreatedAt, &item.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scan folder: %w", err)
+			return FolderListResult{}, fmt.Errorf("scan folder: %w", err)
 		}
 		item.CreatedAt = item.CreatedAt.UTC()
 		item.UpdatedAt = item.UpdatedAt.UTC()
 		items = append(items, item)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return FolderListResult{}, err
+	}
+	return FolderListResult{Items: items, Total: total}, nil
 }
 
 func (r *Repo) CreateFolder(ctx context.Context, in FolderWrite) (*domain.DashboardFolder, error) {

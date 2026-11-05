@@ -96,6 +96,27 @@ type AuditFilter struct {
 	Offset     int
 }
 
+// auditWhere is the narrowing both the page and its count read: a total computed from a different
+// filter is a page count nobody can act on.
+const auditWhere = `($1 = '' OR entity_type = $1)
+		  AND ($2 = '' OR entity_id = NULLIF($2, '')::uuid)
+		  AND ($3 = '' OR actor_id = NULLIF($3, '')::uuid)
+		  AND ($4 = '' OR action = $4)
+		  AND ($5::timestamptz IS NULL OR at >= $5)
+		  AND ($6::timestamptz IS NULL OR at <= $6)`
+
+// CountAudit is how many events the filter matches, so a reader can see a page number rather than
+// clicking until the button stops responding.
+func (r *Repo) CountAudit(ctx context.Context, filter AuditFilter) (int, error) {
+	var total int
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events WHERE `+auditWhere,
+		string(filter.EntityType), filter.EntityID, filter.ActorID, string(filter.Action),
+		zeroToNil(filter.From), zeroToNil(filter.To)).Scan(&total); err != nil {
+		return 0, fmt.Errorf("count audit: %w", err)
+	}
+	return total, nil
+}
+
 // ListAudit reads the trail, newest first. It reads the database only: rows older than the retention
 // window are in the archive, and reading those is a different question with a different cost.
 func (r *Repo) ListAudit(ctx context.Context, filter AuditFilter) ([]domain.AuditEvent, error) {
@@ -107,13 +128,8 @@ func (r *Repo) ListAudit(ctx context.Context, filter AuditFilter) ([]domain.Audi
 		SELECT id, at, coalesce(actor_id::text, ''), actor_name, entity_type,
 			coalesce(entity_id::text, ''), entity_name, action, changes, request_id, source
 		FROM audit_events
-		WHERE ($1 = '' OR entity_type = $1)
-		  AND ($2 = '' OR entity_id = NULLIF($2, '')::uuid)
-		  AND ($3 = '' OR actor_id = NULLIF($3, '')::uuid)
-		  AND ($4 = '' OR action = $4)
-		  AND ($5::timestamptz IS NULL OR at >= $5)
-		  AND ($6::timestamptz IS NULL OR at <= $6)
-		ORDER BY at DESC
+		WHERE `+auditWhere+`
+		ORDER BY at DESC, id
 		LIMIT $7 OFFSET $8`,
 		string(filter.EntityType), filter.EntityID, filter.ActorID, string(filter.Action),
 		zeroToNil(filter.From), zeroToNil(filter.To), limit, filter.Offset)

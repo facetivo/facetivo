@@ -374,10 +374,11 @@ function ConversationPage({ scope, activeId, store, state }: {
         else push('error', t('workbench.artifactNotFound'))
         return
       }
-      const fresh = await queryClient.fetchQuery({ queryKey: ['documents'], queryFn: api.listDocuments })
+      // A name is a name inside one home, so the reference is resolved against this space's tree —
+      // one page of it, read fresh: a page somebody just wrote is exactly the one a message links to.
+      const fresh = await api.listDocuments({ group: homeKey, pageSize: 100 })
       if (!mounted.current) return
-      const scoped = fresh.items.filter((one) => (one.groupId ?? '') === homeKey)
-      const page = scoped.find((one) => one.id === reference) ?? scoped.find((one) => one.slug === reference)
+      const page = fresh.items.find((one) => one.id === reference) ?? fresh.items.find((one) => one.slug === reference)
       if (page) openArtifact(page.id)
       else push('error', t('workbench.artifactNotFound'))
     } catch (error) { if (mounted.current) notifyError(error) }

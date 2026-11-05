@@ -120,6 +120,26 @@ type QueryFilter struct {
 	Offset       int
 }
 
+// queryWhere is the narrowing both the page and its count read.
+const queryWhere = `($1 = '' OR dataset_id = NULLIF($1, '')::uuid)
+		  AND ($2 = '' OR datasource_id = NULLIF($2, '')::uuid)
+		  AND ($3 = '' OR actor_id = NULLIF($3, '')::uuid)
+		  AND ($4 = '' OR status = $4)
+		  AND ($5::timestamptz IS NULL OR created_at >= $5)
+		  AND ($6::timestamptz IS NULL OR created_at <= $6)`
+
+// CountQueries is how many statements the filter matches: a trail read by clicking "older" is a trail
+// nobody knows the length of.
+func (r *Repo) CountQueries(ctx context.Context, filter QueryFilter) (int, error) {
+	var total int
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM queries WHERE `+queryWhere,
+		filter.DatasetID, filter.DataSourceID, filter.ActorID, filter.Status,
+		zeroToNil(filter.From), zeroToNil(filter.To)).Scan(&total); err != nil {
+		return 0, fmt.Errorf("count queries: %w", err)
+	}
+	return total, nil
+}
+
 // ListQueries reads the trail newest first. It reads the database only: rows older than the hot
 // window are in the archive.
 func (r *Repo) ListQueries(ctx context.Context, filter QueryFilter) ([]domain.Query, error) {
@@ -133,13 +153,8 @@ func (r *Repo) ListQueries(ctx context.Context, filter QueryFilter) ([]domain.Qu
 			coalesce(conversation_id::text, ''), source, statement, status, error,
 			row_count, truncated, elapsed_ms, created_at, finished_at
 		FROM queries
-		WHERE ($1 = '' OR dataset_id = NULLIF($1, '')::uuid)
-		  AND ($2 = '' OR datasource_id = NULLIF($2, '')::uuid)
-		  AND ($3 = '' OR actor_id = NULLIF($3, '')::uuid)
-		  AND ($4 = '' OR status = $4)
-		  AND ($5::timestamptz IS NULL OR created_at >= $5)
-		  AND ($6::timestamptz IS NULL OR created_at <= $6)
-		ORDER BY created_at DESC
+		WHERE `+queryWhere+`
+		ORDER BY created_at DESC, id
 		LIMIT $7 OFFSET $8`,
 		filter.DatasetID, filter.DataSourceID, filter.ActorID, filter.Status,
 		zeroToNil(filter.From), zeroToNil(filter.To), limit, filter.Offset)

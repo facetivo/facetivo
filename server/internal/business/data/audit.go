@@ -66,21 +66,42 @@ func diff(pairs ...fieldChange) []domain.AuditChange {
 	return out
 }
 
+// AuditPage is one window of the trail, and how long the trail is: a reader can see which page they
+// are on instead of clicking until the button stops answering.
+type AuditPage struct {
+	Items []domain.AuditEvent
+	Total int
+}
+
 // Audit reads the trail. It is for whoever may change what the trail records: a reader of the audit
 // is a reader of other people's decisions, and holding only `read` on a dataset is not that.
 func (s *DatasetService) Audit(ctx context.Context, actor *domain.User,
-	filter AuditFilter) ([]domain.AuditEvent, error) {
+	filter AuditFilter) (AuditPage, error) {
 	for _, permission := range []string{domain.PermDatasetsUpdate, domain.PermDataSourcesUpdate} {
 		allowed, err := authorization.Allow(ctx, s.authz, actor, permission)
 		if err != nil {
-			return nil, err
+			return AuditPage{}, err
 		}
 		if allowed {
-			return s.repo.ListAudit(ctx, filter)
+			total, err := s.repo.CountAudit(ctx, filter)
+			if err != nil {
+				return AuditPage{}, err
+			}
+			items, err := s.repo.ListAudit(ctx, filter)
+			if err != nil {
+				return AuditPage{}, err
+			}
+			return AuditPage{Items: items, Total: total}, nil
 		}
 	}
-	return nil, httpx.NewError(403, "forbidden",
+	return AuditPage{}, httpx.NewError(403, "forbidden",
 		"the audit trail is for whoever may change what it records")
+}
+
+// QueryPage is one window of the query trail, and how long it is.
+type QueryPage struct {
+	Items []domain.Query
+	Total int
 }
 
 // Queries reads the other trail: what the platform ran, newest first.
@@ -89,20 +110,28 @@ func (s *DatasetService) Audit(ctx context.Context, actor *domain.User,
 // not the same kind of thing. One is a handful of rows a week about decisions; the other is every
 // statement anybody ran, and reading it is a data-access question rather than an administrative one.
 func (s *DatasetService) Queries(ctx context.Context, actor *domain.User,
-	filter QueryFilter) ([]domain.Query, error) {
+	filter QueryFilter) (QueryPage, error) {
 	// The catalogue has no read-only "may audit queries" permission yet, and inventing one here
 	// would mean a key no role can hold. Whoever may change what the trail records may read it;
 	// splitting that when a real read permission exists is one line.
 	for _, permission := range []string{domain.PermDatasetsUpdate, domain.PermDataSourcesUpdate} {
 		allowed, err := authorization.Allow(ctx, s.authz, actor, permission)
 		if err != nil {
-			return nil, err
+			return QueryPage{}, err
 		}
 		if allowed {
-			return s.repo.ListQueries(ctx, filter)
+			total, err := s.repo.CountQueries(ctx, filter)
+			if err != nil {
+				return QueryPage{}, err
+			}
+			items, err := s.repo.ListQueries(ctx, filter)
+			if err != nil {
+				return QueryPage{}, err
+			}
+			return QueryPage{Items: items, Total: total}, nil
 		}
 	}
-	return nil, httpx.NewError(403, "forbidden", "the query trail is for whoever may run one")
+	return QueryPage{}, httpx.NewError(403, "forbidden", "the query trail is for whoever may run one")
 }
 
 // VerifyAudit is the answer to "has this trail been tampered with", for whoever may read it.

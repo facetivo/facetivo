@@ -7,6 +7,9 @@ import type { Preset } from '@console/types'
 const INSTALL = /^\/([a-z0-9][a-z0-9_-]{0,59})$/
 const DROP = /^\/-([a-z0-9][a-z0-9_-]{0,59})$/
 
+/** How many keys a typed line is resolved against: the whole library, at the largest page there is. */
+const PRESET_LOOKUP = 200
+
 export interface CommandResult {
   ok: boolean
   key: string
@@ -25,9 +28,12 @@ export interface CommandResult {
 export function usePresets(conversationID: string | null) {
   const queryClient = useQueryClient()
 
+  // Every key the reader may install, across every space: a line is `/colours` wherever it was
+  // written, and the server decides which home wins. One page, read rather than scrolled — the
+  // lookup is a key, not a browse.
   const available = useQuery({
-    queryKey: ['presets'],
-    queryFn: () => api.listPresets(),
+    queryKey: ['presets', 'installed-from'],
+    queryFn: () => api.listPresets({ pageSize: PRESET_LOOKUP }),
     staleTime: 30_000,
   })
 

@@ -50,10 +50,68 @@ type Write struct {
 	GroupID string
 }
 
-// ListAgentsFor is every agent this person may use: their own, the ones a grant names them or a
-// group they belong to in, and the ones open to the platform. The access case is the same rule the
-// single-agent check uses; the list must not be a second, slightly different answer.
-func (r *Repo) ListAgentsFor(ctx context.Context, userID string, visibleGroups []string) ([]domain.Agent, error) {
+// agentVisibility is the one answer to "which agents may this person use": their own, the ones a
+// grant names them or a group they belong to in, and the ones open to the platform. Written once
+// because the page and the count have to agree — a total that counts a different set is a last page
+// that is short for no reason.
+const agentVisibility = `((a.owner_id = $1 AND a.group_id IS NULL)
+	   OR (a.group_id = ANY($2::uuid[]))
+	   OR a.visibility = 'platform'
+	   OR EXISTS (
+	        SELECT 1 FROM agent_grants g
+	        WHERE g.agent_id = a.id
+	          AND ((g.principal_type = 'user' AND g.principal_id = $1)
+	            OR (g.principal_type = 'group' AND g.principal_id IN (
+	                  SELECT m.group_id FROM group_members m WHERE m.user_id = $1)))
+	   ))`
+
+// AgentListParams is one page of what a person may use. There is no query: an agent is picked by
+// name from a list somebody already narrowed by opening it, not by typing into a search box.
+type AgentListParams struct {
+	UserID        string
+	VisibleGroups []string
+	// Home narrows the answer to one space — the person's own when it points at the empty string, a
+	// group's when it names one. nil is every space, which is what a conversation asking for the
+	// agents it may start from wants.
+	Home *string
+	// Query is what somebody typed into the column's search box.
+	Query    string
+	Page     int
+	PageSize int
+}
+
+type AgentListResult struct {
+	Items    []domain.Agent
+	Total    int
+	Page     int
+	PageSize int
+}
+
+// agentWhere is the visibility rule, optionally narrowed to one home and to a word. The count and
+// the page both use it, so a total can never describe a different set than the rows it counts. The
+// search reads the name in every language, the description, the model and the author: those are the
+// four things somebody types when they are looking for an agent they know exists.
+const agentWhere = agentVisibility + `
+	   AND ($3::text IS NULL OR coalesce(a.group_id::text, '') = $3)
+	   AND ($4 = '' OR a.name::text ILIKE '%' || $4 || '%'
+	                 OR a.description::text ILIKE '%' || $4 || '%'
+	                 OR a.model_id ILIKE '%' || $4 || '%'
+	                 OR u.name ILIKE '%' || $4 || '%')`
+
+// ListAgentsFor is every agent this person may use, one page at a time. The access case is the same
+// rule the single-agent check uses; the list must not be a second, slightly different answer.
+func (r *Repo) ListAgentsFor(ctx context.Context, p AgentListParams) (AgentListResult, error) {
+	// The count joins the author because the search can match one: an agent found by who wrote it
+	// must be in the total the page count is measured against.
+	var total int
+	if err := r.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM agents a JOIN users u ON u.id = a.owner_id
+		WHERE `+agentWhere,
+		p.UserID, platformdb.UUIDArray(p.VisibleGroups), p.Home, p.Query).Scan(&total); err != nil {
+		return AgentListResult{}, fmt.Errorf("count agents: %w", err)
+	}
+
+	page, pageSize := platformdb.ClampPage(p.Page, p.PageSize)
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT `+agentColumns+`, CASE
 				WHEN a.owner_id = $1 THEN 'owner'
@@ -62,32 +120,27 @@ func (r *Repo) ListAgentsFor(ctx context.Context, userID string, visibleGroups [
 			END AS access
 		FROM agents a
 		JOIN users u ON u.id = a.owner_id
-		WHERE (a.owner_id = $1 AND a.group_id IS NULL)
-		   OR (a.group_id = ANY($2::uuid[]))
-		   OR a.visibility = 'platform'
-		   OR EXISTS (
-		        SELECT 1 FROM agent_grants g
-		        WHERE g.agent_id = a.id
-		          AND ((g.principal_type = 'user' AND g.principal_id = $1)
-		            OR (g.principal_type = 'group' AND g.principal_id IN (
-		                  SELECT m.group_id FROM group_members m WHERE m.user_id = $1)))
-		   )
+		WHERE `+agentWhere+`
 		ORDER BY (a.owner_id = $1) DESC, a.updated_at DESC, a.id DESC
-		LIMIT 200`, userID, platformdb.UUIDArray(visibleGroups))
+		LIMIT $5 OFFSET $6`, p.UserID, platformdb.UUIDArray(p.VisibleGroups), p.Home, p.Query,
+		pageSize, (page-1)*pageSize)
 	if err != nil {
-		return nil, fmt.Errorf("list agents: %w", err)
+		return AgentListResult{}, fmt.Errorf("list agents: %w", err)
 	}
 	defer rows.Close()
 
-	items := make([]domain.Agent, 0, 16)
+	items := make([]domain.Agent, 0, pageSize)
 	for rows.Next() {
 		item, err := scanAgentWithAccess(rows)
 		if err != nil {
-			return nil, err
+			return AgentListResult{}, err
 		}
 		items = append(items, *item)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return AgentListResult{}, err
+	}
+	return AgentListResult{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
 func (r *Repo) GetAgent(ctx context.Context, id string) (*domain.Agent, error) {

@@ -28,15 +28,30 @@ func (h *Handler) ListTools(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"items": h.service.Tools()})
 }
 
+// agentListResponse is one page of what the caller may use, and how many there are in all: a
+// list that silently stopped at a round number was a list somebody had to guess the size of.
+type agentListResponse struct {
+	Items    []domain.Agent `json:"items"`
+	Total    int            `json:"total"`
+	Page     int            `json:"page"`
+	PageSize int            `json:"pageSize"`
+}
+
 // handleListAgents returns every agent the caller may use: their own, shared with them, or open to
 // the platform. The `access` field says which, so the page can draw the editable ones differently.
+// `home` narrows it to one space, which is the only way a page of it can be that space's page.
 func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
-	items, err := h.service.List(r.Context(), httpx.Actor(r.Context()))
+	query := r.URL.Query()
+	result, err := h.service.List(r.Context(), httpx.Actor(r.Context()),
+		httpx.OptionalQuery(query, "home"), query.Get("q"),
+		httpx.IntQuery(query.Get("page"), 1), httpx.IntQuery(query.Get("pageSize"), 20))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+	httpx.JSON(w, http.StatusOK, agentListResponse{
+		Items: result.Items, Total: result.Total, Page: result.Page, PageSize: result.PageSize,
+	})
 }
 
 func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {

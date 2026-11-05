@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { EmptyState, Select, Spinner } from '@console/components/ui'
+import { EmptyState, Pagination, Select, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { api } from '@console/lib/api'
 import type { QueryRecord } from '@console/types'
+
+const PAGE_SIZE = 20
 
 // The data plane: every statement the platform ran.
 //
@@ -13,20 +15,33 @@ import type { QueryRecord } from '@console/types'
 export function QueryLogPage() {
   const { t, dateTime, relative } = useI18n()
   const [status, setStatus] = useState('')
+  const [page, setPage] = useState(1)
 
   const trail = useQuery({
-    queryKey: ['queryLog', { status }],
-    queryFn: () => api.listAuditQueries({ status: status || undefined, pageSize: 100 }),
+    queryKey: ['queryLog', { status, page }],
+    queryFn: () =>
+      api.listAuditQueries({
+        status: status || undefined,
+        pageSize: PAGE_SIZE,
+        offset: (page - 1) * PAGE_SIZE,
+      }),
     placeholderData: keepPreviousData,
   })
 
   const items = trail.data?.items ?? []
+  const total = trail.data?.total ?? 0
 
   return (
     <div className="section">
       <div className="toolbar">
         <div className="toolbar-filters">
-          <Select value={status} onChange={(event) => setStatus(event.target.value)}>
+          <Select
+            value={status}
+            onChange={(event) => {
+              setStatus(event.target.value)
+              setPage(1)
+            }}
+          >
             <option value="">{t('audit.anyStatus')}</option>
             <option value="ok">{t('audit.statusOk')}</option>
             <option value="failed">{t('audit.statusFailed')}</option>
@@ -65,6 +80,9 @@ export function QueryLogPage() {
           ))}
         </div>
       )}
+      {total > 0 ? (
+        <Pagination page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} />
+      ) : null}
     </div>
   )
 }

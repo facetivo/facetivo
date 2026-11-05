@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Avatar, Button, Field, Input, Modal, Spinner, Tabs, Toggle } from '@console/components/ui'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Avatar, Button, Field, Input, Modal, Pagination, Spinner, Tabs, Toggle } from '@console/components/ui'
 import { PlusIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n/locales'
@@ -11,6 +11,9 @@ import { useAuth } from '@console/state/auth'
 import type { RoleInfo, UpdateRolePayload, User } from '@console/types'
 
 type Tab = 'members' | 'details' | 'permissions'
+
+/** How many accounts the member tab holds before it pages: a role is a short list, but not a capped one. */
+const MEMBER_PAGE = 20
 
 export function RoleDialog({
   open,
@@ -35,6 +38,7 @@ export function RoleDialog({
   const [granted, setGranted] = useState<Set<string>>(new Set())
   const [memberSearch, setMemberSearch] = useState('')
   const [debouncedMemberSearch, setDebouncedMemberSearch] = useState('')
+  const [memberPage, setMemberPage] = useState(1)
   const [comboOpen, setComboOpen] = useState(false)
   const [comboAnchor, setComboAnchor] = useState<DOMRect | null>(null)
   const comboRef = useRef<HTMLDivElement>(null)
@@ -61,9 +65,10 @@ export function RoleDialog({
   })
 
   const membersQuery = useQuery({
-    queryKey: ['role-members', role?.key],
-    queryFn: () => api.roleMembers(role!.key),
+    queryKey: ['role-members', role?.key, memberPage],
+    queryFn: () => api.roleMembers(role!.key, { page: memberPage, pageSize: MEMBER_PAGE }),
     enabled: open && Boolean(role) && tab === 'members',
+    placeholderData: keepPreviousData,
   })
 
   useEffect(() => {
@@ -75,6 +80,7 @@ export function RoleDialog({
     setIsDefault(role?.isDefault ?? false)
     setMemberSearch('')
     setDebouncedMemberSearch('')
+    setMemberPage(1)
     setFields({})
     setError('')
     setSaving(false)
@@ -340,7 +346,7 @@ export function RoleDialog({
             ) : (
               <>
                 <p className="list-label">
-                  {t('access.memberCount', { count: (membersQuery.data?.items ?? []).length })}
+                  {t('access.memberCount', { count: membersQuery.data?.total ?? 0 })}
                 </p>
                 <div className="member-list-box">
                   {(membersQuery.data?.items ?? []).map((member) => (
@@ -357,6 +363,14 @@ export function RoleDialog({
                     </div>
                   ))}
                 </div>
+                {(membersQuery.data?.total ?? 0) > MEMBER_PAGE ? (
+                  <Pagination
+                    page={memberPage}
+                    pageSize={MEMBER_PAGE}
+                    total={membersQuery.data?.total ?? 0}
+                    onPageChange={setMemberPage}
+                  />
+                ) : null}
               </>
             )}
             

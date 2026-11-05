@@ -15,7 +15,6 @@ import (
 // short enough that it is still a fact somebody can read at a glance.
 const (
 	maxMemoryRunes = 2000
-	memoryListSize = 200
 )
 
 type Service struct {
@@ -26,10 +25,13 @@ func New(repo *Repo) *Service {
 	return &Service{repo: repo}
 }
 
-// List reads what this person has told the assistant to remember. Reading is not a
-// capability: it is their own notes, and a person who cannot read their own notes has none.
-func (s *Service) List(ctx context.Context, actor *domain.User, query string) ([]domain.Memory, error) {
-	return s.repo.ListMemories(ctx, actor.ID, query, memoryListSize)
+// List reads what this person has told the assistant to remember, one page at a time. Reading is not
+// a capability: it is their own notes, and a person who cannot read their own notes has none.
+func (s *Service) List(ctx context.Context, actor *domain.User, query string, page,
+	pageSize int) (ListResult, error) {
+	return s.repo.ListMemories(ctx, ListParams{
+		OwnerID: actor.ID, Query: query, Page: page, PageSize: pageSize,
+	})
 }
 
 func (s *Service) Create(ctx context.Context, actor *domain.User, content, conversationID string) (*domain.Memory, error) {

@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, EmptyState, IconButton, Modal, Spinner } from '@console/components/ui'
+import {
+  Button,
+  EmptyState,
+  IconButton,
+  Modal,
+  Pagination,
+  Spinner,
+} from '@console/components/ui'
 import { PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n/locales'
@@ -10,6 +17,8 @@ import { useToast } from '@console/state/toast'
 import type { DataSource } from '@console/types'
 import { DataSourceDialog } from '../components/datasource/DataSourceDialog'
 
+const PAGE_SIZE = 20
+
 export function DataSourcesPage() {
   const { t, errorText } = useI18n()
   const { can } = useAuth()
@@ -18,18 +27,22 @@ export function DataSourcesPage() {
 
   const [search, setSearch] = useState('')
   const [debounced, setDebounced] = useState('')
+  const [page, setPage] = useState(1)
   const [creating, setCreating] = useState(false)
   const [editTarget, setEditTarget] = useState<DataSource | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<DataSource | null>(null)
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebounced(search.trim()), 280)
+    const timer = window.setTimeout(() => {
+      setDebounced(search.trim())
+      setPage(1)
+    }, 280)
     return () => window.clearTimeout(timer)
   }, [search])
 
   const listQuery = useQuery({
-    queryKey: ['datasources', { debounced }],
-    queryFn: () => api.listDataSources({ q: debounced || undefined, pageSize: 100 }),
+    queryKey: ['datasources', { debounced, page }],
+    queryFn: () => api.listDataSources({ q: debounced || undefined, page, pageSize: PAGE_SIZE }),
     placeholderData: keepPreviousData,
   })
 
@@ -52,6 +65,7 @@ export function DataSourcesPage() {
   })
 
   const sources = listQuery.data?.items ?? []
+  const total = listQuery.data?.total ?? 0
   const dialects = dialectQuery.data?.items ?? []
 
   const closeDialog = () => {
@@ -163,6 +177,9 @@ export function DataSourcesPage() {
             ))}
           </div>
         )}
+        {total > 0 ? (
+          <Pagination page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} />
+        ) : null}
       </div>
 
       <DataSourceDialog

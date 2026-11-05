@@ -38,10 +38,12 @@ func NewNoteSearchTool(n *Service) tooling.Tool {
 		if limit > 50 {
 			limit = 50
 		}
-		items, err := n.List(ctx, rt.Actor, rt.ConversationID, in.Query)
+		// The limit is the page, the same way memory_search reads its own.
+		found, err := n.List(ctx, rt.Actor, rt.ConversationID, in.Query, 1, limit)
 		if err != nil {
 			return nil, err
 		}
+		items := found.Items
 		if len(items) == 0 {
 			return map[string]any{"notes": []any{}, "note": "Nothing written down here matches that."}, nil
 		}

@@ -220,6 +220,19 @@ func (r *Repo) DeleteGroup(ctx context.Context, id string, expectedVersion int64
 	return tx.Commit()
 }
 
+// CountGroupMembers is how many people are in one, and the page below is cut from the same rule: a
+// total that counted a different set would be a last page that is short for no reason.
+func (r *Repo) CountGroupMembers(ctx context.Context, groupID string) (int, error) {
+	var total int
+	if err := r.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM users
+		JOIN group_members m ON m.user_id = users.id AND m.group_id = $1
+		WHERE users.deleted_at IS NULL`, groupID).Scan(&total); err != nil {
+		return 0, fmt.Errorf("count group members: %w", err)
+	}
+	return total, nil
+}
+
 func (r *Repo) ListGroupMemberIDs(ctx context.Context, groupID string) ([]string, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT users.id
@@ -233,6 +246,33 @@ func (r *Repo) ListGroupMemberIDs(ctx context.Context, groupID string) ([]string
 	defer rows.Close()
 
 	ids := make([]string, 0, 8)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// GroupMemberIDsPage is one page of the names above, in the same order: a roster is read by name,
+// so the page is cut after the sort rather than before it.
+func (r *Repo) GroupMemberIDsPage(ctx context.Context, groupID string, page,
+	pageSize int) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT users.id
+		FROM users
+		JOIN group_members m ON m.user_id = users.id AND m.group_id = $1
+		WHERE users.deleted_at IS NULL
+		ORDER BY lower(users.name) ASC, users.id ASC
+		LIMIT $2 OFFSET $3`, groupID, pageSize, (page-1)*pageSize)
+	if err != nil {
+		return nil, fmt.Errorf("list group members: %w", err)
+	}
+	defer rows.Close()
+
+	ids := make([]string, 0, pageSize)
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {

@@ -44,10 +44,13 @@ func NewMemorySearchTool(m *Service) tooling.Tool {
 		if limit > 50 {
 			limit = 50
 		}
-		items, err := m.List(ctx, rt.Actor, in.Query)
+		// The limit is the page: this tool has always said "10 by default, 50 at most", and it is
+		// the read that says it now rather than a slice chosen afterwards.
+		found, err := m.List(ctx, rt.Actor, in.Query, 1, limit)
 		if err != nil {
 			return nil, err
 		}
+		items := found.Items
 		if len(items) == 0 {
 			return map[string]any{"memories": []any{}, "note": "Nothing stored matches that."}, nil
 		}

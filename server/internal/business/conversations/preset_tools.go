@@ -7,7 +7,6 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/business/presets"
 
-	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 )
 
@@ -19,6 +18,10 @@ import (
 // what its reader could install, and a key outside that person's space is not found rather than
 // forbidden.
 type presetListIn struct{}
+
+// presetToolPage is how much of the library a run is shown at once: a list in a tool result is
+// read, not scrolled.
+const presetToolPage = 200
 
 type presetInstallIn struct {
 	Key string `json:"key" desc:"The preset's key as preset_list returned it, without the leading slash."`
@@ -34,18 +37,14 @@ func NewPresetListTool(p *presets.Service, c *Service) tooling.Tool {
 		if !ok {
 			return nil, errors.New("presets work inside a run")
 		}
-		items, err := p.List(ctx, rt.Actor)
+		// The workspace's own, the same rule pages follow — asked of the read rather than filtered
+		// out of an answer about every group the reader can see.
+		home := rt.GroupID
+		listed, err := p.List(ctx, rt.Actor, &home, "", 1, presetToolPage)
 		if err != nil {
 			return nil, err
 		}
-		// The workspace's own, the same rule pages follow.
-		scoped := make([]domain.Preset, 0, len(items))
-		for _, item := range items {
-			if item.GroupID == rt.GroupID {
-				scoped = append(scoped, item)
-			}
-		}
-		items = scoped
+		items := listed.Items
 		assembly, err := c.Assembly(ctx, rt.ConversationID)
 		if err != nil {
 			return nil, err

@@ -57,13 +57,26 @@ func (h *Handler) AskPanel(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, result)
 }
 
+// dashboardListResponse is one page, and how many there are in all: the panel builds a tree of places
+// from it, and a tree that stopped at a round number is a dashboard somebody will insist is missing.
+type dashboardListResponse struct {
+	Items    []domain.DashboardSummary `json:"items"`
+	Total    int                       `json:"total"`
+	Page     int                       `json:"page"`
+	PageSize int                       `json:"pageSize"`
+}
+
 func (h *Handler) ListDashboards(w http.ResponseWriter, r *http.Request) {
-	items, err := h.service.List(r.Context(), httpx.Actor(r.Context()))
+	query := r.URL.Query()
+	result, err := h.service.List(r.Context(), httpx.Actor(r.Context()),
+		httpx.IntQuery(query.Get("page"), 1), httpx.IntQuery(query.Get("pageSize"), 20))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+	httpx.JSON(w, http.StatusOK, dashboardListResponse{
+		Items: result.Items, Total: result.Total, Page: result.Page, PageSize: result.PageSize,
+	})
 }
 
 // handleCreateDashboard writes one dashboard. Its id is the address, so a name can be changed
@@ -116,14 +129,15 @@ func (h *Handler) DeleteDashboard(w http.ResponseWriter, r *http.Request) {
 }
 
 // ListFolders says where dashboards can be put. The page builds the tree from this and the dashboard
-// list together: one tree, not one per endpoint.
+// list together: one tree, not one per endpoint. `total` is what the tree would hold if it were not
+// cut at the ceiling, so a tree that hit it can say so.
 func (h *Handler) ListFolders(w http.ResponseWriter, r *http.Request) {
-	items, err := h.service.Folders(r.Context(), httpx.Actor(r.Context()))
+	result, err := h.service.Folders(r.Context(), httpx.Actor(r.Context()))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+	httpx.JSON(w, http.StatusOK, map[string]any{"items": result.Items, "total": result.Total})
 }
 
 func (h *Handler) CreateFolder(w http.ResponseWriter, r *http.Request) {

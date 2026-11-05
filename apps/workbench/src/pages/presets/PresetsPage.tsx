@@ -1,14 +1,17 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
-import { Button, Modal } from '@console/components/ui'
+import { Button, Modal, Spinner } from '@console/components/ui'
 import { KeyIcon, PlusIcon } from '@console/components/icons'
 import PresetsPanel from '../../components/presets/PresetsPanel'
 import PresetEditor from '../../components/presets/PresetEditor'
+import { nextPage, useLoaded } from '../../paging'
 import { useSpace } from '../../state/space'
 import { useHeadSlot, usePaneOpen, useUnsavedNavigation, WorkPane } from '../shell/Pane'
+
+const PAGE_SIZE = 20
 
 // Presets: what a conversation can install into its own context. The list is the page's own, opened
 // from its title row, and a preset has an address, so the back button means what it looks like.
@@ -25,19 +28,35 @@ export function PresetsPage() {
   const [open, setOpen] = usePaneOpen('presets')
   const head = useHeadSlot()
 
-  const presetsQuery = useQuery({
-    queryKey: ['presets'],
-    queryFn: () => api.listPresets(),
-  })
-
   // A preset is written into one space, and the address already says which. The list is that
-  // space's presets — the same rule the agents page follows.
+  // space's presets — the same rule the agents page follows — and the term typed into its search
+  // box is part of the question, so the answer is not just the rows that happen to have arrived.
   const homeKey = space.personal ? '' : space.key
-  const items = useMemo(
-    () => (presetsQuery.data?.items ?? []).filter((one) => (one.groupId ?? '') === homeKey),
-    [presetsQuery.data, homeKey],
-  )
+  const [search, setSearch] = useState('')
+  const [query, setQuery] = useState('')
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(search.trim()), 240)
+    return () => window.clearTimeout(timer)
+  }, [search])
+
+  const presetsQuery = useInfiniteQuery({
+    queryKey: ['presets', homeKey, query],
+    queryFn: ({ pageParam }) =>
+      api.listPresets({ home: homeKey, q: query, page: pageParam, pageSize: PAGE_SIZE }),
+    initialPageParam: 1,
+    getNextPageParam: nextPage,
+  })
+  const items = useLoaded(presetsQuery.data)
+  const total = presetsQuery.data?.pages.at(-1)?.total ?? 0
   const editing = routedKey ? (items.find((one) => one.key === routedKey) ?? null) : null
+
+  // A preset has an address, and the address can name one that sits on a page nobody has scrolled
+  // to. The editor is written from the row, so the list keeps asking until it holds that one — and
+  // only for that: reading a preset by name is not the same as scrolling to the end of the library.
+  useEffect(() => {
+    if (!routedKey || editing || !presetsQuery.hasNextPage || presetsQuery.isFetchingNextPage) return
+    void presetsQuery.fetchNextPage()
+  }, [routedKey, editing, presetsQuery])
 
   const showList = () => navigate(listHref)
   const openNewPreset = () => {
@@ -59,7 +78,14 @@ export function PresetsPage() {
         panel={
           <PresetsPanel
             items={items}
+            total={total}
             loading={presetsQuery.isPending}
+            fetching={presetsQuery.isFetchingNextPage}
+            hasMore={Boolean(presetsQuery.hasNextPage)}
+            onLoadMore={() => void presetsQuery.fetchNextPage()}
+            search={search}
+            onSearch={setSearch}
+            searching={query !== ''}
             activeKey={routedKey ?? null}
             onSelect={(one) => {
               if (!creating && one.key === routedKey) return
@@ -81,6 +107,12 @@ export function PresetsPage() {
             }}
             onDeleted={() => navigation.afterSave(listHref)}
           />
+        ) : routedKey && presetsQuery.hasNextPage ? (
+          // The address names a preset the list has not reached yet. A blank editor here would be a
+          // form that overwrites somebody's writing with an empty key the moment it is saved.
+          <div className="wb-blank">
+            <Spinner />
+          </div>
         ) : (
           <div className="ag-empty-main">
             <span className="ag-empty-glyph">

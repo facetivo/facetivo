@@ -6,16 +6,32 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/business/presets"
 
+	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
+// presetListResponse is one page of the library, and how much of it there is.
+type presetListResponse struct {
+	Items    []domain.Preset `json:"items"`
+	Total    int             `json:"total"`
+	Page     int             `json:"page"`
+	PageSize int             `json:"pageSize"`
+}
+
+// handleListPresets is one page of the library. `home` narrows it to one space: a library page is
+// that space's, while a conversation asking what it may install wants every space at once.
 func (a *API) handleListPresets(w http.ResponseWriter, r *http.Request) {
-	items, err := a.presets.List(r.Context(), actorFrom(r.Context()))
+	query := r.URL.Query()
+	result, err := a.presets.List(r.Context(), actorFrom(r.Context()), httpx.OptionalQuery(query, "home"),
+		query.Get("q"), httpx.IntQuery(query.Get("page"), 1),
+		httpx.IntQuery(query.Get("pageSize"), 20))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+	httpx.JSON(w, http.StatusOK, presetListResponse{
+		Items: result.Items, Total: result.Total, Page: result.Page, PageSize: result.PageSize,
+	})
 }
 
 // handlePresetSpaces answers where this person may write: their own space is not in the list,

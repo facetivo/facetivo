@@ -1,5 +1,5 @@
 import { useNavigate, useParams } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
 import type { DocumentFormat, DocumentNode } from '@console/types'
 import { useAuth } from '@console/state/auth'
@@ -8,8 +8,11 @@ import { Button } from '@console/components/ui'
 import { NotePenIcon, PlusIcon } from '@console/components/icons'
 import DocumentsPanel from '../../components/documents/DocumentsPanel'
 import DocumentEditor from '../../components/documents/DocumentEditor'
+import { nextPage, useLoaded } from '../../paging'
 import { useSpace } from '../../state/space'
 import { useHeadSlot, usePaneOpen, WorkPane } from '../shell/Pane'
+
+const PAGE_SIZE = 20
 
 // Pages: the tree, and the page that is being read. Both are the page's own — the tree opens from the
 // title row it shares with the page — so the section owns its queries, its navigations and its two
@@ -24,9 +27,17 @@ export function DocsPage() {
   const [open, setOpen] = usePaneOpen('docs')
   const head = useHeadSlot()
 
-  const documentsQuery = useQuery({
-    queryKey: ['documents'],
-    queryFn: api.listDocuments,
+  const homeKey = space.personal ? '' : space.key
+
+  // The tree is one home's, and the home is part of the question: a page moves between spaces, and
+  // only the address says which one is being read. A page of it is a page of top-level pages, each
+  // arriving with everything filed under it, so scrolling adds branches rather than single rows.
+  const documentsQuery = useInfiniteQuery({
+    queryKey: ['documents', homeKey],
+    queryFn: ({ pageParam }) =>
+      api.listDocuments({ group: homeKey, page: pageParam, pageSize: PAGE_SIZE }),
+    initialPageParam: 1,
+    getNextPageParam: nextPage,
   })
   // A page moves between homes, and the dialog that asks has to name them: this is every group the
   // reader is in, while the tree below is only the one the address names.
@@ -35,10 +46,8 @@ export function DocsPage() {
     queryFn: () => api.listGroups({ pageSize: 100 }),
   })
 
-  const homeKey = space.personal ? '' : space.key
-  const items = (documentsQuery.data?.items ?? []).filter(
-    (node) => (node.groupId ?? '') === homeKey,
-  )
+  const items = useLoaded(documentsQuery.data)
+  const total = documentsQuery.data?.pages.at(-1)?.total ?? 0
 
   // A page is opened by its id: a name is only unique inside one tree.
   const openDocument = (id: string) => navigate(space.href(`/doc/${encodeURIComponent(id)}`))
@@ -90,7 +99,11 @@ export function DocsPage() {
       panel={
         <DocumentsPanel
           items={items}
+          total={total}
           loading={documentsQuery.isPending}
+          fetching={documentsQuery.isFetchingNextPage}
+          hasMore={Boolean(documentsQuery.hasNextPage)}
+          onLoadMore={() => void documentsQuery.fetchNextPage()}
           activeId={id ?? null}
           groups={(groupsQuery.data?.items ?? []).map((group) => ({
             id: group.id,

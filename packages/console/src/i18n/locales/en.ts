@@ -451,7 +451,6 @@ export const en = {
   'access.createGroup': 'Create group',
   'access.createRole': 'Create role',
   'access.groupsEmpty': 'No groups yet.',
-  'access.truncated': 'Showing the first {shown} of {total}.',
   'access.rolesEmpty': 'No roles yet.',
   'access.noResults': 'No matches.',
   'access.systemRole': 'System',

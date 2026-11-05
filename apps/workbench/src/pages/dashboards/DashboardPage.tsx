@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n'
@@ -19,6 +19,7 @@ import ChartCard from '../../chart-spec/ChartCard'
 import { ChevronDownIcon, CloseIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { pickText } from '../../chart-spec/text'
 import { useSpace } from '../../state/space'
+import { nextPage, useLoaded } from '../../paging'
 import { WorkPane } from '../shell/Pane'
 import { JsonEditor } from '../../components/JsonEditor'
 import { dashboardDrafts } from '../../state/dashboardDraft'
@@ -69,6 +70,9 @@ const OPS: Record<DashboardFilter['kind'], { value: FilterOp; key: MessageKey }[
   ],
   date: [{ value: 'range', key: 'dashboards.opRange' }],
 }
+
+/** How many dashboards the column holds before its bottom asks for the next page. */
+const PAGE_SIZE = 20
 
 interface Draft {
   name: string
@@ -473,7 +477,15 @@ export function DashboardPage() {
   }, [jsonOpen])
   const [confirming, setConfirming] = useState(false)
   const [paneOpen, setPaneOpen] = useState(true)
-  const listQuery = useQuery({ queryKey: ['dashboards'], queryFn: () => api.listDashboards(), staleTime: 30_000 })
+  const listQuery = useInfiniteQuery({
+    queryKey: ['dashboards'],
+    queryFn: ({ pageParam }) => api.listDashboards({ page: pageParam, pageSize: PAGE_SIZE }),
+    initialPageParam: 1,
+    getNextPageParam: nextPage,
+    staleTime: 30_000,
+  })
+  const boards = useLoaded(listQuery.data)
+  const boardTotal = listQuery.data?.pages.at(-1)?.total ?? 0
   const foldersQuery = useQuery({
     queryKey: ['dashboard-folders'],
     queryFn: () => api.listFolders(),
@@ -558,9 +570,13 @@ export function DashboardPage() {
 
   const panelNode = (
     <DashboardsPanel
-      items={listQuery.data?.items ?? []}
+      items={boards}
+      total={boardTotal}
       folders={foldersQuery.data?.items ?? []}
       loading={listQuery.isPending}
+      fetching={listQuery.isFetchingNextPage}
+      hasMore={Boolean(listQuery.hasNextPage)}
+      onLoadMore={() => void listQuery.fetchNextPage()}
       activeId={id === '' ? null : id}
       onSelect={(next) => navigate(space.href(`/dashboard/${next}`))}
       onNew={(folderId) => void createDashboard(folderId)}
@@ -582,7 +598,7 @@ export function DashboardPage() {
         panel={panelNode}
       >
         {/* Nothing chosen is two different situations: none to choose, or one of several. */}
-        {(listQuery.data?.items ?? []).length === 0 ? (
+        {boardTotal === 0 ? (
           <EmptyState title={t('dashboards.emptyTitle')} description={t('dashboards.emptyHint')} />
         ) : (
           <EmptyState title={t('dashboards.pickOne')} description={t('dashboards.pickOneHint')} />

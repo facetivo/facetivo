@@ -21,6 +21,11 @@ import (
 // an edit that arrives as an edit is one Ctrl+Z away.
 type documentListIn struct{}
 
+// documentToolPage is how much of a tree a run is shown at once. A list in a tool result is read,
+// not scrolled, so it is one page and the number is the point where a run should be asking a
+// narrower question rather than reading a longer list.
+const documentToolPage = 500
+
 type documentReadIn struct {
 	Slug string `json:"slug" desc:"The page, by the slug document_list returned."`
 }
@@ -79,14 +84,14 @@ func NewDocumentListTool(d *Service) tooling.Tool {
 			if !ok {
 				return nil, errors.New("pages work inside a run")
 			}
-			nodes, err := d.List(ctx, rt.Actor)
+			// The thread's scope: its own pages, or the pages of the group it works in. A run that
+			// listed every group's pages would be answering with material the question never asked
+			// about — and the home is a parameter now, so the narrowing is the read itself.
+			listed, err := d.List(ctx, rt.Actor, rt.GroupID, 1, documentToolPage)
 			if err != nil {
 				return nil, err
 			}
-			// The thread's scope: its own pages, and the pages of the group it works in. A run that
-			// listed every group's pages would be answering with material the question never asked
-			// about.
-			nodes = inScope(nodes, rt.GroupID)
+			nodes := listed.Nodes
 			if len(nodes) == 0 {
 				return map[string]any{"pages": []any{}, "note": "There are no pages yet."}, nil
 			}
@@ -448,20 +453,4 @@ func DocumentTools(d *Service) tooling.Provider {
 	return tooling.ProviderOf("documents", documentInstructions,
 		NewDocumentListTool(d), NewDocumentReadTool(d), NewDocumentWriteTool(d),
 		NewDocumentEditTool(d), NewDocumentInsertTool(d))
-}
-
-// inScope is the workspace's own material: a personal thread sees the person's pages, a group thread
-// sees that group's. A page never crosses between them, in either direction.
-func inScope(nodes []domain.DocumentNode, groupID string) []domain.DocumentNode {
-	kept := make([]domain.DocumentNode, 0, len(nodes))
-	for _, node := range nodes {
-		home := ""
-		if node.GroupID != nil {
-			home = *node.GroupID
-		}
-		if home == groupID {
-			kept = append(kept, node)
-		}
-	}
-	return kept
 }

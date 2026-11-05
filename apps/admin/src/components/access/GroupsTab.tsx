@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, EmptyState, IconButton, Modal, TableSkeleton } from '@console/components/ui'
+import {
+  Button,
+  EmptyState,
+  IconButton,
+  Modal,
+  Pagination,
+  TableSkeleton,
+} from '@console/components/ui'
 import { PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { api } from '@console/lib/api'
@@ -8,10 +15,7 @@ import { useToast } from '@console/state/toast'
 import type { Group } from '@console/types'
 import { GroupDialog } from './GroupDialog'
 
-// Groups are a small set; the list scrolls instead of paginating. The server
-// caps a page at 100, so the answer is fetched in one call and anything beyond
-// that is reported rather than silently hidden.
-const PAGE_SIZE = 100
+const PAGE_SIZE = 20
 
 export function GroupsTab({ onCreate }: { onCreate: () => void }) {
   const { t, errorText } = useI18n()
@@ -20,18 +24,21 @@ export function GroupsTab({ onCreate }: { onCreate: () => void }) {
 
   const [search, setSearch] = useState('')
   const [debounced, setDebounced] = useState('')
+  const [page, setPage] = useState(1)
   const [editTarget, setEditTarget] = useState<Group | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Group | null>(null)
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebounced(search.trim()), 280)
+    const timer = window.setTimeout(() => {
+      setDebounced(search.trim())
+      setPage(1)
+    }, 280)
     return () => window.clearTimeout(timer)
   }, [search])
 
   const listQuery = useQuery({
-    queryKey: ['groups', { debounced }],
-    queryFn: () =>
-      api.listGroups({ q: debounced || undefined, page: 1, pageSize: PAGE_SIZE }),
+    queryKey: ['groups', { debounced, page }],
+    queryFn: () => api.listGroups({ q: debounced || undefined, page, pageSize: PAGE_SIZE }),
   })
 
   const deleteMutation = useMutation({
@@ -110,13 +117,12 @@ export function GroupsTab({ onCreate }: { onCreate: () => void }) {
               </IconButton>
             </div>
           ))}
-          {total > groups.length ? (
-            <p className="field-hint">
-              {t('access.truncated', { shown: groups.length, total })}
-            </p>
-          ) : null}
         </div>
       )}
+
+      {total > 0 ? (
+        <Pagination page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} />
+      ) : null}
 
       <GroupDialog
         open={Boolean(editTarget)}

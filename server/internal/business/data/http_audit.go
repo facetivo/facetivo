@@ -44,12 +44,12 @@ func (h *Handler) AuditEntities(w http.ResponseWriter, r *http.Request) {
 		filter.To = at
 	}
 
-	events, err := h.datasets.Audit(r.Context(), httpx.Actor(r.Context()), filter)
+	page, err := h.datasets.Audit(r.Context(), httpx.Actor(r.Context()), filter)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"items": events})
+	httpx.JSON(w, http.StatusOK, map[string]any{"items": page.Items, "total": page.Total})
 }
 
 // handleAuditQueries is the other trail: every statement the platform ran, newest first.
@@ -82,12 +82,12 @@ func (h *Handler) AuditQueries(w http.ResponseWriter, r *http.Request) {
 		*target = at
 	}
 
-	items, err := h.datasets.Queries(r.Context(), httpx.Actor(r.Context()), filter)
+	page, err := h.datasets.Queries(r.Context(), httpx.Actor(r.Context()), filter)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+	httpx.JSON(w, http.StatusOK, map[string]any{"items": page.Items, "total": page.Total})
 }
 
 // handleVerifyAudit walks the digest chain and says where it stops adding up.

@@ -1,15 +1,26 @@
-import { useMemo, useState } from 'react'
 import { Spinner } from '@console/components/ui'
 import { PlusIcon, SearchIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { localizedText } from '@console/lib/text'
 import type { Agent } from '@console/types'
+import LoadMore from '../LoadMore'
 import { PanelBar, PanelSearch } from '../../pages/shell/Pane'
 import AgentGlyph from './AgentGlyph'
 
 interface Props {
   items: Agent[]
+  /** How many this space has, arrived or not. */
+  total: number
   loading: boolean
+  fetching: boolean
+  hasMore: boolean
+  onLoadMore: () => void
+  /** What is in the search box, and where it is kept: the box searches the space rather than the
+   *  rows that have arrived, so the term belongs to the query and not to this column. */
+  search: string
+  onSearch: (value: string) => void
+  /** Whether a term is in force, so an empty answer can say "nothing matched". */
+  searching: boolean
   activeId: string | null
   creating: boolean
   onSelect: (id: string) => void
@@ -23,36 +34,26 @@ interface Props {
  */
 export default function AgentsPanel({
   items,
+  total,
   loading,
+  fetching,
+  hasMore,
+  onLoadMore,
+  search,
+  onSearch,
+  searching,
   activeId,
   creating,
   onSelect,
   onNew,
 }: Props) {
   const { t, locale } = useI18n()
-  const [search, setSearch] = useState('')
-  const query = search.trim().toLowerCase()
-
-  const shown = useMemo(() => {
-    if (!query) return items
-    return items.filter((item) =>
-      [
-        ...Object.values(item.name),
-        ...Object.values(item.description),
-        item.modelId,
-        item.ownerName ?? '',
-      ]
-        .join(' ')
-        .toLowerCase()
-        .includes(query),
-    )
-  }, [items, query])
 
   return (
     <>
       <PanelBar
         label={t('agents.title')}
-        count={items.length}
+        count={total}
         action={
           <button
             type="button"
@@ -68,7 +69,7 @@ export default function AgentsPanel({
 
       <PanelSearch
         value={search}
-        onChange={setSearch}
+        onChange={onSearch}
         placeholder={t('agents.search')}
         icon={<SearchIcon size={14} />}
       />
@@ -79,54 +80,53 @@ export default function AgentsPanel({
             <Spinner />
           </div>
         ) : items.length === 0 ? (
-          <p className="wb-pane-empty">{t('agents.emptyTitle')}</p>
-        ) : shown.length === 0 ? (
-          <p className="wb-pane-empty">{t('agents.emptyFiltered')}</p>
+          <p className="wb-pane-empty">
+            {searching ? t('agents.emptyFiltered') : t('agents.emptyTitle')}
+          </p>
         ) : (
-          shown.map((item) => {
-            const active = creating ? false : item.id === activeId
-            const tag =
-              item.access === 'shared'
-                ? t('agents.sharedTag')
-                : item.access === 'platform'
-                  ? t('agents.platformTag')
-                  : ''
-            const name = localizedText(item.name, item.defaultLocale, locale)
-            const description = localizedText(
-              item.description,
-              item.defaultLocale,
-              locale,
-            )
-            // The home is not repeated on every row: the whole column is one space.
-            const meta =
-              item.access === 'shared'
-                ? t('agents.sharedBy', { name: item.ownerName ?? '' })
-                : item.access === 'platform'
-                  ? t('agents.platformAgent')
-                  : description || item.modelId
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`wb-row${active ? ' wb-row-on' : ''}`}
-                onClick={() => onSelect(item.id)}
-                aria-current={active ? 'page' : undefined}
-              >
-                <span className="wb-row-icon">
-                  <AgentGlyph icon={item.icon} size={16} />
-                </span>
-                <span className="wb-row-text">
-                  <span className="wb-row-title">
-                    <span className="wb-row-name">{name}</span>
-                    {tag ? (
-                      <span className={`wb-row-tag wb-row-tag-${item.access}`}>{tag}</span>
-                    ) : null}
+          <>
+            {items.map((item) => {
+              const active = creating ? false : item.id === activeId
+              const tag =
+                item.access === 'shared'
+                  ? t('agents.sharedTag')
+                  : item.access === 'platform'
+                    ? t('agents.platformTag')
+                    : ''
+              const name = localizedText(item.name, item.defaultLocale, locale)
+              const description = localizedText(item.description, item.defaultLocale, locale)
+              // The home is not repeated on every row: the whole column is one space.
+              const meta =
+                item.access === 'shared'
+                  ? t('agents.sharedBy', { name: item.ownerName ?? '' })
+                  : item.access === 'platform'
+                    ? t('agents.platformAgent')
+                    : description || item.modelId
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`wb-row${active ? ' wb-row-on' : ''}`}
+                  onClick={() => onSelect(item.id)}
+                  aria-current={active ? 'page' : undefined}
+                >
+                  <span className="wb-row-icon">
+                    <AgentGlyph icon={item.icon} size={16} />
                   </span>
-                  <span className="wb-row-meta">{meta}</span>
-                </span>
-              </button>
-            )
-          })
+                  <span className="wb-row-text">
+                    <span className="wb-row-title">
+                      <span className="wb-row-name">{name}</span>
+                      {tag ? (
+                        <span className={`wb-row-tag wb-row-tag-${item.access}`}>{tag}</span>
+                      ) : null}
+                    </span>
+                    <span className="wb-row-meta">{meta}</span>
+                  </span>
+                </button>
+              )
+            })}
+            {hasMore ? <LoadMore fetching={fetching} onReach={onLoadMore} /> : null}
+          </>
         )}
       </div>
     </>

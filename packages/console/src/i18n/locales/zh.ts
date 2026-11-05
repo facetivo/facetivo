@@ -435,7 +435,6 @@ export const zh: Record<MessageKey, string> = {
   'access.createGroup': '创建用户组',
   'access.createRole': '创建角色',
   'access.groupsEmpty': '暂无用户组。',
-  'access.truncated': '显示前 {shown} 个，共 {total} 个。',
   'access.rolesEmpty': '暂无角色。',
   'access.noResults': '没有匹配项。',
   'access.systemRole': '系统',

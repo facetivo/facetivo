@@ -55,12 +55,18 @@ func New(repo *Repo, groups GroupSpaces) *Service {
 	return &Service{repo: repo, groups: groups}
 }
 
-func (s *Service) List(ctx context.Context, actor *domain.User) ([]domain.Preset, error) {
+// List is one page of the library. `home` narrows it to one tree — the person's own, or a group's —
+// and nil is every home the reader may install from. `query` is the library's search box.
+func (s *Service) List(ctx context.Context, actor *domain.User, home *string, query string, page,
+	pageSize int) (PresetListResult, error) {
 	visible, err := s.groups.VisibleTo(ctx, actor)
 	if err != nil {
-		return nil, err
+		return PresetListResult{}, err
 	}
-	return s.repo.ListPresets(ctx, actor.ID, visible)
+	return s.repo.ListPresets(ctx, PresetListParams{
+		UserID: actor.ID, VisibleGroups: visible, Home: home,
+		Query: strings.TrimSpace(query), Page: page, PageSize: pageSize,
+	})
 }
 
 // Spaces is where this person may write a preset: their own space, plus every group they are in.

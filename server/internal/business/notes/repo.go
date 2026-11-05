@@ -18,35 +18,62 @@ type Repo struct {
 
 func NewRepo(pool *sql.DB) *Repo { return &Repo{db: platformdb.Fenced(pool)} }
 
-func (r *Repo) ListNotes(ctx context.Context, conversationID, query string, limit int) ([]domain.Note, error) {
-	sqlText := `SELECT n.id, n.conversation_id, n.content, n.created_at, n.updated_at
-		FROM conversation_notes n WHERE n.conversation_id = $1`
-	args := []any{conversationID}
-	if trimmed := strings.TrimSpace(query); trimmed != "" {
-		sqlText += ` AND n.content ILIKE '%' || $2 || '%'`
+type ListParams struct {
+	ConversationID string
+	Query          string
+	Page           int
+	PageSize       int
+}
+
+type ListResult struct {
+	Items    []domain.Note
+	Total    int
+	Page     int
+	PageSize int
+}
+
+func (r *Repo) ListNotes(ctx context.Context, p ListParams) (ListResult, error) {
+	where := `n.conversation_id = $1`
+	args := []any{p.ConversationID}
+	if trimmed := strings.TrimSpace(p.Query); trimmed != "" {
+		where += ` AND n.content ILIKE '%' || $2 || '%'`
 		args = append(args, trimmed)
 	}
-	args = append(args, limit)
-	sqlText += fmt.Sprintf(` ORDER BY n.updated_at DESC LIMIT $%d`, len(args))
+
+	var total int
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM conversation_notes n WHERE `+where,
+		args...).Scan(&total); err != nil {
+		return ListResult{}, fmt.Errorf("count notes: %w", err)
+	}
+
+	page, pageSize := platformdb.ClampPage(p.Page, p.PageSize)
+	args = append(args, pageSize, (page-1)*pageSize)
+	sqlText := `SELECT n.id, n.conversation_id, n.content, n.created_at, n.updated_at
+		FROM conversation_notes n WHERE ` + where +
+		fmt.Sprintf(` ORDER BY n.updated_at DESC, n.id LIMIT $%d OFFSET $%d`,
+			len(args)-1, len(args))
 
 	rows, err := r.db.QueryContext(ctx, sqlText, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list notes: %w", err)
+		return ListResult{}, fmt.Errorf("list notes: %w", err)
 	}
 	defer rows.Close()
 
-	items := make([]domain.Note, 0, 16)
+	items := make([]domain.Note, 0, pageSize)
 	for rows.Next() {
 		var item domain.Note
 		if err := rows.Scan(&item.ID, &item.ConversationID, &item.Content,
 			&item.CreatedAt, &item.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scan note: %w", err)
+			return ListResult{}, fmt.Errorf("scan note: %w", err)
 		}
 		item.CreatedAt = item.CreatedAt.UTC()
 		item.UpdatedAt = item.UpdatedAt.UTC()
 		items = append(items, item)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return ListResult{}, err
+	}
+	return ListResult{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
 func (r *Repo) CreateNote(ctx context.Context, conversationID, content string) (*domain.Note, error) {

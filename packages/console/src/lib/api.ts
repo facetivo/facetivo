@@ -99,10 +99,15 @@ export class ApiError extends Error {
   }
 }
 
-function toQuery(params: Record<string, unknown>): string {
+// `object` rather than a record: a caller with its own parameter type — a page, a filter — should be
+// able to hand it over without widening it first. An empty value is kept: a space is named by the
+// value it holds, and "somebody's own" is spelled as nothing at all, so dropping it would turn one
+// space into every space. A parameter nobody set is `undefined`, which is the one that is dropped.
+function toQuery(params?: object): string {
+  if (!params) return ''
   const search = new URLSearchParams()
   for (const [key, value] of Object.entries(params)) {
-    if (value === undefined || value === null || value === '') continue
+    if (value === undefined || value === null) continue
     search.set(key, String(value))
   }
   const encoded = search.toString()
@@ -340,8 +345,8 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  roleMembers: (key: string) =>
-    request<Paginated<User>>(`/roles/${key}/members${toQuery({ pageSize: 100 })}`),
+  roleMembers: (key: string, query?: { page?: number; pageSize?: number }) =>
+    request<Paginated<User>>(`/roles/${key}/members${toQuery(query ?? { pageSize: 100 })}`),
 
   listProviders: (query: { q?: string; page?: number; pageSize?: number }) =>
     request<Paginated<Provider>>(`/providers${toQuery({ ...query })}`),
@@ -362,8 +367,10 @@ export const api = {
     request<void>(`/providers/${id}${toQuery({ version })}`, { method: 'DELETE' }),
 
   // Presets live in a person's own space or their group's, and are installed into one conversation's
-  // context. No platform permission: who may write is answered by membership.
-  listPresets: () => request<{ items: Preset[] }>('/presets'),
+  // context. No platform permission: who may write is answered by membership. `home` is one space —
+  // empty for the reader's own — and leaving it out asks for every space at once.
+  listPresets: (query?: { home?: string; q?: string; page?: number; pageSize?: number }) =>
+    request<Paginated<Preset>>(`/presets${toQuery(query)}`),
 
   // Where this person may write one: their groups. Their own space is not a row anywhere, so it is
   // the page that draws it.
@@ -561,7 +568,7 @@ export const api = {
     to?: string
     pageSize?: number
     offset?: number
-  }) => request<{ items: AuditEvent[] }>(`/audit/entities${toQuery(params)}`),
+  }) => request<{ items: AuditEvent[]; total: number }>(`/audit/entities${toQuery(params)}`),
 
   // Walks the digest chain: whether the audit still says what it said when it was written.
   verifyAudit: () =>
@@ -580,7 +587,7 @@ export const api = {
     to?: string
     pageSize?: number
     offset?: number
-  }) => request<{ items: QueryRecord[] }>(`/audit/queries${toQuery(params)}`),
+  }) => request<{ items: QueryRecord[]; total: number }>(`/audit/queries${toQuery(params)}`),
 
   // What a drawing reads before it knows what to put over a column: the columns by the name a
   // question writes, and the display name each carries. The answer only carries keys.
@@ -610,8 +617,8 @@ export const api = {
     }),
 
   // Memory is the caller's own: nothing here takes an owner, because the owner is who asks.
-  listMemories: (query?: string) =>
-    request<{ items: Memory[] }>(`/memories${toQuery({ query })}`),
+  listMemories: (query?: string, page?: { page?: number; pageSize?: number }) =>
+    request<Paginated<Memory>>(`/memories${toQuery({ query, ...page })}`),
 
   createMemory: (content: string) =>
     request<{ memory: Memory }>('/memories', {
@@ -622,9 +629,9 @@ export const api = {
   deleteMemory: (id: string) => request<void>(`/memories/${id}`, { method: 'DELETE' }),
 
   // Notes belong to a thread: same shape as memory, different owner and lifetime.
-  listNotes: (conversationId: string, query?: string) =>
-    request<{ items: Note[] }>(
-      `/conversations/${conversationId}/notes${toQuery({ query })}`,
+  listNotes: (conversationId: string, query?: string, page?: { page?: number; pageSize?: number }) =>
+    request<Paginated<Note>>(
+      `/conversations/${conversationId}/notes${toQuery({ query, ...page })}`,
     ),
 
   createNote: (conversationId: string, content: string) =>
@@ -641,7 +648,8 @@ export const api = {
   // one place that knows what a tool means is the domain that wrote it.
   listTools: () => request<{ items: ToolInfo[] }>('/tools'),
 
-  listAgents: () => request<{ items: Agent[] }>('/agents'),
+  listAgents: (query?: { home?: string; q?: string; page?: number; pageSize?: number }) =>
+    request<Paginated<Agent>>(`/agents${toQuery(query)}`),
 
   getAgent: (id: string) => request<{ agent: Agent }>(`/agents/${id}`),
 
@@ -685,7 +693,10 @@ export const api = {
 
   // Pages. The list is flat because the tree is a shape the page paints, not a shape the server
   // decides — and a nested reply would have to answer what happens to a page whose parent is gone.
-  listDocuments: () => request<{ items: DocumentNode[] }>('/documents'),
+  // A page holds top-level pages and everything filed under them, so a page of the tree is never
+  // half a branch.
+  listDocuments: (query?: { group?: string; page?: number; pageSize?: number }) =>
+    request<Paginated<DocumentNode>>(`/documents${toQuery(query)}`),
 
   // Which documents run as written without asking: one document as it is, one writer's, one space's.
   // Kept by the server, so the answer is the same in every browser this person signs in from.
@@ -843,7 +854,8 @@ export const api = {
   deleteGroup: (id: string, version: number) =>
     request<void>(`/groups/${id}${toQuery({ version })}`, { method: 'DELETE' }),
 
-  groupMembers: (id: string) => request<{ items: User[] }>(`/groups/${id}/members`),
+  groupMembers: (id: string, query?: { page?: number; pageSize?: number }) =>
+    request<Paginated<User>>(`/groups/${id}/members${toQuery(query)}`),
 
   addGroupMember: (id: string, userId: string) =>
     request<void>(`/groups/${id}/members`, {
@@ -854,13 +866,16 @@ export const api = {
   removeGroupMember: (id: string, userId: string) =>
     request<void>(`/groups/${id}/members/${userId}`, { method: 'DELETE' }),
 
-  listDashboards: () => request<{ items: DashboardSummary[] }>('/dashboards'),
+  listDashboards: (query?: { page?: number; pageSize?: number }) =>
+    request<Paginated<DashboardSummary>>(`/dashboards${toQuery(query)}`),
 
   dashboard: (id: string) =>
     request<{ dashboard: Dashboard }>(`/dashboards/${encodeURIComponent(id)}`),
 
-  // Where dashboards can be put. The page builds one tree from this and the list below.
-  listFolders: () => request<{ items: DashboardFolder[] }>('/dashboard-folders'),
+  // Where dashboards can be put. The page builds one tree from this and the list above. `total` is
+  // what the tree would hold if it were not cut at the ceiling.
+  listFolders: () =>
+    request<{ items: DashboardFolder[]; total: number }>('/dashboard-folders'),
 
   createFolder: (payload: { name: string; parentId?: string | null; groupId?: string | null }) =>
     request<{ folder: DashboardFolder }>('/dashboard-folders', {

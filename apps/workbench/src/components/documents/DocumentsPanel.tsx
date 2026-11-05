@@ -14,12 +14,19 @@ import {
 import { Button, Menu, Modal } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import type { DocumentFormat, DocumentNode } from '@console/types'
+import LoadMore from '../LoadMore'
 import { PanelBar } from '../../pages/shell/Pane'
 
 interface Props {
-  /** This space's pages, flat: the tree below is one home. */
+  /** The top-level pages of this home that have arrived, each with everything filed under it. */
   items: DocumentNode[]
+  /** How many top-level pages this home has, loaded or not. */
+  total: number
   loading: boolean
+  /** Another page of branches is on its way. */
+  fetching: boolean
+  hasMore: boolean
+  onLoadMore: () => void
   activeId: string | null
   /** Every group the reader is in, including this one: a page moves between homes, and the dialog
    *  that asks has to name them all. */
@@ -49,7 +56,11 @@ const EDGE = 0.3
 // and this does: it does not appear, which is the only honest thing a tree can do with an orphan.
 export default function DocumentsPanel({
   items,
+  total,
   loading,
+  fetching,
+  hasMore,
+  onLoadMore,
   activeId,
   groups,
   viewerId,
@@ -353,7 +364,7 @@ export default function DocumentsPanel({
     <>
       <PanelBar
         label={t('docs.title')}
-        count={items.length}
+        count={total}
         action={
           <Menu
             label={t('docs.new')}
@@ -381,7 +392,12 @@ export default function DocumentsPanel({
         {!loading && items.length === 0 ? (
           <p className="wb-pane-empty">{t('docs.empty')}</p>
         ) : null}
-        {!loading ? <div className="doc-tree">{draw(null, 0)}</div> : null}
+        {!loading ? (
+          <div className="doc-tree">
+            {draw(null, 0)}
+            {hasMore ? <LoadMore fetching={fetching} onReach={onLoadMore} /> : null}
+          </div>
+        ) : null}
       </div>
       <Modal
         open={moving !== null}

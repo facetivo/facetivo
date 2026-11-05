@@ -16,7 +16,6 @@ import (
 // between a note and a memory, and the reason a long conversation does not carry every note
 // it ever wrote.
 const (
-	noteListSize = 200
 	// maxNoteRunes is the same ceiling a memory has: a note is a scratchpad line, not a document.
 	maxNoteRunes = 2000
 )
@@ -53,11 +52,14 @@ func (s *Service) owned(ctx context.Context, actor *domain.User, conversationID 
 	return nil
 }
 
-func (s *Service) List(ctx context.Context, actor *domain.User, conversationID, query string) ([]domain.Note, error) {
+func (s *Service) List(ctx context.Context, actor *domain.User, conversationID, query string,
+	page, pageSize int) (ListResult, error) {
 	if err := s.owned(ctx, actor, conversationID); err != nil {
-		return nil, err
+		return ListResult{}, err
 	}
-	return s.repo.ListNotes(ctx, conversationID, query, noteListSize)
+	return s.repo.ListNotes(ctx, ListParams{
+		ConversationID: conversationID, Query: query, Page: page, PageSize: pageSize,
+	})
 }
 
 func (s *Service) Create(ctx context.Context, actor *domain.User, conversationID, content string) (*domain.Note, error) {

@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
-import { Button, EmptyState, Select, Spinner } from '@console/components/ui'
+import { Button, EmptyState, Pagination, Select, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { api } from '@console/lib/api'
 import type { AuditEvent } from '@console/types'
+
+const PAGE_SIZE = 20
 
 // The control plane: who changed what, and the proof that the record says what it said.
 //
@@ -40,30 +42,45 @@ function EntityTrail() {
   const { t, dateTime, relative } = useI18n()
   const [entityType, setEntityType] = useState('')
   const [action, setAction] = useState('')
+  const [page, setPage] = useState(1)
 
   const trail = useQuery({
-    queryKey: ['audit', 'entities', { entityType, action }],
+    queryKey: ['audit', 'entities', { entityType, action, page }],
     queryFn: () =>
       api.listAuditEntities({
         entityType: entityType || undefined,
         action: action || undefined,
-        pageSize: 100,
+        pageSize: PAGE_SIZE,
+        offset: (page - 1) * PAGE_SIZE,
       }),
     placeholderData: keepPreviousData,
   })
 
   const items = trail.data?.items ?? []
+  const total = trail.data?.total ?? 0
 
   return (
     <>
       <div className="toolbar">
         <div className="toolbar-filters">
-          <Select value={entityType} onChange={(event) => setEntityType(event.target.value)}>
+          <Select
+            value={entityType}
+            onChange={(event) => {
+              setEntityType(event.target.value)
+              setPage(1)
+            }}
+          >
             <option value="">{t('audit.anyEntity')}</option>
             <option value="dataset">{t('audit.entityDataset')}</option>
             <option value="datasource">{t('audit.entityDatasource')}</option>
           </Select>
-          <Select value={action} onChange={(event) => setAction(event.target.value)}>
+          <Select
+            value={action}
+            onChange={(event) => {
+              setAction(event.target.value)
+              setPage(1)
+            }}
+          >
             <option value="">{t('audit.anyAction')}</option>
             <option value="create">{t('audit.actionCreate')}</option>
             <option value="update">{t('audit.actionUpdate')}</option>
@@ -117,6 +134,9 @@ function EntityTrail() {
           ))}
         </div>
       )}
+      {total > 0 ? (
+        <Pagination page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} />
+      ) : null}
     </>
   )
 }

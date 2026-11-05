@@ -851,6 +851,16 @@ body {
   line-height: 1.25rem;
 }
 
+/* The end of a list that has more after it: a place for the spinner, and no height of its own once
+   everything has arrived. */
+.wb-load-more {
+  display: flex;
+  min-height: 1.5rem;
+  align-items: center;
+  justify-content: center;
+  padding: 0.25rem 0;
+}
+
 /* The field a list may have: part of the list, not a boxed control floating over it. */
 .wb-pane-search {
   display: flex;

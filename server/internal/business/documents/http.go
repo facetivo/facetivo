@@ -47,13 +47,27 @@ func (h *Handler) SetTrust(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// documentListResponse is one page of one tree, and how many top-level pages that tree has: a tree
+// that stopped at a round number without saying so is a tree somebody will swear a page is missing
+// from.
+type documentListResponse struct {
+	Items    []domain.DocumentNode `json:"items"`
+	Total    int                   `json:"total"`
+	Page     int                   `json:"page"`
+	PageSize int                   `json:"pageSize"`
+}
+
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
-	items, err := h.docs.List(r.Context(), httpx.Actor(r.Context()))
+	query := r.URL.Query()
+	result, err := h.docs.List(r.Context(), httpx.Actor(r.Context()), query.Get("group"),
+		httpx.IntQuery(query.Get("page"), 1), httpx.IntQuery(query.Get("pageSize"), 50))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+	httpx.JSON(w, http.StatusOK, documentListResponse{
+		Items: result.Nodes, Total: result.Total, Page: result.Page, PageSize: result.PageSize,
+	})
 }
 
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {

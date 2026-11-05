@@ -169,15 +169,33 @@ func (s *Service) Delete(ctx context.Context, actor *domain.User, id string, exp
 	return nil
 }
 
-func (s *Service) Members(ctx context.Context, id string) ([]domain.User, error) {
+// MemberListResult is one page of a roster, and how many people are on it.
+type MemberListResult struct {
+	Items    []domain.User
+	Total    int
+	Page     int
+	PageSize int
+}
+
+func (s *Service) Members(ctx context.Context, id string, page,
+	pageSize int) (MemberListResult, error) {
 	if _, err := s.Get(ctx, id); err != nil {
-		return nil, err
+		return MemberListResult{}, err
 	}
-	ids, err := s.repo.ListGroupMemberIDs(ctx, id)
+	page, pageSize = platformdb.ClampPage(page, pageSize)
+	total, err := s.repo.CountGroupMembers(ctx, id)
 	if err != nil {
-		return nil, err
+		return MemberListResult{}, err
 	}
-	return s.users.Users(ctx, ids)
+	ids, err := s.repo.GroupMemberIDsPage(ctx, id, page, pageSize)
+	if err != nil {
+		return MemberListResult{}, err
+	}
+	users, err := s.users.Users(ctx, ids)
+	if err != nil {
+		return MemberListResult{}, err
+	}
+	return MemberListResult{Items: users, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
 func (s *Service) AddMember(ctx context.Context, actor *domain.User, groupID, userID string) error {

@@ -102,12 +102,18 @@ type AgentInput struct {
 	ExpectedVersion int64 `json:"expectedVersion"`
 }
 
-func (s *Service) List(ctx context.Context, actor *domain.User) ([]domain.Agent, error) {
+// List is one page of the agents this person may use. Home narrows it to one space; nil is every
+// space the reader can reach. Query is the column's search box.
+func (s *Service) List(ctx context.Context, actor *domain.User, home *string, query string, page,
+	pageSize int) (AgentListResult, error) {
 	visible, err := s.groups.VisibleTo(ctx, actor)
 	if err != nil {
-		return nil, err
+		return AgentListResult{}, err
 	}
-	return s.repo.ListAgentsFor(ctx, actor.ID, visible)
+	return s.repo.ListAgentsFor(ctx, AgentListParams{
+		UserID: actor.ID, VisibleGroups: visible, Home: home,
+		Query: strings.TrimSpace(query), Page: page, PageSize: pageSize,
+	})
 }
 
 // Get is every agent this person may use, not only the ones they wrote. Access is attached to the

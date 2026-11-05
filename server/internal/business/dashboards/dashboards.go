@@ -76,13 +76,15 @@ func New(repo *Repo, spaces GroupSpaces, declarations *datamodule.DatasetService
 	return &Service{repo: repo, spaces: spaces, declarations: declarations}
 }
 
-func (s *Service) List(ctx context.Context,
-	actor *domain.User) ([]domain.DashboardSummary, error) {
+func (s *Service) List(ctx context.Context, actor *domain.User, page,
+	pageSize int) (DashboardListResult, error) {
 	visible, err := s.spaces.VisibleTo(ctx, actor)
 	if err != nil {
-		return nil, err
+		return DashboardListResult{}, err
 	}
-	return s.repo.ListDashboards(ctx, actor.ID, visible)
+	return s.repo.ListDashboards(ctx, DashboardListParams{
+		UserID: actor.ID, VisibleGroups: visible, Page: page, PageSize: pageSize,
+	})
 }
 
 func (s *Service) Get(ctx context.Context, actor *domain.User,
@@ -385,9 +387,9 @@ type FolderInput struct {
 	GroupID  *string `json:"groupId,omitempty"`
 }
 
-// Folders is every folder the reader may see. The tree is not built here: the page has the dashboards
-// too, and a tree built in two places is a tree that disagrees with itself.
-func (s *Service) Folders(ctx context.Context, actor *domain.User) ([]domain.DashboardFolder, error) {
+// Folders is every folder the reader may see, and how many there are. The tree is not built here: the
+// page has the dashboards too, and a tree built in two places is a tree that disagrees with itself.
+func (s *Service) Folders(ctx context.Context, actor *domain.User) (FolderListResult, error) {
 	return s.repo.ListFolders(ctx, actor.ID)
 }
 

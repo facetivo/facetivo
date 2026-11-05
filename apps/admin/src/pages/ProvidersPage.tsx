@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Card, EmptyState, Field, IconButton, Modal, Select, Spinner } from '@console/components/ui'
+import {
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  IconButton,
+  Modal,
+  Pagination,
+  Select,
+  Spinner,
+} from '@console/components/ui'
 import { PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { ApiError, api } from '@console/lib/api'
@@ -8,6 +18,8 @@ import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import type { Provider, TitleModel } from '@console/types'
 import { ProviderDialog } from '../components/provider/ProviderDialog'
+
+const PAGE_SIZE = 20
 
 export function ProvidersPage() {
   const { t, errorText, fieldText } = useI18n()
@@ -17,6 +29,7 @@ export function ProvidersPage() {
 
   const [search, setSearch] = useState('')
   const [debounced, setDebounced] = useState('')
+  const [page, setPage] = useState(1)
   const [creating, setCreating] = useState(false)
   const [editTarget, setEditTarget] = useState<Provider | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Provider | null>(null)
@@ -30,14 +43,25 @@ export function ProvidersPage() {
   const titleLoaded = useRef(false)
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebounced(search.trim()), 280)
+    const timer = window.setTimeout(() => {
+      setDebounced(search.trim())
+      setPage(1)
+    }, 280)
     return () => window.clearTimeout(timer)
   }, [search])
 
   const listQuery = useQuery({
-    queryKey: ['providers', { debounced }],
-    queryFn: () => api.listProviders({ q: debounced || undefined, pageSize: 100 }),
+    queryKey: ['providers', { debounced, page }],
+    queryFn: () => api.listProviders({ q: debounced || undefined, page, pageSize: PAGE_SIZE }),
     placeholderData: keepPreviousData,
+  })
+
+  // The conversation-title picker names a provider, so it needs every one of them rather than the
+  // page the table is on. Its own key: the same rows read for a different question.
+  const allQuery = useQuery({
+    queryKey: ['providers', 'all'],
+    queryFn: () => api.listProviders({ pageSize: 100 }),
+    staleTime: 60_000,
   })
 
   const deleteMutation = useMutation({
@@ -51,6 +75,8 @@ export function ProvidersPage() {
   })
 
   const providers = listQuery.data?.items ?? []
+  const total = listQuery.data?.total ?? 0
+  const everyProvider = allQuery.data?.items ?? []
 
   const titleQuery = useQuery({ queryKey: ['title-model'], queryFn: api.titleModel })
 
@@ -83,7 +109,7 @@ export function ProvidersPage() {
     },
   })
 
-  const titleModels = providers.find((provider) => provider.id === titleProvider)?.models ?? []
+  const titleModels = everyProvider.find((provider) => provider.id === titleProvider)?.models ?? []
 
   const saveTitle = () => {
     setTitleSaved(false)
@@ -127,7 +153,7 @@ export function ProvidersPage() {
                 }}
               >
                 <option value="">{t('admin.titleModel.none')}</option>
-                {providers.map((provider) => (
+                {everyProvider.map((provider) => (
                   <option key={provider.id} value={provider.id}>
                     {provider.name}
                   </option>
@@ -276,6 +302,9 @@ export function ProvidersPage() {
             ))}
           </div>
         )}
+        {total > 0 ? (
+          <Pagination page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} />
+        ) : null}
       </div>
 
       <ProviderDialog

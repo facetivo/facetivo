@@ -3,6 +3,7 @@ import { ChevronDownIcon, DashboardIcon, FolderIcon, PlusIcon } from '@console/c
 import { Button, Field, Input, Menu, Modal, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import type { DashboardFolder, DashboardSummary } from '@console/types'
+import LoadMore from '../../components/LoadMore'
 import { PanelBar } from '../shell/Pane'
 
 /**
@@ -14,8 +15,12 @@ import { PanelBar } from '../shell/Pane'
  */
 export default function DashboardsPanel({
   items,
+  total,
   folders,
   loading,
+  fetching,
+  hasMore,
+  onLoadMore,
   activeId,
   onSelect,
   onNew,
@@ -24,8 +29,13 @@ export default function DashboardsPanel({
   onMove,
 }: {
   items: DashboardSummary[]
+  /** How many the reader may open, arrived or not: folders are their own count. */
+  total: number
   folders: DashboardFolder[]
   loading: boolean
+  fetching: boolean
+  hasMore: boolean
+  onLoadMore: () => void
   activeId: string | null
   onSelect: (id: string) => void
   onNew: (folderId: string | null) => void
@@ -156,7 +166,7 @@ export default function DashboardsPanel({
     <>
       <PanelBar
         label={t('dashboards.title')}
-        count={items.length}
+        count={total}
         action={
           <Menu
             label={t('dashboards.new')}
@@ -195,6 +205,7 @@ export default function DashboardsPanel({
         >
           {roots.map((one) => branch(one, 0))}
           {top.map((one) => row(one, 0))}
+          {hasMore ? <LoadMore fetching={fetching} onReach={onLoadMore} /> : null}
         </div>
       )}
 

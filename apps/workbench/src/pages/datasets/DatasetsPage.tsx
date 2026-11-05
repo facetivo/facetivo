@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { Button, EmptyState, Field, Modal, Spinner, Tabs } from '@console/components/ui'
@@ -7,8 +7,13 @@ import type { Dataset } from '@console/types'
 import { PlusIcon, SearchIcon } from '@console/components/icons'
 import { DatasetEditor } from '@console/components/dataset/DatasetEditor'
 import { useAuth } from '@console/state/auth'
+import LoadMore from '../../components/LoadMore'
+import { nextPage, useLoaded } from '../../paging'
 import { useSpace } from '../../state/space'
 import { PageHead } from '../shell/Pane'
+
+/** How many datasets arrive before the bottom of the catalogue asks for more. */
+const PAGE_SIZE = 20
 
 /**
  * The datasets this space may ask, laid out the way the console lays out the same catalogue: a
@@ -43,10 +48,20 @@ export function DatasetsPage() {
     queryFn: () => api.listDataSources({ pageSize: 100 }),
     staleTime: 60_000,
   })
-  const listQuery = useQuery({
-    queryKey: ['datasets'],
-    queryFn: () => api.listDatasets({ pageSize: 100 }),
+  // The catalogue is read by scrolling it. The word in its filter goes to the server with the page:
+  // a search over the rows that happen to have arrived is a search that hides the rest.
+  const [query, setQuery] = useState('')
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(filter.trim()), 240)
+    return () => window.clearTimeout(timer)
+  }, [filter])
+  const listQuery = useInfiniteQuery({
+    queryKey: ['datasets', query],
+    queryFn: ({ pageParam }) => api.listDatasets({ q: query, page: pageParam, pageSize: PAGE_SIZE }),
+    initialPageParam: 1,
+    getNextPageParam: nextPage,
   })
+  const loaded = useLoaded(listQuery.data)
 
   const homeKey = space.personal ? '' : space.key
   const nameOf = (id?: string | null) =>
@@ -55,21 +70,14 @@ export function DatasetsPage() {
   // Everything the reader may ask, split by how it got here. A dataset filed in this space is this
   // space's; one that is not is here because somebody shared it in.
   const { filed, shared } = useMemo(() => {
-    const needle = filter.trim().toLowerCase()
-    const matches = (one: Dataset) =>
-      !needle ||
-      [one.name, one.slug, one.table, one.dataSourceName]
-        .filter((field): field is string => Boolean(field))
-        .some((field) => field.toLowerCase().includes(needle))
-    const all = (listQuery.data?.items ?? []).filter(matches)
-    const here = all.filter((one) => (one.groupId ?? '') === homeKey)
+    const here = loaded.filter((one) => (one.groupId ?? '') === homeKey)
     const reaches = (one: Dataset) =>
       space.personal ? Boolean(one.grantedToMe) || !one.restricted : Boolean(one.grantedToGroup)
     return {
       filed: here,
-      shared: all.filter((one) => (one.groupId ?? '') !== homeKey && reaches(one)),
+      shared: loaded.filter((one) => (one.groupId ?? '') !== homeKey && reaches(one)),
     }
-  }, [listQuery.data, filter, homeKey, space.personal])
+  }, [loaded, homeKey, space.personal])
 
   const open = [...filed, ...shared].find((one) => one.id === openID) ?? null
   // Ownership does not bypass edit capabilities; deletion keeps the existing own/group/delete rules.
@@ -198,6 +206,12 @@ export function DatasetsPage() {
                 {rows(shared)}
               </section>
             )}
+            {listQuery.hasNextPage ? (
+              <LoadMore
+                fetching={listQuery.isFetchingNextPage}
+                onReach={() => void listQuery.fetchNextPage()}
+              />
+            ) : null}
           </>
         )}
       </div>

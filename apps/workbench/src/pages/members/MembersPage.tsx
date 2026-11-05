@@ -1,13 +1,19 @@
 import { useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
 import type { Group, User } from '@console/types'
 import { useAuth } from '@console/state/auth'
 import { useI18n } from '@console/i18n'
 import { IconButton, Spinner } from '@console/components/ui'
 import { PlusIcon, TrashIcon, UsersIcon } from '@console/components/icons'
+import LoadMore from '../../components/LoadMore'
+import { nextPage, useLoaded } from '../../paging'
 import { useSpace } from '../../state/space'
 import { PageHead } from '../shell/Pane'
+
+// A roster is read top to bottom; twenty at a time is enough to see who is here, and the bottom of
+// the list brings the rest.
+const ROSTER_PAGE = 20
 
 // Who else is in this space. It is a page of the space rather than a page about groups: the list of
 // spaces is the switcher, and once you are in one the only question left is who you are in it with.
@@ -44,11 +50,15 @@ function GroupRoster({ group }: { group: Group }) {
   const client = useQueryClient()
   const [query, setQuery] = useState('')
 
-  const membersQuery = useQuery({
+  const membersQuery = useInfiniteQuery({
     queryKey: ['groups', group.id, 'members'],
-    queryFn: () => api.groupMembers(group.id),
+    queryFn: ({ pageParam }) =>
+      api.groupMembers(group.id, { page: pageParam, pageSize: ROSTER_PAGE }),
+    initialPageParam: 1,
+    getNextPageParam: nextPage,
   })
-  const members = membersQuery.data?.items ?? []
+  const members = useLoaded(membersQuery.data)
+  const total = membersQuery.data?.pages.at(-1)?.total ?? 0
   const viewerId = user?.id ?? null
   const mayManage = (group.createdBy && group.createdBy === viewerId) || can('platform:groups:members')
 
@@ -77,8 +87,8 @@ function GroupRoster({ group }: { group: Group }) {
         <p className="wb-doc-note">
           {group.name}
           {' · '}
-          {t(members.length === 1 ? 'groups.memberCountOne' : 'groups.memberCountOther', {
-            count: members.length,
+          {t(total === 1 ? 'groups.memberCountOne' : 'groups.memberCountOther', {
+            count: total,
           })}
         </p>
         {group.description ? <p className="wb-doc-note">{group.description}</p> : null}
@@ -141,6 +151,12 @@ function GroupRoster({ group }: { group: Group }) {
               </div>
             ))
           )}
+          {membersQuery.hasNextPage ? (
+            <LoadMore
+              fetching={membersQuery.isFetchingNextPage}
+              onReach={() => void membersQuery.fetchNextPage()}
+            />
+          ) : null}
         </div>
         {!mayManage ? <p className="wb-doc-note">{t('groups.readOnlyHint')}</p> : null}
       </div>

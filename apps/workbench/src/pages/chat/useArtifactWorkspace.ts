@@ -11,6 +11,11 @@ export interface OpenTab {
 
 export const MIN_ARTIFACT_WIDTH = 400
 
+// A tab is named by the page it holds, and the tree is what says what a page is called. One page of
+// it is a lookup table here rather than a list to scroll: a tab beyond the first hundred keeps its
+// id as its name, which is worse to read and never wrong.
+const TAB_TITLES = 100
+
 const KEY = (scope: string) => `facetivo.artifact:${scope}`
 
 function readTabs(key: string): OpenTab[] {
@@ -43,8 +48,12 @@ export function useArtifactWorkspace({ scope, homeKey, route, narrow, setNarrow,
   const [activeTab, setActiveTab] = useState<string | null>(() => readTabs(key)[0]?.id ?? null)
   const [open, setOpen] = useState(() => readTabs(key).length > 0)
   const [width, setWidth] = useState(480)
-  const documents = useQuery({ queryKey: ['documents'], queryFn: api.listDocuments, enabled: open || Boolean(route) })
-  const pages = (documents.data?.items ?? []).filter((page) => (page.groupId ?? '') === homeKey)
+  const documents = useQuery({
+    queryKey: ['documents', 'tab-titles', homeKey],
+    queryFn: () => api.listDocuments({ group: homeKey, pageSize: TAB_TITLES }),
+    enabled: open || Boolean(route),
+  })
+  const pages = documents.data?.items ?? []
   const openTab = tabs.find((tab) => tab.id === activeTab) ?? tabs[0] ?? null
   const strip: ArtifactTab[] = tabs.map((tab) => ({
     id: tab.id,

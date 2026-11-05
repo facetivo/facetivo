@@ -38,28 +38,69 @@ func NewRepo(pool *sql.DB) *Repo { return &Repo{db: platformdb.Fenced(pool)} }
 const presetColumns = `p.id, p.owner_id, coalesce(p.group_id::text, ''), p.key, p.kind, p.title,
 	p.body, p.enabled, p.version, p.created_at, p.updated_at`
 
-// ListPresets is every preset the reader may install: their own, and the ones owned by a group they
-// are in. A group preset is a team's own writing, not a second kind of thing.
-func (r *Repo) ListPresets(ctx context.Context, userID string, visibleGroups []string) ([]domain.Preset, error) {
+// presetVisible is the one answer to "which presets may this person install": their own, and the
+// ones owned by a group they are in. A group preset is a team's own writing, not a second kind of
+// thing. Written once because the page and the count have to name the same set.
+const presetVisible = `((p.group_id IS NULL AND p.owner_id = $1) OR (p.group_id = ANY($2::uuid[])))`
+
+// PresetListParams is one page of the library.
+type PresetListParams struct {
+	UserID        string
+	VisibleGroups []string
+	// Home narrows the answer to one tree — the person's own when it points at the empty string, a
+	// group's when it names one. nil is every home, which is what the library page shows.
+	Home *string
+	// Query is what somebody typed into the library's search box: the name it is called by, or the
+	// title it is read under.
+	Query    string
+	Page     int
+	PageSize int
+}
+
+type PresetListResult struct {
+	Items    []domain.Preset
+	Total    int
+	Page     int
+	PageSize int
+}
+
+// ListPresets is every preset the reader may install, one page at a time. The order ends in the id
+// because two presets can share a title, and a tie broken differently on two reads is a row that
+// appears on both pages or on neither.
+func (r *Repo) ListPresets(ctx context.Context, p PresetListParams) (PresetListResult, error) {
+	where := presetVisible + ` AND ($3::text IS NULL OR coalesce(p.group_id::text, '') = $3)
+		AND ($4 = '' OR p.key ILIKE '%' || $4 || '%' OR p.title ILIKE '%' || $4 || '%')`
+	var total int
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM presets p WHERE `+where,
+		p.UserID, platformdb.UUIDArray(p.VisibleGroups), p.Home, p.Query).Scan(&total); err != nil {
+		return PresetListResult{}, fmt.Errorf("count presets: %w", err)
+	}
+
+	page, pageSize := platformdb.ClampPage(p.Page, p.PageSize)
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT `+presetColumns+`
 		FROM presets p
-		WHERE (p.group_id IS NULL AND p.owner_id = $1) OR (p.group_id = ANY($2::uuid[]))
-		ORDER BY p.group_id NULLS FIRST, p.kind, lower(p.title)`, userID, platformdb.UUIDArray(visibleGroups))
+		WHERE `+where+`
+		ORDER BY p.group_id NULLS FIRST, p.kind, lower(p.title), p.id
+		LIMIT $5 OFFSET $6`, p.UserID, platformdb.UUIDArray(p.VisibleGroups), p.Home, p.Query,
+		pageSize, (page-1)*pageSize)
 	if err != nil {
-		return nil, fmt.Errorf("list presets: %w", err)
+		return PresetListResult{}, fmt.Errorf("list presets: %w", err)
 	}
 	defer rows.Close()
 
-	items := make([]domain.Preset, 0, 16)
+	items := make([]domain.Preset, 0, pageSize)
 	for rows.Next() {
 		item, err := scanPreset(rows)
 		if err != nil {
-			return nil, err
+			return PresetListResult{}, err
 		}
 		items = append(items, *item)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return PresetListResult{}, err
+	}
+	return PresetListResult{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
 // GetPreset reads one the reader may see. A preset in somebody else's space is not found rather than
@@ -68,8 +109,7 @@ func (r *Repo) GetPreset(ctx context.Context, id, userID string, visibleGroups [
 	row := r.db.QueryRowContext(ctx, `
 		SELECT `+presetColumns+`
 		FROM presets p
-		WHERE p.id = $2 AND ((p.group_id IS NULL AND p.owner_id = $1)
-		    OR (p.group_id = ANY($3::uuid[])))`, userID, id, platformdb.UUIDArray(visibleGroups))
+		WHERE p.id = $3 AND `+presetVisible, userID, platformdb.UUIDArray(visibleGroups), id)
 	return scanPreset(row)
 }
 

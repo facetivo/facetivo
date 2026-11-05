@@ -56,17 +56,46 @@ type DocumentWrite struct {
 // Flat rather than nested, because the tree is the page's to assemble and a server that decided a
 // nesting shape would have to decide what happens to an orphan. Nothing here is recursive: a page
 // appears once, under its parent, and the client walks it.
-func (r *Repo) ListDocumentNodes(ctx context.Context, userID string, visibleGroups []string) ([]domain.DocumentNode, error) {
+// DocumentListParams is one page of one home's tree. A home is either the reader's own or a group
+// they are in, and it is named because the two are different trees that happen to share a table —
+// paging across both would cut each of them at an arbitrary point.
+type DocumentListParams struct {
+	OwnerID       string
+	GroupID       string
+	VisibleGroups []string
+	Page          int
+	PageSize      int
+}
+
+// DocumentListResult is a page of top-level pages, each with everything filed under it.
+type DocumentListResult struct {
+	Nodes    []domain.DocumentNode
+	Total    int
+	Page     int
+	PageSize int
+}
+
+// documentHome is which pages belong to one home. The personal tree is the reader's own pages that
+// sit in no group; a group's tree is that group's pages, and only for somebody in it.
+const documentHome = `(($3 = '' AND d.group_id IS NULL AND d.owner_id = $1)
+	   OR ($3 <> '' AND d.group_id = NULLIF($3, '')::uuid AND d.group_id = ANY($2::uuid[])))`
+
+// DocumentNodesIn is the whole of one home's tree, without paging.
+//
+// Moving a page is a decision about a tree — is the destination inside the page being moved, is it
+// the same home, what order are the siblings in — and a page of it can answer none of those. It is
+// read for the two homes a move could touch, which is as far as the decision reaches.
+func (r *Repo) DocumentNodesIn(ctx context.Context, ownerID string, visibleGroups []string,
+	groupID string) ([]domain.DocumentNode, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, owner_id, group_id, parent_id, position, title, slug, format, visibility, version,
 		       updated_at
 		FROM documents d
-		WHERE (d.group_id IS NULL AND d.owner_id = $1)
-		   OR (d.group_id = ANY($2::uuid[]))
-		ORDER BY d.group_id NULLS FIRST, d.position, d.created_at, d.id
-		LIMIT 500`, userID, platformdb.UUIDArray(visibleGroups))
+		WHERE `+documentHome+`
+		ORDER BY d.position, d.created_at, d.id`,
+		ownerID, platformdb.UUIDArray(visibleGroups), groupID)
 	if err != nil {
-		return nil, fmt.Errorf("list documents: %w", err)
+		return nil, fmt.Errorf("read document tree: %w", err)
 	}
 	defer rows.Close()
 
@@ -82,6 +111,55 @@ func (r *Repo) ListDocumentNodes(ctx context.Context, userID string, visibleGrou
 		nodes = append(nodes, node)
 	}
 	return nodes, rows.Err()
+}
+
+func (r *Repo) ListDocumentNodes(ctx context.Context, p DocumentListParams) (DocumentListResult, error) {
+	// The page counts top-level pages, not rows: a tree cut in the middle of a branch arrives with
+	// children whose parent is on another page, and the tree has no honest way to draw that.
+	var total int
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM documents d WHERE d.parent_id IS NULL AND `+documentHome,
+		p.OwnerID, platformdb.UUIDArray(p.VisibleGroups), p.GroupID).Scan(&total); err != nil {
+		return DocumentListResult{}, fmt.Errorf("count documents: %w", err)
+	}
+
+	page, pageSize := platformdb.ClampPage(p.Page, p.PageSize)
+	rows, err := r.db.QueryContext(ctx, `
+		WITH RECURSIVE roots AS (
+			SELECT d.id FROM documents d
+			WHERE d.parent_id IS NULL AND `+documentHome+`
+			ORDER BY d.position, d.created_at, d.id
+			LIMIT $4 OFFSET $5
+		), tree AS (
+			SELECT d.* FROM documents d WHERE d.id IN (SELECT id FROM roots)
+			UNION ALL
+			SELECT child.* FROM documents child JOIN tree parent ON child.parent_id = parent.id
+		)
+		SELECT id, owner_id, group_id, parent_id, position, title, slug, format, visibility, version,
+		       updated_at
+		FROM tree
+		ORDER BY position, created_at, id`,
+		p.OwnerID, platformdb.UUIDArray(p.VisibleGroups), p.GroupID, pageSize, (page-1)*pageSize)
+	if err != nil {
+		return DocumentListResult{}, fmt.Errorf("list documents: %w", err)
+	}
+	defer rows.Close()
+
+	nodes := make([]domain.DocumentNode, 0, pageSize)
+	for rows.Next() {
+		var node domain.DocumentNode
+		if err := rows.Scan(&node.ID, &node.OwnerID, &node.GroupID, &node.ParentID, &node.Position,
+			&node.Title, &node.Slug, &node.Format, &node.Visibility, &node.Version,
+			&node.UpdatedAt); err != nil {
+			return DocumentListResult{}, fmt.Errorf("scan document node: %w", err)
+		}
+		node.UpdatedAt = node.UpdatedAt.UTC()
+		nodes = append(nodes, node)
+	}
+	if err := rows.Err(); err != nil {
+		return DocumentListResult{}, err
+	}
+	return DocumentListResult{Nodes: nodes, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
 func (r *Repo) GetDocumentBySlug(ctx context.Context, slug string) (*domain.Document, error) {

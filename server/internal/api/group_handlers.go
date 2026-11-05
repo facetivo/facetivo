@@ -91,12 +91,16 @@ func (a *API) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleListGroupMembers(w http.ResponseWriter, r *http.Request) {
-	members, err := a.groups.Members(r.Context(), r.PathValue("groupID"))
+	query := r.URL.Query()
+	result, err := a.groups.Members(r.Context(), r.PathValue("groupID"),
+		httpx.IntQuery(query.Get("page"), 1), httpx.IntQuery(query.Get("pageSize"), 20))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"items": members})
+	httpx.JSON(w, http.StatusOK, userListResponse{
+		Items: result.Items, Total: result.Total, Page: result.Page, PageSize: result.PageSize,
+	})
 }
 
 func (a *API) handleAddGroupMember(w http.ResponseWriter, r *http.Request) {

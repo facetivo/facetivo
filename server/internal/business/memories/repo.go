@@ -15,33 +15,60 @@ import (
 
 const memoryColumns = `m.id, m.owner_id, m.content, m.source_conversation_id, m.created_at, m.updated_at`
 
+type ListParams struct {
+	OwnerID  string
+	Query    string
+	Page     int
+	PageSize int
+}
+
+type ListResult struct {
+	Items    []domain.Memory
+	Total    int
+	Page     int
+	PageSize int
+}
+
 // Memories are matched as text, not by meaning: `query` is a substring, case-insensitive.
 // Someone looking for what was said about a supplier types part of the word they remember.
-func (r *Repo) ListMemories(ctx context.Context, ownerID, query string, limit int) ([]domain.Memory, error) {
-	sqlText := `SELECT ` + memoryColumns + ` FROM memories m WHERE m.owner_id = $1`
-	args := []any{ownerID}
-	if trimmed := strings.TrimSpace(query); trimmed != "" {
-		sqlText += ` AND m.content ILIKE '%' || $2 || '%'`
+func (r *Repo) ListMemories(ctx context.Context, p ListParams) (ListResult, error) {
+	where := `m.owner_id = $1`
+	args := []any{p.OwnerID}
+	if trimmed := strings.TrimSpace(p.Query); trimmed != "" {
+		where += ` AND m.content ILIKE '%' || $2 || '%'`
 		args = append(args, trimmed)
 	}
-	args = append(args, limit)
-	sqlText += fmt.Sprintf(` ORDER BY m.updated_at DESC LIMIT $%d`, len(args))
+
+	var total int
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM memories m WHERE `+where,
+		args...).Scan(&total); err != nil {
+		return ListResult{}, fmt.Errorf("count memories: %w", err)
+	}
+
+	page, pageSize := platformdb.ClampPage(p.Page, p.PageSize)
+	args = append(args, pageSize, (page-1)*pageSize)
+	sqlText := `SELECT ` + memoryColumns + ` FROM memories m WHERE ` + where +
+		fmt.Sprintf(` ORDER BY m.updated_at DESC, m.id LIMIT $%d OFFSET $%d`,
+			len(args)-1, len(args))
 
 	rows, err := r.db.QueryContext(ctx, sqlText, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list memories: %w", err)
+		return ListResult{}, fmt.Errorf("list memories: %w", err)
 	}
 	defer rows.Close()
 
-	items := make([]domain.Memory, 0, 16)
+	items := make([]domain.Memory, 0, pageSize)
 	for rows.Next() {
 		item, err := scanMemory(rows)
 		if err != nil {
-			return nil, err
+			return ListResult{}, err
 		}
 		items = append(items, *item)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return ListResult{}, err
+	}
+	return ListResult{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
 func (r *Repo) GetMemory(ctx context.Context, ownerID, id string) (*domain.Memory, error) {

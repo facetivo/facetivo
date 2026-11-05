@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, EmptyState, IconButton, Modal, Spinner } from '@console/components/ui'
+import {
+  Button,
+  EmptyState,
+  IconButton,
+  Modal,
+  Pagination,
+  Spinner,
+} from '@console/components/ui'
 import { ArrowUpRightIcon, PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { datasetFileOf, download } from '@console/components/dataset/DatasetPort'
@@ -9,6 +16,8 @@ import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import type { Dataset } from '@console/types'
 import { DatasetEditor } from '@console/components/dataset/DatasetEditor'
+
+const PAGE_SIZE = 20
 
 /**
  * The semantic layer as a list of what has been described.
@@ -26,16 +35,20 @@ export function DatasetsPage() {
 
   const [search, setSearch] = useState('')
   const [debounced, setDebounced] = useState('')
+  const [page, setPage] = useState(1)
   const [deleteTarget, setDeleteTarget] = useState<Dataset | null>(null)
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebounced(search.trim()), 280)
+    const timer = window.setTimeout(() => {
+      setDebounced(search.trim())
+      setPage(1)
+    }, 280)
     return () => window.clearTimeout(timer)
   }, [search])
 
   const listQuery = useQuery({
-    queryKey: ['datasets', { debounced }],
-    queryFn: () => api.listDatasets({ q: debounced || undefined, pageSize: 100 }),
+    queryKey: ['datasets', { debounced, page }],
+    queryFn: () => api.listDatasets({ q: debounced || undefined, page, pageSize: PAGE_SIZE }),
     placeholderData: keepPreviousData,
   })
 
@@ -50,11 +63,12 @@ export function DatasetsPage() {
   })
 
   const datasets = listQuery.data?.items ?? []
+  const total = listQuery.data?.total ?? 0
 
-  // The connection picker needs the connections, under the same key the datasource page uses, so
-  // the two pages share one cache and one refresh.
+  // The connection picker needs the connections, under a key of its own so the rows it holds are
+  // the whole list rather than the page the table next door is on.
   const sourceQuery = useQuery({
-    queryKey: ['datasources', { debounced: '' }],
+    queryKey: ['datasources', 'for-dataset'],
     queryFn: () => api.listDataSources({ pageSize: 100 }),
     staleTime: 30_000,
   })
@@ -176,6 +190,9 @@ export function DatasetsPage() {
             ))}
           </div>
         )}
+        {total > 0 ? (
+          <Pagination page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} />
+        ) : null}
       </div>
 
 

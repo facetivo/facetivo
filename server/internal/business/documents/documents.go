@@ -127,12 +127,19 @@ func documentVisibility(in *string) (*domain.DocumentVisibility, error) {
 	return &visibility, nil
 }
 
-func (s *Service) List(ctx context.Context, actor *domain.User) ([]domain.DocumentNode, error) {
+// List is one page of one home's tree. A home is the reader's own or a group they are in, and the
+// caller names which: the two trees are drawn in different places, and a page that carried both
+// would be cut at a boundary nobody chose.
+func (s *Service) List(ctx context.Context, actor *domain.User, groupID string, page,
+	pageSize int) (DocumentListResult, error) {
 	visible, err := s.members.VisibleTo(ctx, actor)
 	if err != nil {
-		return nil, err
+		return DocumentListResult{}, err
 	}
-	return s.repo.ListDocumentNodes(ctx, actor.ID, visible)
+	return s.repo.ListDocumentNodes(ctx, DocumentListParams{
+		OwnerID: actor.ID, GroupID: groupID, VisibleGroups: visible,
+		Page: page, PageSize: pageSize,
+	})
 }
 
 // Get is reading a page by its identity. A URL carries the id because a name is a name inside a
@@ -545,23 +552,6 @@ func (s *Service) Move(ctx context.Context, actor *domain.User, id string,
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := s.repo.ListDocumentNodes(ctx, actor.ID, visible)
-	if err != nil {
-		return nil, err
-	}
-	// One read is the whole tree, so the checks below are map lookups rather than a walk of queries.
-	parentOf := make(map[string]*string, len(nodes))
-	groupOf := make(map[string]*string, len(nodes))
-	childrenOf := make(map[string][]string, len(nodes))
-	for _, node := range nodes {
-		parentOf[node.ID] = node.ParentID
-		groupOf[node.ID] = node.GroupID
-		key := ""
-		if node.ParentID != nil {
-			key = *node.ParentID
-		}
-		childrenOf[key] = append(childrenOf[key], node.ID)
-	}
 
 	// The page can change home as well as place: publishing a personal page into a group, or
 	// taking one back out. Both are the same row changing, and both are somebody's decision rather
@@ -590,6 +580,34 @@ func (s *Service) Move(ctx context.Context, actor *domain.User, id string,
 		return nil, httpx.ValidationError(map[string]string{
 			"groupId": "only the page's owner can take it out of the group",
 		})
+	}
+
+	// The checks below are map lookups rather than a walk of queries, and they need two trees at
+	// most: the one the page is in and the one it is going to. Reading every tree the reader can
+	// see would answer the same questions about homes the move never touches.
+	homes := []string{homeKey(doc.GroupID)}
+	if destination := homeKey(home); destination != homes[0] {
+		homes = append(homes, destination)
+	}
+	nodes := make([]domain.DocumentNode, 0, 64)
+	for _, key := range homes {
+		part, err := s.repo.DocumentNodesIn(ctx, actor.ID, visible, key)
+		if err != nil {
+			return nil, err
+		}
+		nodes = append(nodes, part...)
+	}
+	parentOf := make(map[string]*string, len(nodes))
+	groupOf := make(map[string]*string, len(nodes))
+	childrenOf := make(map[string][]string, len(nodes))
+	for _, node := range nodes {
+		parentOf[node.ID] = node.ParentID
+		groupOf[node.ID] = node.GroupID
+		key := ""
+		if node.ParentID != nil {
+			key = *node.ParentID
+		}
+		childrenOf[key] = append(childrenOf[key], node.ID)
 	}
 
 	target := in.ParentID
@@ -773,6 +791,14 @@ func (s *Service) writable(ctx context.Context, actor *domain.User, doc *domain.
 		return httpx.ErrNotFound
 	}
 	return nil
+}
+
+// homeKey is a tree's address: the group's id, or nothing for the reader's own tree.
+func homeKey(groupID *string) string {
+	if groupID == nil {
+		return ""
+	}
+	return *groupID
 }
 
 func sameHome(a, b *string) bool {
