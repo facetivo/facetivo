@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/facetivo/facetivo/server/internal/business/connectors"
 	"github.com/facetivo/facetivo/server/internal/business/conversations"
 	"github.com/facetivo/facetivo/server/internal/business/presets"
 
@@ -42,6 +43,7 @@ type API struct {
 	documents        *documents.Handler
 	conversations    *conversations.Service
 	conversationHTTP *conversations.Handler
+	connectors       *connectors.ConnectorService
 	presets          *presets.Service
 	titles           *titles.Handler
 	memories         *memories.Handler
@@ -70,6 +72,11 @@ func New(cfg config.Config, users *accounts.UserService, groups *groups.Service,
 	}
 }
 
+func (a *API) WithConnectors(connectors *connectors.ConnectorService) *API {
+	a.connectors = connectors
+	return a
+}
+
 func (a *API) Router() http.Handler {
 	mux := http.NewServeMux()
 
@@ -88,6 +95,15 @@ func (a *API) Router() http.Handler {
 		mux.Handle("PATCH /api/auth/me/password", a.requireAuth(a.handleChangePassword))
 	}
 
+	if a.cfg.HasRole(config.RoleAdmin) || a.cfg.HasRole(config.RoleWorkbench) {
+		if a.connectors != nil {
+			mux.Handle("GET /api/connectors", a.requireAuth(a.listConnectors))
+			mux.Handle("GET /api/connectors/{connectorID}/destinations", a.requireAuth(a.listConnectorDestinations))
+			mux.Handle("POST /api/connectors", a.requireAuth(a.createConnector))
+			mux.Handle("PUT /api/connectors/{connectorID}", a.requireAuth(a.updateConnector))
+			mux.Handle("DELETE /api/connectors/{connectorID}", a.requireAuth(a.deleteConnector))
+		}
+	}
 	if a.cfg.HasRole(config.RoleAdmin) {
 		a.mountAdmin(mux)
 	}

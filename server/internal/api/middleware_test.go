@@ -9,12 +9,37 @@ import (
 	"testing"
 	"time"
 
+	"github.com/facetivo/facetivo/server/internal/business/connectors"
 	"github.com/facetivo/facetivo/server/internal/platform/auth"
 	"github.com/facetivo/facetivo/server/internal/platform/config"
 )
 
 // The carrier decides what a stale token means: a browser that dropped its cookie and a script that
 // sent the wrong header are two different afternoons.
+func TestConnectorRoutesUseSharedResourceName(t *testing.T) {
+	api := &API{cfg: config.Config{Roles: []string{config.RoleWorkbench}}, connectors: &connectors.ConnectorService{}}
+	handler := api.Router()
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, "/api/connectors"},
+		{http.MethodPost, "/api/connectors"},
+		{http.MethodGet, "/api/connectors/123/destinations"},
+		{http.MethodPut, "/api/connectors/123"},
+		{http.MethodDelete, "/api/connectors/123"},
+	} {
+		for _, path := range []string{route.path, strings.Replace(route.path, "/api/connectors", "/api/im-connectors", 1)} {
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, httptest.NewRequest(route.method, path, nil))
+			want := http.StatusUnauthorized
+			if path != route.path {
+				want = http.StatusNotFound
+			}
+			if recorder.Code != want {
+				t.Errorf("%s %s: got %d, want %d", route.method, path, recorder.Code, want)
+			}
+		}
+	}
+}
+
 func TestSessionTokenSaysWhichCarrierArrived(t *testing.T) {
 	cases := []struct {
 		name   string

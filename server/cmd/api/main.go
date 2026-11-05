@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/facetivo/facetivo/server/internal/business/agents"
+	"github.com/facetivo/facetivo/server/internal/business/connectors"
 
 	"github.com/facetivo/facetivo/server/internal/business/conversations"
 
@@ -173,6 +174,10 @@ func main() {
 	// the agent module — after both exist.
 	threads.WithAgents(agentsService)
 	go threads.RunExecutor(ctx)
+	connectorsService := connectors.New(ctx, connectors.NewRepo(conn), agentsService, cipher)
+	if cfg.HasRole(config.RoleAdmin) || cfg.HasRole(config.RoleWorkbench) {
+		connectorsService.Start()
+	}
 
 	// A stream that dies leaves its reply half-written: the row was reserved when the
 	// turn opened, and the text lands in chunks. Compaction is the writer's job, so a
@@ -215,7 +220,7 @@ func main() {
 			agents.NewHandler(agentsService, threads),
 			documents.NewHandler(documentsService), threads, presetsService, titles.NewHandler(titlesService),
 			memories.NewHandler(memory), notes.NewHandler(notesService),
-			signIn, session).Router(),
+			signIn, session).WithConnectors(connectorsService).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		// A turn is a stream, and a stream is as long as the work: a write deadline here would
