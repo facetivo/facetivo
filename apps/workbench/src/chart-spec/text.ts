@@ -52,12 +52,7 @@ export function pickLanguage(value: Localized | undefined, locale: string): stri
   if (value === undefined) return undefined
   if (typeof value === 'string') return value.trim() || undefined
 
-  const tag = locale.toLowerCase().trim()
-  for (const wanted of tag.includes('-') ? [tag, tag.split('-')[0]] : [tag]) {
-    const found = matchTag(value, wanted)
-    if (found) return found
-  }
-  return undefined
+  return matchTag(value, locale.toLowerCase().trim())
 }
 
 function matchTag(value: Record<string, string>, tag: string): string | undefined {
