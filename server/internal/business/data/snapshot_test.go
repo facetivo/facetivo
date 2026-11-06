@@ -127,7 +127,7 @@ func datasetSnapshotFixture(id string, version int64) *domain.Dataset {
 	return &domain.Dataset{
 		ID: id, Slug: "orders", Name: marker, DataSourceID: marker + "-source",
 		Kind: domain.DatasetPhysical, Schema: marker + "-schema", Table: marker + "-table",
-		Origin: "admin", Description: marker, DefaultLocale: "zh", Enabled: true, Version: version,
+		Description: marker, DefaultLocale: "zh", Enabled: true, Version: version,
 		QueryTimeoutSeconds: &bound, AnswerTTLSeconds: &bound, RefreshSeconds: &bound,
 		DataSourceSlug: marker + "-source", DataSourceName: marker + "-source", SourceEngine: "postgres",
 		ColumnCount: 1, MeasureCount: 1,
@@ -320,7 +320,7 @@ func datasetSnapshotRowsFor(kind string, d *domain.Dataset) *datasetSnapshotRows
 	case "record":
 		values = []driver.Value{
 			d.ID, d.Slug, d.Name, d.DataSourceID, string(d.Kind), d.Schema, d.Table,
-			d.Origin, d.CreatedBy, "", d.Statement, d.Description, d.DefaultLocale,
+			d.CreatedBy, "", d.Statement, d.Description, d.DefaultLocale,
 			d.Enabled, d.Restricted, d.Version, int64(*d.QueryTimeoutSeconds), int64(*d.AnswerTTLSeconds), int64(*d.RefreshSeconds),
 			d.CreatedAt, d.UpdatedAt, d.DataSourceSlug, d.DataSourceName, d.SourceEngine,
 			int64(d.ColumnCount), int64(d.MeasureCount),

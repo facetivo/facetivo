@@ -27,11 +27,7 @@ type Dataset struct {
 	GroupID      *string `json:"groupId"`
 	Name         string  `json:"name"`
 	DataSourceID string  `json:"dataSourceId"`
-	// Origin is where the row was made: `admin` is a dataset an engineer described, under the
-	// platform's care and therefore grantable; `workbench` is one somebody built for themselves in
-	// a conversation, which nobody else may list, reach or be granted.
-	Origin string `json:"origin"`
-	// CreatedBy is who made it. For a `workbench` row it is the whole of the access rule.
+	// CreatedBy is who made it, which is worth knowing and never decides access on its own.
 	CreatedBy string `json:"createdBy,omitempty"`
 	// GrantedToMe and GrantedToGroup say how this dataset reached the reader — granted to them as
 	// themselves, granted to a group they are in. Visibility, not ownership: the catalogue reads them

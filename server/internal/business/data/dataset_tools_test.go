@@ -337,7 +337,6 @@ func TestDatasetGroupScopeRejectsNonmembersBeforeDatasetAccess(t *testing.T) {
 			s, state := newDatasetGroupService(t)
 			delete(state.members, "team:reader")
 			// Ownership, admin status or unrestricted datasets do not grant group membership.
-			state.items["orders"].Origin = "workbench"
 			state.items["orders"].CreatedBy = "reader"
 			state.items["orders"].Restricted = false
 			actor := &domain.User{ID: "reader", Role: role}
@@ -355,7 +354,7 @@ func TestDatasetGroupScopeRejectsNonmembersBeforeDatasetAccess(t *testing.T) {
 			}
 			_, err := s.Shape(context.Background(), actor, "orders", "team")
 			requireDatasetGroupForbidden(t, err)
-			_, err = s.AskSQLInGroup(context.Background(), actor, "team", "select id from orders")
+			_, err = s.AskSQL(context.Background(), actor, "team", "select id from orders")
 			requireDatasetGroupForbidden(t, err)
 			if !reflect.DeepEqual(state.reads, map[string]int{"member:team:reader": 5}) {
 				t.Fatalf("nonmembers must be refused before list, declaration, capability or cache reads: %v", state.reads)
@@ -370,7 +369,7 @@ func TestDatasetGroupScopeRechecksMembershipAndGrantsBeforeCache(t *testing.T) {
 			s, state := newDatasetGroupService(t)
 			actor := &domain.User{ID: "reader", Role: domain.RoleMember}
 			ctx := context.Background()
-			if _, err := s.AskSQLInGroup(ctx, actor, "team", "select id from orders"); err != nil {
+			if _, err := s.AskSQL(ctx, actor, "team", "select id from orders"); err != nil {
 				t.Fatal(err)
 			}
 			if revoke == "membership" {
@@ -378,7 +377,7 @@ func TestDatasetGroupScopeRechecksMembershipAndGrantsBeforeCache(t *testing.T) {
 			} else {
 				delete(state.groupGrants, "orders-id:team")
 			}
-			_, err := s.AskSQLInGroup(ctx, actor, "team", "select id from orders")
+			_, err := s.AskSQL(ctx, actor, "team", "select id from orders")
 			requireDatasetGroupForbidden(t, err)
 			if state.reads["member:team:reader"] != 2 || state.reads["cache"] != 1 {
 				t.Fatalf("existing cache must not skip reauthorization: %v", state.reads)
@@ -408,7 +407,7 @@ func TestAskSQLGroupScopeCoversEveryJoinAndNestedSource(t *testing.T) {
 					delete(state.groupGrants, id+":team")
 					state.personalGrants[id+":reader"] = true
 				}
-				_, err := s.AskSQLInGroup(context.Background(), &domain.User{ID: "reader"}, "team", text)
+				_, err := s.AskSQL(context.Background(), &domain.User{ID: "reader"}, "team", text)
 				if denied != "" {
 					requireDatasetGroupForbidden(t, err)
 					if state.reads["cache"] != 0 {
@@ -436,15 +435,15 @@ func TestAskSQLGroupScopeCoversEveryJoinAndNestedSource(t *testing.T) {
 func TestAskSQLKeepsExplicitPersonalScope(t *testing.T) {
 	s, state := newDatasetGroupService(t)
 	actor := &domain.User{ID: "reader"}
-	// The compatibility entry never infers a group; only the explicitly scoped entry uses one.
+	// One entry: what it is scoped to is the argument, and empty keeps personal scope.
 	ctx := tooling.WithRuntime(context.Background(), tooling.Runtime{Actor: actor, GroupID: "team"})
-	if _, err := s.AskSQL(ctx, actor, "select id from personal_orders"); err != nil {
+	if _, err := s.AskSQL(ctx, actor, "", "select id from personal_orders"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AskSQLInGroup(ctx, actor, "", "select id from personal_orders"); err != nil {
+	if _, err := s.AskSQL(ctx, actor, "", "select id from personal_orders"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := s.AskSQL(ctx, actor, "select id from orders")
+	_, err := s.AskSQL(ctx, actor, "", "select id from orders")
 	requireDatasetGroupForbidden(t, err)
 	if state.reads["member:team:reader"] != 0 || state.reads["grant:personal-orders-id:"] != 2 || state.reads["grant:orders-id:"] != 1 {
 		t.Fatalf("AskSQL and empty groups must retain personal scope: %v", state.reads)
@@ -455,9 +454,9 @@ func TestDatasetScopedEntriesRejectNilActor(t *testing.T) {
 	s := NewDatasets(nil, nil, nil, nil)
 	_, err := s.Shape(context.Background(), nil, "orders", "team")
 	requireDatasetGroupForbidden(t, err)
-	_, err = s.AskSQLInGroup(context.Background(), nil, "team", "select id from orders")
+	_, err = s.AskSQL(context.Background(), nil, "team", "select id from orders")
 	requireDatasetGroupForbidden(t, err)
-	_, err = s.AskSQL(context.Background(), nil, "select id from orders")
+	_, err = s.AskSQL(context.Background(), nil, "", "select id from orders")
 	requireDatasetGroupForbidden(t, err)
 	for _, call := range []struct {
 		tool tooling.Tool
@@ -517,7 +516,7 @@ func newDatasetGroupService(t *testing.T) (*DatasetService, *datasetGroupConnect
 	for slug, id := range map[string]string{"orders": "orders-id", "personal_orders": "personal-orders-id"} {
 		state.items[slug] = &domain.Dataset{
 			ID: id, Slug: slug, Name: slug, DataSourceID: "warehouse-id", Kind: domain.DatasetPhysical,
-			Table: slug, Origin: "admin", DefaultLocale: "en", Enabled: true, Restricted: true, Version: 1,
+			Table: slug, DefaultLocale: "en", Enabled: true, Restricted: true, Version: 1,
 			SourceEngine: "postgresql",
 			Columns:      []domain.DatasetColumn{{Name: "id", DataType: "number", Dimension: true, Filterable: true, Joinable: true, Tags: []string{}}},
 			Measures:     []domain.DatasetMeasure{},
@@ -591,7 +590,7 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 					groupID = *item.GroupID
 				}
 				return datasetGroupRow(item.ID, item.Slug, item.Name, item.DataSourceID, string(item.Kind), item.Schema, item.Table,
-					item.Origin, item.CreatedBy, groupID, item.Statement, item.Description, item.DefaultLocale,
+					item.CreatedBy, groupID, item.Statement, item.Description, item.DefaultLocale,
 					item.Enabled, item.Restricted, item.Version, nil, nil, nil, time.Time{}, time.Time{},
 					"warehouse", "Warehouse", item.SourceEngine, int64(len(item.Columns)), int64(len(item.Measures))), nil
 			}

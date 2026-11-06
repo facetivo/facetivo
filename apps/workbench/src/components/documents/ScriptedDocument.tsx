@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '@console/lib/api'
 import type { ThemeChoice } from '@console/state/theme'
 import { FRAME_BRIDGE, openBridge } from './frameBridge'
+import { useSpace } from '../../state/space'
 
 // What a failed ask leaves behind: the code, the sentence, the paths that were refused, the name
 // the page gave the control, and the question it sent.
@@ -192,6 +193,7 @@ export default function ScriptedDocument({
   /** A refusal the pane should show — or `null`, once there is nothing to show. */
   onFailure?: (failure: AskFailure | null) => void
 }) {
+  const { homeKey } = useSpace()
   const frame = useRef<HTMLIFrameElement>(null)
   const unlink = useRef<(() => void) | null>(null)
   const [height, setHeight] = useState(320)
@@ -251,7 +253,7 @@ export default function ScriptedDocument({
           try {
             // The page writes a statement; it names the dataset it reads itself, so nothing is
             // assembled here.
-            const answer = await api.askStatement(sql)
+            const answer = await api.askStatement(sql, homeKey)
             onFailure?.(null)
             return {
               columns: answer.columns,

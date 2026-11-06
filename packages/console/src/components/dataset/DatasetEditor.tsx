@@ -67,7 +67,6 @@ export function DatasetEditor({
   onDelete,
   canWrite: canWriteProp,
   canDelete: canDeleteProp,
-  origin: originProp,
   home: homeProp,
 }: {
   open: boolean
@@ -82,7 +81,6 @@ export function DatasetEditor({
   canDelete?: boolean
   /** Where this form is describing a dataset: `admin` in the console's catalogue, `workbench` in
    *  somebody's own. Left out, the workbench — a page that does not say is not the console. */
-  origin?: 'admin' | 'workbench'
   /** The space a new dataset is filed in, when the page already knows it: a form opened inside one
    *  space does not ask which one, it says so. Left out, the form offers the choice. */
   home?: string
@@ -424,7 +422,6 @@ export function DatasetEditor({
     const payload = {
       slug,
       name,
-      origin: originProp ?? 'workbench',
       dataSourceId,
       kind,
       schema: kind === 'physical' ? schema : '',

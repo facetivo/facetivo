@@ -33,6 +33,8 @@ export interface Space {
   groups: Group[]
   /** An address naming a group this account is not in. */
   missing: boolean
+  /** The space as a request names it: empty for the person's own, a group id otherwise. */
+  homeKey: string
   /** An address for a page inside this space. */
   href: (path?: string) => string
   /** Whether a switch is a switch: the same space is not a place to go. */
@@ -79,6 +81,7 @@ export function SpaceProvider({ children }: { children: ReactNode }) {
       group,
       groups,
       missing,
+      homeKey: key === PERSONAL_SPACE ? '' : key,
       href: (path = '') => `/s/${key}${path === '' || path === '/' ? '' : path}`,
       is: (other) => other === key,
     }),

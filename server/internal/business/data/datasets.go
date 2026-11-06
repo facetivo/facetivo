@@ -76,8 +76,6 @@ type DatasetInput struct {
 	DefaultLocale string `json:"defaultLocale"`
 	Enabled       *bool  `json:"enabled"`
 	Restricted    bool   `json:"restricted"`
-	// Origin distinguishes console and workbench; both require dataset creation capability.
-	Origin string `json:"origin"`
 	// GroupID files the dataset in a group, which is what the catalogue reads it by and whose
 	// conversations are offered it. Empty means personal: its maker's, and offered everywhere they
 	// work. It is context rather than access — `restricted` and the grants decide who may ask.
@@ -179,12 +177,9 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 	// theirs alone. It used to be derived from whether the caller happens to hold the platform's
 	// capability, so an owner describing a dataset in the workbench got a platform dataset, and the
 	// catalogue could not tell where anything was made.
-	write.Origin, write.CreatedBy = "workbench", actor.ID
-	if in.Origin == "admin" {
-		if err := authorization.Require(ctx, s.authz, actor, domain.PermDatasetsUpdate); err != nil {
-			return nil, err
-		}
-		write.Origin = "admin"
+	write.CreatedBy = actor.ID
+	if err := authorization.Require(ctx, s.authz, actor, domain.PermDatasetsCreate); err != nil {
+		return nil, err
 	}
 	// This is the one moment the connection's grant list is consulted: binding a dataset to a
 	// connection is a decision about who may read it, and the side that has to hold the grant is
@@ -200,7 +195,6 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 	recordAudit(ctx, s.repo, actor, domain.AuditDataset, item.ID, item.Slug, domain.AuditCreate,
 		diff(
 			fieldChange{"slug", "", item.Slug},
-			fieldChange{"origin", "", item.Origin},
 			fieldChange{"groupId", "", item.GroupID},
 			fieldChange{"restricted", false, item.Restricted},
 			fieldChange{"queryTimeoutSeconds", nil, item.QueryTimeoutSeconds},
@@ -227,7 +221,7 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 	if err != nil {
 		return nil, err
 	}
-	write.Origin, write.CreatedBy = existing.Origin, existing.CreatedBy
+	write.CreatedBy = existing.CreatedBy
 	// Moving a dataset to another connection is a new binding, and is checked like the first one:
 	// against its owner, which is the group it belongs to or the person it was made by — never
 	// whoever happens to be holding the pen.
@@ -269,7 +263,7 @@ func (s *DatasetService) Delete(ctx context.Context, actor *domain.User, id stri
 	if err != nil {
 		return translateDataset(err)
 	}
-	owns, err := s.ownsWorkbenchDataset(ctx, existing, actor)
+	owns, err := s.ownsDataset(ctx, existing, actor)
 	if err != nil {
 		return err
 	}
@@ -461,10 +455,6 @@ func (s *DatasetService) SetGrants(ctx context.Context, actor *domain.User, id s
 	if err != nil {
 		return nil, translateDataset(err)
 	}
-	if item.Origin == "workbench" {
-		return nil, httpx.NewError(403, "dataset_not_grantable",
-			"A dataset made in a conversation belongs to its maker and cannot be shared.")
-	}
 
 	users, groups := make([]string, 0, len(grants)), make([]string, 0, len(grants))
 	for _, grant := range grants {
@@ -541,10 +531,11 @@ func (s *DatasetService) bindConnection(ctx context.Context, datasourceID, creat
 	})
 }
 
-// ownsWorkbenchDataset grants deletion, not declaration edits.
-func (s *DatasetService) ownsWorkbenchDataset(ctx context.Context, item *domain.Dataset,
+// ownsDataset grants deletion, not declaration edits: the maker, or a member of the space it was
+// made in.
+func (s *DatasetService) ownsDataset(ctx context.Context, item *domain.Dataset,
 	actor *domain.User) (bool, error) {
-	if item == nil || item.Origin != "workbench" || actor == nil {
+	if item == nil || actor == nil {
 		return false, nil
 	}
 	if item.CreatedBy == actor.ID {

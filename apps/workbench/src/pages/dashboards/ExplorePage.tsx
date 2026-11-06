@@ -121,6 +121,7 @@ function newID(): string {
  * stack of dropdowns made a person scroll to compare a field with the picture it produced.
  */
 export function ExplorePage() {
+  const { homeKey } = useSpace()
   const { id = '', panelId } = useParams()
   const { t, locale } = useI18n()
   const space = useSpace()
@@ -183,7 +184,7 @@ export function ExplorePage() {
   const statement = form?.mode === 'sql' ? form.sql.trim() : ''
   const answerQuery = useQuery({
     queryKey: ['chart', JSON.stringify({ sql: statement })],
-    queryFn: () => api.askStatement(statement),
+    queryFn: () => api.askStatement(statement, homeKey),
     enabled: statement !== '',
     staleTime: Infinity,
     retry: false,

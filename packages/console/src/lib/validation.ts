@@ -35,9 +35,17 @@ export function expressionProblem(expression: string): Problem {
   return expression.trim() ? '' : 'validation.expressionRequired'
 }
 
+/** A column the engine already stores as a moment needs no layout: the value is a date, not text. */
+const MOMENT_TYPES = ['date', 'time', 'datetime']
+
 /** How a declared time is stored: the shape every filter on it has to be written in. */
-export function timeProblem(column: { temporal?: boolean; format?: Record<string, unknown> }): Problem {
+export function timeProblem(column: {
+  temporal?: boolean
+  dataType?: string
+  format?: Record<string, unknown>
+}): Problem {
   if (!column.temporal) return ''
+  if (column.dataType && MOMENT_TYPES.includes(column.dataType)) return ''
   const format = column.format ?? {}
   if (format.kind === 'layout') return typeof format.layout === 'string' && format.layout.trim() ? '' : 'validation.layoutRequired'
   if (format.kind === 'epoch') return typeof format.unit === 'string' && format.unit.trim() ? '' : 'validation.unitRequired'

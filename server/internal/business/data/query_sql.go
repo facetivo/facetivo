@@ -9,18 +9,9 @@ import (
 	"github.com/facetivo/facetivo/server/internal/platform/sqlparse"
 )
 
-// AskSQL keeps personal scope for callers without trusted group context.
-func (s *DatasetService) AskSQL(ctx context.Context, actor *domain.User, text string) (*domain.QueryResult, error) {
-	return s.AskSQLInGroup(ctx, actor, "", text)
-}
-
-// AskSQLInGroup accepts trusted server group context and reuses one authorized snapshot.
-func (s *DatasetService) AskSQLInGroup(ctx context.Context, actor *domain.User, groupID,
-	text string) (*domain.QueryResult, error) {
-	return s.askSQL(ctx, actor, groupID, text)
-}
-
-func (s *DatasetService) askSQL(ctx context.Context, actor *domain.User, groupID,
+// AskSQL runs a statement in one space: empty is the person's own, a group id is that space, and
+// which dataset grants count follows from it.
+func (s *DatasetService) AskSQL(ctx context.Context, actor *domain.User, groupID,
 	text string) (*domain.QueryResult, error) {
 	if err := s.requireQueryGroup(ctx, actor, groupID); err != nil {
 		return nil, err

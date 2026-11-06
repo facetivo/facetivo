@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshIcon } from '@console/components/icons'
+import { useSpace } from '../state/space'
 import { useI18n } from '@console/i18n'
 import { Modal } from '@console/components/ui'
 import { ApiError, api } from '@console/lib/api'
@@ -55,6 +56,7 @@ export default function ChartCard({
   /** Handed the answer's facts and controls, so a header somewhere above can show them. */
   onChrome?: (chrome: ChartChrome | null) => void
 }) {
+  const { homeKey } = useSpace()
   const { t, locale } = useI18n()
   // The statement is folded away by default: a picture is read at a glance, and the SQL is what
   // somebody opens when the picture and the numbers disagree.
@@ -81,10 +83,11 @@ export default function ChartCard({
     queryKey: ['chart', asked],
     queryFn: () =>
       panel.sql
-        ? api.askStatement(panel.sql)
+        ? api.askStatement(panel.sql, homeKey)
         : api.askPanel(
             { dataset: panel.dataset, question: panel.question, timezone: panel.timezone },
             filters && filters.length > 0 ? filters : undefined,
+            homeKey,
           ),
     staleTime: Infinity,
     retry: false,

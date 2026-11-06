@@ -17,7 +17,7 @@ import (
 var ErrDatasetSlugTaken = errors.New("dataset slug already in use")
 
 const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_name, d.table_name,
-	d.origin, COALESCE(d.created_by::text, ''), COALESCE(d.group_id::text, ''),
+	COALESCE(d.created_by::text, ''), COALESCE(d.group_id::text, ''),
 	d.statement, d.description, d.default_locale, d.enabled, d.restricted, d.version,
 	d.query_timeout_seconds, d.answer_ttl_s, d.refresh_seconds,
 	d.created_at, d.updated_at,
@@ -43,16 +43,16 @@ func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string, v
 		JOIN datasources s ON s.id = d.datasource_id
 		WHERE d.enabled
 		  AND (
-			(d.origin = 'workbench' AND (d.created_by = $1 OR (d.group_id = ANY($3::uuid[]))))
-			OR (d.origin <> 'workbench' AND (
 			NOT d.restricted
+			OR d.created_by = $1
+			OR d.group_id = ANY($3::uuid[])
 			OR EXISTS (
 				SELECT 1 FROM dataset_grants g
 				WHERE g.dataset_id = d.id
 				  AND (($2 = '' AND g.principal_type = 'user' AND g.principal_id = $1)
 				    OR ($2 <> '' AND g.principal_type = 'group'
-				        AND g.principal_id = NULLIF($2, '')::uuid)))
-			))
+				        AND g.principal_id = NULLIF($2, '')::uuid))
+			)
 		)
 		ORDER BY lower(d.name), d.slug`, actorID, groupID, platformdb.UUIDArray(visibleGroups))
 	if err != nil {
@@ -112,9 +112,7 @@ type DatasetWrite struct {
 	DefaultLocale string
 	Enabled       bool
 	Restricted    bool
-	// Origin and CreatedBy are `admin` and empty for a dataset an engineer described, and
-	// `workbench` plus its maker for one built in a conversation.
-	Origin    string
+	// CreatedBy is who made it.
 	CreatedBy string
 
 	// QueryTimeoutSeconds, AnswerTTLSeconds and RefreshSeconds are the dataset's own bounds. Nil writes no
@@ -229,15 +227,15 @@ func datasetListWhere(p DatasetListParams) (string, []any) {
 		// granted to them. The same predicate `Reachable` and a question use, so three lists cannot
 		// drift into three different answers.
 		where = append(where, `d.enabled AND (
-			(d.origin = 'workbench' AND (d.created_by = ? OR (d.group_id = ANY(?::uuid[]))))
-			OR (d.origin <> 'workbench' AND (
 			NOT d.restricted
+			OR d.created_by = ?
+			OR d.group_id = ANY(?::uuid[])
 			OR EXISTS (
 				SELECT 1 FROM dataset_grants g
 				WHERE g.dataset_id = d.id
 				  AND ((g.principal_type = 'user' AND g.principal_id = ?)
 				    OR (g.principal_type = 'group' AND g.principal_id IN (
-				          SELECT m.group_id FROM group_members m WHERE m.user_id = ?)))))))`)
+				          SELECT m.group_id FROM group_members m WHERE m.user_id = ?)))))`)
 		args = append(args, visible, platformdb.UUIDArray(p.VisibleGroups), visible, visible)
 	}
 	if len(where) == 0 {
@@ -351,15 +349,15 @@ func (r *Repo) CreateDataset(ctx context.Context, in DatasetWrite) (*domain.Data
 
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO datasets (id, slug, name, datasource_id, kind, schema_name, table_name,
-			statement, description, default_locale, enabled, restricted, origin, created_by, group_id,
+			statement, description, default_locale, enabled, restricted, created_by, group_id,
 			query_timeout_seconds, answer_ttl_s, refresh_seconds,
 			version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14, '')::uuid,
-			NULLIF($15, '')::uuid, $16, $17, $18, 1, $19, $19)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, '')::uuid,
+			NULLIF($14, '')::uuid, $15, $16, $17, 1, $18, $18)`,
 		id, strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
 		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
-		in.Origin, in.CreatedBy, in.GroupID, in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds, now); err != nil {
+		in.CreatedBy, in.GroupID, in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds, now); err != nil {
 		if platformdb.UniqueConstraint(err) == "datasets_slug_uniq" {
 			return nil, ErrDatasetSlugTaken
 		}
@@ -581,7 +579,7 @@ func scanDataset(row scanner) (*domain.Dataset, error) {
 	var timeout, ttl, refresh sql.NullInt64
 	var group string
 	err := row.Scan(&item.ID, &item.Slug, &item.Name, &item.DataSourceID, &item.Kind,
-		&item.Schema, &item.Table, &item.Origin, &item.CreatedBy, &group,
+		&item.Schema, &item.Table, &item.CreatedBy, &group,
 		&item.Statement, &item.Description, &item.DefaultLocale,
 		&item.Enabled, &item.Restricted, &item.Version, &timeout, &ttl, &refresh,
 		&item.CreatedAt, &item.UpdatedAt,

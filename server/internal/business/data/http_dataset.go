@@ -92,6 +92,9 @@ func (h *Handler) UpdateDataset(w http.ResponseWriter, r *http.Request) {
 // write better than the caller who knows what it wants.
 type askBody struct {
 	SQL string `json:"sql"`
+	// GroupID is the workspace the question is asked in, which decides which grant counts: a grant
+	// to that group inside one, or a grant to the asker in their own space.
+	GroupID string `json:"groupId"`
 }
 
 // AskDataset runs a statement. The datasets it names are resolved from FROM, each field it touches is
@@ -109,7 +112,8 @@ func (h *Handler) AskDataset(w http.ResponseWriter, r *http.Request) {
 		}))
 		return
 	}
-	result, err := h.datasets.AskSQL(r.Context(), httpx.Actor(r.Context()), statement)
+	result, err := h.datasets.AskSQL(r.Context(), httpx.Actor(r.Context()),
+		strings.TrimSpace(body.GroupID), statement)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

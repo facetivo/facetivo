@@ -316,9 +316,14 @@ func (s *DatasetService) loadDataset(ctx context.Context, actor *domain.User, sl
 	if !item.Enabled {
 		return nil, httpx.NewError(409, "dataset_disabled", fmt.Sprintf("dataset %q is turned off", item.Slug))
 	}
-	if item.Origin == "workbench" && !canManageDatasets(ctx, s.authz, actor) {
-		mine := actor != nil && item.CreatedBy == actor.ID
-		if !mine && item.GroupID != nil && actor != nil {
+	if item.Restricted {
+		if actor == nil {
+			return nil, httpx.NewError(403, "forbidden", "a dataset requires an actor")
+		}
+		// Whoever made it, and the space it was made in, are its people: a restricted dataset is
+		// closed to strangers, not to its own.
+		mine := actor.ID == item.CreatedBy
+		if !mine && item.GroupID != nil {
 			member, err := s.groups.IsMember(ctx, *item.GroupID, actor.ID)
 			if err != nil {
 				return nil, err
@@ -326,20 +331,13 @@ func (s *DatasetService) loadDataset(ctx context.Context, actor *domain.User, sl
 			mine = member
 		}
 		if !mine {
-			return nil, httpx.NewError(403, "forbidden", fmt.Sprintf("you do not have access to dataset %q", item.Slug))
-		}
-		return item, nil
-	}
-	if item.Restricted {
-		if actor == nil {
-			return nil, httpx.NewError(403, "forbidden", "a dataset requires an actor")
-		}
-		allowed, err := s.repo.CanQueryDataset(ctx, item.ID, actor.ID, groupID)
-		if err != nil {
-			return nil, err
-		}
-		if !allowed {
-			return nil, httpx.NewError(403, "forbidden", fmt.Sprintf("you do not have access to dataset %q", item.Slug))
+			allowed, err := s.repo.CanQueryDataset(ctx, item.ID, actor.ID, groupID)
+			if err != nil {
+				return nil, err
+			}
+			if !allowed {
+				return nil, httpx.NewError(403, "forbidden", fmt.Sprintf("you do not have access to dataset %q", item.Slug))
+			}
 		}
 	}
 	return item, nil

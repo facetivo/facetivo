@@ -861,12 +861,6 @@ export interface Dataset {
   answerTtlSeconds?: number | null
   /** Seconds an answer may be served before a refresh is started behind it. Absent means never. */
   refreshSeconds?: number | null
-  /**
-   * Where the row was made. `admin` is a dataset an engineer described — grantable, and under the
-   * platform's care. `workbench` is one somebody built in a conversation: theirs alone, and never
-   * granted.
-   */
-  origin: 'admin' | 'workbench'
   createdBy?: string
   version: number
   dataSourceSlug: string

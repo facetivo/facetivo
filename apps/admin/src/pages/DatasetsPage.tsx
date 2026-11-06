@@ -149,11 +149,6 @@ export function DatasetsPage() {
                     {dataset.restricted ? (
                       <span className="access-chip">{t('datasets.tabAccess')}</span>
                     ) : null}
-                    {/* Where it was made decides whether it can ever be shared, so the list says
-                        it before somebody opens the access tab looking for a way to. */}
-                    {dataset.origin === 'workbench' ? (
-                      <span className="access-chip">{t('datasets.originWorkbench')}</span>
-                    ) : null}
                   </span>
                   <span className="access-row-meta">
                     {dataset.dataSourceName}
@@ -198,7 +193,6 @@ export function DatasetsPage() {
 
       <DatasetEditor
         open={creating || Boolean(editTarget)}
-        origin="admin"
         canWrite={can('data:datasets:create') || can('data:datasets:update')}
         dataset={editTarget}
         sources={sourceQuery.data?.items ?? []}

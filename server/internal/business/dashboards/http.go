@@ -3,6 +3,7 @@ package dashboards
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
@@ -20,6 +21,9 @@ func NewHandler(service *Service) *Handler { return &Handler{service: service} }
 // themselves so a condition can be written the way its column is declared.
 type panelAskBody struct {
 	Panel domain.DashboardPanel `json:"panel"`
+	// GroupID is the space the board is open in: its dataset grants are the group's, the same rule a
+	// statement sent to /datasets/ask follows.
+	GroupID string `json:"groupId"`
 	// Conditions are what narrows the panel, already resolved: a board's filter value and a condition
 	// the panel carries are the same thing by the time they reach here.
 	Conditions []panelCondition `json:"conditions,omitempty"`
@@ -49,7 +53,8 @@ func (h *Handler) AskPanel(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, httpx.ValidationError(map[string]string{"panel": err.Error()}))
 		return
 	}
-	result, err := h.service.declarations.AskSQL(r.Context(), actor, statement)
+	result, err := h.service.declarations.AskSQL(r.Context(), actor,
+		strings.TrimSpace(body.GroupID), statement)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

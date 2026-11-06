@@ -52,17 +52,15 @@ func queryEntryCases() []queryEntryCase {
 				return err
 			}})
 	}
-	for _, origin := range []string{"", "workbench", "admin", "other"} {
-		cases = append(cases, queryEntryCase{"create-" + origin, domain.PermDatasetsCreate,
-			func(_ *SourceService, s *DatasetService, actor *domain.User) error {
-				columns := []domain.DatasetColumn{{Name: "secret", DataType: "text", Dimension: true}}
-				_, err := s.Create(ctx, actor, DatasetInput{
-					Origin: origin, Slug: "declared", Name: "Declared dataset", DataSourceID: "warehouse-id",
-					Kind: domain.DatasetPhysical, Table: "undeclared", Columns: &columns,
-				})
-				return err
-			}})
-	}
+	cases = append(cases, queryEntryCase{"create", domain.PermDatasetsCreate,
+		func(_ *SourceService, s *DatasetService, actor *domain.User) error {
+			columns := []domain.DatasetColumn{{Name: "secret", DataType: "text", Dimension: true}}
+			_, err := s.Create(ctx, actor, DatasetInput{
+				Slug: "declared", Name: "Declared dataset", DataSourceID: "warehouse-id",
+				Kind: domain.DatasetPhysical, Table: "undeclared", Columns: &columns,
+			})
+			return err
+		}})
 	for _, kind := range []domain.DatasetKind{domain.DatasetPhysical, domain.DatasetVirtual} {
 		cases = append(cases,
 			queryEntryCase{"preview-" + string(kind), domain.PermDataSourcesUpdate,

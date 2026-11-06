@@ -4,13 +4,12 @@ import { api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { Button, EmptyState, Field, Modal, Spinner, Tabs } from '@console/components/ui'
 import type { Dataset } from '@console/types'
-import { PlusIcon, SearchIcon } from '@console/components/icons'
+import { SearchIcon } from '@console/components/icons'
 import { DatasetEditor } from '@console/components/dataset/DatasetEditor'
-import { useAuth } from '@console/state/auth'
 import LoadMore from '../../components/LoadMore'
 import { nextPage, useLoaded } from '../../paging'
-import { useSpace } from '../../state/space'
 import { PageHead } from '../shell/Pane'
+import { useSpace } from '../../state/space'
 
 /** How many datasets arrive before the bottom of the catalogue asks for more. */
 const PAGE_SIZE = 20
@@ -29,7 +28,6 @@ const PAGE_SIZE = 20
  */
 export function DatasetsPage() {
   const { t } = useI18n()
-  const { user, can } = useAuth()
   const space = useSpace()
   const [filter, setFilter] = useState('')
   const [openID, setOpenID] = useState<string | null>(null)
@@ -81,12 +79,10 @@ export function DatasetsPage() {
 
   const open = [...filed, ...shared].find((one) => one.id === openID) ?? null
   // Ownership does not bypass edit capabilities; deletion keeps the existing own/group/delete rules.
-  const canEdit = can('data:datasets:update')
-  const canDelete = (one: Dataset) =>
-    can('data:datasets:delete') ||
-    (one.origin === 'workbench' &&
-      (one.createdBy === user?.id ||
-        Boolean(one.groupId && space.groups.some((group) => group.id === one.groupId))))
+  // A dataset is declared in the console. The workbench reads it — listing, showing what it means
+  // and asking it — so no capability makes an edit button appear here.
+  const canEdit = false
+  const canDelete = (_one: Dataset) => false
   const managing = Boolean(open) && canEdit
   // The list carries what a row needs; the dialog needs the columns, the measures and the bounds.
   const detailQuery = useQuery({
@@ -120,14 +116,6 @@ export function DatasetsPage() {
               {dataset.restricted ? (
                 <span className="access-chip">{t('datasets.tabAccess')}</span>
               ) : null}
-              {/* Two different questions, two chips: where the dataset lives (the platform's
-                  catalogue, which can be granted on, or somebody's own) and whether this reader
-                  may change it. Who else it reached is the list it is drawn in. */}
-              <span className="access-chip">
-                {dataset.origin === 'workbench'
-                  ? t('datasets.originWorkbench')
-                  : t('datasets.originAdmin')}
-              </span>
               {canEdit ? null : (
                 <span className="access-chip">{t('datasets.readOnly')}</span>
               )}
@@ -161,16 +149,6 @@ export function DatasetsPage() {
                 onChange={(event) => setFilter(event.target.value)}
               />
             </label>
-            {/* Creation requires the same capability as the console, regardless of ownership. */}
-            <Button
-              variant="primary"
-              size="sm"
-              icon={<PlusIcon size={14} />}
-              disabled={!can('data:datasets:create')}
-              onClick={() => setCreating(true)}
-            >
-              {t('datasets.new')}
-            </Button>
           </>
         }
       >
@@ -282,13 +260,6 @@ export function DatasetsPage() {
                   <Field label={t('datasets.slug')}>
                     <p>{open.slug}</p>
                   </Field>
-                  <Field label={t('datasets.origin')}>
-                    <p>
-                      {open.origin === 'workbench'
-                        ? t('datasets.originWorkbench')
-                        : t('datasets.originAdmin')}
-                    </p>
-                  </Field>
                 </div>
                 <div className="form-row">
                   <Field label={t('datasets.queryTimeout')}>
@@ -367,8 +338,8 @@ export function DatasetsPage() {
       <DatasetEditor
         open={creating || Boolean(editing)}
         dataset={editing}
-        canWrite={editing ? canEdit : can('data:datasets:create')}
-        canDelete={editing ? canDelete(editing) : false}
+        canWrite={false}
+        canDelete={false}
         sources={sourcesQuery.data?.items ?? []}
         home={homeKey}
         onClose={() => {

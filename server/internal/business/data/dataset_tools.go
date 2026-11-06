@@ -231,7 +231,7 @@ func NewDatasetAskTool(datasets *DatasetService) tooling.Tool {
 			if !ok {
 				return nil, fmt.Errorf("datasets are not reachable from this run")
 			}
-			return datasets.AskSQLInGroup(ctx, rt.Actor, rt.GroupID, in.SQL)
+			return datasets.AskSQL(ctx, rt.Actor, rt.GroupID, in.SQL)
 		},
 		// The slug is the call's subject in a list of calls; the statement is a paragraph nobody
 		// reads at a glance.

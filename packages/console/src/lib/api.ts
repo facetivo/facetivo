@@ -526,20 +526,22 @@ export const api = {
   // a literal's spelling are known.
   // A statement over the datasets it names. Whoever wrote it wrote it; this side resolves, checks
   // and runs it.
-  askStatement: (sql: string) =>
+  askStatement: (sql: string, groupId = '') =>
     request<DatasetAnswer>('/datasets/ask', {
       method: 'POST',
-      body: JSON.stringify({ sql }),
+      body: JSON.stringify(groupId ? { sql, groupId } : { sql }),
     }),
 
   // One panel: the dashboard side writes the statement from the panel's question, the dataset side
   // runs it. Used by a panel that is not saved to any dashboard yet.
-  askPanel: (panel: Record<string, unknown>, conditions?: unknown[]) =>
+  askPanel: (panel: Record<string, unknown>, conditions?: unknown[], groupId = '') =>
     request<DatasetAnswer>('/panels/ask', {
       method: 'POST',
-      body: JSON.stringify(
-        conditions && conditions.length > 0 ? { panel, conditions } : { panel },
-      ),
+      body: JSON.stringify({
+        panel,
+        ...(conditions && conditions.length > 0 ? { conditions } : {}),
+        ...(groupId ? { groupId } : {}),
+      }),
     }),
 
   // The values a column actually holds, which is what a filter's list is made of: a panel that

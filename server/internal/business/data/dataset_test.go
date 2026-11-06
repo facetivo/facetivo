@@ -47,16 +47,16 @@ func TestDatasetListWhere(t *testing.T) {
 	t.Run("a reader is narrowed to what they may ask", func(t *testing.T) {
 		clause, args := datasetListWhere(DatasetListParams{VisibleTo: "user-1"})
 		for _, want := range []string{
-			"d.enabled", "NOT d.restricted", "dataset_grants", "d.id",
-			"d.origin = 'workbench' AND (d.created_by", "d.group_id = ANY(?::uuid[])",
+			"d.enabled", "NOT d.restricted", "d.created_by = ?", "d.group_id = ANY(?::uuid[])",
+			"dataset_grants", "d.id", "group_members m WHERE m.user_id",
 		} {
 			if !strings.Contains(clause, want) {
 				t.Errorf("clause does not mention %q: %s", want, clause)
 			}
 		}
-		// The reader is bound three times: as the maker of a dataset built in a conversation, as the
-		// person a grant names, and as the member of a granted group. The groups they may see are
-		// one list, not a row per group.
+		// The reader is bound four times: as the maker, as the member of the space it was made in,
+		// as the person a grant names, and as the member of a granted group. The spaces they may
+		// see are one list, not a row per group.
 		if len(args) != 4 {
 			t.Fatalf("args = %v", args)
 		}
