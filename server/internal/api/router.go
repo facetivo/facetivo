@@ -196,6 +196,9 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/audit/queries", a.requireAuth(a.dataHandler.AuditQueries))
 	mux.Handle("GET /api/audit/verify", a.requireAuth(a.dataHandler.VerifyAudit))
 	mux.Handle("GET /api/datasets", a.requireAuth(a.dataHandler.ListDatasets))
+	// The zone names a column may declare, read from the same database the statements resolve
+	// against. A form offers them; nothing is stored here.
+	mux.Handle("GET /api/timezones", a.requireAuth(a.dataHandler.ListTimeZones))
 	mux.Handle("POST /api/datasets", a.requireAuth(a.dataHandler.CreateDataset))
 	mux.Handle("POST /api/datasets/suggest", a.requireAuth(a.dataHandler.SuggestDataset))
 	mux.Handle("POST /api/datasets/preview", a.requireAuth(a.dataHandler.PreviewDataset))

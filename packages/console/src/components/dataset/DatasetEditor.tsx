@@ -55,6 +55,9 @@ const loadEditor = () => (editorReady ??= import('../../lib/monaco'))
 // form — a chooser that displays a value it has not stored is showing something untrue.
 function withTimeKind<T extends DatasetColumn & { derived?: boolean }>(column: T): T {
   if (!column.temporal || column.format?.kind) return column
+  // A moment's type is its encoding: writing a layout onto it would be a claim about text the
+  // column does not hold, and the platform reads a moment's zones from the type anyway.
+  if (['date', 'time', 'datetime', 'instant'].includes(column.dataType)) return column
   return { ...column, format: { ...column.format, kind: 'layout' } }
 }
 

@@ -56,6 +56,7 @@ function autoTitle(form: PanelForm): string {
 const GRAIN_CHOICES: Record<string, string[]> = {
   date: ['day', 'week', 'month', 'quarter', 'year'],
   datetime: ['hour', 'day', 'week', 'month', 'quarter', 'year'],
+  instant: ['hour', 'day', 'week', 'month', 'quarter', 'year'],
   time: ['minute', 'hour'],
   text: ['day', 'month', 'year'],
   number: ['hour', 'day', 'week', 'month', 'quarter', 'year'],
@@ -93,7 +94,7 @@ const OP_TEXT: Record<PanelFilter['op'], string> = {
  * themselves from what they hold, which a fixed width cannot.
  */
 function momentInput(type?: string) {
-  if (type === 'datetime') return 'datetime-local'
+  if (type === 'datetime' || type === 'instant') return 'datetime-local'
   if (type === 'time') return 'time'
   return 'date'
 }

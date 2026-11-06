@@ -36,7 +36,7 @@ export function expressionProblem(expression: string): Problem {
 }
 
 /** A column the engine already stores as a moment needs no layout: the value is a date, not text. */
-const MOMENT_TYPES = ['date', 'time', 'datetime']
+const MOMENT_TYPES = ['date', 'time', 'datetime', 'instant']
 
 /** How a declared time is stored: the shape every filter on it has to be written in. */
 export function timeProblem(column: {

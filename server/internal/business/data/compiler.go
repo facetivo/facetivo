@@ -335,8 +335,9 @@ func (s *DatasetService) compileQuestion(ctx context.Context, actor *domain.User
 }
 
 // analyzeAtZone reads `at_time_zone('Asia/Shanghai', ordered_on)`: the same moment as a wall clock
-// reading in another zone. An instant is one moment shown differently; a wall time has to be read
-// as an instant in its own zone first — the declaration says which of the two this column holds.
+// reading in another zone. The two kinds of time move in opposite directions, and the column's type
+// is what says which one this is: an instant is one moment shown differently, and a reading has to
+// be placed in the clock it came from before it can be shown in the new one.
 func (r *resolver) analyzeAtZone(e domain.Expr, path string, inside bool) (expression, bool) {
 	if len(e.Args) != 2 {
 		return r.error(path, "at_time_zone takes a zone and a time")
@@ -350,16 +351,19 @@ func (r *resolver) analyzeAtZone(e domain.Expr, path string, inside bool) (expre
 	if !ok {
 		return expression{}, false
 	}
-	if value.moment.Kind == "" {
-		return r.error(path+".args[1]", "the column does not say whether it holds an instant or a "+
-			"wall time, so there is no conversion that is not a guess")
+	// A calendar day and a time of day have no clock to move — the same day is the same day
+	// wherever it is read — so a conversion of either is the value itself.
+	if value.moment.DataType == datasource.TypeDate || value.moment.DataType == datasource.TypeTime {
+		return value, true
 	}
 	sql, ok := r.dialect.Zone(value.sql, value.moment, zone.Value)
 	if !ok {
 		return r.error(path, "this database cannot read that time in "+zone.Value)
 	}
+	// What comes back is that reading, in that zone: a wall time, whichever of the two went in.
 	out := value
 	out.sql, out.returns, out.countable, out.precedence = sql, datasource.TypeDateTime, false, 100
+	out.moment = dialect.Moment{DataType: datasource.TypeDateTime, Zone: zone.Value}
 	return out, true
 }
 
@@ -380,7 +384,8 @@ func (r *resolver) timeValue(arg domain.Expr, path string, inside bool) (express
 	if !ok {
 		return expression{}, false
 	}
-	if value.returns != datasource.TypeDate && value.returns != datasource.TypeDateTime {
+	if value.returns != datasource.TypeDate && value.returns != datasource.TypeDateTime &&
+		value.returns != datasource.TypeInstant {
 		return r.error(path, fmt.Sprintf("%q is not a time", value.returns))
 	}
 	return value, true
@@ -484,7 +489,7 @@ func (r *resolver) analyzeGrain(e domain.Expr, path string, inside bool) (expres
 		return expression{}, false
 	}
 	switch value.returns {
-	case datasource.TypeDate, datasource.TypeDateTime:
+	case datasource.TypeDate, datasource.TypeDateTime, datasource.TypeInstant:
 	case datasource.TypeText:
 		// A text moment is sliced by the layout its declaration gives it, and a value that is not a
 		// column has no declaration here.
@@ -504,7 +509,17 @@ func (r *resolver) analyzeGrain(e domain.Expr, path string, inside bool) (expres
 		return r.error(path, "this database cannot read that value by the "+unit.Value)
 	}
 	out := value
-	out.sql, out.returns, out.countable, out.precedence = sql, datasource.TypeDateTime, false, 100
+	out.sql, out.countable, out.precedence = sql, false, 100
+	if out.returns != datasource.TypeText {
+		// A bucket is a reading of the clock it was cut in — the target zone when one was named, the
+		// value's own otherwise — and it is a timestamp: a day gains the hours it did not have, and
+		// an epoch gains a date.
+		held := at.Zone
+		if at.Target != "" {
+			held = at.Target
+		}
+		out.returns, out.moment = datasource.TypeDateTime, dialect.Moment{DataType: datasource.TypeDateTime, Zone: held}
+	}
 	return out, true
 }
 
@@ -729,7 +744,7 @@ func (r *resolver) analyze(e domain.Expr, path string, insideAggregate bool) (ex
 			// path and no declaration to invent.
 			at := value.moment
 			if at.DataType != datasource.TypeDate && at.DataType != datasource.TypeDateTime &&
-				at.DataType != datasource.TypeTime &&
+				at.DataType != datasource.TypeInstant && at.DataType != datasource.TypeTime &&
 				!(at.DataType == datasource.TypeNumber && at.EpochUnit != "") {
 				// A measure or an ordinary derived name has no moment to read at a grain: allowing
 				// one would be a second, unchecked way to bucket an answer.
@@ -761,8 +776,16 @@ func (r *resolver) analyze(e domain.Expr, path string, insideAggregate bool) (ex
 			return r.error(path, fmt.Sprintf("this database cannot read %q by the %s", e.Name, e.Grain))
 		}
 		value.sql, value.countable, value.precedence = sql, false, 100
-		if column.DataType == datasource.TypeNumber {
+		// The same rule the other grain path states: what a bucket is, is a reading of the clock it
+		// was cut in. A text column is the one that does not change — a slice is still the text.
+		switch column.DataType {
+		case datasource.TypeDate, datasource.TypeDateTime, datasource.TypeInstant, datasource.TypeNumber:
+			held := at.Zone
+			if at.Target != "" {
+				held = at.Target
+			}
 			value.returns = datasource.TypeDateTime
+			value.moment = dialect.Moment{DataType: datasource.TypeDateTime, Zone: held}
 		}
 		return value, true
 	case domain.ExprLiteral:

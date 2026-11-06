@@ -785,7 +785,7 @@ export interface DatasetColumn {
   nativeType: string
   /**
    * The platform's classification of that word — text, number, boolean, date, time, datetime,
-   * array, json, bitmap, hll, percentile, other. Every rule reads this rather than the native
+   * instant, array, json, bitmap, hll, percentile, other. Every rule reads this rather than the native
    * name, so nothing has to guess `date|time` out of a string.
    */
   dataType: string

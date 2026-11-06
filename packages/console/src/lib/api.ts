@@ -439,6 +439,11 @@ export const api = {
   // a dialect added server-side shows up without a console change.
   dialects: () => request<{ items: Dialect[] }>('/datasources/dialects'),
 
+  // The zone names a moment may be declared in, with the offset each one keeps
+  // today. Served from the same database the statements resolve against, so a
+  // name offered here is one that works.
+  timeZones: () => request<{ items: Array<{ name: string; offset: string }> }>('/timezones'),
+
   createDataSource: (payload: CreateDataSourcePayload) =>
     request<{ dataSource: DataSource }>('/datasources', {
       method: 'POST',

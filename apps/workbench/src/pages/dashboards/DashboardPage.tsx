@@ -40,7 +40,7 @@ import {
 
 /** The control a column's values want: a range for a moment, a list for everything else. */
 const kindOf = (type: string): DashboardFilter['kind'] => {
-  if (type === 'date' || type === 'datetime' || type === 'time') return 'date'
+  if (type === 'date' || type === 'datetime' || type === 'instant' || type === 'time') return 'date'
   // A number is not a set to pick from: it is compared by size, and its control is a box to type in.
   if (type === 'number') return 'number'
   return 'enum'

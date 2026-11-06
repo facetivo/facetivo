@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/platform/datasource"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
@@ -212,5 +213,20 @@ func TestMapFlagsFollowItsValueKind(t *testing.T) {
 			t.Errorf("%s = %+v, want dim=%v filter=%v agg=%v and no temporal/joinable",
 				one.dataType, got, one.dimension, one.filterable, one.aggregatable)
 		}
+	}
+}
+
+// A reading was written by one clock, and the format has to name it. An offset is not a name: an
+// engine given `+08:00` reads it as a POSIX zone and moves the value the other way, which is a wrong
+// answer nobody sees, so it is refused here instead.
+func TestAZoneIsNamedNotOffset(t *testing.T) {
+	column := domain.DatasetColumn{Name: "placed_at", DataType: datasource.TypeDateTime}
+	for _, zone := range []string{"Asia/Shanghai", "UTC", "Etc/GMT+8", ""} {
+		if message := checkZone(column, map[string]any{"tz": zone}); message != "" {
+			t.Errorf("%q was refused: %s", zone, message)
+		}
+	}
+	if message := checkZone(column, map[string]any{"tz": "+08:00"}); !strings.Contains(message, "placed_at") {
+		t.Errorf("an offset was accepted as a zone, or the refusal names no column: %q", message)
 	}
 }

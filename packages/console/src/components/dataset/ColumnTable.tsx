@@ -5,9 +5,10 @@ import type { MessageKey } from '@console/i18n'
 import type { Locale } from '@console/i18n/locales'
 import type { DatasetColumn } from '@console/types'
 import { ContentLanguageTabs } from './ContentLanguageTabs'
+import { ZonePicker } from './ZonePicker'
 import { nameProblem, timeProblem } from '../../lib/validation'
 
-// The twelve kinds a column may be. A physical column's is read from the engine and shown; a
+// The thirteen kinds a column may be. A physical column's is read from the engine and shown; a
 // calculated one is picked here, because an expression has no catalogue to be read from and the
 // platform only needs to know what the result *is*, not how it is stored.
 const DATA_TYPES = [
@@ -17,6 +18,7 @@ const DATA_TYPES = [
   { value: 'date', label: 'datasets.typeDate' },
   { value: 'time', label: 'datasets.typeTime' },
   { value: 'datetime', label: 'datasets.typeDatetime' },
+  { value: 'instant', label: 'datasets.typeInstant' },
   { value: 'array', label: 'datasets.typeArray' },
   { value: 'json', label: 'datasets.typeJson' },
   { value: 'bitmap', label: 'datasets.typeBitmap' },
@@ -26,7 +28,7 @@ const DATA_TYPES = [
 ] as const
 
 // A normalised map carries its key and value kinds in the classification itself. It is not one of
-// the twelve kinds a form may pick — only the engine can say what a map holds.
+// the thirteen kinds a form may pick — only the engine can say what a map holds.
 const typeLabel = (dataType: string): MessageKey =>
   DATA_TYPES.find((one) => one.value === dataType)?.label ?? 'datasets.typeOther'
 
@@ -48,7 +50,7 @@ const FLAGS = [
 // The kind answers "is this a time" when it can. The flag is only a question for the kinds that do
 // not carry it — a text of '2026-10-21' or a number of 20261021.
 const isMomentType = (dataType: string) =>
-  dataType === 'date' || dataType === 'time' || dataType === 'datetime'
+  dataType === 'date' || dataType === 'time' || dataType === 'datetime' || dataType === 'instant'
 
 // A layout whose fields run out of time order cannot be compared as stored: '31/12/2026' sorts
 // after '01/01/2027', so a range filter returns the wrong rows.
@@ -76,39 +78,8 @@ const inTimeOrder = (layout: string) => {
   return order.every((rank, index) => index === 0 || order[index - 1] <= rank)
 }
 
-// An offset is two numbers — hours with a sign, minutes — stored as one string: +08:00.
-const hoursOf = (tz: unknown) => {
-  const text = typeof tz === 'string' ? tz.replace(/^[+-]/, '') : ''
-  if (!text) return ''
-  const [hours = ''] = text.split(':')
-  return `${typeof tz === 'string' && tz.startsWith('-') ? '-' : '+'}${hours}`
-}
-
-const minutesOf = (tz: unknown) => {
-  const text = typeof tz === 'string' ? tz.replace(/^[+-]/, '') : ''
-  const parts = text.split(':')
-  return parts.length > 1 ? parts[1] : ''
-}
-
-const setOffset = (
-  index: number,
-  hours: string,
-  minutes: string,
-  format: Record<string, unknown> | undefined,
-  onChange: (index: number, patch: Partial<DatasetColumn>) => void,
-) => {
-  const digits = hours.replace(/[^0-9]/g, '').slice(0, 2)
-  const mins = minutes.replace(/[^0-9]/g, '').slice(0, 2)
-  if (!digits && !mins) {
-    onChange(index, { format: { ...format, tz: '' } })
-    return
-  }
-  const sign = hours.trim().startsWith('-') ? '-' : '+'
-  onChange(index, {
-    format: { ...format, tz: `${sign}${digits.padStart(2, '0')}:${mins.padStart(2, '0')}` },
-  })
-}
-
+// A reading is written by one clock, and a clock is named: `Asia/Shanghai`, `UTC`. An offset is not
+// a name — the engines take one as POSIX and shift the sign — so the field asks for the name.
 type Row = DatasetColumn & { derived?: boolean }
 
 /**
@@ -429,8 +400,8 @@ export function ColumnTable({
 
                           {column.temporal && !impliedTime ? (
                             <>
-                              {/* Three fields on one line, not one per half-row: the two that hold
-                                  a few characters get a quarter each, the layout gets the rest. */}
+                              {/* Two fields on one line, not one per half-row: the encoding holds a
+                                  few characters, the layout takes the rest. */}
                               <div className="time-fields">
                                 <Field
                                   label={t('datasets.timeEncoding')}
@@ -448,45 +419,6 @@ export function ColumnTable({
                                     <option value="layout">{t('datasets.timeKindLayout')}</option>
                                     <option value="epoch">{t('datasets.timeKindEpoch')}</option>
                                   </Select>
-                                </Field>
-
-                                <Field label={t('datasets.timeZone')} htmlFor={`tz-${index}`}>
-                                  <span className="input-affix">
-                                    <span className="affix">UTC</span>
-                                    <input
-                                      id={`tz-${index}`}
-                                      className="offset-part"
-                                      value={hoursOf(column.format?.tz)}
-                                      placeholder="+08"
-                                      onChange={(event) =>
-                                        setOffset(
-                                          index,
-                                          event.target.value,
-                                          minutesOf(column.format?.tz),
-                                          column.format,
-                                          onChange,
-                                        )
-                                      }
-                                      spellCheck={false}
-                                    />
-                                    <span className="affix">:</span>
-                                    <input
-                                      className="offset-part offset-part-minutes"
-                                      value={minutesOf(column.format?.tz)}
-                                      placeholder="00"
-                                      inputMode="numeric"
-                                      onChange={(event) =>
-                                        setOffset(
-                                          index,
-                                          hoursOf(column.format?.tz),
-                                          event.target.value,
-                                          column.format,
-                                          onChange,
-                                        )
-                                      }
-                                      spellCheck={false}
-                                    />
-                                  </span>
                                 </Field>
 
                                 {column.format?.kind === 'epoch' ? (
@@ -563,6 +495,23 @@ export function ColumnTable({
                                 />
                               </Field>
                             </div>
+                          ) : null}
+
+                          {/* A reading is the one moment that is not self-contained: the value says
+                              nothing about which clock wrote it, so this is where somebody says.
+                              An instant carries its own zone and a day or a time of day has no
+                              clock to place, so neither is offered the field. */}
+                          {column.dataType === 'datetime' ? (
+                            <Field label={t('datasets.timeZone')} htmlFor={`tz-${index}`}>
+                              <ZonePicker
+                                id={`tz-${index}`}
+                                value={String(column.format?.tz ?? '')}
+                                invalid={Boolean(timeIssue)}
+                                onChange={(zone) =>
+                                  onChange(index, { format: { ...column.format, tz: zone } })
+                                }
+                              />
+                            </Field>
                           ) : null}
                         </div>
                       </td>

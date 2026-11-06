@@ -33,6 +33,10 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} \
 
 FROM alpine:3.22 AS api
 
+# The zone database: a `timestamptz` is read in a named zone, and the names a dataset may declare
+# are the ones this directory holds. Alpine ships without it.
+RUN apk add --no-cache tzdata
+
 COPY --from=api-build /out/facetivo-api /usr/local/bin/facetivo-api
 
 # Numeric: a command here would have to run on the target architecture.

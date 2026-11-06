@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -187,26 +188,18 @@ type DatasetSummary struct {
 	MeasureCount int    `json:"measureCount"`
 }
 
-// TimeSpec is what a column's declaration says about the two questions a timezone has to answer
-// before any conversion: is the stored value an instant or a wall-clock reading, and which zone is
-// it written in. The zero value means "no declaration", which leaves old columns untouched.
-func (c DatasetColumn) TimeSpec() (kind, zone string) {
+// TimeZone is the zone a reading was written in, as somebody declared it. It is a question only a
+// reading has: an instant carries its own zone in the value, and a day or a time of day has no clock
+// to place. The empty answer means nobody has said, which leaves the statement written exactly as it
+// always was.
+func (c DatasetColumn) TimeZone() string {
 	if len(c.Format) == 0 {
-		return "", ""
+		return ""
 	}
 	var bag map[string]any
 	if err := json.Unmarshal(c.Format, &bag); err != nil {
-		return "", ""
+		return ""
 	}
-	kind, _ = bag["kind"].(string)
-	zone, _ = bag["tz"].(string)
-	switch kind {
-	case "instant", "wall":
-	default:
-		return "", ""
-	}
-	if zone == "" {
-		zone = "UTC"
-	}
-	return kind, zone
+	zone, _ := bag["tz"].(string)
+	return strings.TrimSpace(zone)
 }

@@ -8,7 +8,15 @@ import "strings"
 // Those are different questions and they disagree on purpose: a numeric `status_code` is not a
 // quantity, a varchar holding `2026-10-21` is a date to the person reading it, and `tinyint(1)` is
 // a truth value in MySQL and a number everywhere else. Six engines differ in vocabulary; these
-// twelve words do not.
+// thirteen words do not.
+//
+// `datetime` and `instant` are the one pair that look interchangeable and are not. A datetime is a
+// reading of a clock — `09:00`, written down, with no clock named — and the same reading written
+// down somewhere else is a different moment. An instant is a moment on the timeline that every
+// clock agrees on: showing it in another zone respells it and changes nothing. That distinction
+// decides whether a conversion is a move or a reinterpretation, so it belongs to the type and not
+// to a question: `timestamptz` is an instant, `timestamp` is a reading, and no statement has to ask
+// which one it was handed.
 //
 // Everything here is derived once, when a dataset's columns are read, and stored on the column.
 // Nothing downstream classifies a native name again — a front end that guessed from a string is
@@ -20,6 +28,7 @@ const (
 	TypeDate       = "date"
 	TypeTime       = "time"
 	TypeDateTime   = "datetime"
+	TypeInstant    = "instant"
 	TypeArray      = "array"
 	TypeJSON       = "json"
 	TypeBitmap     = "bitmap"
@@ -33,7 +42,7 @@ const (
 // the order a list shows them: the plain kinds first, the ones that are not values after them.
 func Types() []string {
 	return []string{
-		TypeText, TypeNumber, TypeBoolean, TypeDate, TypeTime, TypeDateTime,
+		TypeText, TypeNumber, TypeBoolean, TypeDate, TypeTime, TypeDateTime, TypeInstant,
 		TypeArray, TypeJSON, TypeBitmap, TypeHLL, TypePercentile, TypeOther,
 	}
 }
@@ -127,7 +136,7 @@ func mapParts(inner string) (string, string, bool) {
 
 func primitiveKey(kind string) bool {
 	switch kind {
-	case TypeText, TypeNumber, TypeBoolean, TypeDate, TypeTime, TypeDateTime:
+	case TypeText, TypeNumber, TypeBoolean, TypeDate, TypeTime, TypeDateTime, TypeInstant:
 		return true
 	}
 	return false
@@ -186,6 +195,16 @@ func postgresType(name string) string {
 	if strings.HasPrefix(name, "_") {
 		return TypeArray
 	}
+	// A moment is two types here, told apart by four words. The catalogue spells them out and the
+	// driver writes them short, so both spellings are read, and a precision after either is dropped
+	// with the rest. `time with time zone` is a clock reading with an offset that has no date to
+	// place it, so it stays a time.
+	switch {
+	case strings.HasPrefix(name, "timestamptz"), strings.HasPrefix(name, "timestamp with time zone"):
+		return TypeInstant
+	case strings.HasPrefix(name, "timestamp"):
+		return TypeDateTime
+	}
 	switch base(name) {
 	case "array":
 		return TypeArray
@@ -198,8 +217,6 @@ func postgresType(name string) string {
 		return TypeDate
 	case "time", "timetz", "time without time zone", "time with time zone":
 		return TypeTime
-	case "timestamp", "timestamptz", "timestamp without time zone", "timestamp with time zone":
-		return TypeDateTime
 	case "text", "varchar", "character varying", "char", "character", "bpchar", "name",
 		"uuid", "citext", "xml", "inet", "cidr", "macaddr":
 		return TypeText
@@ -225,8 +242,12 @@ func mysqlType(name string) string {
 		return TypeDate
 	case "time":
 		return TypeTime
-	case "datetime", "timestamp":
+	case "datetime":
+		// The numbers somebody wrote, with nothing behind them.
 		return TypeDateTime
+	case "timestamp":
+		// Kept as UTC and shown in the session's zone: the column holds a moment.
+		return TypeInstant
 	case "char", "varchar", "tinytext", "text", "mediumtext", "longtext", "enum", "set":
 		return TypeText
 	case "json":
@@ -252,6 +273,7 @@ func starRocksType(name string) string {
 	case "date":
 		return TypeDate
 	case "datetime":
+		// Both spell a moment as `datetime` and neither keeps a zone with it.
 		return TypeDateTime
 	case "char", "varchar", "string":
 		return TypeText
@@ -296,7 +318,8 @@ func clickHouseType(name string) string {
 	case "date", "date32":
 		return TypeDate
 	case "datetime", "datetime64":
-		return TypeDateTime
+		// Epoch seconds, and the zone in the type's own argument says how they read: a moment.
+		return TypeInstant
 	case "string", "fixedstring", "enum8", "enum16", "uuid", "ipv4", "ipv6":
 		return TypeText
 	case "json", "object":

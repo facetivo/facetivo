@@ -31,10 +31,13 @@ func pgZone(expression string, at Moment, target string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	switch at.Kind {
-	case "instant":
+	switch at.DataType {
+	case datasource.TypeInstant:
 		return "(" + expression + ") AT TIME ZONE " + to, true
-	case "wall":
+	case datasource.TypeDateTime:
+		if at.Zone == "" {
+			return expression, true
+		}
 		from, ok := zoneName(at.Zone)
 		if !ok {
 			return "", false
@@ -52,12 +55,17 @@ func mysqlZone(expression string, at Moment, target string) (string, bool) {
 		return "", false
 	}
 	from := quote("UTC")
-	if at.Kind == "wall" {
+	switch at.DataType {
+	case datasource.TypeDateTime:
+		if at.Zone == "" {
+			return expression, true
+		}
 		from, ok = zoneName(at.Zone)
-		if !ok || at.Kind == "" {
+		if !ok {
 			return "", false
 		}
-	} else if at.Kind != "instant" {
+	case datasource.TypeInstant:
+	default:
 		return "", false
 	}
 	return "convert_tz(" + expression + ", " + from + ", " + to + ")", true
@@ -70,10 +78,13 @@ func chZone(expression string, at Moment, target string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	switch at.Kind {
-	case "instant":
+	switch at.DataType {
+	case datasource.TypeInstant:
 		return "toTimeZone(" + expression + ", " + to + ")", true
-	case "wall":
+	case datasource.TypeDateTime:
+		if at.Zone == "" {
+			return expression, true
+		}
 		from, ok := zoneName(at.Zone)
 		if !ok {
 			return "", false
@@ -97,17 +108,19 @@ func zoneOf(engine string) func(string, Moment, string) (string, bool) {
 }
 
 // inZone moves a moment into the zone a question is being read in before a grain is taken from it.
-// A text moment is refused: slicing a string cannot move it between zones, and a bucket one hour
-// off is a bucket nobody notices.
+// Only a column that holds a moment can be moved. A calendar day and a time of day cannot: the same
+// day is the same day wherever it is read, so the bucket is the value itself. A text moment is
+// refused — slicing a string cannot move it between zones, and a bucket one hour off is a bucket
+// nobody notices.
 func inZone(expression, engine string, at Moment) (string, bool) {
 	if at.Target == "" || at.Target == at.Zone {
 		return expression, true
 	}
-	if at.Kind == "" {
-		return "", false
+	switch at.DataType {
+	case datasource.TypeDate, datasource.TypeTime:
+		return expression, true
+	case datasource.TypeInstant, datasource.TypeDateTime:
+		return zoneOf(engine)(expression, at, at.Target)
 	}
-	if at.DataType == datasource.TypeText {
-		return "", false
-	}
-	return zoneOf(engine)(expression, at, at.Target)
+	return "", false
 }

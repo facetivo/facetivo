@@ -259,7 +259,7 @@ func TestBucketAColumnFromANamedStep(t *testing.T) {
 		if err != nil {
 			t.Fatalf("refused: %v", err)
 		}
-		declared := declaredWithZone("instant", "UTC")
+		declared := asMoment(datasource.TypeInstant, "")
 		question, err := sqlparse.ToQuestion(parsed, declared)
 		if err != nil {
 			t.Fatalf("refused by the question: %v", err)

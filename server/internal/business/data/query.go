@@ -365,9 +365,14 @@ func collectDatasets(question *domain.Question, out []string, depth int) []strin
 	return out
 }
 
+// momentOf is how a column's moments are read: its type says whether the value is an instant or a
+// reading, and the one thing left for a person to say is which clock a reading came from — an
+// instant carries its own zone, so nothing is asked of it.
 func momentOf(column domain.DatasetColumn) dialect.Moment {
 	at := dialect.Moment{DataType: column.DataType}
-	at.Kind, at.Zone = column.TimeSpec()
+	if column.DataType == datasource.TypeDateTime {
+		at.Zone = column.TimeZone()
+	}
 	var bag map[string]any
 	if len(column.Format) > 0 {
 		_ = json.Unmarshal(column.Format, &bag)
@@ -389,7 +394,7 @@ func grainsFor(column domain.DatasetColumn) []string {
 		return []string{domain.GrainDay, domain.GrainWeek, domain.GrainMonth, domain.GrainQuarter, domain.GrainYear}
 	case datasource.TypeTime:
 		return []string{domain.GrainSecond, domain.GrainMinute, domain.GrainHour}
-	case datasource.TypeDateTime, datasource.TypeNumber:
+	case datasource.TypeDateTime, datasource.TypeInstant, datasource.TypeNumber:
 		return domain.Grains()
 	case datasource.TypeText:
 		return []string{domain.GrainDay, domain.GrainMonth, domain.GrainYear}

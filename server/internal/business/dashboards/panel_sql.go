@@ -274,33 +274,17 @@ func columnOf(decl *domain.Dataset, name string) (domain.DatasetColumn, bool) {
 	return domain.DatasetColumn{}, false
 }
 
-func momentOf(column domain.DatasetColumn) dialect.Moment {
-	at := dialect.Moment{DataType: column.DataType}
-	at.Kind, at.Zone = column.TimeSpec()
-	var bag map[string]any
-	if len(column.Format) > 0 {
-		_ = json.Unmarshal(column.Format, &bag)
-	}
-	if layout, ok := bag["layout"].(string); ok {
-		at.Layout = layout
-	}
-	if unit, ok := bag["unit"].(string); ok {
-		at.EpochUnit = unit
-	}
-	return at
-}
-
-// inPanelZone moves a filter's constant into the zone the column is written in. The column itself
+// inPanelZone moves a filter's constant into the clock the column was written in. The column itself
 // is never cast in a predicate — a cast there is an index nobody can use — so the constant is the
-// side that moves. A value that is not a written moment (a name, a pattern, a number) is left as it
-// is, and a column that says nothing about zones keeps the statement it always had.
+// side that moves. Only a reading has a clock to be moved into: an instant carries its own zone in
+// the value, a day has no hours to shift, and a column nobody declared anything for keeps the
+// statement it always had.
 func inPanelZone(value string, column domain.DatasetColumn, panelZone string) string {
-	kind, zone := column.TimeSpec()
-	if kind == "" || panelZone == "" || panelZone == zone {
+	if column.DataType != datasource.TypeDateTime {
 		return value
 	}
-	if column.DataType != datasource.TypeDate && column.DataType != datasource.TypeDateTime &&
-		column.DataType != datasource.TypeText {
+	zone := column.TimeZone()
+	if zone == "" || panelZone == "" || panelZone == zone {
 		return value
 	}
 	from, err := time.LoadLocation(panelZone)
@@ -321,16 +305,5 @@ func inPanelZone(value string, column domain.DatasetColumn, panelZone string) st
 	if moment.IsZero() {
 		return value
 	}
-	local := moment.In(to)
-	switch column.DataType {
-	case datasource.TypeDate:
-		return local.Format("2006-01-02")
-	case datasource.TypeDateTime:
-		return local.Format("2006-01-02 15:04:05")
-	case datasource.TypeText:
-		if layout := momentOf(column).Layout; layout != "" {
-			return local.Format(layout)
-		}
-	}
-	return value
+	return moment.In(to).Format("2006-01-02 15:04:05")
 }

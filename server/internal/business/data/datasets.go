@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 
@@ -692,6 +693,11 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 			// and whatever was said before is kept rather than cleared, so switching a column to a
 			// moment and back does not lose the layout somebody had entered for it.
 			column.Temporal = true
+			// A reading is the one moment that is not self-contained: it was written by some clock,
+			// and only somebody can say which one. What is left for the format to say is that name.
+			if message := checkZone(column, format); message != "" {
+				fields["columns"] = message
+			}
 		case !column.Temporal:
 			column.Format = []byte("{}")
 		default:
@@ -826,7 +832,7 @@ func hasLayoutPart(layout string) bool {
 // answer yes; `int8` and `varchar` answer no until somebody says the value is one.
 func isMoment(dataType string) bool {
 	switch dataType {
-	case datasource.TypeDate, datasource.TypeTime, datasource.TypeDateTime:
+	case datasource.TypeDate, datasource.TypeTime, datasource.TypeDateTime, datasource.TypeInstant:
 		return true
 	}
 	return false
@@ -872,6 +878,22 @@ func checkTimeFormat(column domain.DatasetColumn, format map[string]any) string 
 	return ""
 }
 
+// checkZone is what a reading still has to answer once its type is known: which clock wrote it. A
+// zone is a name — `Asia/Shanghai`, `UTC` — because that is what every engine is given and what the
+// platform can look up. An offset is not a name: an engine reads `+08:00` as a POSIX zone and moves
+// the value the other way, which is a wrong answer nobody sees.
+func checkZone(column domain.DatasetColumn, format map[string]any) string {
+	zone, _ := format["tz"].(string)
+	if strings.TrimSpace(zone) == "" {
+		return ""
+	}
+	if _, err := time.LoadLocation(strings.TrimSpace(zone)); err != nil {
+		return fmt.Sprintf(
+			"%q is a reading written by a clock: name that zone, for instance Asia/Shanghai.", column.Name)
+	}
+	return ""
+}
+
 // meaningOf is what a type suggests, before anybody says otherwise. Deliberately one-sided:
 // a numeric column is offered as a quantity and not as a dimension, because an amount in a result
 // is rarely the answer, and the flag is editable — the stored answer always wins.
@@ -880,7 +902,7 @@ func checkTimeFormat(column domain.DatasetColumn, format map[string]any) string 
 // as a matter of course. The grain it is bucketed into is a query-time decision, not a property.
 func meaningOf(dataType string) (temporal, dimension, aggregatable bool) {
 	switch dataType {
-	case datasource.TypeDate, datasource.TypeTime, datasource.TypeDateTime:
+	case datasource.TypeDate, datasource.TypeTime, datasource.TypeDateTime, datasource.TypeInstant:
 		return true, true, true
 	case datasource.TypeNumber:
 		return false, false, true
@@ -962,7 +984,7 @@ func flagsThatFollow(column domain.DatasetColumn) domain.DatasetColumn {
 		case datasource.TypeNumber:
 			column.Filterable, column.Aggregatable = true, true
 		case datasource.TypeText, datasource.TypeBoolean,
-			datasource.TypeDate, datasource.TypeTime, datasource.TypeDateTime:
+			datasource.TypeDate, datasource.TypeTime, datasource.TypeDateTime, datasource.TypeInstant:
 			column.Filterable, column.Dimension = true, true
 		}
 		return column

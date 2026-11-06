@@ -12,12 +12,13 @@ import (
 func zonedColumn(dataType string) domain.DatasetColumn {
 	return domain.DatasetColumn{
 		Name: "ordered_on", DataType: dataType, Temporal: true,
-		Format: []byte(`{"kind":"instant","tz":"UTC"}`),
+		Format: []byte(`{"tz":"UTC"}`),
 	}
 }
 
-// A panel in Shanghai means Shanghai midnight. The constant — not the column — moves into the zone
-// the column is written in, so the predicate can still use an index.
+// A panel in Shanghai means Shanghai midnight, and a reading written in UTC has to say so: the
+// constant — never the column, which would throw the index away — is respelled in the clock the
+// column was written in. Nothing else has a clock to be moved into.
 func TestPanelZoneMovesTheFilterConstant(t *testing.T) {
 	cases := []struct {
 		dataType string
@@ -25,9 +26,13 @@ func TestPanelZoneMovesTheFilterConstant(t *testing.T) {
 		want     string
 	}{
 		{datasource.TypeDateTime, "2026-11-03", "2026-11-02 16:00:00"},
-		{datasource.TypeDate, "2026-11-03", "2026-11-02"},
 		{datasource.TypeDateTime, "2026-11-03 08:30:00", "2026-11-03 00:30:00"},
 		{datasource.TypeDateTime, "US", "US"}, // not a moment: left alone
+		// An instant carries its own zone in the value, a day has no hours to shift, and a slice of
+		// text is not a moment at all. Whatever is declared for them is not a clock to move into.
+		{datasource.TypeInstant, "2026-11-03", "2026-11-03"},
+		{datasource.TypeDate, "2026-11-03", "2026-11-03"},
+		{datasource.TypeText, "2026-11-03", "2026-11-03"},
 	}
 	for _, one := range cases {
 		got := inPanelZone(one.value, zonedColumn(one.dataType), "Asia/Shanghai")
@@ -35,9 +40,10 @@ func TestPanelZoneMovesTheFilterConstant(t *testing.T) {
 			t.Errorf("%s %q: got %q, want %q", one.dataType, one.value, got, one.want)
 		}
 	}
-	// A column that says nothing about zones keeps the statement it always had.
-	bare := zonedColumn(datasource.TypeDateTime)
-	bare.Format = nil
+	// A reading nobody placed keeps the statement it always had: only a person can say which clock
+	// wrote the value down.
+	bare := domain.DatasetColumn{Name: "ordered_on", DataType: datasource.TypeDateTime,
+		NativeType: "timestamp without time zone", Temporal: true}
 	if got := inPanelZone("2026-11-03", bare, "Asia/Shanghai"); got != "2026-11-03" {
 		t.Errorf("an undeclared column was moved: %q", got)
 	}
