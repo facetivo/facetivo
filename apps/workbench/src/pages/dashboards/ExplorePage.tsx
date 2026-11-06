@@ -267,8 +267,11 @@ export function ExplorePage() {
     patch({ filters: form.filters.map((one, index) => (index === at ? { ...one, ...next } : one)) })
   }
 
+  // A field is read under its display name, in the reader's language, then the dataset's, then
+  // whichever language wrote one — the same order a chart's header uses. A field nobody named is
+  // printed under the machine name it is asked with.
   const label = (one?: { labels?: Record<string, string>; name: string }) =>
-    pickText(one?.labels, locale) ?? one?.name ?? ''
+    pickText(one?.labels, locale, shape?.defaultLocale) ?? one?.name ?? ''
 
   // A chip's menu closes on a click elsewhere or on Escape, like any other menu: the only way out
   // of one should not be picking something from it.
@@ -873,7 +876,7 @@ export function ExplorePage() {
                 onDragEnd={() => setDragging(null)}
                 onClick={() => pickMeasure(one.name)}
               >
-                <span className="wb-explore-field-name">{one.name}</span>
+                <span className="wb-explore-field-name">{label(one)}</span>
                 <span className="wb-explore-field-type">#</span>
               </button>
             ))}
