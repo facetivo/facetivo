@@ -4,7 +4,7 @@
 // None of this touches React or the network. A dashboard is a document, its filters are a query string,
 // and a panel is a question — so all three can be written down and tested as such.
 
-import type { DashboardFilter, DashboardFilterRow, DashboardPanel, PanelFilter, QueryFilter } from '@console/types'
+import type { DashboardFilter, DashboardFilterRow, DashboardPanel, PanelFilter, PanelFormats, QueryFilter } from '@console/types'
 import { SLOTS } from '../../chart-spec/spec'
 import type { ChartKind, ChartPanel } from '../../chart-spec/spec'
 
@@ -207,6 +207,7 @@ export function asChartPanel(panel: DashboardPanel): ChartPanel {
     // The dashboard's own header already says what the panel is called: a second title inside the card
     // would be the same words twice, two lines apart.
     labels: panel.labels,
+    format: panel.format,
     defaultLocale: panel.defaultLocale,
     ...(panel.timezone ? { timezone: panel.timezone } : {}),
   }
@@ -406,6 +407,8 @@ export interface PanelForm {
   title: string
   /** One zone for the panel: dimension buckets and time filter boundaries both read it. */
   timezone: string
+  /** How each answer column's numbers are written. Carried through an edit, not re-derived. */
+  format: PanelFormats
 }
 
 interface StoredQuestion {
@@ -437,6 +440,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
       kind: viz.kind,
       title: typeof panel.title === 'string' ? panel.title : '',
       timezone: panel.timezone ?? '',
+      format: panel.format ?? {},
     }
   }
   const question = panel.question as StoredQuestion
@@ -497,6 +501,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     kind: panel.viz.kind,
     title: typeof panel.title === 'string' ? panel.title : '',
     timezone: panel.timezone ?? '',
+    format: panel.format ?? {},
   }
 }
 
@@ -515,6 +520,7 @@ export function emptyForm(dataset = '', mode: PanelMode = 'dataset'): PanelForm 
     kind: 'bar',
     title: '',
     timezone: '',
+    format: {},
   }
 }
 

@@ -1067,6 +1067,31 @@ export interface QueryFilter {
  *
  * Exactly one of the two is set; a panel carrying both would be two answers in one card.
  */
+/**
+ * How one column's numbers are written.
+ *
+ * The same digits are `$47,130`, `17.62%` and `-2.5pp` depending on what they measure, so a
+ * panel says which, under the name the answer carries the column by. Text that is not a number
+ * is left alone: a region's name is not a figure to round.
+ */
+export interface NumberFormat {
+  /**
+   * `integer` a whole count, `currency` money, `percent` a rate already in hundreds, `ratio` one
+   * in units, `signedPercent` a relative change, `pp` a change in percentage points, `number`
+   * an ordinary decimal.
+   */
+  kind: 'number' | 'integer' | 'currency' | 'percent' | 'ratio' | 'pp' | 'signedPercent'
+  /** Digits after the point. Each kind has its own default; 0 for a count, 2 for money. */
+  decimals?: number
+  /** The money sign. `$` by default. */
+  currency?: string
+  /** Whether a rise is good. Only a change colours itself: CL (more is better), CLi (less is better). */
+  direction?: 'CL' | 'CLi'
+}
+
+/** A panel's number formats by answer column. `'*'` names every number at once. */
+export type PanelFormats = Record<string, NumberFormat>
+
 export interface DashboardPanel {
   id: string
   x: number
@@ -1116,6 +1141,8 @@ export interface DashboardPanel {
   filters?: PanelFilter[]
   /** The IANA zone the panel's dimension buckets and time filters are read in. */
   timezone?: string
+  /** How each answer column's numbers are written, by the name the answer carries it under. */
+  format?: PanelFormats
 }
 
 /** A condition a panel carries itself: one country, one channel, one slice of a warehouse. */

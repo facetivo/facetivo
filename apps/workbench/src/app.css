@@ -83,13 +83,21 @@
   --stream-tint: var(--text-secondary);
   /* What a chart is drawn in. One hue for every series: a bar and the line above it are the
      same answer, not two variables being compared. */
-  --chart-stroke: var(--blue-600);
-  /* Several answers on one axis is a comparison, and a comparison has to be told apart. Same
-     primitives, in the order a reader meets them; a fifth series starts the list again. */
-  --chart-series-1: var(--blue-600);
-  --chart-series-2: var(--green-700);
-  --chart-series-3: var(--amber-700);
-  --chart-series-4: var(--red-600);
+  --chart-stroke: 46 95 138;
+  /* Several answers on one axis is a comparison, and a comparison has to be told apart. The
+     report palette: spend blue, D7 orange, retention green, D0 light blue, then violet. */
+  --chart-series-1: 46 95 138;
+  --chart-series-2: 224 138 60;
+  --chart-series-3: 76 154 90;
+  --chart-series-4: 127 168 201;
+  --chart-series-5: 168 124 160;
+  /* A table in a report: the blue head, the ink in a cell, the stripes and the total. */
+  --chart-head: 46 95 138;
+  --chart-cell-ink: 38 56 74;
+  --chart-zebra: 251 252 254;
+  --chart-hover: 242 247 252;
+  --chart-total: 232 240 248;
+  --chart-total-line: 201 220 238;
   /* Syntax colours, named by role so a code block reads the same anywhere it appears.
      Light uses the palette's dark end; the dark theme needs the light end of the same hues. */
   --code-keyword: var(--blue-600);
@@ -143,11 +151,18 @@
   --text-primary: var(--gray-100);
   --text-secondary: var(--gray-300);
   --stream-tint: var(--text-secondary);
-  --chart-stroke: var(--blue-400);
-  --chart-series-1: var(--blue-400);
-  --chart-series-2: var(--green-500);
-  --chart-series-3: var(--amber-500);
-  --chart-series-4: var(--red-400);
+  --chart-stroke: 127 168 201;
+  --chart-series-1: 127 168 201;
+  --chart-series-2: 224 138 60;
+  --chart-series-3: 76 154 90;
+  --chart-series-4: 168 190 214;
+  --chart-series-5: 168 124 160;
+  --chart-head: 46 95 138;
+  --chart-cell-ink: 226 236 246;
+  --chart-zebra: 26 38 52;
+  --chart-hover: 34 50 68;
+  --chart-total: 32 56 80;
+  --chart-total-line: 62 92 122;
   --code-keyword: var(--blue-400);
   --code-string: 134 239 172;
   --code-number: var(--amber-500);
@@ -4951,13 +4966,89 @@ body {
   padding: 0 0.75rem 0.75rem;
 }
 
+/* A report's table: a blue head, centred figures in tabular numerals, stripes down the rows and
+   a total that reads as a conclusion. Colours are variables because a dark theme reads the same
+   table under a different light. */
 .wb-chart-table {
   width: 100%;
-  /* The column says `overflow-wrap: anywhere`, which makes the narrowest a cell can be one
-     character — a table under that rule squeezes six columns into slivers instead of asking for
-     room. `break-word` keeps the longest word as the floor, and still breaks a word that turns
-     out to be wider than the cell it landed in. */
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid rgb(var(--border-medium));
+  border-radius: 10px;
+  overflow: hidden;
+  /* `anywhere` lets a table squeeze six columns into slivers; `break-word` keeps the longest
+     word as the floor, so a table too wide for the card asks for room and scrolls instead. */
   overflow-wrap: break-word;
+}
+
+.wb-chart-table th {
+  padding: 8px;
+  background: rgb(var(--chart-head));
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+  white-space: nowrap;
+  border-right: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.wb-chart-table th:last-child {
+  border-right: 0;
+}
+
+.wb-chart-table td {
+  padding: 8px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  text-align: center;
+  white-space: nowrap;
+  color: rgb(var(--chart-cell-ink));
+  border-bottom: 1px solid rgb(var(--border-light));
+}
+
+.wb-chart-table td.lt {
+  text-align: left;
+}
+
+.wb-chart-table tbody tr:nth-child(even) {
+  background: rgb(var(--chart-zebra));
+}
+
+.wb-chart-table tbody tr:hover {
+  background: rgb(var(--chart-hover));
+}
+
+.wb-chart-table tr.tt {
+  background: rgb(var(--chart-total));
+  color: rgb(var(--chart-head));
+  font-weight: 700;
+  border-top: 1px solid rgb(var(--chart-total-line));
+}
+
+.wb-chart-table td.fl {
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-chart-tone-good {
+  color: rgb(var(--green-700));
+}
+
+.wb-chart-tone-bad {
+  color: rgb(var(--red-600));
+}
+
+/* A badge says why a number is not a conclusion yet. Whether one is warranted is the answer's
+   business; this is only how it reads. */
+.wb-chart-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 1px solid #f5dcb9;
+  border-radius: 20px;
+  background: #fff5e8;
+  color: #b26a17;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .wb-chart-note {
@@ -8090,19 +8181,42 @@ body {
   white-space: nowrap;
 }
 
+/* A pivot is the same report table, with a row head down the side. */
 .wb-chart-grid thead th {
   position: sticky;
   top: 0;
-  background: rgb(var(--surface-primary));
-  color: rgb(var(--text-tertiary));
+  background: rgb(var(--chart-head));
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
 }
 
 .wb-chart-grid tbody th {
   position: sticky;
   left: 0;
-  background: rgb(var(--surface-primary));
+  background: rgb(var(--chart-head));
   text-align: left;
-  color: rgb(var(--text-secondary));
+  color: #fff;
+}
+
+.wb-chart-grid td {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: rgb(var(--chart-cell-ink));
+}
+
+.wb-chart-grid tbody tr:nth-child(even) {
+  background: rgb(var(--chart-zebra));
+}
+
+.wb-chart-grid tbody tr:hover {
+  background: rgb(var(--chart-hover));
+}
+
+.wb-chart-grid td.fl {
+  color: rgb(var(--text-tertiary));
 }
 
 /* A join is "this column equals that one", so the pair is one field split down the middle: the

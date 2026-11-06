@@ -4,8 +4,8 @@ import { RefreshIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { Modal } from '@console/components/ui'
 import { ApiError, api } from '@console/lib/api'
-import type { DatasetAnswer, QueryFilter } from '@console/types'
-import { figure, label } from './format'
+import type { DatasetAnswer, NumberFormat, QueryFilter } from '@console/types'
+import { figure, isBlank, label, toneOf } from './format'
 import { Number as NumberView } from './Number'
 import { Table } from './Table'
 import type { ChartPanel, ChartViz } from './spec'
@@ -225,6 +225,11 @@ function Body({
   const { t } = useI18n()
   const { kind } = panel.viz
 
+  // A drawing reads one unit: money, a rate, a change. A panel names that unit by the column the
+  // answer carries it under; `'*'` is the whole answer at once.
+  const formats = panel.format
+  const chartFormat = formats?.[panel.viz.series?.[0]?.key ?? panel.viz.y ?? ''] ?? formats?.['*']
+
   // What each column is called, before what is drawn: a series is named by its header.
   const headers = useMemo(
     () => headersOf(answer.columns, panel, locale),
@@ -243,12 +248,18 @@ function Body({
     // Anything that is not one cell is a table wearing a number's name, and a table is what it
     // gets rather than a figure that hides the rest of the answer.
     if (answer.columns.length === 1 && answer.rows.length === 1) {
-      return <NumberView value={answer.rows[0][0]} caption={headers[0]} />
+      return (
+        <NumberView
+          value={answer.rows[0][0]}
+          caption={headers[0]}
+          format={formats?.[answer.columns[0]] ?? formats?.['*']}
+        />
+      )
     }
-    return <Table answer={answer} headers={headers} />
+    return <Table answer={answer} headers={headers} formats={formats} />
   }
 
-  if (kind === 'table') return <Table answer={answer} headers={headers} />
+  if (kind === 'table') return <Table answer={answer} headers={headers} formats={formats} />
 
   // Everything else is drawn, and each kind brings its own shape: an axis, a cut, or a path.
   if (read_.needsSplit) {
@@ -280,11 +291,11 @@ function Body({
   // The box is held open while the library loads, so the sentence under the fence does not
   // jump once the picture arrives.
   // A pivot has no drawing: it is a table with one dimension across the top.
-  if (drawn.shape === 'grid') return <Pivot drawn={drawn} />
+  if (drawn.shape === 'grid') return <Pivot drawn={drawn} format={chartFormat} />
 
   return (
     <Suspense fallback={<div className="wb-chart-canvas" />}>
-      <Chart drawn={drawn} onPick={onPick} />
+      <Chart drawn={drawn} format={chartFormat} onPick={onPick} />
     </Suspense>
   )
 }
@@ -595,8 +606,10 @@ function hasData(drawn: Drawn): boolean {
  */
 function Pivot({
   drawn,
+  format,
 }: {
   drawn: { rows: string[]; columns: string[]; measures: string[]; cells: (number | null)[] }
+  format?: NumberFormat
 }) {
   const width = drawn.columns.length
   const many = drawn.measures.length > 1
@@ -632,7 +645,15 @@ function Pivot({
               {drawn.columns.map((column, ci) =>
                 drawn.measures.map((measure, mi) => {
                   const value = drawn.cells[(ri * width + ci) * drawn.measures.length + mi]
-                  return <td key={`${column}-${measure}`}>{value === null ? '—' : figure(value)}</td>
+                  const tone = toneOf(value, format)
+                  const classes = [isBlank(value) ? 'fl' : '', tone ? `wb-chart-tone-${tone}` : '']
+                    .filter(Boolean)
+                    .join(' ')
+                  return (
+                    <td key={`${column}-${measure}`} className={classes || undefined}>
+                      {figure(value, format)}
+                    </td>
+                  )
                 }),
               )}
             </tr>

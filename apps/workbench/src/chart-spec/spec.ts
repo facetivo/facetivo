@@ -10,6 +10,7 @@
 // somebody made, not something a layout algorithm should guess.
 
 import { parse as parseYaml } from 'yaml'
+import type { NumberFormat, PanelFormats } from '@console/types'
 import type { Localized } from './text'
 
 export type ChartKind =
@@ -165,6 +166,8 @@ export interface ChartPanel {
   defaultLocale?: string
   /** The IANA zone the panel's buckets and time filter boundaries are read in. */
   timezone?: string
+  /** How each answer column's numbers are written, by the key the answer carries it under. */
+  format?: PanelFormats
 }
 
 export interface ChartSpec {
@@ -268,6 +271,9 @@ function parsePanel(
   const locale = readDefaultLocale(value.defaultLocale, where)
   if ('problem' in locale) return { problem: locale.problem }
 
+  const format = readFormat(value.format, where)
+  if ('problem' in format) return { problem: format.problem }
+
   return {
     panel: {
       sql: sql.trim(),
@@ -276,6 +282,7 @@ function parsePanel(
       title: title.text,
       span: span.span,
       defaultLocale: locale.locale,
+      format: format.formats,
     },
   }
 }
@@ -461,6 +468,68 @@ function readLabels(value: unknown, where: string): { labels?: Record<string, Lo
     if (text.text !== undefined) labels[key] = text.text
   }
   return Object.keys(labels).length > 0 ? { labels } : {}
+}
+
+const FORMAT_KINDS: NumberFormat['kind'][] = [
+  'number',
+  'integer',
+  'currency',
+  'percent',
+  'ratio',
+  'pp',
+  'signedPercent',
+]
+
+// A format is a declaration about a number, so it is checked here rather than discovered when a
+// cell is drawn: a fence that says `decimals: -1` is a fence that will never print anything.
+function readFormat(
+  value: unknown,
+  where: string,
+): { formats?: PanelFormats } | { problem: string } {
+  if (value === undefined) return {}
+  if (!isObject(value)) {
+    return {
+      problem: `${where}\`format\` maps a column of the answer to how its numbers are written`,
+    }
+  }
+
+  const formats: PanelFormats = {}
+  for (const [key, raw] of Object.entries(value)) {
+    const at = `${where}\`format.${key}\``
+    if (!isObject(raw)) return { problem: `${at} is an object: a kind, decimals and a direction` }
+
+    const kind = raw.kind
+    if (typeof kind !== 'string' || !FORMAT_KINDS.includes(kind as NumberFormat['kind'])) {
+      return { problem: `${at}.kind is one of ${FORMAT_KINDS.join(', ')}` }
+    }
+    const one: NumberFormat = { kind: kind as NumberFormat['kind'] }
+
+    if (raw.decimals !== undefined) {
+      if (
+        typeof raw.decimals !== 'number' ||
+        !Number.isInteger(raw.decimals) ||
+        raw.decimals < 0 ||
+        raw.decimals > 10
+      ) {
+        return { problem: `${at}.decimals is a whole number from 0 to 10` }
+      }
+      one.decimals = raw.decimals
+    }
+    if (raw.currency !== undefined) {
+      if (typeof raw.currency !== 'string' || !raw.currency.trim()) {
+        return { problem: `${at}.currency is the money sign, as text` }
+      }
+      one.currency = raw.currency.trim()
+    }
+    if (raw.direction !== undefined) {
+      if (raw.direction !== 'CL' && raw.direction !== 'CLi') {
+        return { problem: `${at}.direction is CL (a rise is good) or CLi (a rise is bad)` }
+      }
+      one.direction = raw.direction
+    }
+    formats[key] = one
+  }
+  return Object.keys(formats).length > 0 ? { formats } : {}
 }
 
 // The tag a language map is keyed by: the same tags the interface uses, which are the interface's

@@ -1,6 +1,7 @@
 import type { EChartsOption } from 'echarts'
 import type { SunburstSeriesOption } from 'echarts/charts'
-import { tick } from './format'
+import type { NumberFormat } from '@console/types'
+import { figure, suffixOf, tick } from './format'
 
 /** One drawn key, as far as the drawing is concerned: a name, a shape, a side and its numbers. */
 export interface DrawnSeries {
@@ -36,15 +37,27 @@ const VARS = {
   ink: '--text-primary',
 } as const
 
-const HUE_VARS = ['--chart-series-1', '--chart-series-2', '--chart-series-3', '--chart-series-4']
+const HUE_VARS = [
+  '--chart-series-1',
+  '--chart-series-2',
+  '--chart-series-3',
+  '--chart-series-4',
+  '--chart-series-5',
+]
 
 const FALLBACK: Palette = {
-  stroke: 'rgb(37, 99, 235)',
-  text: 'rgb(107, 114, 128)',
-  line: 'rgb(209, 213, 219)',
+  stroke: 'rgb(46, 95, 138)',
+  text: 'rgb(67, 83, 106)',
+  line: 'rgb(216, 224, 233)',
   surface: 'rgb(255, 255, 255)',
-  ink: 'rgb(31, 41, 55)',
-  hues: ['rgb(37, 99, 235)', 'rgb(4, 120, 87)', 'rgb(180, 83, 9)', 'rgb(220, 38, 38)'],
+  ink: 'rgb(38, 56, 74)',
+  hues: [
+    'rgb(46, 95, 138)',
+    'rgb(224, 138, 60)',
+    'rgb(76, 154, 90)',
+    'rgb(127, 168, 201)',
+    'rgb(168, 124, 160)',
+  ],
 }
 
 // A custom property is read at its computed value, so `var(--blue-600)` arrives as "37 99 235" —
@@ -78,6 +91,7 @@ function cartesianOption(
     area?: boolean
   },
   palette: Palette,
+  format?: NumberFormat,
 ): EChartsOption {
   const hue = (at: number) => palette.hues[at % palette.hues.length]
   const twoAxes = series.some((one) => one.axis === 'right')
@@ -93,7 +107,14 @@ function cartesianOption(
     scale: onlyLines,
     axisLine: { show: false },
     axisTick: { show: false },
-    axisLabel: { color: palette.text, fontSize: 11, formatter: (value: number) => tick(value) },
+    axisLabel: {
+      color: palette.text,
+      fontSize: 11.5,
+      margin: 10,
+      // The axis is read at a glance, so ticks stay short; the unit travels with them.
+      formatter: (value: number) => `${tick(value)}${suffixOf(format)}`,
+    },
+    // Rules across the plot belong to the value axis only.
     splitLine: { show: split, lineStyle: { color: palette.line, opacity: 0.6 } },
   })
 
@@ -101,19 +122,18 @@ function cartesianOption(
     // Nothing moves on its own: a chart in a conversation is read, quoted and compared, and one
     // that is still settling when it is looked at reads as if the number were uncertain.
     animation: false,
-    // The canvas cannot carry padding (echarts sizes it from the element's client box, which
-    // counts padding), so the inset from the card's edge is the grid's — and with `containLabel`
-    // it is an inset around the labels rather than around the plot.
-    grid: { left: 12, right: twoAxes ? 18 : 14, top: named ? 26 : 10, bottom: 8, containLabel: true },
+    // A report leaves room above for the legend and the labels, and room below for the axis: a
+    // label that sits on a bar is a label nobody can read.
+    grid: { left: 56, right: twoAxes ? 66 : 32, top: named ? 56 : 44, bottom: 36 },
     legend: named
       ? {
           top: 0,
           left: 0,
-          icon: 'circle',
-          itemWidth: 7,
-          itemHeight: 7,
-          itemGap: 14,
-          textStyle: { color: palette.text, fontSize: 11 },
+          icon: 'roundRect',
+          itemWidth: 12,
+          itemHeight: 8,
+          itemGap: 20,
+          textStyle: { color: palette.text, fontSize: 12 },
           data: series.map((one) => one.name),
         }
       : undefined,
@@ -136,7 +156,7 @@ function cartesianOption(
       axisTick: { show: false },
       // More points than fit is the ordinary case for a series; the ones that do not fit are
       // dropped rather than set on top of each other.
-      axisLabel: { color: palette.text, fontSize: 11, hideOverlap: true },
+      axisLabel: { color: palette.text, fontSize: 11.5, margin: 10, hideOverlap: true },
     },
     yAxis: twoAxes ? [valueAxis(true, true), valueAxis(true, false)] : valueAxis(true, true),
     series: series.map((one, at) => ({
@@ -220,19 +240,41 @@ export type Drawn =
   | { shape: 'points'; points: [number, number][]; x: string; y: string }
 
 /** One entry point: the drawing asks what it has been handed, not which kind asked for it. */
-export function chartOption(drawn: Drawn, palette: Palette): EChartsOption {
-  if (drawn.shape === 'slice') return pieOption(drawn.slices, palette)
-  if (drawn.shape === 'funnel') return funnelOption(drawn.slices, palette)
-  if (drawn.shape === 'hierarchy') return sunburstOption(drawn.nodes, palette)
-  if (drawn.shape === 'matrix') return matrixOption(drawn, palette)
-  if (drawn.shape === 'radar') return radarOption(drawn, palette)
-  if (drawn.shape === 'waterfall') return waterfallOption(drawn, palette)
-  if (drawn.shape === 'boxes') return boxOption(drawn, palette)
-  if (drawn.shape === 'gauge') return gaugeOption(drawn, palette)
-  if (drawn.shape === 'points') return scatterOption(drawn, palette)
-  // A grid is a table; the app draws it, not the canvas.
-  if (drawn.shape === 'grid') return {}
-  return cartesianOption(drawn, palette)
+export function chartOption(drawn: Drawn, palette: Palette, format?: NumberFormat): EChartsOption {
+  const option =
+    drawn.shape === 'slice' ? pieOption(drawn.slices, palette)
+    : drawn.shape === 'funnel' ? funnelOption(drawn.slices, palette)
+    : drawn.shape === 'hierarchy' ? sunburstOption(drawn.nodes, palette)
+    : drawn.shape === 'matrix' ? matrixOption(drawn, palette)
+    : drawn.shape === 'radar' ? radarOption(drawn, palette)
+    : drawn.shape === 'waterfall' ? waterfallOption(drawn, palette)
+    : drawn.shape === 'boxes' ? boxOption(drawn, palette)
+    : drawn.shape === 'gauge' ? gaugeOption(drawn, palette)
+    : drawn.shape === 'points' ? scatterOption(drawn, palette)
+    // A grid is a table; the app draws it, not the canvas.
+    : drawn.shape === 'grid' ? ({} as EChartsOption)
+    : cartesianOption(drawn, palette, format)
+  return finish(option, format)
+}
+
+// One tooltip for every shape: a deep blue plate with white text, and the value written the way
+// the panel said, not the raw digits the driver returned. Written once here rather than in each
+// of the ten option builders, so a shape added later cannot quietly read differently.
+function finish(option: EChartsOption, format?: NumberFormat): EChartsOption {
+  const tooltip = option.tooltip
+  if (!tooltip || Array.isArray(tooltip)) return option
+  return {
+    ...option,
+    tooltip: {
+      ...tooltip,
+      backgroundColor: 'rgba(31, 78, 121, .94)',
+      borderColor: 'transparent',
+      borderWidth: 0,
+      padding: [6, 8],
+      textStyle: { color: '#fff', fontSize: 12 },
+      valueFormatter: (value: unknown) => figure(value, format),
+    },
+  }
 }
 
 function pieOption(slices: Slice[], palette: Palette): EChartsOption {

@@ -407,6 +407,18 @@ the reader reads over it is the panel's own. A panel written in one language say
  "defaultLocale": "en"}
 ` + "```" + `
 
+A number says what it is in ` + "`format`" + `, keyed by the column the answer carries it under.
+` + "`integer`" + ` is a whole count (` + "`154,495`" + `), ` + "`currency`" + ` is dollars (` + "`$47,130`" + ` at
+` + "`decimals: 0`" + `, ` + "`$1.18`" + ` at two), ` + "`percent`" + ` is a rate already in hundreds (` + "`17.62%`" + `),
+` + "`ratio`" + ` one in units (` + "`0.1762`" + ` reads ` + "`17.62%`" + `), ` + "`signedPercent`" + ` a relative change
+(` + "`+5%`" + `), ` + "`pp`" + ` a change in points (` + "`-2.5pp`" + `). ` + "`direction`" + ` says whether a rise is good
+(` + "`CL`" + `) or bad (` + "`CLi`" + `). An empty or non-finite value reads ` + "`-`" + `, never NaN or undefined:
+
+` + "```chart" + `
+{"sql": "select sum(spend) as spend, avg(roas) as roas from ads",
+ "format": {"spend": {"kind": "currency", "decimals": 0}, "roas": {"kind": "ratio"}}}
+` + "```" + `
+
 Answers that belong on one line go in one fence as a ` + "`row`" + `:
 
 ` + "```chart" + `

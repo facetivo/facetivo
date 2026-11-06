@@ -497,6 +497,7 @@ export function ExplorePage() {
           viz: figure(form),
           title: form.title,
           filters: form.filters,
+          format: form.format,
         }
       : null
 
@@ -521,6 +522,7 @@ export function ExplorePage() {
         viz: figure(form),
         title: form.title || autoTitle(form),
         filters: form.filters,
+        format: form.format,
         ...(form.timezone ? { timezone: form.timezone } : {}),
       }
       const panels = editing

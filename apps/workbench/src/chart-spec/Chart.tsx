@@ -15,6 +15,7 @@ import {
 } from 'echarts/charts'
 import { GridComponent, LegendComponent, TooltipComponent, VisualMapComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
+import type { NumberFormat } from '@console/types'
 import { useTheme } from '@console/state/theme'
 import { chartOption, chartPalette, type Drawn } from './option'
 
@@ -46,9 +47,12 @@ echarts.use([
 // should not carry a charting library, and this module is where that weight lives.
 export default function Chart({
   drawn,
+  format,
   onPick,
 }: {
   drawn: Drawn
+  /** What the numbers are: money, a rate, a change. One drawing reads one unit. */
+  format?: NumberFormat
   /** What a click on a point means to whoever drew it. The chart does not know. */
   onPick?: (label: string) => void
 }) {
@@ -84,8 +88,8 @@ export default function Chart({
 
   // The palette is read from the page, so switching the theme is a reason to draw again.
   useEffect(() => {
-    chart.current?.setOption(chartOption(drawn, chartPalette()), { notMerge: true })
-  }, [drawn, choice])
+    chart.current?.setOption(chartOption(drawn, chartPalette(), format), { notMerge: true })
+  }, [drawn, choice, format])
 
   return <div className="wb-chart-canvas" ref={host} />
 }
