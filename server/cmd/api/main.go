@@ -159,7 +159,7 @@ func main() {
 	notesService := notes.New(notes.NewRepo(conn), threads)
 	toolset := conversations.NewToolRegistry(conversations.HarnessTools(),
 		memories.MemoryTools(memory), notes.NoteTools(notesService),
-		data.DataSourceTools(sources), data.DatasetTools(datasets),
+		data.DatasetTools(datasets),
 		documents.DocumentTools(documentsService), conversations.PresetTools(presetsService, threads),
 		dashboards.DashboardProvider(dashboardsService),
 		conversations.ContextTools())

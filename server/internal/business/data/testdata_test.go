@@ -24,6 +24,5 @@ func testData(db *sql.DB) (*Repo, authorization.Overrides, groupScope) {
 // from what this module contributes and nothing else.
 func testRegistry(t *testing.T) *tooling.ToolRegistry {
 	t.Helper()
-	return tooling.NewToolRegistry(nil, DatasetTools(NewDatasets(nil, nil, nil, nil)),
-		DataSourceTools(NewSources(nil, nil, nil, nil, nil)))
+	return tooling.NewToolRegistry(nil, DatasetTools(NewDatasets(nil, nil, nil, nil)))
 }
