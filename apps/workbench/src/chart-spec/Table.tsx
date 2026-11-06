@@ -1,9 +1,12 @@
+import { useState } from 'react'
+import { Button } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import type { DatasetAnswer } from '@console/types'
+import type { PanelFormat } from './spec'
 import { figure } from './format'
 
-// A table is the one thing here that can be longer than a conversation should be, so it is cut —
-// and says so, rather than letting the foot account for rows nobody can see.
+// A table is the one thing here that can be longer than a conversation should be: a page at a time,
+// with the range it is showing, so the foot accounts for rows somebody can actually reach.
 const TABLE_ROWS = 50
 
 /**
@@ -13,11 +16,27 @@ const TABLE_ROWS = 50
  * turning one into "Revenue" is three lookups deep — the panel's own label, the dataset column's
  * display name, the key itself — which is a decision about the panel rather than about the table.
  */
-export function Table({ answer, headers }: { answer: DatasetAnswer; headers: string[] }) {
+export function Table({
+  answer,
+  headers,
+  format,
+  locale,
+}: {
+  answer: DatasetAnswer
+  headers: string[]
+  /** How this panel writes its numbers: shortening and unit belong to the panel, not the column. */
+  format?: PanelFormat
+  locale?: string
+}) {
   const { t } = useI18n()
-  const rows = answer.rows.slice(0, TABLE_ROWS)
+  const [page, setPage] = useState(0)
+  const total = answer.rows.length
+  const pages = Math.max(1, Math.ceil(total / TABLE_ROWS))
+  const current = Math.min(page, pages - 1)
+  const start = current * TABLE_ROWS
+  const rows = answer.rows.slice(start, start + TABLE_ROWS)
   return (
-    <>
+    <div className="wb-chart-stack">
       <div className="wb-chart-scroll">
         <table className="wb-chart-table">
           <thead>
@@ -31,18 +50,31 @@ export function Table({ answer, headers }: { answer: DatasetAnswer; headers: str
             {rows.map((row, at) => (
               <tr key={at}>
                 {row.map((value, index) => (
-                  <td key={index}>{figure(value)}</td>
+                  <td key={index}>{figure(value, format, locale)}</td>
                 ))}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      {answer.rows.length > TABLE_ROWS ? (
-        <p className="wb-chart-note">
-          {t('workbench.chartMoreRows', { count: answer.rows.length - TABLE_ROWS })}
-        </p>
+      {total > TABLE_ROWS ? (
+        <div className="wb-chart-pager">
+          <span className="wb-chart-range">
+            {start + 1}–{Math.min(start + TABLE_ROWS, total)} / {total}
+          </span>
+          <Button size="sm" variant="ghost" disabled={current === 0} onClick={() => setPage(current - 1)}>
+            {t('workbench.previousPage')}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={current >= pages - 1}
+            onClick={() => setPage(current + 1)}
+          >
+            {t('workbench.nextPage')}
+          </Button>
+        </div>
       ) : null}
-    </>
+    </div>
   )
 }

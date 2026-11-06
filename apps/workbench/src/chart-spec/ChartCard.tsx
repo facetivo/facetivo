@@ -274,12 +274,16 @@ function Body({
     // Anything that is not one cell is a table wearing a number's name, and a table is what it
     // gets rather than a figure that hides the rest of the answer.
     if (answer.columns.length === 1 && answer.rows.length === 1) {
-      return <NumberView value={answer.rows[0][0]} caption={headers[0]} />
+      return (
+        <NumberView value={answer.rows[0][0]} caption={headers[0]} format={panel.format} locale={locale} />
+      )
     }
-    return <Table answer={answer} headers={headers} />
+    return <Table answer={answer} headers={headers} format={panel.format} locale={locale} />
   }
 
-  if (kind === 'table') return <Table answer={answer} headers={headers} />
+  if (kind === 'table') {
+    return <Table answer={answer} headers={headers} format={panel.format} locale={locale} />
+  }
 
   // Everything else is drawn, and each kind brings its own shape: an axis, a cut, or a path.
   if (read_.needsSplit) {

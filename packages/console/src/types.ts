@@ -1104,6 +1104,13 @@ export interface DashboardPanel {
   }
   title?: string | Record<string, string>
   labels?: Record<string, string | Record<string, string>>
+  /** How this panel writes its numbers down: shortening, unit and decimals. */
+  format?: {
+    unit?: 'none' | 'short' | 'currency' | 'percent' | 'bytes' | 'duration' | 'scientific'
+    currency?: string
+    bytesMode?: 'binary' | 'decimal'
+    decimals?: number
+  }
   /** The language a label with no match of the reader's own falls back to. */
   defaultLocale?: string
   /** What this panel insists on, on top of whatever the dashboard narrows. */

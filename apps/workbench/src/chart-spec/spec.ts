@@ -123,6 +123,25 @@ export const SLOTS: Record<ChartKind, ChartSlots> = {
 }
 
 /** One answer, drawn. It is a card: its own statement, its own header, its own refresh. */
+/** How a panel writes its numbers down. Absent is plain, unscaled, two decimals. */
+export type PanelUnit =
+  | 'none'
+  | 'short'
+  | 'currency'
+  | 'percent'
+  | 'bytes'
+  | 'duration'
+  | 'scientific'
+
+export interface PanelFormat {
+  unit?: PanelUnit
+  /** ISO 4217, read only when unit is currency. */
+  currency?: string
+  /** Which base a size counts in: 1024 steps or 1000. Read only when unit is bytes. */
+  bytesMode?: 'binary' | 'decimal'
+  decimals?: number
+}
+
 export interface ChartPanel {
   /**
    * The statement, naming its datasets by slug in FROM.
@@ -149,6 +168,8 @@ export interface ChartPanel {
    * error: the statement is read, not predicted.
    */
   labels?: Record<string, Localized>
+  /** How this panel writes its numbers down. Absent is plain, unscaled, two decimals. */
+  format?: PanelFormat
   /**
    * What the panel is called. A reply has a title already — the sentence above the fence — so
    * this is left out there; a dashboard panel has nothing above it, so this is its name.
@@ -259,6 +280,9 @@ function parsePanel(
   const labels = readLabels(value.labels, where)
   if ('problem' in labels) return { problem: labels.problem }
 
+  const format = readFormat(value.format, where)
+  if ('problem' in format) return { problem: format.problem }
+
   const title = readTitle(value.title, where)
   if ('problem' in title) return { problem: title.problem }
 
@@ -273,6 +297,7 @@ function parsePanel(
       sql: sql.trim(),
       viz: viz.viz,
       labels: labels.labels,
+      format: format.format,
       title: title.text,
       span: span.span,
       defaultLocale: locale.locale,
@@ -446,6 +471,40 @@ function readKey(value: unknown): { name?: string } | { problem: string } {
 
 // One header per column the statement cannot name well itself. A label for a column the answer does
 // not carry is a line nobody sees, which is the same thing every other unused label is.
+// How a panel writes its numbers down. Three choices each, so a fence that gets one wrong is told
+// which rather than drawing something nobody asked for.
+const UNITS = ['none', 'short', 'currency', 'percent', 'bytes', 'duration', 'scientific']
+
+function readFormat(value: unknown, where: string): { format?: PanelFormat } | { problem: string } {
+  if (value === undefined || value === null) return {}
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    return { problem: `${where}: format must be an object` }
+  }
+  const raw = value as Record<string, unknown>
+  const format: PanelFormat = {}
+  if (raw.unit !== undefined) {
+    const unit = String(raw.unit)
+    if (!UNITS.includes(unit)) return { problem: `${where}: unknown unit ${unit}` }
+    format.unit = unit as PanelFormat['unit']
+  }
+  if (raw.decimals !== undefined) {
+    const decimals = Number(raw.decimals)
+    if (!Number.isInteger(decimals) || decimals < 0 || decimals > 6) {
+      return { problem: `${where}: decimals must be a whole number from 0 to 6` }
+    }
+    format.decimals = decimals
+  }
+  if (raw.currency !== undefined) format.currency = String(raw.currency).toUpperCase()
+  if (raw.bytesMode !== undefined) {
+    const mode = String(raw.bytesMode)
+    if (mode !== 'binary' && mode !== 'decimal') {
+      return { problem: `${where}: bytesMode must be binary or decimal` }
+    }
+    format.bytesMode = mode
+  }
+  return { format }
+}
+
 function readLabels(value: unknown, where: string): { labels?: Record<string, Localized> } | { problem: string } {
   if (value === undefined) return {}
   if (!isObject(value)) {

@@ -3347,12 +3347,12 @@ select:focus-visible {
 /* A field that is wrong while it is being typed: the border says so, the line under it says why, so
    nobody has to reach the save button to learn the shape. */
 .cell-input-invalid {
-  border-color: var(--cui-color-danger, #d33) !important;
+  border-color: var(--cui-color-danger) !important;
 }
 
 .cell-error {
   margin: 0.125rem 0 0.375rem;
-  color: var(--cui-color-danger, #d33);
+  color: var(--cui-color-danger);
   font-size: 0.75rem;
   line-height: 1.1rem;
 }

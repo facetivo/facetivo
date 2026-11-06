@@ -102,6 +102,10 @@ type DashboardPanel struct {
 	// Labels are the names over the answer's columns, in the reader's language. They are keyed by the
 	// name the answer carries the column under.
 	Labels json.RawMessage `json:"labels,omitempty"`
+	// Format is how this panel writes its numbers down: unit, scale and decimals. It belongs to the
+	// panel rather than to the column because the same figure is read at a different size in a
+	// summary and in a detail list — unlike a column's time zone, which is a fact about the data.
+	Format json.RawMessage `json:"format,omitempty"`
 	// Filters are part of what this panel asks — a panel about one country is a panel, not a dashboard
 	// with a filter somebody might change. A dashboard filter narrows further; both apply.
 	Filters []DashboardPanelFilter `json:"filters,omitempty"`

@@ -6,7 +6,7 @@
 
 import type { DashboardFilter, DashboardFilterRow, DashboardPanel, PanelFilter, QueryFilter } from '@console/types'
 import { SLOTS } from '../../chart-spec/spec'
-import type { ChartKind, ChartPanel } from '../../chart-spec/spec'
+import type { ChartKind, ChartPanel, PanelFormat } from '../../chart-spec/spec'
 
 /** The values the address currently holds, by filter id. Empty means the filter is not narrowing. */
 export type FilterValues = Record<string, string[]>
@@ -207,6 +207,9 @@ export function asChartPanel(panel: DashboardPanel): ChartPanel {
     // The dashboard's own header already says what the panel is called: a second title inside the card
     // would be the same words twice, two lines apart.
     labels: panel.labels,
+    // How the panel writes its numbers down travels with it: it is the panel's own decision, not
+    // something the card can infer from the answer.
+    format: panel.format,
     defaultLocale: panel.defaultLocale,
     ...(panel.timezone ? { timezone: panel.timezone } : {}),
   }
@@ -406,6 +409,8 @@ export interface PanelForm {
   title: string
   /** One zone for the panel: dimension buckets and time filter boundaries both read it. */
   timezone: string
+  /** How the panel writes its numbers down. Absent is plain, unscaled, two decimals. */
+  format?: PanelFormat
 }
 
 interface StoredQuestion {
@@ -437,6 +442,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
       kind: viz.kind,
       title: typeof panel.title === 'string' ? panel.title : '',
       timezone: panel.timezone ?? '',
+      format: panel.format,
     }
   }
   const question = panel.question as StoredQuestion
@@ -446,12 +452,23 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
   // A single number with no levels has nothing but measures in it; a number computed over a
   // question is that question's rows aggregated, so it still opens the dimension it grouped by.
   // A scatter names numbers where a plot names an axis, and a figure names no axis at all.
+  // A drawing names its axis; a table names nothing, and its rows are the selections that do not
+  // aggregate. Reading only `viz.x` left a table with no rows at all, which made the editor think
+  // the panel was incomplete and kept Apply disabled.
+  const ungrouped = (select as { key?: string; expr?: { fn?: string; name?: string } }[])
+    .filter((one) => !one.expr?.fn)
+    .map((one) => one.key ?? one.expr?.name ?? '')
+    .filter((one) => one !== '')
   const keys =
     panel.viz.kind === 'scatter' || panel.viz.kind === 'number' || panel.viz.kind === 'gauge'
       ? []
       : [panel.viz.x, panel.viz.split, ...(panel.viz.path ?? [])].filter(
-          (one): one is string => Boolean(one),
-        )
+            (one): one is string => Boolean(one),
+          ).length > 0
+        ? [panel.viz.x, panel.viz.split, ...(panel.viz.path ?? [])].filter(
+            (one): one is string => Boolean(one),
+          )
+        : ungrouped
   const entries = select as {
     key?: string
     expr?: {
@@ -497,6 +514,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     kind: panel.viz.kind,
     title: typeof panel.title === 'string' ? panel.title : '',
     timezone: panel.timezone ?? '',
+      format: panel.format,
   }
 }
 
