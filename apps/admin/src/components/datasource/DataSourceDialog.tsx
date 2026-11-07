@@ -167,7 +167,9 @@ export function DataSourceDialog({
     if (!name.trim()) next.name = t('drawer.nameRequired')
     if (!slug.trim()) next.slug = t('drawer.nameRequired')
     if (!host.trim()) next.host = t('drawer.nameRequired')
-    if (!database.trim()) next.database = t('drawer.nameRequired')
+    // Only where the name is the connection. Leaving it empty on the others is how one account
+    // against a cluster of many databases is described, so it is not a missing field there.
+    if (!database.trim() && selected?.requiresDatabase) next.database = t('drawer.nameRequired')
     if (!username.trim()) next.username = t('drawer.nameRequired')
     if (!source && !password.trim()) next.password = t('drawer.nameRequired')
     if (Object.keys(next).length > 0) {
@@ -356,6 +358,11 @@ export function DataSourceDialog({
           <Field
             label={t('datasource.database')}
             htmlFor="source-database"
+            hint={
+              selected && !selected.requiresDatabase
+                ? t('datasource.databaseOptional')
+                : undefined
+            }
             error={fields.database}
           >
             <Input

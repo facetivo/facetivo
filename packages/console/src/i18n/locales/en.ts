@@ -1064,6 +1064,7 @@ export const en = {
   'datasets.kindVirtual': "Query",
   'datasets.schema': "Schema",
   'datasets.schemaDefault': 'Default',
+  'datasets.schemaRequired': 'Choose a database',
   'datasets.tableDefault': 'Choose a table',
   'datasets.table': "Table",
   'datasets.statement': "Query",
@@ -1118,6 +1119,7 @@ export const en = {
     'The connection and its stored password are removed. Nothing on the database itself is touched.',
   'datasources.saveFailed': 'Could not save the datasource',
   'datasources.location': '{host}:{port} · {database}',
+  'datasources.locationAll': '{host}:{port} · any database',
 
   'datasource.name': 'Name',
   'datasource.slug': 'Slug',
@@ -1126,6 +1128,8 @@ export const en = {
   'datasource.host': 'Host',
   'datasource.port': 'Port',
   'datasource.database': 'Database',
+  'datasource.databaseOptional':
+    'Leave it empty to reach every database this account can see; a dataset then names its own.',
   'datasource.username': 'Username',
   'datasource.password': 'Password',
   'datasource.passwordStored': 'Stored as {hint}. Leave blank to keep it.',

@@ -357,6 +357,9 @@ export interface Dialect {
   key: string
   driver: string
   defaultPort: number
+  // True where the database name is the connection rather than a default: the form has to fill it
+  // in. The server says which engines those are, so this is read rather than decided here.
+  requiresDatabase: boolean
 }
 
 export interface DataSourceProbe {

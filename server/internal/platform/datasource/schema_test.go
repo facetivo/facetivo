@@ -13,13 +13,13 @@ func TestSchemaStatementSpeaksEachDialect(t *testing.T) {
 		want   []string
 	}{
 		{PostgreSQL, []string{"information_schema.tables", "pg_catalog"}},
-		{MySQL, []string{"information_schema.tables", "database()"}},
-		{StarRocks, []string{"information_schema.tables", "database()"}},
-		{Doris, []string{"information_schema.tables", "database()"}},
-		{ClickHouse, []string{"system.tables", "currentDatabase()"}},
+		{MySQL, []string{"information_schema.tables", "table_schema NOT IN"}},
+		{StarRocks, []string{"information_schema.tables", "table_schema NOT IN"}},
+		{Doris, []string{"information_schema.tables", "table_schema NOT IN"}},
+		{ClickHouse, []string{"system.tables", "database NOT IN"}},
 	}
 	for _, one := range cases {
-		got, err := SchemaStatement(one.engine, "")
+		got, err := SchemaStatement(one.engine, "", "")
 		if err != nil {
 			t.Fatalf("%s refused: %v", one.engine, err)
 		}
@@ -31,9 +31,73 @@ func TestSchemaStatementSpeaksEachDialect(t *testing.T) {
 	}
 }
 
+// A connection that names a database describes that database; one that names none describes
+// everything the credential reaches. Two different questions, and the answer has to differ.
+func TestAListingIsScopedToTheNamedDatabase(t *testing.T) {
+	for _, engine := range []Engine{MySQL, StarRocks, Doris} {
+		scoped, err := SchemaStatement(engine, "shop", "")
+		if err != nil {
+			t.Fatalf("%s refused: %v", engine, err)
+		}
+		if !strings.Contains(scoped, "table_schema = 'shop'") || strings.Contains(scoped, "NOT IN") {
+			t.Fatalf("%s scoped = %q", engine, scoped)
+		}
+	}
+
+	scoped, err := SchemaStatement(ClickHouse, "shop", "")
+	if err != nil {
+		t.Fatalf("clickhouse refused: %v", err)
+	}
+	if !strings.Contains(scoped, "database = 'shop'") || strings.Contains(scoped, "NOT IN") {
+		t.Fatalf("clickhouse scoped = %q", scoped)
+	}
+}
+
+// A Postgres session is already one database: the name selected it when the connection opened, and
+// no qualifier crosses it, so mentioning the name in the statement would only suggest otherwise.
+func TestPostgresIgnoresTheNameItIsAlreadyIn(t *testing.T) {
+	got, err := SchemaStatement(PostgreSQL, "shop", "")
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	if strings.Contains(got, "shop") {
+		t.Fatalf("postgres named a database in %q", got)
+	}
+}
+
+// An unqualified table on a connection with a default is that default's table; the scope is written
+// out rather than asked of the session, so the catalogue describes the row and not the socket.
+func TestAnUnqualifiedTableTakesTheConnectionsDefault(t *testing.T) {
+	got, err := SchemaStatement(MySQL, "shop", "orders")
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	if !strings.Contains(got, "table_schema = 'shop'") || !strings.Contains(got, "'orders'") {
+		t.Fatalf("mysql columns = %q", got)
+	}
+
+	got, err = SchemaStatement(ClickHouse, "shop", "orders")
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	if !strings.Contains(got, "database = 'shop'") || !strings.Contains(got, "'orders'") {
+		t.Fatalf("clickhouse columns = %q", got)
+	}
+
+	// Neither a qualified name nor a default: the session's own answer is the only one left, and on
+	// a connection that selected nothing it matches nothing rather than another database's table.
+	got, err = SchemaStatement(MySQL, "", "orders")
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	if !strings.Contains(got, "table_schema = database()") {
+		t.Fatalf("mysql unscoped columns = %q", got)
+	}
+}
+
 // One table is a different question from all of them: the columns, in order.
 func TestOneTableIsItsColumns(t *testing.T) {
-	got, err := SchemaStatement(PostgreSQL, "orders")
+	got, err := SchemaStatement(PostgreSQL, "", "orders")
 	if err != nil {
 		t.Fatalf("refused: %v", err)
 	}
@@ -41,7 +105,7 @@ func TestOneTableIsItsColumns(t *testing.T) {
 		t.Fatalf("a table description = %q", got)
 	}
 
-	got, err = SchemaStatement(ClickHouse, "shop.orders")
+	got, err = SchemaStatement(ClickHouse, "", "shop.orders")
 	if err != nil {
 		t.Fatalf("refused: %v", err)
 	}
@@ -61,7 +125,7 @@ func TestATableNameIsCheckedBeforeItIsQuoted(t *testing.T) {
 		"orders(",
 	}
 	for _, name := range refused {
-		if _, err := SchemaStatement(PostgreSQL, name); err == nil {
+		if _, err := SchemaStatement(PostgreSQL, "", name); err == nil {
 			t.Fatalf("%q was accepted as a table name", name)
 		}
 	}
@@ -74,7 +138,7 @@ func TestATableNameIsCheckedBeforeItIsQuoted(t *testing.T) {
 		"orders$1":            {"'orders$1'"},
 	}
 	for name, literals := range allowed {
-		statement, err := SchemaStatement(PostgreSQL, name)
+		statement, err := SchemaStatement(PostgreSQL, "", name)
 		if err != nil {
 			t.Fatalf("%q was refused: %v", name, err)
 		}
@@ -88,7 +152,7 @@ func TestATableNameIsCheckedBeforeItIsQuoted(t *testing.T) {
 
 // A dialect the registry does not have is a bug on the caller's side, not a statement to send.
 func TestAnUnknownDialectIsRefused(t *testing.T) {
-	if _, err := SchemaStatement(Engine("oracle"), ""); err == nil {
+	if _, err := SchemaStatement(Engine("oracle"), "", ""); err == nil {
 		t.Fatal("an unknown dialect was accepted")
 	}
 }

@@ -36,6 +36,13 @@ type spec struct {
 	driver      string
 	defaultPort int
 
+	// databaseIsConnection says whether the name on the row is the connection itself or only a
+	// default. PostgreSQL opens a session onto one database and no qualifier reaches another, so a
+	// connection there may not be saved without one; the MySQL family and ClickHouse take
+	// `db.table` from any session, so an empty name is a legitimate answer that means "the whole
+	// server".
+	databaseIsConnection bool
+
 	// versionQuery is how the engine identifies itself. It is dialect knowledge
 	// in its smallest form: the same question put to a MySQL and to a StarRocks
 	// endpoint, and two different answers come back.
@@ -53,7 +60,7 @@ var registry = map[Engine]spec{
 	MySQL:      {driver: driverMySQL, defaultPort: 3306, versionQuery: `SELECT VERSION()`},
 	StarRocks:  {driver: driverMySQL, defaultPort: 9030, versionQuery: `SELECT current_version()`},
 	Doris:      {driver: driverMySQL, defaultPort: 9030, versionQuery: `SELECT @@version_comment`},
-	PostgreSQL: {driver: driverPostgreSQL, defaultPort: 5432, versionQuery: `SELECT version()`},
+	PostgreSQL: {driver: driverPostgreSQL, defaultPort: 5432, versionQuery: `SELECT version()`, databaseIsConnection: true},
 	ClickHouse: {driver: driverClickHouse, defaultPort: 9000, versionQuery: `SELECT version()`},
 }
 
@@ -76,15 +83,23 @@ func DefaultPort(e Engine) int {
 	return registry[e].defaultPort
 }
 
+// RequiresDatabase is whether a connection to this engine may not be saved without a database name.
+// It is true where the name is the connection rather than a default, which is PostgreSQL and only
+// PostgreSQL among the engines here.
+func RequiresDatabase(e Engine) bool {
+	return registry[e].databaseIsConnection
+}
+
 // Engines lists what the platform can open, in display order.
 func Engines() []domain.Dialect {
 	items := make([]domain.Dialect, 0, len(order))
 	for _, engine := range order {
 		s := registry[engine]
 		items = append(items, domain.Dialect{
-			Key:         string(engine),
-			Driver:      s.driver,
-			DefaultPort: s.defaultPort,
+			Key:              string(engine),
+			Driver:           s.driver,
+			DefaultPort:      s.defaultPort,
+			RequiresDatabase: s.databaseIsConnection,
 		})
 	}
 	return items

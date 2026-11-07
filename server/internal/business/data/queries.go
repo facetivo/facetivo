@@ -97,7 +97,7 @@ func (s *SourceService) Schema(ctx context.Context, actor *domain.User, conversa
 	if err != nil {
 		return nil, err
 	}
-	statement, err := datasource.SchemaStatement(datasource.Engine(item.Engine), table)
+	statement, err := datasource.SchemaStatement(datasource.Engine(item.Engine), item.Database, table)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +123,7 @@ func (s *SourceService) TableColumns(ctx context.Context, actor *domain.User, sl
 	if err != nil {
 		return nil, err
 	}
-	statement, err := datasource.SchemaStatement(datasource.Engine(item.Engine), table)
+	statement, err := datasource.SchemaStatement(datasource.Engine(item.Engine), item.Database, table)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +160,7 @@ func (s *SourceService) Tables(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return nil, err
 	}
-	statement, err := datasource.SchemaStatement(datasource.Engine(item.Engine), "")
+	statement, err := datasource.SchemaStatement(datasource.Engine(item.Engine), item.Database, "")
 	if err != nil {
 		return nil, err
 	}

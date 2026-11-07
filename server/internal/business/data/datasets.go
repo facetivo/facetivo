@@ -578,14 +578,21 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 	if name == "" {
 		fields["name"] = "Give it a name somebody would say out loud."
 	}
+	// The connection is read here for two reasons: to refuse an id that names nothing, and to know
+	// whether it has a default database for the dataset to lean on. A connection may leave that name
+	// empty and cover a whole cluster, and then every table it describes has to say which database it
+	// lives in — a statement with no qualifier on such a connection has nothing to resolve against.
+	var connection *domain.DataSource
 	if strings.TrimSpace(in.DataSourceID) == "" {
 		fields["dataSourceId"] = "Pick the connection this dataset lives in."
-	} else if _, err := s.repo.GetDataSource(ctx, in.DataSourceID); err != nil {
+	} else if item, err := s.repo.GetDataSource(ctx, in.DataSourceID); err != nil {
 		if errors.Is(err, platformdb.ErrNotFound) {
 			fields["dataSourceId"] = "That connection does not exist."
 		} else {
 			return DatasetWrite{}, err
 		}
+	} else {
+		connection = item
 	}
 
 	write := DatasetWrite{
@@ -631,8 +638,11 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 
 	switch in.Kind {
 	case domain.DatasetPhysical:
-		if write.Table == "" {
+		switch {
+		case write.Table == "":
 			fields["table"] = "A physical dataset is a table: name it."
+		case write.Schema == "" && connection != nil && connection.Database == "":
+			fields["schema"] = "This connection has no default database, so the table has to say which one it lives in."
 		}
 		write.Statement = ""
 	case domain.DatasetVirtual:

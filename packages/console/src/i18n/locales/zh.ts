@@ -1039,6 +1039,7 @@ export const zh: Record<MessageKey, string> = {
   'datasets.kindVirtual': "查询",
   'datasets.schema': "Schema",
   'datasets.schemaDefault': '默认',
+  'datasets.schemaRequired': '选择数据库',
   'datasets.tableDefault': '选择表',
   'datasets.table': "表名",
   'datasets.statement': "查询",
@@ -1092,6 +1093,7 @@ export const zh: Record<MessageKey, string> = {
   'datasources.deleteBody': '连接及其已存密码会被移除，数据库本身不受影响。',
   'datasources.saveFailed': '无法保存数据源',
   'datasources.location': '{host}:{port} · {database}',
+  'datasources.locationAll': '{host}:{port} · 全部数据库',
 
   'datasource.name': '名称',
   'datasource.slug': 'Slug',
@@ -1100,6 +1102,7 @@ export const zh: Record<MessageKey, string> = {
   'datasource.host': '主机',
   'datasource.port': '端口',
   'datasource.database': '数据库',
+  'datasource.databaseOptional': '留空即可使用该账号能看到的全部数据库，由数据集自己指定库名。',
   'datasource.username': '用户名',
   'datasource.password': '密码',
   'datasource.passwordStored': '已存为 {hint}。留空表示保持不变。',

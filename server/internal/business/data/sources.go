@@ -493,8 +493,11 @@ func (s *SourceService) validateConnection(fields map[string]string, next *DataS
 	if next.Port < 1 || next.Port > 65535 {
 		fields["port"] = "Use a port between 1 and 65535."
 	}
-	if next.Database == "" {
-		fields["database"] = "A database name is required."
+	// A database name is a default for the MySQL family and ClickHouse — `db.table` reads past it —
+	// so leaving it empty is how one account against a cluster of forty databases is described.
+	// Postgres has no such thing: the name is the connection.
+	if next.Database == "" && datasource.RequiresDatabase(datasource.Engine(next.Engine)) {
+		fields["database"] = "A PostgreSQL connection is one database: name it."
 	}
 	if next.Username == "" {
 		fields["username"] = "A username is required."

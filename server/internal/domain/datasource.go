@@ -73,6 +73,10 @@ type Dialect struct {
 	Key         string `json:"key"`
 	Driver      string `json:"driver"`
 	DefaultPort int    `json:"defaultPort"`
+	// RequiresDatabase says whether a form has to fill in a database name: true where the name is
+	// the connection rather than a default. The console asks the registry instead of deciding,
+	// because which engines those are is dialect knowledge and already lives in one place.
+	RequiresDatabase bool `json:"requiresDatabase"`
 }
 
 // DataSourceProbe answers "does this connection work". A failed probe is a

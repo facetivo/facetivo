@@ -618,17 +618,27 @@ export function DatasetEditor({
 
               {kind === 'physical' ? (
                 <div className="form-row">
-                  <Field label={t('datasets.schema')} htmlFor="dataset-schema">
+                  <Field label={t('datasets.schema')} htmlFor="dataset-schema" error={fields.schema}>
                     {schemas.length ? (
                       <Select
                         id="dataset-schema"
                         value={schema}
+                        invalid={Boolean(fields.schema)}
                         onChange={(event) => {
                           setSchema(event.target.value)
                           setTable('')
                         }}
                       >
-                        <option value="">{t('datasets.schemaDefault')}</option>
+                        {/* A connection with a database of its own answers the question by itself;
+                            one that spans a cluster has nothing to fall back on, so an empty answer
+                            is not on offer. */}
+                        {origin?.database ? (
+                          <option value="">{t('datasets.schemaDefault')}</option>
+                        ) : (
+                          <option value="" disabled>
+                            {t('datasets.schemaRequired')}
+                          </option>
+                        )}
                         {schema && !schemas.includes(schema) ? (
                           <option value={schema}>{schema}</option>
                         ) : null}

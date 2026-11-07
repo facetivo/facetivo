@@ -152,11 +152,16 @@ export function DataSourcesPage() {
                     ) : null}
                   </span>
                   <span className="access-row-meta">
-                    {t('datasources.location', {
-                      host: source.host,
-                      port: source.port,
-                      database: source.database,
-                    })}
+                    {source.database
+                      ? t('datasources.location', {
+                          host: source.host,
+                          port: source.port,
+                          database: source.database,
+                        })
+                      : t('datasources.locationAll', {
+                          host: source.host,
+                          port: source.port,
+                        })}
                   </span>
                 </button>
                 <span className="access-row-meta" title={t('datasource.username')}>
