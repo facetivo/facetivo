@@ -94,9 +94,11 @@ function ConversationPage({ scope, activeId, store, state }: {
   const threads = conversations.data?.pages.flatMap((page) => page.items) ?? []
   const providers = useQuery({ queryKey: ['providers'], queryFn: () => api.listProviders({ pageSize: 100 }) })
   const choices = useMemo<ModelChoice[]>(() => (providers.data?.items ?? []).filter((provider) => provider.enabled)
-    .flatMap((provider) => provider.models.filter((model) => model.enabled).map((model) => ({
-      providerId: provider.id, providerName: provider.name, model,
-    }))), [providers.data])
+    .flatMap((provider) =>
+      provider.models
+        .filter((model) => model.enabled && model.purpose !== 'utility')
+        .map((model) => ({ providerId: provider.id, providerName: provider.name, model })),
+    ), [providers.data])
   const [draftModel, setDraftModel] = useState<ModelChoice | null>(null)
   const [draftContext, setDraftContext] = useState(0)
   const [draftEffort, setDraftEffort] = useState<ReasoningEffort>('')

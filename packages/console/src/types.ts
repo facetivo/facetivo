@@ -193,6 +193,11 @@ export interface ProviderModel {
   tools: boolean
   vision: boolean
   enabled: boolean
+  /**
+   * What this model may be picked for. `utility` answers the small questions — naming a
+   * conversation, summarising one — and is not offered as somebody's chat model. Empty means chat.
+   */
+  purpose?: 'chat' | 'utility'
 }
 
 export interface Provider {
@@ -514,7 +519,6 @@ export interface AgentPayload {
   expectedVersion?: number
 }
 
-/** A page in the tree: the row without its body, which no tree reads. */
 /**
  * How a page's body is read. It is a property of the page rather than a view setting: the same
  * characters read as markdown are not the same page as those characters read as HTML.

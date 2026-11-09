@@ -2827,6 +2827,12 @@ select:focus-visible {
   margin-bottom: 0.625rem;
 }
 
+/* Which of the two a model is, beside its on/off: the id takes the room, this keeps its own. */
+.model-card-head .model-purpose {
+  flex: 0 0 auto;
+  width: 6.5rem;
+}
+
 .model-card-id {
   flex: 1;
   min-width: 0;

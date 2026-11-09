@@ -32,6 +32,14 @@ type PresetOption struct {
 	Value int    `json:"value"`
 }
 
+// What a model may be picked for. `chat` is somebody talking to it; `utility` is the small work —
+// naming a conversation, summarising one — which a cheap model is good enough for and should not
+// appear in the list a person chooses their assistant from.
+const (
+	ModelPurposeChat    = "chat"
+	ModelPurposeUtility = "utility"
+)
+
 // ProviderModel is one model an endpoint serves, as the platform wants to use it.
 // The list is curated rather than mirrored: an upstream may expose two hundred
 // models and the platform wants twelve, each with the numbers nobody publishes in
@@ -59,6 +67,10 @@ type ProviderModel struct {
 	ProgressiveTools *bool `json:"progressiveTools,omitempty"`
 	Vision           bool  `json:"vision"`
 	Enabled          bool  `json:"enabled"`
+	// Purpose is what a model may be picked for. `utility` is a model that answers the small
+	// questions — naming a conversation, summarising one — and is not offered as somebody's chat
+	// model; empty means `chat`, which is what every model was before this field existed.
+	Purpose string `json:"purpose,omitempty"`
 }
 
 // ProviderKind is the wire an endpoint speaks. It is the only thing on a provider that decides how a

@@ -3,7 +3,6 @@
 
 import type { PanelFormat } from './spec'
 
-/** A blank is a blank rather than the word "null". */
 /**
  * A lone figure, as a person reads one.
  *
@@ -106,6 +105,7 @@ function currencySymbol(currency: string, locale: string): string {
   }
 }
 
+/** A blank is a blank rather than the word "null". */
 export function cell(value: unknown): string {
   if (value === null || value === undefined) return ''
   if (typeof value === 'string') return value

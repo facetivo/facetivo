@@ -388,6 +388,12 @@ func normalizeModels(fields map[string]string, models []domain.ProviderModel) []
 		seen[id] = struct{}{}
 
 		model.ID = id
+		model.Purpose = strings.TrimSpace(model.Purpose)
+		if model.Purpose != "" && model.Purpose != domain.ModelPurposeChat &&
+			model.Purpose != domain.ModelPurposeUtility {
+			fields["models"] = `"` + model.ID + `": say whether it is a chat model or a utility one.`
+			return normalized
+		}
 		model.DisplayName = strings.TrimSpace(model.DisplayName)
 		if model.MaxOutputTokens < 0 {
 			model.MaxOutputTokens = 0

@@ -479,6 +479,19 @@ export function ProviderDialog({
                         <span className="model-card-id" title={model.id}>
                           {model.id}
                         </span>
+                        {/* A cheap model that names conversations is not one somebody picks to
+                            think with, so it says which of the two it is. */}
+                        <Select
+                          className="model-purpose"
+                          value={model.purpose ?? 'chat'}
+                          aria-label={`${t('provider.purpose')} ${model.id}`}
+                          onChange={(event) =>
+                            updateModel(model.id, { purpose: event.target.value as 'chat' | 'utility' })
+                          }
+                        >
+                          <option value="chat">{t('provider.purposeChat')}</option>
+                          <option value="utility">{t('provider.purposeUtility')}</option>
+                        </Select>
                         <Toggle
                           checked={model.enabled}
                           onChange={(value) => updateModel(model.id, { enabled: value })}

@@ -259,7 +259,7 @@ export default function AgentEditor({
     for (const provider of providers) {
       if (!provider.enabled) continue
       for (const model of provider.models) {
-        if (model.enabled) rows.push({ provider, model })
+        if (model.enabled && model.purpose !== 'utility') rows.push({ provider, model })
       }
     }
     return rows
@@ -292,7 +292,10 @@ export default function AgentEditor({
 
   const currentProvider = providers.find((provider) => provider.id === form.providerId)
   const models = useMemo(
-    () => (currentProvider?.models ?? []).filter((model) => model.enabled),
+    () =>
+      (currentProvider?.models ?? []).filter(
+        (model) => model.enabled && model.purpose !== 'utility',
+      ),
     [currentProvider],
   )
   const currentModel = models.find((model) => model.id === form.modelId)
@@ -350,7 +353,7 @@ export default function AgentEditor({
 
   const chooseProvider = (providerId: string) => {
     const provider = providers.find((item) => item.id === providerId)
-    const model = provider?.models.find((item) => item.enabled)
+    const model = provider?.models.find((item) => item.enabled && item.purpose !== 'utility')
     patch({
       providerId,
       modelId: model?.id ?? '',

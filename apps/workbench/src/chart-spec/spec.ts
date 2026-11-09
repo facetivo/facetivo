@@ -122,8 +122,7 @@ export const SLOTS: Record<ChartKind, ChartSlots> = {
   sunburst: { x: true, path: true, split: false, series: 1, stack: false },
 }
 
-/** One answer, drawn. It is a card: its own statement, its own header, its own refresh. */
-/** How a panel writes its numbers down. Absent is plain, unscaled, two decimals. */
+/** What a number is written as. `short` is one of the units, not a second axis beside it. */
 export type PanelUnit =
   | 'none'
   | 'short'
@@ -133,6 +132,7 @@ export type PanelUnit =
   | 'duration'
   | 'scientific'
 
+/** How a panel writes its numbers down. Absent is plain, unscaled, two decimals. */
 export interface PanelFormat {
   unit?: PanelUnit
   /** ISO 4217, read only when unit is currency. */
@@ -142,6 +142,7 @@ export interface PanelFormat {
   decimals?: number
 }
 
+/** One answer, drawn. It is a card: its own statement, its own header, its own refresh. */
 export interface ChartPanel {
   /**
    * The statement, naming its datasets by slug in FROM.

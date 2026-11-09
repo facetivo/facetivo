@@ -347,8 +347,6 @@ export function levelsOf(form: PanelForm): string[] {
   return [...form.rows, ...form.columns].filter(Boolean)
 }
 
-/** A slot names a column, and a column brought by a join carries the name it is read under. */
-
 /** The alias a dimension is written under: `ordered_at@month` is one name with a grain in it. */
 export function dimensionKey(spec: string): string {
   return spec.replace('@', '_')
@@ -447,11 +445,6 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
   }
   const question = panel.question as StoredQuestion
   const select = question.select ?? []
-  // A number panel has no axis, so every selection in one is a measure. Anything else starts with
-  // the dimension that names its rows.
-  // A single number with no levels has nothing but measures in it; a number computed over a
-  // question is that question's rows aggregated, so it still opens the dimension it grouped by.
-  // A scatter names numbers where a plot names an axis, and a figure names no axis at all.
   // A drawing names its axis; a table names nothing, and its rows are the selections that do not
   // aggregate. Reading only `viz.x` left a table with no rows at all, which made the editor think
   // the panel was incomplete and kept Apply disabled.
@@ -459,15 +452,19 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     .filter((one) => !one.expr?.fn)
     .map((one) => one.key ?? one.expr?.name ?? '')
     .filter((one) => one !== '')
+  // A number panel has no axis, so every selection in one is a measure. Anything else starts with
+  // the dimension that names its rows.
+  // A single number with no levels has nothing but measures in it; a number computed over a
+  // question is that question's rows aggregated, so it still opens the dimension it grouped by.
+  // A scatter names numbers where a plot names an axis, and a figure names no axis at all.
+  const axis = [panel.viz.x, panel.viz.split, ...(panel.viz.path ?? [])].filter(
+    (one): one is string => Boolean(one),
+  )
   const keys =
     panel.viz.kind === 'scatter' || panel.viz.kind === 'number' || panel.viz.kind === 'gauge'
       ? []
-      : [panel.viz.x, panel.viz.split, ...(panel.viz.path ?? [])].filter(
-            (one): one is string => Boolean(one),
-          ).length > 0
-        ? [panel.viz.x, panel.viz.split, ...(panel.viz.path ?? [])].filter(
-            (one): one is string => Boolean(one),
-          )
+      : axis.length > 0
+        ? axis
         : ungrouped
   const entries = select as {
     key?: string
@@ -536,13 +533,6 @@ export function emptyForm(dataset = '', mode: PanelMode = 'dataset'): PanelForm 
   }
 }
 
-/**
- * The question a form asks of one table.
- *
- * One table, so a field is its own name: nothing is qualified by a source alias, and a level is the
- * column or the bucket of it. Anything that needs a second table is a statement, where the join is
- * written out and the answer's columns are the names the panel uses.
- */
 /**
  * Which of the form's three slots a kind actually reads.
  *
