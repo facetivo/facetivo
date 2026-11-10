@@ -457,12 +457,11 @@ export default function AgentEditor({
     },
   })
 
-  // Opening an agent's chat continues the last thread with it: a new one is made only when there is
-  // nothing to continue, which is the same rule its address follows.
+  // The button says "start chat", so that is what it does: a new thread, in the agent's own space.
+  // Coming back to the last one is the address's job (`/s/<space>/a/<agent>`), which is a place to
+  // return to rather than a button somebody pressed to begin.
   const start = useMutation({
     mutationFn: async () => {
-      const { conversationId } = await api.latestAgentConversation(agentId!)
-      if (conversationId) return { id: conversationId, groupId: agent?.groupId }
       const result = await api.startAgentConversation(agentId!)
       return { id: result.conversation.id, groupId: result.conversation.groupId }
     },

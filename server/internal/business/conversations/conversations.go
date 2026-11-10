@@ -138,15 +138,6 @@ const (
 	maxPageSize     = 100
 )
 
-// LatestForAgent is the thread an agent's address opens on: the last one this reader had with it,
-// or empty when they have not talked to it yet.
-func (s *Service) LatestForAgent(ctx context.Context, actor *domain.User, agentID string) (string, error) {
-	if actor == nil || strings.TrimSpace(agentID) == "" {
-		return "", nil
-	}
-	return s.repo.LatestForAgent(ctx, agentID, actor.ID)
-}
-
 // `groupID` is the space the page is looking at: empty for the person's own, a group for a
 // conversation started inside one.
 func (s *Service) List(ctx context.Context, actor *domain.User, cursor, groupID string,

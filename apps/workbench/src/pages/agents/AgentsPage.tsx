@@ -9,7 +9,7 @@ import { PlusIcon, RobotIcon } from '@console/components/icons'
 import AgentsPanel from '../../components/agents/AgentsPanel'
 import AgentEditor from '../../components/agents/AgentEditor'
 import { nextPage, useLoaded } from '../../paging'
-import { useSpace } from '../../state/space'
+import { spaceHref, spaceKeyOf, useSpace } from '../../state/space'
 import { useHeadSlot, usePaneOpen, useUnsavedNavigation, WorkPane } from '../shell/Pane'
 
 const PAGE_SIZE = 20
@@ -99,12 +99,9 @@ export function AgentsPage() {
             onStartChat={(conversationId, groupId) => {
               setDirty(false)
               // The thread belongs to the agent's space, not to the one it was opened from: going
-              // to the current space would land on a page whose list does not hold it.
-              const href =
-                groupId && groupId !== space.key
-                  ? `/s/${groupId}/c/${conversationId}`
-                  : space.href(`/c/${conversationId}`)
-              navigation.afterSave(href)
+              // to the current space would land on a page whose list does not hold it. An agent
+              // nobody filed in a group is a personal one, and its threads are personal too.
+              navigation.afterSave(spaceHref(spaceKeyOf(groupId), `/c/${conversationId}`))
             }}
             onBack={showList}
           />
