@@ -731,7 +731,8 @@ func securityCompiled(t *testing.T, datasets map[string]*domain.Dataset, q domai
 			t.Fatalf("%s was read %d times", slug, count)
 		}
 	}
-	return &askedQuestion{query: compiled, written: written, read: scope, source: &domain.DataSource{ID: "source-id"}}
+	return &askedQuestion{query: compiled, written: written, read: scope,
+		question: q, source: &domain.DataSource{ID: "source-id"}}
 }
 
 func TestSecurityCacheUsesBoundIdentityAndNormalizedIR(t *testing.T) {

@@ -3,7 +3,9 @@ package data
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
@@ -31,6 +33,11 @@ type expression struct {
 	// moment is how the source stores time, carried so a conversion can be written without parsing
 	// the SQL it came from.
 	moment dialect.Moment
+	// at is the moment this expression already stands for, when it was written as a constant of the
+	// statement's own clock rather than read from a row; `fixed` says whether it is one. A fixed
+	// expression can be moved and rewritten, which is how a window of time becomes one constant.
+	at    time.Time
+	fixed bool
 }
 
 type name struct {
@@ -48,6 +55,10 @@ type resolver struct {
 	own     string
 	sources map[string]map[string]name
 	scope   *scopeSet
+	// momentOn is the column the expression being read is compared with, carried so `now` can be
+	// written in that column's own clock and shape. Nil everywhere else: a clock with no column to
+	// agree with is written the engine's way.
+	momentOn *dialect.Moment
 }
 
 type compiledQuestion struct {
@@ -413,6 +424,19 @@ func (r *resolver) analyzeShift(e domain.Expr, path string, inside bool) (expres
 	value, ok := r.timeValue(e.Args[2], path+".args[2]", inside)
 	if !ok {
 		return expression{}, false
+	}
+	// The statement's own clock, moved by a fixed amount, is still a constant — and one constant is
+	// worth more than an expression: an engine folds it at plan time, and a partition column compared
+	// with it can be pruned. Left as arithmetic, a bare literal is `unknown` to PostgreSQL and
+	// `'2026-11-09' - interval` is read as an interval.
+	if value.fixed && r.momentOn != nil {
+		if moved, ok := movedMoment(value.at, fn, unit, e.Args[1]); ok {
+			if literal, ok := momentLiteral(moved, *r.momentOn); ok {
+				out := value
+				out.sql, out.countable, out.precedence, out.at = literal, false, 100, moved
+				return out, true
+			}
+		}
 	}
 	sql, ok := r.dialect.Call(fn, []string{unit, operand(amount, 50, false), value.sql}, nil)
 	if !ok {
@@ -896,6 +920,76 @@ func operand(value expression, precedence int, right bool) string {
 	return value.sql
 }
 
+// comparison is the set of operators that ask about a value rather than compute one. Only those put
+// a column and a moment side by side, and only there does `now` have a clock to be written in.
+func comparison(op string) bool {
+	switch op {
+	case domain.OpEq, domain.OpNe, domain.OpGt, domain.OpGte, domain.OpLt, domain.OpLte,
+		domain.OpIn, domain.OpNotIn, domain.OpLike, domain.OpNotLike:
+		return true
+	}
+	return false
+}
+
+// movedMoment moves a moment by a fixed amount — the whole arithmetic a window does. It is Go's
+// calendar rather than the engine's so that the answer is the same everywhere: a month is a month,
+// not thirty days.
+func movedMoment(when time.Time, fn, unit string, count domain.Expr) (time.Time, bool) {
+	if count.Kind != domain.ExprLiteral || count.Type != datasource.TypeNumber {
+		return time.Time{}, false
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(count.Value))
+	if err != nil || n < 0 || n > 100000 {
+		return time.Time{}, false
+	}
+	if fn == "date_sub" {
+		n = -n
+	}
+	switch unit {
+	case "second":
+		return when.Add(time.Duration(n) * time.Second), true
+	case "minute":
+		return when.Add(time.Duration(n) * time.Minute), true
+	case "hour":
+		return when.Add(time.Duration(n) * time.Hour), true
+	case "day":
+		return when.AddDate(0, 0, n), true
+	case "week":
+		return when.AddDate(0, 0, 7*n), true
+	case "month":
+		return when.AddDate(0, n, 0), true
+	case "quarter":
+		return when.AddDate(0, 3*n, 0), true
+	case "year":
+		return when.AddDate(0, 12*n, 0), true
+	}
+	return time.Time{}, false
+}
+
+// momentLiteral writes the moment a statement runs at as a constant of the column's own kind, in the
+// column's own clock.
+//
+// A bare `now()` is exact, but no optimizer can fold it into a constant, and a partition column
+// compared against it cannot be pruned. A literal can — but only when the column says which clock
+// its values are: without one there is no wall clock to write, and a literal guessed in the wrong
+// zone is a boundary that is hours off. So a column that has not declared a zone keeps `now()`.
+func momentLiteral(when time.Time, at dialect.Moment) (string, bool) {
+	if at.Zone == "" {
+		return "", false
+	}
+	loc, err := time.LoadLocation(at.Zone)
+	if err != nil {
+		return "", false
+	}
+	switch at.DataType {
+	case datasource.TypeDate, datasource.TypeDateTime, datasource.TypeText, datasource.TypeNumber:
+		return dialect.Instant(when, at, loc)
+	}
+	// An instant carries its own zone in the value, so `now()` is already unambiguous there, and an
+	// offset literal is read differently by the engines that have one.
+	return "", false
+}
+
 func (r *resolver) analyzeBinary(e domain.Expr, path string, inside bool) (expression, bool) {
 	if !knownOp(e.Op) {
 		return r.error(path, fmt.Sprintf("%q is not an operator this build knows", e.Op))
@@ -931,7 +1025,22 @@ func (r *resolver) analyzeBinary(e domain.Expr, path string, inside bool) (expre
 		right = combine(values...)
 		right.sql = strings.Join(sqls, ", ")
 	} else {
+		// The column on the left is what the right-hand moment has to be written for: `now` becomes
+		// the instant it stands for, in that column's clock, so the engine can fold it and a
+		// partition can be pruned. Only while this side is read, and only for a comparison.
+		outer := r.momentOn
+		if comparison(e.Op) && left.moment.DataType != "" {
+			hint := left.moment
+			// A date keeps no clock of its own — the day it names is the same day everywhere — but
+			// the column may still have declared which one its days were cut in, and that is what
+			// decides where "seven days ago" falls.
+			if hint.Zone == "" && len(left.refs) == 1 {
+				hint.Zone = left.refs[0].column.TimeZone()
+			}
+			r.momentOn = &hint
+		}
 		right, ok = r.analyze(e.Args[1], path+".args[1]", inside)
+		r.momentOn = outer
 		if !ok {
 			return expression{}, false
 		}
@@ -1175,6 +1284,14 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	if fn == "array_contains" {
 		// PostgreSQL uses value = ANY(array); parenthesize a conditional value as a whole.
 		args[1] = operand(values[1], 30, true)
+	}
+	if fn == "now" && r.momentOn != nil {
+		now := time.Now()
+		if literal, ok := momentLiteral(now, *r.momentOn); ok {
+			out.sql, out.returns = literal, r.momentOn.DataType
+			out.at, out.fixed = now, true
+			return out, true
+		}
 	}
 	sql, ok := r.dialect.Call(fn, args, types)
 	if !ok {

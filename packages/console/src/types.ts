@@ -1053,7 +1053,7 @@ export interface QueryFilter {
    * `contains` is what a reader is doing; `like` is what the database is written with, and the
    * server is where that difference is already known.
    */
-  op: 'eq' | 'ne' | 'in' | 'not_in' | 'contains' | 'not_contains' | 'gte' | 'gt' | 'lte' | 'lt'
+  op: 'eq' | 'ne' | 'in' | 'not_in' | 'contains' | 'not_contains' | 'gte' | 'gt' | 'lte' | 'lt' | 'range'
   /** Always strings: a value is what the column holds, and the literal is written from its type. */
   values: string[]
 }
@@ -1135,7 +1135,7 @@ export interface PanelFilter {
    * what a reader means; how the database spells it (`LIKE '%…%'`) is the server's business, which is
    * why `like` is not one of these.
    */
-  op: 'eq' | 'ne' | 'in' | 'not_in' | 'gt' | 'gte' | 'lt' | 'lte' | 'range' | 'contains' | 'not_contains'
+  op: 'eq' | 'ne' | 'in' | 'not_in' | 'gt' | 'gte' | 'lt' | 'lte' | 'range' | 'last' | 'contains' | 'not_contains'
   /** Always strings: the value is what the column holds, and the literal is written from its type. */
   values: string[]
 }

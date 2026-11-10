@@ -38,7 +38,11 @@ type askedQuestion struct {
 	source  *domain.DataSource
 	written dialect.Dialect
 	query   dialect.Asked
-	read    *scopeSet
+	// question is what was asked, before it was written out. The answer is remembered against this and
+	// not against the statement, because a window of time is written as the instant it means: the
+	// statement of "the last seven days" is a different string every second, and the question is not.
+	question domain.Question
+	read     *scopeSet
 }
 
 // statement writes the question, wrapped in one more layer when conditions arrive.
@@ -174,7 +178,8 @@ func (s *DatasetService) prepareBound(ctx context.Context, actor *domain.User, q
 	if len(fields) != 0 {
 		return nil, httpx.ValidationError(fields)
 	}
-	return &askedQuestion{dataset: item, source: source, written: written, query: asked, read: scope}, nil
+	return &askedQuestion{dataset: item, source: source, written: written, query: asked,
+		question: question, read: scope}, nil
 }
 
 func digestAnswer(value any) string {
@@ -186,17 +191,20 @@ func digestAnswer(value any) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// answerKey is what an answer is remembered by: the question, the declarations it was resolved
+// against, and the compiler that wrote it. The statement is deliberately not part of it. A moving
+// window is written as the moment it stands for, so the same panel a second later is the same
+// question with a different statement — keyed by the statement it would never read its own answer.
+// The conditions are part of the question: a narrowed answer and a whole one are two answers.
 func (q *askedQuestion) answerKey() string {
-	// The conditions are part of what was asked: a narrowed answer and a whole one are two answers,
-	// and one key for both would serve the wrong rows to whoever came second.
 	return digestAnswer(struct {
 		Compiler      string
+		Question      domain.Question
 		Source        string
 		SourceVersion int64
 		Engine        string
 		Versions      map[string]int64
-		Query         dialect.Asked
-	}{queryCompilerVersion, q.source.ID, q.source.Version, q.written.Name, q.read.versions, q.query})
+	}{queryCompilerVersion, q.question, q.source.ID, q.source.Version, q.written.Name, q.read.versions})
 }
 
 type scopeSet struct {
