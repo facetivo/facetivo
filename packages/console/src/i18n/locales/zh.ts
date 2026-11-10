@@ -913,6 +913,7 @@ export const zh: Record<MessageKey, string> = {
   'datasets.pickPerson': "选择身份",
   'datasets.addPerson': "添加",
   'datasets.dataSource': "数据源",
+  'datasets.allSources': '全部数据源',
   'datasets.originAdmin': "控制台",
   'datasets.originWorkbench': "工作台",
   'datasets.originHint': "在对话里建的：只有创建者能看到和使用，也不能分享。",

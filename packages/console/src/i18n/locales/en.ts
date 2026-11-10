@@ -935,6 +935,7 @@ export const en = {
   'datasets.pickPerson': "Choose one",
   'datasets.addPerson': "Add",
   'datasets.dataSource': "Datasource",
+  'datasets.allSources': 'All sources',
   'datasets.originAdmin': "Console",
   'datasets.originWorkbench': "Workbench",
   'datasets.originHint': "Made in a conversation: only its maker can see or use it, and it cannot be shared.",

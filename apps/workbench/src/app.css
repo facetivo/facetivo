@@ -608,6 +608,23 @@ body {
 
 /* A filter in the title row: narrower than a list's own field, because it shares the row with the
    thing the row is about. */
+/* The page's tools are one group: a filter and a search are both "what this list shows", and a
+   control that stands apart reads as a different question. */
+.wb-band-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.wb-band-tools .select-wrap,
+.wb-band-tools .select {
+  height: 1.75rem;
+  width: auto;
+  min-width: 9rem;
+  flex: none;
+  font-size: 0.8125rem;
+}
+
 .wb-band-search {
   display: flex;
   width: 12rem;
@@ -8808,4 +8825,70 @@ body {
   margin: 0;
   font-size: 0.75rem;
   color: rgb(var(--danger, 220 38 38));
+}
+
+/* The catalogue is a list, not a stack of cards: one line per dataset, the same fields in the same
+   place on every line, and a hairline between them. A card with three pills in it cannot be read
+   down a column, and reading down a column is what a catalogue is for. */
+.wb-dataset-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid rgb(var(--border-light));
+}
+
+.wb-dataset-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 13rem) 5.5rem 5.5rem;
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
+  padding: 0.5rem 0;
+  border: 0;
+  border-bottom: 1px solid rgb(var(--border-light));
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-dataset-row:hover {
+  background: rgb(var(--surface-secondary));
+}
+
+.wb-dataset-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: rgb(var(--text-primary));
+  font-size: 0.8125rem;
+}
+
+/* A tag, not a pill: it names a property of the row rather than something to press. */
+.wb-dataset-tag {
+  margin-left: 0.4375rem;
+  padding: 0.0625rem 0.3125rem;
+  border-radius: 0.1875rem;
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-secondary));
+  font-size: 0.6875rem;
+  font-weight: 500;
+}
+
+.wb-dataset-source {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: rgb(var(--text-secondary));
+  font-size: 0.75rem;
+}
+
+.wb-dataset-count {
+  justify-self: end;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
