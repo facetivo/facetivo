@@ -1,3 +1,5 @@
+import type { PanelReport } from './lib/report'
+
 // Roles are rows, not a closed set: an owner can create new ones at runtime, so
 // the key is a string. The three built-ins keep their well-known keys.
 export type RoleKey = string
@@ -1111,6 +1113,7 @@ export interface DashboardPanel {
   }
   title?: string | Record<string, string>
   labels?: Record<string, string | Record<string, string>>
+  report?: PanelReport
   /** How this panel writes its numbers down: shortening, unit and decimals. */
   format?: {
     unit?: 'none' | 'short' | 'currency' | 'percent' | 'bytes' | 'duration' | 'scientific'

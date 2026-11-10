@@ -407,6 +407,70 @@ the reader reads over it is the panel's own. A panel written in one language say
  "defaultLocale": "en"}
 ` + "```" + `
 
+For standardized reports, add a panel-level report object instead of format. Report metrics are
+keyed by answer aliases, never display labels; return every input and helper column in the SQL.
+A preset alone is not enough: metrics must contain at least one configured metric. Presets are
+generic, dailySpend, roas, regions, ctrCvr, products, productRoas, retention and attainment.
+Metric kind is number, spend, install, dailyInstall, cpi, roas, ctr, cvr, retention, change or pp.
+Amounts use $ and comma thousands in every locale ($1,234; CPI $1.20), never a guessed currency
+or locale compact notation. Spend chart labels omit $, while currency axes retain it. Rates need
+scale: ratio for 0.12 -> 12%, percent for 12 -> 12%; convert exactly once, and do not preformat SQL.
+A change calculated from current/baseline is already percent; pp subtracts percentage points.
+Decimals are fixed at 0 for spend/install/dailyInstall/change, 2 for CPI and 1 for pp;
+roas/ctr/cvr/retention allow 1 or 2, and number allows 0 through 6. Omit decimals to use the
+metric default. direction CL means positive is good, CLi means negative is good.
+Zero and missing values are not positive or negative signals.
+
+Choose the input calculation explicitly: source names a returned value (defaults to the metric
+key), numerator and denominator divide returned inputs, current and baseline must be paired
+and are only for change or pp. Do not mix a comparison with numerator/denominator. Denominator
+without numerator checks an already calculated source for a zero or missing denominator.
+CPI needs spend/install inputs or a returned CPI with its install denominator guard. ROAS needs
+revenue/spend inputs or its returned rate and spend denominator. A zero/missing denominator,
+missing field, null or non-finite input displays -, not 0, NaN or an invented result.
+For comparisons, newWhenZero and lowBaseThreshold require explicit baselineSpend naming the
+returned prior spend in USD dollars (not basisSpend, cents or a compact scaled value).
+newWhenZero: true marks New only when that spend is zero and current is positive;
+lowBaseThreshold is also in USD dollars and marks Low base when prior spend is below it.
+Neither label is a growth percentage. Missing baselineSpend is invalid; never substitute a prior
+ROAS/rate value for prior spend.
+maturity and baselineMaturity each need days (1..365) and exactly one of ageField (elapsed days),
+dateField (returned date), or matureField (returned boolean); optional asOf is an ISO date.
+Use baselineMaturity for the prior cohort. Immature comparisons display no growth; incomplete
+cohorts retain an Under N days label rather than being treated as mature. If age/cohort or baseline
+data is unavailable, say what is missing and do not infer maturity, low base or a comparison.
+
+Optional report.columns chooses visible table columns and hides returned helper fields;
+seriesOrder controls metric order. Match viz.series keys to metrics and its bar/line type and
+left/right axis; use matching metric.axis for mixed units such as spend left and CPI right.
+Metric stage is D0, D1, D3 or D7; set it explicitly for standardized stage colors and label positions,
+never infer it from a field name. Metric color is #RRGGBB, labelPosition is top or bottom;
+report.height is 220..340.
+Product reports may set product: {idField, nameField}; tables may use totalRow: {field, value}
+for a returned total, or totals keyed by metric with sum/weighted, never both. Sum is only for
+number/spend/install; weighted needs numerator and denominator and recomputes from total inputs,
+never averages a rate. References are {series, value, label, kind: target|benchmark, color?},
+with series naming a configured metric and value in displayed units. Attainment preset requires
+attainment: {actual, target}; both keys must be configured in report.metrics with kind roas and
+the same displayed percentage units. Choose ratio/percent scale for each actual source correctly
+so actual and target are comparable. Do not fabricate targets, totals or IDs.
+
+` + "```chart" + `
+{"sql": "select day, spend, installs from \"campaigns\"",
+ "viz": {"type": "bar", "x": "day", "series": [
+   {"key": "spend", "type": "bar", "axis": "left"},
+   {"key": "cpi", "type": "line", "axis": "right"}]},
+ "report": {"preset": "generic", "metrics": {
+   "spend": {"kind": "spend", "source": "spend", "axis": "left"},
+   "cpi": {"kind": "cpi", "numerator": "spend", "denominator": "installs", "axis": "right"}},
+   "columns": ["day", "spend", "cpi"], "seriesOrder": ["spend", "cpi"]}}
+` + "```" + `
+
+The dataset and aliases above illustrate the shape only: replace them with accessible datasets
+and actual answer fields. Report-defined calculated keys may be drawn without returning a second
+precomputed value, but all their source fields must exist in the answer. Without report, existing
+format behavior is unchanged. Never combine report and format to scale or format the same value.
+
 Answers that belong on one line go in one fence as a ` + "`row`" + `:
 
 ` + "```chart" + `

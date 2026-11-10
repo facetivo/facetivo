@@ -13,10 +13,14 @@ import {
   ScatterChart,
   SunburstChart,
 } from 'echarts/charts'
-import { GridComponent, LegendComponent, TooltipComponent, VisualMapComponent } from 'echarts/components'
+import { GridComponent, LegendComponent, MarkLineComponent, TooltipComponent, VisualMapComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { useTheme } from '@console/state/theme'
 import { chartOption, chartPalette, type Drawn } from './option'
+import type { ChartPanel } from './spec'
+import type { ReportData } from './report-data'
+import { attainmentRows, reportChartOption } from './report-option'
+import { reportFigure, reportStatus } from '@console/lib/report'
 
 // Only what a fence can draw is registered. The whole of echarts is about a megabyte, and this
 // app draws a table and a single number itself rather than pay for the parts that do.
@@ -34,6 +38,7 @@ echarts.use([
   GaugeChart,
   GridComponent,
   LegendComponent,
+  MarkLineComponent,
   TooltipComponent,
   VisualMapComponent,
   CanvasRenderer,
@@ -47,8 +52,16 @@ echarts.use([
 export default function Chart({
   drawn,
   onPick,
+  panel,
+  reportData,
+  headers = [],
+  locale = 'en',
 }: {
   drawn: Drawn
+  panel?: ChartPanel
+  reportData?: ReportData
+  headers?: string[]
+  locale?: string
   /** What a click on a point means to whoever drew it. The chart does not know. */
   onPick?: (label: string) => void
 }) {
@@ -84,8 +97,22 @@ export default function Chart({
 
   // The palette is read from the page, so switching the theme is a reason to draw again.
   useEffect(() => {
-    chart.current?.setOption(chartOption(drawn, chartPalette()), { notMerge: true })
-  }, [drawn, choice])
+    const base = chartOption(drawn, chartPalette())
+    const option = panel?.report && reportData ? reportChartOption(drawn, panel, reportData, headers, locale, base) : base
+    chart.current?.setOption(option, { notMerge: true })
+  }, [drawn, choice, panel, reportData, headers, locale])
 
-  return <div className="wb-chart-canvas" ref={host} />
+  const preset = panel?.report?.preset
+  const height = panel?.report ? panel.report.height ?? (preset === 'products' || preset === 'productRoas' ? 340 : preset === 'regions' ? 320 : preset === 'retention' ? 300 : preset === 'attainment' ? 220 : 280) : undefined
+  return <div className={panel?.report ? 'wb-report' : undefined}>
+    {preset === 'attainment' && panel && reportData ? attainmentRows(panel, reportData).map((row) => {
+      const metric = panel.report!.metrics[panel.report!.attainment!.actual]
+      const badge = reportStatus(row.real, locale, metric.maturity?.days)
+      return <p className="wb-report-summary" key={row.name}>
+        {row.name}：D7 {reportFigure(row.real.value, metric)} / {locale === 'zh' ? '目标' : 'Target'} {reportFigure(row.goal.value, { kind: 'roas' })}，{locale === 'zh' ? '达成' : 'Attainment'} {reportFigure(row.achieved, { kind: 'roas' })}
+        {badge ? <span className="wb-report-badge">{badge}</span> : null}
+      </p>
+    }) : null}
+    <div className={`wb-chart-canvas${panel?.report ? ' wb-report' : ''}`} style={height ? { height } : undefined} ref={host} />
+  </div>
 }

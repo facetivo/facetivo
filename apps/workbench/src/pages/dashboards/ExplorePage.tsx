@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
+import { parseReport, REPORT_KINDS, REPORT_PRESETS, type PanelReport, type ReportMetricKind } from '@console/lib/report'
 import type { PanelUnit } from '../../chart-spec/spec'
 import { useSpace } from '../../state/space'
 import { dashboardDrafts } from '../../state/dashboardDraft'
@@ -34,6 +35,22 @@ import {filterRowsOf, filtersOf, GRID,
   editorSlots,
 } from './dashboard'
 
+
+const REPORT_TEMPLATES: Record<'spend' | 'cpi' | 'change', PanelReport> = {
+  spend: { preset: 'dailySpend', metrics: { spend: { kind: 'spend', source: 'spend', decimals: 0 } } },
+  cpi: { preset: 'generic', metrics: { cpi: { kind: 'cpi', numerator: 'spend', denominator: 'installs', decimals: 2 } } },
+  change: {
+    preset: 'generic',
+    metrics: {
+      spend_change: {
+        kind: 'change', current: 'current_spend', baseline: 'baseline_spend',
+        baselineSpend: 'baseline_spend', newWhenZero: true, lowBaseThreshold: 100, direction: 'CL',
+        maturity: { days: 7, ageField: 'age_days' },
+        baselineMaturity: { days: 7, ageField: 'baseline_age_days' },
+      },
+    },
+  },
+}
 
 /** What a panel is called when nobody said: the axis and the numbers, in the reader's language. */
 function autoTitle(form: PanelForm): string {
@@ -137,6 +154,22 @@ export function ExplorePage() {
   const [link, setLink] = useState('')
   const [needle, setNeedle] = useState('')
   const [problem, setProblem] = useState('')
+  const [reportEnabled, setReportEnabled] = useState(false)
+  const [reportJSON, setReportJSON] = useState(JSON.stringify({ preset: 'generic', metrics: {} }, null, 2))
+  const [reportMetricKey, setReportMetricKey] = useState('')
+  const [reportMetricKind, setReportMetricKind] = useState<ReportMetricKind>('number')
+  const reportRead = useMemo<{ report?: PanelReport; problem?: string; draft?: Partial<PanelReport> }>(() => {
+    try {
+      const value: unknown = JSON.parse(reportJSON)
+      const draft = typeof value === 'object' && value !== null && !Array.isArray(value)
+        ? value as Partial<PanelReport> : undefined
+      const parsed = parseReport(value)
+      return { ...parsed, draft, problem: parsed.problem ?? (parsed.report ? undefined : 'report: expected an object') }
+    } catch (error) {
+      return { problem: error instanceof Error ? error.message : String(error) }
+    }
+  }, [reportJSON])
+  const reportProblem = reportEnabled ? reportRead.problem : undefined
 
   // Which step of the source dialog is open. The choice comes first and is a choice rather than a
   // default: a panel asks either through a declared dataset — where the columns, their names and what
@@ -151,6 +184,8 @@ export function ExplorePage() {
     if (!dashboard) return
     if (editing) {
       setForm(readPanelForm(editing))
+      setReportEnabled(Boolean(editing.report))
+      setReportJSON(JSON.stringify(editing.report ?? { preset: 'generic', metrics: {} }, null, 2))
       setLink(
         dashboard.body.links.find((one) => one.from.panel === editing.id)?.to.filter ?? '',
       )
@@ -304,6 +339,15 @@ export function ExplorePage() {
   }, [menu, adding])
 
   const patch = (next: Partial<PanelForm>) => setForm((current) => (current ? { ...current, ...next } : current))
+  const editReport = (text: string) => {
+    setReportJSON(text)
+    try {
+      const parsed = parseReport(JSON.parse(text))
+      if (parsed.report) patch({ report: parsed.report })
+    } catch {
+      return
+    }
+  }
 
   // A dimension clicked on the left lands in the rows: the side is what a question is usually cut by,
   // and the chip's menu moves it across once it is there. Clicking it again takes it out.
@@ -500,17 +544,17 @@ export function ExplorePage() {
           ...(form.mode === 'sql'
             ? { sql: form.sql.trim() }
             : { dataset: form.dataset, question }),
-          viz: figure(form),
+          viz: figure(reportEnabled ? form : { ...form, report: undefined }),
           title: form.title,
           filters: form.filters,
-          ...(form.format ? { format: form.format } : {}),
+          ...(reportEnabled ? { report: form.report } : form.format ? { format: form.format } : {}),
         }
       : null
 
   // Nothing is awaited here: applying a panel is a write to memory and a route change, so there is no
   // moment in between for the button to say it is working on it.
   const apply = () => {
-    if (!dashboard || !form) return
+    if (!dashboard || !form || !ready || reportProblem) return
     setProblem('')
     try {
       // The panel's own id, not the dashboard's: the two are both called `id` in this page's scope,
@@ -525,10 +569,10 @@ export function ExplorePage() {
         ...(form.mode === 'sql'
           ? { sql: form.sql.trim() }
           : { dataset: form.dataset, question: buildQuestion(form) }),
-        viz: figure(form),
+        viz: figure(reportEnabled ? form : { ...form, report: undefined }),
         title: form.title || autoTitle(form),
         filters: form.filters,
-        ...(form.format ? { format: form.format } : {}),
+        ...(reportEnabled ? { report: reportRead.report } : form.format ? { format: form.format } : {}),
         ...(form.timezone ? { timezone: form.timezone } : {}),
       }
       const panels = editing
@@ -769,7 +813,7 @@ export function ExplorePage() {
           <Button size="sm" onClick={() => navigate(space.href(`/dashboard/${id}`))}>
             {t('common.cancel')}
           </Button>
-          <Button size="sm" variant="primary" disabled={!ready} onClick={apply}>
+          <Button size="sm" variant="primary" disabled={!ready || Boolean(reportProblem)} onClick={apply}>
             {t('dashboards.savePanel')}
           </Button>
         </div>
@@ -1291,6 +1335,7 @@ export function ExplorePage() {
 
               {/* How the panel writes its numbers down: the same figure is a different size in a
                   summary and in a detail list, so this belongs to the panel. */}
+              <div hidden={reportEnabled}>
               <Field label={t('dashboards.formatUnit')} hint={t('dashboards.formatUnitHint')}>
                 <Select
                   value={form.format?.unit ?? 'none'}
@@ -1352,6 +1397,7 @@ export function ExplorePage() {
                   }
                 />
               </Field>
+              </div>
 
             </>
           ) : (
@@ -1391,6 +1437,108 @@ export function ExplorePage() {
 
             </>
           )}
+
+          <section aria-label={t('dashboards.report')}>
+            <Field label={t('dashboards.report')} hint={t('dashboards.reportHint')}>
+              <label className="field-label">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={reportEnabled}
+                  onChange={(event) => setReportEnabled(event.target.checked)}
+                />
+                {t('dashboards.reportEnabled')}
+              </label>
+            </Field>
+            {reportEnabled ? (
+              <>
+                <Field label={t('dashboards.reportPreset')}>
+                  <Select
+                    aria-label={t('dashboards.reportPreset')}
+                    value={reportRead.draft?.preset ?? 'generic'}
+                    disabled={!reportRead.draft}
+                    onChange={(event) => editReport(JSON.stringify({ ...reportRead.draft, preset: event.target.value }, null, 2))}
+                  >
+                    {REPORT_PRESETS.map((preset) => (
+                      <option key={preset} value={preset}>{t(`dashboards.reportPreset.${preset}`)}</option>
+                    ))}
+                  </Select>
+                </Field>
+                <p className="field-hint">{t('dashboards.reportFieldsHint')}</p>
+                <Field label={t('dashboards.reportMetricKey')} hint={t('dashboards.reportMetricHint')}>
+                  <Input
+                    aria-label={t('dashboards.reportMetricKey')}
+                    value={reportMetricKey}
+                    list="wb-report-fields"
+                    placeholder={measureKey(form.measures.find(Boolean) ?? '')}
+                    onChange={(event) => setReportMetricKey(event.target.value)}
+                  />
+                  <datalist id="wb-report-fields">
+                    {form.measures.filter(Boolean).map((spec) => (
+                      <option key={spec} value={measureKey(spec)} />
+                    ))}
+                    {form.mode === 'sql' ? answerQuery.data?.columns.filter((key) => !form.measures.includes(key)).map((key) => (
+                      <option key={key} value={key} />
+                    )) : null}
+                  </datalist>
+                </Field>
+                <Field label={t('dashboards.reportMetricKind')}>
+                  <Select
+                    aria-label={t('dashboards.reportMetricKind')}
+                    value={reportMetricKind}
+                    onChange={(event) => setReportMetricKind(event.target.value as ReportMetricKind)}
+                  >
+                    {REPORT_KINDS.map((kind) => (
+                      <option key={kind} value={kind}>{t(`dashboards.reportKind.${kind}`)}</option>
+                    ))}
+                  </Select>
+                </Field>
+                <Button
+                  size="sm"
+                  disabled={!reportRead.draft || !(reportMetricKey.trim() || form.measures.some(Boolean))}
+                  onClick={() => {
+                    const key = reportMetricKey.trim() || measureKey(form.measures.find(Boolean) ?? '')
+                    editReport(JSON.stringify({
+                      ...reportRead.draft,
+                      metrics: { ...reportRead.draft?.metrics, [key]: { kind: reportMetricKind, source: key } },
+                    }, null, 2))
+                  }}
+                >
+                  {t('dashboards.reportAddMetric')}
+                </Button>
+                <Field label={t('dashboards.reportTemplates')} hint={t('dashboards.reportTemplateHint')}>
+                  <div className="dialog-stack">
+                    {(['spend', 'cpi', 'change'] as const).map((name) => (
+                      <Button key={name} size="sm" onClick={() => editReport(JSON.stringify(REPORT_TEMPLATES[name], null, 2))}>
+                        {t(`dashboards.reportTemplate.${name}`)}
+                      </Button>
+                    ))}
+                  </div>
+                </Field>
+                <Field
+                  label={t('dashboards.reportJSON')}
+                  htmlFor="wb-report-json"
+                  error={reportProblem
+                    ? reportProblem === 'report.metrics: configure at least one metric'
+                      ? t('dashboards.reportMinimum')
+                      : `${t('dashboards.reportInvalid')} ${reportProblem}`
+                    : undefined}
+                >
+                  <textarea
+                    id="wb-report-json"
+                    className="input"
+                    style={{ width: '100%', minHeight: 240, resize: 'vertical', fontFamily: 'monospace' }}
+                    rows={14}
+                    spellCheck={false}
+                    aria-invalid={Boolean(reportProblem)}
+                    value={reportJSON}
+                    onChange={(event) => editReport(event.target.value)}
+                  />
+                </Field>
+                <p className="field-hint">{t('dashboards.reportRulesHint')}</p>
+              </>
+            ) : null}
+          </section>
         </aside>
 
       </div>

@@ -5,6 +5,7 @@
 // and a panel is a question — so all three can be written down and tested as such.
 
 import type { DashboardFilter, DashboardFilterRow, DashboardPanel, PanelFilter, QueryFilter } from '@console/types'
+import type { PanelReport } from '@console/lib/report'
 import { SLOTS } from '../../chart-spec/spec'
 import type { ChartKind, ChartPanel, PanelFormat } from '../../chart-spec/spec'
 
@@ -210,6 +211,7 @@ export function asChartPanel(panel: DashboardPanel): ChartPanel {
     // How the panel writes its numbers down travels with it: it is the panel's own decision, not
     // something the card can infer from the answer.
     format: panel.format,
+    report: panel.report,
     defaultLocale: panel.defaultLocale,
     ...(panel.timezone ? { timezone: panel.timezone } : {}),
   }
@@ -409,6 +411,44 @@ export interface PanelForm {
   timezone: string
   /** How the panel writes its numbers down. Absent is plain, unscaled, two decimals. */
   format?: PanelFormat
+  report?: PanelReport
+  original?: {
+    viz: ChartPanel['viz']
+    question?: Record<string, unknown>
+    selection: string
+    drawing: string
+  }
+}
+
+function selectionSignature(form: PanelForm): string {
+  return JSON.stringify([form.mode, form.dataset, form.kind, form.rows, form.columns, form.measures])
+}
+
+function drawingKeys(form: PanelForm): string[] {
+  if (!form.report) return form.measures.filter(Boolean).map(measureKey)
+  const ordered = form.report.seriesOrder?.filter((key) => form.report!.metrics[key])
+  return ordered?.length ? ordered : Object.keys(form.report.metrics)
+}
+
+function drawingSignature(form: PanelForm): string {
+  return JSON.stringify([
+    selectionSignature(form), form.stack, form.rightAxis,
+    drawingKeys(form),
+    form.report ? Object.entries(form.report.metrics).map(([key, metric]) => [key, metric.axis]) : null,
+  ])
+}
+
+function retainReportDrawing(form: PanelForm, panel: DashboardPanel): PanelForm {
+  if (!panel.report) return form
+  return {
+    ...form,
+    original: {
+      viz: panel.viz,
+      question: panel.question,
+      selection: selectionSignature(form),
+      drawing: drawingSignature(form),
+    },
+  }
 }
 
 interface StoredQuestion {
@@ -427,7 +467,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
   if (panel.sql) {
     const viz = panel.viz
     const numbers = (viz.series ?? []).map((one) => one.key).filter(Boolean)
-    return {
+    return retainReportDrawing({
       mode: 'sql',
       sql: panel.sql,
       dataset: '',
@@ -441,7 +481,8 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
       title: typeof panel.title === 'string' ? panel.title : '',
       timezone: panel.timezone ?? '',
       format: panel.format,
-    }
+      report: panel.report,
+    }, panel)
   }
   const question = panel.question as StoredQuestion
   const select = question.select ?? []
@@ -493,7 +534,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
       return call && column ? `${call}:${column}` : (one.expr?.name ?? '')
     })
     .filter((one) => one !== '' && !axes.includes(one))
-  return {
+  return retainReportDrawing({
     mode: 'dataset',
     sql: '',
     dataset: panel.dataset ?? '',
@@ -511,8 +552,9 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     kind: panel.viz.kind,
     title: typeof panel.title === 'string' ? panel.title : '',
     timezone: panel.timezone ?? '',
-      format: panel.format,
-  }
+    format: panel.format,
+    report: panel.report,
+  }, panel)
 }
 
 /** A form that asks nothing: the state a new panel starts in. */
@@ -630,6 +672,13 @@ export function buildQuestion(form: PanelForm): Record<string, unknown> {
         : { expr: ordered, desc: form.order?.desc ?? false },
     ]
   }
+  if (form.original?.question && form.original.selection === selectionSignature(form)) {
+    const preserved = { ...form.original.question }
+    if (form.limit) preserved.limit = form.limit
+    else delete preserved.limit
+    if (form.order) preserved.order = question.order
+    return preserved
+  }
   return question
 }
 
@@ -640,9 +689,12 @@ export function buildQuestion(form: PanelForm): Record<string, unknown> {
  * otherwise the drawing would show the first number and quietly leave the others out.
  */
 export function figure(form: PanelForm): ChartPanel['viz'] {
+  if (form.original?.drawing === drawingSignature(form)) return form.original.viz
+  const numbers = drawingKeys(form)
+  const side = (key: string) => form.report?.metrics[key]?.axis
+    ?? (form.rightAxis.includes(key) ? 'right' as const : 'left' as const)
   // A scatter names two of its numbers: the first is the x, the rest are the y.
   if (form.kind === 'scatter') {
-    const numbers = form.measures.filter(Boolean).map(measureKey)
     return { kind: 'scatter', x: numbers[0], y: numbers[1], series: [{ key: numbers[1], type: 'bar' }] }
   }
   if (form.kind === 'boxplot' || form.kind === 'gauge') {
@@ -663,7 +715,7 @@ export function figure(form: PanelForm): ChartPanel['viz'] {
     return {
       kind: 'pie',
       x: axis,
-      series: [{ key: measureKey(form.measures[0]), type: 'bar', axis: 'left' }],
+      series: [{ key: numbers[0], type: 'bar', axis: side(numbers[0]) }],
     }
   }
   if (form.kind === 'sunburst') {
@@ -671,7 +723,7 @@ export function figure(form: PanelForm): ChartPanel['viz'] {
       kind: 'sunburst',
       x: axis,
       path: below,
-      series: [{ key: measureKey(form.measures[0]), type: 'bar', axis: 'left' }],
+      series: [{ key: numbers[0], type: 'bar', axis: side(numbers[0]) }],
     }
   }
   if (cut) {
@@ -686,27 +738,25 @@ export function figure(form: PanelForm): ChartPanel['viz'] {
       // it: a level the viz does not name comes back as a number on the next read.
       ...(below.length > 0 ? { path: below } : {}),
       stack: form.stack ?? 'grouped',
-      series: form.measures.filter(Boolean).map((spec) => ({
-        key: measureKey(spec),
+      series: numbers.map((key) => ({
+        key,
         type: form.kind === 'line' || form.kind === 'area' ? ('line' as const) : ('bar' as const),
-        axis: form.rightAxis.includes(measureKey(spec)) ? ('right' as const) : ('left' as const),
+        axis: side(key),
       })),
     }
   }
-  const side = (spec: string) =>
-    form.rightAxis.includes(measureKey(spec)) ? ('right' as const) : ('left' as const)
   const one: ChartPanel['viz'] = {
     kind: form.kind,
     x: axis,
-    y: measureKey(form.measures[0]),
+    y: numbers[0],
   }
-  if (form.measures.length < 2) return one
+  if (numbers.length < 2) return one
   return {
     ...one,
-    series: form.measures.map((spec) => ({
-      key: measureKey(spec),
+    series: numbers.map((key) => ({
+      key,
       type: form.kind === 'line' ? ('line' as const) : ('bar' as const),
-      axis: side(spec),
+      axis: side(key),
     })),
   }
 }
