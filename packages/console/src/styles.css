@@ -1729,6 +1729,11 @@ select:focus-visible {
   place-items: stretch end;
   padding: 0;
   backdrop-filter: none;
+  /* The grid's row has to be the window, not the drawer's content: a side drawer fills the height it
+     is given, and a row sized by its own content hands it as much as the content wants — which is
+     how a long form ends up taller than the screen, with its buttons below the fold and nothing to
+     scroll. `minmax(0, 1fr)` is the row the window can still shrink. */
+  grid-template-rows: minmax(0, 1fr);
 }
 
 @keyframes overlay-fade-in {

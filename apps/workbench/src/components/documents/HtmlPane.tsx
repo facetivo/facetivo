@@ -42,6 +42,11 @@ export default function HtmlPane({
   const { t } = useI18n()
   const { choice } = useTheme()
 
+  // A page with no body draws nothing at all. It is not a state to explain: there is no text under
+  // this pane to be reading, so a sentence about what that text would do — scripts not running,
+  // styles not applied — describes something that is not on the page.
+  if (text.trim() === '') return null
+
   if (running) {
     return (
       <ScriptedDocument
