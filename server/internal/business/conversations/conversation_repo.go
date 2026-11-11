@@ -883,26 +883,33 @@ func decodeDisclosures(raw []byte) (map[string]domain.ToolDisclosure, error) {
 	return seen, nil
 }
 
-// PromptCalibration is the last measured request: what the endpoint said it cost, and how many
-// characters of conversation produced it. Their ratio is the only honest way to turn a window
-// measured in tokens into a budget measured in characters — three is right for English prose
-// and wrong by a factor of two for Chinese, and the difference is a compaction that never
-// fires.
-func (r *Repo) PromptCalibration(ctx context.Context, conversationID string) (tokens, chars int, err error) {
-	row := r.db.QueryRowContext(ctx, `
+// Calibration is the last request the endpoint measured: what it said the prompt cost, the
+// characters of conversation that produced it, and the message it was measured on — the last of
+// those is what makes an estimate of the next request possible without recounting everything.
+type Calibration struct {
+	Tokens int
+	Chars  int
+	Seq    int64
+}
+
+// PromptCalibration reads the last measured request.
+func (r *Repo) PromptCalibration(ctx context.Context, conversationID string) (Calibration, error) {
+	var out Calibration
+	err := r.db.QueryRowContext(ctx, `
 		SELECT m.prompt_tokens,
 		       COALESCE((SELECT SUM(length(content)) FROM messages
-		                  WHERE conversation_id = m.conversation_id AND seq < m.seq), 0)
+		                  WHERE conversation_id = m.conversation_id AND seq < m.seq), 0),
+		       m.seq
 		FROM messages m
 		WHERE m.conversation_id = $1 AND m.role = 'assistant' AND m.prompt_tokens > 0
-		ORDER BY m.seq DESC LIMIT 1`, conversationID)
-	switch err = row.Scan(&tokens, &chars); {
+		ORDER BY m.seq DESC LIMIT 1`, conversationID).Scan(&out.Tokens, &out.Chars, &out.Seq)
+	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return 0, 0, nil
+		return Calibration{}, nil
 	case err != nil:
-		return 0, 0, fmt.Errorf("read prompt calibration: %w", err)
+		return Calibration{}, fmt.Errorf("read prompt calibration: %w", err)
 	}
-	return tokens, chars, nil
+	return out, nil
 }
 
 // ConversationAssembly is what a conversation has installed. Null reads as nothing installed, which

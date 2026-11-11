@@ -26,7 +26,10 @@ Write what the next turn needs and nothing else. In particular:
   do without, so keep them close to how the person put them rather than paraphrasing — a
   constraint restated loosely is a constraint broken, and nothing later in the conversation can
   recover it.
-- The facts that were established: numbers, names, filters, definitions, where data came from.
+- The facts that were established: numbers, names, filters, definitions, where data came from — and
+  what a tool tried that did not work, so nobody has to try it again.
+- What is being worked on right now: the question in hand, what has been tried for it, and which of
+  those tries answered it.
 - Where the work stands, and what is still open.
 
 Do not describe the conversation or narrate who said what. Do not greet, introduce, or explain
@@ -44,6 +47,10 @@ recover them. If the person refers to something you cannot find here, do not rec
 this does not: the notes (note_search), which is where anything they asked to be kept was written down; memory_search,
 which looks at what is remembered across conversations; and nothing else — so if it really is gone, say so plainly and
 ask them to say it again. A guess that reads as a recollection is worse for them than a question.`
+
+// What the summariser is told it is, at the top. Short on purpose: the instruction that matters is
+// the one after the transcript, and two long instructions would compete.
+const compactRole = "You write the briefing that replaces a work transcript."
 
 const compactionOpening = "[%d earlier messages were replaced by the summary below. "
 
@@ -77,32 +84,43 @@ func turnInHand(history []domain.Message) int {
 	return at
 }
 
-// historyBudget is how much conversation one request may carry before it is compacted.
-//
-// The window is in tokens and this file has no tokeniser, so the trigger has to be expressed in
-// characters. The conversion is measured, not assumed: the endpoint reports what the last
-// request cost, and the characters that produced it give the ratio for this conversation — in
-// this language, with these tools. Three is right for English prose and wrong by a factor of
-// two for Chinese, and the cost of getting it wrong is a compaction that never fires while the
-// window fills.
-//
-// A quarter of the window is held back for the answer, which is not counted anywhere else.
-func historyBudget(contextWindow, measuredTokens, measuredChars int) int {
-	if contextWindow <= 0 {
-		return 0
+// charsPerToken is how many characters of this conversation one token has cost, as measured by the
+// endpoint itself on the last request. Three is the fallback for English prose and wrong by a factor
+// of two for Chinese; a measurement outside the range below is not a measurement of this conversation
+// — an endpoint that charges a flat prompt, a reply whose usage was estimated — and trusting it would
+// collapse the budget and compact on every turn.
+func charsPerToken(tokens, chars int) float64 {
+	if tokens <= 0 || chars <= 0 {
+		return 3
 	}
-	charsPerToken := 3.0
-	if measuredTokens > 0 && measuredChars > 0 {
-		measured := float64(measuredChars) / float64(measuredTokens)
-		// A ratio outside this range is not a measurement of this conversation — an endpoint
-		// that charges a flat prompt, a reply whose usage was estimated. Trusting it would make
-		// the budget collapse and compact on every turn.
-		if measured >= 1 && measured <= 6 {
-			charsPerToken = measured
+	measured := float64(chars) / float64(tokens)
+	if measured < 1 || measured > 6 {
+		return 3
+	}
+	return measured
+}
+
+// estimateTokens is what the next request is expected to cost: the last request the endpoint
+// measured, plus what has been written after the message it was measured on.
+//
+// The base is exact and already includes the system prompt and the tool schemas, which is why
+// nothing here adds them: charging the window for a second copy of them would compact early for no
+// reason. The delta is a few messages by construction — one step's worth — so the ratio it is
+// converted with is the conversation's own, measured a moment ago.
+func estimateTokens(history []domain.Message, calibration Calibration, ratio float64) int {
+	if calibration.Tokens <= 0 {
+		// Nothing measured yet: the first request of a conversation. There is no base to add to,
+		// so the whole of what would be sent is estimated — and a conversation one step old is
+		// nowhere near a window.
+		return int(float64(carried(history)) / ratio)
+	}
+	delta := 0
+	for _, message := range history {
+		if message.Seq > calibration.Seq {
+			delta += len([]rune(message.Content))
 		}
 	}
-	target := float64(contextWindow) * 0.75
-	return int(target * charsPerToken)
+	return calibration.Tokens + int(float64(delta)/ratio) + 1
 }
 
 // compact replaces the older part of a conversation with a summary of itself.
@@ -118,21 +136,31 @@ func historyBudget(contextWindow, measuredTokens, measuredChars int) int {
 // which of a hundred results a later question will need.
 func (s *Service) compact(ctx context.Context, conversation *domain.Conversation,
 	client provider.Client) error {
-	measuredTokens, measuredChars, err := s.repo.PromptCalibration(ctx, conversation.ID)
+	calibration, err := s.repo.PromptCalibration(ctx, conversation.ID)
 	if err != nil {
 		return err
 	}
-	budget := historyBudget(conversation.ContextWindow, measuredTokens, measuredChars)
-	if budget <= 0 {
+	if conversation.ContextWindow <= 0 {
 		return nil
 	}
 	history, err := s.repo.MessageHistory(ctx, conversation.ID)
 	if err != nil {
 		return err
 	}
-	if carried(history) <= budget {
+	// The window is in tokens, so the question "does this fit" is asked in tokens. The last request
+	// the endpoint measured is the base — it counts the system prompt, the tool schemas and every
+	// message, which is what the next request will also cost — and only what has been written since
+	// that message is estimated. Estimating the whole transcript instead means converting characters
+	// to tokens for text whose ratio nobody measured, which is how a conversation that fits gets
+	// compacted.
+	ratio := charsPerToken(calibration.Tokens, calibration.Chars)
+	windowTokens := int(float64(conversation.ContextWindow) * 0.75)
+	estimated := estimateTokens(history, calibration, ratio)
+	if estimated <= windowTokens {
 		return nil
 	}
+	// What the cut may keep, in the same characters `carried` counts.
+	budget := int(float64(windowTokens) * ratio)
 
 	// Where the cut goes. Two cases, and the difference is whether the turn in hand can be
 	// sent at all:
@@ -157,11 +185,29 @@ func (s *Service) compact(ctx context.Context, conversation *domain.Conversation
 		return nil
 	}
 
+	// Said out loud because "why did this compact after ten tool calls" is answered by these numbers
+	// and by nothing else: the window the conversation was made with, what the last request cost,
+	// what has arrived since, and the ratio both of those hang on.
+	slog.Info("compacting", "conversation", conversation.ID, "window", conversation.ContextWindow,
+		"measured", calibration.Tokens, "estimated", estimated, "ratio", ratio,
+		"carried", carried(history), "keeping", len(history)-at)
+
 	calls, err := s.repo.ToolCallsByMessage(ctx, conversation.ID)
 	if err != nil {
 		return err
 	}
-	asked := requestMessages(compactInstruction, spokenOnly(history[:at]), calls)
+	// What it reads is the whole of that stretch, tool calls and their results included. A
+	// summariser shown only what the people said is a summariser that cannot report what the work
+	// established: in a conversation that is mostly tools, the prose is a handful of "let me look"
+	// lines, and a summary of those lines is those lines again.
+	//
+	// And it is asked at the end, as the last thing in the request, not in the system slot at the
+	// top. A transcript that ends on an assistant note is a transcript a model continues: told
+	// "summarise the above" before reading it, it answers with the next step of the work — which is
+	// how a summary came back as one line of first person planning. Put after the transcript, the
+	// same words are a question being answered, and there is nothing left to continue.
+	asked := requestMessages(compactRole, history[:at], calls)
+	asked = append(asked, provider.ChatMessage{Role: "user", Content: compactInstruction})
 
 	summary, usage, err := s.summarise(ctx, client, conversation, asked)
 	if err != nil {
@@ -275,17 +321,4 @@ func startOfExchange(history []domain.Message, at int) int {
 		at--
 	}
 	return at
-}
-
-// spokenOnly is the conversation as a person took part in it.
-func spokenOnly(history []domain.Message) []domain.Message {
-	kept := make([]domain.Message, 0, len(history))
-	for _, message := range history {
-		switch message.Role {
-		case domain.RoleReasoning, domain.RoleToolCall, domain.RoleToolResult:
-			continue
-		}
-		kept = append(kept, message)
-	}
-	return kept
 }
