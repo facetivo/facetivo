@@ -876,6 +876,133 @@ select:focus-visible {
   pointer-events: none;
 }
 
+/* A select whose list is long enough that scrolling is not how anybody finds a name in it. The
+   button is the same height and border as a select; the panel is fixed, because the dialog body it
+   hangs in would clip an absolutely positioned one. */
+.combo {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  width: 100%;
+}
+
+.combo-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  height: 2rem;
+  padding: 0 1.75rem 0 0.75rem;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: var(--cui-radii-sm);
+  background: var(--cui-color-background-default);
+  color: var(--cui-color-text-default);
+  font-family: inherit;
+  font-size: 0.875rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.combo-btn:focus-visible,
+.combo-btn[aria-expanded='true'] {
+  border-color: var(--cui-color-stroke-intense);
+  outline: none;
+}
+
+.combo-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.combo-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.combo-placeholder {
+  color: var(--cui-color-text-muted);
+}
+
+.combo .select-caret {
+  right: 0.5rem;
+}
+
+.combo-panel {
+  position: fixed;
+  /* Above the dialog it hangs in, below a toast: the panel belongs to the form, and a notification
+     still has to be able to arrive over it. */
+  z-index: calc(var(--z-overlay) + 1);
+  display: flex;
+  flex-direction: column;
+  max-height: 18rem;
+  padding: 0.375rem;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: var(--cui-radii-sm);
+  background: var(--cui-color-background-default);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+}
+
+.combo-search {
+  height: 1.875rem;
+  margin-bottom: 0.25rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: var(--cui-radii-sm);
+  background: var(--cui-color-background-default);
+  color: var(--cui-color-text-default);
+  font-family: inherit;
+  font-size: 0.8125rem;
+}
+
+.combo-search:focus {
+  border-color: var(--cui-color-stroke-intense);
+  outline: none;
+}
+
+.combo-list {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.combo-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.3125rem 0.5rem;
+  border: 0;
+  border-radius: var(--cui-radii-sm);
+  background: transparent;
+  color: var(--cui-color-text-default);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.combo-option-active {
+  background: var(--cui-color-background-muted, rgba(0, 0, 0, 0.06));
+}
+
+.combo-option-chosen {
+  font-weight: 600;
+}
+
+.combo-option:disabled {
+  color: var(--cui-color-text-muted);
+  cursor: not-allowed;
+}
+
+.combo-empty {
+  margin: 0;
+  padding: 0.5rem;
+  color: var(--cui-color-text-muted);
+  font-size: 0.8125rem;
+}
+
 .form-stack {
   display: flex;
   flex-direction: column;

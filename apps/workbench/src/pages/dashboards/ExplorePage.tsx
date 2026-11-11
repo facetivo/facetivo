@@ -8,7 +8,7 @@ import type { MessageKey } from '@console/i18n/locales'
 import type { PanelUnit } from '../../chart-spec/spec'
 import { useSpace } from '../../state/space'
 import { dashboardDrafts } from '../../state/dashboardDraft'
-import { Button, Field, Input, Modal, Select, Spinner } from '@console/components/ui'
+import { Button, Combobox, Field, Input, Modal, Select, Spinner } from '@console/components/ui'
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -1812,17 +1812,17 @@ export function ExplorePage() {
               out and the answer's columns are named — a panel that asked for a chain would be a
               second way of writing the same thing, with its own rules. */}
           <Field label={t('dashboards.dataset')}>
-            <Select
+            <Combobox
               aria-label={t('dashboards.dataset')}
               value={sourceDraft?.dataset ?? ''}
-              onChange={(event) => patchDraft({ dataset: event.target.value })}
-            >
-              {datasets.map((one) => (
-                <option key={one.slug} value={one.slug}>
-                  {one.name}
-                </option>
-              ))}
-            </Select>
+              onChange={(dataset) => patchDraft({ dataset })}
+              placeholder={t('dashboards.dataset')}
+              options={datasets.map((one) => ({
+                value: one.slug,
+                label: one.name,
+                keywords: one.slug,
+              }))}
+            />
           </Field>
         </div>
         )}

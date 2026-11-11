@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
+  KeyboardEvent as ReactKeyboardEvent,
   ReactNode,
   SelectHTMLAttributes,
 } from 'react'
@@ -105,6 +106,224 @@ export function Select({ invalid, className, children, ...rest }: SelectProps) {
         {children}
       </select>
       <ChevronDownIcon size={14} className="select-caret" />
+    </div>
+  )
+}
+
+export interface ComboboxOption {
+  value: string
+  label: string
+  disabled?: boolean
+  /** What else this option answers to — a slug, an id, a second name. A list of datasets is
+   *  searched by the words in it, and the value is usually not one of them. */
+  keywords?: string
+}
+
+interface ComboboxProps {
+  value: string
+  onChange: (value: string) => void
+  options: ComboboxOption[]
+  id?: string
+  invalid?: boolean
+  disabled?: boolean
+  /** Shown when nothing is chosen yet. */
+  placeholder?: string
+  'aria-label'?: string
+  className?: string
+}
+
+// A list long enough to scroll is a list nobody finds a name in by scrolling. This is the select for
+// those: the same button, and a panel with a filter line and the keyboard. The panel is drawn in a
+// portal against the button's own rectangle, because the place these live — a dialog body that
+// scrolls, a table cell — would clip it otherwise.
+export function Combobox({
+  value,
+  onChange,
+  options,
+  id,
+  invalid,
+  disabled,
+  placeholder,
+  className,
+  'aria-label': ariaLabel,
+}: ComboboxProps) {
+  const { t } = useI18n()
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [cursor, setCursor] = useState(0)
+  const [at, setAt] = useState<{ left: number; width: number; top?: number; bottom?: number }>(
+    { left: 0, width: 0, top: 0 },
+  )
+  const listId = useId()
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  const chosen = options.find((option) => option.value === value)
+  const asked = query.trim().toLowerCase()
+  const shown = asked
+    ? options.filter((option) =>
+        `${option.label} ${option.keywords ?? ''} ${option.value}`.toLowerCase().includes(asked))
+    : options
+
+  // Opening measures the button: the panel is fixed, so where it goes has to be decided at the
+  // moment it is put there rather than by the layout it is leaving.
+  const openPanel = () => {
+    const box = buttonRef.current?.getBoundingClientRect()
+    if (!box) return
+    // Downward, unless the button is near the bottom of the window and there is more room above it:
+    // a panel that opens off the screen has to be scrolled to before it can be read.
+    const below = window.innerHeight - box.bottom
+    setAt(
+      below < 220 && box.top > below
+        ? { left: box.left, width: box.width, bottom: window.innerHeight - box.top + 4 }
+        : { left: box.left, width: box.width, top: box.bottom + 4 },
+    )
+    setQuery('')
+    setCursor(Math.max(0, options.findIndex((option) => option.value === value)))
+    setOpen(true)
+  }
+
+  const close = () => setOpen(false)
+
+  const pick = (option: ComboboxOption) => {
+    if (option.disabled) return
+    onChange(option.value)
+    close()
+    buttonRef.current?.focus()
+  }
+
+  useEffect(() => {
+    if (!open) return
+    inputRef.current?.focus()
+    // A panel anchored to a rectangle is wrong the moment that rectangle moves, and closing is
+    // better than a list floating over what it no longer belongs to. The list's own scrolling is
+    // not that: it is the one place inside the panel where things move.
+    const onMove = (event: Event) => {
+      if (panelRef.current?.contains(event.target as Node)) return
+      close()
+    }
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as Node
+      if (panelRef.current?.contains(target) || buttonRef.current?.contains(target)) return
+      close()
+    }
+    window.addEventListener('resize', onMove)
+    window.addEventListener('scroll', onMove, true)
+    document.addEventListener('mousedown', onDown)
+    return () => {
+      window.removeEventListener('resize', onMove)
+      window.removeEventListener('scroll', onMove, true)
+      document.removeEventListener('mousedown', onDown)
+    }
+  }, [open])
+
+  const step = (by: 1 | -1) => {
+    if (shown.length === 0) return
+    let next = cursor
+    for (let moved = 0; moved < shown.length; moved++) {
+      next = (next + by + shown.length) % shown.length
+      if (!shown[next].disabled) break
+    }
+    setCursor(next)
+  }
+
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      step(1)
+      return
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      step(-1)
+      return
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      const option = shown[cursor]
+      if (option) pick(option)
+      return
+    }
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      event.preventDefault()
+      close()
+      buttonRef.current?.focus()
+    }
+  }
+
+  return (
+    <div className={cn('combo', invalid && 'input-invalid', className)}>
+      <button
+        ref={buttonRef}
+        id={id}
+        type="button"
+        className="combo-btn"
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={ariaLabel}
+        onClick={() => (open ? close() : openPanel())}
+      >
+        <span className={cn('combo-value', !chosen && 'combo-placeholder')}>
+          {chosen?.label ?? placeholder ?? ''}
+        </span>
+        <ChevronDownIcon size={14} className="select-caret" />
+      </button>
+      {open
+        ? createPortal(
+            <div
+              ref={panelRef}
+              className="combo-panel"
+              style={{
+                left: at.left,
+                top: at.top,
+                bottom: at.bottom,
+                width: Math.max(at.width, 180),
+                maxHeight: at.bottom === undefined ? undefined : at.bottom - 12,
+              }}
+            >
+              <input
+                ref={inputRef}
+                className="combo-search"
+                value={query}
+                placeholder={t('common.filterOptions')}
+                aria-label={t('common.filterOptions')}
+                role="combobox"
+                aria-expanded="true"
+                aria-controls={listId}
+                onChange={(event) => {
+                  setQuery(event.target.value)
+                  setCursor(0)
+                }}
+                onKeyDown={onKeyDown}
+              />
+              <div id={listId} role="listbox" className="combo-list">
+                {shown.length === 0 ? (
+                  <p className="combo-empty">{t('common.nothingMatches')}</p>
+                ) : (
+                  shown.map((option, index) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="option"
+                      aria-selected={option.value === value}
+                      disabled={option.disabled}
+                      className={cn('combo-option', index === cursor && 'combo-option-active',
+                        option.value === value && 'combo-option-chosen')}
+                      onMouseEnter={() => setCursor(index)}
+                      onClick={() => pick(option)}
+                    >
+                      {option.label}
+                      {option.value === value ? <CheckIcon size={12} /> : null}
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   )
 }

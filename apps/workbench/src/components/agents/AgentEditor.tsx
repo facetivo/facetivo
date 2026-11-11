@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
+  Combobox,
   Field,
   IconButton,
   Input,
@@ -792,19 +793,19 @@ export default function AgentEditor({
                   </Field>
 
                   <Field label={t('agents.modelId')} htmlFor="ag-model-id" error={errors.modelId}>
-                    <Select
+                    <Combobox
                       id="ag-model-id"
                       value={form.modelId}
                       disabled={readOnly}
                       invalid={Boolean(errors.modelId)}
-                      onChange={(event) => chooseModel(event.target.value)}
-                    >
-                      {models.map((model) => (
-                        <option key={model.id} value={model.id}>
-                          {model.displayName || model.id}
-                        </option>
-                      ))}
-                    </Select>
+                      placeholder={t('agents.modelId')}
+                      onChange={chooseModel}
+                      options={models.map((model) => ({
+                        value: model.id,
+                        label: model.displayName || model.id,
+                        keywords: model.id,
+                      }))}
+                    />
                   </Field>
 
                   {contextOptions.length > 0 ? (

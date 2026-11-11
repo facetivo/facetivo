@@ -1,5 +1,5 @@
 import { PlusIcon } from '@console/components/icons'
-import { Button, Field, IconButton, Input, Modal, Select, Tabs, Toggle } from '@console/components/ui'
+import { Button, Combobox, Field, IconButton, Input, Modal, Select, Tabs, Toggle } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { DatasetImportSection, mergeColumns } from './DatasetPort'
 import { expressionProblem, nameProblem, slugProblem, timeProblem } from '../../lib/validation'
@@ -563,18 +563,15 @@ export function DatasetEditor({
                     picker here would be a second, quieter answer to the same question. */}
                 <Field label={t('datasets.group')} htmlFor="dataset-group" hint={t('datasets.groupHint')}>
                   {homeProp === undefined ? (
-                    <Select
+                    <Combobox
                       id="dataset-group"
                       value={group}
-                      onChange={(event) => setGroup(event.target.value)}
-                    >
-                      <option value="">{t('datasets.groupNone')}</option>
-                      {groups.map((one) => (
-                        <option key={one.id} value={one.id}>
-                          {one.name}
-                        </option>
-                      ))}
-                    </Select>
+                      onChange={setGroup}
+                      options={[
+                        { value: '', label: t('datasets.groupNone') },
+                        ...groups.map((one) => ({ value: one.id, label: one.name })),
+                      ]}
+                    />
                   ) : (
                     <p>{groups.find((one) => one.id === group)?.name ?? t('datasets.groupOwn')}</p>
                   )}
@@ -661,27 +658,28 @@ export function DatasetEditor({
                   </Field>
                   <Field label={t('datasets.table')} htmlFor="dataset-table" error={fields.table}>
                     {tablesInSchema.length ? (
-                      <Select
+                      <Combobox
                         id="dataset-table"
                         value={table}
                         invalid={Boolean(fields.table)}
-                        onChange={(event) => {
-                          const picked = tablesInSchema.find((entry) => entry.name === event.target.value)
+                        placeholder={t('datasets.tableDefault')}
+                        onChange={(next) => {
+                          const picked = tablesInSchema.find((entry) => entry.name === next)
                           if (!picked) return
                           setSchema(picked.schema)
                           setTable(picked.name)
                         }}
-                      >
-                        <option value="">{t('datasets.tableDefault')}</option>
-                        {table && !tablesInSchema.some((entry) => entry.name === table) ? (
-                          <option value={table}>{table}</option>
-                        ) : null}
-                        {tablesInSchema.map((entry) => (
-                          <option key={`${entry.schema}.${entry.name}`} value={entry.name}>
-                            {schema ? entry.name : `${entry.schema}.${entry.name}`}
-                          </option>
-                        ))}
-                      </Select>
+                        options={[
+                          ...(table && !tablesInSchema.some((entry) => entry.name === table)
+                            ? [{ value: table, label: table }]
+                            : []),
+                          ...tablesInSchema.map((entry) => ({
+                            value: entry.name,
+                            label: schema ? entry.name : `${entry.schema}.${entry.name}`,
+                            keywords: entry.schema,
+                          })),
+                        ]}
+                      />
                     ) : (
                       <Input
                         id="dataset-table"

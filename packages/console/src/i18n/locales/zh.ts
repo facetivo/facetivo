@@ -10,6 +10,8 @@ export const zh: Record<MessageKey, string> = {
   'common.generate': '生成',
   'common.clear': '清除',
   'common.clearFilters': '清除筛选',
+  'common.filterOptions': '输入以筛选…',
+  'common.nothingMatches': '没有匹配项',
   'common.all': '全部',
   'common.builtin': '内置',
   'common.custom': '自定义',

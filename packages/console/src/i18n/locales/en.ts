@@ -14,6 +14,8 @@ export const en = {
   'common.generate': 'Generate',
   'common.clear': 'Clear',
   'common.clearFilters': 'Clear filters',
+  'common.filterOptions': 'Filter…',
+  'common.nothingMatches': 'Nothing matches',
   'common.all': 'All',
   'common.builtin': 'Built-in',
   'common.custom': 'Custom',

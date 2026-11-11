@@ -3,6 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import {
   Button,
   Card,
+  Combobox,
   EmptyState,
   Field,
   IconButton,
@@ -166,24 +167,25 @@ export function ProvidersPage() {
               htmlFor="title-model"
               error={titleFields.modelId}
             >
-              <Select
+              <Combobox
                 id="title-model"
                 value={titleModelId}
                 disabled={
                   !titleProvider || titleQuery.isPending || !can('platform:settings:update')
                 }
-                onChange={(event) => {
-                  setTitleModelId(event.target.value)
+                onChange={(next) => {
+                  setTitleModelId(next)
                   setTitleSaved(false)
                 }}
-              >
-                <option value="">—</option>
-                {titleModels.map((model) => (
-                  <option key={model.id} value={model.id}>
-                    {model.displayName || model.id}
-                  </option>
-                ))}
-              </Select>
+                options={[
+                  { value: '', label: '—' },
+                  ...titleModels.map((model) => ({
+                    value: model.id,
+                    label: model.displayName || model.id,
+                    keywords: model.id,
+                  })),
+                ]}
+              />
             </Field>
           </div>
 
