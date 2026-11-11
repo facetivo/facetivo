@@ -10,6 +10,7 @@
 // somebody made, not something a layout algorithm should guess.
 
 import { parse as parseYaml } from 'yaml'
+import { parseReport, type PanelReport } from '@console/lib/report'
 import type { Localized } from './text'
 
 export type ChartKind =
@@ -94,7 +95,7 @@ export interface ChartSlots {
 export const SLOTS: Record<ChartKind, ChartSlots> = {
   table: { x: false, path: false, split: false, series: 0, stack: false },
   number: { x: false, path: false, split: false, series: 0, stack: false },
-  line: { x: true, path: false, split: false, series: 'many', stack: false },
+  line: { x: true, path: false, split: true, series: 'many', stack: false },
   bar: { x: true, path: false, split: true, series: 'many', stack: true },
   // An area is a line with the space under it filled, so it reads the same slots.
   area: { x: true, path: false, split: true, series: 'many', stack: true },
@@ -171,6 +172,7 @@ export interface ChartPanel {
   labels?: Record<string, Localized>
   /** How this panel writes its numbers down. Absent is plain, unscaled, two decimals. */
   format?: PanelFormat
+  report?: PanelReport
   /**
    * What the panel is called. A reply has a title already — the sentence above the fence — so
    * this is left out there; a dashboard panel has nothing above it, so this is its name.
@@ -284,6 +286,9 @@ function parsePanel(
   const format = readFormat(value.format, where)
   if ('problem' in format) return { problem: format.problem }
 
+  const report = parseReport(value.report)
+  if (report.problem) return { problem: `${where}${report.problem}` }
+
   const title = readTitle(value.title, where)
   if ('problem' in title) return { problem: title.problem }
 
@@ -299,6 +304,7 @@ function parsePanel(
       viz: viz.viz,
       labels: labels.labels,
       format: format.format,
+      report: report.report,
       title: title.text,
       span: span.span,
       defaultLocale: locale.locale,
@@ -362,7 +368,7 @@ function readViz(value: unknown, where: string): { viz: ChartViz } | { problem: 
     return { problem: `${where}a ${chart} needs \`viz.x\`: which key names a row` }
   }
   // A split cuts one number by a dimension; two numbers cut the same way is two pictures.
-  if (split.name && numbers && numbers.length > 1) {
+  if (split.name && numbers && numbers.length > 1 && chart !== 'pivot') {
     return { problem: `${where}a split bar draws one number: \`viz.split\` and one \`series\`` }
   }
   if (rule.path && !path.list) {
