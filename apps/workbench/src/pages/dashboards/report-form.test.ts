@@ -21,4 +21,11 @@ const freshQuestion = buildQuestion(fresh) as { select: { key: string }[] }
 equal(freshQuestion.select.map((one) => one.key), ['day', 'sum_spend', 'sum_installs'], 'query still selects helpers')
 const changed = { ...reopened, report: { preset: 'generic' as const, metrics: { ...report.metrics, installs: { kind: 'install' as const, source: 'sum_installs' } } } }
 equal(figure(changed).series?.map((one) => one.key), ['cpi', 'installs'], 'metric configuration changes drawing')
+const declaredTable: DashboardPanel = { ...panel, viz: { kind: 'table' }, question: {
+  select: [{ key: 'day', expr: { kind: 'column', name: 'day' } }, { key: 'spend', expr: { kind: 'column', name: 'spend' } }, { key: 'installs', expr: { kind: 'column', name: 'installs' } }], group: [1],
+} }
+const tableForm = readPanelForm(declaredTable)
+equal(tableForm.rows, ['day'], 'table dimensions come from group positions')
+equal(tableForm.measures, ['spend', 'installs'], 'declared measures do not become table dimensions')
+equal(buildQuestion(tableForm), declaredTable.question, 'declared table query survives editing')
 console.log('Report derived-metric edit and new-panel regressions passed')

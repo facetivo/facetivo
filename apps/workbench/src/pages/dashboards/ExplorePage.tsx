@@ -521,7 +521,7 @@ export function ExplorePage() {
     [form],
   )
   // A scatter reads two columns, not two numbers: it is ready only when both are there.
-  const needsAxes = form?.kind !== 'number' && form?.kind !== 'gauge'
+  const needsAxes = form?.kind !== 'number' && form?.kind !== 'gauge' && form?.kind !== 'table'
   const ready =
     form !== null &&
     (form.mode === 'sql'

@@ -453,6 +453,7 @@ function retainReportDrawing(form: PanelForm, panel: DashboardPanel): PanelForm 
 
 interface StoredQuestion {
   select?: { expr?: { name?: string; from?: string }; key?: string }[]
+  group?: number[]
   joins?: {
     as?: string
     kind?: string
@@ -486,13 +487,14 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
   }
   const question = panel.question as StoredQuestion
   const select = question.select ?? []
-  // A drawing names its axis; a table names nothing, and its rows are the selections that do not
-  // aggregate. Reading only `viz.x` left a table with no rows at all, which made the editor think
-  // the panel was incomplete and kept Apply disabled.
-  const ungrouped = (select as { key?: string; expr?: { fn?: string; name?: string } }[])
-    .filter((one) => !one.expr?.fn)
-    .map((one) => one.key ?? one.expr?.name ?? '')
-    .filter((one) => one !== '')
+  // A table has no axis. Its question's group positions identify dimensions even when declared
+  // measures use column expressions rather than aggregation calls.
+  const ungrouped = Array.isArray(question.group)
+    ? question.group.map((position) => select[position - 1]?.key ?? select[position - 1]?.expr?.name ?? '').filter(Boolean)
+    : (select as { key?: string; expr?: { fn?: string; name?: string } }[])
+      .filter((one) => !one.expr?.fn)
+      .map((one) => one.key ?? one.expr?.name ?? '')
+      .filter((one) => one !== '')
   // A number panel has no axis, so every selection in one is a measure. Anything else starts with
   // the dimension that names its rows.
   // A single number with no levels has nothing but measures in it; a number computed over a
