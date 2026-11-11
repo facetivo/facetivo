@@ -55,6 +55,63 @@ func (s *SourceService) Query(ctx context.Context, actor *domain.User, conversat
 	})
 }
 
+// What a statement may cost when somebody is debugging: small on purpose. A workbench answer is
+// read on screen and thrown away, and a fifty-row look at a table is what a person asked for — the
+// ceiling exists for the statement that turned out to be a full scan.
+const (
+	debugRows    = 200
+	debugMaxRows = 2000
+	debugTimeout = 30 * time.Second
+)
+
+// DebugSQLInput is one statement from the SQL workbench.
+type DebugSQLInput struct {
+	Statement string `json:"statement"`
+	// MaxRows is how many rows the reader wants; zero is the default above.
+	MaxRows int `json:"maxRows"`
+}
+
+// DebugSQL runs one statement the way it was written, against a connection somebody is debugging.
+//
+// Two doors, and both have to open. RBAC says whether this person may run a statement on a
+// connection at all; the connection's grants say whether this particular one is theirs to reach —
+// a restricted connection with no row naming them is closed, which is what restricted means. The
+// workbench is a console tool: nothing in the workbench offers it, and a reader there has no way to
+// ask for a statement of their own.
+//
+// The statement is recorded before it runs, like every other one — see execute.
+func (s *SourceService) DebugSQL(ctx context.Context, actor *domain.User, dataSourceID string,
+	in DebugSQLInput) (*domain.QueryResult, error) {
+	if actor == nil {
+		return nil, httpx.ErrForbidden
+	}
+	if err := authorization.Require(ctx, s.authz, actor, domain.PermDataSourcesQuery); err != nil {
+		return nil, err
+	}
+	statement := strings.TrimSpace(in.Statement)
+	if statement == "" {
+		return nil, httpx.ValidationError(map[string]string{"statement": "A statement is required."})
+	}
+	item, err := s.Get(ctx, dataSourceID)
+	if err != nil {
+		return nil, err
+	}
+	// The connection's own door, so a restricted one owes a grant for this person.
+	item, db, err := s.openFor(ctx, personOf(actor), item, true)
+	if err != nil {
+		return nil, err
+	}
+	rows := in.MaxRows
+	if rows <= 0 {
+		rows = debugRows
+	}
+	if rows > debugMaxRows {
+		rows = debugMaxRows
+	}
+	return s.execute(ctx, actor, "", sourceUser, item, db, statement,
+		datasource.Limits{MaxRows: rows, Timeout: debugTimeout})
+}
+
 // Only the checked plan can enter the dataset execution path; arbitrary SQL must use Query.
 func (s *SourceService) queryChecked(ctx context.Context, actor *domain.User,
 	plan *askedQuestion) (*domain.QueryResult, error) {
@@ -283,6 +340,15 @@ func (s *SourceService) openConnection(ctx context.Context, who principal,
 		}
 		return nil, nil, err
 	}
+	return s.openFor(ctx, who, item, granted)
+}
+
+// openFor is the second half of openConnection, for a caller that already has the row: the SQL
+// workbench names a connection by id, and reading it again by slug would be a second lookup of a
+// decision already made. It is also the only place that decides a connection may be opened at all —
+// switched on, and, when the connection is restricted, that this side has a grant for it.
+func (s *SourceService) openFor(ctx context.Context, who principal, item *domain.DataSource,
+	granted bool) (*domain.DataSource, *sql.DB, error) {
 	if !item.Enabled {
 		return nil, nil, httpx.NewError(409, "datasource_disabled",
 			fmt.Sprintf("data source %q is turned off", item.Slug))
@@ -391,9 +457,13 @@ func (s *SourceService) executeFor(ctx context.Context, actor *domain.User, conv
 		"elapsed_ms", elapsed.Milliseconds())
 
 	return &domain.QueryResult{
-		QueryID:    record.ID,
+		// The id a record gets when it is written, not the one it had before: the caller's copy is
+		// built here, so a result naming an empty id points at nothing in the trail.
+		QueryID:    recorded.ID,
 		ComputedAt: start.UTC(),
 		Cached:     false,
+		SQL:        statement,
+		Source:     source,
 		Columns:    result.Columns,
 		Rows:       result.Rows,
 		RowCount:   len(result.Rows),

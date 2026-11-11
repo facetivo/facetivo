@@ -289,6 +289,14 @@ export const StopIcon = (props: IconProps) => (
   </Svg>
 )
 
+// A statement somebody is about to run: an outline, not a filled triangle, because it sits beside
+// other outline actions rather than standing on its own.
+export const PlayIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M8 5.5v13l10.5-6.5z" />
+  </Svg>
+)
+
 export const CopyIcon = (props: IconProps) => (
   <Svg {...props}>
     <rect x="9" y="9" width="12" height="12" rx="2" />

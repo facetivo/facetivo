@@ -8,7 +8,7 @@ import {
   Pagination,
   Spinner,
 } from '@console/components/ui'
-import { PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
+import { PlayIcon, PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n/locales'
 import { api } from '@console/lib/api'
@@ -16,6 +16,7 @@ import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import type { DataSource } from '@console/types'
 import { DataSourceDialog } from '../components/datasource/DataSourceDialog'
+import { SqlWorkbench } from '../components/datasource/SqlWorkbench'
 
 const PAGE_SIZE = 20
 
@@ -31,6 +32,9 @@ export function DataSourcesPage() {
   const [creating, setCreating] = useState(false)
   const [editTarget, setEditTarget] = useState<DataSource | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<DataSource | null>(null)
+  // The connection whose statement box is open. Not a dialog over a row: a workbench is a place to
+  // stay while a statement is rewritten, and a dialog would be dismissed by the first stray click.
+  const [sqlTarget, setSqlTarget] = useState<DataSource | null>(null)
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -167,6 +171,17 @@ export function DataSourcesPage() {
                 <span className="access-row-meta" title={t('datasource.username')}>
                   {source.username}
                 </span>
+                {can('data:datasources:query') ? (
+                  <IconButton
+                    label={`${t('datasources.sqlAction')} · ${source.name}`}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      setSqlTarget(source)
+                    }}
+                  >
+                    <PlayIcon size={14} />
+                  </IconButton>
+                ) : null}
                 {can('data:datasources:delete') ? (
                   <IconButton
                     label={`${t('common.delete')} ${source.name}`}
@@ -201,6 +216,8 @@ export function DataSourcesPage() {
           setDeleteTarget(target)
         }}
       />
+
+      <SqlWorkbench source={sqlTarget} onClose={() => setSqlTarget(null)} />
 
       <Modal
         open={Boolean(deleteTarget)}

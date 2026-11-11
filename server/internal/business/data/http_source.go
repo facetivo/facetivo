@@ -61,6 +61,23 @@ func (h *Handler) ListDataSourceTables(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+// DebugSQL runs one statement from the console's SQL workbench. The body is the statement and,
+// optionally, how many rows to read; everything that decides whether it may run is in the service.
+func (h *Handler) DebugSQL(w http.ResponseWriter, r *http.Request) {
+	var body DebugSQLInput
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	result, err := h.sources.DebugSQL(r.Context(), httpx.Actor(r.Context()),
+		r.PathValue("dataSourceID"), body)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"result": result})
+}
+
 func (h *Handler) CreateDataSource(w http.ResponseWriter, r *http.Request) {
 	var body CreateDataSourceInput
 	if err := httpx.DecodeJSON(r, &body); err != nil {

@@ -191,6 +191,8 @@ interface OverlayProps {
   description?: string
   children: ReactNode
   footer?: ReactNode
+  /** A drawer for work rather than for a form: wide enough to read a table in. */
+  wide?: boolean
 }
 
 // Dialog widths are a scale rather than a number per dialog: what a dialog says it is, not what
@@ -237,14 +239,14 @@ export function Modal({
   )
 }
 
-export function Drawer({ open, onClose, title, description, children, footer }: OverlayProps) {
+export function Drawer({ open, onClose, title, description, children, footer, wide }: OverlayProps) {
   const { t } = useI18n()
   useDismiss(open, onClose)
   if (!open) return null
   return (
     <div className="overlay overlay-side" role="presentation" onMouseDown={onClose}>
       <aside
-        className="drawer"
+        className={wide ? 'drawer drawer-wide' : 'drawer'}
         role="dialog"
         aria-modal="true"
         aria-label={title}

@@ -457,6 +457,14 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  // The SQL workbench. A statement goes to the connection as it was written, for somebody working out
+  // what a query should say — the console's tool, not the workbench's: nothing there offers it.
+  debugDataSource: (id: string, payload: { statement: string; maxRows?: number }) =>
+    request<{ result: DatasetAnswer }>(`/datasources/${encodeURIComponent(id)}/query`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   deleteDataSource: (id: string, version: number) =>
     request<void>(`/datasources/${id}${toQuery({ version })}`, { method: 'DELETE' }),
 

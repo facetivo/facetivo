@@ -1,19 +1,5 @@
-import Editor, { loader } from '@monaco-editor/react'
-import * as monaco from 'monaco-editor/editor/editor.api'
-import 'monaco-editor/basic-languages/monaco.contribution'
-import EditorWorker from 'monaco-editor/editor/editor.worker?worker'
-
-// The editor is bundled rather than fetched: this console runs where the network is not a given, and
-// a CDN request is the one thing on the page that would need it.
-loader.config({ monaco })
-
-// Highlighting YAML needs no language service, so the plain worker is the only one.
-self.MonacoEnvironment = { getWorker: () => new EditorWorker() }
-
-// The console has one theme; reading it here rather than taking it as a prop is what keeps this file
-// from standing between two packages that already disagree about who owns it.
-const currentTheme = () =>
-  document.documentElement.dataset.theme === 'dark' ? 'vs-dark' : 'light'
+import Editor from '@monaco-editor/react'
+import { currentTheme } from '../editor/monacoSetup'
 
 export default function MonacoYaml({
   value,
