@@ -2033,6 +2033,14 @@ body {
   font-size: var(--conversation-font-size);
 }
 
+/* A window with room gets a wider column — and the composer widens with it, because it is the same
+   column. */
+@media (min-width: 1280px) {
+  .wb-conversation {
+    --thread-max-width: 56rem;
+  }
+}
+
 .wb-conversation,
 .wb-conversation .wb-composer-band {
   background: rgb(var(--surface-transcript));
@@ -2206,10 +2214,11 @@ body {
   }
 }
 
-@media (min-width: 1280px) {
-  .wb-thread {
-    max-width: calc(var(--thread-max-width) + var(--wb-gutter-wide) * 2);
-  }
+/* The column is the width of the words in it; the gutters are what keeps them off the edges. Both
+   belong to the column at every width, so the composer below can be exactly as wide as the text it
+   is talking about. */
+.wb-thread {
+  max-width: calc(var(--thread-max-width) + var(--wb-gutter-wide) * 2);
 }
 
 .wb-aui-message[data-compact] {
@@ -2674,12 +2683,8 @@ body {
   border-radius: var(--theme-large-surface-radius);
   background: rgb(var(--surface-composer));
   overflow: hidden;
-}
-
-@media (min-width: 1280px) {
-  .wb-composer {
-    max-width: 56rem;
-  }
+  /* The box you type in is the width of the column you read: one edge, not two. */
+  max-width: var(--thread-max-width);
 }
 
 /* The grip sits on the box's top edge, above the text. */
