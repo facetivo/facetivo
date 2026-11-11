@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	_ "time/tzdata"
@@ -118,7 +119,13 @@ func whereAndHaving(panel domain.DashboardPanel, given []panelCondition,
 			continue
 		}
 		seen[field] = true
-		clause, ok := comparison(field, one.Op, one.Values, decl, panel.TimeZone)
+		op := one.Op
+		// A span that moves is its own lower bound: "the last seven days" is `created_at >= now-7d`,
+		// and the dialect writes the right-hand side as an interval from now.
+		if op == "last" {
+			op = domain.OpGte
+		}
+		clause, ok := comparison(field, op, one.Values, decl, panel.TimeZone)
 		if !ok {
 			continue
 		}
@@ -142,10 +149,29 @@ func comparison(field, op string, values []string, decl *domain.Dataset, panelZo
 		return "", false
 	}
 	literal := func(value string) (string, bool) {
+		// A boundary that moves stays a step back from now: `created_at >= date_sub('day', 7, now())`.
+		// Working out the instant and writing that instead is the same question with a different
+		// text every minute — and an answer is cached against the statement it was asked with, so
+		// the panel would never hit its own cache.
+		if unit, count, ok := movedBy(value); ok {
+			return "date_sub('" + unit + "', " + strconv.Itoa(count) + ", now())", true
+		}
 		return written.Literal(column.DataType, inPanelZone(value, column, panelZone))
 	}
 	left := written.Quote(column.Name)
 	switch op {
+	case "range":
+		// One word for the pair, because that is what was asked for: `between` reads as the span it
+		// is, and every engine this build writes spells it the same way.
+		low, ok := literal(values[0])
+		if !ok || len(values) < 2 {
+			return "", false
+		}
+		high, ok := literal(values[1])
+		if !ok {
+			return "", false
+		}
+		return left + " BETWEEN " + low + " AND " + high, true
 	case "", domain.OpEq, domain.OpIn:
 		if len(values) > 1 {
 			constants := make([]string, 0, len(values))
@@ -306,4 +332,23 @@ func inPanelZone(value string, column domain.DatasetColumn, panelZone string) st
 		return value
 	}
 	return moment.In(to).Format("2006-01-02 15:04:05")
+}
+
+// movedBy reads `now-7d` — the spans a condition offers — as a step back from now: a unit the
+// compiler knows, and how many of it. Anything else is a date somebody typed and not a step at all.
+func movedBy(value string) (string, int, bool) {
+	spec, found := strings.CutPrefix(strings.TrimSpace(value), "now-")
+	if !found || len(spec) < 2 {
+		return "", 0, false
+	}
+	units := map[byte]string{'h': "hour", 'd': "day", 'w': "week", 'm': "month"}
+	unit, ok := units[spec[len(spec)-1]]
+	if !ok {
+		return "", 0, false
+	}
+	count, err := strconv.Atoi(spec[:len(spec)-1])
+	if err != nil || count <= 0 || count > 10000 {
+		return "", 0, false
+	}
+	return unit, count, true
 }

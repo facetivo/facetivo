@@ -43,6 +43,23 @@ export interface Space {
 
 const SpaceContext = createContext<Space | null>(null)
 
+/**
+ * The space something filed under a group belongs to: the group's own, or the person's when it was
+ * filed under none. `me` is a key the address understands, not a missing value.
+ */
+export const spaceKeyOf = (groupId?: string | null) => groupId || PERSONAL_SPACE
+
+/**
+ * An address inside a space named by its key.
+ *
+ * For a link that is about somewhere else: a thread with an agent lives in the agent's space, not in
+ * the one the link happened to be opened from, and building it from `useSpace()` would land on a page
+ * whose list does not hold it.
+ */
+export function spaceHref(key: string, path = ''): string {
+  return `/s/${spaceKeyOf(key)}${path === '' || path === '/' ? '' : path}`
+}
+
 export function useSpace(): Space {
   const value = useContext(SpaceContext)
   if (!value) throw new Error('useSpace must be used inside a space')
@@ -82,7 +99,7 @@ export function SpaceProvider({ children }: { children: ReactNode }) {
       groups,
       missing,
       homeKey: key === PERSONAL_SPACE ? '' : key,
-      href: (path = '') => `/s/${key}${path === '' || path === '/' ? '' : path}`,
+      href: (path = '') => spaceHref(key, path),
       is: (other) => other === key,
     }),
     [key, group, groups, missing],

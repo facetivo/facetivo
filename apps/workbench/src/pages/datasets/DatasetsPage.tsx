@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
-import { Button, EmptyState, Field, Modal, Spinner, Tabs } from '@console/components/ui'
+import { Button, EmptyState, Field, Modal, Select, Spinner, Tabs } from '@console/components/ui'
 import type { Dataset } from '@console/types'
 import { SearchIcon } from '@console/components/icons'
 import { DatasetEditor } from '@console/components/dataset/DatasetEditor'
@@ -49,15 +49,27 @@ export function DatasetsPage() {
   // The catalogue is read by scrolling it. The word in its filter goes to the server with the page:
   // a search over the rows that happen to have arrived is a search that hides the rest.
   const [query, setQuery] = useState('')
+  // Which datasource the catalogue is showing. The filter goes to the server with the page, for the
+  // same reason the search does: a list read by scrolling cannot be filtered by what has arrived.
+  const [sourceId, setSourceId] = useState('')
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(filter.trim()), 240)
     return () => window.clearTimeout(timer)
   }, [filter])
   const listQuery = useInfiniteQuery({
-    queryKey: ['datasets', query],
-    queryFn: ({ pageParam }) => api.listDatasets({ q: query, page: pageParam, pageSize: PAGE_SIZE }),
+    queryKey: ['datasets', sourceId, query],
+    queryFn: ({ pageParam }) =>
+      api.listDatasets({
+        q: query,
+        dataSourceId: sourceId || undefined,
+        page: pageParam,
+        pageSize: PAGE_SIZE,
+      }),
     initialPageParam: 1,
     getNextPageParam: nextPage,
+    // Narrowing the list is not a new page: keeping what is on screen while the next answer arrives
+    // is the difference between a list that filters and a list that blinks.
+    placeholderData: keepPreviousData,
   })
   const loaded = useLoaded(listQuery.data)
 
@@ -76,6 +88,10 @@ export function DatasetsPage() {
       shared: loaded.filter((one) => (one.groupId ?? '') !== homeKey && reaches(one)),
     }
   }, [loaded, homeKey, space.personal])
+
+  // A search and a datasource are the same kind of thing: a narrowing of the catalogue, so "nothing
+  // matched" is said about both rather than about the search alone.
+  const narrowed = query !== '' || sourceId !== ''
 
   const open = [...filed, ...shared].find((one) => one.id === openID) ?? null
   // Ownership does not bypass edit capabilities; deletion keeps the existing own/group/delete rules.
@@ -101,35 +117,36 @@ export function DatasetsPage() {
     setOpenID(null)
   }, [managing, openID, detail])
 
+  // One dataset, one line, and the same fields in the same place on every line: a catalogue is read
+  // by running the eye down a column, which a card with three pills in it does not allow. Only what
+  // differs between rows is drawn — a table is a table, and read-only is what this whole page is, so
+  // saying either on every row is noise that hides the one row that is not.
   const rows = (list: Dataset[]) => (
-    <div className="access-list">
+    <div className="wb-dataset-list">
       {list.map((dataset) => (
-        <div className="access-row" key={dataset.id}>
-          <button type="button" className="access-row-main" onClick={() => setOpenID(dataset.id)}>
-            <span className="access-row-name">
-              {dataset.name}
-              <span className="access-chip">
-                {dataset.kind === 'virtual'
-                  ? t('datasets.kindVirtual')
-                  : t('datasets.kindPhysical')}
-              </span>
-              {dataset.restricted ? (
-                <span className="access-chip">{t('datasets.tabAccess')}</span>
-              ) : null}
-              {canEdit ? null : (
-                <span className="access-chip">{t('datasets.readOnly')}</span>
-              )}
-            </span>
-            <span className="access-row-meta">
-              {dataset.dataSourceName}
-              {' · '}
-              {dataset.columnCount} {t('datasets.columns')}
-              {' · '}
-              {dataset.measureCount} {t('datasets.measures')}
-            </span>
-          </button>
-          <span className="access-row-meta">{dataset.slug}</span>
-        </div>
+        <button
+          type="button"
+          className="wb-dataset-row"
+          key={dataset.id}
+          onClick={() => setOpenID(dataset.id)}
+        >
+          <span className="wb-dataset-name">
+            {dataset.name}
+            {dataset.kind === 'virtual' ? (
+              <span className="wb-dataset-tag">{t('datasets.kindVirtual')}</span>
+            ) : null}
+            {dataset.restricted ? (
+              <span className="wb-dataset-tag">{t('datasets.tabAccess')}</span>
+            ) : null}
+          </span>
+          <span className="wb-dataset-source">{dataset.dataSourceName}</span>
+          <span className="wb-dataset-count">
+            {dataset.columnCount} {t('datasets.columns')}
+          </span>
+          <span className="wb-dataset-count">
+            {dataset.measureCount} {t('datasets.measures')}
+          </span>
+        </button>
       ))}
     </div>
   )
@@ -138,8 +155,23 @@ export function DatasetsPage() {
     <main className="wb-main">
       <PageHead
         action={
-          <>
-            {/* The catalogue's filter shares the page's title row. */}
+          <div className="wb-band-tools">
+            {/* One datasource is not a choice: the switch only appears when there is something to
+                switch between. */}
+            {(sourcesQuery.data?.items.length ?? 0) > 1 ? (
+              <Select
+                aria-label={t('datasets.dataSource')}
+                value={sourceId}
+                onChange={(event) => setSourceId(event.target.value)}
+              >
+                <option value="">{t('datasets.allSources')}</option>
+                {(sourcesQuery.data?.items ?? []).map((one) => (
+                  <option key={one.id} value={one.id}>
+                    {one.name}
+                  </option>
+                ))}
+              </Select>
+            ) : null}
             <label className="wb-band-search">
               <SearchIcon size={14} />
               <input
@@ -149,7 +181,7 @@ export function DatasetsPage() {
                 onChange={(event) => setFilter(event.target.value)}
               />
             </label>
-          </>
+          </div>
         }
       >
         <h1 className="wb-page-title">{t('nav.datasets')}</h1>
@@ -163,9 +195,9 @@ export function DatasetsPage() {
           </div>
         ) : filed.length === 0 && shared.length === 0 ? (
           <EmptyState
-            title={t(filter.trim() ? 'datasets.emptyFiltered' : 'datasets.workbenchEmptyTitle')}
+            title={t(narrowed ? 'datasets.emptyFiltered' : 'datasets.workbenchEmptyTitle')}
             description={
-              filter.trim()
+              narrowed
                 ? t('datasets.emptyFilteredHint')
                 : t('datasets.workbenchEmptyDescription')
             }

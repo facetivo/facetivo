@@ -78,3 +78,47 @@ func TestPanelZoneReachesConditions(t *testing.T) {
 		t.Fatalf("the boundary did not move: %v", where)
 	}
 }
+
+// A boundary that moves stays a step back from now inside the statement, and says the same thing
+// every time it is written. The answer is cached against the statement, so a boundary worked out
+// into a timestamp would be a different question every minute — a cache that never hits.
+func TestAMovingBoundaryStaysTheSameWords(t *testing.T) {
+	decl := &domain.Dataset{Slug: "orders", SourceEngine: string(datasource.PostgreSQL),
+		Columns: []domain.DatasetColumn{zonedColumn(datasource.TypeDateTime)}}
+	cases := []struct{ span, want string }{
+		{`now-1h`, `"ordered_on" >= date_sub('hour', 1, now())`},
+		{`now-24h`, `"ordered_on" >= date_sub('hour', 24, now())`},
+		{`now-7d`, `"ordered_on" >= date_sub('day', 7, now())`},
+		{`now-4w`, `"ordered_on" >= date_sub('week', 4, now())`},
+		{`now-3m`, `"ordered_on" >= date_sub('month', 3, now())`},
+		{`now-12m`, `"ordered_on" >= date_sub('month', 12, now())`},
+	}
+	for _, one := range cases {
+		panel := domain.DashboardPanel{Filters: []domain.DashboardPanelFilter{
+			{Field: "ordered_on", Op: "last", Values: []string{one.span}},
+		}}
+		where, _ := whereAndHaving(panel, nil, decl, map[string]bool{})
+		if len(where) != 1 || where[0] != one.want {
+			t.Fatalf("%s: wrote %v", one.span, where)
+		}
+		// The same panel again, a moment later: the statement has to be the same one.
+		again, _ := whereAndHaving(panel, nil, decl, map[string]bool{})
+		if len(again) != 1 || again[0] != where[0] {
+			t.Fatalf("%s: the same panel wrote %v and then %v", one.span, where, again)
+		}
+	}
+}
+
+// A span nobody offered, and a date somebody typed, are not steps back from now.
+func TestOnlyASpanIsAStepBack(t *testing.T) {
+	for _, one := range []string{"2026-11-03", "now-", "now-7y", "now-0d", "someday"} {
+		if unit, count, ok := movedBy(one); ok {
+			t.Fatalf("%q was read as %d %s back", one, count, unit)
+		}
+	}
+	for one, want := range map[string]string{"now-7d": "day", "now-4w": "week", "now-12m": "month"} {
+		if unit, _, ok := movedBy(one); !ok || unit != want {
+			t.Fatalf("%q was read as %q", one, unit)
+		}
+	}
+}

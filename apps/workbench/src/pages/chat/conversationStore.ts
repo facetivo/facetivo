@@ -4,6 +4,7 @@ import type {
   ChatMessage, ConversationSnapshot, ConversationEvent, ConversationTurn, ConversationTool, PendingQuestion,
 } from '@console/types'
 import { subscribeConversation, type ConnectionStatus } from '../../stream'
+import { spaceKeyOf } from '../../state/space'
 
 export interface PendingSubmission {
   clientMessageId: string
@@ -81,7 +82,7 @@ export function answerBlock({ question, turn, connection, busy = false, stopping
   return busy ? 'busy' : null
 }
 
-export const conversationSpaceKey = (groupId?: string) => groupId || 'me'
+export const conversationSpaceKey = spaceKeyOf
 
 function latestTurn(previous: ConversationTurn | null, incoming: ConversationTurn, items: ChatMessage[]): ConversationTurn {
   if (!previous) return incoming

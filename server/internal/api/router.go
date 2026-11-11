@@ -264,7 +264,6 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("POST /api/agents/{agentID}/conversations",
 		a.requireAuth(a.agents.StartAgentConversation))
 
-	mux.Handle("GET /api/conversations/latest", a.requireAuth(a.conversationHTTP.LatestForAgent))
 	mux.Handle("GET /api/conversations", a.requireAuth(a.conversationHTTP.ListConversations))
 	mux.Handle("POST /api/conversations", a.requireAuth(a.conversationHTTP.CreateConversation))
 	mux.Handle("GET /api/conversations/{conversationID}", a.requireAuth(a.conversationHTTP.GetConversation))

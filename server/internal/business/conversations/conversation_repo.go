@@ -94,24 +94,6 @@ func (r *Repo) ListConversations(ctx context.Context, userID, cursor, groupID st
 	return items, rows.Err()
 }
 
-// LatestForAgent is the thread this reader last had with this agent: what the agent's own address
-// opens on, so a link to an agent is a place to continue rather than another new thread.
-func (r *Repo) LatestForAgent(ctx context.Context, agentID, userID string) (string, error) {
-	var id string
-	err := r.db.QueryRowContext(ctx, `
-		SELECT id::text FROM conversations
-		WHERE agent_id = $1 AND created_by = $2
-		ORDER BY updated_at DESC, id DESC
-		LIMIT 1`, agentID, userID).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("latest agent conversation: %w", err)
-	}
-	return id, nil
-}
-
 func (r *Repo) GetConversation(ctx context.Context, id string) (*domain.Conversation, error) {
 	row := r.db.QueryRowContext(ctx,
 		`SELECT `+conversationColumns+` FROM conversations c WHERE c.id = $1`, id)

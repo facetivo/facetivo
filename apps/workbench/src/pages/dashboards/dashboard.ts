@@ -159,12 +159,17 @@ export function panelFilters(
   // What the panel insists on comes first: a dashboard filter narrows a panel, it does not overrule it.
   const out: QueryFilter[] = []
   for (const one of panel.filters ?? []) {
-    // A span is two comparisons: the query layer knows `>=` and `<=` and nothing called `range`,
-    // because a range is not one comparison but a pair of them.
+    // A span that moves is one comparison: `now-7d` is the lower bound of "the last seven days",
+    // and the engine writes the bound as an interval from now.
+    if (one.op === 'last') {
+      if (one.values[0]) out.push({ field: one.field, op: 'gte', values: [one.values[0]] })
+      continue
+    }
+    // A span stays a span: the statement reads `BETWEEN`, which is what a person reading the SQL
+    // asked for, and splitting it here would say the same thing in a shape nobody writes.
     if (one.op === 'range') {
       const [from, to] = one.values
-      if (from) out.push({ field: one.field, op: 'gte', values: [from] })
-      if (to) out.push({ field: one.field, op: 'lte', values: [to] })
+      if (from || to) out.push({ field: one.field, op: 'range', values: [from ?? '', to ?? ''] })
       continue
     }
     out.push({ field: one.field, op: one.op, values: one.values })
@@ -747,10 +752,12 @@ export function figure(form: PanelForm): ChartPanel['viz'] {
       })),
     }
   }
+  // A table of bare columns names no number at all, while a report may draw a computed number
+  // rather than one of the fields used to calculate it.
   const one: ChartPanel['viz'] = {
     kind: form.kind,
     x: axis,
-    y: numbers[0],
+    ...(numbers[0] === undefined ? {} : { y: numbers[0] }),
   }
   if (numbers.length < 2) return one
   return {

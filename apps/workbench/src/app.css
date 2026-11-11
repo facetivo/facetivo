@@ -608,6 +608,23 @@ body {
 
 /* A filter in the title row: narrower than a list's own field, because it shares the row with the
    thing the row is about. */
+/* The page's tools are one group: a filter and a search are both "what this list shows", and a
+   control that stands apart reads as a different question. */
+.wb-band-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.wb-band-tools .select-wrap,
+.wb-band-tools .select {
+  height: 1.75rem;
+  width: auto;
+  min-width: 9rem;
+  flex: none;
+  font-size: 0.8125rem;
+}
+
 .wb-band-search {
   display: flex;
   width: 12rem;
@@ -7847,11 +7864,41 @@ body {
   padding: 0 0.25rem 0.25rem;
 }
 
+/* A group's name is the handle that folds it: the whole row is the target, and the count says how
+   much is behind it before it is opened. */
 .wb-explore-group {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  width: 100%;
   margin: 0.75rem 0 0.25rem;
   padding: 0 0.5rem;
+  border: 0;
+  background: none;
   font-size: 0.6875rem;
   color: rgb(var(--text-tertiary));
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-explore-group:hover {
+  color: rgb(var(--text-secondary));
+}
+
+.wb-explore-group svg {
+  flex: 0 0 auto;
+  transform: rotate(-90deg);
+  transition: transform 120ms ease;
+}
+
+.wb-explore-group svg.is-open {
+  transform: rotate(0deg);
+}
+
+.wb-explore-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
 }
 
 .wb-explore-list {
@@ -8060,6 +8107,16 @@ body {
 .wb-explore-condition input {
   flex: 1;
   min-width: 6rem;
+}
+
+/* The one control that belongs to the picture rather than to what goes into it. */
+.wb-explore-preview-bar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  width: 100%;
+  min-height: 1.75rem;
+  margin-bottom: 0.25rem;
 }
 
 .wb-explore-preview {
@@ -8434,53 +8491,17 @@ body {
   align-items: center;
   gap: 0.125rem;
   align-self: flex-start;
-  /* No vertical padding: a date input cannot go under 28px, so any padding on top of it makes the
-     row taller than the chips above. */
+  /* One height for both states: a row that grows when it opens makes the conditions below it jump
+     up and down as somebody reads them. */
+  height: 1.75rem;
+  box-sizing: border-box;
   padding: 0 0.25rem;
   border: 1px solid rgb(var(--border-medium));
   border-radius: 0.5rem;
   background: rgb(var(--surface-primary));
 }
 
-/* 24 + a hairline border + 1px of padding on each side = 28, the height of a chip: the capsule is
-   a chip with three things in it, not a form field. */
-.wb-explore-condition-row .select-wrap,
-.wb-explore-condition-row .select,
-.wb-explore-condition-row select,
-.wb-explore-condition-row input {
-  height: 1.5rem;
-  padding: 0 0.375rem;
-  border: 0;
-  border-radius: 0.25rem;
-  background: transparent;
-  font-size: 0.8125rem;
-}
-
-.wb-explore-condition-row select:hover,
-.wb-explore-condition-row input:hover,
-.wb-explore-condition-row select:focus,
-.wb-explore-condition-row input:focus {
-  background: rgb(var(--surface-secondary));
-}
-
-.wb-explore-condition-row > :nth-child(1) {
-  width: 7rem;
-}
-
-.wb-explore-condition-row > :nth-child(2) {
-  width: 4.5rem;
-}
-
-.wb-explore-condition-row > :nth-child(3) {
-  width: 8rem;
-}
-
-.wb-explore-condition-row select,
-.wb-explore-condition-row input {
-  height: 1.75rem;
-  font-size: 0.8125rem;
-}
-
+/* The capsule's inner height, not a form field's: the parts are bare, so the row stays a chip. */
 .wb-explore-condition-list .wb-explore-add {
   align-self: flex-start;
 }
@@ -8753,17 +8774,78 @@ body {
 /* A date input is as wide as a date, and the two of them read as one span. */
 /* A date input is as wide as a date — its own width, not a number I picked: `2026/11/24` takes what
    it takes, and `datetime-local` takes more because it holds more. */
-.wb-explore-condition-row .wb-explore-condition-date {
-  flex: none;
-  width: auto;
-  min-width: 0;
-  box-sizing: border-box;
-  padding: 0 0.25rem;
+.wb-explore-condition-row .wb-explore-last {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
 }
 
-.wb-explore-condition-dash {
+.wb-explore-condition-count {
+  width: 4rem;
+}
+
+/* The condition is one line, always: what it says is the whole of it, and clicking it opens the box
+   that writes it. A row that grew controls would push every condition below it out of place. */
+.wb-explore-condition-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 0.375rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 1.5rem;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.wb-explore-condition-row:hover .wb-explore-condition-summary {
+  background: rgb(var(--surface-secondary));
+  border-radius: 0.25rem;
+}
+
+/* The box hangs under the row, in the page's own layer: the column of conditions never reflows
+   around an open one. */
+.wb-explore-condition-box {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  width: 16rem;
+  padding: 0.75rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+  background: rgb(var(--surface-popover));
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+}
+
+.wb-explore-condition-box-span {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.wb-explore-condition-box-span input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wb-explore-condition-box-dash {
   color: rgb(var(--text-tertiary));
   padding: 0 0.125rem;
+}
+
+/* Delete on the left, where taking a thing away lives; the box itself needs no other way out. */
+.wb-explore-condition-box-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem;
+  margin-top: 0.125rem;
 }
 
 /* Two buttons that answer the same question are the same size: `Cancel` and `Save` side by side at
@@ -8806,4 +8888,70 @@ body {
   margin: 0;
   font-size: 0.75rem;
   color: rgb(var(--danger, 220 38 38));
+}
+
+/* The catalogue is a list, not a stack of cards: one line per dataset, the same fields in the same
+   place on every line, and a hairline between them. A card with three pills in it cannot be read
+   down a column, and reading down a column is what a catalogue is for. */
+.wb-dataset-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid rgb(var(--border-light));
+}
+
+.wb-dataset-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 13rem) 5.5rem 5.5rem;
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
+  padding: 0.5rem 0;
+  border: 0;
+  border-bottom: 1px solid rgb(var(--border-light));
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-dataset-row:hover {
+  background: rgb(var(--surface-secondary));
+}
+
+.wb-dataset-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: rgb(var(--text-primary));
+  font-size: 0.8125rem;
+}
+
+/* A tag, not a pill: it names a property of the row rather than something to press. */
+.wb-dataset-tag {
+  margin-left: 0.4375rem;
+  padding: 0.0625rem 0.3125rem;
+  border-radius: 0.1875rem;
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-secondary));
+  font-size: 0.6875rem;
+  font-weight: 500;
+}
+
+.wb-dataset-source {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: rgb(var(--text-secondary));
+  font-size: 0.75rem;
+}
+
+.wb-dataset-count {
+  justify-self: end;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }

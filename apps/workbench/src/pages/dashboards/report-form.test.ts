@@ -28,4 +28,9 @@ const tableForm = readPanelForm(declaredTable)
 equal(tableForm.rows, ['day'], 'table dimensions come from group positions')
 equal(tableForm.measures, ['spend', 'installs'], 'declared measures do not become table dimensions')
 equal(buildQuestion(tableForm), declaredTable.question, 'declared table query survives editing')
+const bareTable = { ...emptyForm('ads'), kind: 'table' as const, rows: ['day'], measures: [''] }
+equal(figure(bareTable), { kind: 'table', x: 'day' }, 'bare table has no invented measure')
+const movingFilter = { field: 'day', op: 'last' as const, values: ['now-7d'] }
+const filteredPanel = { ...declaredTable, filters: [movingFilter] }
+equal(readPanelForm(filteredPanel).filters, [movingFilter], 'moving time window survives report edit')
 console.log('Report derived-metric edit and new-panel regressions passed')
