@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
+import { parseReport } from '@console/lib/report'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n/locales'
 import type { PanelUnit } from '../../chart-spec/spec'
@@ -295,6 +296,11 @@ export function ExplorePage() {
   const [link, setLink] = useState('')
   const [needle, setNeedle] = useState('')
   const [problem, setProblem] = useState('')
+  const [reportJSON, setReportJSON] = useState('')
+  const reportRead = useMemo(() => {
+    try { return parseReport(reportJSON.trim() ? JSON.parse(reportJSON) : undefined) }
+    catch { return { problem: t('dashboards.reportInvalid') } }
+  }, [reportJSON, t])
 
   // Which step of the source dialog is open. The choice comes first and is a choice rather than a
   // default: a panel asks either through a declared dataset — where the columns, their names and what
@@ -310,6 +316,7 @@ export function ExplorePage() {
     if (editing) {
       const opened = readPanelForm(editing)
       setForm(opened)
+      setReportJSON(editing.report ? JSON.stringify(editing.report, null, 2) : '')
       // Its saved conditions are what the preview asks with until somebody changes and applies one.
       setApplied(opened.filters)
       // A saved panel opens with its conditions folded to their one line.
@@ -757,6 +764,7 @@ export function ExplorePage() {
     title: form?.title ?? '',
     applied,
     format: form?.format ?? null,
+    report: reportRead.report,
   })
   const preview: DashboardPanel | null = useMemo(
     () =>
@@ -774,6 +782,7 @@ export function ExplorePage() {
           title: form.title,
           filters: applied,
           ...(form.format ? { format: form.format } : {}),
+          ...(reportRead.report ? { report: reportRead.report } : {}),
         }
       : null,
     [previewPrint, ready],
@@ -790,6 +799,7 @@ export function ExplorePage() {
   // moment in between for the button to say it is working on it.
   const apply = () => {
     if (!dashboard || !body || !form) return
+    if (reportRead.problem) { setProblem(reportRead.problem); return }
     setProblem('')
     try {
       // The panel's own id, not the dashboard's: the two are both called `id` in this page's scope,
@@ -808,6 +818,7 @@ export function ExplorePage() {
         title: form.title || autoTitle(form),
         filters: form.filters,
         ...(form.format ? { format: form.format } : {}),
+        ...(reportRead.report ? { report: reportRead.report } : {}),
         ...(form.timezone ? { timezone: form.timezone } : {}),
       }
       const panels = editing
@@ -1738,6 +1749,17 @@ export function ExplorePage() {
 
             </>
           )}
+          <Field label={t('dashboards.report')} hint={t('dashboards.reportHint')} error={reportRead.problem}>
+            <textarea
+              className="field-input"
+              aria-label={t('dashboards.reportJSON')}
+              rows={10}
+              value={reportJSON}
+              onChange={(event) => setReportJSON(event.target.value)}
+              placeholder={'{"preset":"generic","metrics":{}}'}
+              spellCheck={false}
+            />
+          </Field>
         </aside>
 
       </div>

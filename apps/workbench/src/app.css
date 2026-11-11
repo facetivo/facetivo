@@ -5050,6 +5050,72 @@ body {
   overflow-wrap: break-word;
 }
 
+.wb-chart-plot {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.wb-report .wb-chart-table,
+.wb-report .wb-chart-grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid #D8E0E9;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #fff;
+  color: #26384A;
+}
+.wb-report .wb-chart-table th,
+.wb-report .wb-chart-grid thead th {
+  padding: 8px;
+  background: #2E5F8A;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+  white-space: nowrap;
+  border-right: 1px solid rgba(255, 255, 255, .14);
+}
+.wb-report .wb-chart-table th:last-child,
+.wb-report .wb-chart-grid thead th:last-child { border-right: 0; }
+.wb-report .wb-chart-table td,
+.wb-report .wb-chart-grid td,
+.wb-report .wb-chart-grid tbody th {
+  padding: 8px;
+  color: #26384A;
+  font-size: 12.5px;
+  font-weight: 400;
+  text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  border-bottom: 1px solid #E7EDF3;
+}
+.wb-report .wb-chart-table td.lt,
+.wb-report .wb-chart-grid tbody th { text-align: left; background: transparent; }
+.wb-report tbody tr:nth-child(even) { background: #FBFCFE; }
+.wb-report tbody tr:hover { background: #F2F7FC; }
+.wb-report tr.tt td,
+.wb-report tr.tt th { background: #E8F0F8; color: #2E5F8A; font-weight: 700; border-top: 1px solid #C9DCEE; }
+.wb-report .fl { color: #7B899A; }
+.wb-report .wb-report-good { color: #4C9A5A; }
+.wb-report .wb-report-bad { color: #D35454; }
+.wb-report-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 8px;
+  border: 1px solid #F5DCB9;
+  border-radius: 20px;
+  background: #FFF5E8;
+  color: #B26A17;
+  font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.wb-report.wb-chart-canvas { height: 280px; background: #fff; }
+.wb-report-summary { margin: 0; padding: 8px 12px; font-size: 12.5px; color: #26384A; background: #fff; font-variant-numeric: tabular-nums; }
+
 .wb-chart-note {
   padding: 0.75rem 0.875rem;
   color: rgb(var(--text-secondary));

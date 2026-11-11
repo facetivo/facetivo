@@ -2,6 +2,15 @@
 // room to write all of it.
 
 import type { PanelFormat } from './spec'
+import { reportFigure } from '@console/lib/report'
+
+export function dashboardFigure(value: unknown, format?: PanelFormat, locale = 'en'): string {
+  const text = cell(value)
+  if (text.trim() === '' || /^(NaN|undefined|null|[+-]?Infinity)$/i.test(text.trim())) return '-'
+  const parsed = Number(text)
+  if (!Number.isFinite(parsed)) return text
+  return format ? figure(value, format, locale) : reportFigure(parsed)
+}
 
 /**
  * A lone figure, as a person reads one.

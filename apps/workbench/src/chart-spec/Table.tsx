@@ -3,7 +3,10 @@ import { Button } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import type { DatasetAnswer } from '@console/types'
 import type { PanelFormat } from './spec'
-import { figure } from './format'
+import { dashboardFigure as figure } from './format'
+import type { PanelReport } from '@console/lib/report'
+import { productName, type ReportData } from './report-data'
+import { ReportCell } from './ReportCell'
 
 // A table is the one thing here that can be longer than a conversation should be: a page at a time,
 // with the range it is showing, so the foot accounts for rows somebody can actually reach.
@@ -21,7 +24,11 @@ export function Table({
   headers,
   format,
   locale,
+  report,
+  reportData,
 }: {
+  report?: PanelReport
+  reportData?: ReportData
   answer: DatasetAnswer
   headers: string[]
   /** How this panel writes its numbers: shortening and unit belong to the panel, not the column. */
@@ -35,22 +42,33 @@ export function Table({
   const current = Math.min(page, pages - 1)
   const start = current * TABLE_ROWS
   const rows = answer.rows.slice(start, start + TABLE_ROWS)
+  const indexes = reportData ? reportData.visible.map((key) => answer.columns.indexOf(key)) : answer.columns.map((_, at) => at)
   return (
-    <div className="wb-chart-stack">
+    <div className="wb-chart-stack wb-report">
       <div className="wb-chart-scroll">
         <table className="wb-chart-table">
           <thead>
             <tr>
-              {answer.columns.map((column, at) => (
-                <th key={column}>{headers[at] ?? column}</th>
+              {indexes.map((at) => (
+                <th key={answer.columns[at]}>{headers[at] ?? answer.columns[at]}</th>
               ))}
             </tr>
           </thead>
           <tbody>
             {rows.map((row, at) => (
-              <tr key={at}>
-                {row.map((value, index) => (
-                  <td key={index}>{figure(value, format, locale)}</td>
+              <tr key={at} className={reportData?.totalIndexes.has(start + at) ? 'tt' : undefined}>
+                {indexes.map((index, visibleAt) => (
+                  <td key={index} className={visibleAt === 0 ? 'lt' : undefined}>
+                    {report ? <ReportCell
+                      value={reportData?.values[start + at][answer.columns[index]]}
+                      metric={report.metrics[answer.columns[index]]}
+                      literal={!report.metrics[answer.columns[index]]}
+                      raw={report.product && answer.columns[index] === report.product.idField && reportData && !reportData.totalIndexes.has(start + at)
+                        ? productName(reportData.records[start + at], report)
+                        : row[index] === '合计' && reportData?.totalIndexes.has(start + at) && locale !== 'zh' ? 'Total' : row[index]}
+                      locale={locale ?? 'en'}
+                    /> : <span className={row[index] === null || row[index] === undefined || row[index] === '' ? 'fl' : undefined}>{figure(row[index], format, locale)}</span>}
+                  </td>
                 ))}
               </tr>
             ))}

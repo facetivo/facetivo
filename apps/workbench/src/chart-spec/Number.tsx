@@ -1,4 +1,4 @@
-import { figure } from './format'
+import { dashboardFigure as figure } from './format'
 import type { PanelFormat } from './spec'
 
 // A number is one cell, and that is all it is: anything longer is a table wearing a number's
@@ -15,9 +15,10 @@ export function Number({
   format?: PanelFormat
   locale?: string
 }) {
+  const text = figure(value, format, locale)
   return (
     <p className="wb-chart-number">
-      <span className="wb-chart-number-value">{figure(value, format, locale)}</span>
+      <span className={`wb-chart-number-value${text === '-' ? ' fl' : ''}`}>{text}</span>
       {caption ? <span className="wb-chart-number-caption">{caption}</span> : null}
     </p>
   )

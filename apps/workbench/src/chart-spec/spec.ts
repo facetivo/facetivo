@@ -10,6 +10,7 @@
 // somebody made, not something a layout algorithm should guess.
 
 import { parse as parseYaml } from 'yaml'
+import { parseReport, type PanelReport } from '@console/lib/report'
 import type { Localized } from './text'
 
 export type ChartKind =
@@ -171,6 +172,8 @@ export interface ChartPanel {
   labels?: Record<string, Localized>
   /** How this panel writes its numbers down. Absent is plain, unscaled, two decimals. */
   format?: PanelFormat
+  /** Per-metric output formatting and annotations; does not change the query. */
+  report?: PanelReport
   /**
    * What the panel is called. A reply has a title already — the sentence above the fence — so
    * this is left out there; a dashboard panel has nothing above it, so this is its name.
@@ -283,6 +286,8 @@ function parsePanel(
 
   const format = readFormat(value.format, where)
   if ('problem' in format) return { problem: format.problem }
+  const report = parseReport(value.report)
+  if (report.problem) return { problem: `${where}${report.problem}` }
 
   const title = readTitle(value.title, where)
   if ('problem' in title) return { problem: title.problem }
@@ -299,6 +304,7 @@ function parsePanel(
       viz: viz.viz,
       labels: labels.labels,
       format: format.format,
+      ...(report.report ? { report: report.report } : {}),
       title: title.text,
       span: span.span,
       defaultLocale: locale.locale,

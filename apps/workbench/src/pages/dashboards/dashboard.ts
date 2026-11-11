@@ -215,6 +215,7 @@ export function asChartPanel(panel: DashboardPanel): ChartPanel {
     // How the panel writes its numbers down travels with it: it is the panel's own decision, not
     // something the card can infer from the answer.
     format: panel.format,
+    ...(panel.report ? { report: panel.report } : {}),
     defaultLocale: panel.defaultLocale,
     ...(panel.timezone ? { timezone: panel.timezone } : {}),
   }
