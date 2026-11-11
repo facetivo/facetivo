@@ -319,6 +319,16 @@ func (p *parser) primary() (Expr, error) {
 				return Expr{}, p.fail("`cast` is not read here: what a column holds is the dataset's business")
 			case "INTERVAL":
 				return Expr{}, p.fail("`interval` is not read here")
+			case "DATE", "TIME", "TIMESTAMP":
+				// `date '2026-11-10'` is how SQL spells a moment, and a person writing a panel writes
+				// it that way. The keyword adds nothing this side can use: what the engine does with
+				// the string is decided by the column it is compared against, which is the same
+				// answer `'2026-11-10'` gets. So it is read as the string it quotes, and a column
+				// that happens to be called `date` still reads as a column.
+				if next := p.peekAt(1); next.kind == kindString {
+					p.at += 2
+					return Expr{Kind: domain.ExprLiteral, Type: datasource.TypeText, Value: next.text}, nil
+				}
 			}
 		}
 		p.at++

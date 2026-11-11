@@ -57,6 +57,34 @@ func TestReads(t *testing.T) {
 			want: "select a from t where not((a = 1))",
 		},
 		{
+			// The same spelling in a statement that also groups and orders, which is where it was
+			// met: a filter on a partition column, counting rows per pair, newest first.
+			name: "a date keyword in a statement that groups",
+			sql: "select a, b, count(*) as n from t " +
+				"where at = date '2026-11-10' group by 1,2 order by n desc",
+			want: "select a, b, count(*) n from t " +
+				"where (at = '2026-11-10') group by 1, 2 order by n desc",
+		},
+		{
+			// A person writes a moment with the keyword in front of it, and so does a model. What the
+			// engine does with the string is decided by the column it is compared against, so the
+			// keyword is read and the value is the string it quotes.
+			name: "a date written with its keyword",
+			sql:  "select a from t where d = date '2026-11-10'",
+			want: "select a from t where (d = '2026-11-10')",
+		},
+		{
+			name: "a timestamp, and a time, read the same way",
+			sql:  "select a from t where at >= timestamp '2026-11-10 09:00:00' and clock < time '18:00'",
+			want: "select a from t where (at >= '2026-11-10 09:00:00') and (clock < '18:00')",
+		},
+		{
+			// The keyword is only a keyword in front of a string: a column called `date` is a column.
+			name: "a column called date",
+			sql:  "select date from t where date = '2026-11-10'",
+			want: "select date from t where (date = '2026-11-10')",
+		},
+		{
 			name: "between is two comparisons",
 			sql:  "select a from t where x between 1 and 2",
 			want: "select a from t where (x >= 1) and (x <= 2)",
