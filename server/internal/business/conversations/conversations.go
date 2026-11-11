@@ -45,6 +45,24 @@ type Service struct {
 	spaces Spaces
 	// agents answers what a thread started from an agent inherits, and who may use that agent.
 	agents Agents
+	// putter stores a tool's answer when the call asked for it. Optional: a build without one answers
+	// every question and stores none of the answers.
+	putter Putter
+}
+
+// Putter is where an answer goes when a call says to put it away.
+//
+// The tool does not do this itself, and does not know it happens: `put` is read here, from the
+// arguments every call already carries, and the id is put back into the result the model reads. A
+// domain that had to store its own answer would be a domain that knows where answers live.
+type Putter interface {
+	PutObject(ctx context.Context, actor *domain.User, object tooling.StoredObject) (string, error)
+}
+
+// WithPutter is what a build has when a run may put away what it was given.
+func (s *Service) WithPutter(putter Putter) *Service {
+	s.putter = putter
+	return s
 }
 
 func New(repo *Repo, providers *providers.Service,
@@ -868,7 +886,73 @@ func (s *Service) runTool(ctx context.Context, rt ToolRuntime, conversationID st
 	if err != nil {
 		return err
 	}
+	payload = s.putIfAsked(ctx, rt, call.Name, recorded.ID, call.Arguments, payload)
 	return s.finishTool(ctx, conversationID, recorded.ID, string(payload), domain.ToolOK, "")
+}
+
+// putIfAsked puts an answer away when the call said to, and puts the id where the model will read
+// it.
+//
+// Read from the arguments rather than from a field on every tool's input: what a tool does with what
+// it was given is its own business, and this is not. A call that says `put` is saying that
+// something else is going to refer to this answer; the id is how, and the answer itself does not
+// change shape.
+//
+// The call it came from goes with it. That reference is what tells a sweep months later whether
+// anybody still has a reason to hold these bytes — see objects.Sweep.
+func (s *Service) putIfAsked(ctx context.Context, rt ToolRuntime, name, callID, arguments string,
+	payload []byte) []byte {
+	asked := askedToPut(arguments)
+	if s.putter == nil || asked.Put == nil {
+		return payload
+	}
+	// A body that is not an object has nowhere to put an id, and an answer that cannot name what it
+	// was stored as is worse than one that was not. `null` reads as a nil map rather than a refusal,
+	// which is why this asks for a map and not only for a successful read.
+	var envelope map[string]any
+	if err := json.Unmarshal(payload, &envelope); err != nil || envelope == nil {
+		return payload
+	}
+	id, err := s.putter.PutObject(ctx, rt.Actor, tooling.StoredObject{
+		GroupID: rt.GroupID,
+		Kind:    name,
+		Origin:  callID,
+		Prefix:  asked.Put.Prefix,
+		Meta:    asked.Put.Meta,
+		Body:    payload,
+	})
+	if err != nil {
+		// The answer is what was asked for. Failing to store it is not failing to answer.
+		slog.Warn("storing a tool result failed", "tool", name, "error", err)
+		return payload
+	}
+	envelope["objectId"] = id
+	written, err := json.Marshal(envelope)
+	if err != nil {
+		return payload
+	}
+	return written
+}
+
+// putAsk is what a call asked its answer to be stored as, and where.
+//
+// One object, so that a prefix with nothing to store is not a shape the arguments can take: where it
+// belongs lives inside the decision, which is the only place it means anything.
+type putAsk struct {
+	Put *struct {
+		Prefix string            `json:"prefix"`
+		Meta   map[string]string `json:"meta"`
+	} `json:"put"`
+}
+
+// askedToPut is what the call said, empty for a call that asks for nothing.
+func askedToPut(arguments string) putAsk {
+	var asked putAsk
+	if json.Unmarshal([]byte(arguments), &asked) != nil || asked.Put == nil {
+		return putAsk{}
+	}
+	asked.Put.Prefix = strings.TrimSpace(asked.Put.Prefix)
+	return asked
 }
 
 func (s *Service) finishTool(ctx context.Context, conversationID, callID,
@@ -1043,7 +1127,9 @@ func requestMessages(system string, history []domain.Message,
 			messages[asking].ToolCalls = append(messages[asking].ToolCalls, made...)
 			continue
 		}
-		entry := provider.ChatMessage{Role: string(m.Role), Content: m.Content}
+		// What the request carries, which for a reply is its sentences and the names of what it
+		// drew — never the rows behind a chart.
+		entry := provider.ChatMessage{Role: string(m.Role), Content: heard(m)}
 		if m.Role == domain.RoleToolResult {
 			entry.Role = "tool"
 			entry.ToolCallID = m.ToolCallID

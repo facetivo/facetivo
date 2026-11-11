@@ -59,6 +59,34 @@ func TestNotModified(t *testing.T) {
 	}
 }
 
+func TestImmutableKeepsTheCopyOnTheClient(t *testing.T) {
+	const tag = `"d0c5b1a7"`
+	const policy = "private, max-age=31536000, immutable"
+
+	for _, held := range []bool{false, true} {
+		r := httptest.NewRequest(http.MethodGet, "/api/artifacts/x", nil)
+		if held {
+			r.Header.Set("If-None-Match", tag)
+		}
+		w := httptest.NewRecorder()
+
+		answered := Immutable(w, r, tag)
+
+		// The status is still the protocol's business; what differs from NotModified is the policy,
+		// and it has to be on the 200 as well — a copy that is not marked is one the reader asks for
+		// again, which is the whole saving.
+		if held != answered || (held && w.Code != http.StatusNotModified) || (!held && w.Code != http.StatusOK) {
+			t.Fatalf("held %v: answered %v with status %d", held, answered, w.Code)
+		}
+		if cache := w.Header().Get("Cache-Control"); cache != policy {
+			t.Fatalf("Cache-Control %q, want %q", cache, policy)
+		}
+		if header := w.Header().Get("ETag"); header != tag {
+			t.Fatalf("ETag %q, want %q", header, tag)
+		}
+	}
+}
+
 func TestSQLFailuresArePublicAndSerializationConflicts(t *testing.T) {
 	for _, code := range []string{"40001", "23505", "40P01"} {
 		t.Run(code, func(t *testing.T) {

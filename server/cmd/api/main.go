@@ -33,6 +33,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/groups"
 
 	"github.com/facetivo/facetivo/server/internal/business/accounts"
+	"github.com/facetivo/facetivo/server/internal/business/objects"
 
 	"github.com/facetivo/facetivo/server/internal/api"
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -46,6 +47,10 @@ import (
 // How long the query log stays in the database. A statement record is read for "what touched this
 // table" over the last weeks; older than that it is volume, not evidence.
 const queryLogRetentionDays = 30
+
+// How long an object survives the call that produced it. Long enough that tidying a conversation is
+// not losing what was put away out of it yesterday; past that, nothing points at it and nothing will.
+const objectGraceDays = 7
 
 func main() {
 	envFile := flag.String("envfile", "", "read variables from this dotenv file before the environment (default ./.env when present)")
@@ -157,9 +162,14 @@ func main() {
 		WithSpaces(groupsService)
 	// A note belongs to a thread, and the thread decides who may read it.
 	notesService := notes.New(notes.NewRepo(conn), threads)
+	// Bytes a run put away. Stored by a call that says something is going to refer to them, read back
+	// by whatever does — so this is built before the tools that offer it.
+	objectsService := objects.New(objects.NewRepo(conn), groupsService)
+	threads.WithPutter(objectsService)
 	toolset := conversations.NewToolRegistry(conversations.HarnessTools(),
 		memories.MemoryTools(memory), notes.NoteTools(notesService),
 		data.DatasetTools(datasets),
+		objects.Tools(objectsService),
 		documents.DocumentTools(documentsService), conversations.PresetTools(presetsService, threads),
 		dashboards.DashboardProvider(dashboardsService),
 		conversations.ContextTools())
@@ -179,10 +189,9 @@ func main() {
 		connectorsService.Start()
 	}
 
-	// A stream that dies leaves its reply half-written: the row was reserved when the
-	// turn opened, and the text lands in chunks. Compaction is the writer's job, so a
-	// writer that is gone is nobody's job — hence a sweep. Every process runs it; the
-	// version check keeps two of them from compacting the same reply.
+	// Closing a socket is bookkeeping over a map held in this process: no SQL, no
+	// round trip, so it can run often and should, because the TTL it enforces is
+	// measured in minutes.
 	go func() {
 		sweep := time.NewTicker(30 * time.Second)
 		defer sweep.Stop()
@@ -194,12 +203,37 @@ func main() {
 				if closed := sourcePool.Sweep(); closed > 0 {
 					logger.Info("closed idle data source connections", "count", closed)
 				}
+			}
+		}
+	}()
+
+	// Everything below deletes by age, and every age here is counted in days: a
+	// row does not fall due in the seconds between two passes. Hourly keeps the
+	// lag inside the same day while leaving the database alone the rest of it.
+	go func() {
+		sweep := time.NewTicker(time.Hour)
+		defer sweep.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-sweep.C:
 				// The answer cache is a cache: rows are deleted for being old, not for being
 				// wrong, and nothing reads them by name afterwards.
 				if pruned, err := dataRepo.PruneAnswers(ctx); err != nil {
 					logger.Warn("could not prune cached answers", "error", err)
 				} else if pruned > 0 {
 					logger.Info("pruned cached answers", "count", pruned)
+				}
+				// An object outlives what it came from, but not forever: the reference goes null when
+				// that call does, and a null that has stood for a week is a row nothing has a reason
+				// to hold. Nothing here reads the bodies, so the sweep is one indexed delete over an
+				// index that only holds the orphans.
+				if pruned, err := objectsService.Sweep(ctx,
+					time.Now().UTC().AddDate(0, 0, -objectGraceDays)); err != nil {
+					logger.Warn("could not sweep orphaned objects", "error", err)
+				} else if pruned > 0 {
+					logger.Info("swept objects nothing refers to", "count", pruned)
 				}
 				// Thirty days of statements. The audit trail is deliberately not swept: it is a
 				// digest chain, and its head is what makes the rest checkable — while it grows by a
@@ -220,6 +254,7 @@ func main() {
 			agents.NewHandler(agentsService, threads),
 			documents.NewHandler(documentsService), threads, presetsService, titles.NewHandler(titlesService),
 			memories.NewHandler(memory), notes.NewHandler(notesService),
+			objects.NewHandler(objectsService),
 			signIn, session).WithConnectors(connectorsService).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

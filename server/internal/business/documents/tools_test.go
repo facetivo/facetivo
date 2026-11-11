@@ -48,6 +48,28 @@ func TestDocumentInstructionsNameTheirOwnTools(t *testing.T) {
 	}
 }
 
+// A page can draw an answer that was put away, and this section is the only place that says so: a
+// model that never reads the call cannot write a page that uses it, and the page would ask the
+// warehouse for numbers that were already settled.
+func TestDocumentInstructionsSayHowToReadStoredAnswers(t *testing.T) {
+	instructions := DocumentTools(New(nil, nil, nil)).Instructions()
+	for _, said := range []string{
+		"facetivo.object(",
+		"facetivo.objects(",
+		// A page names a prefix it can keep, not an id written into it once.
+		"prefix: 'document/",
+		// Where the id comes from is the half a model gets wrong: the call reads, and only a call
+		// that asked to put its answer away produces one.
+		"`put`",
+		// What tells a reader when the numbers were true.
+		"computedAt",
+	} {
+		if !strings.Contains(instructions, said) {
+			t.Errorf("the instructions never mention %s", said)
+		}
+	}
+}
+
 func TestDocumentInstructionsUseSQLAndSecondArgumentOptions(t *testing.T) {
 	instructions := DocumentTools(New(nil, nil, nil)).Instructions()
 	examples := regexp.MustCompile(`(?s)facetivo\.ask\(\s*'([^']+)',\s*(\{[^}]+\})\)`).FindAllStringSubmatch(instructions, -1)

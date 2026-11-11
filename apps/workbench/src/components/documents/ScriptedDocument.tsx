@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '@console/lib/api'
+import type { DatasetAnswer } from '@console/types'
 import type { ThemeChoice } from '@console/state/theme'
 import { FRAME_BRIDGE, openBridge } from './frameBridge'
+import type { FrameAnswer } from './frameBridge'
 import { useSpace } from '../../state/space'
 
 // What a failed ask leaves behind: the code, the sentence, the paths that were refused, the name
@@ -181,6 +183,28 @@ figcaption { margin-top: 0.25rem; color: ${color['text-tertiary']}; font-size: 0
   return built
 }
 
+// What a stored answer looks like to a page: one shape, whether the page named an id or a part of
+// itself. A page that falls back from a snapshot to a live query must not have to reshape its data,
+// so the two cannot differ in anything but `computedAt` — and that is the answer's own field, since
+// the store keeps bytes and does not read them.
+function asFrameAnswer(answer: DatasetAnswer | undefined): FrameAnswer {
+  // Something that was put away and is not an answer — a page, a list, bytes nobody named — is not a
+  // failure to report: the page asked for figures and got something else, which is its own bug.
+  if (!answer || !Array.isArray(answer.rows)) {
+    throw Object.assign(new Error('that object does not hold an answer a page can draw'), {
+      code: 'not_an_answer',
+    })
+  }
+  return {
+    columns: answer.columns,
+    rows: answer.rows,
+    rowCount: answer.rowCount,
+    truncated: answer.truncated,
+    elapsedMs: answer.elapsedMs,
+    computedAt: answer.computedAt,
+  }
+}
+
 export default function ScriptedDocument({
   text,
   title,
@@ -247,38 +271,79 @@ export default function ScriptedDocument({
         if (!element) return
         element.contentWindow?.postMessage({ facetivoAskHeight: true }, '*')
         unlink.current?.()
-        unlink.current = openBridge(element, async (sql, label) => {
-          // The reader's own credentials, through the same request a chart fence makes: a page
-          // asks, and what it is allowed to see is answered by what the reader is allowed to see.
-          try {
-            // The page writes a statement; it names the dataset it reads itself, so nothing is
-            // assembled here.
-            const answer = await api.askStatement(sql, homeKey)
-            onFailure?.(null)
-            return {
-              columns: answer.columns,
-              rows: answer.rows,
-              rowCount: answer.rowCount,
-              truncated: answer.truncated,
-              elapsedMs: answer.elapsedMs,
+        unlink.current = openBridge(element, {
+          ask: async (sql, label) => {
+            // The reader's own credentials, through the same request a chart fence makes: a page
+            // asks, and what it is allowed to see is answered by what the reader is allowed to see.
+            try {
+              // The page writes a statement; it names the dataset it reads itself, so nothing is
+              // assembled here.
+              const answer = await api.askStatement(sql, homeKey)
+              onFailure?.(null)
+              return {
+                columns: answer.columns,
+                rows: answer.rows,
+                rowCount: answer.rowCount,
+                truncated: answer.truncated,
+                elapsedMs: answer.elapsedMs,
+              }
+            } catch (error) {
+              const refused = error as {
+                code?: string
+                message?: string
+                fields?: Record<string, string>
+              }
+              onFailure?.({
+                code: refused.code ?? 'failed',
+                message: refused.message ?? String(error),
+                fields: refused.fields ?? {},
+                label,
+                query: clippedQuery({ sql }),
+              })
+              // The page still gets its rejection: this is a second reader of the same failure,
+              // not a replacement for the one the page asked for.
+              throw error
             }
-          } catch (error) {
-            const refused = error as {
-              code?: string
-              message?: string
-              fields?: Record<string, string>
-            }
-            onFailure?.({
-              code: refused.code ?? 'failed',
-              message: refused.message ?? String(error),
-              fields: refused.fields ?? {},
-              label,
-              query: clippedQuery({ sql }),
+          },
+          object: async (objectId) => {
+            // Read as the reader too, through the same request a chart fence makes. Nothing is
+            // stored here: the id was put into the page when it was written, and what sits behind it
+            // was put away by the conversation that wrote it.
+            //
+            // A stored answer that is not there — deleted, reclaimed, or somebody else's — is the
+            // page's own fallback: it asks for the same data instead. So nothing is reported to the
+            // pane here, because a notice for a page working as written is noise about a decision it
+            // made.
+            return asFrameAnswer(await api.storedObjectBody<DatasetAnswer>(objectId))
+          },
+          objects: async ({ prefix, meta, limit, before }) => {
+            // The filters are the page's own. It names a prefix and a set of pairs, and both select
+            // among rows its reader could have found without naming anything — so nothing it sends
+            // can reach a row that reader cannot read, and nothing it leaves out hides one it was
+            // written to draw.
+            //
+            // Rows only. Drawing takes the listing and then one `object(id)` — two requests the
+            // first time, and the second one cannot change, so a reload costs the listing alone.
+            const held = await api.storedObjects({
+              prefix: prefix || undefined,
+              meta,
+              limit,
+              before: before || undefined,
             })
-            // The page still gets its rejection: this is a second reader of the same failure,
-            // not a replacement for the one the page asked for.
-            throw error
-          }
+            return {
+              // Whether there is another page is said, not inferred: a page that came back full
+              // looks exactly like one that ended, and finding out by asking again costs a request.
+              more: held.more,
+              items: held.items.map((item) => ({
+                id: item.id,
+                kind: item.kind,
+                prefix: item.prefix,
+                meta: item.meta ?? {},
+                createdAt: item.createdAt,
+                size: item.size,
+              })),
+            }
+          },
         })
       }}
       style={{ height }}

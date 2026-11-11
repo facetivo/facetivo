@@ -889,7 +889,33 @@ export interface DatasetPreview {
   elapsedMs: number
 }
 
-/** What a question answers with: the preview plus the record it left behind. */
+/**
+ * Bytes put away under an id, and what the caller said about them.
+ *
+ * Named `StoredObject` because `Object` is the language's. The body is not here: a listing is read
+ * without the bodies, and a reader that wants one asks for it by id.
+ */
+export interface StoredObject {
+  id: string
+  ownerId: string
+  /** The space it was put in, empty for a personal one. It decides who else may read it. */
+  groupId?: string
+  /** What produced it, in the words of whoever put it there. */
+  kind: string
+  contentType: string
+  /**
+   * Where it sits: the prefix the caller wrote with the name generated for this row on the end —
+   * `document/<id>/revenue/<name>` — empty for bytes addressed by their id alone. A reader asks for
+   * any leading part of it and gets everything under that, newest first.
+   */
+  prefix?: string
+  /** The rest of what it is: the dimensions a single path cannot order by. */
+  meta?: Record<string, string>
+  /** What the body costs, in bytes. */
+  size: number
+  createdAt: string
+}
+
 export interface DatasetAnswer extends DatasetPreview {
   /** The statement the engine ran, as it received it: an answer nobody can read the SQL of is an
    *  answer nobody can check. */

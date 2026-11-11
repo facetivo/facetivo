@@ -130,7 +130,7 @@ export function DashboardGrid({
               {chromeOf ? (
                 <span className="wb-dashboard-card-meta">
                   {t('workbench.chartRowCount', { count: chromeOf.rowCount })}
-                  {` · ${chromeOf.elapsedMs} ms`}
+                  {chromeOf.elapsedMs === undefined ? null : ` · ${chromeOf.elapsedMs} ms`}
                 </span>
               ) : null}
               {chromeOf?.hasSql ? (

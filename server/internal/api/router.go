@@ -13,17 +13,17 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/business/providers"
 
-	"github.com/facetivo/facetivo/server/internal/business/memories"
-	"github.com/facetivo/facetivo/server/internal/business/notes"
-
 	"github.com/facetivo/facetivo/server/internal/business/dashboards"
 	"github.com/facetivo/facetivo/server/internal/business/data"
+	"github.com/facetivo/facetivo/server/internal/business/memories"
+	"github.com/facetivo/facetivo/server/internal/business/notes"
 
 	"github.com/facetivo/facetivo/server/internal/business/documents"
 
 	"github.com/facetivo/facetivo/server/internal/business/groups"
 
 	"github.com/facetivo/facetivo/server/internal/business/accounts"
+	"github.com/facetivo/facetivo/server/internal/business/objects"
 
 	"github.com/facetivo/facetivo/server/internal/business/agents"
 	"github.com/facetivo/facetivo/server/internal/platform/auth"
@@ -48,6 +48,7 @@ type API struct {
 	titles           *titles.Handler
 	memories         *memories.Handler
 	notes            *notes.Handler
+	objects          *objects.Handler
 	signIn           *accounts.SignIn
 	session          *auth.Session
 	startedAt        time.Time
@@ -59,7 +60,7 @@ func New(cfg config.Config, users *accounts.UserService, groups *groups.Service,
 	agents *agents.Handler, documents *documents.Handler,
 	threads *conversations.Service, presets *presets.Service,
 	titles *titles.Handler,
-	memories *memories.Handler, notes *notes.Handler,
+	memories *memories.Handler, notes *notes.Handler, objects *objects.Handler,
 	signIn *accounts.SignIn, session *auth.Session) *API {
 	return &API{
 		cfg: cfg, users: users, groups: groups, roles: roles, providers: providers,
@@ -67,7 +68,7 @@ func New(cfg config.Config, users *accounts.UserService, groups *groups.Service,
 		documents:     documents,
 		conversations: threads, conversationHTTP: conversations.NewHandler(threads),
 		presets: presets, titles: titles, dashboards: dashboards,
-		memories: memories, notes: notes,
+		memories: memories, notes: notes, objects: objects,
 		signIn: signIn, session: session, startedAt: time.Now(),
 	}
 }
@@ -176,6 +177,18 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/conversations/{conversationID}/notes", a.requireAuth(a.notes.ListNotes))
 	mux.Handle("POST /api/conversations/{conversationID}/notes", a.requireAuth(a.notes.CreateNote))
 	mux.Handle("DELETE /api/conversations/{conversationID}/notes/{noteID}", a.requireAuth(a.notes.DeleteNote))
+
+	// An object that was put away, read back by id. A chart fence in a reply names one, so the
+	// drawing costs a read instead of a query — and a reader who may not see the object sees no chart.
+	mux.Handle("GET /api/objects", a.requireAuth(a.objects.ListObjects))
+	// The way in for bytes a run did not produce: the entity is the object, the query says where it
+	// goes. One request, because a row that exists before its bytes do is a state nothing here wants.
+	mux.Handle("POST /api/objects", a.requireAuth(a.objects.CreateObject))
+	mux.Handle("GET /api/objects/{objectID}", a.requireAuth(a.objects.GetObject))
+	// The bytes are a resource of their own, under the content type they were stored with: a reader
+	// that wants the picture and a reader that wants the metadata are asking two different questions.
+	mux.Handle("GET /api/objects/{objectID}/body", a.requireAuth(a.objects.GetObjectBody))
+	mux.Handle("DELETE /api/objects/{objectID}", a.requireAuth(a.objects.DeleteObject))
 
 	// A database this platform can reach but does not own. The connection is opened server-side
 	// and never in the browser, which is why testing one is an endpoint of its own.

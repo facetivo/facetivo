@@ -67,7 +67,7 @@ func carried(history []domain.Message) int {
 		if message.Role == domain.RoleReasoning && index < at {
 			continue
 		}
-		total += len([]rune(message.Content))
+		total += len([]rune(heard(message)))
 	}
 	return total
 }
@@ -117,7 +117,7 @@ func estimateTokens(history []domain.Message, calibration Calibration, ratio flo
 	delta := 0
 	for _, message := range history {
 		if message.Seq > calibration.Seq {
-			delta += len([]rune(message.Content))
+			delta += len([]rune(heard(message)))
 		}
 	}
 	return calibration.Tokens + int(float64(delta)/ratio) + 1

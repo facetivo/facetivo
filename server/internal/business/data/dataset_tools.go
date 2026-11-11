@@ -242,6 +242,23 @@ func NewDatasetAskTool(datasets *DatasetService) tooling.Tool {
 // text, which is the point of taking text.
 type askInput struct {
 	SQL string `json:"sql" desc:"One SELECT over a dataset, in the platform's SQL."`
+	// Put is what says this answer is going to be referred to later. What happens then is not this
+	// tool's business — the run stores it and hands back an id — but the word has to be part of what
+	// the tool accepts, or a model has no way to say it.
+	Put *askPut `json:"put,omitempty" desc:"Store this answer, so anything holding the objectId that comes back reads it instead of asking again. Omit for an answer that is only read."`
+}
+
+// askPut is where an answer goes, when it is worth keeping.
+//
+// One object rather than fields beside `sql`, because a prefix and a pair mean nothing without the
+// decision to store: the nesting makes "only when it is being kept" a fact about the shape rather
+// than a sentence in a description that a model has to remember.
+type askPut struct {
+	// Prefix is what makes an answer findable later without an id in hand: the store generates a name
+	// and appends it, so the same prefix can be asked for again and again and gets every answer that
+	// was written under it. Left out, the answer is addressed only by the id the store hands back.
+	Prefix string            `json:"prefix,omitempty" desc:"Where to put it, as a plain string: document/<the documentId a document_* result carries>/revenue/. A name is generated and appended to this, so a call that runs again writes beside its last run instead of over it, and a reader asking for the prefix gets them newest first. Keep the trailing slash if you want the name in a segment of its own."`
+	Meta   map[string]string `json:"meta,omitempty" desc:"The rest of what it is, as pairs: {\"report\":\"revenue\",\"period\":\"week-45\"}. A prefix is one dimension; these are the others a reader filters on."`
 }
 
 // datasetInstructions is the semantic layer's own section: the order to work in, and the four things

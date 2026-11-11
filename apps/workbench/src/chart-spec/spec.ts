@@ -142,13 +142,20 @@ export interface PanelFormat {
   decimals?: number
 }
 
+/** Rows written into the fence itself: the answer a call already handed over. */
+export interface ChartData {
+  columns: string[]
+  rows: unknown[][]
+}
+
 /** One answer, drawn. It is a card: its own statement, its own header, its own refresh. */
 export interface ChartPanel {
   /**
    * The statement, naming its datasets by slug in FROM.
    *
-   * A fence is always this: what a model writes, and what a page hands over. Several datasets on one
-   * panel is an ordinary join somebody wrote, not a special kind of panel.
+   * A panel carries exactly one of `data`, `objectId` and this: a statement is what a model writes
+   * when nobody has read the numbers yet, or when the page re-reads by design. Several datasets on
+   * one panel is an ordinary join somebody wrote, not a special kind of panel.
    */
   sql?: string
   /**
@@ -159,6 +166,29 @@ export interface ChartPanel {
    */
   dataset?: string
   question?: Record<string, unknown>
+  /**
+   * An object holding the answer, by its id.
+   *
+   * The rows were read once and put away, so drawing this panel is a read rather than a query —
+   * which is what keeps a reply from asking a warehouse again every time somebody scrolls past it.
+   * A panel carries this or `sql`, never both, and there is no falling back from one to the other:
+   * an id that is gone is an error, because a snapshot that quietly becomes today's number is worse
+   * than a panel that says it could not read what it was drawn from.
+   */
+  objectId?: string
+  /**
+   * The rows themselves, written into the fence.
+   *
+   * This is what a reply should use when the answer is already in its hand: the call that produced
+   * it is a few lines up, so drawing it is neither a query nor a read — the fence carries the
+   * numbers, and it still means what it says when somebody pastes it somewhere else. Storing is for
+   * what is too big to write down or has to outlive the reply; a statement is for numbers nobody
+   * has read yet.
+   *
+   * A cell is whatever the answer had: a number, a string, null. The names in `columns` are what
+   * `viz` and `labels` refer to.
+   */
+  data?: ChartData
   viz: ChartViz
   /**
    * What to print over a column, by the name the answer carries it under.
@@ -172,8 +202,9 @@ export interface ChartPanel {
   /** How this panel writes its numbers down. Absent is plain, unscaled, two decimals. */
   format?: PanelFormat
   /**
-   * What the panel is called. A reply has a title already — the sentence above the fence — so
-   * this is left out there; a dashboard panel has nothing above it, so this is its name.
+   * What the panel is called. A dashboard panel has nothing above it, so this is its name; a reply
+   * has a sentence above the fence and writes one anyway, because the title is what the conversation
+   * keeps of a chart once the rows are dropped from what the model is shown.
    */
   title?: Localized
   /** How many shares of its row the panel takes. Only a panel in a row has one. */
@@ -265,10 +296,22 @@ function parsePanel(
 ): { panel: ChartPanel } | { problem: string } {
   if (!isObject(value)) return { problem: `${where}a panel is a JSON object` }
 
-  const sql = value.sql
-  if (typeof sql !== 'string' || sql.trim() === '') {
+  // A panel draws rows it was handed, an answer that was put away, or a statement — exactly one.
+  // Two would leave which one is on screen to be decided by whether a row still exists, and that is
+  // how a settled figure quietly becomes today's figure.
+  const objectId = typeof value.objectId === 'string' ? value.objectId.trim() : ''
+  const sql = typeof value.sql === 'string' ? value.sql.trim() : ''
+  const data = readData(value.data, where)
+  if ('problem' in data) return { problem: data.problem }
+  const given = [Boolean(data.data), objectId !== '', sql !== ''].filter(Boolean).length
+  if (given > 1) {
     return {
-      problem: `${where}\`sql\` is the statement the panel runs, naming its datasets by slug in FROM`,
+      problem: `${where}a panel draws its own rows, a stored answer, or a statement — one of the three`,
+    }
+  }
+  if (given === 0) {
+    return {
+      problem: `${where}a panel needs \`data\`, the \`objectId\` of a stored answer, or \`sql\``,
     }
   }
 
@@ -295,7 +338,9 @@ function parsePanel(
 
   return {
     panel: {
-      sql: sql.trim(),
+      sql: sql || undefined,
+      objectId: objectId || undefined,
+      data: data.data,
       viz: viz.viz,
       labels: labels.labels,
       format: format.format,
@@ -304,6 +349,26 @@ function parsePanel(
       defaultLocale: locale.locale,
     },
   }
+}
+
+// The rows a panel was handed, checked for being rows at all. A cell is not inspected: what a cell
+// may be is whatever the answer carried, and the drawing is where a cell that cannot be drawn says
+// so — for one column, not for the whole panel.
+function readData(value: unknown, where: string): { data?: ChartData } | { problem: string } {
+  if (value === undefined) return {}
+  if (!isObject(value)) {
+    return { problem: `${where}\`data\` is \`{ columns: [...], rows: [[...]] }\`` }
+  }
+  const columns = value.columns
+  if (!Array.isArray(columns) || columns.length === 0 ||
+    !columns.every((name) => typeof name === 'string')) {
+    return { problem: `${where}\`data.columns\` is a list of the names the rows are keyed by` }
+  }
+  const rows = value.rows
+  if (!Array.isArray(rows) || !rows.every((row) => Array.isArray(row))) {
+    return { problem: `${where}\`data.rows\` is a list of rows, each one a list of cells` }
+  }
+  return { data: { columns: columns as string[], rows: rows as unknown[][] } }
 }
 
 // Left out is a table: the answer a number arrived in, before anybody decided how to draw it.

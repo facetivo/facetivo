@@ -56,6 +56,7 @@ import type {
   RemoteModel,
   Permission,
   RoleInfo,
+  StoredObject,
   TestDataSourcePayload,
   TitleModel,
   ToolInfo,
@@ -548,6 +549,53 @@ export const api = {
         ...(groupId ? { groupId } : {}),
       }),
     }),
+
+  // An object that was put away: where it sits, what its bytes are, and how many. Not the bytes
+  // themselves — those are a resource of their own, for the same reason a page's text is.
+  storedObject: (id: string) =>
+    request<{ object: StoredObject }>(`/objects/${encodeURIComponent(id)}`),
+
+  // What it holds, exactly as it was put away. The row said what its bytes were when it was written,
+  // so the response says so too and nothing here guesses from the shape of them: JSON is read as
+  // JSON, text as text, and anything else is the bytes it is.
+  storedObjectBody: async <T>(id: string): Promise<T> => {
+    const response = await fetch(`/api/objects/${encodeURIComponent(id)}/body`, {
+      credentials: 'include',
+    })
+    // A refusal is the same envelope every other call answers with, and `parsed` throws it as the
+    // error a caller already knows how to catch — which is why this returns its promise.
+    if (!response.ok) return parsed<T>(response)
+    const type = response.headers.get('Content-Type') ?? ''
+    return (type.includes('json') ? await response.json() : await response.text()) as T
+  },
+
+  // What the reader may read, newest first — everything, or narrowed to one prefix and a set of pairs.
+  //
+  // The two filters are the caller's own: a page names the prefix it writes under and the pairs it
+  // wrote down, and both select among rows it could have found without naming anything. A shorter
+  // prefix is more rows, which is how a page draws all of its own figures in one call. What it may
+  // read is decided by the space a row was put in, on the server.
+  //
+  // `before` is the creation time of the last row a reader already has — a place in a list, rather
+  // than a count of how many came before it, which is wrong the moment something new is written.
+  storedObjects: (filter: {
+    prefix?: string
+    meta?: Record<string, string>
+    limit?: number
+    before?: string
+  } = {}) => {
+    const search = new URLSearchParams()
+    if (filter.prefix) search.set('prefix', filter.prefix)
+    for (const [key, value] of Object.entries(filter.meta ?? {})) {
+      // One parameter per pair, everything after the first colon being the value: a page naming a
+      // span writes a timestamp with colons in it.
+      search.append('meta', `${key}:${value}`)
+    }
+    if (filter.limit) search.set('limit', String(filter.limit))
+    if (filter.before) search.set('before', filter.before)
+    const query = search.toString()
+    return request<{ items: StoredObject[]; more: boolean }>(`/objects${query ? `?${query}` : ''}`)
+  },
 
   // The values a column actually holds, which is what a filter's list is made of: a panel that
   // selects nothing but that column's distinct values.

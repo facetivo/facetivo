@@ -84,8 +84,23 @@ func Text(w http.ResponseWriter, body string) {
 // `private` keeps a shared cache out — these are somebody's pages — and `no-cache` lets a browser
 // keep a copy but requires it to ask every time, which is the deal an ETag is for.
 func NotModified(w http.ResponseWriter, r *http.Request, etag string) bool {
+	return conditional(w, r, etag, "private, no-cache")
+}
+
+// Immutable is NotModified for a representation that cannot change while its validator stays the
+// same. There is nothing to revalidate, so the copy is used without asking at all — one year is what
+// browsers honour, and they are free to drop it sooner.
+//
+// It is a claim, not an optimisation: a reader that says this hands out copies it can no longer
+// correct, so the thing behind the URL must be write-once, and deleting it must be allowed to leave
+// a page that already has one drawing it until it is closed.
+func Immutable(w http.ResponseWriter, r *http.Request, etag string) bool {
+	return conditional(w, r, etag, "private, max-age=31536000, immutable")
+}
+
+func conditional(w http.ResponseWriter, r *http.Request, etag, cacheControl string) bool {
 	w.Header().Set("ETag", etag)
-	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("Cache-Control", cacheControl)
 	if !noneMatch(r, etag) {
 		return false
 	}

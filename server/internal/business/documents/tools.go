@@ -431,13 +431,45 @@ five minutes; the value is clamped to one second through one hour. Expiry reject
       'SELECT ordered_on AS day, SUM(amount) AS revenue FROM "shop-orders-pg" GROUP BY ordered_on ORDER BY day LIMIT 30',
       { label: 'revenue by day', timeoutMs: 600000 })
 
-The statement is the same SQL a ` + "`chart`" + ` fence carries and the answer is the answer that fence gets,
-which is what lets a page do what a fence cannot: a filter that asks again when it changes, rather
-than a drawing of what the numbers were on the day the page was written. It runs as whoever is
+The statement is the same SQL a ` + "`chart`" + ` fence that carries one runs, and the answer is the answer that
+fence gets — which is what lets a page do what a fence cannot: a filter that asks again when it
+changes, rather than a drawing of what the numbers were the day the page was written. It runs as whoever is
 reading — the page holds no credential, and an ask for what they may not see comes back as an
 ` + "`Error`" + ` carrying a ` + "`code`" + `. The frame has an opaque origin: it cannot reach the application it sits
 in, submit a form, open a window, or use fetch/XHR. Its policy still permits HTTPS resource loads,
 so this is not blanket network isolation.
+
+A page whose numbers are settled should not ask for them every time it is opened. Store the answer
+first — ` + "`dataset_ask`" + ` with ` + "`put`" + ` returns an ` + "`objectId`" + ` — and write that id into the page:
+
+    const answer = await facetivo.object('<the objectId the ask returned>')
+    // { columns, rows, rowCount, truncated, elapsedMs, computedAt }
+
+The same fields as an ask, and ` + "`computedAt`" + ` is when they were true. It reads and never stores
+anything: the id is in the page's own text, the bytes are in the table, and opening the page again
+costs no query. The frame cannot put anything away — nothing it stored would survive a reload, and
+it has no identity to own a row.
+
+An id is one way to say what a page draws. The other is to store the answer under a prefix — a
+` + "`put`" + ` carrying the prefix and the pairs on the ask that produced it, or ` + "`object_put`" + ` afterwards — and
+let the page read whatever was written there:
+
+    const held = await facetivo.objects({ prefix: 'document/<its documentId>/revenue/',
+                                          meta: { period: 'week-45' }, limit: 1 })
+    const answer = held.items[0] && await facetivo.object(held.items[0].id)
+
+The name on the end is generated, so the page names the prefix and never the whole key: every ask
+made under that prefix stays, which is what keeps a page working when it is written again. A listing
+says ` + "`more`" + ` and takes ` + "`before`" + ` — the ` + "`createdAt`" + ` of the oldest row held — so a page shows a
+history rather than one number, and ` + "`answer.computedAt`" + ` says when the figures were true. An empty
+listing is the page's cue to ask for the data itself, which is what a report with nothing settled yet
+does.
+
+Use an ask instead only where the page re-reads by design: a filter that changes, a date range the
+reader picks. A report of a closed week is not that, and asking again for numbers that were already
+settled is the cost storing them exists to remove. An id that is gone — deleted, reclaimed, or never
+readable by this reader — rejects like a missing one, which is the page's cue to fall back to a
+statement, so a page that reads both ways wants the same fields from each.
 
 Only a page its reader has let run can ask, and the first look at an html page is its markup: write
 it so the page already says something before the first answer arrives.

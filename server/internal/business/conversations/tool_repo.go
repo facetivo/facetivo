@@ -133,6 +133,7 @@ func (r *Repo) PendingQuestion(ctx context.Context, cid string) (*domain.ToolCal
 	}
 	return call, err
 }
+
 func (r *Repo) AppendToolMessage(ctx context.Context, in domain.Message) (*domain.Message, error) {
 	tx, err := r.beginWrite(ctx)
 	if err != nil {

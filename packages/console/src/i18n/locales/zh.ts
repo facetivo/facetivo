@@ -198,6 +198,7 @@ export const zh: Record<MessageKey, string> = {
   'workbench.chartNeedsSplit': '这个图形需要一个用来拆分的列。',
   'workbench.chartNotNumeric': '{column} 不是数字，画不出来',
   'workbench.chartRowCount': '{count} 行',
+  'workbench.chartComputed': '计算于 {when}',
   'workbench.chartTruncated': '只显示了前 {shown} 行',
   'workbench.previousPage': '上一页',
   'workbench.nextPage': '下一页',

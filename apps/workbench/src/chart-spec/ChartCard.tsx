@@ -22,7 +22,9 @@ const Chart = lazy(() => import('./Chart'))
 /** What a card can say about the answer it is holding, for whoever draws its header. */
 export interface ChartChrome {
   rowCount: number
-  elapsedMs: number
+  /** How long the answer took, when it was timed now. A stored or written-in answer has no such
+   *  number, and inventing a zero for it would be a duration for work nobody did. */
+  elapsedMs?: number
   hasSql: boolean
   sqlOpen: boolean
   refreshing: boolean
@@ -67,10 +69,9 @@ export default function ChartCard({
   // What is asked, and what narrows it, are both part of the question: two panels that read the same
   // thing under different values are two answers, and a cached one must not stand in for the other.
   //
-  // A panel asks one of two ways — a statement, or a declared dataset and the question over it — and
-  // the card does not care which: both go to the same endpoint, and the answer comes back the same.
-  // A panel asks one of two ways, and the two are two doors: the question it built over a
-  // declaration, or the statement it carries. The card does not turn one into the other.
+  // A panel that asks does it one of two ways — the statement it carries, or the question it built
+  // over a declared dataset — and the card does not turn one into the other: both go to the same
+  // endpoint and come back the same.
   const asked = useMemo(
     () =>
       JSON.stringify({
@@ -79,7 +80,24 @@ export default function ChartCard({
       }),
     [panel.sql, panel.dataset, panel.question, panel.timezone, filters],
   )
-  const answer = useQuery({
+  // An answer that was put away, when the fence named one. This is the whole point of storing it: the
+  // card draws bytes instead of asking the dataset, so a reply that is scrolled past a hundred times
+  // is read a hundred times and queried once.
+  const stored = useQuery({
+    queryKey: ['object', panel.objectId],
+    queryFn: () => api.storedObjectBody<DatasetAnswer>(panel.objectId as string),
+    enabled: Boolean(panel.objectId),
+    staleTime: Infinity,
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+  // Three ways a panel can have its rows, and the fence named exactly one: its own `data`, an answer
+  // that was put away, or a statement. None falls back to another — a row that is gone means the
+  // numbers are gone, and asking the warehouse again would put today's figure under a fence that was
+  // written about a settled one.
+  const inline = panel.data
+  const askLive = !inline && !panel.objectId
+  const live = useQuery({
     queryKey: ['chart', asked],
     queryFn: () =>
       panel.sql
@@ -89,10 +107,33 @@ export default function ChartCard({
             filters && filters.length > 0 ? filters : undefined,
             homeKey,
           ),
+    enabled: askLive && Boolean(panel.sql || panel.dataset),
     staleTime: Infinity,
     retry: false,
     refetchOnWindowFocus: false,
   })
+  // Rows a fence carried are an answer in the shape the rest of this file already reads: nothing was
+  // timed and nothing was cut, so the two numbers nothing asked for are the two true ones — a copy
+  // of what is on screen, not a claim about a warehouse.
+  const drawn = inline
+    ? {
+        columns: inline.columns,
+        rows: inline.rows,
+        rowCount: inline.rows.length,
+        truncated: false,
+        elapsedMs: 0,
+      }
+    : askLive
+      ? live.data
+      : stored.data
+  // A query that was never enabled still reports itself as pending, so the panel that carried its
+  // own rows is asked about neither: it is not waiting, and nothing failed.
+  const reading = inline ? false : askLive ? live.isPending : stored.isPending
+  const failed = inline ? false : askLive ? live.isError : stored.isError
+  const failure = inline ? null : askLive ? live.error : stored.error
+  // A stored answer is a snapshot: asking again is what "refresh" would mean, and that is a decision
+  // for the conversation, not for the card. So the button is only there where asking is possible.
+  const refreshing = askLive && live.isFetching && !live.isPending
 
   // The answer carries keys, not names. A declaration says what each field is called in the
   // reader's language, so the dataset this panel named is asked for its shape — the same query
@@ -114,18 +155,18 @@ export default function ChartCard({
   // Reported upwards rather than drawn here: the card's header is somebody else's row.
   const chrome = useMemo<ChartChrome | null>(
     () =>
-      answer.data
+      drawn
         ? {
-            rowCount: answer.data.rowCount,
-            elapsedMs: answer.data.elapsedMs,
-            hasSql: Boolean(answer.data.sql),
+            rowCount: drawn.rowCount,
+            elapsedMs: askLive ? drawn.elapsedMs : undefined,
+            hasSql: Boolean(drawn.sql ?? panel.sql),
             sqlOpen,
-            refreshing: answer.isFetching && !answer.isPending,
-            refresh: () => void answer.refetch(),
+            refreshing,
+            refresh: () => void live.refetch(),
             toggleSql: () => setSqlOpen(!sqlOpen),
           }
         : null,
-    [answer.data, answer.isFetching, answer.isPending, sqlOpen],
+    [drawn, refreshing, sqlOpen, live, panel.sql],
   )
   // The callback is read at report time: a header that re-renders must not re-report.
   const report = useRef(onChrome)
@@ -143,7 +184,7 @@ export default function ChartCard({
       // The controls stay hidden until the block is looked at, except when there is something to
       // say about them: a refresh in flight (the first load says so in the body instead), or an
       // answer that failed and can be asked for again.
-      data-tools={(!answer.isPending && answer.isFetching) || answer.isError ? '' : undefined}
+      data-tools={refreshing || failed ? '' : undefined}
     >
       {bare ? null : (
       <div className="wb-chart-tools">
@@ -153,14 +194,21 @@ export default function ChartCard({
         <div className="wb-chart-aside">
           {/* What the answer cost, where a reader has to go looking for it: a row count and a
               duration are how you tell a cached answer from a fresh one, not something to read
-              every time the picture is looked at. */}
-          {answer.data ? (
+              every time the picture is looked at. A stored answer has no duration to show —
+              nobody is waiting for it — so it says when it was taken instead. */}
+          {drawn ? (
             <span className="wb-chart-meta">
-              {t('workbench.chartRowCount', { count: answer.data.rowCount })}
-              {` · ${answer.data.elapsedMs} ms`}
+              {t('workbench.chartRowCount', { count: drawn.rowCount })}
+              {/* A live answer was timed; a stored one says when it was taken; rows written into
+                  the fence were neither, and saying "0 ms" would be a duration for work nobody did. */}
+              {askLive
+                ? ` · ${drawn.elapsedMs} ms`
+                : drawn.computedAt
+                  ? ` · ${t('workbench.chartComputed', { when: new Date(drawn.computedAt).toLocaleString(locale) })}`
+                  : null}
             </span>
           ) : null}
-          {answer.data?.sql ? (
+          {drawn?.sql ?? panel.sql ? (
             <button
               type="button"
               className="wb-chart-sql-toggle"
@@ -171,16 +219,18 @@ export default function ChartCard({
               {t('workbench.chartSql')}
             </button>
           ) : null}
-          <button
-            type="button"
-            className="wb-chart-refresh"
-            onClick={() => void answer.refetch()}
-            disabled={answer.isFetching}
-            aria-label={t('workbench.chartRefresh')}
-            title={t('workbench.chartRefresh')}
-          >
-            {answer.isFetching ? t('workbench.chartReading') : <RefreshIcon size={12} />}
-          </button>
+          {askLive ? (
+            <button
+              type="button"
+              className="wb-chart-refresh"
+              onClick={() => void live.refetch()}
+              disabled={live.isFetching}
+              aria-label={t('workbench.chartRefresh')}
+              title={t('workbench.chartRefresh')}
+            >
+              {live.isFetching ? t('workbench.chartReading') : <RefreshIcon size={12} />}
+            </button>
+          ) : null}
         </div>
       </div>
       )}
@@ -189,26 +239,22 @@ export default function ChartCard({
           scrollable block rearranges the dashboard underneath it, and the SQL is read — not
           compared with the neighbours. */}
       <Modal
-        open={sqlOpen && Boolean(answer.data?.sql)}
+        open={sqlOpen && Boolean(drawn?.sql ?? panel.sql)}
         size="lg"
         onClose={() => setSqlOpen(false)}
         title={t('workbench.chartSqlTitle')}
         description={
-          answer.data?.source
-            ? t('workbench.chartSqlOn', { source: answer.data.source })
-            : undefined
+          drawn?.source ? t('workbench.chartSqlOn', { source: drawn.source }) : undefined
         }
       >
-        <pre className="wb-chart-sql">{answer.data?.sql ?? ''}</pre>
+        <pre className="wb-chart-sql">{drawn?.sql ?? panel.sql ?? ''}</pre>
       </Modal>
-      {answer.isPending ? <p className="wb-chart-note">{t('workbench.chartReading')}</p> : null}
-      {answer.isError ? (
-        <p className="wb-chart-note wb-chart-bad">{reason(answer.error)}</p>
-      ) : null}
-      {answer.data ? (
+      {reading ? <p className="wb-chart-note">{t('workbench.chartReading')}</p> : null}
+      {failed ? <p className="wb-chart-note wb-chart-bad">{reason(failure)}</p> : null}
+      {drawn ? (
         <Body
           panel={panel}
-          answer={answer.data}
+          answer={drawn}
           locale={locale}
           fieldLabels={fieldLabels}
           fieldLocale={fieldLocale}
@@ -217,9 +263,9 @@ export default function ChartCard({
       ) : null}
       {/* Said only when it is true: a drawing that is not the whole answer has to say so, or it
           is read as the whole answer. */}
-      {answer.data?.truncated ? (
+      {drawn?.truncated ? (
         <p className="wb-chart-note">
-          {t('workbench.chartTruncated', { shown: answer.data.rows.length })}
+          {t('workbench.chartTruncated', { shown: drawn.rows.length })}
         </p>
       ) : null}
     </figure>

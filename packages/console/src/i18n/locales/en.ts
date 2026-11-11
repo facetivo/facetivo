@@ -202,6 +202,7 @@ export const en = {
   'workbench.chartNeedsSplit': 'This drawing needs a column to split by.',
   'workbench.chartNotNumeric': '{column} is not a number, so there is nothing to plot',
   'workbench.chartRowCount': '{count} rows',
+  'workbench.chartComputed': 'computed {when}',
   'workbench.chartTruncated': 'first {shown} shown',
   'workbench.previousPage': 'Previous',
   'workbench.nextPage': 'Next',
