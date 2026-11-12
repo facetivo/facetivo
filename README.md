@@ -31,6 +31,13 @@ cd apps/admin     && npm install && npm run dev            # :5173
 cd apps/workbench && npm install && npm run dev            # :5174
 ```
 
+Object bytes live in two places at once: a row holds what fits in it and a bucket holds what does
+not, with `APP_OBJECTS_S3_THRESHOLD` (bytes, 256 KiB by default) deciding which — a chart's rows are
+read straight out of the table, a picture somebody uploaded is not. Each row says where its own bytes
+are, so turning the bucket on never strands what was stored before it. On AWS only the bucket name is
+configuration. Locally, `docker compose up -d s3` runs Versity's gateway over `./.data/s3`, where
+every object that went to the bucket is a file you can `ls`.
+
 `APP_AUTH_MODE` picks the door. The default, `standalone`, serves its own sign-in form: the seeded
 owner is `admin` with `APP_BOOTSTRAP_PASSWORD` — `facetivo-admin` in development, which the process
 refuses to boot with once `APP_ENV=production`. The field takes either a username or an email.

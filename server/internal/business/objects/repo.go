@@ -13,12 +13,35 @@ import (
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 )
 
-// Repo is this module's own access to its table.
+// Repo is this module's own access to its table, and to the bucket that holds what is too big for it.
 type Repo struct {
 	db platformdb.Conn
+	// bucket is where an object that is too big for a row goes. Nil means there is no bucket, and
+	// every object stays in its row.
+	bucket Bucket
+	// threshold is the size above which a row stops being the right place for bytes. It is a
+	// deployment's number, not a rule: a document segment and a screenshot are the same object here,
+	// and the two do not want to be stored the same way.
+	threshold int
 }
 
-func NewRepo(pool *sql.DB) *Repo { return &Repo{db: platformdb.Fenced(pool)} }
+func NewRepo(pool *sql.DB) *Repo {
+	return &Repo{db: platformdb.Fenced(pool)}
+}
+
+// Storing adds the bucket, and the size that decides which of the two holds a given object. Reads do
+// not change: every row already says where its own bytes are, which is what makes this a switch
+// nobody has to migrate for — and what lets the two live side by side in one table.
+func (r *Repo) Storing(bucket Bucket, threshold int) *Repo {
+	r.bucket = bucket
+	r.threshold = threshold
+	return r
+}
+
+// big reports whether these bytes belong in the bucket rather than in the row.
+func (r *Repo) big(body []byte) bool {
+	return r.bucket != nil && r.threshold > 0 && len(body) > r.threshold
+}
 
 type CreateParams struct {
 	OwnerID     string
@@ -49,7 +72,7 @@ func originOf(kind, id string) string {
 // The body is deliberately absent: every read of an object that is not asking for its contents is a
 // read that should not pay for them.
 const objectColumns = `id, owner_id, COALESCE(group_id::text, ''), kind, content_type,
-	COALESCE(prefix, ''), meta, size, created_at`
+	COALESCE(prefix, ''), meta, size, created_at, storage`
 
 func (r *Repo) Create(ctx context.Context, in CreateParams) (*domain.Object, error) {
 	meta, err := json.Marshal(in.Meta)
@@ -78,12 +101,28 @@ func (r *Repo) Create(ctx context.Context, in CreateParams) (*domain.Object, err
 	// Not rounded to the second: "the newest thing put under this part" is a question this column
 	// answers, and a run putting two objects away in one second would otherwise make them a tie.
 	now := time.Now().UTC()
+	// Bytes first, then the row that points at them: a row whose bytes never arrived is a broken
+	// read for ever, while bytes nobody points at are a sweep's problem and not a reader's.
+	body, storage, storageKey := in.Body, InDatabase, ""
+	if r.big(in.Body) {
+		storageKey = r.bucket.Key(scopeOf(in.GroupID, in.OwnerID), in.Kind, id)
+		if err := r.bucket.Put(ctx, storageKey, in.Body, in.ContentType); err != nil {
+			// No falling back to the row: a 20 MB value somebody decided belongs in a bucket would
+			// be written into a tuple instead, and the object is then stored two different ways
+			// depending on whether the bucket was up.
+			return nil, fmt.Errorf("store object bytes: %w", err)
+		}
+		body, storage = nil, InBucket
+	}
 	if _, err := r.db.ExecContext(ctx, `
 		INSERT INTO objects (id, owner_id, group_id, kind, content_type,
-			size, body, created_at, origin, prefix, meta)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+			size, body, created_at, origin, prefix, meta, storage, storage_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
 		id, in.OwnerID, group, in.Kind, in.ContentType,
-		len(in.Body), in.Body, now, origin, key, meta); err != nil {
+		len(in.Body), body, now, origin, key, meta, storage, nullable(storageKey)); err != nil {
+		if storage == InBucket {
+			_ = r.bucket.Delete(ctx, []string{storageKey})
+		}
 		return nil, fmt.Errorf("create object: %w", err)
 	}
 	return r.Get(ctx, id)
@@ -104,15 +143,27 @@ func (r *Repo) Get(ctx context.Context, id string) (*domain.Object, error) {
 // Body is the stored bytes, and only them. It is a second read because it is a second decision: a
 // listing costs what its metadata costs, and a reader that wants the contents has said so.
 func (r *Repo) Body(ctx context.Context, id string) ([]byte, error) {
-	var body []byte
-	err := r.db.QueryRowContext(ctx, `SELECT body FROM objects WHERE id = $1`, id).Scan(&body)
+	var (
+		body    []byte
+		storage string
+		key     string
+	)
+	err := r.db.QueryRowContext(ctx,
+		`SELECT body, storage, COALESCE(storage_key, '') FROM objects WHERE id = $1`, id).
+		Scan(&body, &storage, &key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, platformdb.ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read object body: %w", err)
 	}
-	return body, nil
+	if storage != InBucket {
+		return body, nil
+	}
+	if r.bucket == nil {
+		return nil, fmt.Errorf("this object's bytes are in a bucket and none is reachable")
+	}
+	return r.bucket.Get(ctx, key)
 }
 
 // Page is one window of a listing, and whether there is another.
@@ -203,14 +254,44 @@ func (r *Repo) ListReadable(ctx context.Context, prefix string, meta map[string]
 }
 
 func (r *Repo) Delete(ctx context.Context, id string) error {
-	result, err := r.db.ExecContext(ctx, `DELETE FROM objects WHERE id = $1`, id)
+	// The row is the record; the bytes are what it points at. The row goes first, because a failing
+	// delete that leaves a readable object is a bug and one that leaves bytes in a bucket is a
+	// cleanup — and the sweep is the cleanup.
+	var (
+		storage string
+		key     string
+	)
+	err := r.db.QueryRowContext(ctx,
+		`DELETE FROM objects WHERE id = $1 RETURNING storage, COALESCE(storage_key, '')`, id).
+		Scan(&storage, &key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return platformdb.ErrNotFound
+	}
 	if err != nil {
 		return fmt.Errorf("delete object: %w", err)
 	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		return platformdb.ErrNotFound
+	if storage == InBucket && r.bucket != nil {
+		return r.bucket.Delete(ctx, []string{key})
 	}
 	return nil
+}
+
+// scopeOf is who a bucket's directory for this object is named after: the space it was put in, or
+// the person who put it there when it belongs to nobody else.
+func scopeOf(groupID, ownerID string) string {
+	if groupID != "" {
+		return "g/" + groupID
+	}
+	return "u/" + ownerID
+}
+
+// nullable is an empty string as a column that has none: a row in the database has no key, and an
+// empty key is not a key either.
+func nullable(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
 }
 
 // escapeLike makes a string mean itself inside LIKE. A prefix is written by a caller and stores
@@ -252,13 +333,40 @@ func (r *Repo) MarkOrphans(ctx context.Context) (int64, error) {
 // stood for a while is a row a sweep can take: recent ones are left alone because a conversation
 // being tidied up is not a reason to lose what was written out of it yesterday.
 func (r *Repo) SweepOrphans(ctx context.Context, before time.Time) (int64, error) {
-	result, err := r.db.ExecContext(ctx, `
-		DELETE FROM objects WHERE orphaned_at IS NOT NULL AND orphaned_at < $1`, before)
+	// The keys come back with the rows, because a deleted row whose bytes stayed in a bucket is a
+	// bill nobody can explain. RETURNING is the whole of the read: what is about to be gone is known
+	// in the statement that removes it.
+	rows, err := r.db.QueryContext(ctx, `
+		DELETE FROM objects WHERE orphaned_at IS NOT NULL AND orphaned_at < $1
+		RETURNING storage, COALESCE(storage_key, '')`, before)
 	if err != nil {
 		return 0, fmt.Errorf("sweep objects: %w", err)
 	}
-	affected, _ := result.RowsAffected()
-	return affected, nil
+	defer rows.Close()
+
+	var (
+		count int64
+		keys  []string
+	)
+	for rows.Next() {
+		var storage, key string
+		if err := rows.Scan(&storage, &key); err != nil {
+			return count, fmt.Errorf("scan swept object: %w", err)
+		}
+		count++
+		if storage == InBucket && key != "" {
+			keys = append(keys, key)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return count, err
+	}
+	if len(keys) > 0 && r.bucket != nil {
+		if err := r.bucket.Delete(ctx, keys); err != nil {
+			return count, err
+		}
+	}
+	return count, nil
 }
 
 type scanner interface {
@@ -269,7 +377,7 @@ func scanObject(row scanner) (*domain.Object, error) {
 	var item domain.Object
 	var meta []byte
 	if err := row.Scan(&item.ID, &item.OwnerID, &item.GroupID, &item.Kind,
-		&item.ContentType, &item.Prefix, &meta, &item.Size, &item.CreatedAt); err != nil {
+		&item.ContentType, &item.Prefix, &meta, &item.Size, &item.CreatedAt, &item.Storage); err != nil {
 		return nil, err
 	}
 	if len(meta) > 0 {

@@ -89,6 +89,25 @@ type Config struct {
 	BootstrapName     string `env:"APP_BOOTSTRAP_NAME" envDefault:"Platform Owner"`
 	BootstrapSubject  string `env:"APP_BOOTSTRAP_SUBJECT"`
 	BootstrapPassword string `env:"APP_BOOTSTRAP_PASSWORD" envDefault:"facetivo-admin"`
+
+	// Where an object's bytes are kept, decided per object rather than per deployment: the row holds
+	// what fits, and a bucket holds what does not. A small object — a chart's rows, a page's segment
+	// — is cheaper to read out of its row than to fetch, and a large one — a picture, a file somebody
+	// uploaded — is exactly what a `bytea` column is worst at.
+	//
+	// No bucket means every object stays in its row. A bucket with no threshold gets the default. An
+	// endpoint plus a key pair is a gateway over a filesystem, or any S3 that is not AWS; leaving
+	// both out is AWS, whose region and credentials the chain already knows.
+	//
+	// Rows keep their own answer, so turning this on never strands what was written before it: a row
+	// that says `postgres` is still read from the database.
+	ObjectsS3Bucket    string `env:"APP_OBJECTS_S3_BUCKET"`
+	ObjectsS3Threshold int    `env:"APP_OBJECTS_S3_THRESHOLD"`
+	ObjectsS3Region    string `env:"APP_OBJECTS_S3_REGION"`
+	ObjectsS3Endpoint  string `env:"APP_OBJECTS_S3_ENDPOINT"`
+	ObjectsS3Prefix    string `env:"APP_OBJECTS_S3_PREFIX"`
+	ObjectsS3AccessKey string `env:"APP_OBJECTS_S3_ACCESS_KEY"`
+	ObjectsS3SecretKey string `env:"APP_OBJECTS_S3_SECRET_KEY"`
 }
 
 // Load reads envFile and then the environment. An explicit path that cannot be
@@ -127,6 +146,20 @@ func (c Config) Validate() error {
 		if !slices.Contains(SupportedRoles, role) {
 			return fmt.Errorf("APP_ROLES has unknown entry %q (supported: %s)", role, strings.Join(SupportedRoles, ", "))
 		}
+	}
+
+	// Half a key pair is a typo, not a deployment. Neither of them is not a mistake: that is the SDK's
+	// own chain — the environment, the shared file, SSO, a role — which is how a deployment on AWS is
+	// meant to authenticate, endpoint or not. Whether those credentials work is answered at boot,
+	// where the bucket is reached once before anything is stored in it.
+	if (c.ObjectsS3AccessKey == "") != (c.ObjectsS3SecretKey == "") {
+		return fmt.Errorf("APP_OBJECTS_S3_ACCESS_KEY and APP_OBJECTS_S3_SECRET_KEY are set together, or left out together")
+	}
+	if c.ObjectsS3Threshold < 0 {
+		return fmt.Errorf("APP_OBJECTS_S3_THRESHOLD is a size in bytes, not a negative number")
+	}
+	if c.ObjectsS3Threshold > 0 && strings.TrimSpace(c.ObjectsS3Bucket) == "" {
+		return fmt.Errorf("APP_OBJECTS_S3_THRESHOLD needs APP_OBJECTS_S3_BUCKET: there is nowhere to put what is too big")
 	}
 
 	if !slices.Contains(SupportedAuthModes, c.AuthMode) {

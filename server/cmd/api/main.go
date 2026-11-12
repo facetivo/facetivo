@@ -164,7 +164,35 @@ func main() {
 	notesService := notes.New(notes.NewRepo(conn), threads)
 	// Bytes a run put away. Stored by a call that says something is going to refer to them, read back
 	// by whatever does — so this is built before the tools that offer it.
-	objectsService := objects.New(objects.NewRepo(conn), groupsService)
+	objectsRepo := objects.NewRepo(conn)
+	if cfg.ObjectsS3Bucket != "" {
+		bucket, bucketErr := objects.NewS3Bucket(ctx, objects.S3Config{
+			Bucket:    cfg.ObjectsS3Bucket,
+			Region:    cfg.ObjectsS3Region,
+			Endpoint:  cfg.ObjectsS3Endpoint,
+			Prefix:    cfg.ObjectsS3Prefix,
+			AccessKey: cfg.ObjectsS3AccessKey,
+			SecretKey: cfg.ObjectsS3SecretKey,
+		})
+		if bucketErr != nil {
+			logger.Error("objects cannot reach their bucket", "error", bucketErr)
+			os.Exit(1)
+		}
+		if ensureErr := bucket.Ensure(ctx); ensureErr != nil {
+			logger.Error("objects cannot use their bucket", "error", ensureErr)
+			os.Exit(1)
+		}
+		// Two places, one table: an object over the threshold goes to the bucket, everything else
+		// stays in its row, and each row says which it is. Rows written before this keep working
+		// for the same reason.
+		threshold := cfg.ObjectsS3Threshold
+		if threshold == 0 {
+			threshold = objects.DefaultThreshold
+		}
+		objectsRepo.Storing(bucket, threshold)
+		logger.Info("object bytes are kept in a bucket", "bucket", cfg.ObjectsS3Bucket)
+	}
+	objectsService := objects.New(objectsRepo, groupsService)
 	threads.WithPutter(objectsService)
 	toolset := conversations.NewToolRegistry(conversations.HarnessTools(),
 		memories.MemoryTools(memory), notes.NoteTools(notesService),

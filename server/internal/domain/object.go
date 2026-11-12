@@ -19,6 +19,9 @@ type Object struct {
 	// Kind is what produced it, in the words of whoever put it there.
 	Kind        string `json:"kind"`
 	ContentType string `json:"contentType"`
+	// Storage is where the bytes are: this row, or a bucket. It is not part of the wire — a reader
+	// asks for the bytes and this side answers, and which of the two holds them is nobody's business.
+	Storage string `json:"-"`
 	// Prefix is where it sits: the string the caller wrote with the name generated for this row on the
 	// end — `document/<id>/revenue/<name>` — and empty for bytes addressed by their id alone. A reader
 	// asks for any leading part of it and gets everything under that, newest first.

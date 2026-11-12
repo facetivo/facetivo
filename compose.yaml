@@ -18,5 +18,24 @@ services:
       timeout: 3s
       retries: 12
 
+  # A bucket that speaks S3 over a directory: Versity's gateway, which is a translator rather than a
+  # store — every object that is too big for a row is a file under `./.data/s3`, readable with `ls`,
+  # and the gateway itself holds no state. Small objects stay in the database; this is where the rest
+  # goes.
+  #
+  # MinIO used to be the obvious answer here; its community edition is archived and its images are
+  # gone from Docker Hub, which is why this is a gateway over a filesystem instead.
+  s3:
+    image: versity/versitygw:latest
+    restart: unless-stopped
+    command: ["--port", ":7070", "posix", "/data"]
+    environment:
+      ROOT_ACCESS_KEY: ${S3_ACCESS_KEY:-facetivo}
+      ROOT_SECRET_KEY: ${S3_SECRET_KEY:-facetivo-secret}
+    ports:
+      - "${S3_PORT:-7070}:7070"
+    volumes:
+      - "./.data/s3:/data"
+
 volumes:
   pgdata:

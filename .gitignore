@@ -9,6 +9,9 @@ bin/
 # Local configuration and secrets
 .env
 
+# What the local bucket maps: objects put away on this machine
+.data/
+
 # Workspace scratch: session notes, not source
 .workbuddy/
 
