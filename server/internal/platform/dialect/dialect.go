@@ -126,6 +126,12 @@ func standardCall(name string, args []string) (string, bool) {
 		if len(args) < 2 {
 			return "", false
 		}
+	// NULLIF is the spelling every engine here uses; a ratio that divides by a zero would be an
+	// error rather than a gap without it, and a gap is the answer.
+	case "nullif":
+		if len(args) != 2 {
+			return "", false
+		}
 	default:
 		return "", false
 	}

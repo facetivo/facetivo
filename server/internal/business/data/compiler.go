@@ -1196,7 +1196,7 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	case "floor", "ceil":
 		arity = 1
 	case "round", "bitmap_and", "bitmap_or", "bitmap_andnot", "bitmap_xor", "bitmap_contains",
-		"bitmap_intersects", "bitmap_intersect_count", "array_contains", "element_at":
+		"bitmap_intersects", "bitmap_intersect_count", "array_contains", "element_at", "nullif":
 		arity = 2
 	case "substr":
 		arity = 3
@@ -1269,6 +1269,12 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	case "coalesce":
 		out.returns = types[0]
 		valid = all(types[0])
+	case "nullif":
+		// NULL when the two are equal, otherwise the first: the type of the value that comes back,
+		// and the two have to be the same kind of thing for "equal" to mean anything. This is how a
+		// ratio survives a zero denominator, which is the whole reason it exists.
+		out.returns = types[0]
+		valid = types[0] == types[1]
 	case "bitmap_union", "bitmap_and", "bitmap_or", "bitmap_andnot", "bitmap_xor":
 		valid = all(datasource.TypeBitmap)
 		out.returns = datasource.TypeBitmap

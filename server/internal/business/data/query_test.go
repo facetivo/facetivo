@@ -2470,3 +2470,29 @@ func TestAJoinThroughAMiddleDatasetNeedsOnlyTheTwoEdges(t *testing.T) {
 		t.Fatal("a direct join between two datasets with no decision of their own was allowed")
 	}
 }
+
+// A ratio with a zero denominator is the reason nullif exists: the statement has to compile, and
+// what comes back is the first argument's own type.
+func TestNullifKeepsTheLeftHandType(t *testing.T) {
+	sets := map[string]*domain.Dataset{
+		"orders": {
+			Slug: "orders", Kind: domain.DatasetPhysical, Schema: "public", Table: "orders", ID: "orders-id",
+			Columns: []domain.DatasetColumn{
+				{Name: "spend", DataType: datasource.TypeNumber, Aggregatable: true},
+				{Name: "users", DataType: datasource.TypeNumber, Aggregatable: true},
+			},
+		},
+	}
+	question := domain.Question{
+		From: domain.Source{Dataset: "orders"},
+		Select: selectOne(binary(domain.OpDiv, call("sum", column("spend")),
+			call("nullif", call("sum", column("users")), literal(datasource.TypeNumber, "0"))), "per_user"),
+	}
+	sql, fields := resolveWith(t, datasource.PostgreSQL, sets, question)
+	if len(fields) != 0 {
+		t.Fatalf("nullif was refused: %v", fields)
+	}
+	if !strings.Contains(sql, "nullif(sum(") {
+		t.Fatalf("nullif did not survive: %s", sql)
+	}
+}

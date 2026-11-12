@@ -38,19 +38,6 @@ import {filterRowsOf, filtersOf, GRID,
 } from './dashboard'
 
 
-/** What a panel is called when nobody said: the axis and the numbers, in the reader's language. */
-function autoTitle(form: PanelForm): string {
-  const measure = form.measures
-    .filter(Boolean)
-    .map((spec) => {
-      const at = spec.indexOf(':')
-      return at < 0 ? spec.replace(/_/g, ' ') : `${spec.slice(0, at)} ${spec.slice(at + 1).replace(/_/g, ' ')}`
-    })
-    .join(' + ')
-  const axes = [...form.rows, ...form.columns].map((one) => one.replace(/_/g, ' ')).join(' · ')
-  return [axes, measure].filter(Boolean).join(' · ') || form.dataset || ''
-}
-
 // What a moment can be rounded to. The words are the platform's; each engine writes them its own
 // way, which is the whole reason `bucket` exists as a function and not as a format string.
 // How a moment is stored decides what it can be cut into: a string can be sliced to a day or a
@@ -805,7 +792,10 @@ export function ExplorePage() {
           ? { sql: form.sql.trim() }
           : { dataset: form.dataset, question: buildQuestion(form) }),
         viz: figure(form),
-        title: form.title || autoTitle(form),
+        // A panel nobody named has no name: the columns it happens to read are not a title, and a
+        // string assembled out of them is one nobody can find later. It shows as untitled and can
+        // be renamed from the panel's own pencil.
+        title: form.title.trim(),
         filters: form.filters,
         ...(form.format ? { format: form.format } : {}),
         ...(form.timezone ? { timezone: form.timezone } : {}),

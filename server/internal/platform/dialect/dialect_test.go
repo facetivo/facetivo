@@ -835,3 +835,24 @@ func TestTheSizeOfAnIntersection(t *testing.T) {
 		}
 	}
 }
+
+// A ratio over a denominator that may be zero is the ordinary case, not the exotic one: every
+// engine here has to be able to write nullif, and the spelling is the same in all four.
+func TestEveryEngineWritesNullif(t *testing.T) {
+	for _, engine := range []datasource.Engine{datasource.PostgreSQL, datasource.MySQL,
+		datasource.StarRocks, datasource.Doris, datasource.ClickHouse} {
+		one, known := For(engine)
+		if !known {
+			t.Errorf("%s has no dialect", engine)
+			continue
+		}
+		written, ok := one.Call("nullif", []string{"sum(b)", "0"}, []string{"number", "number"})
+		if !ok {
+			t.Errorf("%s refuses nullif", engine)
+			continue
+		}
+		if !strings.Contains(strings.ToLower(written), "nullif(") {
+			t.Errorf("%s writes %q", engine, written)
+		}
+	}
+}
