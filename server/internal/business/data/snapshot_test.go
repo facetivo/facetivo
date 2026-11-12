@@ -142,6 +142,7 @@ func datasetSnapshotFixture(id string, version int64) *domain.Dataset {
 		}},
 		Measures: []domain.DatasetMeasure{{
 			Name: "measure-" + marker, Expression: "COUNT(" + marker + ")",
+			Format:      []byte(fmt.Sprintf(`{"decimals":%d}`, version)),
 			Description: map[string]string{"zh": marker}, Labels: map[string]string{"zh": marker},
 			Tags: []string{marker}, Position: int(version),
 		}},
@@ -337,7 +338,7 @@ func datasetSnapshotRowsFor(kind string, d *domain.Dataset) *datasetSnapshotRows
 		measure := d.Measures[0]
 		values = []driver.Value{
 			measure.Name, measure.Expression, contentOf(measure.Description), contentOf(measure.Labels),
-			tagsOf(measure.Tags), int64(measure.Position),
+			tagsOf(measure.Tags), int64(measure.Position), []byte(measure.Format),
 		}
 	}
 	columns := make([]string, len(values))

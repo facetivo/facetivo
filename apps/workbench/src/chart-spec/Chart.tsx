@@ -13,18 +13,11 @@ import {
   ScatterChart,
   SunburstChart,
 } from 'echarts/charts'
-import { GridComponent, LegendComponent, MarkLineComponent, TooltipComponent, VisualMapComponent } from 'echarts/components'
+import { GridComponent, LegendComponent, TooltipComponent, VisualMapComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { REPORT_COLORS, reportFigure, reportStatus } from '@console/lib/report'
-import { chartOption, type Drawn, type Palette } from './option'
-import type { ChartPanel, PanelFormat } from './spec'
-import type { ReportData } from './report-data'
-import { attainmentRows, reportChartOption, standardChartOption } from './report-option'
-
-const standardPalette: Palette = {
-  stroke: REPORT_COLORS[0], text: '#43536A', line: '#D8E0E9',
-  surface: '#fff', ink: '#26384A', hues: REPORT_COLORS,
-}
+import { chartOption, type Drawn } from './option'
+import { STANDARD_PALETTE, standardChartOption } from './style'
+import type { NumberFormat } from '@console/lib/number-format'
 
 // Only what a fence can draw is registered. The whole of echarts is about a megabyte, and this
 // app draws a table and a single number itself rather than pay for the parts that do.
@@ -42,7 +35,6 @@ echarts.use([
   GaugeChart,
   GridComponent,
   LegendComponent,
-  MarkLineComponent,
   TooltipComponent,
   VisualMapComponent,
   CanvasRenderer,
@@ -56,18 +48,12 @@ echarts.use([
 export default function Chart({
   drawn,
   onPick,
-  panel,
-  reportData,
-  headers = [],
+  formats = [],
   locale = 'en',
-  fallbackFormat,
 }: {
   drawn: Drawn
-  panel?: ChartPanel
-  reportData?: ReportData
-  headers?: string[]
+  formats?: (NumberFormat | undefined)[]
   locale?: string
-  fallbackFormat?: PanelFormat
   /** What a click on a point means to whoever drew it. The chart does not know. */
   onPick?: (label: string) => void
 }) {
@@ -101,24 +87,9 @@ export default function Chart({
   }, [])
 
   useEffect(() => {
-    const base = chartOption(drawn, standardPalette)
-    const option = panel?.report && reportData
-      ? reportChartOption(drawn, panel, reportData, headers, locale, base)
-      : standardChartOption(base, drawn, fallbackFormat, locale)
-    chart.current?.setOption(option, { notMerge: true })
-  }, [drawn, panel, reportData, headers, locale, fallbackFormat])
+    const base = chartOption(drawn, STANDARD_PALETTE)
+    chart.current?.setOption(standardChartOption(base, drawn, formats, locale), { notMerge: true })
+  }, [drawn, formats, locale])
 
-  const preset = panel?.report?.preset
-  const height = panel?.report?.height ?? (preset === 'products' || preset === 'productRoas' ? 340 : preset === 'regions' ? 320 : preset === 'retention' ? 300 : preset === 'attainment' ? 220 : 280)
-  return <div className="wb-chart-plot wb-report">
-    {preset === 'attainment' && panel && reportData ? attainmentRows(panel, reportData).map((row) => {
-      const metric = panel.report!.metrics[panel.report!.attainment!.actual]
-      const badge = reportStatus(row.real, locale, metric.maturity?.days)
-      return <p className="wb-report-summary" key={row.name}>
-        {row.name}：D7 {reportFigure(row.real.value, metric)} / {locale === 'zh' ? '目标' : 'Target'} {reportFigure(row.goal.value, { kind: 'roas' })}，{locale === 'zh' ? '达成' : 'Attainment'} {reportFigure(row.achieved, { kind: 'roas' })}
-        {badge ? <span className="wb-report-badge">{badge}</span> : null}
-      </p>
-    }) : null}
-    <div className="wb-chart-canvas wb-report" style={panel?.report ? { height } : undefined} ref={host} />
-  </div>
+  return <div className="wb-chart-canvas wb-chart-standard" ref={host} />
 }

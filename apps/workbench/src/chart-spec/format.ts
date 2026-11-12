@@ -2,14 +2,31 @@
 // room to write all of it.
 
 import type { PanelFormat } from './spec'
-import { reportFigure } from '@console/lib/report'
+import type { NumberFormat } from '@console/lib/number-format'
 
-export function dashboardFigure(value: unknown, format?: PanelFormat, locale = 'en'): string {
+/** Display only: never writes normalized or rounded values back to the answer or chart data. */
+export function dashboardFigure(value: unknown, format?: NumberFormat, locale = 'en'): string {
   const text = cell(value)
-  if (text.trim() === '' || /^(NaN|undefined|null|[+-]?Infinity)$/i.test(text.trim())) return '-'
+  if (!text.trim() || /^(NaN|undefined|null|[+-]?Infinity)$/i.test(text.trim())) return '-'
   const parsed = Number(text)
   if (!Number.isFinite(parsed)) return text
-  return format ? figure(value, format, locale) : reportFigure(parsed)
+  const unit = format?.unit ?? 'none'
+  const places = format?.decimals ?? (unit === 'pp' ? 1 : unit === 'short' ? 1 : 2)
+  if (unit === 'bytes') return bytes(parsed, places, format?.bytesMode ?? 'binary')
+  if (unit === 'duration') return duration(parsed, places)
+  if (unit === 'scientific') return parsed.toExponential(places)
+  const scaled = (unit === 'percent' || unit === 'pp') && format?.scale === 'ratio' ? parsed * 100 : parsed
+  const short = unit === 'short' ? shortened(scaled, 'auto', locale) : { value: scaled, suffix: '' }
+  const body = new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: format?.fixedDecimals ? places : 0,
+    maximumFractionDigits: places,
+    signDisplay: format?.sign === 'always' ? 'exceptZero' : 'auto',
+  }).format(Number(short.value.toFixed(places))) + short.suffix
+  if (unit === 'currency') {
+    const symbol = currencySymbol(format?.currency ?? 'USD', 'en-US')
+    return /^[+-]/.test(body) ? `${body[0]}${symbol}${body.slice(1)}` : `${symbol}${body}`
+  }
+  return unit === 'percent' ? `${body}%` : unit === 'pp' ? `${body}pp` : body
 }
 
 /**

@@ -773,6 +773,10 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 			continue
 		}
 		measure.Description = description
+		if problem := checkMeasureFormat(measure.Format); problem != "" {
+			fields[fmt.Sprintf("measures[%d].format", position)] = problem
+			continue
+		}
 		measure.Position = position
 		measures = append(measures, measure)
 	}

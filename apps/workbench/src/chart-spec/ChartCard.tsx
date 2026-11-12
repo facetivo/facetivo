@@ -7,15 +7,14 @@ import { Modal } from '@console/components/ui'
 import { ApiError, api } from '@console/lib/api'
 import type { DatasetAnswer, QueryFilter } from '@console/types'
 import { dashboardFigure as figure, label } from './format'
+import type { NumberFormat } from '@console/lib/number-format'
+import { numberTone } from '@console/lib/number-format'
 import { Number as NumberView } from './Number'
 import { Table } from './Table'
 import type { ChartPanel, ChartViz } from './spec'
 import type { Drawn, DrawnSeries, Slice, TreeNode } from './option'
 import { fieldLabelsOf, pickLanguage, pickText, type Localized } from './text'
-import { prepareReport, reportDrawingAnswer, type ReportData } from './report-data'
-import { parseReport } from '@console/lib/report'
-import { reportChartProblems } from './report-option'
-import { ReportCell } from './ReportCell'
+import { drawingFormats } from './style'
 
 // The charting library arrives with the first chart and not before. A conversation is mostly
 // text, and a table and a single number are drawn by this app rather than by a library.
@@ -140,7 +139,7 @@ export default function ChartCard({
 
   return (
     <figure
-      className="wb-chart wb-report"
+      className="wb-chart"
       // Only a panel in a row has a share; one on its own line takes the line.
       style={panel.span ? ({ '--wb-span': panel.span } as CSSProperties) : undefined}
       data-kind={panel.viz.kind}
@@ -268,43 +267,10 @@ function Body({
   // Reading the answer is the only work here worth keeping, and the answer does not change
   // while a reply is still arriving — so a token of the sentence after the fence does not redraw
   // the chart.
-  const reportConfig = useMemo(() => parseReport(panel.report), [panel.report])
-  const configured = reportConfig.report && Object.keys(reportConfig.report.metrics).length > 0
-  const reportData = useMemo(
-    () => configured ? prepareReport(answer, reportConfig.report!) : undefined,
-    [answer, configured, reportConfig.report],
-  )
-  const reportHeaders = useMemo(() => reportData ? reportData.answer.columns.map((key) =>
-    headers[answer.columns.indexOf(key)] ?? headersOf([key], panel, locale, fieldLabels, fieldLocale)[0],
-  ) : headers, [reportData, headers, answer.columns, panel, locale, fieldLabels, fieldLocale])
-  const drawingAnswer = useMemo(() => {
-    if (!reportData) return answer
-    const key = kind === 'gauge' ? panel.viz.series?.[0]?.key ?? panel.viz.y ?? Object.keys(panel.report!.metrics)[0] : undefined
-    return reportDrawingAnswer(reportData, key)
-  }, [reportData, answer, panel, kind])
-  const read_ = useMemo(
-    () => read(drawingAnswer, panel.viz, reportHeaders),
-    [drawingAnswer, panel.viz, reportHeaders],
-  )
-  const problems = [...(reportData?.problems ?? []), ...(reportConfig.problem ? [reportConfig.problem] : [])]
-  if (configured && kind !== 'table' && kind !== 'number' && kind !== 'pivot') {
-    problems.push(...reportChartProblems(panel, reportData))
-  }
-  if (problems.length) return <p className="wb-chart-note wb-chart-bad" role="alert">{problems.join('; ')}</p>
+  const read_ = useMemo(() => read(answer, panel.viz, headers), [answer, panel.viz, headers])
 
   if (answer.rows.length === 0) {
     return <p className="wb-chart-note">{t('workbench.chartEmpty')}</p>
-  }
-
-  if (configured && panel.report && reportData && kind === 'number' && answer.rows.length === 1 && Object.keys(panel.report.metrics).length === 1) {
-    const key = Object.keys(panel.report.metrics)[0]
-    return <p className="wb-chart-number wb-report">
-      <span className="wb-chart-number-value"><ReportCell value={reportData.values[0][key]} metric={panel.report.metrics[key]} locale={locale} /></span>
-      <span className="wb-chart-number-caption">{reportHeaders[reportData.answer.columns.indexOf(key)]}</span>
-    </p>
-  }
-  if (panel.report && reportData && (kind === 'number' || kind === 'table')) {
-    return <Table answer={reportData.answer} headers={reportHeaders} report={panel.report} reportData={reportData} locale={locale} />
   }
 
   if (kind === 'number') {
@@ -312,7 +278,7 @@ function Body({
     // gets rather than a figure that hides the rest of the answer.
     if (answer.columns.length === 1 && answer.rows.length === 1) {
       return (
-        <NumberView value={answer.rows[0][0]} caption={headers[0]} format={panel.format} locale={locale} />
+        <NumberView value={answer.rows[0][0]} caption={headers[0]} format={answer.formats?.[answer.columns[0]] ?? panel.format} locale={locale} />
       )
     }
     return <Table answer={answer} headers={headers} format={panel.format} locale={locale} />
@@ -320,11 +286,6 @@ function Body({
 
   if (kind === 'table') {
     return <Table answer={answer} headers={headers} format={panel.format} locale={locale} />
-  }
-
-  if (reportData && panel.report && kind === 'gauge' && drawingAnswer.rows[0]?.[0] === null) {
-    const key = drawingAnswer.columns[0]
-    return <p className="wb-chart-number wb-report"><ReportCell value={reportData.values[0][key]} metric={panel.report.metrics[key]} locale={locale} /></p>
   }
 
   // Everything else is drawn, and each kind brings its own shape: an axis, a cut, or a path.
@@ -357,11 +318,11 @@ function Body({
   // The box is held open while the library loads, so the sentence under the fence does not
   // jump once the picture arrives.
   // A pivot has no drawing: it is a table with one dimension across the top.
-  if (drawn.shape === 'grid') return <Pivot drawn={drawn} panel={panel} reportData={reportData} locale={locale} />
+  if (drawn.shape === 'grid') return <Pivot drawn={drawn} formats={drawingFormats(drawn, panel.viz, answer, panel.format)} locale={locale} />
 
   return (
     <Suspense fallback={<div className="wb-chart-canvas" />}>
-      <Chart drawn={drawn} onPick={onPick} panel={panel} reportData={reportData} headers={reportHeaders} locale={locale} fallbackFormat={panel.format} />
+      <Chart drawn={drawn} onPick={onPick} formats={drawingFormats(drawn, panel.viz, answer, panel.format)} locale={locale} />
     </Suspense>
   )
 }
@@ -687,27 +648,25 @@ function hasData(drawn: Drawn): boolean {
  */
 function Pivot({
   drawn,
-  panel,
-  reportData,
+  formats,
   locale,
 }: {
   drawn: { rows: string[]; columns: string[]; measures: string[]; cells: (number | null)[] }
-  panel: ChartPanel
-  reportData?: ReportData
+  formats: (NumberFormat | undefined)[]
   locale: string
 }) {
   const width = drawn.columns.length
   const many = drawn.measures.length > 1
   return (
-    <div className="wb-chart-scroll wb-report">
+    <div className="wb-chart-scroll wb-chart-standard">
       <table className="wb-chart-grid">
         <thead>
           {many ? (
             <tr>
-              <th rowSpan={2} />
-              {drawn.columns.map((column) => (
-                <th key={column} colSpan={drawn.measures.length}>
-                  {column}
+              <th />
+              {drawn.measures.map((measure) => (
+                <th key={measure} colSpan={width}>
+                  {measure}
                 </th>
               ))}
             </tr>
@@ -717,7 +676,7 @@ function Pivot({
             {many
               ? drawn.columns.flatMap((column) =>
                   drawn.measures.map((measure) => (
-                    <th key={`${measure}-${column}`}>{measure}</th>
+                    <th key={`${measure}-${column}`}>{column}</th>
                   )),
                 )
               : drawn.columns.map((column) => <th key={column}>{column}</th>)}
@@ -730,13 +689,10 @@ function Pivot({
               {drawn.columns.map((column, ci) =>
                 drawn.measures.map((measure, mi) => {
                   const value = drawn.cells[(ri * width + ci) * drawn.measures.length + mi]
-                  const key = panel.viz.series?.[mi]?.key ?? panel.viz.y ?? ''
-                  const at = reportData?.answer.rows.findIndex((record) =>
-                    String(record[reportData.answer.columns.indexOf(panel.viz.x ?? '')]) === row &&
-                    String(record[reportData.answer.columns.indexOf(panel.viz.split ?? '')]) === column,
-                  ) ?? -1
+                  const text = figure(value, formats[mi], locale)
+                  const tone = numberTone(value, formats[mi])
                   return <td key={`${column}-${measure}`}>
-                    {panel.report && reportData ? <ReportCell value={reportData.values[at]?.[key]} metric={panel.report.metrics[key]} raw={value} locale={locale} /> : <span className={value === null ? 'fl' : undefined}>{figure(value, panel.format, locale)}</span>}
+                    <span className={text === '-' ? 'fl' : tone ? `wb-chart-standard-${tone}` : undefined}>{text}</span>
                   </td>
                 }),
               )}

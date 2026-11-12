@@ -106,7 +106,6 @@ type DashboardPanel struct {
 	// panel rather than to the column because the same figure is read at a different size in a
 	// summary and in a detail list — unlike a column's time zone, which is a fact about the data.
 	Format json.RawMessage `json:"format,omitempty"`
-	Report json.RawMessage `json:"report,omitempty"`
 	// Filters are part of what this panel asks — a panel about one country is a panel, not a dashboard
 	// with a filter somebody might change. A dashboard filter narrows further; both apply.
 	Filters []DashboardPanelFilter `json:"filters,omitempty"`

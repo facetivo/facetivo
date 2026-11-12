@@ -1,5 +1,5 @@
 import { ChevronRightIcon, PlusIcon, TrashIcon } from '@console/components/icons'
-import { Field, IconButton, Input, cn } from '@console/components/ui'
+import { Field, IconButton, Input, Select, cn } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import type { Locale } from '@console/i18n/locales'
 import type { DatasetMeasure } from '@console/types'
@@ -126,6 +126,62 @@ export function MeasureTable({
                           }
                           spellCheck={false}
                         />
+                      </Field>
+
+                      <Field label={t('datasets.measureFormat')} hint={t('datasets.measureFormatHint')}>
+                        <Select
+                          value={measure.format?.unit ?? 'none'}
+                          onChange={(event) => {
+                            const { scale: _scale, ...format } = measure.format ?? {}
+                            onChange(index, { format: { ...format, unit: event.target.value as NonNullable<DatasetMeasure['format']>['unit'] } })
+                          }}
+                        >
+                          <option value="none">{t('dashboards.formatPlain')}</option>
+                          <option value="currency">{t('dashboards.formatCurrency')}</option>
+                          <option value="percent">{t('dashboards.formatPercent')}</option>
+                          <option value="pp">{t('datasets.formatPP')}</option>
+                          <option value="short">{t('dashboards.formatShort')}</option>
+                          <option value="bytes">{t('dashboards.formatBytes')}</option>
+                          <option value="duration">{t('dashboards.formatDuration')}</option>
+                          <option value="scientific">{t('dashboards.formatScientific')}</option>
+                        </Select>
+                      </Field>
+                      <Field label={t('dashboards.formatDecimals')}>
+                        <Input type="number" min={0} max={6} value={measure.format?.decimals ?? ''}
+                          onChange={(event) => onChange(index, { format: { ...measure.format, decimals: event.target.value === '' ? undefined : Number(event.target.value) } })} />
+                      </Field>
+                      {measure.format?.unit === 'currency' ? <Field label={t('dashboards.formatCurrencyCode')}>
+                        <Input value={measure.format.currency ?? 'USD'} maxLength={3}
+                          onChange={(event) => onChange(index, { format: { ...measure.format, currency: event.target.value.toUpperCase() } })} />
+                      </Field> : null}
+                      {measure.format?.unit === 'percent' || measure.format?.unit === 'pp' ? <Field label={t('datasets.formatScale')}>
+                        <Select value={measure.format.scale ?? 'percent'}
+                          onChange={(event) => onChange(index, { format: { ...measure.format, scale: event.target.value as 'ratio' | 'percent' } })}>
+                          <option value="percent">{t('datasets.formatScalePercent')}</option>
+                          <option value="ratio">{t('datasets.formatScaleRatio')}</option>
+                        </Select>
+                      </Field> : null}
+                      <Field label={t('datasets.formatFixed')}>
+                        <Select value={measure.format?.fixedDecimals ? 'yes' : 'no'}
+                          onChange={(event) => onChange(index, { format: { ...measure.format, fixedDecimals: event.target.value === 'yes' } })}>
+                          <option value="no">{t('datasets.formatTrim')}</option>
+                          <option value="yes">{t('datasets.formatKeep')}</option>
+                        </Select>
+                      </Field>
+                      <Field label={t('datasets.formatSign')}>
+                        <Select value={measure.format?.sign ?? 'auto'}
+                          onChange={(event) => onChange(index, { format: { ...measure.format, sign: event.target.value as 'auto' | 'always' } })}>
+                          <option value="auto">{t('datasets.formatSignAuto')}</option>
+                          <option value="always">{t('datasets.formatSignAlways')}</option>
+                        </Select>
+                      </Field>
+                      <Field label={t('datasets.formatDirection')}>
+                        <Select value={measure.format?.direction ?? ''}
+                          onChange={(event) => onChange(index, { format: { ...measure.format, direction: event.target.value === '' ? undefined : event.target.value as 'increaseGood' | 'decreaseGood' } })}>
+                          <option value="">{t('datasets.formatNeutral')}</option>
+                          <option value="increaseGood">{t('datasets.formatIncreaseGood')}</option>
+                          <option value="decreaseGood">{t('datasets.formatDecreaseGood')}</option>
+                        </Select>
                       </Field>
 
                       {/* Which language the name and the description below are written in.

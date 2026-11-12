@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // QueryStatus is where one statement got to. `running` is a state a row can be left in by a
 // process that died, which is the reason it is stored rather than held in memory: a query the
@@ -64,10 +67,12 @@ type QueryResult struct {
 	// read the statement of is an answer nobody can check.
 	SQL string `json:"sql"`
 	// Source is the dataset it was asked of, by slug — the same name the question used.
-	Source    string   `json:"source"`
-	Columns   []string `json:"columns"`
-	Rows      [][]any  `json:"rows"`
-	RowCount  int      `json:"rowCount"`
-	Truncated bool     `json:"truncated"`
-	ElapsedMS int64    `json:"elapsedMs"`
+	Source  string   `json:"source"`
+	Columns []string `json:"columns"`
+	// Formats carry the selected measures' display metadata under the answer's aliases.
+	Formats   map[string]json.RawMessage `json:"formats,omitempty"`
+	Rows      [][]any                    `json:"rows"`
+	RowCount  int                        `json:"rowCount"`
+	Truncated bool                       `json:"truncated"`
+	ElapsedMS int64                      `json:"elapsedMs"`
 }

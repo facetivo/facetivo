@@ -1,4 +1,4 @@
-import type { PanelReport } from './lib/report'
+import type { NumberFormat } from './lib/number-format'
 
 // Roles are rows, not a closed set: an owner can create new ones at runtime, so
 // the key is a string. The three built-ins keep their well-known keys.
@@ -832,6 +832,8 @@ export interface DatasetColumn {
 export interface DatasetMeasure {
   name: string
   expression: string
+  /** Display metadata only; the expression and backend result are unchanged. */
+  format?: NumberFormat
   /** What the number is made of, per interface language. */
   description: Record<string, string>
   /** The measure's display name per language, for the same reason a column has one. */
@@ -903,6 +905,8 @@ export interface DatasetAnswer extends DatasetPreview {
   computedAt?: string
   /** Whether the numbers were reused rather than read again. */
   cached?: boolean
+  /** Backend-selected Measure display metadata keyed by returned column alias. */
+  formats?: Record<string, NumberFormat>
 }
 
 export interface DatasetPayload {
@@ -943,6 +947,7 @@ export interface DatasetColumnShape {
 /** A measure as a question author sees it. */
 export interface DatasetMeasureShape {
   name: string
+  format?: NumberFormat
   description?: string
   labels?: Record<string, string>
   tags?: string[]
@@ -1113,8 +1118,6 @@ export interface DashboardPanel {
   }
   title?: string | Record<string, string>
   labels?: Record<string, string | Record<string, string>>
-  /** Optional per-metric output formatting, annotations and exception display. */
-  report?: PanelReport
   /** How this panel writes its numbers down: shortening, unit and decimals. */
   format?: {
     unit?: 'none' | 'short' | 'currency' | 'percent' | 'bytes' | 'duration' | 'scientific'
