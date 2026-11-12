@@ -2404,25 +2404,32 @@ body {
   vertical-align: baseline;
 }
 
+/* The label is a name, not a number: monospace keeps eight hex digits the same width. Its hue comes
+   from the same hash, so two pictures in one message are told apart by colour before they are read. */
+/* The colour is mixed into the surface rather than laid over it, so one rule tints the badge in both
+   themes: what changes with the theme is what it is mixed with. */
+/* inline-block, not inline-flex: an inline-block's baseline is its text's baseline, so the label sits
+   exactly where the sentence sits. A flex box centres its content and lands a pixel low. */
 .wb-msg-pic-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.0625rem 0.375rem;
-  border: 1px solid rgb(var(--border-light));
+  display: inline-block;
+  margin: 0 0.125rem;
+  padding: 0 0.375rem;
+  border: 1px solid color-mix(in oklab, hsl(var(--pic-hue) 60% 55%) 42%, rgb(var(--border-light)));
   border-radius: 0.375rem;
-  background: rgb(var(--surface-secondary));
-  color: rgb(var(--text-secondary));
-  font-family: inherit;
-  font-size: 0.75rem;
-  line-height: 1.5;
+  background: color-mix(in oklab, hsl(var(--pic-hue) 75% 55%) 16%, rgb(var(--surface-secondary)));
+  color: color-mix(in oklab, hsl(var(--pic-hue) 65% 40%) 78%, rgb(var(--text-primary)));
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.6;
+  letter-spacing: 0.01em;
   cursor: pointer;
 }
 
 .wb-msg-pic-badge:hover,
 .wb-msg-pic-badge:focus-visible {
-  border-color: rgb(var(--text-secondary) / 45%);
-  color: rgb(var(--text-primary));
+  border-color: color-mix(in oklab, hsl(var(--pic-hue) 62% 50%) 66%, rgb(var(--border-light)));
+  background: color-mix(in oklab, hsl(var(--pic-hue) 78% 55%) 24%, rgb(var(--surface-secondary)));
 }
 
 
@@ -2804,24 +2811,26 @@ body {
 
 /* The same badge in the composer, so a reference looks the same before and after it is sent. */
 .wb-rich-pic {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.0625rem 0.375rem;
+  display: inline-block;
   margin: 0 0.125rem;
-  border: 1px solid rgb(var(--border-light));
+  padding: 0 0.375rem;
+  border: 1px solid color-mix(in oklab, hsl(var(--pic-hue) 60% 55%) 42%, rgb(var(--border-light)));
   border-radius: 0.375rem;
-  background: rgb(var(--surface-secondary));
-  color: rgb(var(--text-secondary));
-  font-size: 0.75rem;
-  line-height: 1.5;
+  background: color-mix(in oklab, hsl(var(--pic-hue) 75% 55%) 16%, rgb(var(--surface-secondary)));
+  color: color-mix(in oklab, hsl(var(--pic-hue) 65% 40%) 78%, rgb(var(--text-primary)));
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.6;
+  letter-spacing: 0.01em;
   vertical-align: baseline;
-  cursor: default;
+  cursor: pointer;
   user-select: none;
 }
 
 .wb-rich-pic:hover {
-  border-color: rgb(var(--text-secondary) / 45%);
-  color: rgb(var(--text-primary));
+  border-color: color-mix(in oklab, hsl(var(--pic-hue) 62% 50%) 66%, rgb(var(--border-light)));
+  background: color-mix(in oklab, hsl(var(--pic-hue) 78% 55%) 24%, rgb(var(--surface-secondary)));
 }
 
 

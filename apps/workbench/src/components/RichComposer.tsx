@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, type RefObject } from 'react'
-import { inlineTags, PICTURE_TAG } from '@console/lib/inlineTags'
+import { inlineTags, PICTURE_TAG, tagHues, tagLabel } from '@console/lib/inlineTags'
 
 // `[[img:<id>]]` is how a picture is written down. The editor shows a badge; the two functions below
 // translate between the badge and the tag.
@@ -47,13 +47,13 @@ export default function RichComposer({
   const box = useRef<HTMLDivElement>(null)
   const written = useRef(value)
 
-  // The label is where the badge sits; the id is what it stands for and what the text carries.
-  const badge = (id: string, number: number, url?: string) => {
+  const badge = (id: string, hue: number, url?: string) => {
     const node = document.createElement('span')
     node.className = 'wb-rich-pic'
     node.contentEditable = 'false'
     node.dataset.img = id
-    node.textContent = `图${number}`
+    node.textContent = tagLabel(id)
+    node.style.setProperty('--pic-hue', String(hue))
     if (url) node.dataset.url = url
     return node
   }
@@ -86,14 +86,13 @@ export default function RichComposer({
   const render = (text: string) => {
     const fragment = document.createDocumentFragment()
     let cursor = 0
-    let number = 0
-    for (const found of inlineTags(text)) {
-      if (found.tag !== PICTURE_TAG) continue
+    const tags = inlineTags(text).filter((one) => one.tag === PICTURE_TAG)
+    const hues = tagHues(tags.map((one) => one.value))
+    tags.forEach((found, at) => {
       if (found.start > cursor) fragment.append(text.slice(cursor, found.start))
-      number += 1
-      fragment.append(badge(found.value, number))
+      fragment.append(badge(found.value, hues[at]))
       cursor = found.end
-    }
+    })
     if (cursor < text.length) fragment.append(text.slice(cursor))
     return fragment
   }
@@ -111,7 +110,9 @@ export default function RichComposer({
       const element = box.current
       if (!element) return
       element.focus()
-      const node = badge(id, element.querySelectorAll('.wb-rich-pic').length + 1, url)
+      const siblings = [...element.querySelectorAll<HTMLElement>('.wb-rich-pic')].map((one) => one.dataset.img ?? '')
+      const hues = tagHues([...siblings, id])
+      const node = badge(id, hues[hues.length - 1], url)
       const selection = window.getSelection()
       if (selection && selection.rangeCount > 0 && element.contains(selection.anchorNode)) {
         const range = selection.getRangeAt(0)

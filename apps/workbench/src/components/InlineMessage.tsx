@@ -1,41 +1,48 @@
 import { useState } from 'react'
 import ImageLightbox from './ImageLightbox'
-import { inlineTags, PICTURE_TAG } from '@console/lib/inlineTags'
+import { inlineTags, PICTURE_TAG, tagHues, tagLabel } from '@console/lib/inlineTags'
 
 /**
- * A message with pictures in it: `[[img:<id>]]` is a place a picture sits, so a badge goes there,
- * numbered by its position — four screenshots are still a conversation somebody can read. The bytes
- * are fetched when a badge is opened, and not before.
+ * A message with pictures in it: `[[img:<id>]]` is a place a picture sits, so a badge goes there
+ * carrying a short name for the picture — four screenshots are still a conversation somebody can
+ * read. The bytes are fetched when a badge is opened, and not before.
  */
 export default function InlineMessage({ content }: { content: string }) {
-  const pieces: Array<{ text?: string; id?: string; number?: number }> = []
+  const pieces: Array<{ text?: string; id?: string; hue?: number }> = []
   let cursor = 0
-  let index = 0
   for (const found of inlineTags(content)) {
     if (found.tag !== PICTURE_TAG) continue
     if (found.start > cursor) pieces.push({ text: content.slice(cursor, found.start) })
-    index += 1
-    pieces.push({ id: found.value, number: index })
+    pieces.push({ id: found.value })
     cursor = found.end
   }
   if (cursor < content.length) pieces.push({ text: content.slice(cursor) })
-  if (index === 0) return <p className="wb-msg-text">{content}</p>
+  if (pieces.every((piece) => piece.id === undefined)) return <p className="wb-msg-text">{content}</p>
+
+  // Attached before rendering, by position: reading a counter inside the map would make the hues
+  // depend on how many times React renders the message.
+  const hues = tagHues(pieces.flatMap((piece) => piece.id ?? []))
+  let picture = 0
+  for (const piece of pieces) if (piece.id) piece.hue = hues[picture++]
 
   return (
     <p className="wb-msg-text">
       {pieces.map((piece, at) => piece.id
-        ? <Picture key={`p${at}`} id={piece.id} number={piece.number ?? 0} />
+        ? <Picture key={`p${at}`} id={piece.id} hue={piece.hue ?? 212} />
         : piece.text ?? null)}
     </p>
   )
 }
 
-function Picture({ id, number }: { id: string; number: number }) {
+function Picture({ id, hue }: { id: string; hue: number }) {
   // The bytes are asked for when somebody opens it, not when the conversation is drawn.
   const [open, setOpen] = useState(false)
+  const label = tagLabel(id)
   return (
     <span className="wb-msg-pic">
-      <button type="button" className="wb-msg-pic-badge" onClick={() => setOpen(true)}>图{number}</button>
+      <button type="button" className="wb-msg-pic-badge" title={label} aria-label={`Picture ${label}`}
+        style={{ '--pic-hue': hue } as React.CSSProperties}
+        onClick={() => setOpen(true)}>{label}</button>
       {open ? <ImageLightbox id={id} onClose={() => setOpen(false)} /> : null}
     </span>
   )
