@@ -206,7 +206,8 @@ func (s *Service) compact(ctx context.Context, conversation *domain.Conversation
 	// "summarise the above" before reading it, it answers with the next step of the work — which is
 	// how a summary came back as one line of first person planning. Put after the transcript, the
 	// same words are a question being answered, and there is nothing left to continue.
-	asked := requestMessages(compactRole, history[:at], calls)
+	// Whole replies, not the shortened ones a turn carries: the summary is a row somebody reads.
+	asked := wholeMessages(compactRole, history[:at], calls)
 	asked = append(asked, provider.ChatMessage{Role: "user", Content: compactInstruction})
 
 	summary, usage, err := s.summarise(ctx, client, conversation, asked)

@@ -113,6 +113,20 @@ func TestOnlyAReplyIsHeardThroughItsTitles(t *testing.T) {
 	}
 }
 
+// The summariser reads the whole of it, because what it writes is a row somebody reads: a summary
+// built from shortened replies would put the placeholder into a transcript.
+func TestTheSummariserReadsEveryReplyAsItWasWritten(t *testing.T) {
+	fence := "```chart\n{\"title\": \"revenue\", \"data\": {\"columns\": [\"k\"], \"rows\": [[1]]}}\n```"
+	history := []domain.Message{
+		{Role: domain.RoleUser, Content: "draw this"},
+		{Role: domain.RoleAssistant, Content: "here:\n\n" + fence},
+	}
+	messages := wholeMessages("summarise", history, nil)
+	if !strings.Contains(messages[2].Content, "rows") {
+		t.Fatalf("the summariser was handed a shortened reply: %q", messages[2].Content)
+	}
+}
+
 // What the exchange costs, on a chart of a size a reply actually writes: the rows are the whole of
 // it, and what is kept is a line. The ratio is the point of the exercise, so it is asserted rather
 // than assumed.

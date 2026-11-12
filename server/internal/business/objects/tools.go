@@ -89,12 +89,6 @@ A fence for figures nobody has read yet carries ` + "`sql`" + `, and it is run w
 three are alternatives: two in one fence is refused, because the panel would then have to pick one
 and what it picked would not be what the fence said.
 
-Say what you drew: a fence carries a ` + "`title`" + ` even when the sentence above it already names the
-chart. That title is what this conversation keeps of the drawing — on later turns the rows are not
-in what you are shown, and a chart from three replies ago reaches you as ` + "`[chart: revenue by day]`" + `.
-Ask for the numbers again if you need them; what you cannot do is read them off a picture that is no
-longer there.
-
 An id is right for a fence and wrong for something that outlives it: a page is written again and
 again, and an id copied into one is stale the moment it is. What such a thing draws is placed rather
 than named, so the answer goes under a prefix:

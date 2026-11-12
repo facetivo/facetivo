@@ -1076,6 +1076,21 @@ func (s *Service) withInstalled(ctx context.Context,
 // and a tool result answering a call that is not there is refused by every provider.
 func requestMessages(system string, history []domain.Message,
 	calls map[string][]domain.ToolCall) []provider.ChatMessage {
+	return assembleMessages(system, history, calls, true)
+}
+
+// wholeMessages is the same request with every reply as it was written.
+//
+// One caller: the summariser. A summary is stored and read by a person, so a summary written from a
+// shortened transcript would put `[chart: …]` into the transcript itself — the one place a
+// placeholder must never end up.
+func wholeMessages(system string, history []domain.Message,
+	calls map[string][]domain.ToolCall) []provider.ChatMessage {
+	return assembleMessages(system, history, calls, false)
+}
+
+func assembleMessages(system string, history []domain.Message,
+	calls map[string][]domain.ToolCall, elide bool) []provider.ChatMessage {
 	messages := []provider.ChatMessage{{Role: "system", Content: system}}
 	at := turnInHand(history)
 	working, signature, asking := "", "", -1
@@ -1127,9 +1142,14 @@ func requestMessages(system string, history []domain.Message,
 			messages[asking].ToolCalls = append(messages[asking].ToolCalls, made...)
 			continue
 		}
-		// What the request carries, which for a reply is its sentences and the names of what it
-		// drew — never the rows behind a chart.
-		entry := provider.ChatMessage{Role: string(m.Role), Content: heard(m)}
+		content := m.Content
+		if elide {
+			// What a turn carries, which for a reply is its sentences and the names of what it drew
+			// — never the rows behind a chart. This is the request only: the row keeps them, and the
+			// transcript a reader sees is the row.
+			content = heard(m)
+		}
+		entry := provider.ChatMessage{Role: string(m.Role), Content: content}
 		if m.Role == domain.RoleToolResult {
 			entry.Role = "tool"
 			entry.ToolCallID = m.ToolCallID
