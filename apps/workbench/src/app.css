@@ -2368,6 +2368,65 @@ body {
   pointer-events: none;
 }
 
+/* One picture, whole: the page dimmed behind it, the picture in the middle. */
+.wb-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+  background: rgb(0 0 0 / 62%);
+  cursor: zoom-out;
+}
+
+.wb-lightbox img {
+  max-width: 92vw;
+  max-height: 88vh;
+  border-radius: 0.5rem;
+  box-shadow: 0 24px 64px rgb(0 0 0 / 40%);
+  object-fit: contain;
+  cursor: default;
+}
+
+/* A message is one flow of text: a badge sits in its sentence, and typed line breaks are kept. */
+.wb-msg-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A picture reference: small enough that four of them do not push the conversation down. */
+.wb-msg-pic {
+  position: relative;
+  display: inline-flex;
+  vertical-align: baseline;
+}
+
+.wb-msg-pic-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.0625rem 0.375rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.375rem;
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-secondary));
+  font-family: inherit;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.wb-msg-pic-badge:hover,
+.wb-msg-pic-badge:focus-visible {
+  border-color: rgb(var(--text-secondary) / 45%);
+  color: rgb(var(--text-primary));
+}
+
+
+
 .wb-composer-quote {
   display: flex;
   min-width: 0;
@@ -2720,27 +2779,52 @@ body {
   opacity: 1;
 }
 
-.wb-composer-input {
+.wb-rich-input {
   width: 100%;
   min-height: 2.5rem;
-  /* `auto` basis, not `0`: the height comes from the content, and the box grows with it. The
-     grip still overrides that by fixing the box, and the text then fills what it was given. */
   flex: 1 1 auto;
   padding: 0;
   border: 0;
-  background: none;
+  outline: none;
   color: rgb(var(--text-primary));
   font: inherit;
   font-size: var(--conversation-font-size);
   line-height: 1.6;
-  resize: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   overflow-y: auto;
-  box-sizing: border-box;
+  cursor: text;
 }
 
-.wb-composer-input:focus {
-  outline: none;
+.wb-rich-input:empty::before {
+  content: attr(data-placeholder);
+  color: rgb(var(--text-tertiary));
+  pointer-events: none;
 }
+
+/* The same badge in the composer, so a reference looks the same before and after it is sent. */
+.wb-rich-pic {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.0625rem 0.375rem;
+  margin: 0 0.125rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.375rem;
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-secondary));
+  font-size: 0.75rem;
+  line-height: 1.5;
+  vertical-align: baseline;
+  cursor: default;
+  user-select: none;
+}
+
+.wb-rich-pic:hover {
+  border-color: rgb(var(--text-secondary) / 45%);
+  color: rgb(var(--text-primary));
+}
+
+
 
 /* Tool row: context on the left, the conversation's own controls on the right. */
 .wb-composer-bar {
@@ -6853,11 +6937,6 @@ body {
 
   .wb-composer-band {
     padding-bottom: var(--theme-space-normal);
-  }
-
-  .wb-composer-input {
-    font-size: 1rem;
-    max-height: 35dvh;
   }
 
   /* A page's header on a phone is one line with room for four things: the way back, what the page

@@ -64,7 +64,7 @@ func (s *Service) ContextUsage(ctx context.Context, actor *domain.User,
 		return nil, err
 	}
 	conversationChars := 0
-	for _, item := range requestMessages("", items, calls)[1:] {
+	for _, item := range requestMessages("", items, calls, nil)[1:] {
 		conversationChars += len([]rune(item.Content)) + len([]rune(item.Reasoning))
 		for _, call := range item.ToolCalls {
 			conversationChars += len([]rune(call.Name)) + len([]rune(call.Arguments))

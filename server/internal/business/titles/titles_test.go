@@ -95,3 +95,15 @@ func TestAProvisionalTitleIsTheFirstLine(t *testing.T) {
 		}
 	}
 }
+
+// A thread is not named by a picture's address: what somebody typed around the picture is the name.
+func TestAPictureReferenceIsNotPartOfATitle(t *testing.T) {
+	one := "6f7a1d2c-1111-4b1c-9a10-0c6a2d7e1b40"
+	two := "8c2b3e4d-2222-4c2d-8b21-1d7b3e8f2c51"
+	if got := Provisional("[[img:" + one + "]]这张是什么颜色？[[img:" + two + "]]这张呢？"); strings.Contains(got, "img:") {
+		t.Fatalf("title = %q", got)
+	}
+	if got := Provisional("[[img:" + one + "]][[img:" + two + "]]"); got != "" {
+		t.Fatalf("a message that is only pictures was named %q", got)
+	}
+}

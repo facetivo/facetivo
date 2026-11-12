@@ -23,6 +23,7 @@ import { QuestionPanel, questionDraftKey, type ModelChoice } from './ChatControl
 import ChatComposer, { type StagedPreset } from '../../components/ChatComposer'
 import { useArtifactWorkspace } from './useArtifactWorkspace'
 import { convertProjectedMessage, projectConversation, submissionText } from './conversationProjection'
+import type { RichComposerHandle } from '../../components/RichComposer'
 import {
   conversationSpaceKey, getConversationStore, answerBlock, interactionMatchesQuestion, isVersionedQuestion, makeOptimistic, turnIsActive, useConversationStore,
   type ConversationState, type ConversationStore, type PendingSubmission,
@@ -211,6 +212,21 @@ function ConversationPage({ scope, activeId, store, state }: {
     }
   }
 
+  // A pasted picture becomes `[[img:<id>]]` where the cursor was: text, like everything else in the
+  // message, which is why it can be moved, copied and deleted.
+  const addImages = async (files: File[]) => {
+    if (current && !current.model.vision) {
+      push('error', t('workbench.picturesNeedVision'))
+      return
+    }
+    for (const file of files) {
+      try {
+        const { object } = await api.uploadObject(file, { prefix: 'chat/' })
+        richRef.current?.insertPicture(object.id, URL.createObjectURL(file))
+      } catch (error) { notifyError(error) }
+    }
+  }
+
   const send = async (content: string) => {
     const text = content.trim()
     if (!text || inFlight || state.submission || (activeId && (!snapshot || state.connection !== 'connected')) || !store.acquire()) return
@@ -344,19 +360,21 @@ function ConversationPage({ scope, activeId, store, state }: {
     const text = runtime.thread.composer.getState().text
     if (text !== draftRef.current) setDraft(text)
   }), [runtime])
-  const composerRef = useRef<HTMLTextAreaElement>(null)
+  const composerRef = useRef<HTMLDivElement>(null)
+  const richRef = useRef<RichComposerHandle>(null)
   const [scratchOpen, setScratchOpen] = useState(false)
   const [scratchScope, setScratchScope] = useState<'memory' | 'note'>('memory')
   const prefix = draft.startsWith('/') && !draft.includes(' ') ? draft.slice(1) : null
   const commandItems = prefix === null ? [] : presets.available.filter((preset) => preset.key.startsWith(prefix))
   const composer = <ChatComposer
-    onDraft={setDraft} inputRef={composerRef} pending={pending} busy={state.busy}
+    onDraft={setDraft} inputRef={composerRef} richRef={richRef} draft={draft} pending={pending} busy={state.busy}
     inFlight={inFlight} running={Boolean(running)} stopping={stopping}
     cancelRequested={Boolean(turn?.cancelRequestedAt)}
     commands={commandItems} onCommand={(line) => void pickCommand(line)}
     installed={presets.installed} onDropPreset={(key) => void dropPreset(key)}
     staged={staged} onUnstage={(preset) => setStaged((previous) => previous.filter((one) => one !== preset))}
     onOpenMemory={(scope) => { setScratchScope(scope); setScratchOpen(true) }}
+    onAddImages={(files) => void addImages(files)}
     context={snapshot?.context} choices={choices} current={current} fallbackLabel={active?.modelId}
     contextWindow={active?.contextWindow ?? draftContext} effort={active?.reasoningEffort ?? draftEffort}
     pickerDisabled={state.busy || inFlight || Boolean(state.submission) || Boolean(activeId && !snapshot)}

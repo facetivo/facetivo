@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
@@ -188,12 +189,19 @@ const DefaultConversationTitle = "New conversation"
 // typed, in the same shape a model's answer would be tidied into. Empty when there is nothing to
 // take, which leaves the thread on the name it was opened with.
 func Provisional(said string) string {
+	// A tag is not a word: it is where a thing sits, and a thread named after one is named after an
+	// address nobody typed.
+	said = pictureReference.ReplaceAllString(said, " ")
 	said = strings.TrimSpace(said)
 	if said == "" {
 		return ""
 	}
 	return tidyTitle(said)
 }
+
+// Any inline tag comes out of a title, not only the picture one: a thread is named by the words
+// somebody typed around the thing, whatever the thing is.
+var pictureReference = regexp.MustCompile(`\[\[[a-z]+:[^\]]+\]\]`)
 
 // Untitled reports whether the title is still the one the thread was created with: the placeholder,
 // or the agent's own name for a thread that came from an agent. Naming a thread is this module's

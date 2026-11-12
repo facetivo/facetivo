@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"strings"
 	"testing"
 
 	bedrocktypes "github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
@@ -83,5 +84,32 @@ func TestTheAnswersToOneTurnTravelTogether(t *testing.T) {
 	_, results := sentNamesAndResults(turns)
 	if len(results) != 4 {
 		t.Fatalf("results in the answering turn = %v, want four", results)
+	}
+}
+
+// A turn with pictures goes out as its parts and not also as its text: the text still carries the
+// tags, and a model handed both reads the sentence twice.
+func TestBedrockSendsPartsInsteadOfTheWholeText(t *testing.T) {
+	messages := []ChatMessage{{
+		Role:    string(domain.RoleUser),
+		Content: "[图1]这张图帮我看下",
+		Parts: []Part{
+			{Image: &Image{Bytes: []byte{1, 2}, Type: "image/png"}},
+			{Text: "这张图帮我看下"},
+		},
+	}}
+	turns := conversation(messages, false)
+	if len(turns) != 1 {
+		t.Fatalf("turns = %d, want 1", len(turns))
+	}
+	blocks := turns[0].Content
+	if len(blocks) != 2 {
+		t.Fatalf("blocks = %d, want the picture and the words around it", len(blocks))
+	}
+	if _, ok := blocks[0].(*bedrocktypes.ContentBlockMemberImage); !ok {
+		t.Errorf("the first block is %T, want the picture", blocks[0])
+	}
+	if text, ok := blocks[1].(*bedrocktypes.ContentBlockMemberText); !ok || strings.Contains(text.Value, "[图1]") {
+		t.Errorf("the words block is %#v, want the sentence without the reference", blocks[1])
 	}
 }

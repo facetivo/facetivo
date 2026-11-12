@@ -113,7 +113,7 @@ func TestTurnPostgresReasoningFlushAndPrivateSignature(t *testing.T) {
 		}
 		return provider.StreamResult{Text: "Brief answer", Reasoning: "Brief reasoning", ReasoningSignature: "private-signature"}, nil
 	}}
-	_, _, err = s.streamStep(writer, client, c, "system", nil, provider.ChatOptions{})
+	_, _, err = s.streamStep(writer, client, nil, c, "system", nil, provider.ChatOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestTurnPostgresReasoningTailAndCancellationKeepOutput(t *testing.T) {
 		}
 		return provider.StreamResult{Reasoning: "Reasoning-only tail", ReasoningSignature: "private"}, nil
 	}}
-	_, _, err = s.streamStep(writer, client, c, "system", nil, provider.ChatOptions{})
+	_, _, err = s.streamStep(writer, client, nil, c, "system", nil, provider.ChatOptions{})
 	if !errors.Is(err, ErrCancelled) {
 		t.Fatalf("cancellation was not propagated: %v", err)
 	}

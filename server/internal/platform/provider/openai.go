@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -200,8 +201,11 @@ func (c OpenAI) Chat(ctx context.Context, model, prompt string, maxTokens int) (
 // It is not what goes on the wire — see encodeMessages — because the wire spells a call
 // as an object around a function and an endpoint rejects anything else.
 type ChatMessage struct {
-	Role      string
-	Content   string
+	Role    string
+	Content string
+	// Parts are the turn as it was written: words and pictures in the order they came, so that "this
+	// picture" still points at the one just above it. Empty means the turn is only Content.
+	Parts     []Part
 	Reasoning string
 	// ReasoningSignature is what the vendor signed the working-out with. OpenAI-shaped endpoints
 	// neither send nor want one; Bedrock refuses a turn that hands reasoning back without it.
@@ -210,18 +214,46 @@ type ChatMessage struct {
 	ToolCallID         string
 }
 
+// Part is one piece of a turn. Exactly one of the two is set: a run of words, or one picture.
+type Part struct {
+	Text  string
+	Image *Image
+}
+
+// Image is one picture on its way to a model, as the bytes that were stored and nothing else.
+type Image struct {
+	Bytes []byte
+	// Type is the media type the bytes were stored under: image/png, image/jpeg.
+	Type string
+}
+
 // wireMessage is one entry of the `messages` array. `content` is omitted rather than sent
 // empty: an assistant turn that says nothing carries its calls instead, and an endpoint
 // reading `"content": ""` beside them calls the turn empty.
 type wireMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content,omitempty"`
+	Role string `json:"role"`
+	// A string when the turn is words, a list of parts when it carries pictures: that is the shape the
+	// OpenAI wire defines, and an endpoint handed a string where it wanted parts refuses the request.
+	Content any `json:"content,omitempty"`
 	// Reasoning is a pointer because its absence and its emptiness mean different things:
 	// a vendor in thinking mode accepts `"reasoning_content": ""` and refuses a turn that
 	// leaves the field out altogether, even when the model thought nothing.
 	Reasoning  *string        `json:"reasoning_content,omitempty"`
 	ToolCalls  []wireToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string         `json:"tool_call_id,omitempty"`
+}
+
+// wirePart is one piece of a turn that has more than words in it.
+type wirePart struct {
+	Type     string        `json:"type"`
+	Text     string        `json:"text,omitempty"`
+	ImageURL *wireImageURL `json:"image_url,omitempty"`
+}
+
+type wireImageURL struct {
+	// A data URL: the bytes travel inside the request, because the model cannot reach a bucket this
+	// deployment owns.
+	URL string `json:"url"`
 }
 
 type wireToolCall struct {
@@ -257,6 +289,26 @@ func encodeMessages(messages []ChatMessage, echoReasoning bool) []wireMessage {
 			Role:       message.Role,
 			Content:    message.Content,
 			ToolCallID: message.ToolCallID,
+		}
+		if len(message.Parts) > 0 {
+			parts := make([]wirePart, 0, len(message.Parts))
+			for _, part := range message.Parts {
+				if part.Image != nil {
+					parts = append(parts, wirePart{Type: "image_url", ImageURL: &wireImageURL{
+						URL: "data:" + part.Image.Type + ";base64," +
+							base64.StdEncoding.EncodeToString(part.Image.Bytes),
+					}})
+					continue
+				}
+				// An empty run of words between two pictures is not a part: an endpoint is free to
+				// refuse a text part with nothing in it.
+				if strings.TrimSpace(part.Text) != "" {
+					parts = append(parts, wirePart{Type: "text", Text: part.Text})
+				}
+			}
+			if len(parts) > 0 {
+				item.Content = parts
+			}
 		}
 		if assistant && (echoReasoning || message.Reasoning != "") {
 			reasoning := message.Reasoning

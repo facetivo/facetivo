@@ -3,6 +3,7 @@ package conversations
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -19,7 +20,14 @@ import (
 type SubmitTurnInput struct {
 	ClientMessageID string `json:"clientMessageId"`
 	Content         string `json:"content"`
+	// The pictures a turn carries are in the text, as `[img:<id>]` where each one sits. There is no
+	// second list: the message says what it contains, and a copy beside it could only disagree.
 }
+
+// maxPictures is what one turn may carry. Four is a paragraph with illustrations; more is a gallery
+// the model was not asked to look at, and it costs the window either way.
+const maxPictures = 4
+
 type TurnSubmission struct {
 	Turn    *domain.Turn    `json:"turn"`
 	Message *domain.Message `json:"message"`
@@ -47,21 +55,32 @@ func turnError(err error) error {
 	}
 }
 func (s *Service) SubmitTurn(ctx context.Context, actor *domain.User, cid string, in SubmitTurnInput, locale string) (*TurnSubmission, error) {
-	if _, err := s.Get(ctx, actor, cid); err != nil {
+	conversation, err := s.Get(ctx, actor, cid)
+	if err != nil {
 		return nil, err
 	}
 	fields := map[string]string{}
 	if strings.TrimSpace(in.ClientMessageID) == "" || len(in.ClientMessageID) > 200 {
 		fields["clientMessageId"] = "Provide a stable identifier of at most 200 bytes."
 	}
-	if strings.TrimSpace(in.Content) == "" {
+	// A turn is words, or a picture with a sentence about it — never neither.
+	if strings.TrimSpace(withoutPictures(in.Content)) == "" && len(pictureRefs(in.Content)) == 0 {
 		fields["content"] = "Say something first."
 	}
 	if len(in.Content) > 1024*1024 {
 		fields["content"] = "Message is too large."
 	}
+	if len(pictureRefs(in.Content)) > maxPictures {
+		fields["content"] = fmt.Sprintf("At most %d pictures in one message.", maxPictures)
+	}
 	if len(fields) > 0 {
 		return nil, httpx.ValidationError(fields)
+	}
+	// The references are checked here and not kept: what a turn says is the row, and the pictures are
+	// objects that were put away before it was written. A refusal now is an error somebody can act on;
+	// a reference that turns out to be unreadable later is a missing picture in a reply.
+	if err := s.readable(ctx, actor, conversation, in.Content); err != nil {
+		return nil, err
 	}
 	t, m, err := s.repo.SubmitTurn(ctx, cid, actor.ID, in.ClientMessageID, in.Content, locale)
 	if err != nil {
@@ -69,6 +88,58 @@ func (s *Service) SubmitTurn(ctx context.Context, actor *domain.User, cid string
 	}
 	return &TurnSubmission{t, m}, nil
 }
+
+// readable refuses a message that points at a picture this person cannot read.
+//
+// Nothing is stored from this: the ids are already in the text, and they are read again, with the
+// same permission check, when the turn is sent to a model.
+func (s *Service) readable(ctx context.Context, actor *domain.User,
+	conversation *domain.Conversation, content string) error {
+	refs := pictureRefs(content)
+	if len(refs) == 0 {
+		return nil
+	}
+	// The model that will read this decides first: a picture sent to a model that does not look at
+	// pictures is a turn the endpoint rejects, and a message nobody can explain later.
+	if !s.sees(ctx, conversation) {
+		return httpx.NewError(http.StatusBadRequest, "invalid_input",
+			"This model does not read pictures. Pick one that does.")
+	}
+	if s.pictures == nil {
+		return httpx.NewError(http.StatusBadRequest, "invalid_input", "This deployment does not accept pictures.")
+	}
+	for _, id := range refs {
+		item, err := s.pictures.Get(ctx, actor, id)
+		if err != nil {
+			return httpx.NewError(http.StatusBadRequest, "invalid_input", "One of the pictures could not be read.")
+		}
+		if !strings.HasPrefix(item.ContentType, "image/") {
+			return httpx.NewError(http.StatusBadRequest, "invalid_input", "Only pictures can be attached to a message.")
+		}
+	}
+	return nil
+}
+
+// sees reports whether the conversation's model takes pictures at all.
+//
+// A deployment with no providers service is one of the tests, and a test that asks about pictures is
+// a test that already decided: it is let through.
+func (s *Service) sees(ctx context.Context, conversation *domain.Conversation) bool {
+	if s.providers == nil || conversation.Provider == "" {
+		return true
+	}
+	provider, err := s.providers.Get(ctx, conversation.Provider)
+	if err != nil {
+		return true
+	}
+	for _, model := range provider.Models {
+		if model.ID == conversation.ModelID {
+			return model.Vision
+		}
+	}
+	return true
+}
+
 func (s *Service) Snapshot(ctx context.Context, actor *domain.User, cid string) (*ConversationSnapshot, error) {
 	var snapshot ConversationSnapshot
 	err := s.repo.ReadSnapshot(ctx, func(read *Repo) error {

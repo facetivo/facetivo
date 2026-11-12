@@ -28,7 +28,7 @@ func TestToolOnlyStepsKeepAuthoritativeCallsAndSignatures(t *testing.T) {
 		"c1": {{ID: "c1", Name: "note_search", Arguments: `{"text":"Notes"}`}},
 		"c2": {{ID: "c2", Name: "note_put", Arguments: `{"content":"Notes"}`}},
 	}
-	messages := requestMessages("system", history, calls)
+	messages := requestMessages("system", history, calls, nil)
 	if len(messages) != 6 {
 		t.Fatalf("incorrect message count for tool-only steps: %+v", messages)
 	}
@@ -57,7 +57,7 @@ func TestEarlierTurnsGoWithoutTheirWorkingOut(t *testing.T) {
 		{ID: "m6", Role: domain.RoleAssistant, Seq: 6, Content: "about 540,000"},
 	}
 
-	messages := requestMessages("you are a harness", history, nil)
+	messages := requestMessages("you are a harness", history, nil, nil)
 
 	if got := messages[2].Reasoning; got != "" {
 		t.Fatalf("an earlier turn came back with its working-out: %q", got)
@@ -80,7 +80,7 @@ func TestAToolLoopKeepsItsOwnReasoning(t *testing.T) {
 		{ID: "m4", Role: domain.RoleToolResult, Seq: 4, ToolCallID: "c1", Content: `{"free":"12G"}`},
 	}
 
-	messages := requestMessages("you are a harness", history, nil)
+	messages := requestMessages("you are a harness", history, nil, nil)
 
 	if got := messages[2].Reasoning; got != "ask the tool" {
 		t.Fatalf("the call being continued lost its reasoning: %q", got)
@@ -101,7 +101,7 @@ func TestACallAnsweredTravelsThroughTheMap(t *testing.T) {
 		"m2": {{ID: "c1", Name: "document_list", Arguments: "{}"}},
 	}
 
-	messages := requestMessages("you are a harness", history, calls)
+	messages := requestMessages("you are a harness", history, calls, nil)
 
 	var seen bool
 	for _, message := range messages {
@@ -125,7 +125,7 @@ func TestACallWithItsAnswerIsSent(t *testing.T) {
 		{ID: "m4", Role: domain.RoleToolResult, Seq: 4, ToolCallID: "m3", Content: `{"pages":[]}`},
 	}
 
-	messages := requestMessages("you are a harness", history, nil)
+	messages := requestMessages("you are a harness", history, nil, nil)
 
 	var seen bool
 	for _, message := range messages {
@@ -149,7 +149,7 @@ func TestASummaryReadsNoWorkingOut(t *testing.T) {
 		{ID: "m2", Role: domain.RoleAssistant, Seq: 2, Content: "12G free", Reasoning: "ask the tool"},
 	}
 
-	asked := requestMessages("summarise", thoughtless(history), nil)
+	asked := requestMessages("summarise", thoughtless(history), nil, nil)
 
 	for _, message := range asked {
 		if message.Reasoning != "" {
@@ -169,7 +169,7 @@ func TestWithNothingSaidEveryTurnIsEarlier(t *testing.T) {
 		{ID: "m2", Role: domain.RoleToolResult, Seq: 2, ToolCallID: "c1", Content: "out"},
 	}
 
-	messages := requestMessages("you are a harness", history, nil)
+	messages := requestMessages("you are a harness", history, nil, nil)
 
 	if got := messages[2].Reasoning; got != "" {
 		t.Fatalf("reasoning = %q, want it dropped", got)
@@ -226,7 +226,7 @@ func TestACompleteExchangeIsSent(t *testing.T) {
 		{ID: "m5", Role: domain.RoleToolResult, Seq: 5, ToolCallID: "m3", Content: `{"pages":[]}`},
 		{ID: "m6", Role: domain.RoleToolResult, Seq: 6, ToolCallID: "m4", Content: `{"sets":[]}`},
 	}
-	messages := requestMessages("you are a harness", history, nil)
+	messages := requestMessages("you are a harness", history, nil, nil)
 	var calls, results int
 	for _, message := range messages {
 		calls += len(message.ToolCalls)

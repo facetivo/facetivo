@@ -6,6 +6,8 @@ import {
 import type { ChatMessage, ConversationTool } from '@console/types'
 import { CopyIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
+import InlineMessage from '../../components/InlineMessage'
+import { inlineTags, PICTURE_TAG } from '@console/lib/inlineTags'
 import Markdown from '../../components/Markdown'
 import Reasoning from '../../components/Reasoning'
 import ToolCall from '../../components/ToolCall'
@@ -115,7 +117,11 @@ export function ConversationThread({ messages, tools, pendingCallId, paused = fa
           : entry.role === 'user' ? 'wb-msg-user' : 'wb-msg-agent'}`}>
           {entry.summary !== undefined ? <CompactionSeam content={entry.summary} /> : <>
             <div className="wb-turn">
-              <MessagePrimitive.Parts components={components} unstable_showEmptyOnNonTextEnd={false} />
+              {/* A message that points at a picture is drawn by hand: the badge sits where its
+                  reference sits, which is the whole reason the reference is in the text at all. */}
+              {entry.role === 'user' && inlineTags(entry.source?.content ?? '').some((one) => one.tag === PICTURE_TAG)
+                ? <InlineMessage content={entry.source!.content} />
+                : <MessagePrimitive.Parts components={components} unstable_showEmptyOnNonTextEnd={false} />}
             </div>
             {entry.actionable && entry.source ? <MessageActions
               message={entry.source} latest={entry.id === latest}

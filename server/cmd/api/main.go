@@ -193,7 +193,8 @@ func main() {
 		logger.Info("object bytes are kept in a bucket", "bucket", cfg.ObjectsS3Bucket)
 	}
 	objectsService := objects.New(objectsRepo, groupsService)
-	threads.WithPutter(objectsService)
+	// Bytes a call puts away, and bytes a turn carries in: the same store, read from both ends.
+	threads.WithPutter(objectsService).WithPictures(objectsService)
 	toolset := conversations.NewToolRegistry(conversations.HarnessTools(),
 		memories.MemoryTools(memory), notes.NoteTools(notesService),
 		data.DatasetTools(datasets),

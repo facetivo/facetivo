@@ -603,6 +603,19 @@ export function ProviderDialog({
                           })}
                         </div>
                       </div>
+
+                      {/* Whether this model reads pictures is a fact about the model, and the only
+                          place it can be said: a composer offering to paste an image at a model that
+                          cannot see it is a message that arrives as a broken attachment. */}
+                      <div className="model-field">
+                        <span className="model-field-label">{t('provider.vision')}</span>
+                        <Toggle
+                          checked={model.vision}
+                          onChange={(value) => updateModel(model.id, { vision: value })}
+                          label={`${t('provider.vision')} ${model.id}`}
+                        />
+                        <span className="field-hint">{t('provider.visionHint')}</span>
+                      </div>
                     </div>
                   )
                 })}

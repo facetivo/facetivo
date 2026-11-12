@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/facetivo/facetivo/server/internal/platform/provider"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
@@ -101,7 +103,7 @@ func TestOnlyAReplyIsHeardThroughItsTitles(t *testing.T) {
 		{Role: domain.RoleUser, Content: "draw this:\n\n" + fence},
 		{Role: domain.RoleAssistant, Content: "here:\n\n" + fence},
 	}
-	messages := requestMessages("system", history, nil)
+	messages := requestMessages("system", history, nil, nil)
 	if len(messages) != 3 {
 		t.Fatalf("messages = %d, want the system prompt and two", len(messages))
 	}
@@ -142,5 +144,52 @@ func TestAChartCostsItsTitleNotItsRows(t *testing.T) {
 	t.Logf("%d chars -> %d chars (%q)", len(fence), len(kept), kept)
 	if len(kept) > len(fence)/20 {
 		t.Fatalf("kept %d of %d characters, which is not a stand-in", len(kept), len(fence))
+	}
+}
+
+// The references decide where the pictures go: words, picture, words, picture — so that a sentence
+// can mean the picture just above it.
+func TestPicturesGoWhereTheirReferencesSit(t *testing.T) {
+	const first, second = "6f7a1d2c-1111-4b1c-9a10-0c6a2d7e1b40", "8c2b3e4d-2222-4c2d-8b21-1d7b3e8f2c51"
+	content := "[[img:" + first + "]]这张图帮我看下[[img:" + second + "]]再帮我看看这张图"
+	parts := interleave(content, map[string]provider.Image{
+		first:  {Bytes: []byte("one"), Type: "image/png"},
+		second: {Bytes: []byte("two"), Type: "image/png"},
+	})
+
+	want := []string{"picture:one", "text:这张图帮我看下", "picture:two", "text:再帮我看看这张图"}
+	if len(parts) != len(want) {
+		t.Fatalf("got %d parts, want %d: %+v", len(parts), len(want), parts)
+	}
+	for at, part := range parts {
+		got := "text:" + part.Text
+		if part.Image != nil {
+			got = "picture:" + string(part.Image.Bytes)
+		}
+		if got != want[at] {
+			t.Errorf("part %d = %q, want %q", at, got, want[at])
+		}
+	}
+}
+
+// A reference that names an object nobody could read is left as words: the sentence around it is
+// still the sentence somebody wrote.
+func TestAReferenceToNothingStaysWords(t *testing.T) {
+	const missing = "00000000-0000-4000-8000-000000000000"
+	parts := interleave("see [img:"+missing+"]", nil)
+	if len(parts) != 1 || parts[0].Text != "see [img:"+missing+"]" {
+		t.Fatalf("parts = %+v", parts)
+	}
+}
+
+// Nothing is kept beside the text: the words a reader would see are the content with the references
+// taken out, and that is what an empty turn is judged by.
+func TestAPictureOnItsOwnIsStillATurn(t *testing.T) {
+	const id = "6f7a1d2c-1111-4b1c-9a10-0c6a2d7e1b40"
+	if strings.TrimSpace(withoutPictures("[[img:"+id+"]]")) != "" {
+		t.Error("a reference was counted as words")
+	}
+	if got := pictureRefs("[[img:" + id + "]] again [[img:" + id + "]]"); len(got) != 1 {
+		t.Errorf("refs = %v, want the id once", got)
 	}
 }

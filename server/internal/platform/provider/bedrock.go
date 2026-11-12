@@ -348,6 +348,23 @@ func userSaid(prompt string) bedrocktypes.Message {
 
 // systemSaid collects every system turn into the one place Converse reads them from. A system turn is
 // not a message there, and writing it as one is refused.
+// bedrockFormat is the media type as Converse spells it, and whether it is one it accepts at all.
+// An unknown type is dropped rather than guessed at: an endpoint told `png` about a PDF refuses the
+// whole request, and the sentence around it is worth keeping.
+func bedrockFormat(mediaType string) (bedrocktypes.ImageFormat, bool) {
+	switch strings.ToLower(strings.TrimSpace(mediaType)) {
+	case "image/png":
+		return bedrocktypes.ImageFormatPng, true
+	case "image/jpeg", "image/jpg":
+		return bedrocktypes.ImageFormatJpeg, true
+	case "image/gif":
+		return bedrocktypes.ImageFormatGif, true
+	case "image/webp":
+		return bedrocktypes.ImageFormatWebp, true
+	}
+	return "", false
+}
+
 func systemSaid(messages []ChatMessage, cache bool) []bedrocktypes.SystemContentBlock {
 	var blocks []bedrocktypes.SystemContentBlock
 	for _, message := range messages {
@@ -427,8 +444,26 @@ func conversation(messages []ChatMessage, cache bool) []bedrocktypes.Message {
 					},
 				},
 			})
-		case message.Content != "":
+		case message.Content != "" && len(message.Parts) == 0:
+			// Parts, when there are any, are the whole content: sending this too would hand the
+			// model the sentence twice, once with its tag still in it.
 			blocks = append(blocks, &bedrocktypes.ContentBlockMemberText{Value: message.Content})
+		}
+		// The turn as it was written, in order: a sentence, the picture it is about, the next
+		// sentence. That is what makes "this one" mean the one just above it.
+		for _, part := range message.Parts {
+			if part.Image == nil {
+				if text := strings.TrimSpace(part.Text); text != "" {
+					blocks = append(blocks, &bedrocktypes.ContentBlockMemberText{Value: part.Text})
+				}
+				continue
+			}
+			if format, ok := bedrockFormat(part.Image.Type); ok {
+				blocks = append(blocks, &bedrocktypes.ContentBlockMemberImage{Value: bedrocktypes.ImageBlock{
+					Format: format,
+					Source: &bedrocktypes.ImageSourceMemberBytes{Value: part.Image.Bytes},
+				}})
+			}
 		}
 		for _, call := range message.ToolCalls {
 			if !usable[call.ID] {

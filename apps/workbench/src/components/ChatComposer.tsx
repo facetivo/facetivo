@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { ComposerPrimitive } from '@assistant-ui/react'
+import RichComposer, { type RichComposerHandle } from './RichComposer'
+import ImageLightbox from './ImageLightbox'
 import { CloseIcon, SendIcon, StopIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { ChatContext, PendingQuestion, Preset, ReasoningEffort } from '@console/types'
@@ -21,10 +23,13 @@ export default function ChatComposer({
   onDraft, inputRef, pending, busy, inFlight, running, stopping, cancelRequested,
   commands, onCommand, installed, onDropPreset, staged, onUnstage, onOpenMemory,
   context, choices, current, fallbackLabel, contextWindow, effort, pickerDisabled, onPickModel, onSubmit,
-  hasConversation,
+  hasConversation, onAddImages, richRef, draft,
 }: {
   onDraft: (value: string) => void
-  inputRef: RefObject<HTMLTextAreaElement | null>
+  inputRef: RefObject<HTMLDivElement | null>
+  /** The editor's imperative side: putting a picture where the cursor is. */
+  richRef: RefObject<RichComposerHandle | null>
+  draft: string
   pending: PendingQuestion | null
   busy: boolean
   inFlight: boolean
@@ -48,9 +53,12 @@ export default function ChatComposer({
   onPickModel: (choice: ModelChoice, contextWindow: number, effort: ReasoningEffort) => void
   onSubmit: () => void
   hasConversation: boolean
+  onAddImages: (files: File[]) => void
 }) {
   const { t } = useI18n()
   const boxRef = useRef<HTMLFormElement>(null)
+  // Read off the badge that was clicked: the editor is uncontrolled, and its badges carry the id.
+  const [shown, setShown] = useState<string | null>(null)
   const [height, setHeight] = useState<number | null>(null)
   const [matchIndex, setMatchIndex] = useState(0)
   const composing = useRef(false)
@@ -78,28 +86,28 @@ export default function ChatComposer({
         <ComposerPrimitive.QuoteText className="wb-composer-quote-text" />
         <ComposerPrimitive.QuoteDismiss className="wb-msg-action" aria-label={t('workbench.removeQuote')} title={t('workbench.removeQuote')}><CloseIcon size={14} /></ComposerPrimitive.QuoteDismiss>
       </ComposerPrimitive.Quote>
-      <ComposerPrimitive.Input ref={inputRef} className="wb-composer-input" rows={2} maxRows={12}
+      <RichComposer handle={richRef} element={inputRef} value={draft} onChange={onDraft}
+        onPictureClick={setShown}
         placeholder={pending ? t('workbench.answerInComposer') : t('workbench.placeholder')}
-        addAttachmentOnPaste={false} submitMode="none" cancelOnEscape={false}
-        onChange={(event) => onDraft(event.target.value)}
-        onCompositionStart={() => { composing.current = true }}
-        onCompositionEnd={() => { composing.current = false; compositionEnd.current = Date.now() }}
+        onPasteFiles={onAddImages} onSend={onSubmit}
         onKeyDown={(event) => {
           if (active) {
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
               event.preventDefault()
               setMatchIndex((index) => (index + (event.key === 'ArrowDown' ? 1 : -1) + commands.length) % commands.length)
-              return
+              return true
             }
-            if (event.key === 'Tab') { event.preventDefault(); onDraft(choose()); return }
-            if (event.key === 'Escape') { event.preventDefault(); onDraft(''); return }
+            if (event.key === 'Tab') { event.preventDefault(); onDraft(choose()); return true }
+            if (event.key === 'Escape') { event.preventDefault(); onDraft(''); return true }
           }
-          if (event.key !== 'Enter' || event.shiftKey || composing.current || event.nativeEvent.isComposing || Date.now() - compositionEnd.current < 50) return
-          event.preventDefault()
-          if (pending) return
-          if (commands.length) onCommand(choose())
-          else onSubmit()
+          if (composing.current || event.nativeEvent.isComposing || Date.now() - compositionEnd.current < 50) return true
+          if (event.key === 'Enter' && !event.shiftKey) {
+            if (pending) return true
+            if (commands.length) { onCommand(choose()); return true }
+          }
+          return false
         }} />
+      {shown ? <ImageLightbox id={shown} onClose={() => setShown(null)} /> : null}
       <PresetCommands open={active} items={commands} index={Math.min(matchIndex, Math.max(0, commands.length - 1))}
         anchor={inputRef} onPick={(preset: Preset) => onCommand(`/${preset.key}`)} />
       <div className="wb-composer-bar">

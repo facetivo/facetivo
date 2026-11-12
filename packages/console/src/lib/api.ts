@@ -558,6 +558,24 @@ export const api = {
       }),
     }),
 
+  // Bytes the caller is holding, put away before they are needed: a picture pasted into the
+  // composer has to exist somewhere before the message that refers to it is written.
+  uploadObject: async (file: Blob, options: { prefix?: string; name?: string } = {}) => {
+    const query = options.prefix ? `?prefix=${encodeURIComponent(options.prefix)}` : ''
+    const response = await fetch(`/api/objects${query}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': file.type || 'application/octet-stream', 'Accept-Language': acceptLanguage() },
+      body: file,
+    })
+    if (!response.ok) return parsed<{ object: StoredObject }>(response)
+    return (await response.json()) as { object: StoredObject }
+  },
+
+  // The bytes of one object, as a URL a browser can draw: same origin, the session cookie travels,
+  // and a response that never changes means the browser keeps it.
+  storedObjectUrl: (id: string) => `/api/objects/${encodeURIComponent(id)}/body`,
+
   // An object that was put away: where it sits, what its bytes are, and how many. Not the bytes
   // themselves — those are a resource of their own, for the same reason a page's text is.
   storedObject: (id: string) =>
