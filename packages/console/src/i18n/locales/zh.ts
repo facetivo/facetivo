@@ -1275,6 +1275,7 @@ export const zh: Record<MessageKey, string> = {
   'dashboards.to': '到',
   'dashboards.any': '不限',
   'dashboards.editPanel': '编辑面板',
+  'dashboards.fitContent': '卡片适应内容高度',
   'dashboards.formatTarget': '格式作用对象',
   'dashboards.formatTargetHint': '格式仅属于这个面板，不属于数据集。调整格式不会改变查询或返回数据。',
   'dashboards.formatDefault': '面板默认',

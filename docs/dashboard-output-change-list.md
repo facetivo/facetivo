@@ -6,13 +6,13 @@
 - 对比基线：分支与 main 的共同祖先 `b4e7274`。
 - 本清单描述截图要求之后的 panel-only 修正，取代旧版本 `fe0aade` 的 Measure 格式方案；版本以包含本清单的提交为准。
 - 核心边界：Dataset ask/compiler 只负责原有语义取数；显示格式绑定 `panel.format`，不改原始数据。
-- 当前共 18 个文件有净改动，包含这份文档和三个新增的前端组件/测试文件。没有代码片段。
+- 当前共 22 个文件有净改动，包含这份文档、panel格式组件/测试和卡片布局组件/测试，以及预览布局修正。版本以包含本清单的提交为准。没有代码片段。
 
 ## 一、统一视觉和渲染
 
 ### 1. `apps/workbench/src/app.css` — 修改
 
-增加统一表格表头、间距、斑马纹、hover、首列对齐、缺失灰色和变化颜色，以及图表白色背景。只控制视觉，不产生数据、合计或业务状态。
+增加统一表格表头、间距、斑马纹、hover、首列对齐、缺失灰色和变化颜色，以及图表白色背景。看板只保留外卡边框，去掉内部scroll/表格重复圆角边框和撑满高度，内容模式按自然高度显示；移动端使用自然行高。修正Edit panel预览横向工具栏挤压图表的零宽问题。只控制视觉，不产生数据、合计或业务状态。
 
 ### 2. `apps/workbench/src/chart-spec/Chart.tsx` — 修改
 
@@ -50,7 +50,7 @@
 
 ### 10. `apps/workbench/src/pages/dashboards/ExplorePage.tsx` — 修改
 
-只替换原有面板格式设置区域并引入FormatEditor。SQL面板的列来自已有回答，数据集面板的key来自已有query的select；沿用原preview/Apply/Save流程，不新增取数。原Measure分组、默认聚合、拖拽、query构建和表单回读不修改。
+替换原有面板格式设置区域并引入FormatEditor。SQL面板的列来自已有回答，数据集面板的key来自已有query的select；沿用原preview/Apply/Save流程，不新增取数。Apply只额外保留原面板viz中的高度模式，避免改数字格式后丢失手动卡片尺寸。原Measure分组、默认聚合、Measure拖拽、query构建和表单回读不修改。
 
 ### 11. `packages/console/src/lib/number-format.ts` — 新增
 
@@ -58,15 +58,15 @@
 
 ### 12. `packages/console/src/types.ts` — 修改
 
-只把原DashboardPanel.format扩展为共享PanelNumberFormat。DatasetMeasure、DatasetShape和DatasetAnswer恢复原有定义，没有format元数据或formats响应字段。
+把原DashboardPanel.format扩展为共享PanelNumberFormat；面板viz增加纯布局的heightMode，用于保存自动内容高度或用户手动固定高度。DatasetMeasure、DatasetShape和DatasetAnswer恢复原有定义，没有format元数据或formats响应字段。
 
 ### 13. `packages/console/src/i18n/locales/en.ts` — 修改
 
-新增面板默认/列格式、单位转换、精度、正号和颜色的英文标签与说明，明确显示配置不改变数据集或取数。撤回原Admin Measure数字格式文案。
+新增面板默认/列格式、单位转换、精度、正号和颜色的英文标签与说明，明确显示配置不改变数据集或取数。新增固定卡片恢复内容高度的入口文案，撤回原Admin Measure数字格式文案。
 
 ### 14. `packages/console/src/i18n/locales/zh.ts` — 修改
 
-新增对应中文面板格式说明及选项；明确像Excel一样同一数据可在不同面板独立显示，不修改指标定义。
+新增对应中文面板格式说明、选项和“卡片适应内容高度”入口；明确像Excel一样同一数据可在不同面板独立显示，不修改指标定义。
 
 ## 三、回归与文档
 
@@ -86,7 +86,25 @@
 
 本逐文件说明，描述截图要求后的当前净改动及被撤回的旧实现，不包含代码片段。
 
-## 四、已撤回、最终不再有净改动
+## 四、卡片布局
+
+### 19. `apps/workbench/src/pages/dashboards/DashboardGrid.tsx` — 修改
+
+通过ResizeObserver测量标题和自然内容高度，使用统一有效布局设置卡片跨度和位置，不观察被撑满的外卡形成反馈循环。自动测量不请求保存或取数；拖拽期间冻结测量，碰撞预览使用完整布局。用户resize保存固定高度，并提供恢复内容高度入口；移动端不回写桌面测量。内容层只承担测量与伸缩，没有额外边框。
+
+### 20. `apps/workbench/src/pages/dashboards/DashboardPage.tsx` — 修改
+
+通过引用接收当前实际几何，拖拽碰撞使用这份布局；用户Save时只把有效x/y/w/h和原面板数据一起保存，并使用原看板网格规格。自动布局不直接写后端、不把查询、格式或实际数值加入新流程。已有版本冲突与Discard机制保留。
+
+### 21. `apps/workbench/src/pages/dashboards/layout.ts` — 新增
+
+把测得的像素高度换算为整数网格跨度，再复用原repack压紧垂直空洞。保留手动固定高度和当前列数，不改面板SQL、Measure、格式、图种或业务值。
+
+### 22. `apps/workbench/src/pages/dashboards/layout.test.ts` — 新增
+
+验证短卡收缩、长内容推开后续行、无重叠、固定尺寸保留、恢复内容高度、自定义网格及未测量占位。断言原面板对象不被修改，SQL和显示格式完全不变。几何回归不代替真实浏览器布局验证。
+
+## 五、已撤回、最终不再有净改动
 
 以下相对基线全部恢复原样，不属于上面的文件净改动：
 
@@ -100,7 +118,7 @@
 
 更早的 `report-data`、`report-option`、`ReportCell` 和独立指标规则保持已删除，未重新引入。
 
-## 五、没有顺带修改的行为
+## 六、没有顺带修改的行为
 
 原 `dashboard.ts`、`option.ts`、`panel_sql.go`、面板Domain及原Measure选择/拖拽/query构建保持基线。项目原有绘图整形并没有在本次重写；本次没有新增非格式业务计算。
 

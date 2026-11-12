@@ -1104,6 +1104,8 @@ export interface DashboardPanel {
       | 'scatter'
     x?: string
     y?: string
+    /** Cards fit their content by default; dragging the resize grip keeps a fixed height. */
+    heightMode?: 'content' | 'fixed'
     /** The levels below `x`: what a hierarchy is made of. */
     path?: string[]
     /** A second dimension a bar is cut by. */

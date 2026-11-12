@@ -1307,6 +1307,7 @@ export const en = {
   'dashboards.to': 'To',
   'dashboards.any': 'Any',
   'dashboards.editPanel': 'Edit panel',
+  'dashboards.fitContent': 'Fit card to content',
   'dashboards.formatTarget': 'Format target',
   'dashboards.formatTargetHint': 'Formatting belongs to this panel, not its dataset. It never changes the query or returned data.',
   'dashboards.formatDefault': 'Panel default',

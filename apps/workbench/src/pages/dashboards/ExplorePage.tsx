@@ -804,7 +804,7 @@ export function ExplorePage() {
         ...(form.mode === 'sql'
           ? { sql: form.sql.trim() }
           : { dataset: form.dataset, question: buildQuestion(form) }),
-        viz: figure(form),
+        viz: { ...figure(form), ...(editing?.viz.heightMode ? { heightMode: editing.viz.heightMode } : {}) },
         title: form.title || autoTitle(form),
         filters: form.filters,
         ...(form.format ? { format: form.format } : {}),

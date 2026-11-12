@@ -7687,8 +7687,57 @@ body {
   border-radius: 0;
 }
 
-/* A reply's chart is 176px because a reply is a column; on a dashboard the card is as tall as the grid
-   says, and a drawing that stopped at 176px would leave the rest of the card empty. */
+.wb-dashboard-card-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.wb-dashboard-card-body .wb-chart-scroll {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+
+.wb-dashboard-card-body .wb-chart-table,
+.wb-dashboard-card-body .wb-chart-grid {
+  border: 0;
+  border-radius: 0;
+}
+
+.wb-dashboard-card-body .wb-chart-pager {
+  margin: 0;
+  padding: 8px 12px;
+}
+
+.wb-dashboard-card[data-height-mode='content'] {
+  align-self: start;
+  height: fit-content;
+}
+
+.wb-dashboard-card[data-height-mode='content'] .wb-dashboard-card-body,
+.wb-dashboard-card[data-height-mode='content'] .wb-dashboard-card-content,
+.wb-dashboard-card[data-height-mode='content'] .wb-chart,
+.wb-dashboard-card[data-height-mode='content'] .wb-chart-stack,
+.wb-dashboard-card[data-height-mode='content'] .wb-chart-scroll {
+  flex: none;
+  height: auto;
+}
+
+.wb-dashboard-card[data-height-mode='fixed'] .wb-chart-scroll {
+  height: auto;
+  max-height: none;
+}
+
+.wb-dashboard-card[data-height-mode='content'] .wb-chart-canvas {
+  flex: none;
+  height: 280px;
+}
+
+/* A reply's chart is 176px because a reply is a column; fixed dashboard cards fill their grid slot. */
 .wb-dashboard-card-body .wb-chart-canvas {
   flex: 1;
   height: auto;
@@ -7781,13 +7830,17 @@ body {
 
   .wb-dashboard-grid {
     grid-template-columns: minmax(0, 1fr) !important;
+    grid-auto-rows: auto !important;
     padding: 0.75rem 1rem 2rem;
   }
 
   .wb-dashboard-card {
     grid-column: 1 / -1 !important;
     grid-row: auto !important;
+    height: auto !important;
   }
+
+  .wb-dashboard-card-grip { display: none; }
 }
 
 /* ── The panel workspace ─────────────────────────────────────────────────────────────────────
@@ -8107,6 +8160,7 @@ body {
 
 .wb-explore-preview {
   display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   padding: 1rem 1.25rem 1.25rem;
