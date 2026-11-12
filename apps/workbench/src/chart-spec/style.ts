@@ -1,6 +1,6 @@
 import type { EChartsOption } from 'echarts'
 import type { DatasetAnswer } from '@console/types'
-import { numberTone, type NumberFormat } from '@console/lib/number-format'
+import { numberTone, panelNumberFormat, type NumberFormat } from '@console/lib/number-format'
 import type { ChartViz, PanelFormat } from './spec'
 import type { Drawn, Palette } from './option'
 import { dashboardFigure } from './format'
@@ -11,15 +11,15 @@ export const STANDARD_PALETTE: Palette = {
   surface: '#fff', ink: '#26384A', hues: CHART_COLORS,
 }
 
-/** Bind existing backend-selected metadata to the drawing; never inspect names or compute values. */
-export function drawingFormats(drawn: Drawn, viz: ChartViz, answer: DatasetAnswer, fallback?: PanelFormat): (NumberFormat | undefined)[] {
+/** Bind this panel's display settings to the selected returned keys; never compute values. */
+export function drawingFormats(drawn: Drawn, viz: ChartViz, answer: DatasetAnswer, panelFormat?: PanelFormat): (NumberFormat | undefined)[] {
   const keys = viz.series?.map((one) => one.key) ?? (viz.y ? [viz.y] : [])
-  const format = (key: string | undefined) => key ? answer.formats?.[key] ?? fallback : fallback
-  if (drawn.shape === 'points') return answer.columns.slice(0, 2).map(format)
+  const format = (key: string | undefined) => panelNumberFormat(panelFormat, key)
+  if (drawn.shape === 'points') return keys.slice(0, 2).map(format)
   if (drawn.shape === 'boxes') return answer.columns.slice(1, 6).map(format)
   if (drawn.shape === 'gauge') return [format(answer.columns[0])]
   if (drawn.shape === 'cartesian') return drawn.series.map((_, at) => format(keys[viz.split ? 0 : at]))
-  return keys.length ? keys.map(format) : [fallback]
+  return keys.length ? keys.map(format) : [format(undefined)]
 }
 
 function escape(value: unknown): string {
@@ -117,7 +117,7 @@ export function standardChartOption(base: EChartsOption, drawn: Drawn, formats: 
           if (drawn.shape === 'slice' || drawn.shape === 'funnel') name = String(one.name ?? name)
           const metricAt = drawn.shape === 'cartesian' ? seriesAt : 0
           const tone = Array.isArray(raw) ? undefined : numberTone(raw, formats.length === 1 ? formats[0] : formats[metricAt])
-          const value = Array.isArray(raw) ? raw.map((v, at) => display(v, at)).join(' / ') : display(raw, metricAt)
+          const value = Array.isArray(raw) ? raw.map((v, at) => display(v, drawn.shape === 'radar' ? Number(one.dataIndex ?? 0) : at)).join(' / ') : display(raw, metricAt)
           const text = escape(value)
           return [`${escape(name)}: ${tone ? `<span style="color:${tone === 'good' ? '#4C9A5A' : '#D35454'}">${text}</span>` : text}`]
         })].filter(Boolean).join('<br>')

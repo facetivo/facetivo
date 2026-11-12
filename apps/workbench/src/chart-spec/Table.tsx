@@ -4,7 +4,7 @@ import { useI18n } from '@console/i18n'
 import type { DatasetAnswer } from '@console/types'
 import type { PanelFormat } from './spec'
 import { dashboardFigure as figure } from './format'
-import { numberTone } from '@console/lib/number-format'
+import { numberTone, panelNumberFormat } from '@console/lib/number-format'
 
 // A table is the one thing here that can be longer than a conversation should be: a page at a time,
 // with the range it is showing, so the foot accounts for rows somebody can actually reach.
@@ -51,7 +51,7 @@ export function Table({
             {rows.map((row, at) => (
               <tr key={at}>
                 {row.map((value, index) => {
-                  const displayFormat = answer.formats?.[answer.columns[index]] ?? format
+                  const displayFormat = panelNumberFormat(format, answer.columns[index])
                   const text = figure(value, displayFormat, locale)
                   const tone = numberTone(value, displayFormat)
                   return <td key={index} className={index === 0 ? 'lt' : undefined}>

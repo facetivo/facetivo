@@ -11,6 +11,7 @@
 
 import { parse as parseYaml } from 'yaml'
 import type { Localized } from './text'
+import { readNumberFormat, type PanelNumberFormat } from '@console/lib/number-format'
 
 export type ChartKind =
   | 'table'
@@ -128,19 +129,13 @@ export type PanelUnit =
   | 'short'
   | 'currency'
   | 'percent'
+  | 'pp'
   | 'bytes'
   | 'duration'
   | 'scientific'
 
 /** How a panel writes its numbers down. Absent is plain, unscaled, two decimals. */
-export interface PanelFormat {
-  unit?: PanelUnit
-  /** ISO 4217, read only when unit is currency. */
-  currency?: string
-  /** Which base a size counts in: 1024 steps or 1000. Read only when unit is bytes. */
-  bytesMode?: 'binary' | 'decimal'
-  decimals?: number
-}
+export type PanelFormat = PanelNumberFormat
 
 /** One answer, drawn. It is a card: its own statement, its own header, its own refresh. */
 export interface ChartPanel {
@@ -474,7 +469,7 @@ function readKey(value: unknown): { name?: string } | { problem: string } {
 // not carry is a line nobody sees, which is the same thing every other unused label is.
 // How a panel writes its numbers down. Three choices each, so a fence that gets one wrong is told
 // which rather than drawing something nobody asked for.
-const UNITS = ['none', 'short', 'currency', 'percent', 'bytes', 'duration', 'scientific']
+const UNITS = ['none', 'short', 'currency', 'percent', 'pp', 'bytes', 'duration', 'scientific']
 
 function readFormat(value: unknown, where: string): { format?: PanelFormat } | { problem: string } {
   if (value === undefined || value === null) return {}
@@ -502,6 +497,23 @@ function readFormat(value: unknown, where: string): { format?: PanelFormat } | {
       return { problem: `${where}: bytesMode must be binary or decimal` }
     }
     format.bytesMode = mode
+  }
+  const extra = Object.fromEntries(['fixedDecimals', 'sign', 'scale', 'direction']
+    .filter((key) => raw[key] !== undefined).map((key) => [key, raw[key]]))
+  if (Object.keys(extra).length) {
+    const checked = readNumberFormat({ ...(format.unit ? { unit: format.unit } : {}), ...extra })
+    if (checked.problem) return { problem: `${where}: format ${checked.problem}` }
+    Object.assign(format, extra)
+  }
+  if (raw.fields !== undefined) {
+    if (!isObject(raw.fields)) return { problem: `${where}: format.fields must be an object` }
+    const entries = []
+    for (const [key, value] of Object.entries(raw.fields)) {
+      const checked = readNumberFormat(value)
+      if (checked.problem) return { problem: `${where}: format.fields[${JSON.stringify(key)}] ${checked.problem}` }
+      entries.push([key, checked.format!])
+    }
+    format.fields = Object.fromEntries(entries)
   }
   return { format }
 }

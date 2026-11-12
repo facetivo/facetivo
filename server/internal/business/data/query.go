@@ -42,7 +42,6 @@ type askedQuestion struct {
 	// not against the statement, because a window of time is written as the instant it means: the
 	// statement of "the last seven days" is a different string every second, and the question is not.
 	question domain.Question
-	formats  map[string]json.RawMessage
 	read     *scopeSet
 }
 
@@ -74,9 +73,9 @@ func (s *DatasetService) askBound(ctx context.Context, actor *domain.User, quest
 	key := asked.answerKey()
 	if cached, err := s.repo.CachedAnswer(ctx, key); err == nil && cached != nil {
 		s.refreshBehind(ctx, actor, key, cached, asked)
-		return answerFormats(cached, asked.formats), nil
+		return cached, nil
 	}
-	answer, err := s.answerLocked(ctx, key, timeoutOf(asked.dataset), func() (*domain.QueryResult, error) {
+	return s.answerLocked(ctx, key, timeoutOf(asked.dataset), func() (*domain.QueryResult, error) {
 		answer, err := s.sources.queryChecked(ctx, actor, asked)
 		if err != nil {
 			return nil, err
@@ -85,24 +84,6 @@ func (s *DatasetService) askBound(ctx context.Context, actor *domain.User, quest
 		s.remember(ctx, key, answer, asked.read.answerTTLOf())
 		return answer, nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	return answerFormats(answer, asked.formats), nil
-}
-
-func answerFormats(answer *domain.QueryResult, formats map[string]json.RawMessage) *domain.QueryResult {
-	out := *answer
-	out.Formats = nil
-	for _, key := range answer.Columns {
-		if format := formats[key]; len(format) > 0 && string(format) != "{}" {
-			if out.Formats == nil {
-				out.Formats = map[string]json.RawMessage{}
-			}
-			out.Formats[key] = format
-		}
-	}
-	return &out
 }
 
 func (s *DatasetService) answerLocked(ctx context.Context, key string, wait time.Duration, run func() (*domain.QueryResult, error)) (*domain.QueryResult, error) {
@@ -193,18 +174,12 @@ func (s *DatasetService) prepareBound(ctx context.Context, actor *domain.User, q
 	if !ok {
 		return nil, httpx.NewError(422, "dialect_unknown", fmt.Sprintf("this build cannot write %s", source.Engine))
 	}
-	compiled, fields := s.compileQuestion(ctx, actor, &question, written, 1, scope)
+	asked, fields := s.resolveQuestion(ctx, actor, &question, nil, written, 1, nil, scope)
 	if len(fields) != 0 {
 		return nil, httpx.ValidationError(fields)
 	}
-	formats := map[string]json.RawMessage{}
-	for key, output := range compiled.outputs {
-		if len(output.format) > 0 {
-			formats[key] = output.format
-		}
-	}
-	return &askedQuestion{dataset: item, source: source, written: written, query: compiled.asked,
-		question: question, formats: formats, read: scope}, nil
+	return &askedQuestion{dataset: item, source: source, written: written, query: asked,
+		question: question, read: scope}, nil
 }
 
 func digestAnswer(value any) string {

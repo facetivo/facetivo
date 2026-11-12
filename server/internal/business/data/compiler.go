@@ -2,7 +2,6 @@ package data
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -30,8 +29,7 @@ type expression struct {
 	row        bool
 	children   []expression
 	precedence int
-	countable  bool            // Only direct field transport preserves presence-count permission.
-	format     json.RawMessage // Display metadata survives direct aliases, never arithmetic.
+	countable  bool // Only direct field transport preserves presence-count permission.
 	// moment is how the source stores time, carried so a conversion can be written without parsing
 	// the SQL it came from.
 	moment dialect.Moment
@@ -647,7 +645,7 @@ func (r *resolver) source(source domain.Source, alias string) (dialect.Base, *di
 		if _, exists := names[measure.Name]; exists {
 			return bad("a dataset declares duplicate field names")
 		}
-		names[measure.Name] = name{value: expression{sql: measure.Expression, returns: datasource.TypeNumber, aggregate: true, precedence: 0, format: measure.Format}}
+		names[measure.Name] = name{value: expression{sql: measure.Expression, returns: datasource.TypeNumber, aggregate: true, precedence: 0}}
 	}
 	return baseOf(item), nil, names, nil
 }

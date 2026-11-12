@@ -8,7 +8,7 @@ import { ApiError, api } from '@console/lib/api'
 import type { DatasetAnswer, QueryFilter } from '@console/types'
 import { dashboardFigure as figure, label } from './format'
 import type { NumberFormat } from '@console/lib/number-format'
-import { numberTone } from '@console/lib/number-format'
+import { numberTone, panelNumberFormat } from '@console/lib/number-format'
 import { Number as NumberView } from './Number'
 import { Table } from './Table'
 import type { ChartPanel, ChartViz } from './spec'
@@ -278,7 +278,7 @@ function Body({
     // gets rather than a figure that hides the rest of the answer.
     if (answer.columns.length === 1 && answer.rows.length === 1) {
       return (
-        <NumberView value={answer.rows[0][0]} caption={headers[0]} format={answer.formats?.[answer.columns[0]] ?? panel.format} locale={locale} />
+        <NumberView value={answer.rows[0][0]} caption={headers[0]} format={panelNumberFormat(panel.format, answer.columns[0])} locale={locale} />
       )
     }
     return <Table answer={answer} headers={headers} format={panel.format} locale={locale} />

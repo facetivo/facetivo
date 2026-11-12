@@ -2,7 +2,6 @@ package data
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -112,7 +111,6 @@ type columnShape struct {
 // measureShape is a number the dataset declares, already aggregated.
 type measureShape struct {
 	Name        string            `json:"name"`
-	Format      json.RawMessage   `json:"format,omitempty"`
 	Description string            `json:"description,omitempty"`
 	Labels      map[string]string `json:"labels,omitempty"`
 	Tags        []string          `json:"tags,omitempty"`
@@ -162,7 +160,6 @@ func shapeOf(item *domain.Dataset) datasetShape {
 	for _, measure := range item.Measures {
 		shape.Measures = append(shape.Measures, measureShape{
 			Name:        measure.Name,
-			Format:      measure.Format,
 			Description: oneDescription(measure.Description, item.DefaultLocale),
 			Labels:      measure.Labels,
 			Tags:        measure.Tags,

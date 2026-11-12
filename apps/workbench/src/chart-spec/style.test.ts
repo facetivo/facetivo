@@ -1,8 +1,8 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { DatasetAnswer } from '@console/types'
-import type { NumberFormat } from '@console/lib/number-format'
-import { numberTone } from '@console/lib/number-format'
+import type { NumberFormat, PanelNumberFormat } from '@console/lib/number-format'
+import { numberTone, panelNumberFormat } from '@console/lib/number-format'
 import { I18nProvider } from '@console/i18n'
 import { dashboardFigure, figure } from './format'
 import { chartOption, type Drawn } from './option'
@@ -34,21 +34,23 @@ equal(numberTone(-5, { direction: 'decreaseGood' }), 'good', 'colors use returne
 const answer: DatasetAnswer = {
   columns: ['day', 'renamed_spend', 'installs', 'cpi', 'roas'],
   rows: [['W1', '1200', 1100, '1.0909090909090909', '0.3']], rowCount: 1, truncated: false, elapsedMs: 0,
-  formats: { renamed_spend: money, installs: count, cpi, roas: percent },
 }
+const panelFormat: PanelNumberFormat = { fields: { renamed_spend: money, installs: count, cpi, roas: percent } }
 const before = JSON.stringify(answer)
-const html = renderToStaticMarkup(createElement(I18nProvider, null, createElement(Table, { answer, headers: answer.columns })))
-for (const text of ['$1,200', '1,100', '$1.09', '30%']) check(html.includes(text), `table uses measure format ${text}`)
-const numeric = renderToStaticMarkup(createElement(NumberView, { value: answer.rows[0][1], format: answer.formats!.renamed_spend }))
-check(numeric.includes('$1,200'), 'number uses same metadata')
-equal(JSON.stringify(answer), before, 'React rendering cannot modify answer rows or metadata')
+const html = renderToStaticMarkup(createElement(I18nProvider, null, createElement(Table, { answer, headers: answer.columns, format: panelFormat })))
+for (const text of ['$1,200', '1,100', '$1.09', '30%']) check(html.includes(text), `table uses panel format ${text}`)
+const numeric = renderToStaticMarkup(createElement(NumberView, { value: answer.rows[0][1], format: panelNumberFormat(panelFormat, 'renamed_spend') }))
+check(numeric.includes('$1,200'), 'number uses same panel settings')
+const otherPanel = renderToStaticMarkup(createElement(I18nProvider, null, createElement(Table, { answer, headers: answer.columns, format: { fields: { renamed_spend: { decimals: 1, fixedDecimals: true } } } })))
+check(otherPanel.includes('1,200.0') && !otherPanel.includes('$1,200'), 'same answer can have different independent panel formats')
+equal(JSON.stringify(answer), before, 'React rendering cannot modify shared answer rows')
 
 const cart: Drawn = { shape: 'cartesian', labels: ['W1'], series: [
   { name: 'Spend', type: 'bar', axis: 'left', values: [1200] },
   { name: 'ROAS', type: 'line', axis: 'right', values: [0.3] },
 ] }
-const formats = drawingFormats(cart, { kind: 'bar', x: 'day', series: [{ key: 'renamed_spend', type: 'bar' }, { key: 'roas', type: 'line', axis: 'right' }] }, answer)
-equal(formats, [money, percent], 'returned aliases bind original Measure formats')
+const formats = drawingFormats(cart, { kind: 'bar', x: 'day', series: [{ key: 'renamed_spend', type: 'bar' }, { key: 'roas', type: 'line', axis: 'right' }] }, answer, panelFormat)
+equal(formats, [money, percent], 'returned aliases use this panel format only')
 const base = chartOption(cart, STANDARD_PALETTE)
 const unchanged = JSON.stringify(base)
 const styled = standardChartOption(base, cart, formats) as any
@@ -61,6 +63,23 @@ equal(JSON.stringify(base), unchanged, 'wrapper leaves base option and data unto
 const colored = standardChartOption(base, cart, [money, { ...percent, direction: 'increaseGood' }]) as any
 equal(colored.series[1].label.formatter({ value: 0.3, dataIndex: 0 }), '{good|30%}', 'change color only decorates label')
 equal(colored.series[1].data, base.series && (base.series as any[])[1].data, 'change color leaves ratio data intact')
+
+const reordered: DatasetAnswer = { ...answer, columns: ['day', 'roas', 'renamed_spend'], rows: [['W1', '0.3', '1200']] }
+const scatter: Drawn = { shape: 'points', points: [[1200, 0.3]], x: 'Spend', y: 'ROAS' }
+const scatterFormats = drawingFormats(scatter, { kind: 'scatter', series: [{ key: 'renamed_spend', type: 'bar' }, { key: 'roas', type: 'bar' }] }, reordered, panelFormat)
+equal(scatterFormats, [money, percent], 'scatter formatting follows selected keys, not answer column order')
+const scatterOption = standardChartOption(chartOption(scatter, STANDARD_PALETTE), scatter, scatterFormats) as any
+equal(scatterOption.tooltip.formatter({ value: [1200, 0.3] }), ': $1,200 / 30%', 'scatter formats each selected coordinate')
+const split: Drawn = { shape: 'cartesian', labels: ['W1'], series: [
+  { name: 'Channel A', type: 'bar', axis: 'left', values: [1200] },
+  { name: 'Channel B', type: 'bar', axis: 'left', values: [1500] },
+] }
+equal(drawingFormats(split, { kind: 'bar', x: 'day', split: 'channel', series: [{ key: 'renamed_spend', type: 'bar' }] }, answer, panelFormat), [money, money], 'split series share the selected returned column format')
+const radar: Drawn = { shape: 'radar', indicators: ['W1', 'W2'], series: [{ name: 'Spend', values: [1200, 1500] }, { name: 'ROAS', values: [0.3, 0.4] }] }
+const radarOption = standardChartOption(chartOption(radar, STANDARD_PALETTE), radar, [money, percent]) as any
+equal(radarOption.tooltip.formatter({ seriesIndex: 0, dataIndex: 1, name: 'ROAS', value: [0.3, 0.4] }), 'ROAS: 30% / 40%', 'radar values all use the same selected series format')
+equal(panelNumberFormat({ unit: 'currency', currency: 'USD', fields: { roas: {} } }, 'roas'), {}, 'column override replaces defaults')
+equal(panelNumberFormat(panelFormat, 'toString'), {}, 'unconfigured key cannot read object prototype')
 
 const drawings: Drawn[] = [
   cart,

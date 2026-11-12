@@ -59,12 +59,7 @@ func (h *Handler) AskPanel(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	decl, err := h.service.declarations.Describe(r.Context(), actor, body.Panel.Dataset)
-	if err != nil {
-		httpx.Fail(w, r, err)
-		return
-	}
-	httpx.JSON(w, http.StatusOK, panelDisplayAnswer(result, body.Panel, decl))
+	httpx.JSON(w, http.StatusOK, result)
 }
 
 // dashboardListResponse is one page, and how many there are in all: the panel builds a tree of places

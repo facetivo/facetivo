@@ -160,8 +160,6 @@ type DatasetColumn struct {
 type DatasetMeasure struct {
 	Name       string `json:"name"`
 	Expression string `json:"expression"`
-	// Format only controls display; the expression and returned values are unchanged.
-	Format json.RawMessage `json:"format,omitempty"`
 	// Labels is the display name per language, for the same reason a column has one: an answer
 	// carries `sum_amount` and a reader should read "Revenue".
 	Labels map[string]string `json:"labels,omitempty"`

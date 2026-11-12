@@ -312,7 +312,7 @@ func datasetColumnsIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.Data
 
 func datasetMeasuresIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.DatasetMeasure, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT name, expression, description, labels, tags, position, format
+		SELECT name, expression, description, labels, tags, position
 		FROM dataset_measures WHERE dataset_id = $1 ORDER BY position, name`, id)
 	if err != nil {
 		return nil, fmt.Errorf("list dataset measures: %w", err)
@@ -325,15 +325,13 @@ func datasetMeasuresIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.Dat
 		var description []byte
 		var labels []byte
 		var tags []byte
-		var format []byte
 		if err := rows.Scan(&measure.Name, &measure.Expression, &description,
-			&labels, &tags, &measure.Position, &format); err != nil {
+			&labels, &tags, &measure.Position); err != nil {
 			return nil, fmt.Errorf("scan dataset measure: %w", err)
 		}
 		measure.Description = decodeContent(description)
 		measure.Labels = decodeContent(labels)
 		measure.Tags = decodeTags(tags)
-		measure.Format = format
 		measures = append(measures, measure)
 	}
 	return measures, rows.Err()
@@ -533,10 +531,10 @@ func writeDatasetChildren(ctx context.Context, tx *sql.Tx, id string, in Dataset
 	for position, measure := range measures {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO dataset_measures (dataset_id, name, expression, description, labels, tags,
-				position, format)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+				position)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 			id, measure.Name, measure.Expression, contentOf(measure.Description),
-			contentOf(measure.Labels), tagsOf(measure.Tags), position, measureFormatJSON(measure.Format)); err != nil {
+			contentOf(measure.Labels), tagsOf(measure.Tags), position); err != nil {
 			return fmt.Errorf("write dataset measure %s: %w", measure.Name, err)
 		}
 	}
