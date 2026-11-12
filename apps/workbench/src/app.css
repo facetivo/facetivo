@@ -4840,6 +4840,31 @@ body {
   border-bottom: 1px solid var(--cui-color-stroke-default);
 }
 
+/* A header sorts what is under it. It is a button so it can be reached and pressed, drawn as text so
+   it still reads as a heading: the arrow is the only thing that appears, and only on the column that
+   is doing the sorting. */
+.wb-chart-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.wb-chart-sort:hover,
+.wb-chart-sort[data-active] {
+  color: var(--cui-color-text-default);
+}
+
+.wb-chart-sort-arrow {
+  font-size: 0.625rem;
+  line-height: 1;
+}
+
 .wb-chart-table thead th {
   position: sticky;
   top: 0;
