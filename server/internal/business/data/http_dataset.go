@@ -173,6 +173,53 @@ func (h *Handler) ListDatasetGrants(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"grants": grants})
 }
 
+// ListDatasetRelations is what this dataset may be joined with, in either direction.
+func (h *Handler) ListDatasetRelations(w http.ResponseWriter, r *http.Request) {
+	relations, err := h.datasets.Relations(r.Context(), httpx.Actor(r.Context()), r.PathValue("datasetID"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"relations": relations})
+}
+
+// SetDatasetRelation declares that two datasets may be joined.
+func (h *Handler) SetDatasetRelation(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Dataset string `json:"dataset"`
+	}
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	if err := h.datasets.Relate(r.Context(), httpx.Actor(r.Context()),
+		r.PathValue("datasetID"), body.Dataset); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	relations, err := h.datasets.Relations(r.Context(), httpx.Actor(r.Context()), r.PathValue("datasetID"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"relations": relations})
+}
+
+// RemoveDatasetRelation is the other half: nothing else revokes a join.
+func (h *Handler) RemoveDatasetRelation(w http.ResponseWriter, r *http.Request) {
+	if err := h.datasets.Unrelate(r.Context(), httpx.Actor(r.Context()),
+		r.PathValue("datasetID"), r.URL.Query().Get("dataset")); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	relations, err := h.datasets.Relations(r.Context(), httpx.Actor(r.Context()), r.PathValue("datasetID"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"relations": relations})
+}
+
 func (h *Handler) SetDatasetGrants(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Grants []domain.DatasourceGrant `json:"grants"`

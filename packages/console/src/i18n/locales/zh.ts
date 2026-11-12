@@ -1057,6 +1057,17 @@ export const zh: Record<MessageKey, string> = {
   'datasets.tabColumns': "列",
   'datasets.tabMeasures': "指标",
   'datasets.tabAccess': "访问",
+  'datasets.tabRelations': "关联",
+  'datasets.openToJoin': "任意数据集都可以和它 join",
+  'datasets.openToJoinHint':
+    "通常用于维表。打开后不必为每一对都声明关联，别的数据集就能 join 它；这是单向的——它可被别人读，不因此获得读别人的权利。",
+  'datasets.relationsHint':
+    "只有这里声明过的两张表才能 join。只读一张表的查询不需要关联；链式查询每一跳各需要一条。",
+  'datasets.relationsEmpty': "还没有和任何数据集关联。",
+  'datasets.relationsNeedSaved': "先保存数据集——关联发生在两个数据集之间，这个还没有 id。",
+  'datasets.pickDataset': "选择数据集",
+  'datasets.addRelation': "+ 添加",
+  'datasets.removeRelation': "取消关联",
   'datasets.tabs': "数据集分区",
   'datasets.name': "名称",
   'datasets.slug': "Slug",

@@ -2,6 +2,7 @@ import { PlusIcon } from '@console/components/icons'
 import { Button, Combobox, Field, IconButton, Input, Modal, Select, Tabs, Toggle } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { DatasetImportSection, mergeColumns } from './DatasetPort'
+import { DatasetRelations } from './DatasetRelations'
 import { expressionProblem, nameProblem, slugProblem, timeProblem } from '../../lib/validation'
 import type { DatasetFile, MergeMode } from './DatasetPort'
 import { catalogs, isLocale, locales, type Locale } from '@console/i18n/locales'
@@ -23,7 +24,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { ColumnTable } from './ColumnTable'
 import { MeasureTable } from './MeasureTable'
 
-type Tab = 'source' | 'columns' | 'measures' | 'access'
+type Tab = 'source' | 'columns' | 'measures' | 'access' | 'relations'
 
 // A field that is wrong on another tab is a field nobody sees, so these decide where to look.
 const SOURCE_FIELDS = [
@@ -126,6 +127,9 @@ export function DatasetEditor({
   const [contentLocale, setContentLocale] = useState<Locale>(locale)
   const [enabled, setEnabled] = useState(true)
   const [restricted, setRestricted] = useState(false)
+  // A dimension table is joined by tables that do not exist yet, so it says "anybody may read me"
+  // instead of naming each of them.
+  const [openToJoin, setOpenToJoin] = useState(false)
   // Kept as the text somebody typed rather than as a number, because an empty box and a zero are
   // different answers here: empty is "whatever the platform says", and zero would be a wall clock
   // that refuses every statement.
@@ -252,13 +256,13 @@ export function DatasetEditor({
     setContentLocale(isLocale(full?.defaultLocale) ? full.defaultLocale : locale)
     setEnabled(full?.enabled ?? true)
     setRestricted(full?.restricted ?? false)
+    setOpenToJoin(full?.openToJoin ?? false)
     setQueryTimeout(full?.queryTimeoutSeconds ? String(full.queryTimeoutSeconds) : '')
     setAnswerTtl(full?.answerTtlSeconds ? String(full.answerTtlSeconds) : '')
     setRefresh(full?.refreshSeconds ? String(full.refreshSeconds) : '')
     setGroup(full?.groupId ?? homeProp ?? '')
     setColumns((full?.columns ?? []).map((column) => withTimeKind({
       ...column,
-      joinable: column.joinable ?? false,
       derived: Boolean(column.expression),
     })))
     setMeasures(full?.measures ?? [])
@@ -385,7 +389,7 @@ export function DatasetEditor({
         })
         const added = result.columns
           .filter((read) => !current.some((column) => column.name === read.name))
-          .map((read) => ({ ...read, joinable: read.joinable ?? false, derived: false }))
+          .map((read) => ({ ...read, derived: false }))
         return [...merged, ...added].map(withTimeKind)
       })
     } catch (err) {
@@ -434,6 +438,7 @@ export function DatasetEditor({
       defaultLocale,
       enabled,
       restricted,
+      openToJoin,
       // Zero is what "no override" travels as: the server turns it into nothing, so clearing the
       // box is how somebody takes a bound off a dataset.
       queryTimeoutSeconds: queryTimeout.trim() === '' ? 0 : Number(queryTimeout),
@@ -522,6 +527,7 @@ export function DatasetEditor({
                 label: `${t('datasets.tabMeasures')}${measures.length ? ` (${measures.length})` : ''}`,
               },
               { value: 'access', label: t('datasets.tabAccess') },
+              { value: 'relations', label: t('datasets.tabRelations') },
             ]}
           />
 
@@ -863,7 +869,6 @@ export function DatasetEditor({
                     expression: '',
                     temporal: false,
                     filterable: true,
-                    joinable: false,
                     dimension: true,
                     aggregatable: false,
                     allowMapKeys: false,
@@ -903,8 +908,29 @@ export function DatasetEditor({
             />
           ) : null}
 
+          {tab === 'relations' ? (
+            dataset ? (
+              <DatasetRelations datasetID={dataset.id} canWrite={canWrite} />
+            ) : (
+              <p className="dataset-relations-note">{t('datasets.relationsNeedSaved')}</p>
+            )
+          ) : null}
+
           {tab === 'access' ? (
             <div className="dataset-form">
+              {/* Which tables may read this one, next to who may; both are declarations about
+                  reach, and a dimension's owner cannot name the fact tables that come later. */}
+              <div className="settings-row">
+                <span className="settings-label">{t('datasets.openToJoin')}</span>
+                <span className="settings-control">
+                  <Toggle
+                    checked={openToJoin}
+                    onChange={setOpenToJoin}
+                    label={t('datasets.openToJoin')}
+                  />
+                </span>
+              </div>
+              <p className="dataset-form-hint">{t('datasets.openToJoinHint')}</p>
               <div className="settings-row">
                 <span className="settings-label">{t('datasets.access')}</span>
                 <span className="settings-control">

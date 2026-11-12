@@ -68,7 +68,8 @@ func pgCall(name string, args, types []string) (string, bool) {
 		}
 		return "(" + args[0] + ")::date", true
 	case "bitmap_union", "bitmap_and", "bitmap_or", "bitmap_andnot", "bitmap_xor",
-		"bitmap_count", "bitmap_contains", "hll_union", "hll_cardinality":
+		"bitmap_count", "bitmap_contains", "bitmap_intersects", "bitmap_intersect_count",
+		"hll_union", "hll_cardinality":
 		// Postgres has neither type: a set here is an array or a table, and both are asked differently.
 		return "", false
 	}

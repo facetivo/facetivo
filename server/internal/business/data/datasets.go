@@ -49,6 +49,10 @@ type DatasetService struct {
 	// It is a field rather than a direct call so that the resolution can be answered in a test
 	// without a database, and in a build it is `loadDataset`.
 	reach func(ctx context.Context, actor *domain.User, slug string) (*domain.Dataset, error)
+	// related is whether two datasets may be joined at all. A join is an act between datasets, so
+	// that is what the decision is recorded about; a column being a key says nothing about whether
+	// these two may be put together.
+	related func(ctx context.Context, actor *domain.User, a, b string) (bool, error)
 }
 
 func NewDatasets(repo *Repo, authz authorization.Overrides, groups groupScope,
@@ -56,6 +60,11 @@ func NewDatasets(repo *Repo, authz authorization.Overrides, groups groupScope,
 	found := &DatasetService{repo: repo, authz: authz, groups: groups, sources: sources}
 	found.reach = func(ctx context.Context, actor *domain.User, slug string) (*domain.Dataset, error) {
 		return found.loadDataset(ctx, actor, slug, "")
+	}
+	if repo != nil {
+		found.related = func(ctx context.Context, _ *domain.User, a, b string) (bool, error) {
+			return repo.Related(ctx, a, b)
+		}
 	}
 	return found
 }
@@ -77,6 +86,9 @@ type DatasetInput struct {
 	DefaultLocale string `json:"defaultLocale"`
 	Enabled       *bool  `json:"enabled"`
 	Restricted    bool   `json:"restricted"`
+	// OpenToJoin marks a table anything may join — a dimension. Omitted means keep what is stored,
+	// which is what an older client updating one field sends.
+	OpenToJoin *bool `json:"openToJoin"`
 	// GroupID files the dataset in a group, which is what the catalogue reads it by and whose
 	// conversations are offered it. Empty means personal: its maker's, and offered everywhere they
 	// work. It is context rather than access — `restricted` and the grants decide who may ask.
@@ -198,6 +210,7 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 			fieldChange{"slug", "", item.Slug},
 			fieldChange{"groupId", "", item.GroupID},
 			fieldChange{"restricted", false, item.Restricted},
+			fieldChange{"openToJoin", false, item.OpenToJoin},
 			fieldChange{"queryTimeoutSeconds", nil, item.QueryTimeoutSeconds},
 			fieldChange{"answerTtlSeconds", nil, item.AnswerTTLSeconds},
 			fieldChange{"refreshSeconds", nil, item.RefreshSeconds},
@@ -247,6 +260,7 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 			fieldChange{"description", existing.Description, item.Description},
 			fieldChange{"enabled", existing.Enabled, item.Enabled},
 			fieldChange{"restricted", existing.Restricted, item.Restricted},
+			fieldChange{"openToJoin", existing.OpenToJoin, item.OpenToJoin},
 			fieldChange{"groupId", existing.GroupID, item.GroupID},
 			fieldChange{"queryTimeoutSeconds", existing.QueryTimeoutSeconds, item.QueryTimeoutSeconds},
 			fieldChange{"answerTtlSeconds", existing.AnswerTTLSeconds, item.AnswerTTLSeconds},
@@ -606,6 +620,7 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 		Description:  strings.TrimSpace(in.Description),
 		Enabled:      in.Enabled == nil || *in.Enabled,
 		Restricted:   in.Restricted,
+		OpenToJoin:   in.OpenToJoin != nil && *in.OpenToJoin,
 
 		GroupID:             groupOf(in.GroupID),
 		QueryTimeoutSeconds: noZero(in.QueryTimeoutSeconds),
@@ -938,7 +953,7 @@ func mapFlagConflict(column domain.DatasetColumn) string {
 	want := flagsThatFollow(domain.DatasetColumn{DataType: column.DataType})
 	// A tick that the value kind would clear is a lost opinion; a flag it adds is only an implied
 	// one, and filling those in is what lets a column read from the engine be saved unchanged.
-	lost := (column.Temporal && !want.Temporal) || (column.Joinable && !want.Joinable) ||
+	lost := (column.Temporal && !want.Temporal) ||
 		(column.Dimension && !want.Dimension) || (column.Filterable && !want.Filterable) ||
 		(column.Aggregatable && !want.Aggregatable)
 	if lost {
@@ -963,7 +978,9 @@ func stateFlagConflict(column domain.DatasetColumn) string {
 	if column.Dimension {
 		asked = append(asked, "dimension")
 	}
-	if column.Aggregatable {
+	// A set's size is a statistic of its own: counting a bitmap column is what its authorization
+	// means, so `aggregatable` is not a conflict for a bitmap. The other two states still are.
+	if column.Aggregatable && !isSet(column.DataType) {
 		asked = append(asked, "aggregatable")
 	}
 	if !isSet(column.DataType) && column.Filterable {
@@ -988,7 +1005,7 @@ func flagsThatFollow(column domain.DatasetColumn) domain.DatasetColumn {
 	// can never be shown, grouped or compared. Its value kind decides whether `element_at` yields
 	// something that may be added up, or something that may be shown as a value.
 	if shape, ok := datasource.MapShapeOf(column.DataType); ok {
-		column.Temporal, column.Joinable = false, false
+		column.Temporal = false
 		column.Dimension, column.Filterable, column.Aggregatable = false, false, false
 		switch shape.Value {
 		case datasource.TypeNumber:
@@ -1007,20 +1024,28 @@ func flagsThatFollow(column domain.DatasetColumn) domain.DatasetColumn {
 	// A state is never a value, and the database refuses a row that says otherwise (see the
 	// migration's CHECK). A bitmap keeps one thing: it may be compared, because membership is the
 	// only question a set can answer — `contains` is how a cohort is asked about, and a column that
-	// may not carry a condition is a column the platform stores and cannot ask about. An HLL and a
-	// percentile have no such question: a measure merges them into a number, and that is all.
+	// may not carry a condition is a column the platform stores and cannot ask about. Its size is
+	// the second question, which is what `aggregatable` authorizes (`bitmap_count`, intersections).
+	// An HLL and a percentile have neither: a measure merges them into a number, and that is all.
 	if isState(column.DataType) {
 		// A state is never a value. A bitmap keeps one thing — it may be compared, because membership
 		// is the only question a set answers; an hll and a percentile keep nothing.
 		//
-		// None of them may be aggregated, and the row itself says so (`dataset_columns` refuses it):
-		// merging a set is a measure, not something a query writes. That is also why a cohort cannot
-		// be built in a join condition yet — see the note in the handler's docs.
-		column.Temporal, column.Dimension, column.Aggregatable = false, false, false
+		// Of the three, only a bitmap may be aggregated: counting a set is a statistic of the set,
+		// and one a condition may also use. An hll and a percentile are merged by a measure only.
+		column.Temporal, column.Dimension = false, false
 		column.Format = []byte("{}")
+		// A bitmap is the one state with a statistic of its own — its size — so its `aggregatable`
+		// is kept as declared. An hll and a percentile are only ever merged by a measure.
 		if !isSet(column.DataType) {
-			column.Filterable = false
+			column.Aggregatable, column.Filterable = false, false
 		}
+	}
+	// A dimension is a value a question may name: grouped by and shown — which reveals every value
+	// it holds, and therefore reveals more than any predicate on it. So comparison follows: a column
+	// that may be printed may be compared. Whether it may be joined is not this column's to say.
+	if column.Dimension {
+		column.Filterable = true
 	}
 	return column
 }

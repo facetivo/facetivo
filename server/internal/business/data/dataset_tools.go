@@ -149,7 +149,6 @@ func shapeOf(item *domain.Dataset) datasetShape {
 			Show:        column.Dimension,
 			Filter:      column.Filterable,
 			Aggregate:   column.Aggregatable,
-			Join:        column.Joinable,
 			Time:        column.Temporal,
 			Keys:        column.AllowMapKeys,
 			Description: oneDescription(column.Description, item.DefaultLocale),
@@ -281,7 +280,9 @@ What that statement is not, and each of these is refused rather than guessed at:
 - from names a dataset, not a table: from "orders". A slug with a dash in it needs the quotes.
 - A measure is a name, not an expression: total, never sum(total). What it is made of is the
   dataset's business. Every name — column or measure — comes from dataset_describe.
-- show, filter, aggregate and join are independent administrator declarations, not type properties.
+- show, filter, aggregate and join are administrator declarations, not type properties. Join
+  follows dimension: a column a question may group and compare may also be matched against another
+  dataset's rows.
   Final values and GROUP/ORDER at any depth need source show; WHERE needs filter; ON needs join.
   Internal projections may carry any declared field from an accessible dataset, but aliases and
   nested queries preserve all unreleased sources. sum/avg/min/max/percentile check input aggregate
@@ -304,6 +305,8 @@ What that statement is not, and each of these is refused rather than guessed at:
       bitmap_andnot(a, b)            a without b
       bitmap_xor(a, b)               in one or the other, not both
       bitmap_count(set)              how many it holds
+      bitmap_intersects(a, b)        whether the two share anybody (a join condition)
+      bitmap_intersect_count(a, b)   how many they share
       bitmap_contains(set, value)    whether this value is in it
       hll_union(col)                 one hll, built the same way a bitmap is
       hll_cardinality(hll)           how many it estimates

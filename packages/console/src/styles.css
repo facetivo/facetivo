@@ -4729,3 +4729,101 @@ select:focus-visible {
 [data-theme='dark'] .dataset-import-toggle {
   color: rgb(255 255 255 / 0.66);
 }
+
+/* Which datasets may be joined with this one: a chip each, and one control that adds another. A row
+   per pair is a table for a list of names. */
+.dataset-relations {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.dataset-relations-note {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--cui-color-text-muted);
+}
+
+.dataset-relations-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.dataset-relations-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.625rem;
+  padding: 0 0.25rem 0 0.5rem;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: 0.3125rem;
+  background: var(--cui-color-background-muted);
+  font-size: 0.8125rem;
+  color: var(--cui-color-text-default);
+  white-space: nowrap;
+}
+
+.dataset-relations-drop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: none;
+  color: var(--cui-color-text-muted);
+  font-size: 0.875rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dataset-relations-drop:hover:not(:disabled) {
+  background: var(--cui-color-background-active);
+  color: var(--cui-color-text-default);
+}
+
+.dataset-relations-drop:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* The add control is the other chip, so it sits in the same row and reads as one more of them. */
+.dataset-relations-add {
+  height: 1.625rem;
+  padding: 0 0.5rem;
+  border: 1px dashed var(--cui-color-stroke-intense);
+  border-radius: 0.3125rem;
+  background: none;
+  appearance: none;
+  appearance: none;
+  color: var(--cui-color-text-muted);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.dataset-relations-add:hover:not(:disabled) {
+  border-color: var(--cui-color-text-primary);
+  color: var(--cui-color-text-primary);
+}
+
+
+.dataset-relations-add:hover:not(:disabled) {
+  border-color: var(--cui-color-text-primary);
+  color: var(--cui-color-text-primary);
+}
+
+
+/* The kit's buttons fill their grid track; here the track is the content's own width. */
+.dataset-relations-add .btn {
+  width: auto;
+}
+
+/* The kit's buttons fill their grid track; here the track is the content's own width. */
+.dataset-relations-add .btn {
+  width: auto;
+}
+

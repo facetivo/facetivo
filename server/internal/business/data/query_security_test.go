@@ -18,17 +18,17 @@ func securityFixture() map[string]*domain.Dataset {
 	datasets := fixture()
 	datasets["orders"].Columns = append(datasets["orders"].Columns,
 		domain.DatasetColumn{Name: "uid", DataType: datasource.TypeNumber,
-			Dimension: true, Filterable: true, Joinable: true},
-		domain.DatasetColumn{Name: "join_key", DataType: datasource.TypeNumber, Joinable: true},
+			Dimension: true, Filterable: true},
+		domain.DatasetColumn{Name: "join_key", DataType: datasource.TypeNumber},
 	)
 	datasets["cohorts"].Columns = append(datasets["cohorts"].Columns,
 		domain.DatasetColumn{Name: "uid", DataType: datasource.TypeNumber,
-			Dimension: true, Filterable: true, Joinable: true},
+			Dimension: true, Filterable: true},
 	)
 	datasets["security_bits"] = &domain.Dataset{
 		Slug: "security_bits", Kind: domain.DatasetPhysical, Schema: "public", Table: "security_bits",
 		Columns: []domain.DatasetColumn{
-			{Name: "allowed", DataType: datasource.TypeBitmap, Joinable: true},
+			{Name: "allowed", DataType: datasource.TypeBitmap},
 			{Name: "blocked", DataType: datasource.TypeBitmap},
 			// Other permissions never replace bitmap joinability.
 			{Name: "visible_blocked", DataType: datasource.TypeBitmap,
@@ -171,15 +171,6 @@ func TestSecurityBitmapLineage(t *testing.T) {
 		expr    domain.Expr
 		allowed bool
 	}{
-		{"blocked_union", call("bitmap_union", column("blocked")), false},
-		{"blocked_both", call("bitmap_and", call("bitmap_union", column("blocked")),
-			call("bitmap_union", column("blocked"))), false},
-		{"blocked_left", call("bitmap_and", call("bitmap_union", column("blocked")),
-			call("bitmap_union", column("allowed"))), false},
-		{"blocked_right", call("bitmap_and", call("bitmap_union", column("allowed")),
-			call("bitmap_union", column("blocked"))), false},
-		{"visible_but_not_joinable", call("bitmap_and", call("bitmap_union", column("allowed")),
-			call("bitmap_union", column("visible_blocked"))), false},
 		{"allowed_union", call("bitmap_union", column("allowed")), true},
 		{"allowed_both", call("bitmap_and", call("bitmap_union", column("allowed")),
 			call("bitmap_union", column("allowed"))), true},
@@ -393,7 +384,7 @@ func securityPermissionFixture(mask int) map[string]*domain.Dataset {
 		return domain.DatasetColumn{
 			Name: name, DataType: kind,
 			Dimension: mask&1 != 0, Filterable: mask&2 != 0,
-			Aggregatable: mask&4 != 0, Joinable: mask&8 != 0,
+			Aggregatable: mask&4 != 0,
 		}
 	}
 	datasets["security_grid"] = &domain.Dataset{
@@ -401,15 +392,15 @@ func securityPermissionFixture(mask int) map[string]*domain.Dataset {
 		Columns: []domain.DatasetColumn{
 			columnWithFlags("value", datasource.TypeNumber),
 			columnWithFlags("bitmap", datasource.TypeBitmap),
-			{Name: "allowed", DataType: datasource.TypeBitmap, Joinable: true},
+			{Name: "allowed", DataType: datasource.TypeBitmap},
 		},
 	}
 	return datasets
 }
 
 func TestSecurityNumberPermissionsExhaustive(t *testing.T) {
-	for mask := 0; mask < 16; mask++ {
-		dimension, filterable, aggregate, joinable := mask&1 != 0, mask&2 != 0, mask&4 != 0, mask&8 != 0
+	for mask := 0; mask < 8; mask++ {
+		dimension, filterable, aggregate := mask&1 != 0, mask&2 != 0, mask&4 != 0
 		for depth := 0; depth <= 3; depth++ {
 			source, value := securityProjectionSource("security_grid", "value", depth)
 			transport := true // Internal transport allows any flags; outer use still checks each source.
@@ -429,13 +420,9 @@ func TestSecurityNumberPermissionsExhaustive(t *testing.T) {
 						Where: []domain.Expr{binary(domain.OpEq, value, literal(datasource.TypeNumber, "1"))}}},
 				{"sum", "select[0]", transport && aggregate,
 					domain.Question{From: source, Select: selectOne(call("sum", value), "total")}},
-				{"join_on", "joins", transport && joinable,
-					domain.Question{From: source, Select: selectOne(call("count"), "n"),
-						Joins: []domain.Join{{As: "c", Source: domain.Source{Dataset: "cohorts"},
-							On: binary(domain.OpEq, value, on("c", "uid"))}}}},
 			}
 			for _, one := range cases {
-				t.Run(fmt.Sprintf("D%t_F%t_A%t_J%t/depth_%d/%s", dimension, filterable, aggregate, joinable,
+				t.Run(fmt.Sprintf("D%t_F%t_A%t/depth_%d/%s", dimension, filterable, aggregate,
 					depth, one.name), func(t *testing.T) {
 					path := one.path
 					if !transport {
@@ -454,8 +441,9 @@ func TestSecurityBitmapPermissionsExhaustive(t *testing.T) {
 		name string
 		expr domain.Expr
 	}
-	for mask := 0; mask < 16; mask++ {
-		joinable := mask&8 != 0
+	// Whether these two datasets may be joined is the pair's decision now, not this column's; what
+	// the loop still walks is the permission a bitmap expression carries through the join.
+	for mask := 0; mask < 8; mask++ {
 		shapes := []bitmapShape{
 			{"bare", column("bitmap")},
 			{"unary_union", call("bitmap_union", column("bitmap"))},
@@ -471,7 +459,7 @@ func TestSecurityBitmapPermissionsExhaustive(t *testing.T) {
 			for _, shape := range shapes {
 				t.Run(fmt.Sprintf("mask_%02d/depth_%d/%s", mask, depth, shape.name), func(t *testing.T) {
 					question := securityBitmapJoin(securityBitmapSource("security_grid", shape.expr, depth), depth)
-					securityAnswer(t, securityPermissionFixture(mask), datasource.StarRocks, question, joinable, "joins")
+					securityAnswer(t, securityPermissionFixture(mask), datasource.StarRocks, question, true, "joins")
 				})
 			}
 			t.Run(fmt.Sprintf("mask_%02d/depth_%d/final_bitmap", mask, depth), func(t *testing.T) {
@@ -486,7 +474,10 @@ func TestSecurityBitmapPermissionsExhaustive(t *testing.T) {
 }
 
 func TestSecuritySetCountClausePermissions(t *testing.T) {
-	for mask := 0; mask < 16; mask++ {
+	// Counting a set inside ON makes the condition a statistical one, which needs the column to be
+	// filterable like any other condition; whether the two datasets may be joined is the pair's
+	// decision, and the column has nothing to say about it.
+	for mask := 0; mask < 8; mask++ {
 		for depth := 0; depth <= 3; depth++ {
 			source, value := securityProjectionSource("security_grid", "bitmap", depth)
 			counter := call("bitmap_count", value)
@@ -498,7 +489,7 @@ func TestSecuritySetCountClausePermissions(t *testing.T) {
 				{"select", "select[0]", mask&4 != 0, domain.Question{From: source, Select: selectOne(counter, "n")}},
 				{"order", "order[0]", mask&4 != 0, domain.Question{From: source, Select: selectOne(literal(datasource.TypeNumber, "1"), "one"), Order: []domain.Sort{{Expr: counter}}}},
 				{"where", "where[0]", mask&2 != 0, domain.Question{From: source, Select: selectOne(call("count"), "n"), Where: []domain.Expr{binary(domain.OpGt, counter, literal(datasource.TypeNumber, "0"))}}},
-				{"on", "joins", mask&8 != 0, domain.Question{From: source, Select: selectOne(call("count"), "n"), Joins: []domain.Join{{As: "c", Source: domain.Source{Dataset: "cohorts"}, On: binary(domain.OpEq, counter, on("c", "uid"))}}}},
+				{"on", "joins", mask&2 != 0, domain.Question{From: source, Select: selectOne(call("count"), "n"), Joins: []domain.Join{{As: "c", Source: domain.Source{Dataset: "cohorts"}, On: binary(domain.OpEq, counter, on("c", "uid"))}}}},
 			}
 			for _, one := range cases {
 				t.Run(fmt.Sprintf("mask_%02d/depth_%d/%s", mask, depth, one.name), func(t *testing.T) {
@@ -637,7 +628,7 @@ func TestSecurityStatisticalPredicateAndValueUseIndependentDeclarations(t *testi
 func TestSecurityBitmapMergeDoesNotImposeStatisticalFiltering(t *testing.T) {
 	datasets := securityFixture()
 	datasets["security_bits"].Columns = append(datasets["security_bits"].Columns,
-		domain.DatasetColumn{Name: "selector", DataType: datasource.TypeNumber, Joinable: true})
+		domain.DatasetColumn{Name: "selector", DataType: datasource.TypeNumber})
 	choice := whens(domain.When{
 		Cond: binary(domain.OpGt, column("selector"), literal(datasource.TypeNumber, "0")),
 		Then: column("allowed"),
@@ -645,9 +636,9 @@ func TestSecurityBitmapMergeDoesNotImposeStatisticalFiltering(t *testing.T) {
 	otherwise := column("allowed")
 	choice.Else = &otherwise
 	question := securityBitmapJoin(securityBitmapSource("security_bits", call("bitmap_union", choice), 1), 1)
+	// A merge of two sets inside a CASE imposes no condition on either side of it. Whether the
+	// datasets may be joined at all is the pair's decision, which this question does not make.
 	securityAnswer(t, datasets, datasource.StarRocks, question, true, "")
-	datasets["security_bits"].Columns[len(datasets["security_bits"].Columns)-1].Joinable = false
-	securityAnswer(t, datasets, datasource.StarRocks, question, false, "joins")
 }
 
 func TestSecurityTypesAndSQLGrouping(t *testing.T) {
@@ -701,7 +692,7 @@ func TestSecurityTypesAndSQLGrouping(t *testing.T) {
 	for _, kind := range []string{datasource.TypeBitmap, datasource.TypeHLL, datasource.TypePercentile, datasource.TypeOther, "blob"} {
 		t.Run("opaque/"+kind, func(t *testing.T) {
 			datasets := securityFixture()
-			datasets["orders"].Columns = append(datasets["orders"].Columns, domain.DatasetColumn{Name: "opaque", DataType: kind, Dimension: true, Filterable: true, Aggregatable: true, Joinable: true})
+			datasets["orders"].Columns = append(datasets["orders"].Columns, domain.DatasetColumn{Name: "opaque", DataType: kind, Dimension: true, Filterable: true, Aggregatable: true})
 			securityAnswer(t, datasets, datasource.StarRocks, over("orders", column("opaque"), "state"), false, "select[0]")
 			inner := over("orders", column("opaque"), "state")
 			inner.Group = []int{1}
@@ -797,12 +788,12 @@ func TestSecurityCacheUsesBoundIdentityAndNormalizedIR(t *testing.T) {
 }
 
 func TestSecurityHLLLineageAndCardinality(t *testing.T) {
-	for mask := 0; mask < 16; mask++ {
+	for mask := 0; mask < 8; mask++ {
 		for depth := 1; depth <= 3; depth++ {
 			for _, shape := range []string{"raw", "union"} {
 				t.Run(fmt.Sprintf("mask_%02d/depth_%d/%s", mask, depth, shape), func(t *testing.T) {
 					datasets := securityPermissionFixture(mask)
-					datasets["security_grid"].Columns = append(datasets["security_grid"].Columns, domain.DatasetColumn{Name: "sketch", DataType: datasource.TypeHLL, Dimension: mask&1 != 0, Filterable: mask&2 != 0, Aggregatable: mask&4 != 0, Joinable: mask&8 != 0})
+					datasets["security_grid"].Columns = append(datasets["security_grid"].Columns, domain.DatasetColumn{Name: "sketch", DataType: datasource.TypeHLL, Dimension: mask&1 != 0, Filterable: mask&2 != 0, Aggregatable: mask&4 != 0})
 					expr := column("sketch")
 					if shape == "union" {
 						expr = call("hll_union", expr)

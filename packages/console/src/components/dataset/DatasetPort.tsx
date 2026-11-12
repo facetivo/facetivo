@@ -71,18 +71,16 @@ export function parse(text: string): DatasetFile {
 export type MergeMode = 'merge' | 'replace'
 
 // Merge preserves existing semantics, permissions and unmentioned columns; replace uses the input.
-// Missing joinable defaults to false, independently of other flags.
 export function mergeColumns(
   current: DatasetColumn[],
   incoming: DatasetColumn[],
   mode: MergeMode,
 ): { columns: DatasetColumn[]; added: number; updated: number; kept: number } {
-  incoming = incoming.map((one) => ({ ...one, joinable: one.joinable ?? false }))
   if (mode === 'replace') {
     return { columns: incoming, added: incoming.length, updated: 0, kept: 0 }
   }
   const byName = new Map(
-    current.map((one) => [one.name, { ...one, joinable: one.joinable ?? false }]),
+    current.map((one) => [one.name, one]),
   )
   const merged: DatasetColumn[] = []
   let added = 0
@@ -101,7 +99,6 @@ export function mergeColumns(
       // The file owns the name and the storage type; this row owns what the column means.
       temporal: here.temporal,
       filterable: here.filterable,
-      joinable: here.joinable,
       dimension: here.dimension,
       aggregatable: here.aggregatable,
       allowMapKeys: here.allowMapKeys ?? coming.allowMapKeys,

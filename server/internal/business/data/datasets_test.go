@@ -144,8 +144,8 @@ func TestStateFlagsAreRefusedRatherThanSilentlyCleared(t *testing.T) {
 		want   string
 	}{
 		{
-			name:   "a bitmap asked to be aggregatable",
-			column: domain.DatasetColumn{Name: "user_bitmap", DataType: "bitmap", Aggregatable: true},
+			name:   "an hll asked to be aggregatable",
+			column: domain.DatasetColumn{Name: "users", DataType: "hll", Aggregatable: true},
 			want:   "aggregatable",
 		},
 		{
@@ -163,6 +163,13 @@ func TestStateFlagsAreRefusedRatherThanSilentlyCleared(t *testing.T) {
 			column: domain.DatasetColumn{Name: "user_bitmap", DataType: "bitmap", Filterable: true},
 			want:   "",
 		},
+		{
+			// Its size is the one statistic a set has: `bitmap_count` and the intersections need it.
+			name:   "a bitmap authorised to be counted",
+			column: domain.DatasetColumn{Name: "user_bitmap", DataType: "bitmap", Filterable: true, Aggregatable: true},
+			want:   "",
+		},
+
 		{
 			name:   "an ordinary number is the form's own decision",
 			column: domain.DatasetColumn{Name: "amount", DataType: "number", Aggregatable: true},
@@ -206,11 +213,11 @@ func TestMapFlagsFollowItsValueKind(t *testing.T) {
 	for _, one := range cases {
 		got := flagsThatFollow(domain.DatasetColumn{
 			Name: "metric_values", DataType: one.dataType,
-			Temporal: true, Joinable: true, Dimension: true, Filterable: true, Aggregatable: true,
+			Temporal: true, Dimension: true, Filterable: true, Aggregatable: true,
 		})
-		if got.Temporal || got.Joinable || got.Dimension != one.dimension ||
+		if got.Temporal || got.Dimension != one.dimension ||
 			got.Filterable != one.filterable || got.Aggregatable != one.aggregatable {
-			t.Errorf("%s = %+v, want dim=%v filter=%v agg=%v and no temporal/joinable",
+			t.Errorf("%s = %+v, want dim=%v filter=%v agg=%v and no temporal",
 				one.dataType, got, one.dimension, one.filterable, one.aggregatable)
 		}
 	}

@@ -801,7 +801,6 @@ export interface DatasetColumn {
   temporal: boolean
   filterable: boolean
   /** Independent join permission, never inferred from other flags. */
-  joinable: boolean
   /** Allows raw values, grouping and sorting. */
   dimension: boolean
   /**
@@ -838,6 +837,16 @@ export interface DatasetMeasure {
   position: number
 }
 
+/** One decision about a pair: the two datasets that may be joined. Stored once per pair, in id
+ *  order, so a join written from either side reads the same record. */
+export interface DatasetRelation {
+  lowDatasetId: string
+  highDatasetId: string
+  lowName?: string
+  highName?: string
+  createdAt?: string
+}
+
 export interface Dataset {
   id: string
   slug: string
@@ -860,6 +869,8 @@ export interface Dataset {
   defaultLocale: string
   enabled: boolean
   restricted: boolean
+  /** Any dataset may be joined with this one without a relation of its own: a dimension table. */
+  openToJoin?: boolean
   /**
    * This dataset's own bounds: how long one statement may run, and how long an answer may be reused
    * before the source is asked again. Absent means the platform's default.

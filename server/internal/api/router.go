@@ -227,6 +227,10 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("DELETE /api/datasets/{datasetID}", a.requireAuth(a.dataHandler.DeleteDataset))
 	mux.Handle("GET /api/datasets/{datasetID}/grants", a.requireAuth(a.dataHandler.ListDatasetGrants))
 	mux.Handle("PUT /api/datasets/{datasetID}/grants", a.requireAuth(a.dataHandler.SetDatasetGrants))
+	// A join is decided for the pair, so the relation is stored once and read from either side.
+	mux.Handle("GET /api/datasets/{datasetID}/relations", a.requireAuth(a.dataHandler.ListDatasetRelations))
+	mux.Handle("PUT /api/datasets/{datasetID}/relations", a.requireAuth(a.dataHandler.SetDatasetRelation))
+	mux.Handle("DELETE /api/datasets/{datasetID}/relations", a.requireAuth(a.dataHandler.RemoveDatasetRelation))
 
 	// A dashboard is a page of answers: no platform permission, because who may write one is answered by
 	// membership, and each panel still asks its own dataset for permission when it is drawn.

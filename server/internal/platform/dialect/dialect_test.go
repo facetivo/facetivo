@@ -806,3 +806,32 @@ func TestTruncIsSpelledPerEngine(t *testing.T) {
 		}
 	}
 }
+
+// A cohort join asks two sets whether they share anybody: the intersection is a set, so the engines
+// that have one are asked its size, and the size is what `bitmap_intersect_count` returns.
+func TestTheSizeOfAnIntersection(t *testing.T) {
+	types := []string{datasource.TypeBitmap, datasource.TypeBitmap}
+	for _, one := range []struct {
+		engine  datasource.Engine
+		written func(string, []string, []string) (string, bool)
+		has     string
+		count   string
+	}{
+		{datasource.ClickHouse, clickHouseCall,
+			"bitmapCardinality(bitmapAnd(a, b)) > 0", "bitmapCardinality(bitmapAnd(a, b))"},
+		{datasource.StarRocks, starRocksCall,
+			"bitmap_count(bitmap_and(a, b)) > 0", "bitmap_count(bitmap_and(a, b))"},
+	} {
+		if got, ok := one.written("bitmap_intersects", []string{"a", "b"}, types); !ok || got != one.has {
+			t.Errorf("%s bitmap_intersects = %q, want %q", one.engine, got, one.has)
+		}
+		if got, ok := one.written("bitmap_intersect_count", []string{"a", "b"}, types); !ok || got != one.count {
+			t.Errorf("%s bitmap_intersect_count = %q, want %q", one.engine, got, one.count)
+		}
+	}
+	for _, written := range []func(string, []string, []string) (string, bool){mysqlCall, pgCall} {
+		if got, ok := written("bitmap_intersects", []string{"a", "b"}, types); ok {
+			t.Errorf("a database without sets wrote %q", got)
+		}
+	}
+}

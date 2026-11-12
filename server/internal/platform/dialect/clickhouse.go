@@ -126,6 +126,16 @@ func clickHouseCall(name string, args, types []string) (string, bool) {
 			return "", false
 		}
 		return "bitmapCardinality(" + args[0] + ")", true
+	case "bitmap_intersects", "bitmap_intersect_count":
+		if len(args) != 2 {
+			return "", false
+		}
+		// No predicate of its own: the intersection is a set, and a set is asked its size.
+		cardinality := "bitmapCardinality(bitmapAnd(" + args[0] + ", " + args[1] + "))"
+		if name == "bitmap_intersects" {
+			return cardinality + " > 0", true
+		}
+		return cardinality, true
 	case "bitmap_and", "bitmap_or", "bitmap_xor", "bitmap_andnot", "bitmap_contains", "array_contains":
 		if len(args) != 2 {
 			return "", false

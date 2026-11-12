@@ -18,7 +18,7 @@ var ErrDatasetSlugTaken = errors.New("dataset slug already in use")
 
 const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_name, d.table_name,
 	COALESCE(d.created_by::text, ''), COALESCE(d.group_id::text, ''),
-	d.statement, d.description, d.default_locale, d.enabled, d.restricted, d.version,
+	d.statement, d.description, d.default_locale, d.enabled, d.restricted, d.open_to_join, d.version,
 	d.query_timeout_seconds, d.answer_ttl_s, d.refresh_seconds,
 	d.created_at, d.updated_at,
 	s.slug, s.name, s.engine,
@@ -112,6 +112,7 @@ type DatasetWrite struct {
 	DefaultLocale string
 	Enabled       bool
 	Restricted    bool
+	OpenToJoin    bool
 	// CreatedBy is who made it.
 	CreatedBy string
 
@@ -276,7 +277,7 @@ func (r *Repo) GetDataset(ctx context.Context, id string) (*domain.Dataset, erro
 func datasetColumnsIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.DatasetColumn, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT name, native_type, data_type, expression, is_temporal, is_filterable, is_dimension,
-			is_aggregatable, is_joinable, allow_map_keys, format, description, labels, tags, position
+			is_aggregatable, allow_map_keys, format, description, labels, tags, position
 		FROM dataset_columns WHERE dataset_id = $1 ORDER BY position, name`, id)
 	if err != nil {
 		return nil, fmt.Errorf("list dataset columns: %w", err)
@@ -294,7 +295,7 @@ func datasetColumnsIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.Data
 		)
 		if err := rows.Scan(&column.Name, &column.NativeType, &column.DataType,
 			&column.Expression, &column.Temporal, &column.Filterable, &column.Dimension,
-			&column.Aggregatable, &column.Joinable, &column.AllowMapKeys, &format, &description,
+			&column.Aggregatable, &column.AllowMapKeys, &format, &description,
 			&labels, &tags, &column.Position); err != nil {
 			return nil, fmt.Errorf("scan dataset column: %w", err)
 		}
@@ -349,14 +350,14 @@ func (r *Repo) CreateDataset(ctx context.Context, in DatasetWrite) (*domain.Data
 
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO datasets (id, slug, name, datasource_id, kind, schema_name, table_name,
-			statement, description, default_locale, enabled, restricted, created_by, group_id,
+			statement, description, default_locale, enabled, restricted, open_to_join, created_by, group_id,
 			query_timeout_seconds, answer_ttl_s, refresh_seconds,
 			version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, '')::uuid,
-			NULLIF($14, '')::uuid, $15, $16, $17, 1, $18, $18)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14, '')::uuid,
+			NULLIF($15, '')::uuid, $16, $17, $18, 1, $19, $19)`,
 		id, strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
-		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
+		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted, in.OpenToJoin,
 		in.CreatedBy, in.GroupID, in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds, now); err != nil {
 		if platformdb.UniqueConstraint(err) == "datasets_slug_uniq" {
 			return nil, ErrDatasetSlugTaken
@@ -393,16 +394,17 @@ func (r *Repo) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 			default_locale = $9,
 			enabled      = $10,
 			restricted   = $11,
-			query_timeout_seconds = $12,
-			answer_ttl_s     = $13,
-			refresh_seconds     = $14,
-			group_id         = NULLIF($15, '')::uuid,
+			open_to_join = $12,
+			query_timeout_seconds = $13,
+			answer_ttl_s     = $14,
+			refresh_seconds     = $15,
+			group_id         = NULLIF($16, '')::uuid,
 			version      = version + 1,
-			updated_at   = $16
-		WHERE id = $17 AND version = $18`,
+			updated_at   = $17
+		WHERE id = $18 AND version = $19`,
 		strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
-		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
+		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted, in.OpenToJoin,
 		in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds, in.GroupID, time.Now().UTC(), id,
 		expectedVersion)
 	if err != nil {
@@ -518,11 +520,11 @@ func writeDatasetChildren(ctx context.Context, tx *sql.Tx, id string, in Dataset
 	for position, column := range columns {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO dataset_columns (dataset_id, name, native_type, data_type, expression,
-				is_temporal, is_filterable, is_dimension, is_aggregatable, is_joinable, allow_map_keys,
+				is_temporal, is_filterable, is_dimension, is_aggregatable, allow_map_keys,
 				format, description, labels, tags, position)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
 			id, column.Name, column.NativeType, column.DataType, column.Expression, column.Temporal,
-			column.Filterable, column.Dimension, column.Aggregatable, column.Joinable,
+			column.Filterable, column.Dimension, column.Aggregatable,
 			column.AllowMapKeys, formatOf(column), contentOf(column.Description),
 			contentOf(column.Labels), tagsOf(column.Tags), position); err != nil {
 			return fmt.Errorf("write dataset column %s: %w", column.Name, err)
@@ -581,7 +583,7 @@ func scanDataset(row scanner) (*domain.Dataset, error) {
 	err := row.Scan(&item.ID, &item.Slug, &item.Name, &item.DataSourceID, &item.Kind,
 		&item.Schema, &item.Table, &item.CreatedBy, &group,
 		&item.Statement, &item.Description, &item.DefaultLocale,
-		&item.Enabled, &item.Restricted, &item.Version, &timeout, &ttl, &refresh,
+		&item.Enabled, &item.Restricted, &item.OpenToJoin, &item.Version, &timeout, &ttl, &refresh,
 		&item.CreatedAt, &item.UpdatedAt,
 		&item.DataSourceSlug, &item.DataSourceName, &item.SourceEngine,
 		&item.ColumnCount, &item.MeasureCount)

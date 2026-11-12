@@ -52,7 +52,11 @@ type Dataset struct {
 	DefaultLocale string `json:"defaultLocale"`
 	Enabled       bool   `json:"enabled"`
 	// Restricted decides who may query this dataset, on top of who may reach the connection.
-	Restricted bool  `json:"restricted"`
+	Restricted bool `json:"restricted"`
+	// OpenToJoin says any dataset may be joined with this one without a relation of its own. A
+	// dimension table is the case: its owner cannot name every fact table that will ever read it.
+	// One-sided — it makes this dataset reachable, not able to reach others.
+	OpenToJoin bool  `json:"openToJoin"`
 	Version    int64 `json:"version"`
 
 	// QueryTimeoutSeconds and AnswerTTLSeconds are this dataset's own bounds, because it is the only
@@ -114,14 +118,10 @@ type DatasetColumn struct {
 	DataType   string `json:"dataType"`
 	Expression string `json:"expression"`
 	Temporal   bool   `json:"temporal"`
-	Filterable bool   `json:"filterable"`
-	// Joinable is whether this column may be a key: projected into a subquery, or named on either side
-	// of a join condition.
-	//
-	// It is a decision of its own and not a consequence of Filterable. A condition compares one value
-	// and reveals one bit; a column that reaches a subquery can be grouped and counted, which reveals
-	// every value at once. Whoever ticks this is accepting that the column may be probed.
-	Joinable     bool `json:"joinable"`
+	// Filterable is whether a condition may be written on this column. It follows Dimension: a
+	// column a question may print has already shown every value it holds, and a predicate on it
+	// reveals less than that.
+	Filterable   bool `json:"filterable"`
 	Dimension    bool `json:"dimension"`
 	Aggregatable bool `json:"aggregatable"`
 	// AllowMapKeys is whether a question may enumerate a map's keys. It is not implied by anything:
@@ -153,6 +153,19 @@ type DatasetColumn struct {
 	// Tags are free-form labels a reader or a model browses by: 'currency', 'pii', 'revenue'.
 	Tags     []string `json:"tags"`
 	Position int      `json:"position"`
+}
+
+// DatasetRelation is permission for two datasets to be joined, recorded once for the pair.
+//
+// The pair is stored in id order — Low is the smaller id — because a join may be written from either
+// side and a decision stored twice is a decision that can disagree with itself. The names travel with
+// it so a panel can say which pair this is.
+type DatasetRelation struct {
+	Low       string `json:"lowDatasetId"`
+	High      string `json:"highDatasetId"`
+	LowName   string `json:"lowName,omitempty"`
+	HighName  string `json:"highName,omitempty"`
+	CreatedAt string `json:"createdAt,omitempty"`
 }
 
 // DatasetMeasure is an aggregation over the dataset's own columns — SUM(amount * fx_rate), not a

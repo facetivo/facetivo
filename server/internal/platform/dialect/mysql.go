@@ -78,7 +78,8 @@ func mysqlCall(name string, args, types []string) (string, bool) {
 		}
 		return "", false
 	case "percentile", "array_contains", "bitmap_union", "bitmap_and", "bitmap_or",
-		"bitmap_andnot", "bitmap_xor", "bitmap_count", "bitmap_contains", "hll_union", "hll_cardinality":
+		"bitmap_andnot", "bitmap_xor", "bitmap_count", "bitmap_contains", "bitmap_intersects",
+		"bitmap_intersect_count", "hll_union", "hll_cardinality":
 		return "", false
 	}
 	if sql, ok := mysqlTimeCall(name, args); ok {

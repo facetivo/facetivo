@@ -164,15 +164,23 @@ func (s *DatasetService) compileQuestion(ctx context.Context, actor *domain.User
 			if !ok {
 				return fail("joins", path+": the condition could not be written")
 			}
-			if message := checkReferences(condition.refs, "join"); message != "" {
-				fields[path] = message
-				return fail("joins", path+": the condition could not be written")
-			}
+
 			if condition.aggregate {
 				return fail(path, "on runs before anything is aggregated")
 			}
 			if condition.returns != datasource.TypeBoolean {
 				return fail(path, "on needs a boolean condition")
+			}
+			// A statistic inside a condition is still a statistic: counting a set in ON reads a
+			// number out of a column, which needs that column's aggregate authorization even
+			// though an ordinary comparison in the same place needs none of the column's flags.
+			if message := statisticsIn(condition.refs); message != "" {
+				fields[path] = message
+				return fail("joins", path+": the condition could not be written")
+			}
+			if message := r.related(condition.refs); message != "" {
+				fields[path] = message
+				return fail("joins", path+": these datasets are not related")
 			}
 			rendered.On = condition.sql
 		}
@@ -650,6 +658,54 @@ func (r *resolver) source(source domain.Source, alias string) (dialect.Base, *di
 	return baseOf(item), nil, names, nil
 }
 
+// related reports what is wrong with putting these sources together, or nothing.
+//
+// A join is a decision about two datasets, so it is asked once for the pair and not per column: two
+// datasets that were never declared joinable cannot be joined through columns that happen to have
+// the same name. A condition that reads one dataset only is a self-join across aliases and needs no
+// decision of its own.
+func (r *resolver) related(refs []reference) string {
+	names := make([]string, 0, 2)
+	seen := map[string]bool{}
+	for _, ref := range refs {
+		if ref.dataset == "" || seen[ref.dataset] {
+			continue
+		}
+		seen[ref.dataset] = true
+		names = append(names, ref.dataset)
+	}
+	if len(names) < 2 || r.service == nil || r.service.related == nil {
+		return ""
+	}
+	for i := 0; i < len(names); i++ {
+		for j := i + 1; j < len(names); j++ {
+			ok, err := r.service.related(r.ctx, r.actor, names[i], names[j])
+			if err != nil {
+				return "the relation between these datasets could not be read"
+			}
+			if !ok {
+				return "these datasets are not related; a join is declared between two datasets, not on a column"
+			}
+		}
+	}
+	return ""
+}
+
+// statisticsIn applies the aggregate rule to the statistics a condition contains, and to nothing
+// else in it: a plain comparison between two keys is the pair's business.
+func statisticsIn(refs []reference) string {
+	statistics := make([]reference, 0, len(refs))
+	for _, ref := range refs {
+		if ref.statistic {
+			statistics = append(statistics, ref)
+		}
+	}
+	if len(statistics) == 0 {
+		return ""
+	}
+	return checkReferences(statistics, "aggregate")
+}
+
 func checkReferences(refs []reference, use string) string {
 	for _, ref := range refs {
 		column := ref.column
@@ -667,10 +723,6 @@ func checkReferences(refs []reference, use string) string {
 		case "filter":
 			if !column.Filterable {
 				return fmt.Sprintf("%q may not be compared; the dataset does not allow a condition on it", column.Name)
-			}
-		case "join":
-			if !column.Joinable {
-				return fmt.Sprintf("%q may not be joined; the dataset does not declare it joinable", column.Name)
 			}
 		case "show":
 			if ref.statistic {
@@ -1143,7 +1195,8 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 		arity = 1
 	case "floor", "ceil":
 		arity = 1
-	case "round", "bitmap_and", "bitmap_or", "bitmap_andnot", "bitmap_xor", "bitmap_contains", "array_contains", "element_at":
+	case "round", "bitmap_and", "bitmap_or", "bitmap_andnot", "bitmap_xor", "bitmap_contains",
+		"bitmap_intersects", "bitmap_intersect_count", "array_contains", "element_at":
 		arity = 2
 	case "substr":
 		arity = 3
@@ -1229,6 +1282,14 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	case "bitmap_contains":
 		valid = require(0, datasource.TypeBitmap) && require(1, datasource.TypeNumber)
 		out.returns = datasource.TypeBoolean
+	case "bitmap_intersects":
+		// Two sets, asked whether they share anybody. A join condition needs a truth value, and the
+		// intersection itself is a set — which is why this is not the same function as `bitmap_and`.
+		valid = all(datasource.TypeBitmap)
+		out.returns = datasource.TypeBoolean
+	case "bitmap_intersect_count":
+		valid = all(datasource.TypeBitmap)
+		out.returns = datasource.TypeNumber
 	case "array_contains":
 		valid = require(0, datasource.TypeArray) && len(types) == 2 && !isOpaque(types[1]) && types[1] != datasource.TypeArray && types[1] != datasource.TypeJSON
 		out.returns = datasource.TypeBoolean
@@ -1301,7 +1362,9 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	if discharge || fn == "count" || fn == "count_distinct" {
 		out.refs = nil
 	}
-	if fn == "bitmap_count" || fn == "hll_cardinality" || fn == "map_size" {
+	// A cohort column counts too: `bitmap_count(bits)` is the size of a set the dataset already
+	// declared as one, and the permission it needs is the column's own — see checkReferences.
+	if fn == "bitmap_count" || fn == "bitmap_intersect_count" || fn == "hll_cardinality" || fn == "map_size" {
 		refs := append([]reference(nil), out.refs...)
 		for i := range refs {
 			refs[i].statistic = true

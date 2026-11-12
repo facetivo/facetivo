@@ -1,6 +1,7 @@
 import type {
   Agent,
   AgentGrant,
+  DatasetRelation,
   AuditEvent,
   AgentPayload,
   AgentShareTargets,
@@ -488,6 +489,18 @@ export const api = {
     request<Paginated<Dataset>>(`/datasets${toQuery({ ...query })}`),
 
   dataset: (id: string) => request<{ dataset: Dataset }>(`/datasets/${id}`),
+  // A join is allowed because the pair was declared related; these are that declaration.
+  datasetRelations: (id: string) =>
+    request<{ relations: DatasetRelation[] }>(`/datasets/${id}/relations`),
+  relateDataset: (id: string, payload: { dataset: string }) =>
+    request<{ relations: DatasetRelation[] }>(`/datasets/${id}/relations`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  unrelateDataset: (id: string, other: string) =>
+    request<{ relations: DatasetRelation[] }>(`/datasets/${id}/relations${toQuery({ dataset: other })}`, {
+      method: 'DELETE',
+    }),
 
   createDataset: (payload: DatasetPayload) =>
     request<{ dataset: Dataset }>('/datasets', {

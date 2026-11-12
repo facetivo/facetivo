@@ -42,7 +42,6 @@ const STATE_TYPES = new Set(['bitmap', 'hll', 'percentile'])
 const FLAGS = [
   { key: 'temporal', label: 'datasets.flagTemporal' },
   { key: 'filterable', label: 'datasets.flagFilterable' },
-  { key: 'joinable', label: 'datasets.flagJoinable' },
   { key: 'dimension', label: 'datasets.flagDimension' },
   { key: 'aggregatable', label: 'datasets.flagAggregatable' },
 ] as const
@@ -214,7 +213,11 @@ export function ColumnTable({
                     </td>
                     {FLAGS.map((flag) => {
                       const isTime = flag.key === 'temporal'
-                      const impliedByTime = flag.key !== 'joinable' && !isTime && column.temporal
+                      // A dimension brings comparison with it: the save path sets it, so the box
+                      // says so rather than coming back ticked after an unticked one was sent.
+                      const impliedByDimension = column.dimension && flag.key === 'filterable'
+                      const impliedByTime = !isTime && column.temporal
+                      const implied = impliedByTime || impliedByDimension
                       // A set is merged by a declared measure, not by ticking a flag: letting the
                       // box be ticked and then clearing it on save is a silent change to what was
                       // asked. Show why it is closed instead.
@@ -227,14 +230,14 @@ export function ColumnTable({
                       // A map's flags are decided by what a lookup releases. Show them, but do not
                       // offer them to be edited: a tick here would be cleared on save.
                       const mapKind = column.dataType.startsWith('map<')
-                      const locked = stateRefused || mapKind || (isTime ? impliedTime : impliedByTime)
+                      const locked = stateRefused || mapKind || (isTime ? impliedTime : implied)
                       const on = stateRefused
                         ? false
                         : mapKind
                           ? Boolean(column[flag.key])
                           : isTime
                             ? column.temporal || impliedTime
-                            : Boolean(column[flag.key]) || impliedByTime
+                            : Boolean(column[flag.key]) || implied
                       return (
                         <td key={flag.key} className="col-flag">
                           <input

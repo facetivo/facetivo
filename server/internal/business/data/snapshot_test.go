@@ -135,7 +135,7 @@ func datasetSnapshotFixture(id string, version int64) *domain.Dataset {
 		UpdatedAt: time.Date(2026, 1, int(version), 0, 0, 0, 0, time.UTC),
 		Columns: []domain.DatasetColumn{{
 			Name: "D", NativeType: "text", DataType: "text", Expression: marker,
-			Filterable: true, Dimension: version == 2, Joinable: version == 2,
+			Filterable: true, Dimension: version == 2,
 			Format:      []byte(fmt.Sprintf(`{"version":%d}`, version)),
 			Description: map[string]string{"zh": marker}, Labels: map[string]string{"zh": marker},
 			Tags: []string{marker}, Position: int(version),
@@ -321,7 +321,7 @@ func datasetSnapshotRowsFor(kind string, d *domain.Dataset) *datasetSnapshotRows
 		values = []driver.Value{
 			d.ID, d.Slug, d.Name, d.DataSourceID, string(d.Kind), d.Schema, d.Table,
 			d.CreatedBy, "", d.Statement, d.Description, d.DefaultLocale,
-			d.Enabled, d.Restricted, d.Version, int64(*d.QueryTimeoutSeconds), int64(*d.AnswerTTLSeconds), int64(*d.RefreshSeconds),
+			d.Enabled, d.Restricted, d.OpenToJoin, d.Version, int64(*d.QueryTimeoutSeconds), int64(*d.AnswerTTLSeconds), int64(*d.RefreshSeconds),
 			d.CreatedAt, d.UpdatedAt, d.DataSourceSlug, d.DataSourceName, d.SourceEngine,
 			int64(d.ColumnCount), int64(d.MeasureCount),
 		}
@@ -329,7 +329,7 @@ func datasetSnapshotRowsFor(kind string, d *domain.Dataset) *datasetSnapshotRows
 		column := d.Columns[0]
 		values = []driver.Value{
 			column.Name, column.NativeType, column.DataType, column.Expression, column.Temporal,
-			column.Filterable, column.Dimension, column.Aggregatable, column.Joinable, column.AllowMapKeys,
+			column.Filterable, column.Dimension, column.Aggregatable, column.AllowMapKeys,
 			[]byte(column.Format), contentOf(column.Description), contentOf(column.Labels),
 			tagsOf(column.Tags), int64(column.Position),
 		}

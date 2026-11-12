@@ -42,6 +42,15 @@ func starRocksCall(name string, args, types []string) (string, bool) {
 			return "truncate(" + args[0] + ", " + args[1] + ")", true
 		}
 		return "", false
+	case "bitmap_intersects", "bitmap_intersect_count":
+		if len(args) != 2 {
+			return "", false
+		}
+		intersection := "bitmap_count(bitmap_and(" + args[0] + ", " + args[1] + "))"
+		if name == "bitmap_intersects" {
+			return intersection + " > 0", true
+		}
+		return intersection, true
 	case "bitmap_and", "bitmap_or", "bitmap_andnot", "bitmap_xor", "bitmap_contains", "array_contains":
 		if len(args) != 2 {
 			return "", false

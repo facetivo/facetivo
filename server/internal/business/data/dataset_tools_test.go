@@ -518,14 +518,20 @@ func newDatasetGroupService(t *testing.T) (*DatasetService, *datasetGroupConnect
 			ID: id, Slug: slug, Name: slug, DataSourceID: "warehouse-id", Kind: domain.DatasetPhysical,
 			Table: slug, DefaultLocale: "en", Enabled: true, Restricted: true, Version: 1,
 			SourceEngine: "postgresql",
-			Columns:      []domain.DatasetColumn{{Name: "id", DataType: "number", Dimension: true, Filterable: true, Joinable: true, Tags: []string{}}},
+			Columns:      []domain.DatasetColumn{{Name: "id", DataType: "number", Dimension: true, Filterable: true, Tags: []string{}}},
 			Measures:     []domain.DatasetMeasure{},
 		}
 	}
 	db := sql.OpenDB(state)
 	t.Cleanup(func() { _ = db.Close() })
 	repo, authz, scopes := testData(db)
-	return NewDatasets(repo, authz, scopes, nil), state
+	service := NewDatasets(repo, authz, scopes, nil)
+	// This harness is about which datasets a group may read, not about who may join what: every
+	// dataset in it stands in for the same table.
+	service.related = func(context.Context, *domain.User, string, string) (bool, error) {
+		return true, nil
+	}
+	return service, state
 }
 
 func (c *datasetGroupConnector) Connect(context.Context) (driver.Conn, error) {
@@ -591,7 +597,7 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 				}
 				return datasetGroupRow(item.ID, item.Slug, item.Name, item.DataSourceID, string(item.Kind), item.Schema, item.Table,
 					item.CreatedBy, groupID, item.Statement, item.Description, item.DefaultLocale,
-					item.Enabled, item.Restricted, item.Version, nil, nil, nil, time.Time{}, time.Time{},
+					item.Enabled, item.Restricted, item.OpenToJoin, item.Version, nil, nil, nil, time.Time{}, time.Time{},
 					"warehouse", "Warehouse", item.SourceEngine, int64(len(item.Columns)), int64(len(item.Measures))), nil
 			}
 		}
@@ -601,12 +607,12 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 		// to the reader's own rows.
 		return &datasetGroupRows{count: 1}, nil
 	case strings.Contains(query, "FROM dataset_columns WHERE dataset_id = $1"):
-		rows := &datasetGroupRows{count: 15}
+		rows := &datasetGroupRows{count: 14}
 		for _, item := range state.items {
 			if item.ID == arg(0) {
 				for _, column := range item.Columns {
 					rows.values = append(rows.values, []driver.Value{column.Name, column.NativeType, column.DataType, column.Expression,
-						column.Temporal, column.Filterable, column.Dimension, column.Aggregatable, column.Joinable,
+						column.Temporal, column.Filterable, column.Dimension, column.Aggregatable,
 						column.AllowMapKeys,
 						[]byte(`{}`), []byte(`{}`), []byte(`{}`), []byte(`[]`), int64(column.Position)})
 				}
