@@ -114,6 +114,13 @@ type QueryFilter struct {
 	DataSourceID string
 	ActorID      string
 	Status       string
+	// Q is a substring of the statement, read literally: "what touched this table" is a search for
+	// a name, and a name that happens to contain `%` is still a name.
+	Q string
+	// MinElapsedMS is the floor on how long a statement took, zero for no floor. A slow query is the
+	// one thing this trail is read for that no other filter expresses: the name is right, the answer
+	// is right, it just took nine seconds.
+	MinElapsedMS int
 	From         time.Time
 	To           time.Time
 	Limit        int
@@ -126,7 +133,19 @@ const queryWhere = `($1 = '' OR dataset_id = NULLIF($1, '')::uuid)
 		  AND ($3 = '' OR actor_id = NULLIF($3, '')::uuid)
 		  AND ($4 = '' OR status = $4)
 		  AND ($5::timestamptz IS NULL OR created_at >= $5)
-		  AND ($6::timestamptz IS NULL OR created_at <= $6)`
+		  AND ($6::timestamptz IS NULL OR created_at <= $6)
+		  AND ($7 = '' OR position(lower($7) in lower(statement)) > 0)
+		  AND ($8::int IS NULL OR elapsed_ms >= $8)`
+
+// slowSince is the floor as a filter, absent rather than zero: every statement takes at least no time,
+// and a floor of zero would be a filter that matches everything while looking like one that matches
+// nothing.
+func slowSince(milliseconds int) any {
+	if milliseconds <= 0 {
+		return nil
+	}
+	return milliseconds
+}
 
 // CountQueries is how many statements the filter matches: a trail read by clicking "older" is a trail
 // nobody knows the length of.
@@ -134,7 +153,8 @@ func (r *Repo) CountQueries(ctx context.Context, filter QueryFilter) (int, error
 	var total int
 	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM queries WHERE `+queryWhere,
 		filter.DatasetID, filter.DataSourceID, filter.ActorID, filter.Status,
-		zeroToNil(filter.From), zeroToNil(filter.To)).Scan(&total); err != nil {
+		zeroToNil(filter.From), zeroToNil(filter.To), filter.Q,
+		slowSince(filter.MinElapsedMS)).Scan(&total); err != nil {
 		return 0, fmt.Errorf("count queries: %w", err)
 	}
 	return total, nil
@@ -155,9 +175,10 @@ func (r *Repo) ListQueries(ctx context.Context, filter QueryFilter) ([]domain.Qu
 		FROM queries
 		WHERE `+queryWhere+`
 		ORDER BY created_at DESC, id
-		LIMIT $7 OFFSET $8`,
+		LIMIT $9 OFFSET $10`,
 		filter.DatasetID, filter.DataSourceID, filter.ActorID, filter.Status,
-		zeroToNil(filter.From), zeroToNil(filter.To), limit, filter.Offset)
+		zeroToNil(filter.From), zeroToNil(filter.To), filter.Q,
+		slowSince(filter.MinElapsedMS), limit, filter.Offset)
 	if err != nil {
 		return nil, fmt.Errorf("list queries: %w", err)
 	}

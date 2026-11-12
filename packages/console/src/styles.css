@@ -883,7 +883,12 @@ select:focus-visible {
   position: relative;
   display: inline-flex;
   min-width: 0;
-  width: 100%;
+}
+
+/* In a filter line, where five controls share one row and a picker that sized to its longest
+   option would push the others off it. */
+.combo-compact {
+  width: 11.5rem;
 }
 
 .combo-btn {
@@ -1717,6 +1722,13 @@ select:focus-visible {
   font-size: 0.75rem;
   color: var(--cui-color-text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+.pagination-note {
+  margin-left: auto;
+  font-size: 0.75rem;
+  color: var(--cui-color-text-muted);
+  white-space: nowrap;
 }
 
 .pagination-controls {
@@ -2757,6 +2769,73 @@ select:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: 2px;
   border-radius: 9999px;
+}
+
+.access-chip-bad {
+  max-width: 18rem;
+  overflow: hidden;
+  background: var(--cui-color-feedback-danger-bg);
+  color: var(--cui-color-feedback-danger-fg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* One entry of the query log: the row, and — when it is open — the whole statement under it. */
+.audit-entry {
+  margin-bottom: 0.5rem;
+}
+
+.audit-entry .access-row {
+  margin-bottom: 0;
+}
+
+.audit-line {
+  cursor: default;
+}
+
+.audit-full {
+  border: 1px solid var(--cui-color-stroke-default);
+  border-top: 0;
+  border-radius: 0 0 var(--cui-radii-sm) var(--cui-radii-sm);
+  background: var(--cui-color-background-muted, #fafafa);
+}
+
+.audit-statement {
+  margin: 0;
+  padding: 0.75rem;
+  max-height: 22rem;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.75rem;
+  line-height: 1.55;
+  color: var(--cui-color-text-default);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.audit-full-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 0.5rem 0.5rem;
+}
+
+/* The statement search, on a line above the filters and the width of the list: it is the filter
+   somebody reaches for first, and the one that needs room to show what was typed. */
+.audit-search-row {
+  margin-bottom: 0.75rem;
+}
+
+.audit-search {
+  width: 100%;
+}
+
+/* The retention note with no list under it: an empty page has nothing to paginate, and a note
+   where the pagination would be is still about the list. */
+.audit-foot-note {
+  margin: 0.5rem 0 0;
+  text-align: right;
+  font-size: 0.75rem;
+  color: var(--cui-color-text-muted);
 }
 
 .access-chip-accent {

@@ -649,6 +649,10 @@ export const api = {
     dataSourceId?: string
     actorId?: string
     status?: string
+    /** A substring of the statement, read literally: "what touched this table" starts with a name. */
+    q?: string
+    /** The floor on how long a statement took, in milliseconds: what a slow query is asked by. */
+    minElapsedMs?: number
     from?: string
     to?: string
     pageSize?: number

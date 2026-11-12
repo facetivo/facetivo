@@ -690,11 +690,14 @@ export function Pagination({
   pageSize,
   total,
   onPageChange,
+  note,
 }: {
   page: number
   pageSize: number
   total: number
   onPageChange: (page: number) => void
+  /** Said beside the count rather than under the list: it is about the same thing the count is. */
+  note?: ReactNode
 }) {
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const from = total === 0 ? 0 : (page - 1) * pageSize + 1
@@ -704,6 +707,7 @@ export function Pagination({
   return (
     <div className="pagination">
       <p className="pagination-label">{t('pagination.label', { from, to, total })}</p>
+      {note ? <span className="pagination-note">{note}</span> : null}
       <div className="pagination-controls">
         <button
           className="icon-btn"

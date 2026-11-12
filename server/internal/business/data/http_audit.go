@@ -2,6 +2,7 @@ package data
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -64,6 +65,8 @@ func (h *Handler) AuditQueries(w http.ResponseWriter, r *http.Request) {
 		DataSourceID: query.Get("dataSourceId"),
 		ActorID:      query.Get("actorId"),
 		Status:       query.Get("status"),
+		Q:            strings.TrimSpace(query.Get("q")),
+		MinElapsedMS: httpx.IntQuery(query.Get("minElapsedMs"), 0),
 		Limit:        httpx.IntQuery(query.Get("pageSize"), 50),
 		Offset:       httpx.IntQuery(query.Get("offset"), 0),
 	}
