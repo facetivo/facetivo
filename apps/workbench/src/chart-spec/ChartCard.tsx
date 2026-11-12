@@ -6,12 +6,15 @@ import { useI18n } from '@console/i18n'
 import { Modal } from '@console/components/ui'
 import { ApiError, api } from '@console/lib/api'
 import type { DatasetAnswer, QueryFilter } from '@console/types'
-import { figure, label } from './format'
+import { dashboardFigure as figure, label } from './format'
+import type { NumberFormat } from '@console/lib/number-format'
+import { numberTone, panelNumberFormat } from '@console/lib/number-format'
 import { Number as NumberView } from './Number'
 import { Table } from './Table'
 import type { ChartPanel, ChartViz } from './spec'
 import type { Drawn, DrawnSeries, Slice, TreeNode } from './option'
 import { fieldLabelsOf, pickLanguage, pickText, type Localized } from './text'
+import { drawingFormats } from './style'
 
 // The charting library arrives with the first chart and not before. A conversation is mostly
 // text, and a table and a single number are drawn by this app rather than by a library.
@@ -321,7 +324,7 @@ function Body({
     // gets rather than a figure that hides the rest of the answer.
     if (answer.columns.length === 1 && answer.rows.length === 1) {
       return (
-        <NumberView value={answer.rows[0][0]} caption={headers[0]} format={panel.format} locale={locale} />
+        <NumberView value={answer.rows[0][0]} caption={headers[0]} format={panelNumberFormat(panel.format, answer.columns[0])} locale={locale} />
       )
     }
     return <Table answer={answer} headers={headers} format={panel.format} locale={locale} />
@@ -361,11 +364,11 @@ function Body({
   // The box is held open while the library loads, so the sentence under the fence does not
   // jump once the picture arrives.
   // A pivot has no drawing: it is a table with one dimension across the top.
-  if (drawn.shape === 'grid') return <Pivot drawn={drawn} />
+  if (drawn.shape === 'grid') return <Pivot drawn={drawn} formats={drawingFormats(drawn, panel.viz, answer, panel.format)} locale={locale} />
 
   return (
     <Suspense fallback={<div className="wb-chart-canvas" />}>
-      <Chart drawn={drawn} onPick={onPick} />
+      <Chart drawn={drawn} onPick={onPick} formats={drawingFormats(drawn, panel.viz, answer, panel.format)} locale={locale} />
     </Suspense>
   )
 }
@@ -691,13 +694,17 @@ function hasData(drawn: Drawn): boolean {
  */
 function Pivot({
   drawn,
+  formats,
+  locale,
 }: {
   drawn: { rows: string[]; columns: string[]; measures: string[]; cells: (number | null)[] }
+  formats: (NumberFormat | undefined)[]
+  locale: string
 }) {
   const width = drawn.columns.length
   const many = drawn.measures.length > 1
   return (
-    <div className="wb-chart-scroll">
+    <div className="wb-chart-scroll wb-chart-standard">
       <table className="wb-chart-grid">
         <thead>
           {many ? (
@@ -728,7 +735,11 @@ function Pivot({
               {drawn.columns.map((column, ci) =>
                 drawn.measures.map((measure, mi) => {
                   const value = drawn.cells[(ri * width + ci) * drawn.measures.length + mi]
-                  return <td key={`${column}-${measure}`}>{value === null ? '—' : figure(value)}</td>
+                  const text = figure(value, formats[mi], locale)
+                  const tone = numberTone(value, formats[mi])
+                  return <td key={`${column}-${measure}`}>
+                    <span className={text === '-' ? 'fl' : tone ? `wb-chart-standard-${tone}` : undefined}>{text}</span>
+                  </td>
                 }),
               )}
             </tr>

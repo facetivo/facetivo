@@ -5,7 +5,7 @@ import { useQueries, useQuery } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n/locales'
-import type { PanelUnit } from '../../chart-spec/spec'
+import { FormatEditor } from './FormatEditor'
 import { useSpace } from '../../state/space'
 import { dashboardDrafts } from '../../state/dashboardDraft'
 import { Button, Field, Input, Modal, Select, Spinner } from '@console/components/ui'
@@ -804,7 +804,7 @@ export function ExplorePage() {
         ...(form.mode === 'sql'
           ? { sql: form.sql.trim() }
           : { dataset: form.dataset, question: buildQuestion(form) }),
-        viz: figure(form),
+        viz: { ...figure(form), ...(editing?.viz.heightMode ? { heightMode: editing.viz.heightMode } : {}) },
         title: form.title || autoTitle(form),
         filters: form.filters,
         ...(form.format ? { format: form.format } : {}),
@@ -1638,67 +1638,13 @@ export function ExplorePage() {
 
               {/* How the panel writes its numbers down: the same figure is a different size in a
                   summary and in a detail list, so this belongs to the panel. */}
-              <Field label={t('dashboards.formatUnit')} hint={t('dashboards.formatUnitHint')}>
-                <Select
-                  value={form.format?.unit ?? 'none'}
-                  onChange={(event) =>
-                    patch({ format: { ...form.format, unit: event.target.value as PanelUnit } })
-                  }
-                >
-                  <option value="none">{t('dashboards.formatPlain')}</option>
-                  <option value="short">{t('dashboards.formatShort')}</option>
-                  <option value="currency">{t('dashboards.formatCurrency')}</option>
-                  <option value="percent">{t('dashboards.formatPercent')}</option>
-                  <option value="bytes">{t('dashboards.formatBytes')}</option>
-                  <option value="duration">{t('dashboards.formatDuration')}</option>
-                  <option value="scientific">{t('dashboards.formatScientific')}</option>
-                </Select>
-              </Field>
-
-              {form.format?.unit === 'currency' ? (
-                <Field label={t('dashboards.formatCurrencyCode')}>
-                  <Select
-                    value={form.format?.currency ?? 'CNY'}
-                    onChange={(event) =>
-                      patch({ format: { ...form.format, currency: event.target.value } })
-                    }
-                  >
-                    {['CNY', 'USD', 'EUR', 'JPY', 'HKD', 'SGD', 'GBP'].map((code) => (
-                      <option key={code} value={code}>
-                        {code}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              ) : null}
-
-              {form.format?.unit === 'bytes' ? (
-                <Field label={t('dashboards.formatBytesMode')} hint={t('dashboards.formatBytesModeHint')}>
-                  <Select
-                    value={form.format?.bytesMode ?? 'binary'}
-                    onChange={(event) =>
-                      patch({ format: { ...form.format, bytesMode: event.target.value as 'binary' | 'decimal' } })
-                    }
-                  >
-                    <option value="binary">{t('dashboards.formatBytesBinary')}</option>
-                    <option value="decimal">{t('dashboards.formatBytesDecimal')}</option>
-                  </Select>
-                </Field>
-              ) : null}
-
-              <Field label={t('dashboards.formatDecimals')}>
-                <Input
-                  type="number"
-                  min={0}
-                  max={6}
-                  value={String(form.format?.decimals ?? 2)}
-                  onChange={(event) =>
-                    patch({
-                      format: { ...form.format, decimals: Math.min(6, Math.max(0, Number(event.target.value) || 0)) },
-                    })
-                  }
-                />
-              </Field>
+              <FormatEditor
+                format={form.format}
+                columns={form.mode === 'sql'
+                  ? answerQuery.data?.columns ?? []
+                  : (question.select as { key: string }[] | undefined)?.map((one) => one.key) ?? []}
+                onChange={(format) => patch({ format })}
+              />
 
             </>
           ) : (

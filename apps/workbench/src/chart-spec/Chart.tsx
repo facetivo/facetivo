@@ -15,8 +15,9 @@ import {
 } from 'echarts/charts'
 import { GridComponent, LegendComponent, TooltipComponent, VisualMapComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { useTheme } from '@console/state/theme'
-import { chartOption, chartPalette, type Drawn } from './option'
+import { chartOption, type Drawn } from './option'
+import { STANDARD_PALETTE, standardChartOption } from './style'
+import type { NumberFormat } from '@console/lib/number-format'
 
 // Only what a fence can draw is registered. The whole of echarts is about a megabyte, and this
 // app draws a table and a single number itself rather than pay for the parts that do.
@@ -47,12 +48,15 @@ echarts.use([
 export default function Chart({
   drawn,
   onPick,
+  formats = [],
+  locale = 'en',
 }: {
   drawn: Drawn
+  formats?: (NumberFormat | undefined)[]
+  locale?: string
   /** What a click on a point means to whoever drew it. The chart does not know. */
   onPick?: (label: string) => void
 }) {
-  const { choice } = useTheme()
   const host = useRef<HTMLDivElement>(null)
   const chart = useRef<ReturnType<typeof echarts.init> | null>(null)
   // The handler is read at click time rather than bound once: the card around this chart re-renders
@@ -82,10 +86,10 @@ export default function Chart({
     }
   }, [])
 
-  // The palette is read from the page, so switching the theme is a reason to draw again.
   useEffect(() => {
-    chart.current?.setOption(chartOption(drawn, chartPalette()), { notMerge: true })
-  }, [drawn, choice])
+    const base = chartOption(drawn, STANDARD_PALETTE)
+    chart.current?.setOption(standardChartOption(base, drawn, formats, locale), { notMerge: true })
+  }, [drawn, formats, locale])
 
-  return <div className="wb-chart-canvas" ref={host} />
+  return <div className="wb-chart-canvas wb-chart-standard" ref={host} />
 }

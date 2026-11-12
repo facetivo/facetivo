@@ -5050,6 +5050,50 @@ body {
   overflow-wrap: break-word;
 }
 
+.wb-chart-standard .wb-chart-table,
+.wb-chart-standard .wb-chart-grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid #D8E0E9;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #fff;
+  color: #26384A;
+}
+.wb-chart-standard .wb-chart-table th,
+.wb-chart-standard .wb-chart-grid thead th {
+  padding: 8px;
+  background: #2E5F8A;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+  white-space: nowrap;
+  border-right: 1px solid rgba(255, 255, 255, .14);
+}
+.wb-chart-standard .wb-chart-table th:last-child,
+.wb-chart-standard .wb-chart-grid thead th:last-child { border-right: 0; }
+.wb-chart-standard .wb-chart-table td,
+.wb-chart-standard .wb-chart-grid td,
+.wb-chart-standard .wb-chart-grid tbody th {
+  padding: 8px;
+  color: #26384A;
+  font-size: 12.5px;
+  font-weight: 400;
+  text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  border-bottom: 1px solid #E7EDF3;
+}
+.wb-chart-standard .wb-chart-table td.lt,
+.wb-chart-standard .wb-chart-grid tbody th { text-align: left; background: transparent; }
+.wb-chart-standard tbody tr:nth-child(even) { background: #FBFCFE; }
+.wb-chart-standard tbody tr:hover { background: #F2F7FC; }
+.wb-chart-standard .fl { color: #7B899A; }
+.wb-chart-standard .wb-chart-standard-good { color: #4C9A5A; }
+.wb-chart-standard .wb-chart-standard-bad { color: #D35454; }
+.wb-chart-standard.wb-chart-canvas { height: 280px; background: #fff; }
+
 .wb-chart-note {
   padding: 0.75rem 0.875rem;
   color: rgb(var(--text-secondary));
@@ -7643,8 +7687,57 @@ body {
   border-radius: 0;
 }
 
-/* A reply's chart is 176px because a reply is a column; on a dashboard the card is as tall as the grid
-   says, and a drawing that stopped at 176px would leave the rest of the card empty. */
+.wb-dashboard-card-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.wb-dashboard-card-body .wb-chart-scroll {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+
+.wb-dashboard-card-body .wb-chart-table,
+.wb-dashboard-card-body .wb-chart-grid {
+  border: 0;
+  border-radius: 0;
+}
+
+.wb-dashboard-card-body .wb-chart-pager {
+  margin: 0;
+  padding: 8px 12px;
+}
+
+.wb-dashboard-card[data-height-mode='content'] {
+  align-self: start;
+  height: fit-content;
+}
+
+.wb-dashboard-card[data-height-mode='content'] .wb-dashboard-card-body,
+.wb-dashboard-card[data-height-mode='content'] .wb-dashboard-card-content,
+.wb-dashboard-card[data-height-mode='content'] .wb-chart,
+.wb-dashboard-card[data-height-mode='content'] .wb-chart-stack,
+.wb-dashboard-card[data-height-mode='content'] .wb-chart-scroll {
+  flex: none;
+  height: auto;
+}
+
+.wb-dashboard-card[data-height-mode='fixed'] .wb-chart-scroll {
+  height: auto;
+  max-height: none;
+}
+
+.wb-dashboard-card[data-height-mode='content'] .wb-chart-canvas {
+  flex: none;
+  height: 280px;
+}
+
+/* A reply's chart is 176px because a reply is a column; fixed dashboard cards fill their grid slot. */
 .wb-dashboard-card-body .wb-chart-canvas {
   flex: 1;
   height: auto;
@@ -7737,13 +7830,17 @@ body {
 
   .wb-dashboard-grid {
     grid-template-columns: minmax(0, 1fr) !important;
+    grid-auto-rows: auto !important;
     padding: 0.75rem 1rem 2rem;
   }
 
   .wb-dashboard-card {
     grid-column: 1 / -1 !important;
     grid-row: auto !important;
+    height: auto !important;
   }
+
+  .wb-dashboard-card-grip { display: none; }
 }
 
 /* ── The panel workspace ─────────────────────────────────────────────────────────────────────
@@ -8063,6 +8160,7 @@ body {
 
 .wb-explore-preview {
   display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   padding: 1rem 1.25rem 1.25rem;

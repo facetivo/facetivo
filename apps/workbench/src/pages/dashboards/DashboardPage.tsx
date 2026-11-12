@@ -142,6 +142,7 @@ export function DashboardPage() {
   const [saving, setSaving] = useState(false)
   const version = useRef(0)
   const hydrated = useRef<string | null>(null)
+  const visibleLayout = useRef<DashboardPanel[]>([])
 
   // Hydrated once per dashboard, and again whenever the server is **ahead** of what this page last
   // wrote: that is somebody else's save — a panel edited in the workspace, another tab — and the
@@ -172,8 +173,11 @@ export function DashboardPage() {
         name: next.name.trim(),
         description: next.description,
         body: {
-          grid: GRID,
-          panels: next.panels,
+          grid: dashboard?.body.grid ?? GRID,
+          panels: next.panels.map((panel) => {
+            const placed = visibleLayout.current.find((one) => one.id === panel.id)
+            return placed ? { ...panel, x: placed.x, y: placed.y, w: placed.w, h: placed.h } : panel
+          }),
           filterRows: next.filterRows,
           links: next.links,
         },
@@ -432,7 +436,7 @@ export function DashboardPage() {
 
   const place = (moved: DashboardPanel) => {
     if (!draft) return
-    commit({ ...draft, panels: settle(draft.panels, moved, GRID.columns) })
+    commit({ ...draft, panels: settle(visibleLayout.current, moved, dashboard?.body.grid.columns ?? GRID.columns) })
   }
 
   // A removed panel keeps its place and its drawing for a few seconds: the save has already gone out,
@@ -978,6 +982,7 @@ export function DashboardPage() {
           grid={dashboard.body.grid ?? GRID}
           editable
           onPlace={place}
+          onLayout={(panels) => { visibleLayout.current = panels }}
           onOpen={openPanel}
           onRemove={drop}
           renderPanel={(panel, report) => (

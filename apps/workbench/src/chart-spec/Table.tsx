@@ -3,7 +3,8 @@ import { Button } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import type { DatasetAnswer } from '@console/types'
 import type { PanelFormat } from './spec'
-import { figure } from './format'
+import { dashboardFigure as figure } from './format'
+import { numberTone, panelNumberFormat } from '@console/lib/number-format'
 
 // A table is the one thing here that can be longer than a conversation should be: a page at a time,
 // with the range it is showing, so the foot accounts for rows somebody can actually reach.
@@ -36,7 +37,7 @@ export function Table({
   const start = current * TABLE_ROWS
   const rows = answer.rows.slice(start, start + TABLE_ROWS)
   return (
-    <div className="wb-chart-stack">
+    <div className="wb-chart-stack wb-chart-standard">
       <div className="wb-chart-scroll">
         <table className="wb-chart-table">
           <thead>
@@ -49,9 +50,14 @@ export function Table({
           <tbody>
             {rows.map((row, at) => (
               <tr key={at}>
-                {row.map((value, index) => (
-                  <td key={index}>{figure(value, format, locale)}</td>
-                ))}
+                {row.map((value, index) => {
+                  const displayFormat = panelNumberFormat(format, answer.columns[index])
+                  const text = figure(value, displayFormat, locale)
+                  const tone = numberTone(value, displayFormat)
+                  return <td key={index} className={index === 0 ? 'lt' : undefined}>
+                    <span className={text === '-' ? 'fl' : tone ? `wb-chart-standard-${tone}` : undefined}>{text}</span>
+                  </td>
+                })}
               </tr>
             ))}
           </tbody>

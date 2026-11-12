@@ -1,3 +1,5 @@
+import type { PanelNumberFormat } from './lib/number-format'
+
 // Roles are rows, not a closed set: an owner can create new ones at runtime, so
 // the key is a string. The three built-ins keep their well-known keys.
 export type RoleKey = string
@@ -1128,6 +1130,8 @@ export interface DashboardPanel {
       | 'scatter'
     x?: string
     y?: string
+    /** Cards fit their content by default; dragging the resize grip keeps a fixed height. */
+    heightMode?: 'content' | 'fixed'
     /** The levels below `x`: what a hierarchy is made of. */
     path?: string[]
     /** A second dimension a bar is cut by. */
@@ -1138,12 +1142,7 @@ export interface DashboardPanel {
   title?: string | Record<string, string>
   labels?: Record<string, string | Record<string, string>>
   /** How this panel writes its numbers down: shortening, unit and decimals. */
-  format?: {
-    unit?: 'none' | 'short' | 'currency' | 'percent' | 'bytes' | 'duration' | 'scientific'
-    currency?: string
-    bytesMode?: 'binary' | 'decimal'
-    decimals?: number
-  }
+  format?: PanelNumberFormat
   /** The language a label with no match of the reader's own falls back to. */
   defaultLocale?: string
   /** What this panel insists on, on top of whatever the dashboard narrows. */

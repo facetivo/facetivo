@@ -1,24 +1,20 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useI18n } from '@console/i18n'
-import { CloseIcon, PencilIcon, RefreshIcon } from '@console/components/icons'
+import { CloseIcon, MaximizeIcon, PencilIcon, RefreshIcon } from '@console/components/icons'
 import type { DashboardPanel } from '@console/types'
 import type { ChartChrome } from '../../chart-spec/ChartCard'
 import { pickText } from '../../chart-spec/text'
-import { GRID, clampPlacement } from './dashboard'
+import { GRID, clampPlacement, settle } from './dashboard'
+import { contentLayout } from './layout'
 
-/**
- * The grid, and the two gestures that change it.
- *
- * A cell is measured when a gesture starts rather than tracked all the time: the arithmetic only
- * exists while somebody is holding a card, and a layout that listened to every resize would be
- * re-rendering twelve panels to move none of them.
- */
+/** Content height and gestures share one layout; measurements never change an answer. */
 interface Drag {
   id: string
   mode: 'move' | 'resize'
   pointerX: number
   pointerY: number
   origin: DashboardPanel
+  placements: DashboardPanel[]
   columnWidth: number
   rowStep: number
 }
@@ -31,10 +27,12 @@ export function DashboardGrid({
   onOpen,
   onRemove,
   renderPanel,
+  onLayout,
 }: {
   panels: DashboardPanel[]
   grid?: { columns: number; rowHeight: number; gap: number }
   editable: boolean
+  onLayout?: (panels: DashboardPanel[]) => void
   onPlace: (panel: DashboardPanel) => void
   onOpen: (panel: DashboardPanel) => void
   onRemove: (panel: DashboardPanel) => void
@@ -49,14 +47,45 @@ export function DashboardGrid({
   const [drag, setDrag] = useState<Drag | null>(null)
   const [preview, setPreview] = useState<DashboardPanel | null>(null)
   const [chrome, setChrome] = useState<Record<string, ChartChrome | null>>({})
+  const [heights, setHeights] = useState<Record<string, number>>({})
+  const fitted = useMemo(() => contentLayout(panels, heights, grid), [panels, heights, grid])
+  const layout = drag?.placements ?? fitted
+  const shownPanels = preview ? settle(layout, preview, grid.columns) : layout
+  const reportLayout = useRef(onLayout)
+  reportLayout.current = onLayout
+  useLayoutEffect(() => { reportLayout.current?.(layout) }, [layout])
+
+  useLayoutEffect(() => {
+    const host = gridRef.current
+    if (!host || drag) return
+    let frame = 0
+    const measure = () => {
+      if (window.matchMedia('(max-width: 720px)').matches) return
+      const next: Record<string, number> = {}
+      for (const card of host.querySelectorAll<HTMLElement>(".wb-dashboard-card[data-height-mode='content']")) {
+        const content = card.querySelector<HTMLElement>('.wb-dashboard-card-content')!
+        const header = card.querySelector<HTMLElement>('.wb-dashboard-card-head')!
+        const style = getComputedStyle(card)
+        next[card.dataset.panelId!] = Math.ceil(header.getBoundingClientRect().height + content.getBoundingClientRect().height +
+          parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth))
+      }
+      setHeights((current) => Object.keys(next).length === Object.keys(current).length &&
+        Object.entries(next).every(([key, value]) => current[key] === value) ? current : next)
+    }
+    const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(measure) }
+    const observer = new ResizeObserver(schedule)
+    for (const element of host.querySelectorAll('.wb-dashboard-card-content, .wb-dashboard-card-head')) observer.observe(element)
+    schedule()
+    return () => { cancelAnimationFrame(frame); observer.disconnect() }
+  }, [panels, drag])
 
   const begin = (panel: DashboardPanel, mode: Drag['mode']) => (event: ReactPointerEvent<HTMLElement>) => {
-    if (!editable) return
-    // A button inside the head is a command, not a grip: pressing it must not start a drag.
+    if (!editable || window.matchMedia('(max-width: 720px)').matches) return
     if ((event.target as HTMLElement).closest('button')) return
     const host = gridRef.current
     if (!host) return
-    const rect = host.getBoundingClientRect()
+    const style = getComputedStyle(host)
+    const width = host.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
     event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
     setDrag({
@@ -65,7 +94,8 @@ export function DashboardGrid({
       pointerX: event.clientX,
       pointerY: event.clientY,
       origin: panel,
-      columnWidth: (rect.width - grid.gap * (grid.columns - 1)) / grid.columns,
+      placements: layout,
+      columnWidth: (width + grid.gap) / grid.columns,
       rowStep: grid.rowHeight + grid.gap,
     })
   }
@@ -77,7 +107,8 @@ export function DashboardGrid({
     const next =
       drag.mode === 'move'
         ? { ...drag.origin, x: drag.origin.x + across, y: drag.origin.y + down }
-        : { ...drag.origin, w: drag.origin.w + across, h: drag.origin.h + down }
+        : { ...drag.origin, w: drag.origin.w + across, h: drag.origin.h + down,
+            viz: { ...drag.origin.viz, heightMode: 'fixed' as const } }
     setPreview(clampPlacement(next, grid.columns))
   }
 
@@ -100,8 +131,8 @@ export function DashboardGrid({
         gap: `${grid.gap}px`,
       }}
     >
-      {panels.map((panel) => {
-        const shown = preview && preview.id === panel.id ? preview : panel
+      {shownPanels.map((panel) => {
+        const shown = panel
         const title = pickText(panel.title, locale, panel.defaultLocale) ?? t('dashboards.untitledPanel')
         const chromeOf = chrome[panel.id]
         return (
@@ -109,6 +140,8 @@ export function DashboardGrid({
             key={panel.id}
             className="wb-dashboard-card"
             data-active={preview?.id === panel.id ? '' : undefined}
+            data-panel-id={panel.id}
+            data-height-mode={panel.viz.heightMode ?? 'content'}
             style={{
               gridColumn: `${shown.x + 1} / span ${shown.w}`,
               gridRow: `${shown.y + 1} / span ${shown.h}`,
@@ -155,6 +188,13 @@ export function DashboardGrid({
                   <RefreshIcon size={13} />
                 </button>
               ) : null}
+              {editable && panel.viz.heightMode === 'fixed' ? (
+                <button type="button" className="wb-dashboard-card-act"
+                  aria-label={t('dashboards.fitContent')} title={t('dashboards.fitContent')}
+                  onClick={() => onPlace({ ...panel, viz: { ...panel.viz, heightMode: 'content' } })}>
+                  <MaximizeIcon size={13} />
+                </button>
+              ) : null}
               {editable ? (
                 <button
                   type="button"
@@ -179,11 +219,13 @@ export function DashboardGrid({
               ) : null}
             </header>
             <div className="wb-dashboard-card-body">
-              {renderPanel(panel, (next) =>
-                setChrome((current) =>
-                  current[panel.id] === next ? current : { ...current, [panel.id]: next },
-                ),
-              )}
+              <div className="wb-dashboard-card-content">
+                {renderPanel(panel, (next) =>
+                  setChrome((current) =>
+                    current[panel.id] === next ? current : { ...current, [panel.id]: next },
+                  ),
+                )}
+              </div>
             </div>
             {editable ? (
               <span
