@@ -16,9 +16,21 @@ server {
         proxy_read_timeout 1h;
     }
 
+    # The one file whose name never changes, while the build it names does. A browser holding
+    # yesterday's index.html asks for the assets yesterday's build named — so a deploy that shipped a
+    # fix is a deploy nobody sees until they hard-reload. Revalidation is cheap: unchanged, the answer
+    # is a 304 and no body.
+    location = /index.html {
+        add_header Cache-Control "no-cache, must-revalidate";
+        try_files $uri =404;
+    }
+
+    # A hash in the name is a different name when the bytes change, so this is the half worth keeping
+    # for a year. `=404` rather than the app: a stale index asking for a chunk no build has should say
+    # so, not receive HTML and fail in the browser as a JavaScript parse error.
     location /assets/ {
-        expires 1y;
-        add_header Cache-Control "public, immutable";
+        try_files $uri =404;
+        add_header Cache-Control "public, max-age=31536000, immutable";
     }
 
     # A path is a route, not a file.
