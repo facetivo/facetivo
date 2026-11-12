@@ -475,3 +475,10 @@ export const ClockIcon = (props: IconProps) => (
     <path d="M12 7.5V12l3 1.8" />
   </Svg>
 )
+
+// A funnel: the column's filter, and nothing else.
+export const FunnelIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M4 5h16l-6 7v6l-4 2v-8z" />
+  </Svg>
+)

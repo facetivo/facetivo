@@ -67,6 +67,9 @@ func (h *Handler) AuditQueries(w http.ResponseWriter, r *http.Request) {
 		Status:       query.Get("status"),
 		Q:            strings.TrimSpace(query.Get("q")),
 		MinElapsedMS: httpx.IntQuery(query.Get("minElapsedMs"), 0),
+		MinRows:      httpx.IntQuery(query.Get("minRows"), 0),
+		Sort:         query.Get("sort"),
+		Asc:          query.Get("dir") == "asc",
 		Limit:        httpx.IntQuery(query.Get("pageSize"), 50),
 		Offset:       httpx.IntQuery(query.Get("offset"), 0),
 	}

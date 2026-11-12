@@ -2780,24 +2780,203 @@ select:focus-visible {
   white-space: nowrap;
 }
 
-/* One entry of the query log: the row, and — when it is open — the whole statement under it. */
-.audit-entry {
-  margin-bottom: 0.5rem;
+/* The query log is a table: a header that sorts, and one line per statement. A card per row spends
+   three lines on what fits in one, and a row that cannot be sorted by the column being read is a
+   list pretending to be a table. */
+.audit-table {
+  width: 100%;
+  border-collapse: collapse;
+  /* Fixed, so a column is as wide as the filter somebody types in: with auto layout the statement
+     takes the room and every other column collapses to the width of its own text. */
+  table-layout: fixed;
 }
 
-.audit-entry .access-row {
-  margin-bottom: 0;
+.audit-th {
+  padding: 0 0.5rem 0.375rem 0.25rem;
+  border-bottom: 1px solid var(--cui-color-stroke-default);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--cui-color-text-muted);
+  text-align: left;
+  white-space: nowrap;
 }
 
-.audit-line {
-  cursor: default;
+.audit-th-num {
+  text-align: right;
 }
 
-.audit-full {
+.audit-sort {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.audit-sort:hover {
+  color: var(--cui-color-text-default);
+}
+
+/* A fixed slot for the arrow: the header must not move when a column becomes the one sorted by. */
+.audit-sort-mark {
+  display: inline-block;
+  width: 0.75rem;
+  font-size: 0.6875rem;
+}
+
+/* The header holds the column's name, its sort, and its filter: one row, everything about the
+   column in the column's own heading. */
+.audit-th-inner {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.audit-th-label {
+  color: var(--cui-color-text-muted);
+}
+
+.audit-filter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: none;
+  color: var(--cui-color-text-disabled);
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.audit-filter:hover,
+.audit-filter:focus-visible {
+  background: var(--cui-color-background-active);
+  color: var(--cui-color-text-default);
+  opacity: 1;
+}
+
+/* Filled in when the column is narrowing something: a filter nobody can see is one somebody
+   forgets and reads the list as complete. */
+.audit-filter.is-on {
+  color: var(--cui-color-text-primary);
+  opacity: 1;
+}
+
+.audit-filter-panel {
+  position: fixed;
+  z-index: 60;
+  min-width: 15rem;
+  padding: 0.5rem;
   border: 1px solid var(--cui-color-stroke-default);
-  border-top: 0;
-  border-radius: 0 0 var(--cui-radii-sm) var(--cui-radii-sm);
-  background: var(--cui-color-background-muted, #fafafa);
+  border-radius: 0.5rem;
+  background: var(--cui-color-background-panel);
+  box-shadow: 0 10px 26px rgb(0 0 0 / 14%);
+}
+
+.audit-filter-panel > * {
+  width: 100%;
+}
+
+.audit-tr {
+  border-bottom: 1px solid var(--cui-color-stroke-muted);
+  cursor: pointer;
+}
+
+.audit-tr:hover {
+  background: var(--cui-color-background-hover);
+}
+
+.audit-tr:focus-visible {
+  outline: 2px solid var(--cui-color-outline);
+  outline-offset: -2px;
+}
+
+.audit-tr td {
+  padding: 0.375rem 0.5rem 0.375rem 0.25rem;
+  font-size: 0.8125rem;
+  vertical-align: baseline;
+}
+
+.audit-td-when,
+.audit-td-num {
+  font-variant-numeric: tabular-nums;
+  color: var(--cui-color-text-muted);
+  white-space: nowrap;
+}
+
+.audit-td-num {
+  text-align: right;
+}
+
+.audit-td-name {
+  max-width: 14rem;
+  overflow: hidden;
+  color: var(--cui-color-text-default);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The statement takes what is left, cut at the edge: the header says what the column is. */
+.audit-td-sql {
+  width: 100%;
+  max-width: 0;
+  overflow: hidden;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.75rem;
+  color: var(--cui-color-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A floor in milliseconds, wide enough for six digits and no wider. */
+.audit-slow {
+  width: 9rem;
+}
+
+.audit-detail-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--cui-color-text-muted);
+}
+
+.audit-detail-error {
+  margin: 0 0 0.5rem;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid color-mix(in oklab, var(--cui-color-accent-danger) 35%, transparent);
+  border-radius: var(--cui-radii-sm);
+  background: color-mix(in oklab, var(--cui-color-accent-danger) 8%, transparent);
+  color: var(--cui-color-text-danger);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.audit-detail-error {
+  margin: 0 0 0.5rem;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid color-mix(in oklab, var(--cui-color-accent-danger) 35%, transparent);
+  border-radius: var(--cui-radii-sm);
+  background: color-mix(in oklab, var(--cui-color-accent-danger) 8%, transparent);
+  color: var(--cui-color-text-danger);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.audit-detail .audit-statement {
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: var(--cui-radii-sm);
+  background: var(--cui-color-background-muted);
 }
 
 .audit-statement {
@@ -2811,12 +2990,6 @@ select:focus-visible {
   color: var(--cui-color-text-default);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.audit-full-actions {
-  display: flex;
-  justify-content: flex-end;
-  padding: 0 0.5rem 0.5rem;
 }
 
 /* The statement search, on a line above the filters and the width of the list: it is the filter

@@ -32,6 +32,9 @@ type Query struct {
 	DatasetID   string `json:"datasetId,omitempty"`
 	DatasetSlug string `json:"datasetSlug,omitempty"`
 	ActorID     string `json:"actorId,omitempty"`
+	// ActorName is who ran it, filled when the record is read back: the trail is read by people, and
+	// a uuid is not a name. Empty when the account is gone, which is why the id stays.
+	ActorName string `json:"actorName,omitempty"`
 	// ConversationID is the chat turn it was asked in, when it was one. Null for a statement run
 	// from anywhere else — the dataset editor today, a dashboard or a document when they exist.
 	ConversationID string `json:"conversationId,omitempty"`

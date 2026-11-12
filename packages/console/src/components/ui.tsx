@@ -128,6 +128,11 @@ interface ComboboxProps {
   disabled?: boolean
   /** Shown when nothing is chosen yet. */
   placeholder?: string
+  /**
+   * Type straight into the control rather than opening it first. A filter for a list of names is
+   * typed, not browsed: the panel follows the typing instead of the other way round.
+   */
+  editable?: boolean
   'aria-label'?: string
   className?: string
 }
@@ -145,6 +150,7 @@ export function Combobox({
   disabled,
   placeholder,
   className,
+  editable = false,
   'aria-label': ariaLabel,
 }: ComboboxProps) {
   const { t } = useI18n()
@@ -156,6 +162,8 @@ export function Combobox({
   )
   const listId = useId()
   const buttonRef = useRef<HTMLButtonElement>(null)
+  // Whichever control is on screen is what the panel hangs from.
+  const typedRef = useRef<HTMLInputElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -169,7 +177,7 @@ export function Combobox({
   // Opening measures the button: the panel is fixed, so where it goes has to be decided at the
   // moment it is put there rather than by the layout it is leaving.
   const openPanel = () => {
-    const box = buttonRef.current?.getBoundingClientRect()
+    const box = (editable ? typedRef.current : buttonRef.current)?.getBoundingClientRect()
     if (!box) return
     // Downward, unless the button is near the bottom of the window and there is more room above it:
     // a panel that opens off the screen has to be scrolled to before it can be read.
@@ -179,7 +187,8 @@ export function Combobox({
         ? { left: box.left, width: box.width, bottom: window.innerHeight - box.top + 4 }
         : { left: box.left, width: box.width, top: box.bottom + 4 },
     )
-    setQuery('')
+    // Only a real choice becomes the text: the "any" option is a label, not a value somebody typed.
+    setQuery(editable && value ? (chosen?.label ?? '') : '')
     setCursor(Math.max(0, options.findIndex((option) => option.value === value)))
     setOpen(true)
   }
@@ -190,11 +199,13 @@ export function Combobox({
     if (option.disabled) return
     onChange(option.value)
     close()
-    buttonRef.current?.focus()
+    ;(editable ? typedRef.current : buttonRef.current)?.focus()
   }
 
   useEffect(() => {
     if (!open) return
+    // Editable: the control is the field. A second field in the panel would be the same text typed
+    // into two boxes, one of them a few pixels below the other.
     inputRef.current?.focus()
     // A panel anchored to a rectangle is wrong the moment that rectangle moves, and closing is
     // better than a list floating over what it no longer belongs to. The list's own scrolling is
@@ -205,7 +216,8 @@ export function Combobox({
     }
     const onDown = (event: MouseEvent) => {
       const target = event.target as Node
-      if (panelRef.current?.contains(target) || buttonRef.current?.contains(target)) return
+      const control = editable ? typedRef.current : buttonRef.current
+      if (panelRef.current?.contains(target) || control?.contains(target)) return
       close()
     }
     window.addEventListener('resize', onMove)
@@ -248,28 +260,59 @@ export function Combobox({
     if (event.key === 'Escape' || event.key === 'Tab') {
       event.preventDefault()
       close()
-      buttonRef.current?.focus()
+      ;(editable ? typedRef.current : buttonRef.current)?.focus()
     }
   }
 
   return (
     <div className={cn('combo', invalid && 'input-invalid', className)}>
-      <button
-        ref={buttonRef}
-        id={id}
-        type="button"
-        className="combo-btn"
-        disabled={disabled}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-label={ariaLabel}
-        onClick={() => (open ? close() : openPanel())}
-      >
-        <span className={cn('combo-value', !chosen && 'combo-placeholder')}>
-          {chosen?.label ?? placeholder ?? ''}
-        </span>
-        <ChevronDownIcon size={14} className="select-caret" />
-      </button>
+      {editable ? (
+        <input
+          ref={typedRef}
+          id={id}
+          type="text"
+          className="combo-btn combo-typed"
+          disabled={disabled}
+          value={open ? query : (chosen?.label ?? '')}
+          placeholder={placeholder ?? ''}
+          role="combobox"
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          aria-label={ariaLabel}
+          onChange={(event) => {
+            if (!open) setOpen(true)
+            setQuery(event.target.value)
+            setCursor(0)
+            // The panel follows a value typed into a closed control: it has to be measured again.
+            const box = typedRef.current?.getBoundingClientRect()
+            if (box && !open) {
+              const below = window.innerHeight - box.bottom
+              setAt(below < 220 && box.top > below
+                ? { left: box.left, width: box.width, bottom: window.innerHeight - box.top + 4 }
+                : { left: box.left, width: box.width, top: box.bottom + 4 })
+            }
+          }}
+          onClick={() => { if (!open) openPanel() }}
+          onKeyDown={onKeyDown}
+        />
+      ) : (
+        <button
+          ref={buttonRef}
+          id={id}
+          type="button"
+          className="combo-btn"
+          disabled={disabled}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-label={ariaLabel}
+          onClick={() => (open ? close() : openPanel())}
+        >
+          <span className={cn('combo-value', !chosen && 'combo-placeholder')}>
+            {chosen?.label ?? placeholder ?? ''}
+          </span>
+          <ChevronDownIcon size={14} className="select-caret" />
+        </button>
+      )}
       {open
         ? createPortal(
             <div
@@ -283,7 +326,7 @@ export function Combobox({
                 maxHeight: at.bottom === undefined ? undefined : at.bottom - 12,
               }}
             >
-              <input
+              {editable ? null : <input
                 ref={inputRef}
                 className="combo-search"
                 value={query}
@@ -297,7 +340,7 @@ export function Combobox({
                   setCursor(0)
                 }}
                 onKeyDown={onKeyDown}
-              />
+              />}
               <div id={listId} role="listbox" className="combo-list">
                 {shown.length === 0 ? (
                   <p className="combo-empty">{t('common.nothingMatches')}</p>

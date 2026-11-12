@@ -684,8 +684,13 @@ export const api = {
     q?: string
     /** The floor on how long a statement took, in milliseconds: what a slow query is asked by. */
     minElapsedMs?: number
+    /** The floor on how many rows it returned. */
+    minRows?: number
     from?: string
     to?: string
+    /** Which column the page is read down, and which way. */
+    sort?: string
+    dir?: 'asc' | 'desc'
     pageSize?: number
     offset?: number
   }) => request<{ items: QueryRecord[]; total: number }>(`/audit/queries${toQuery(params)}`),

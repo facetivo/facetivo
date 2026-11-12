@@ -1065,6 +1065,8 @@ export interface QueryRecord {
   datasetId?: string
   datasetSlug?: string
   actorId?: string
+  /** Who ran it, as a name. Absent when the account is gone; the id stays either way. */
+  actorName?: string
   conversationId?: string
   source: string
   statement: string

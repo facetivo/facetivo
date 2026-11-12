@@ -123,8 +123,43 @@ type QueryFilter struct {
 	MinElapsedMS int
 	From         time.Time
 	To           time.Time
-	Limit        int
-	Offset       int
+	// Sort names the column the page is read in, and Asc flips it. A log is read down a column —
+	// which one took longest, which dataset is busiest — so the order is the reader's, not the
+	// writer's. Anything not in the list falls back to newest first.
+	Sort string
+	Asc  bool
+	// MinRows is a floor on how many rows a statement returned, zero for no floor. A statement that
+	// returned nothing and a statement that returned a million are both worth finding, and only one
+	// of them was expressible before.
+	MinRows int
+	Limit   int
+	Offset  int
+}
+
+// queryOrder is the allowlist the sort names go through: the value reaches SQL, so it may only ever
+// be one of these.
+func queryOrder(sort string, asc bool) string {
+	// Every column but the statement itself: it is the widest text in the table and the one nobody
+	// sorts a log by. Qualifiers, because the outer statement reads two tables.
+	column := "q.created_at"
+	switch sort {
+	case "dataset":
+		column = "coalesce(q.dataset_slug, '')"
+	case "source":
+		column = "coalesce(q.datasource_slug, '')"
+	case "status":
+		column = "q.status"
+	case "actor":
+		column = "coalesce(u.username, '')"
+	case "elapsed":
+		column = "q.elapsed_ms"
+	case "rows":
+		column = "q.row_count"
+	}
+	if asc {
+		return column + " ASC, id"
+	}
+	return column + " DESC, id"
 }
 
 // queryWhere is the narrowing both the page and its count read.
@@ -135,7 +170,8 @@ const queryWhere = `($1 = '' OR dataset_id = NULLIF($1, '')::uuid)
 		  AND ($5::timestamptz IS NULL OR created_at >= $5)
 		  AND ($6::timestamptz IS NULL OR created_at <= $6)
 		  AND ($7 = '' OR position(lower($7) in lower(statement)) > 0)
-		  AND ($8::int IS NULL OR elapsed_ms >= $8)`
+		  AND ($8::int IS NULL OR elapsed_ms >= $8)
+		  AND ($9::int IS NULL OR row_count >= $9)`
 
 // slowSince is the floor as a filter, absent rather than zero: every statement takes at least no time,
 // and a floor of zero would be a filter that matches everything while looking like one that matches
@@ -154,7 +190,7 @@ func (r *Repo) CountQueries(ctx context.Context, filter QueryFilter) (int, error
 	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM queries WHERE `+queryWhere,
 		filter.DatasetID, filter.DataSourceID, filter.ActorID, filter.Status,
 		zeroToNil(filter.From), zeroToNil(filter.To), filter.Q,
-		slowSince(filter.MinElapsedMS)).Scan(&total); err != nil {
+		slowSince(filter.MinElapsedMS), slowSince(filter.MinRows)).Scan(&total); err != nil {
 		return 0, fmt.Errorf("count queries: %w", err)
 	}
 	return total, nil
@@ -168,17 +204,18 @@ func (r *Repo) ListQueries(ctx context.Context, filter QueryFilter) ([]domain.Qu
 		limit = 50
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, coalesce(datasource_id::text, ''), datasource_slug,
-			coalesce(dataset_id::text, ''), dataset_slug, coalesce(actor_id::text, ''),
-			coalesce(conversation_id::text, ''), source, statement, status, error,
-			row_count, truncated, elapsed_ms, created_at, finished_at
-		FROM queries
-		WHERE `+queryWhere+`
-		ORDER BY created_at DESC, id
-		LIMIT $9 OFFSET $10`,
+		SELECT q.id, coalesce(q.datasource_id::text, ''), q.datasource_slug,
+			coalesce(q.dataset_id::text, ''), q.dataset_slug, coalesce(q.actor_id::text, ''),
+			coalesce(u.username, ''),
+			coalesce(q.conversation_id::text, ''), q.source, q.statement, q.status, q.error,
+			q.row_count, q.truncated, q.elapsed_ms, q.created_at, q.finished_at
+		FROM (SELECT * FROM queries WHERE `+queryWhere+`) q
+		LEFT JOIN users u ON u.id = q.actor_id
+		ORDER BY `+queryOrder(filter.Sort, filter.Asc)+`
+		LIMIT $10 OFFSET $11`,
 		filter.DatasetID, filter.DataSourceID, filter.ActorID, filter.Status,
 		zeroToNil(filter.From), zeroToNil(filter.To), filter.Q,
-		slowSince(filter.MinElapsedMS), limit, filter.Offset)
+		slowSince(filter.MinElapsedMS), slowSince(filter.MinRows), limit, filter.Offset)
 	if err != nil {
 		return nil, fmt.Errorf("list queries: %w", err)
 	}
@@ -190,7 +227,7 @@ func (r *Repo) ListQueries(ctx context.Context, filter QueryFilter) ([]domain.Qu
 		var status string
 		var finished sql.NullTime
 		if err := rows.Scan(&item.ID, &item.DataSourceID, &item.DataSourceSlug, &item.DatasetID,
-			&item.DatasetSlug, &item.ActorID, &item.ConversationID, &item.Source, &item.Statement,
+			&item.DatasetSlug, &item.ActorID, &item.ActorName, &item.ConversationID, &item.Source, &item.Statement,
 			&status, &item.Error, &item.RowCount, &item.Truncated, &item.ElapsedMS,
 			&item.CreatedAt, &finished); err != nil {
 			return nil, err
