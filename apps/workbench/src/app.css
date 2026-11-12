@@ -4813,15 +4813,16 @@ body {
   height: 100%;
 }
 
-/* An answer's rows, under the names a reader sees. The box scrolls and the header stays: a table
-   is the one drawing that can be longer than the card holding it. */
+/* An answer's rows, under the names a reader sees. There is no frame of its own and no height of
+   its own: the card is the frame, and whether the rows scroll is decided by whatever holds the card.
+   A reply is as tall as it needs to be, so there the table is simply read and the conversation is the
+   one thing that scrolls; a dashboard card is a fixed height, and there the rows move under a header
+   that stays. `max-height` here was a second window inside the first — the scrollbar in the middle of
+   the card, the rows cut off inside a box that then scrolled as well. */
 .wb-chart-scroll {
   flex: 1 1 auto;
   min-height: 0;
-  max-height: 22rem;
   overflow: auto;
-  border: 1px solid var(--cui-color-stroke-default);
-  border-radius: 0.5rem;
 }
 
 .wb-chart-table {
@@ -4861,7 +4862,8 @@ body {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  margin: 0.5rem 0 0;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
   font-size: 0.75rem;
   color: var(--cui-color-text-muted);
   flex: 0 0 auto;
@@ -4870,6 +4872,13 @@ body {
 .wb-chart-pager .wb-chart-range {
   margin-inline-end: auto;
   font-variant-numeric: tabular-nums;
+}
+
+/* A dashboard panel is a fixed piece of a page: it does not grow a metre because an answer has fifty
+   rows, and the rows move inside it instead. A reply is the opposite — the card is as tall as what it
+   says, and the conversation is the one thing that scrolls. */
+.wb-dashboard-card .wb-chart-scroll {
+  max-height: 22rem;
 }
 
 /* A row is a line of cards. How many cards are in it was decided by the fence, not by the width
@@ -5036,10 +5045,7 @@ body {
    gets narrower than its own words — and whatever is left over is shared between them, instead
    of the whole table hugging the left and leaving half the card blank. A table whose text needs
    more than the card has keeps its width and scrolls (`auto` layout never goes below the words). */
-.wb-chart-scroll {
-  overflow-x: auto;
-  padding: 0 0.75rem 0.75rem;
-}
+
 
 .wb-chart-table {
   width: 100%;
@@ -8200,8 +8206,6 @@ body {
 /* A pivot is a table and scrolls like one: the grid can be wider than the card. */
 .wb-chart-scroll {
   width: 100%;
-  height: 100%;
-  overflow: auto;
 }
 
 .wb-chart-grid {
