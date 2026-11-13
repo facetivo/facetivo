@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { EmptyState, Modal, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
+import { useNavigate } from 'react-router-dom'
 import { api } from '@console/lib/api'
 import { SessionTrail } from '../components/SessionTrail'
 
@@ -20,6 +21,7 @@ function seconds(milliseconds: number | null | undefined): string {
 export function PersonPage({ actorId, name }: { actorId: string; name: string }) {
   const { t, dateTime } = useI18n()
   const { can } = useAuth()
+  const navigate = useNavigate()
   const [session, setSession] = useState('')
   const from = new Date(Date.now() - 30 * 24 * 3600_000).toISOString()
 
@@ -46,6 +48,9 @@ export function PersonPage({ actorId, name }: { actorId: string; name: string })
 
   return (
     <div className="section">
+      <button type="button" className="insight-back" onClick={() => navigate('/insights')}>
+        ← {t('insights.backToOverview')}
+      </button>
       <div className="insight-bar">
         <div className="insight-stat">
           <span className="insight-stat-label">{t('insights.who')}</span>
@@ -120,7 +125,6 @@ export function PersonPage({ actorId, name }: { actorId: string; name: string })
         <table className="data-table">
           <colgroup>
             <col style={{ width: '7rem' }} />
-            <col style={{ width: '14rem' }} />
             <col style={{ width: '6rem' }} />
             <col style={{ width: '6rem' }} />
             <col style={{ width: '7rem' }} />
@@ -129,7 +133,6 @@ export function PersonPage({ actorId, name }: { actorId: string; name: string })
           <thead>
             <tr>
               <th>{t('insights.session')}</th>
-              <th>{t('insights.touched')}</th>
               <th className="num">{t('insights.events')}</th>
               <th className="num">{t('insights.views')}</th>
               <th className="num">{t('insights.read')}</th>
@@ -146,7 +149,6 @@ export function PersonPage({ actorId, name }: { actorId: string; name: string })
                 onKeyDown={(event) => { if (event.key === 'Enter') setSession(one.sessionId) }}
               >
                 <td className="mono">{one.sessionId.slice(0, 8)}</td>
-                <td>{one.touched || '—'}</td>
                 <td className="num">{one.events}</td>
                 <td className="num">{one.views}</td>
                 <td className="num">{seconds(one.visibleMs)}</td>

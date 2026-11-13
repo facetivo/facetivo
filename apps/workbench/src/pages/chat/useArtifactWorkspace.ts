@@ -1,3 +1,4 @@
+import { newID } from '@console/lib/id'
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { SetURLSearchParams } from 'react-router-dom'
@@ -81,7 +82,7 @@ export function useArtifactWorkspace({ scope, homeKey, route, narrow, setNarrow,
     const existing = tabs.find((tab) => tab.docId === docId)
     if (existing) setActiveTab(existing.id)
     else {
-      const id = crypto.randomUUID()
+      const id = newID()
       setTabs((previous) => [...previous.filter((tab) => tab.docId !== null), { id, docId }])
       setActiveTab(id)
     }
@@ -91,7 +92,7 @@ export function useArtifactWorkspace({ scope, homeKey, route, narrow, setNarrow,
     void queryClient.invalidateQueries({ queryKey: ['documents'] })
   }
   const newTab = () => {
-    const id = crypto.randomUUID()
+    const id = newID()
     setTabs((previous) => [...previous, { id, docId: null }])
     setActiveTab(id)
     setOpen(true)

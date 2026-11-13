@@ -2915,84 +2915,16 @@ select:focus-visible {
 }
 
 .insight-back {
+  align-self: flex-start;
+  margin-bottom: 0.5rem;
   padding: 0;
   border: 0;
   background: none;
   font-size: 0.75rem;
-  color: var(--cui-color-text-primary);
+  color: var(--cui-color-text-muted);
   cursor: pointer;
 }
 
-/* The trail of one visit: a line, one dot per event, and the time it took to get there. */
-.trail {
-  position: relative;
-  margin: 0;
-  padding: 0 0 0 1.25rem;
-  list-style: none;
-}
-
-.trail::before {
-  position: absolute;
-  top: 0.4rem;
-  bottom: 0.4rem;
-  left: 0.3125rem;
-  width: 1px;
-  background: var(--cui-color-stroke-default);
-  content: '';
-}
-
-.trail li {
-  position: relative;
-  display: flex;
-  align-items: baseline;
-  gap: 0.75rem;
-  padding: 0.25rem 0;
-}
-
-.trail li::before {
-  position: absolute;
-  top: 0.55rem;
-  left: -1rem;
-  width: 0.4375rem;
-  height: 0.4375rem;
-  border: 1px solid var(--cui-color-stroke-intense);
-  border-radius: 50%;
-  background: var(--cui-color-background-panel);
-  content: '';
-}
-
-/* The current page's own events read as the line's body, the marks around them as its punctuation. */
-.trail .step {
-  flex: none;
-  width: 4.5rem;
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-  color: var(--cui-color-text-muted);
-}
-
-.trail .what {
-  flex: none;
-  width: 9rem;
-  font-size: 0.8125rem;
-  color: var(--cui-color-text-default);
-}
-
-.trail .where {
-  flex: 1 1 auto;
-  overflow: hidden;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.75rem;
-  color: var(--cui-color-text-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.trail .howlong {
-  flex: none;
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-  color: var(--cui-color-text-muted);
-}
 
 /* The query log is a table: a header that sorts, and one line per statement. A card per row spends
    three lines on what fits in one, and a row that cannot be sorted by the column being read is a

@@ -9,6 +9,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/authorization"
+	"github.com/google/uuid"
 )
 
 // SessionSummary is one visit to one kind of thing: who, when, how long, and how much of it.
@@ -42,9 +43,10 @@ func (r *Repo) Sessions(ctx context.Context, entity, actor string, from, to time
 	rows, err := r.db.QueryContext(ctx, `
 		WITH visits AS (
 			SELECT session_id,
-			       count(*) AS events,
+			       count(*) FILTER (WHERE name <> 'session.init') AS events,
 			       count(*) FILTER (WHERE name = 'page.view') AS views,
-			       string_agg(DISTINCT entity, ' ' ORDER BY entity) AS touched,
+			       string_agg(DISTINCT entity, ' ' ORDER BY entity)
+			           FILTER (WHERE name <> 'session.init') AS touched,
 			       min(occurred_at) AS started,
 			       max(occurred_at) AS ended,
 			       sum((props->>'visibleMs')::int) FILTER (WHERE name = 'page.leave') AS visible
@@ -229,7 +231,8 @@ func (r *Repo) PersonDetail(ctx context.Context, actorID string, from, to time.T
 	}
 
 	if err := r.db.QueryRowContext(ctx, `
-		SELECT count(DISTINCT session_id),
+		-- Only visits that showed a page: a session that opened and left is not a visit this page lists.
+		SELECT count(DISTINCT session_id) FILTER (WHERE name = 'page.view'),
 		       count(*) FILTER (WHERE name = 'page.view'),
 		       coalesce(sum((props->>'visibleMs')::int) FILTER (WHERE name = 'page.leave'), 0)
 		FROM events
@@ -292,4 +295,29 @@ func (s *DatasetService) PersonDetail(ctx context.Context, actor *domain.User, a
 		from, to = to, from
 	}
 	return s.repo.PersonDetail(ctx, actorID, from, to)
+}
+
+// StartSession names a visit and writes its first row.
+//
+// The id comes from here so that "a visit began" is a fact in the table rather than something read
+// back out of the first page view, and so that the client never has to invent one — a page served
+// over plain HTTP has no `crypto.randomUUID`, and the browser's own randomness is not a thing the
+// shape of a session should depend on.
+func (r *Repo) StartSession(ctx context.Context, actorID string, at time.Time) (string, error) {
+	id := uuid.NewString()
+	if _, err := r.db.ExecContext(ctx, `
+		INSERT INTO events (id, occurred_at, name, actor_id, session_id, entity, entity_id, props)
+		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, 'session', $5, '{}')`,
+		uuid.NewString(), at, EventSessionInit, actorID, id); err != nil {
+		return "", fmt.Errorf("start a session: %w", err)
+	}
+	return id, nil
+}
+
+// StartSession is the endpoint a page calls before it reports anything.
+func (s *DatasetService) StartSession(ctx context.Context, actor *domain.User) (string, error) {
+	if actor == nil {
+		return "", sql.ErrNoRows
+	}
+	return s.repo.StartSession(ctx, actor.ID, time.Now().UTC())
 }

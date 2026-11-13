@@ -1,3 +1,5 @@
+import { newID } from './id'
+
 /**
  * What the browser reports about itself: which page is open, for how long, what was pressed.
  *
@@ -26,7 +28,6 @@ export type UiTarget =
 
 interface QueuedEvent {
   name: string
-  sessionId: string
   entity: string
   entityId: string
   occurredAt: string
@@ -73,30 +74,55 @@ function describe(path: string): Entity {
 const ENDPOINT = '/api/events'
 const BATCH = 20
 // A close that gets no chance to run costs one interval, not the whole visit.
-const HEARTBEAT_MS = 30_000
 // Half an hour on one page is a tab left open, not reading.
 const DWELL_CAP_MS = 30 * 60_000
 
 let queue: QueuedEvent[] = []
 let sessionId = ''
+let starting: Promise<string> | null = null
 let current: Entity = { entity: '', entityId: '' }
 let visibleSince = 0
 
-function session(): string {
-  if (sessionId) return sessionId
+/**
+ * The name of this visit, from the server that writes its first row.
+ *
+ * Asked for once per tab, before anything is reported, and kept in `sessionStorage` so a reload stays
+ * the same visit. If the server cannot be reached the visit still counts under a local name: losing
+ * the name is worse than losing the distinction between one page load and the next.
+ */
+function ensureSession(): Promise<string> {
+  if (sessionId) return Promise.resolve(sessionId)
+  if (starting) return starting
+  let kept = ''
   try {
-    const kept = sessionStorage.getItem('facetivo.session')
-    if (kept) {
-      sessionId = kept
-      return kept
-    }
-    sessionId = crypto.randomUUID()
-    sessionStorage.setItem('facetivo.session', sessionId)
+    kept = sessionStorage.getItem('facetivo.session') ?? ''
   } catch {
-    // Private mode with storage off: the visit is still worth counting, it just has no name.
-    sessionId = crypto.randomUUID()
+    // Storage off: the visit does not survive a reload, which is all it loses.
   }
-  return sessionId
+  if (kept) {
+    sessionId = kept
+    return Promise.resolve(kept)
+  }
+  starting = fetch('/api/analytics/session', {
+    method: 'POST',
+    credentials: 'same-origin',
+  })
+    .then((response) => (response.ok ? response.json() : Promise.reject(new Error('no session'))))
+    .then((body: { sessionId?: string }) => {
+      sessionId = body.sessionId || newID()
+      try {
+        sessionStorage.setItem('facetivo.session', sessionId)
+      } catch {
+        // Storage off, as above.
+      }
+      return sessionId
+    })
+    .catch(() => {
+      sessionId = newID()
+      return sessionId
+    })
+    .finally(() => { starting = null })
+  return starting
 }
 
 /**
@@ -109,32 +135,37 @@ export function press(target: UiTarget, props: Props = {}): void {
 
 /** One event, queued. */
 export function track(name: string, props: Props = {}): void {
-  if (!current.entity) return
-  queue.push({
-    name,
-    sessionId: session(),
-    entity: current.entity,
-    entityId: current.entityId,
-    occurredAt: new Date().toISOString(),
-    props,
-  })
-  if (queue.length >= BATCH) void flush()
+  // Reporting is not allowed to break the page it reports on: a visitor whose browser refuses any of
+  // this still gets a working product, and loses a row nobody will miss.
+  try {
+    if (!current.entity) return
+    queue.push({
+      name,
+      entity: current.entity,
+      entityId: current.entityId,
+      occurredAt: new Date().toISOString(),
+      props,
+    })
+    if (queue.length >= BATCH) void flush()
+  } catch {
+    // Nothing here is worth an exception in the product's own event path.
+  }
 }
 
 /** Sends what is queued, with `keepalive` so the request survives the page going away. */
-export function flush(): Promise<void> {
-  if (queue.length === 0) return Promise.resolve()
+export async function flush(): Promise<void> {
+  if (queue.length === 0) return
   const batch = queue
   queue = []
-    return fetch(ENDPOINT, {
+  // The name comes first: an event without a visit is a row nobody can put in a trail.
+  const sessionId = await ensureSession()
+  await fetch(ENDPOINT, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ events: batch }),
+    body: JSON.stringify({ events: batch.map((one) => ({ ...one, sessionId })) }),
     credentials: 'same-origin',
     keepalive: true,
-  })
-    .then(() => undefined)
-    .catch(() => undefined)
+  }).catch(() => undefined)
 }
 
 /** How much of the current page has been read: visible time only, capped. */
@@ -145,7 +176,7 @@ function dwell(): number {
 
 /** Starts reporting; the returned function stops it. Mounted once, inside the authenticated shell. */
 export function installPageTracking(): () => void {
-  let timer: number | undefined
+  void ensureSession()
 
   const leave = () => {
     if (!current.entity) return
@@ -153,15 +184,6 @@ export function installPageTracking(): () => void {
     // A leave with nothing to say is a leave nobody reads.
     if (visible > 0) track('page.leave', { visibleMs: visible, capped: visible >= DWELL_CAP_MS })
     visibleSince = 0
-  }
-
-  const beat = () => {
-    if (!document.hidden && current.entity) {
-      track('page.stay', { visibleMs: HEARTBEAT_MS })
-      // The heartbeat counts as read time; the leave adds only what came after the last beat.
-      visibleSince = performance.now()
-    }
-    void flush()
   }
 
   const onHide = () => {
@@ -180,12 +202,10 @@ export function installPageTracking(): () => void {
   }
 
   // The first page is the shell's to announce, through `pageChanged`.
-  timer = window.setInterval(beat, HEARTBEAT_MS)
   document.addEventListener('visibilitychange', onHide)
   window.addEventListener('pagehide', onLeave)
 
   return () => {
-    window.clearInterval(timer)
     document.removeEventListener('visibilitychange', onHide)
     window.removeEventListener('pagehide', onLeave)
     leave()

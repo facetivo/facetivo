@@ -1,3 +1,4 @@
+import { newID } from '@console/lib/id'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -237,7 +238,7 @@ function ConversationPage({ scope, activeId, store, state }: {
     try {
       if (await stageCommand(text)) return
       if (!activeId && !current) throw new Error(t('workbench.noModels'))
-      const clientMessageId = crypto.randomUUID()
+      const clientMessageId = newID()
       store.dispatch({ type: 'optimistic', message: makeOptimistic(id ?? '', clientMessageId, text) })
       if (!id) {
         const result = await api.createConversation({
@@ -299,7 +300,7 @@ function ConversationPage({ scope, activeId, store, state }: {
     if (previous && !interactionMatchesQuestion(previous, question)) return
     if (!store.acquire()) return
     const request = previous ?? {
-      callId: latest.id, turnId: latest.turnId, version: latest.version, action, content, requestId: crypto.randomUUID(),
+      callId: latest.id, turnId: latest.turnId, version: latest.version, action, content, requestId: newID(),
     }
     store.dispatch({ type: 'interaction', interaction: request })
     store.dispatch({ type: 'requestError', error: null })

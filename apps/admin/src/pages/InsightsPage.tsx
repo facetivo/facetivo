@@ -109,7 +109,6 @@ export function InsightsPage() {
         </div>
       ) : (
         <>
-          <h2 className="insight-heading">{t('insights.entities')}</h2>
           {entities.length === 0 ? (
             <EmptyState title={t('insights.noEntities')} description={t('insights.noEntitiesHint')} />
           ) : (

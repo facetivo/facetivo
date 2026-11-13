@@ -210,6 +210,7 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/audit/queries", a.requireAuth(a.dataHandler.AuditQueries))
 	// What people do in the product. Written by the browser, read by the operator; the two are
 	// separate permissions even though they are the same table.
+	mux.Handle("POST /api/analytics/session", a.requireAuth(a.dataHandler.StartSession))
 	mux.Handle("POST /api/events", a.requireAuth(a.dataHandler.RecordEvents))
 	mux.Handle("GET /api/analytics/insights", a.requireAuth(a.dataHandler.Insights))
 	// The drill-down: an entity's visits, and one visit's sequence. Ids belong here, not on a

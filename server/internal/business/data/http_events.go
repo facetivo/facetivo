@@ -115,3 +115,13 @@ func (h *Handler) PersonDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.JSON(w, http.StatusOK, detail)
 }
+
+// StartSession names a visit before the page reports anything about it.
+func (h *Handler) StartSession(w http.ResponseWriter, r *http.Request) {
+	id, err := h.datasets.StartSession(r.Context(), httpx.Actor(r.Context()))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusCreated, map[string]string{"sessionId": id})
+}

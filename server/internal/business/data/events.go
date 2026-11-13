@@ -17,14 +17,15 @@ import (
 const (
 	EventPageView  = "page.view"
 	EventPageLeave = "page.leave"
-	EventPageStay  = "page.stay"
 	EventClick     = "ui.click"
 	EventAPIError  = "api.error"
+	// The first row of a visit, written by the server that named it.
+	EventSessionInit = "session.init"
 )
 
 var eventNames = map[string]bool{
-	EventPageView: true, EventPageLeave: true, EventPageStay: true,
-	EventClick: true, EventAPIError: true,
+	EventPageView: true, EventPageLeave: true,
+	EventClick: true, EventAPIError: true, EventSessionInit: true,
 }
 
 // uiClickTargets is the vocabulary a `ui.click` may name. Adding an affordance means adding it here
