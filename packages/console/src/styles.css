@@ -1853,6 +1853,9 @@ select:focus-visible {
   inset: 0;
   z-index: var(--z-overlay);
   display: grid;
+  /* One column the width of the window: a centred dialog is centred on the window, not on the
+     widest thing inside it. */
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: 1rem;
   background: rgb(0 0 0 / 0.35);
@@ -1868,6 +1871,14 @@ select:focus-visible {
   place-items: stretch end;
   padding: 0;
   backdrop-filter: none;
+  /* The column is the window, not the content. An auto column is as wide as its widest item, and a
+     drawer aligned to the end of a column sized by a million-pixel table is a drawer a million
+     pixels off screen — with the overlay still there, which looks like "it closed". */
+  grid-template-columns: minmax(0, 1fr);
+  /* The column is the window, not the content. An auto column is as wide as its widest item, and a
+     drawer aligned to the end of a column sized by a million-pixel table is a drawer a million
+     pixels off screen — with the overlay still there, which looks like "it closed". */
+  grid-template-columns: minmax(0, 1fr);
   /* The grid's row has to be the window, not the drawer's content: a side drawer fills the height it
      is given, and a row sized by its own content hands it as much as the content wants — which is
      how a long form ends up taller than the screen, with its buttons below the fold and nothing to
@@ -2003,7 +2014,9 @@ select:focus-visible {
 /* A drawer for reading a table in rather than filling a form in. The two are the same surface with
    different work inside, so the width is a variant of the drawer and not another component. */
 .drawer-wide {
-  width: min(48rem, 100%);
+  /* A plan or a wide result is read across, not down: the drawer takes what the window has, and
+     stops short of the edge so the page behind still says the drawer is a layer over it. */
+  width: min(64rem, 94vw);
 }
 
 @keyframes drawer-slide-in {
@@ -2019,6 +2032,7 @@ select:focus-visible {
 
 .drawer-body {
   display: flex;
+  min-width: 0;
   min-height: 0;
   flex: 1;
   flex-direction: column;
@@ -4536,6 +4550,7 @@ select:focus-visible {
 
 .sql-console-results {
   display: flex;
+  min-width: 0;
   min-height: 0;
   flex: 1;
   flex-direction: column;
@@ -4589,6 +4604,7 @@ select:focus-visible {
 /* The answer itself: a grid that scrolls in both directions under a header that stays put, with the
    row number in a gutter of its own — the two things that make a hundred rows readable. */
 .sql-grid-scroll {
+  min-width: 0;
   min-height: 0;
   flex: 1;
   overflow: auto;
@@ -4609,7 +4625,12 @@ select:focus-visible {
 
 .sql-grid th,
 .sql-grid td {
+  /* A plan is one very long line: wrapped, a cell is a paragraph; unwrapped, it is a table nobody can
+     find the end of. */
+  max-width: 30rem;
   padding: 0.3125rem 0.75rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
   border-bottom: 1px solid var(--cui-color-stroke-default);
   text-align: left;
   white-space: nowrap;
