@@ -482,3 +482,11 @@ export const FunnelIcon = (props: IconProps) => (
     <path d="M4 5h16l-6 7v6l-4 2v-8z" />
   </Svg>
 )
+
+// A reading that goes up and down: behaviour, rather than the platform's own state.
+export const PulseIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M3 13.5h3.2l2.3-6 3.4 10 2.4-6.5H21" />
+    <path d="M3 20h18" />
+  </Svg>
+)

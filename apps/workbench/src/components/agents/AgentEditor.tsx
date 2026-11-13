@@ -20,6 +20,7 @@ import {
   TrashIcon,
 } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
+import { press } from '@console/lib/analytics'
 import { catalogs, isLocale, locales, type Locale } from '@console/i18n/locales'
 import type { MessageKey } from '@console/i18n/locales'
 import { ApiError, api } from '@console/lib/api'
@@ -431,6 +432,7 @@ export default function AgentEditor({
   const save = useMutation({
     mutationFn: () => {
       const payload = payloadOf(form)
+      press(agentId ? 'agent.update' : 'agent.create')
       if (agentId) {
         return api.updateAgent(agentId, { ...payload, expectedVersion: agent?.version ?? 0 })
       }

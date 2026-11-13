@@ -1,4 +1,5 @@
 import { useI18n } from '@console/i18n'
+import { press } from '@console/lib/analytics'
 import { api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
 import type { Dataset, DatasetRelation } from '@console/types'
@@ -58,7 +59,10 @@ export function DatasetRelations({ datasetID, canWrite }: { datasetID: string; c
               aria-label={t('datasets.removeRelation')}
               title={t('datasets.removeRelation')}
               disabled={!canWrite || busy}
-              onClick={() => void run(() => api.unrelateDataset(datasetID, peer.id))}
+              onClick={() => {
+                press('dataset.relation.remove')
+                void run(() => api.unrelateDataset(datasetID, peer.id))
+              }}
             >
               ×
             </button>
@@ -71,7 +75,10 @@ export function DatasetRelations({ datasetID, canWrite }: { datasetID: string; c
           disabled={!canWrite || busy || options.length === 0}
           onChange={(event) => {
             const id = event.target.value
-            if (id) void run(() => api.relateDataset(datasetID, { dataset: id }))
+            if (id) {
+              press('dataset.relation.add')
+              void run(() => api.relateDataset(datasetID, { dataset: id }))
+            }
           }}
         >
           <option value="">{t('datasets.addRelation')}</option>

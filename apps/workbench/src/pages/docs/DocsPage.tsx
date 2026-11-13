@@ -4,6 +4,7 @@ import { api } from '@console/lib/api'
 import type { DocumentFormat, DocumentNode } from '@console/types'
 import { useAuth } from '@console/state/auth'
 import { useI18n } from '@console/i18n'
+import { press } from '@console/lib/analytics'
 import { Button } from '@console/components/ui'
 import { NotePenIcon, PlusIcon } from '@console/components/icons'
 import DocumentsPanel from '../../components/documents/DocumentsPanel'
@@ -70,6 +71,7 @@ export function DocsPage() {
   // interrupts anybody with a dialog asking what to call it. Where it is created is not a question
   // the tree asks either: it is the space the reader is standing in.
   const createDocument = async (parentId: string | null, format: DocumentFormat) => {
+    press('document.create', { format })
     const { document: created } = await api.createDocument({
       title: '',
       parentId,
@@ -83,6 +85,7 @@ export function DocsPage() {
   // Deleting belongs to the tree, so this has to answer the question the tree cannot: where the
   // page in front of the reader goes when the page itself is gone.
   const deleteDocument = async (node: DocumentNode) => {
+    press('document.delete')
     await api.deleteDocument(node.id, node.version)
     void client.invalidateQueries({ queryKey: ['documents'] })
     if (node.id === id) navigate(space.href('/doc'))

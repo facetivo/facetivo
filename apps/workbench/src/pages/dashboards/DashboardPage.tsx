@@ -18,6 +18,7 @@ import type {
 import ChartCard from '../../chart-spec/ChartCard'
 import { ChevronDownIcon, CloseIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { pickText } from '../../chart-spec/text'
+import { press } from '@console/lib/analytics'
 import { useSpace } from '../../state/space'
 import { nextPage, useLoaded } from '../../paging'
 import { WorkPane } from '../shell/Pane'
@@ -400,6 +401,7 @@ export function DashboardPage() {
   }
 
   const createDashboard = async (folderId: string | null) => {
+    press('dashboard.create')
     const created = await api.createDashboard({
       name: t('dashboards.untitled'),
       folderId,
@@ -411,6 +413,7 @@ export function DashboardPage() {
   }
 
   const removeDashboard = async () => {
+    press('dashboard.delete')
     try {
       await api.deleteDashboard(id, version.current)
       void queryClient.invalidateQueries({ queryKey: ['dashboards'] })
@@ -440,6 +443,9 @@ export function DashboardPage() {
   // take back. Undo is another save, not a different mode.
   const drop = (panel: DashboardPanel) => {
     if (!draft) return
+    // Removing a panel is an edit to the board, and the board is the screen being counted: an
+    // affordance somebody uses is worth one event, a stream of every click is not.
+    press('panel.remove')
     const at = draft.panels.findIndex((one) => one.id === panel.id)
     setDropped({ panel, at })
     setDroppedAt(Date.now())
@@ -457,8 +463,10 @@ export function DashboardPage() {
   // A panel is made and edited in the workspace, not in a dialog over the dashboard: a statement and the
   // drawing it becomes do not fit in a column.
   const openAdd = () => navigate(space.href(`/dashboard/${id}/explore`))
-  const openPanel = (panel: DashboardPanel) =>
+  const openPanel = (panel: DashboardPanel) => {
+    press('panel.edit')
     navigate(space.href(`/dashboard/${id}/explore/${panel.id}`))
+  }
 
   // A dashboard has two things of its own to edit — what it is called and what it is for.
   const [settings, setSettings] = useState(false)
@@ -521,6 +529,7 @@ export function DashboardPage() {
   // what happens to sit on it.
   const addFilterRow = () => {
     if (!draft) return
+    press('dashboard.filter.add')
     commit({ ...draft, filterRows: [...draft.filterRows, { filters: [] }] })
   }
 
@@ -537,6 +546,7 @@ export function DashboardPage() {
 
   const dropFilterRow = (row: number) => {
     if (!draft || draft.filterRows.length <= 1) return
+    press('dashboard.filter.remove')
     commit({ ...draft, filterRows: draft.filterRows.filter((_, at) => at !== row) })
   }
 

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
+import { press } from '@console/lib/analytics'
 import { api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
 import { spaceHref, spaceKeyOf, useSpace } from '../../state/space'
@@ -24,6 +25,9 @@ export function AgentEntry() {
   useEffect(() => {
     if (!agentId || started.current) return
     started.current = true
+    // Opening an agent's own address is what running it means: it starts a conversation for this
+    // person with this agent, with nothing typed.
+    press('agent.run')
     void (async () => {
       try {
         // The thread that comes back says which space it belongs to, not the address this was

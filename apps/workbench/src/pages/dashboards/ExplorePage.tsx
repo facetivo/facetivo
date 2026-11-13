@@ -4,6 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
+import { press } from '@console/lib/analytics'
 import type { MessageKey } from '@console/i18n/locales'
 import type { PanelUnit } from '../../chart-spec/spec'
 import { useSpace } from '../../state/space'
@@ -781,6 +782,7 @@ export function ExplorePage() {
     try {
       // The panel's own id, not the dashboard's: the two are both called `id` in this page's scope,
       // and using the wrong one saved a panel onto a dashboard that does not exist.
+      press(editing ? 'panel.update' : 'panel.create')
       const panelID = editing?.id ?? newID()
       const built: DashboardPanel = {
         id: panelID,

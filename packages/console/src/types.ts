@@ -837,6 +837,88 @@ export interface DatasetMeasure {
   position: number
 }
 
+/** One kind of thing over a window. The kind, not the instance: ids belong to a session. */
+export interface EntityUsage {
+  entity: string
+  /** Every open. */
+  views: number
+  /** One per visit: a tab's run. */
+  visits: number
+  /** One per account — the same three numbers differ by what they count. */
+  people: number
+  /** Null when no visit left a duration: a page opened and closed is not zero seconds. */
+  dwellP50Ms: number | null
+  dwellP90Ms: number | null
+  dwellAvgMs: number | null
+}
+
+export interface ConversationFacts {
+  conversations: number
+  withQueries: number
+  queries: number
+  failed: number
+  sqlPerConversation: number
+  p90SqlPerConversation: number
+}
+
+export interface DatasetFailure {
+  dataset: string
+  failed: number
+  total: number
+}
+
+/** One visit that touched a kind of thing — the drill-down's row. */
+export interface SessionUsage {
+  sessionId: string
+  events: number
+  views: number
+  /** The kinds of thing the visit went through, on one line. */
+  touched: string
+  startedAt: string
+  endedAt: string
+  visibleMs: number | null
+}
+
+/** One step of a visit, in order. */
+export interface SessionStep {
+  occurredAt: string
+  name: string
+  entity: string
+  entityId: string
+  props: Record<string, unknown>
+}
+
+/** One affordance over the window: how often it was used, and by how many people. */
+export interface ActionUsage {
+  target: string
+  count: number
+  people: number
+}
+
+/** One affordance over the window: how often it was used, and by how many people. */
+export interface ActionUsage {
+  target: string
+  count: number
+  people: number
+}
+
+/** One person's own numbers: how much, and on which kinds of thing. */
+export interface PersonDetail {
+  actorId: string
+  name: string
+  sessions: number
+  views: number
+  readMs: number
+  entities: EntityUsage[]
+}
+
+export interface Insights {
+  entities: EntityUsage[]
+  actions: ActionUsage[]
+  conversations: ConversationFacts
+  failures: DatasetFailure[]
+}
+
 /** One decision about a pair: the two datasets that may be joined. Stored once per pair, in id
  *  order, so a join written from either side reads the same record. */
 export interface DatasetRelation {

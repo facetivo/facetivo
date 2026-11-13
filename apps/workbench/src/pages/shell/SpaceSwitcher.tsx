@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
+import { press } from '@console/lib/analytics'
 import { Button, Menu, Modal } from '@console/components/ui'
 import type { MenuItem } from '@console/components/ui'
 import { ChevronDownIcon, GroupsIcon, PlusIcon, UserIcon } from '@console/components/icons'
@@ -44,6 +45,7 @@ export function SpaceSwitcher({ keep, collapsed }: { keep: string; collapsed: bo
   }
 
   const create = () => {
+    press('space.create')
     setSaving(true)
     setFailure('')
     void api

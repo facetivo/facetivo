@@ -1,10 +1,12 @@
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { AppLayout } from './layouts/AppLayout'
 import { AccessPage } from './pages/AccessPage'
 import { ChangePasswordPage } from './pages/ChangePasswordPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { DataSourcesPage } from './pages/DataSourcesPage'
 import { AuditPage } from './pages/AuditPage'
+import { InsightsPage } from './pages/InsightsPage'
+import { PersonPage } from './pages/PersonPage'
 import { QueryLogPage } from './pages/QueryLogPage'
 import { DatasetsPage } from './pages/DatasetsPage'
 import { LoginPage } from './pages/LoginPage'
@@ -37,6 +39,14 @@ function RequireAuth() {
   return <AppLayout />
 }
 
+// The person's name travels in the query string so the page can print it without a second read;
+// the id is the part that decides whose page it is.
+function PersonRoute() {
+  const { actorId = '' } = useParams()
+  const [params] = useSearchParams()
+  return <PersonPage actorId={actorId} name={params.get('name') ?? ''} />
+}
+
 export function App() {
   return (
     <Routes>
@@ -53,6 +63,8 @@ export function App() {
         <Route path="/datasets" element={<DatasetsPage />} />
         <Route path="/audit" element={<AuditPage />} />
         <Route path="/query-log" element={<QueryLogPage />} />
+        <Route path="/insights" element={<InsightsPage />} />
+        <Route path="/insights/person/:actorId" element={<PersonRoute />} />
         <Route path="/groups" element={<Navigate to="/access" replace />} />
         <Route path="/roles" element={<Navigate to="/access" replace />} />
       </Route>

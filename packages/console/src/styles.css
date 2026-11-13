@@ -2780,6 +2780,220 @@ select:focus-visible {
   white-space: nowrap;
 }
 
+/* One table, everywhere: same header rule, same row height, same right-aligned numbers. A page with
+   three tables that each set their own widths is a page where nothing lines up. */
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.data-table th {
+  padding: 0 0.5rem 0.375rem 0.25rem;
+  border-bottom: 1px solid var(--cui-color-stroke-default);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--cui-color-text-muted);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.data-table td {
+  padding: 0.375rem 0.5rem 0.375rem 0.25rem;
+  border-bottom: 1px solid var(--cui-color-stroke-muted);
+  font-size: 0.8125rem;
+  color: var(--cui-color-text-default);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Numbers line up when they are the same width and the same side: a column of them is read by its
+   edges, not by its digits. */
+.data-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--cui-color-text-muted);
+}
+
+.data-table .mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.75rem;
+  color: var(--cui-color-text-muted);
+}
+
+.data-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.data-table .row-link {
+  cursor: pointer;
+}
+
+.data-table .row-link:hover {
+  background: var(--cui-color-background-hover);
+}
+
+.data-table .row-link:focus-visible {
+  outline: 2px solid var(--cui-color-outline);
+  outline-offset: -2px;
+}
+
+/* Insights: three numbers on one line, then tables. No cards — nobody compares numbers that are
+   each in a box of their own. */
+.insight-bar {
+  display: flex;
+  align-items: baseline;
+  gap: 2rem;
+  padding-bottom: 0.75rem;
+  margin-bottom: 0.75rem;
+  border-bottom: 1px solid var(--cui-color-stroke-default);
+}
+
+.insight-stat {
+  display: flex;
+  align-items: baseline;
+  gap: 0.375rem;
+}
+
+.insight-stat-label,
+.insight-stat-note {
+  font-size: 0.75rem;
+  color: var(--cui-color-text-muted);
+}
+
+.insight-stat-value {
+  font-size: 1.125rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--cui-color-text-default);
+}
+
+.insight-range {
+  display: flex;
+  gap: 0.25rem;
+  margin-left: auto;
+}
+
+.insight-range button {
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: var(--cui-radii-sm);
+  background: none;
+  font-size: 0.75rem;
+  color: var(--cui-color-text-muted);
+  cursor: pointer;
+}
+
+.insight-range button:hover {
+  color: var(--cui-color-text-default);
+}
+
+.insight-range-on,
+.insight-range button.insight-range-on:hover {
+  border-color: var(--cui-color-text-primary);
+  color: var(--cui-color-text-primary);
+}
+
+.insight-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  margin: 1.25rem 0 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--cui-color-text-muted);
+}
+
+.insight-empty {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--cui-color-text-muted);
+}
+
+.insight-filter {
+  width: 14rem;
+}
+
+.insight-back {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 0.75rem;
+  color: var(--cui-color-text-primary);
+  cursor: pointer;
+}
+
+/* The trail of one visit: a line, one dot per event, and the time it took to get there. */
+.trail {
+  position: relative;
+  margin: 0;
+  padding: 0 0 0 1.25rem;
+  list-style: none;
+}
+
+.trail::before {
+  position: absolute;
+  top: 0.4rem;
+  bottom: 0.4rem;
+  left: 0.3125rem;
+  width: 1px;
+  background: var(--cui-color-stroke-default);
+  content: '';
+}
+
+.trail li {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.25rem 0;
+}
+
+.trail li::before {
+  position: absolute;
+  top: 0.55rem;
+  left: -1rem;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border: 1px solid var(--cui-color-stroke-intense);
+  border-radius: 50%;
+  background: var(--cui-color-background-panel);
+  content: '';
+}
+
+/* The current page's own events read as the line's body, the marks around them as its punctuation. */
+.trail .step {
+  flex: none;
+  width: 4.5rem;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--cui-color-text-muted);
+}
+
+.trail .what {
+  flex: none;
+  width: 9rem;
+  font-size: 0.8125rem;
+  color: var(--cui-color-text-default);
+}
+
+.trail .where {
+  flex: 1 1 auto;
+  overflow: hidden;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.75rem;
+  color: var(--cui-color-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trail .howlong {
+  flex: none;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--cui-color-text-muted);
+}
+
 /* The query log is a table: a header that sorts, and one line per statement. A card per row spends
    three lines on what fits in one, and a row that cannot be sorted by the column being read is a
    list pretending to be a table. */

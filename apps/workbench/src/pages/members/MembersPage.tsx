@@ -4,6 +4,7 @@ import { api } from '@console/lib/api'
 import type { Group, User } from '@console/types'
 import { useAuth } from '@console/state/auth'
 import { useI18n } from '@console/i18n'
+import { press } from '@console/lib/analytics'
 import { IconButton, Spinner } from '@console/components/ui'
 import { PlusIcon, TrashIcon, UsersIcon } from '@console/components/icons'
 import LoadMore from '../../components/LoadMore'
@@ -71,11 +72,13 @@ function GroupRoster({ group }: { group: Group }) {
   const here = new Set(members.map((one) => one.id))
   const candidates = (candidatesQuery.data?.items ?? []).filter((one) => !here.has(one.id))
 
-  const add = (one: User) =>
+  const add = (one: User) => {
+    press('member.invite')
     void api.addGroupMember(group.id, one.id).then(() => {
       setQuery('')
       void client.invalidateQueries({ queryKey: ['groups'] })
     })
+  }
   const remove = (one: User) =>
     void api.removeGroupMember(group.id, one.id).then(() => {
       void client.invalidateQueries({ queryKey: ['groups'] })

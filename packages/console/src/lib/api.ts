@@ -2,6 +2,10 @@ import type {
   Agent,
   AgentGrant,
   DatasetRelation,
+  Insights,
+  PersonDetail,
+  SessionStep,
+  SessionUsage,
   AuditEvent,
   AgentPayload,
   AgentShareTargets,
@@ -675,6 +679,22 @@ export const api = {
 
   // The other trail: what the platform ran, how long it took and whether it worked. Separate door,
   // separate permission, and a much larger population than the changes above.
+  // What people do in the product, and what their conversations did. One window, two sources.
+  insights: (params: { from?: string; to?: string }) =>
+    request<Insights>(`/analytics/insights${toQuery(params)}`),
+
+  // Who used it, for the filter; then one person's visits, then one visit's trail.
+  people: (params: { from?: string; to?: string }) =>
+    request<{ items: { actorId: string; name: string; views: number }[] }>(
+      `/analytics/people${toQuery(params)}`,
+    ),
+  personDetail: (actorId: string, params: { from?: string; to?: string }) =>
+    request<PersonDetail>(`/analytics/person/${encodeURIComponent(actorId)}${toQuery(params)}`),
+  sessions: (params: { entity?: string; actor?: string; from?: string; to?: string }) =>
+    request<{ items: SessionUsage[] }>(`/analytics/sessions${toQuery(params)}`),
+  sessionSequence: (sessionId: string) =>
+    request<{ items: SessionStep[] }>(`/analytics/sessions/${encodeURIComponent(sessionId)}`),
+
   listAuditQueries: (params: {
     datasetId?: string
     dataSourceId?: string

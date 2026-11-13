@@ -16,6 +16,7 @@ import {
   UsersIcon,
   WorkbenchIcon,
 } from '@console/components/icons'
+import { installPageTracking, pageChanged } from '@console/lib/analytics'
 import { useSpace } from '../../state/space'
 import { AccountMenu } from './AccountMenu'
 import { SpaceSwitcher } from './SpaceSwitcher'
@@ -76,6 +77,13 @@ export function Shell() {
     () => window.innerWidth < 1180 && window.innerWidth >= 768,
   )
   const [artifactsExpanded, setArtifactsExpanded] = useState(false)
+
+  // What the browser reports about itself: the page is open, and for how long it is read. Started
+  // here rather than in the app root so it only runs for somebody who is signed in.
+  useEffect(() => installPageTracking(), [])
+  useEffect(() => {
+    pageChanged(location.pathname)
+  }, [location.pathname])
   const shellRef = useRef<HTMLDivElement>(null)
   const navRef = useRef<HTMLDivElement>(null)
 

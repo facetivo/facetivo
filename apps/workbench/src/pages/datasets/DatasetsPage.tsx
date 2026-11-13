@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
+import { press } from '@console/lib/analytics'
 import { Button, EmptyState, Field, Modal, Select, Spinner, Tabs } from '@console/components/ui'
 import type { Dataset } from '@console/types'
 import { SearchIcon } from '@console/components/icons'
@@ -410,6 +411,7 @@ export function DatasetsPage() {
               disabled={!deleting || !canDelete(deleting)}
               onClick={() => {
                 if (!deleting || !canDelete(deleting)) return
+                press('dataset.delete')
                 void api
                   .deleteDataset(deleting.id, deleting.version)
                   .then(() => {

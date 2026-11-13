@@ -208,6 +208,17 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	// What a table means, rather than where it is: the semantic layer a question is asked through.
 	mux.Handle("GET /api/audit/entities", a.requireAuth(a.dataHandler.AuditEntities))
 	mux.Handle("GET /api/audit/queries", a.requireAuth(a.dataHandler.AuditQueries))
+	// What people do in the product. Written by the browser, read by the operator; the two are
+	// separate permissions even though they are the same table.
+	mux.Handle("POST /api/events", a.requireAuth(a.dataHandler.RecordEvents))
+	mux.Handle("GET /api/analytics/insights", a.requireAuth(a.dataHandler.Insights))
+	// The drill-down: an entity's visits, and one visit's sequence. Ids belong here, not on a
+	// dashboard.
+	mux.Handle("GET /api/analytics/people", a.requireAuth(a.dataHandler.People))
+	// A person's numbers are one grant; their sessions are another.
+	mux.Handle("GET /api/analytics/person/{actorID}", a.requireAuth(a.dataHandler.PersonDetail))
+	mux.Handle("GET /api/analytics/sessions", a.requireAuth(a.dataHandler.Sessions))
+	mux.Handle("GET /api/analytics/sessions/{sessionID}", a.requireAuth(a.dataHandler.SessionSequence))
 	mux.Handle("GET /api/audit/verify", a.requireAuth(a.dataHandler.VerifyAudit))
 	mux.Handle("GET /api/datasets", a.requireAuth(a.dataHandler.ListDatasets))
 	// The zone names a column may declare, read from the same database the statements resolve

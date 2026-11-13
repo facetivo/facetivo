@@ -5,6 +5,7 @@ import { AssistantRuntimeProvider, SelectionToolbarPrimitive, SuggestionPrimitiv
 import { IconButton, Spinner } from '@console/components/ui'
 import { ChevronDownIcon, PanelRightIcon, PlusIcon, RobotIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
+import { press } from '@console/lib/analytics'
 import { localizedList } from '@console/lib/text'
 import { ApiError, api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
@@ -231,6 +232,7 @@ function ConversationPage({ scope, activeId, store, state }: {
     const text = content.trim()
     if (!text || inFlight || state.submission || (activeId && (!snapshot || state.connection !== 'connected')) || !store.acquire()) return
     let id = activeId
+    press('chat.send')
     setDraft('')
     try {
       if (await stageCommand(text)) return
@@ -323,6 +325,7 @@ function ConversationPage({ scope, activeId, store, state }: {
   const stop = async () => {
     const latest = store.getState().snapshot?.turn
     if (!latest || !turnIsActive(latest) || stopping) return
+    press('chat.stop')
     setStopping(true)
     try {
       const result = await api.cancelTurn(latest.id)
@@ -542,7 +545,10 @@ function ConversationPage({ scope, activeId, store, state }: {
           if (step) { event.preventDefault(); artifacts.resizeKey(step) }
         }} />
       <ArtifactsPanel width={artifacts.width} expanded={artifactsExpanded} tabs={strip} activeId={openTab?.id ?? null}
-        onActivate={artifacts.setActiveTab} onCloseTab={closeTab} onNewTab={newTab} onToggleExpanded={() => setArtifactsExpanded(!artifactsExpanded)} onClose={artifacts.close}
+        onActivate={artifacts.setActiveTab} onCloseTab={closeTab} onNewTab={newTab} onToggleExpanded={() => {
+          if (!artifactsExpanded) press('chat.artifact.open')
+          setArtifactsExpanded(!artifactsExpanded)
+        }} onClose={artifacts.close}
         onOpenFull={openTab?.docId ? () => navigate(space.href(`/doc/${encodeURIComponent(openTab.docId!)}`)) : undefined}>
         {openTab?.docId ? <ArtifactBody documentId={openTab.docId} loading={documents.isPending}
           known={pages.some((page) => page.id === openTab.docId)} error={documents.error} />

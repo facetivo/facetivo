@@ -4,6 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
+import { press } from '@console/lib/analytics'
 import type { MessageKey } from '@console/i18n/locales'
 import { localizedText } from '@console/lib/text'
 import { Button, Field, Input, Select } from '@console/components/ui'
@@ -97,6 +98,7 @@ export function ConnectorsPage() {
         }
         payload.headers = parsed as Record<string, string>
       }
+      press('connector.create')
       const saved = current ? await api.updateConnector(current.id, payload) : await api.createConnector(payload)
       await queryClient.invalidateQueries({ queryKey: ['connectors'] })
       navigate(space.href(`/connectors/${saved.connector.id}`), { replace: true })
@@ -105,6 +107,7 @@ export function ConnectorsPage() {
   }
   const remove = async () => {
     if (!current || !window.confirm(t('connector.deleteConfirm'))) return
+    press('connector.delete')
     try { await api.deleteConnector(current.id); await queryClient.invalidateQueries({ queryKey: ['connectors'] }); navigate(space.href('/connectors')) }
     catch (err) { setError(String(err)) }
   }
@@ -177,7 +180,7 @@ export function ConnectorsPage() {
               <option value="">{t('connector.pickAgent')}</option>
               {(agents.data?.items ?? []).map((a) => <option key={a.id} value={a.id}>{localizedText(a.name, a.defaultLocale, locale)}</option>)}
             </Select></Field>
-            {agents.data?.items.length === 0 && <a className="automation-link" href={space.href('/agents/new')}>{t('connector.createAgent')}</a>}
+            {agents.data?.items.length === 0 && <a className="automation-link" href={space.href('/agents/new')} onClick={() => press('connector.createAgent')}>{t('connector.createAgent')}</a>}
             <Field label={t('connector.allow')} htmlFor="connector-allowed" hint={t('connector.allowHint')}>
               <textarea id="connector-allowed" className="input automation-textarea" required rows={2} value={usersText} onChange={(e) => setUsersText(e.target.value)} placeholder="zhangsan\nlisi" /></Field>
             <div className="connector-group-settings">

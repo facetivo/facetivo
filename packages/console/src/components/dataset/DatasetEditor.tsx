@@ -1,6 +1,7 @@
 import { PlusIcon } from '@console/components/icons'
 import { Button, Combobox, Field, IconButton, Input, Modal, Select, Tabs, Toggle } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
+import { press } from '@console/lib/analytics'
 import { DatasetImportSection, mergeColumns } from './DatasetPort'
 import { DatasetRelations } from './DatasetRelations'
 import { expressionProblem, nameProblem, slugProblem, timeProblem } from '../../lib/validation'
@@ -345,6 +346,7 @@ export function DatasetEditor({
 
   const runPreview = async () => {
     if (!canReadSource) return
+    press('dataset.preview')
     setPreviewing(true)
     setError('')
     try {
@@ -449,6 +451,7 @@ export function DatasetEditor({
       measures,
     }
     try {
+      press(dataset ? 'dataset.update' : 'dataset.create')
       const saved = dataset
         ? await api.updateDataset(dataset.id, { ...payload, expectedVersion: dataset.version })
         : await api.createDataset(payload)
