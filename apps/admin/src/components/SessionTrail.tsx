@@ -9,20 +9,10 @@ interface Step {
   entity: string
   entityId: string
   action: string
-  /** How long the page was read, on the step that ends it: the only one where the number is real. */
-  ms: number | null
 }
 
 function clock(at: string, locale: string): string {
   return new Date(at).toLocaleTimeString(locale, { hour12: false })
-}
-
-function stay(ms: number | null): string {
-  if (ms === null) return ''
-  if (ms < 1000) return `${ms}ms`
-  if (ms < 60_000) return `${(ms / 1000).toFixed(0)}s`
-  const minutes = Math.floor(ms / 60_000)
-  return `${minutes}m${String(Math.round((ms % 60_000) / 1000)).padStart(2, '0')}s`
 }
 
 /**
@@ -51,44 +41,40 @@ export function SessionTrail({ sessionId }: { sessionId: string }) {
   for (const step of sequence.data?.items ?? []) {
     const open = { at: step.occurredAt, entity: step.entity, entityId: step.entityId }
     if (step.name === 'page.view') {
-      steps.push({ ...open, action: t('insights.actionOpen'), ms: null })
+      steps.push({ ...open, action: t('insights.actionOpen') })
     } else if (step.name === 'page.leave') {
-      const ms = Number(step.props.visibleMs)
-      steps.push({ ...open, action: t('insights.actionLeave'), ms: Number.isFinite(ms) ? ms : null })
+      steps.push({ ...open, action: t('insights.actionLeave') })
     } else if (step.name === 'ui.click') {
       const target = typeof step.props.target === 'string' ? step.props.target : ''
-      if (target) steps.push({ ...open, action: target, ms: null })
+      if (target) steps.push({ ...open, action: target })
     }
   }
 
   if (steps.length === 0) return <p className="insight-empty">{t('insights.noTrail')}</p>
 
   return (
-    <table className="data-table">
+    <table className="data-table trail-table">
       <colgroup>
         <col style={{ width: '5.5rem' }} />
-        <col style={{ width: '9rem' }} />
+        <col style={{ width: '8rem' }} />
         <col />
-        <col style={{ width: '5rem' }} />
+        <col style={{ width: '15rem' }} />
       </colgroup>
       <thead>
         <tr>
           <th>{t('insights.at')}</th>
           <th>{t('insights.page')}</th>
+          <th>{t('insights.pageId')}</th>
           <th>{t('insights.action')}</th>
-          <th className="num">{t('insights.stayed')}</th>
         </tr>
       </thead>
       <tbody>
         {steps.map((step, index) => (
           <tr key={`${step.at}:${index}`}>
             <td className="mono">{clock(step.at, locale)}</td>
-            <td>
-              {step.entity}
-              {step.entityId ? <span className="mono"> · {step.entityId.slice(0, 8)}</span> : null}
-            </td>
+            <td className="trail-page">{step.entity}</td>
+            <td className="mono trail-id">{step.entityId}</td>
             <td className="mono">{step.action}</td>
-            <td className="num">{stay(step.ms)}</td>
           </tr>
         ))}
       </tbody>

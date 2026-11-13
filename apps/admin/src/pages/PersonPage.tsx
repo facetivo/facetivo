@@ -79,7 +79,6 @@ export function PersonPage({ actorId, name }: { actorId: string; name: string })
         <EmptyState title={t('insights.noEntities')} description={t('insights.noEntitiesHint')} />
       ) : (
         <>
-          <h2 className="insight-heading">{t('insights.spentOn')}</h2>
           <table className="data-table">
             <colgroup>
               <col />
@@ -112,7 +111,6 @@ export function PersonPage({ actorId, name }: { actorId: string; name: string })
         </>
       )}
 
-      <h2 className="insight-heading">{t('insights.sessionsOf')}</h2>
       {!maySeeSessions ? (
         <p className="insight-empty">{t('insights.sessionsDenied')}</p>
       ) : visits.isPending ? (
@@ -163,7 +161,7 @@ export function PersonPage({ actorId, name }: { actorId: string; name: string })
         open={Boolean(session)}
         onClose={() => setSession('')}
         title={`${t('insights.sequence')} · ${session.slice(0, 8)}`}
-        size="lg"
+        size="xl"
       >
         {session ? <SessionTrail sessionId={session} /> : null}
       </Modal>

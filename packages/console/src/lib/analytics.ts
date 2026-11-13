@@ -186,27 +186,17 @@ export function installPageTracking(): () => void {
     visibleSince = 0
   }
 
-  const onHide = () => {
-    if (document.visibilityState === 'hidden') {
-      leave()
-      void flush()
-    } else {
-      // Back from a background tab: the time away was not reading.
-      visibleSince = performance.now()
-    }
-  }
-
   const onLeave = () => {
     leave()
     void flush()
   }
 
-  // The first page is the shell's to announce, through `pageChanged`.
-  document.addEventListener('visibilitychange', onHide)
+  // The first page is the shell's to announce, through `pageChanged`. Switching windows is not a
+  // step: a page somebody left open on their second screen is still the page they are on, and
+  // "came back" has no moment of its own to report.
   window.addEventListener('pagehide', onLeave)
 
   return () => {
-    document.removeEventListener('visibilitychange', onHide)
     window.removeEventListener('pagehide', onLeave)
     leave()
     void flush()

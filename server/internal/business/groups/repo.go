@@ -53,7 +53,11 @@ func (r *Repo) ListGroups(ctx context.Context, p ListParams) (ListResult, error)
 		args = append(args, like, like)
 	}
 	if mine := strings.TrimSpace(p.Mine); mine != "" {
-		clauses = append(clauses, `EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = ?)`)
+		// The spaces this account may enter: the ones it joined, and the ones open to everyone.
+		// Reading is what "everyone" grants — writing still asks IsMember — but a space somebody may
+		// read and cannot reach is a space that exists only in the console.
+		clauses = append(clauses, `(g.everyone OR EXISTS (
+			SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = ?))`)
 		args = append(args, mine)
 	}
 	if len(clauses) > 0 {

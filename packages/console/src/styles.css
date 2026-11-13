@@ -2914,6 +2914,32 @@ select:focus-visible {
   width: 14rem;
 }
 
+/* Two tables, one above the other, with no heading to separate them: the gap is what says they are
+   two, and it has to be bigger than the gap between two rows. */
+.section > .data-table + .data-table {
+  margin-top: 1.75rem;
+}
+
+/* Two tables, one above the other, with no heading to separate them: the gap is what says they are
+   two, and it has to be bigger than the gap between two rows. */
+.section > .data-table + .data-table {
+  margin-top: 1.75rem;
+}
+
+/* A step of a visit is one line, and the id has a column of its own: a uuid that shares a cell with
+   a name is a uuid somebody has to pick out of a sentence. */
+.trail-page {
+  white-space: nowrap;
+}
+
+.trail-id {
+  overflow: hidden;
+  font-size: 0.75rem;
+  color: var(--cui-color-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .insight-back {
   align-self: flex-start;
   margin-bottom: 0.5rem;
