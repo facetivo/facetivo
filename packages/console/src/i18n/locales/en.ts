@@ -1136,13 +1136,10 @@ export const en = {
   'datasets.tabMeasures': "Measures",
   'datasets.tabAccess': "Access",
   'datasets.tabRelations': "Relations",
-  'datasets.openToJoin': "Any dataset may join this one",
-  'datasets.openToJoinHint':
-    "A dimension table, usually. It makes this dataset reachable without a relation naming each pair — one-sided: other datasets may read it, it gains no right to read them.",
-  'datasets.relationsHint':
-    "Only pairs declared here can be joined. A query that reads one dataset needs no relation; a chain needs one for each hop.",
+  'datasets.openToJoin': "Open to joins",
+  'datasets.relationsHint': "Only pairs declared here can be joined; a chain needs one per hop.",
   'datasets.relationsEmpty': "Not joined with anything yet.",
-  'datasets.relationsNeedSaved': "Save the dataset first — a relation is between two datasets, and this one has no id yet.",
+  'datasets.relationsNeedSaved': "Save the dataset before joining it to another.",
   'datasets.pickDataset': "Pick a dataset",
   'datasets.addRelation': "+ Add",
   'datasets.removeRelation': "Remove",

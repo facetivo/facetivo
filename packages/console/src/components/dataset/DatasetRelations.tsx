@@ -1,3 +1,4 @@
+import { Combobox } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
 import { api } from '@console/lib/api'
@@ -68,22 +69,19 @@ export function DatasetRelations({ datasetID, canWrite }: { datasetID: string; c
             </button>
           </span>
         ))}
-        <select
+        <Combobox
           className="dataset-relations-add"
           value=""
+          placeholder={t('datasets.addRelation')}
           aria-label={t('datasets.addRelation')}
           disabled={!canWrite || busy || options.length === 0}
-          onChange={(event) => {
-            const id = event.target.value
-            if (id) {
-              press('dataset.relation.add')
-              void run(() => api.relateDataset(datasetID, { dataset: id }))
-            }
+          options={options.map((one) => ({ value: one.id, label: one.name }))}
+          onChange={(id) => {
+            if (!id) return
+            press('dataset.relation.add')
+            void run(() => api.relateDataset(datasetID, { dataset: id }))
           }}
-        >
-          <option value="">{t('datasets.addRelation')}</option>
-          {options.map((one) => <option key={one.id} value={one.id}>{one.name}</option>)}
-        </select>
+        />
       </div>
     </div>
   )

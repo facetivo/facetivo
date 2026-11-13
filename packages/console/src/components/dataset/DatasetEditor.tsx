@@ -933,7 +933,6 @@ export function DatasetEditor({
                   />
                 </span>
               </div>
-              <p className="dataset-form-hint">{t('datasets.openToJoinHint')}</p>
               <div className="settings-row">
                 <span className="settings-label">{t('datasets.access')}</span>
                 <span className="settings-control">

@@ -5179,34 +5179,31 @@ select:focus-visible {
 }
 
 /* The add control is the other chip, so it sits in the same row and reads as one more of them. */
+/* Adding a relation is the same dashed affordance as adding anything else in this panel, and it
+   opens the kit's own list rather than the browser's: an OS menu in the middle of a designed panel
+   is a different product. */
 .dataset-relations-add {
+  /* Wide enough to tell `_uv_report_di` from `_cohort_di`: a picker whose options truncate at the
+     same prefix is a picker nobody can use. */
+  width: 17rem;
+  height: auto;
+  border: 0;
+  background: none;
+}
+
+.dataset-relations-add .combo-btn {
   height: 1.625rem;
-  padding: 0 0.5rem;
+  padding: 0 1.5rem 0 0.5rem;
   border: 1px dashed var(--cui-color-stroke-intense);
   border-radius: 0.3125rem;
   background: none;
-  appearance: none;
-  appearance: none;
-  color: var(--cui-color-text-muted);
   font-size: 0.8125rem;
-  cursor: pointer;
+  color: var(--cui-color-text-muted);
 }
 
-.dataset-relations-add:hover:not(:disabled) {
+.dataset-relations-add .combo-btn:hover:not(:disabled) {
   border-color: var(--cui-color-text-primary);
   color: var(--cui-color-text-primary);
-}
-
-
-.dataset-relations-add:hover:not(:disabled) {
-  border-color: var(--cui-color-text-primary);
-  color: var(--cui-color-text-primary);
-}
-
-
-/* The kit's buttons fill their grid track; here the track is the content's own width. */
-.dataset-relations-add .btn {
-  width: auto;
 }
 
 /* The kit's buttons fill their grid track; here the track is the content's own width. */
