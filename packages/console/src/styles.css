@@ -808,6 +808,30 @@ select:focus-visible {
   transition: border-color 150ms ease;
 }
 
+/* A paragraph of text needs a box that grows downward rather than a line that scrolls sideways. */
+.textarea {
+  width: 100%;
+  min-height: 5.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: var(--cui-radii-sm);
+  background: var(--cui-color-background-default);
+  color: var(--cui-color-text-default);
+  font-family: inherit;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.textarea::placeholder {
+  color: var(--cui-color-text-disabled);
+}
+
+.textarea:focus {
+  border-color: var(--cui-color-stroke-intense);
+  outline: none;
+}
+
 .input::placeholder {
   color: var(--cui-color-text-disabled);
 }

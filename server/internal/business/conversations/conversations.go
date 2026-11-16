@@ -88,9 +88,11 @@ func New(repo *Repo, providers *providers.Service,
 	return &Service{repo: repo, providers: providers, tools: tools, users: users}
 }
 
-// Spaces is the group question a thread asks before it is created in one.
+// Spaces is the group question a thread asks before it is created in one, and the section of the
+// prompt a space contributes to the threads answered inside it.
 type Spaces interface {
 	CanSee(ctx context.Context, groupID, userID string) (bool, error)
+	InstructionsOf(ctx context.Context, groupID string) (string, error)
 }
 
 // Agents is what a thread started from an agent needs: the agent itself, and whether this person
@@ -1161,27 +1163,54 @@ func maxOutputFor(item *domain.Provider, modelID string) int {
 	return 0
 }
 
-// withInstalled is the agent's instructions with whatever this conversation has installed appended.
+// withInstalled is the system message: sections, appended in the order that decides which one wins.
 //
-// A preset that fails to read contributes nothing rather than failing the turn: a prompt is not the
-// place to discover that somebody tidied up their space.
+//  1. the space — how this team works, said once for the space
+//  2. the agent — who is answering, and how
+//  3. the installed presets — what this thread is doing
+//
+// They are appended, not alternatives: an empty section contributes nothing and the rest still
+// stands. A later section is the more specific one and is expected to refine what came before, but
+// it cannot revoke anything the platform grants — the tool contract is not in this text at all.
+//
+// A section that fails to read contributes nothing rather than failing the turn: a prompt is not
+// the place to discover that somebody tidied up their space.
 func (s *Service) withInstalled(ctx context.Context,
 	conversation *domain.Conversation) string {
-	if s.presets == nil {
-		return conversation.SystemPrompt
+	space := ""
+	if conversation.GroupID != "" && s.spaces != nil {
+		if text, err := s.spaces.InstructionsOf(ctx, conversation.GroupID); err == nil {
+			space = text
+		}
 	}
-	assembly, err := s.repo.ConversationAssembly(ctx, conversation.ID)
-	if err != nil {
-		return conversation.SystemPrompt
+	installed := ""
+	if s.presets != nil {
+		if assembly, err := s.repo.ConversationAssembly(ctx, conversation.ID); err == nil {
+			if text, err := s.presets.Installed(ctx, assembly); err == nil {
+				installed = text
+			}
+		}
 	}
-	installed, err := s.presets.Installed(ctx, assembly)
-	if err != nil || strings.TrimSpace(installed) == "" {
-		return conversation.SystemPrompt
+	return assembleInstructions(space, conversation.SystemPrompt, installed)
+}
+
+// assembleInstructions is the order itself, in one place: the space, then the agent, then what this
+// thread installed. It takes the three texts rather than the services so that the order can be read
+// — and tested — without a database.
+func assembleInstructions(space, agent, installed string) string {
+	return joinSections([]string{space, agent, installed})
+}
+
+// joinSections is the whole assembly rule: drop what is empty, keep the order, separate with a blank
+// line. One function so that the order is stated once rather than remembered at each call.
+func joinSections(sections []string) string {
+	kept := make([]string, 0, len(sections))
+	for _, section := range sections {
+		if trimmed := strings.TrimSpace(section); trimmed != "" {
+			kept = append(kept, trimmed)
+		}
 	}
-	if strings.TrimSpace(conversation.SystemPrompt) == "" {
-		return installed
-	}
-	return strings.TrimSpace(conversation.SystemPrompt) + "\n\n" + installed
+	return strings.Join(kept, "\n\n")
 }
 
 // requestMessages is one stored conversation as a request carries it. Shared with compaction,

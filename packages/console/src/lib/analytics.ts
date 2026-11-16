@@ -25,6 +25,7 @@ export type UiTarget =
   | 'agent.create' | 'agent.update' | 'agent.run'
   | 'connector.create' | 'connector.delete' | 'connector.createAgent'
   | 'space.create' | 'member.invite'
+  | 'space.settings.save' | 'space.settings.trust'
 
 interface QueuedEvent {
   name: string

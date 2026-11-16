@@ -3,6 +3,7 @@ package groups
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/business/accounts"
@@ -38,8 +39,11 @@ type CreateInput struct {
 }
 
 type UpdateInput struct {
-	Name            *string `json:"name"`
-	Description     *string `json:"description"`
+	Name        *string `json:"name"`
+	Description *string `json:"description"`
+	// Instructions is the space's section of the prompt: what this team works by, said once for the
+	// space instead of in every thread.
+	Instructions    *string `json:"instructions"`
 	Everyone        *bool   `json:"everyone"`
 	ExpectedVersion int64   `json:"expectedVersion"`
 }
@@ -98,6 +102,13 @@ func (s *Service) Update(ctx context.Context, actor *domain.User, id string, in 
 	if err := s.assertCanManageGroup(ctx, actor, group, domain.PermGroupsUpdate); err != nil {
 		return nil, err
 	}
+	if in.Everyone != nil && *in.Everyone != group.Everyone {
+		// Opening a space to every account changes what everybody sees, so it is not the owner's
+		// decision: owning a space is about who is in it, not about who may read it.
+		if err := s.assertCanManageGroups(ctx, actor, domain.PermGroupsUpdate); err != nil {
+			return nil, htpxGroupEveryone()
+		}
+	}
 
 	fields := map[string]string{}
 	if in.Name != nil {
@@ -126,7 +137,7 @@ func (s *Service) Update(ctx context.Context, actor *domain.User, id string, in 
 		in.ExpectedVersion = current.Version
 	}
 
-	group, err = s.repo.UpdateGroup(ctx, id, in.Name, in.Description, in.Everyone, in.ExpectedVersion)
+	group, err = s.repo.UpdateGroup(ctx, id, in.Name, in.Description, in.Instructions, in.Everyone, in.ExpectedVersion)
 	if errors.Is(err, ErrGroupNameTaken) {
 		return nil, httpx.ValidationError(map[string]string{"name": "A group with this name already exists."})
 	}
@@ -170,11 +181,29 @@ func (s *Service) Delete(ctx context.Context, actor *domain.User, id string, exp
 }
 
 // MemberListResult is one page of a roster, and how many people are on it.
+// MemberRole is the membership row's other half: who, and what they may do in this space. A manager
+// adds the others and keeps the space's own description straight; a member is everybody else.
+const (
+	RoleManager = "manager"
+	RoleMember  = "member"
+)
+
+type MemberRole struct {
+	UserID string `json:"userId"`
+	Role   string `json:"role"`
+}
+
+// Member is a person and their standing in the space, in one row for the page that draws it.
+type Member struct {
+	domain.User
+	Role string `json:"role"`
+}
+
 type MemberListResult struct {
-	Items    []domain.User
-	Total    int
-	Page     int
-	PageSize int
+	Items    []Member `json:"items"`
+	Total    int      `json:"total"`
+	Page     int      `json:"page"`
+	PageSize int      `json:"pageSize"`
 }
 
 func (s *Service) Members(ctx context.Context, id string, page,
@@ -187,15 +216,27 @@ func (s *Service) Members(ctx context.Context, id string, page,
 	if err != nil {
 		return MemberListResult{}, err
 	}
-	ids, err := s.repo.GroupMemberIDsPage(ctx, id, page, pageSize)
+	roles, err := s.repo.GroupMembersPage(ctx, id, page, pageSize)
 	if err != nil {
 		return MemberListResult{}, err
+	}
+	ids := make([]string, 0, len(roles))
+	for _, one := range roles {
+		ids = append(ids, one.UserID)
 	}
 	users, err := s.users.Users(ctx, ids)
 	if err != nil {
 		return MemberListResult{}, err
 	}
-	return MemberListResult{Items: users, Total: total, Page: page, PageSize: pageSize}, nil
+	standing := make(map[string]string, len(roles))
+	for _, one := range roles {
+		standing[one.UserID] = one.Role
+	}
+	items := make([]Member, 0, len(users))
+	for _, user := range users {
+		items = append(items, Member{User: user, Role: standing[user.ID]})
+	}
+	return MemberListResult{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
 func (s *Service) AddMember(ctx context.Context, actor *domain.User, groupID, userID string) error {
@@ -219,6 +260,33 @@ func (s *Service) AddMember(ctx context.Context, actor *domain.User, groupID, us
 		return err
 	}
 	httpx.Logger(ctx).Info("group member added", "actor_id", actor.ID, "group_id", groupID, "user_id", userID)
+	return nil
+}
+
+// SetMemberRole is the space's own promotion: a manager makes another manager, or takes it back. It
+// is the only way a role other than "member" comes into being, and it never leaves the space's
+// administrators out of it — an owner who was made a manager still runs the space through what they
+// made.
+func (s *Service) SetMemberRole(ctx context.Context, actor *domain.User,
+	groupID, userID, role string) error {
+	group, err := s.Get(ctx, groupID)
+	if err != nil {
+		return err
+	}
+	if err := s.assertCanManageGroup(ctx, actor, group, domain.PermGroupsMembers); err != nil {
+		return err
+	}
+	if role != RoleManager && role != RoleMember {
+		return httpx.ValidationError(map[string]string{"role": "A member is a manager or a member."})
+	}
+	if err := s.repo.SetGroupMemberRole(ctx, groupID, userID, role); err != nil {
+		if errors.Is(err, platformdb.ErrNotFound) {
+			return httpx.ErrNotFound
+		}
+		return err
+	}
+	httpx.Logger(ctx).Info("group member role set", "actor_id", actor.ID,
+		"group_id", groupID, "user_id", userID, "role", role)
 	return nil
 }
 
@@ -252,7 +320,21 @@ func (s *Service) assertCanManageGroup(ctx context.Context, actor *domain.User,
 	if group.CreatedBy != "" && group.CreatedBy == actor.ID {
 		return nil
 	}
+	// A space can have more than one person running it: the row says so, and that row is the answer.
+	role, err := s.repo.GroupRole(ctx, group.ID, actor.ID)
+	if err != nil {
+		return err
+	}
+	if role == RoleManager {
+		return nil
+	}
 	return s.assertCanManageGroups(ctx, actor, permission)
+}
+
+// htpxGroupEveryone is the refusal a non-administrator gets for the one field they may not touch.
+func htpxGroupEveryone() error {
+	return httpx.NewError(http.StatusForbidden, "forbidden",
+		"Only an administrator decides whether a space is open to every account.")
 }
 
 func validateGroupName(raw string) (string, map[string]string) {
@@ -266,8 +348,23 @@ func validateGroupName(raw string) (string, map[string]string) {
 	return name, nil
 }
 
+// InstructionsOf is the section of the prompt this space contributes: what the team works by. Empty
+// is the normal answer, and a space that cannot be read contributes nothing rather than failing a
+// turn.
+func (s *Service) InstructionsOf(ctx context.Context, groupID string) (string, error) {
+	group, err := s.repo.GetGroup(ctx, groupID)
+	if errors.Is(err, platformdb.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return group.Instructions, nil
+}
+
 // IsMember is the membership question other modules ask, answered by the module that owns the
 // table rather than by each caller.
+
 // GroupsOf is the one question every grant check asks first: which spaces does this account act as.
 // A membership row says yes; so does a space open to everyone, which is what that flag means. It is
 // answered here rather than inside each grant query so that there is one answer to disagree with.

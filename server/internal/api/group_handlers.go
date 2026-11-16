@@ -98,9 +98,26 @@ func (a *API) handleListGroupMembers(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, userListResponse{
+	httpx.JSON(w, http.StatusOK, groups.MemberListResult{
 		Items: result.Items, Total: result.Total, Page: result.Page, PageSize: result.PageSize,
 	})
+}
+
+// handleSetGroupMemberRole is the space promoting one of its own to manager, or taking it back.
+func (a *API) handleSetGroupMemberRole(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Role string `json:"role"`
+	}
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	if err := a.groups.SetMemberRole(r.Context(), actorFrom(r.Context()),
+		r.PathValue("groupID"), r.PathValue("userID"), body.Role); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.NoContent(w)
 }
 
 func (a *API) handleAddGroupMember(w http.ResponseWriter, r *http.Request) {

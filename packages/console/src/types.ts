@@ -88,6 +88,8 @@ export interface Group {
   createdBy?: string
   /** Whether any account holder may see this group, besides its members. It adds no members. */
   everyone: boolean
+  /** What this space works by, said once for the space: a section of every thread's prompt. */
+  instructions: string
   memberCount: number
   createdAt: string
   updatedAt: string
@@ -108,10 +110,18 @@ export interface CreateGroupPayload {
   everyone?: boolean
 }
 
+/** What a member may do in the space. Managers run it; members work in it. */
+export type GroupMemberRole = 'manager' | 'member'
+
+export interface GroupMember extends User {
+  role: GroupMemberRole
+}
+
 export interface UpdateGroupPayload {
   name?: string
   description?: string
   everyone?: boolean
+  instructions?: string
   expectedVersion: number
 }
 

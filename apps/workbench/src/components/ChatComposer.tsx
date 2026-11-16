@@ -4,11 +4,11 @@ import RichComposer, { type RichComposerHandle } from './RichComposer'
 import ImageLightbox from './ImageLightbox'
 import { CloseIcon, SendIcon, StopIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import type { ChatContext, PendingQuestion, Preset, ReasoningEffort } from '@console/types'
+import type { Agent, ChatContext, PendingQuestion, Preset, ReasoningEffort } from '@console/types'
 import ContextRing from './ContextRing'
 import MemoryMenu from './MemoryMenu'
 import { PresetCommands } from './presets/PresetCommands'
-import { ModelPicker, type ModelChoice } from '../pages/chat/ChatControls'
+import { AgentPicker, ModelPicker, type ModelChoice } from '../pages/chat/ChatControls'
 
 export interface StagedPreset {
   action: 'install' | 'drop'
@@ -23,6 +23,7 @@ export default function ChatComposer({
   onDraft, inputRef, pending, busy, inFlight, running, stopping, cancelRequested,
   commands, onCommand, installed, onDropPreset, staged, onUnstage, onOpenMemory,
   context, choices, current, fallbackLabel, contextWindow, effort, pickerDisabled, onPickModel, onSubmit,
+  agents, agent, onPickAgent,
   hasConversation, onAddImages, richRef, draft,
 }: {
   onDraft: (value: string) => void
@@ -51,6 +52,10 @@ export default function ChatComposer({
   effort: ReasoningEffort
   pickerDisabled: boolean
   onPickModel: (choice: ModelChoice, contextWindow: number, effort: ReasoningEffort) => void
+  /** Which agent a new thread starts from. Absent once a thread exists: its agent is copied in. */
+  agents?: Agent[]
+  agent?: Agent | null
+  onPickAgent?: (agent: Agent | null) => void
   onSubmit: () => void
   hasConversation: boolean
   onAddImages: (files: File[]) => void
@@ -120,12 +125,15 @@ export default function ChatComposer({
         </div>
         <div className="wb-composer-actions">
           <ContextRing context={context} />
-          <ModelPicker choices={choices} current={current} fallbackLabel={fallbackLabel}
+          {agents?.length ? <AgentPicker agents={agents} current={agent ?? null}
+            disabled={pickerDisabled} onPick={(next) => onPickAgent?.(next)} /> : null}
+          {/* An agent brings its own model, so the picker would be a choice that does nothing. */}
+          {agent ? null : <ModelPicker choices={choices} current={current} fallbackLabel={fallbackLabel}
             contextWindow={contextWindow} effort={effort}
             disabled={pickerDisabled}
-            onPick={onPickModel} />
+            onPick={onPickModel} />}
           {running ? <ComposerPrimitive.Cancel className="wb-send wb-send-stop" disabled={stopping || cancelRequested} aria-label={t('workbench.stop')}><StopIcon size={16} /></ComposerPrimitive.Cancel>
-            : <ComposerPrimitive.Send className="wb-send" disabled={!current || busy} aria-label={t('workbench.send')}><SendIcon size={16} /></ComposerPrimitive.Send>}
+            : <ComposerPrimitive.Send className="wb-send" disabled={(!current && !agent) || busy} aria-label={t('workbench.send')}><SendIcon size={16} /></ComposerPrimitive.Send>}
         </div>
       </div>
     </ComposerPrimitive.Root>

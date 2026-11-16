@@ -238,3 +238,23 @@ func TestACompleteExchangeIsSent(t *testing.T) {
 		t.Fatalf("a complete exchange was altered: calls=%d results=%d", calls, results)
 	}
 }
+
+// The system message is sections appended in one order: the space says how the team works, the agent
+// says who is answering, the installed playbooks say what this thread is doing. Empty ones vanish and
+// the rest still stands — a space with nothing to say does not silence the agent.
+func TestInstructionSectionsAreAppendedInOrder(t *testing.T) {
+	got := assembleInstructions("space rules", "agent role", "playbook")
+	if want := "space rules\n\nagent role\n\nplaybook"; got != want {
+		t.Errorf("assembly = %q, want %q", got, want)
+	}
+	if got := assembleInstructions("  ", "agent role", ""); got != "agent role" {
+		t.Errorf("empty sections were not dropped: %q", got)
+	}
+	if got := assembleInstructions("", "", ""); got != "" {
+		t.Errorf("three empty sections produced %q", got)
+	}
+	// Whitespace inside a section survives; only the edges are trimmed.
+	if got := assembleInstructions("", "first\n  indented", ""); got != "first\n  indented" {
+		t.Errorf("indentation was trimmed: %q", got)
+	}
+}

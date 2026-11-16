@@ -20,7 +20,7 @@ type Repo struct {
 
 func NewRepo(pool *sql.DB) *Repo { return &Repo{db: platformdb.Fenced(pool)} }
 
-const groupColumns = `g.id, g.name, g.description, g.everyone, COALESCE(g.created_by::text, ''),
+const groupColumns = `g.id, g.name, g.description, g.everyone, g.instructions, COALESCE(g.created_by::text, ''),
 	g.version, g.created_at, g.updated_at,
 	(SELECT COUNT(1) FROM group_members m JOIN users u ON u.id = m.user_id
 	  WHERE m.group_id = g.id AND u.deleted_at IS NULL)`
@@ -150,17 +150,18 @@ func (r *Repo) CreateGroup(ctx context.Context, name, description string, everyo
 
 // UpdateGroup bumps the version so two admins editing the same group cannot
 // silently overwrite each other.
-func (r *Repo) UpdateGroup(ctx context.Context, id string, name, description *string, everyone *bool, expectedVersion int64) (*domain.Group, error) {
+func (r *Repo) UpdateGroup(ctx context.Context, id string, name, description, instructions *string, everyone *bool, expectedVersion int64) (*domain.Group, error) {
 	result, err := r.db.ExecContext(ctx, `
 		UPDATE groups SET
 			name        = COALESCE($1, name),
 			description = COALESCE($2, description),
 			everyone    = COALESCE($3::boolean, everyone),
+			instructions = COALESCE($4, instructions),
 			version     = version + 1,
-			updated_at  = $4
-		WHERE id = $5 AND version = $6`,
+			updated_at  = $5
+		WHERE id = $6 AND version = $7`,
 		platformdb.NullableString(name, strings.TrimSpace), platformdb.NullableString(description, strings.TrimSpace),
-		platformdb.NullableBool(everyone),
+		platformdb.NullableBool(everyone), platformdb.NullableString(instructions, strings.TrimSpace),
 		time.Now().UTC(), id, expectedVersion)
 	if err != nil {
 		if platformdb.UniqueConstraint(err) == "groups_name_lower_uniq" {
@@ -262,10 +263,12 @@ func (r *Repo) ListGroupMemberIDs(ctx context.Context, groupID string) ([]string
 
 // GroupMemberIDsPage is one page of the names above, in the same order: a roster is read by name,
 // so the page is cut after the sort rather than before it.
-func (r *Repo) GroupMemberIDsPage(ctx context.Context, groupID string, page,
-	pageSize int) ([]string, error) {
+// GroupMembersPage is who is in the space, with what they may do in it. The role travels on the row
+// rather than being derived from the creator column: a space can have two people who run it.
+func (r *Repo) GroupMembersPage(ctx context.Context, groupID string, page,
+	pageSize int) ([]MemberRole, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT users.id
+		SELECT users.id, m.role
 		FROM users
 		JOIN group_members m ON m.user_id = users.id AND m.group_id = $1
 		WHERE users.deleted_at IS NULL
@@ -276,15 +279,47 @@ func (r *Repo) GroupMemberIDsPage(ctx context.Context, groupID string, page,
 	}
 	defer rows.Close()
 
-	ids := make([]string, 0, pageSize)
+	members := make([]MemberRole, 0, pageSize)
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var member MemberRole
+		if err := rows.Scan(&member.UserID, &member.Role); err != nil {
 			return nil, err
 		}
-		ids = append(ids, id)
+		members = append(members, member)
 	}
-	return ids, rows.Err()
+	return members, rows.Err()
+}
+
+// GroupRole is what this person may do in this space, or empty when they are not in it.
+func (r *Repo) GroupRole(ctx context.Context, groupID, userID string) (string, error) {
+	var role string
+	err := r.db.QueryRowContext(ctx,
+		`SELECT role FROM group_members WHERE group_id = $1 AND user_id = $2`, groupID, userID).Scan(&role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read group role: %w", err)
+	}
+	return role, nil
+}
+
+// SetGroupMemberRole changes what an existing member may do. It adds nobody: a role for somebody who
+// is not in the space is a role with nothing behind it.
+func (r *Repo) SetGroupMemberRole(ctx context.Context, groupID, userID, role string) error {
+	result, err := r.db.ExecContext(ctx,
+		`UPDATE group_members SET role = $3 WHERE group_id = $1 AND user_id = $2`, groupID, userID, role)
+	if err != nil {
+		return fmt.Errorf("set group member role: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return platformdb.ErrNotFound
+	}
+	return nil
 }
 
 func (r *Repo) AddGroupMember(ctx context.Context, groupID, userID string) error {
@@ -318,8 +353,8 @@ func (r *Repo) RemoveGroupMember(ctx context.Context, groupID, userID string) er
 
 func scanGroup(row scanner) (*domain.Group, error) {
 	var group domain.Group
-	err := row.Scan(&group.ID, &group.Name, &group.Description, &group.Everyone, &group.CreatedBy, &group.Version,
-		&group.CreatedAt, &group.UpdatedAt, &group.MemberCount)
+	err := row.Scan(&group.ID, &group.Name, &group.Description, &group.Everyone, &group.Instructions,
+		&group.CreatedBy, &group.Version, &group.CreatedAt, &group.UpdatedAt, &group.MemberCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, platformdb.ErrNotFound
 	}

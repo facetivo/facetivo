@@ -6,6 +6,7 @@ import { AssistantRuntimeProvider, SelectionToolbarPrimitive, SuggestionPrimitiv
 import { IconButton, Spinner } from '@console/components/ui'
 import { ChevronDownIcon, PanelRightIcon, PlusIcon, RobotIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
+import type { Agent } from '@console/types'
 import { press } from '@console/lib/analytics'
 import { localizedList } from '@console/lib/text'
 import { ApiError, api } from '@console/lib/api'
@@ -96,6 +97,11 @@ function ConversationPage({ scope, activeId, store, state }: {
   })
   const threads = conversations.data?.pages.flatMap((page) => page.items) ?? []
   const providers = useQuery({ queryKey: ['providers'], queryFn: () => api.listProviders({ pageSize: 100 }) })
+  // The agents this space offers as a way to start a thread. Read once per space, not per keystroke.
+  const agentChoices = useQuery({
+    queryKey: ['agents', 'chat', homeKey],
+    queryFn: () => api.listAgents({ home: homeKey || undefined, pageSize: 50 }),
+  })
   const choices = useMemo<ModelChoice[]>(() => (providers.data?.items ?? []).filter((provider) => provider.enabled)
     .flatMap((provider) =>
       provider.models
@@ -103,6 +109,9 @@ function ConversationPage({ scope, activeId, store, state }: {
         .map((model) => ({ providerId: provider.id, providerName: provider.name, model })),
     ), [providers.data])
   const [draftModel, setDraftModel] = useState<ModelChoice | null>(null)
+  // Which agent a new thread starts from. Kept here rather than in the composer: it decides how the
+  // conversation is created, and the composer only shows the choice.
+  const [pickedAgent, setPickedAgent] = useState<Agent | null>(null)
   const [draftContext, setDraftContext] = useState(0)
   const [draftEffort, setDraftEffort] = useState<ReasoningEffort>('')
   const current = active ? choices.find((choice) => choice.providerId === active.providerId && choice.model.id === active.modelId) ?? null : draftModel
@@ -231,20 +240,24 @@ function ConversationPage({ scope, activeId, store, state }: {
 
   const send = async (content: string) => {
     const text = content.trim()
+    // An agent brings its own model, so a thread started from one needs no model picked by hand.
     if (!text || inFlight || state.submission || (activeId && (!snapshot || state.connection !== 'connected')) || !store.acquire()) return
     let id = activeId
     press('chat.send')
     setDraft('')
     try {
       if (await stageCommand(text)) return
-      if (!activeId && !current) throw new Error(t('workbench.noModels'))
+      if (!activeId && !current && !pickedAgent) throw new Error(t('workbench.noModels'))
       const clientMessageId = newID()
       store.dispatch({ type: 'optimistic', message: makeOptimistic(id ?? '', clientMessageId, text) })
       if (!id) {
-        const result = await api.createConversation({
-          groupId: homeKey, providerId: current!.providerId, modelId: current!.model.id,
-          contextWindow: draftContext, reasoningEffort: draftEffort,
-        })
+        const result = await api.createConversation(pickedAgent
+          ? { groupId: homeKey, agentId: pickedAgent.id, providerId: pickedAgent.providerId,
+              modelId: pickedAgent.modelId, contextWindow: pickedAgent.contextWindow,
+              reasoningEffort: pickedAgent.reasoningEffort }
+          : { groupId: homeKey, providerId: current!.providerId, modelId: current!.model.id,
+              contextWindow: draftContext, reasoningEffort: draftEffort })
+        if (mounted.current) setPickedAgent(null)
         id = result.conversation.id
         const snapshot = await api.conversationSnapshot(id)
         getConversationStore(scope, id).dispatch({ type: 'snapshot', snapshot })
@@ -383,6 +396,8 @@ function ConversationPage({ scope, activeId, store, state }: {
     staged={staged} onUnstage={(preset) => setStaged((previous) => previous.filter((one) => one !== preset))}
     onOpenMemory={(scope) => { setScratchScope(scope); setScratchOpen(true) }}
     onAddImages={(files) => void addImages(files)}
+    agents={activeId ? undefined : agentChoices.data?.items} agent={pickedAgent}
+    onPickAgent={(next) => setPickedAgent(next)}
     context={snapshot?.context} choices={choices} current={current} fallbackLabel={active?.modelId}
     contextWindow={active?.contextWindow ?? draftContext} effort={active?.reasoningEffort ?? draftEffort}
     pickerDisabled={state.busy || inFlight || Boolean(state.submission) || Boolean(activeId && !snapshot)}

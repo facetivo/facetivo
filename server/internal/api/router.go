@@ -314,6 +314,7 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("DELETE /api/groups/{groupID}", a.requireAuth(a.handleDeleteGroup))
 	mux.Handle("GET /api/groups/{groupID}/members", a.requireAuth(a.handleListGroupMembers))
 	mux.Handle("POST /api/groups/{groupID}/members", a.requireAuth(a.handleAddGroupMember))
+	mux.Handle("PATCH /api/groups/{groupID}/members/{userID}", a.requireAuth(a.handleSetGroupMemberRole))
 	mux.Handle("DELETE /api/groups/{groupID}/members/{userID}", a.requireAuth(a.handleRemoveGroupMember))
 }
 

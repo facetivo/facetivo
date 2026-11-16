@@ -2,12 +2,79 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import type { PendingQuestion, ProviderModel, ReasoningEffort } from '@console/types'
+import type { Agent, PendingQuestion, ProviderModel, ReasoningEffort } from '@console/types'
 
 export interface ModelChoice {
   providerId: string
   providerName: string
   model: ProviderModel
+}
+
+// Which agent a new thread starts from, or none. Only the first message has to say: the choice is
+// copied into the conversation at creation, so a later edit to the agent never changes this thread.
+export function AgentPicker({ agents, current, disabled, onPick }: {
+  agents: Agent[]
+  current: Agent | null
+  disabled: boolean
+  onPick: (agent: Agent | null) => void
+}) {
+  const { t, locale } = useI18n()
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [anchor, setAnchor] = useState<{ bottom: number; right: number } | null>(null)
+  useEffect(() => {
+    if (!open) return
+    const place = () => {
+      const rect = trigger.current?.getBoundingClientRect()
+      if (rect) setAnchor({ bottom: window.innerHeight - rect.top + 6, right: Math.max(8, window.innerWidth - rect.right) })
+    }
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    place()
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('keydown', close)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('keydown', close)
+    }
+  }, [open])
+  if (!agents.length) return null
+  const label = current ? localized(current.name, current.defaultLocale, locale) : t('workbench.defaultAgent')
+  return <div className="wb-picker">
+    <button type="button" ref={trigger} className="wb-picker-trigger" disabled={disabled}
+      aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <span className="wb-picker-label">{label}</span>
+      <ChevronDownIcon size={14} />
+    </button>
+    {open && anchor ? createPortal(<>
+      <div className="wb-popover-scrim" onClick={() => setOpen(false)} />
+      <div className="wb-popover" style={anchor} role="dialog" aria-label={t('workbench.agent')}>
+        <div className="wb-popover-group">
+          <button type="button" className="wb-popover-row" disabled={disabled}
+            onClick={() => { onPick(null); setOpen(false) }}>
+            <span className="wb-popover-row-text">
+              <span className="wb-popover-row-title">{t('workbench.defaultAgent')}</span>
+              <span className="wb-popover-row-meta">{t('workbench.defaultAgentHint')}</span>
+            </span>
+            {current ? null : <CheckIcon size={14} />}
+          </button>
+          {agents.map((agent) => <button type="button" key={agent.id} className="wb-popover-row" disabled={disabled}
+            onClick={() => { onPick(agent); setOpen(false) }}>
+            <span className="wb-popover-row-text">
+              <span className="wb-popover-row-title">{localized(agent.name, agent.defaultLocale, locale)}</span>
+              <span className="wb-popover-row-meta">{localized(agent.description, agent.defaultLocale, locale)}</span>
+            </span>
+            {current?.id === agent.id ? <CheckIcon size={14} /> : null}
+          </button>)}
+        </div>
+      </div>
+    </>, document.body) : null}
+  </div>
+}
+
+function localized(text: Record<string, string>, fallback: string, locale: string): string {
+  return text[locale] || text[fallback] || Object.values(text)[0] || ''
 }
 
 export function ModelPicker({ choices, current, fallbackLabel, contextWindow, effort, disabled, onPick }: {

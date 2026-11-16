@@ -67,6 +67,8 @@ import type {
   ToolInfo,
   UpdateDataSourcePayload,
   UpdateGroupPayload,
+  GroupMemberRole,
+  GroupMember,
   UpdateProviderPayload,
   UpdateRolePayload,
   UpdateUserPayload,
@@ -983,7 +985,13 @@ export const api = {
     request<void>(`/groups/${id}${toQuery({ version })}`, { method: 'DELETE' }),
 
   groupMembers: (id: string, query?: { page?: number; pageSize?: number }) =>
-    request<Paginated<User>>(`/groups/${id}/members${toQuery(query)}`),
+    request<Paginated<GroupMember>>(`/groups/${id}/members${toQuery(query)}`),
+
+  setGroupMemberRole: (id: string, userId: string, role: GroupMemberRole) =>
+    request<void>(`/groups/${id}/members/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role }),
+    }),
 
   addGroupMember: (id: string, userId: string) =>
     request<void>(`/groups/${id}/members`, {

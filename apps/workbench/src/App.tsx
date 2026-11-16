@@ -11,7 +11,7 @@ import { DashboardPage } from './pages/dashboards/DashboardPage'
 import { ExplorePage } from './pages/dashboards/ExplorePage'
 import { AgentsPage } from './pages/agents/AgentsPage'
 import { AgentEntry } from './pages/agents/AgentEntry'
-import { MembersPage } from './pages/members/MembersPage'
+import { SpaceSettingsPage } from './pages/space/SpaceSettingsPage'
 import { ConnectorsPage } from './pages/connectors/ConnectorsPage'
 import { LegacyRedirect, SpaceHome, SpaceProvider, rememberedSpace, useSpace } from './state/space'
 
@@ -28,6 +28,12 @@ function PersonalConnectorsPage() {
   return space.personal
     ? <ConnectorsPage />
     : <Navigate to={`/s/me/connectors${connectorId ? `/${encodeURIComponent(connectorId)}` : ''}`} replace />
+}
+
+// An address somebody bookmarked before the roster moved. It lands where the roster lives now.
+function MembersRedirect() {
+  const space = useSpace()
+  return <Navigate to={space.href('/settings')} replace />
 }
 
 export function App() {
@@ -74,8 +80,11 @@ export function App() {
           {/* A preset is edited where the list points at: `presets/:key`. */}
           <Route path="presets" element={<PresetsPage />} />
           <Route path="presets/:key" element={<PresetsPage />} />
-          {/* Who else is in this space. A person's own space has no members. */}
-          <Route path="members" element={<MembersPage />} />
+          {/* The roster moved onto the space's own page; this keeps an old link working. */}
+          <Route path="members" element={<MembersRedirect />} />
+          {/* What this space is, and what it prefers. Personal spaces have no roster and are still
+              a place with a preference, so the page is not group-only. */}
+          <Route path="settings" element={<SpaceSettingsPage />} />
           {/* An agent is the same page in three states: the list, a blank editor, one editor. */}
           <Route path="agents" element={<AgentsPage />} />
           {/* `agents/new` is a value of the same parameter, not a route of its own: an address
