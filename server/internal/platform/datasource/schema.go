@@ -139,3 +139,65 @@ func splitTable(name string) (schema, table string) {
 	}
 	return "", name
 }
+
+// DefinitionStatement is what to ask an engine for a table's own definition: keys, partitions,
+// distribution, indexes — the facts about how the rows are stored, which a column list cannot carry
+// and a question author cannot infer from names and types.
+//
+// It reads, it never writes: the statement is the engine's own "describe yourself", and the caller
+// runs it as a query like any other. It is a statement rather than a model of one because each
+// engine already knows how to describe itself, and a structured copy would have to be kept in step
+// with every engine's idea of what a key is.
+func DefinitionStatement(engine Engine, database, table string) (string, error) {
+	if !engine.Valid() {
+		return "", fmt.Errorf("no dialect named %q", engine)
+	}
+	name := strings.TrimSpace(table)
+	if name == "" {
+		return "", fmt.Errorf("a table is required")
+	}
+	if !tableName.MatchString(name) {
+		return "", fmt.Errorf("%q is not a table name this platform will look up", name)
+	}
+	found, bare := splitTable(name)
+	if found == "" {
+		found = strings.TrimSpace(database)
+	}
+
+	switch engine {
+	case MySQL, StarRocks, Doris, ClickHouse:
+		if found == "" {
+			return "SHOW CREATE TABLE " + identifier(engine, bare), nil
+		}
+		return "SHOW CREATE TABLE " + identifier(engine, found) + "." + identifier(engine, bare), nil
+
+	default: // PostgreSQL: no SHOW CREATE TABLE, but the catalogue answers the same questions
+		schema := found
+		if schema == "" {
+			schema = "public"
+		}
+		return fmt.Sprintf(`SELECT 'column' AS kind, a.attname AS name,
+				format_type(a.atttypid, a.atttypmod) AS detail
+			FROM pg_attribute a
+			JOIN pg_class c ON c.oid = a.attrelid
+			JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = %[1]s AND c.relname = %[2]s AND a.attnum > 0 AND NOT a.attisdropped
+			UNION ALL
+			SELECT 'index', i.relname, pg_get_indexdef(x.indexrelid)
+			FROM pg_index x
+			JOIN pg_class i ON i.oid = x.indexrelid
+			JOIN pg_class c ON c.oid = x.indrelid
+			JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = %[1]s AND c.relname = %[2]s
+			ORDER BY kind, name`, quote(schema), quote(bare)), nil
+	}
+}
+
+// identifier quotes a name for the engine to read as a name. The name was checked against tableName
+// first, so there is nothing in it but letters, digits and the three separators.
+func identifier(engine Engine, name string) string {
+	if engine == PostgreSQL {
+		return `"` + name + `"`
+	}
+	return "`" + name + "`"
+}

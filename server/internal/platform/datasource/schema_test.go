@@ -156,3 +156,48 @@ func TestAnUnknownDialectIsRefused(t *testing.T) {
 		t.Fatal("an unknown dialect was accepted")
 	}
 }
+
+// A question author cannot see a table, and the engine already knows how to describe one. What the
+// platform needs to know is only which sentence to ask.
+func TestDefinitionStatementNamesTheTableTheWayEachEngineReadsIt(t *testing.T) {
+	cases := []struct {
+		engine   Engine
+		database string
+		table    string
+		want     string
+	}{
+		{StarRocks, "facetivo_demo", "dws_tag_bitmap", "SHOW CREATE TABLE `facetivo_demo`.`dws_tag_bitmap`"},
+		{StarRocks, "", "dws_tag_bitmap", "SHOW CREATE TABLE `dws_tag_bitmap`"},
+		{MySQL, "", "dws_tag_bitmap", "SHOW CREATE TABLE `dws_tag_bitmap`"},
+		{Doris, "demo", "bits", "SHOW CREATE TABLE `demo`.`bits`"},
+		{ClickHouse, "demo", "bits", "SHOW CREATE TABLE `demo`.`bits`"},
+	}
+	for _, one := range cases {
+		got, err := DefinitionStatement(one.engine, one.database, one.table)
+		if err != nil {
+			t.Fatalf("%s: %v", one.engine, err)
+		}
+		if got != one.want {
+			t.Errorf("%s = %q, want %q", one.engine, got, one.want)
+		}
+	}
+
+	// Postgres has no such statement; the catalogue answers the same two questions — the columns and
+	// what is indexed on them.
+	got, err := DefinitionStatement(PostgreSQL, "analytics", "orders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, wanted := range []string{"format_type(", "pg_get_indexdef(", "'analytics'", "'orders'"} {
+		if !strings.Contains(got, wanted) {
+			t.Errorf("postgres ddl is missing %s: %s", wanted, got)
+		}
+	}
+
+	if _, err := DefinitionStatement(StarRocks, "", "orders; drop table users"); err == nil {
+		t.Error("a name that is not a table name was accepted")
+	}
+	if _, err := DefinitionStatement(StarRocks, "", ""); err == nil {
+		t.Error("an empty table was accepted")
+	}
+}

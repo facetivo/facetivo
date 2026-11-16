@@ -55,6 +55,19 @@ func (h *Handler) DatasetShape(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"dataset": shape})
 }
 
+// DatasetReference is what a dataset points at: for a table, its own definition; for a statement, the
+// tables it reads. Read-only, and it grants nothing: it answers why one statement over the same table
+// reads less than another.
+func (h *Handler) DatasetReference(w http.ResponseWriter, r *http.Request) {
+	result, err := h.datasets.Reference(r.Context(), httpx.Actor(r.Context()), r.PathValue("slug"), "",
+		r.URL.Query().Get("table"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"reference": result})
+}
+
 func (h *Handler) CreateDataset(w http.ResponseWriter, r *http.Request) {
 	var body DatasetInput
 	if err := httpx.DecodeJSON(r, &body); err != nil {

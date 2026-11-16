@@ -21,9 +21,12 @@ import (
 )
 
 // The dataset tools are the semantic layer's only door from a conversation, so three things have to
-// hold: the right three are offered, none of them is offered before its arguments have been read,
+// hold: the right ones are offered, none of them is offered before its arguments have been read,
 // and what the ask tool's schema says a question may contain is the same vocabulary the resolver
 // accepts. The last one is the one that would rot silently.
+//
+// `dataset_reference` sits beside `dataset_describe`: one says what may be asked, the other what
+// the rows are stored as, and neither grants anything.
 
 func datasetTools(t *testing.T) []tooling.Tool {
 	t.Helper()
@@ -31,11 +34,11 @@ func datasetTools(t *testing.T) []tooling.Tool {
 }
 
 func TestDatasetToolsAreTheThreeSteps(t *testing.T) {
-	names := make([]string, 0, 3)
+	names := make([]string, 0, 4)
 	for _, tool := range datasetTools(t) {
 		names = append(names, tool.Name())
 	}
-	if got := strings.Join(names, ","); got != "dataset_list,dataset_describe,dataset_ask" {
+	if got := strings.Join(names, ","); got != "dataset_list,dataset_describe,dataset_reference,dataset_ask" {
 		t.Errorf("tools = %s", got)
 	}
 }

@@ -234,6 +234,7 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	// A drawing reads this: a panel names a dataset by slug, and the names over its columns come
 	// from here rather than from the answer, which only carries the keys.
 	mux.Handle("GET /api/datasets/{slug}/shape", a.requireAuth(a.dataHandler.DatasetShape))
+	mux.Handle("GET /api/datasets/{slug}/reference", a.requireAuth(a.dataHandler.DatasetReference))
 	mux.Handle("GET /api/datasets/{datasetID}", a.requireAuth(a.dataHandler.GetDataset))
 	mux.Handle("PATCH /api/datasets/{datasetID}", a.requireAuth(a.dataHandler.UpdateDataset))
 	mux.Handle("DELETE /api/datasets/{datasetID}", a.requireAuth(a.dataHandler.DeleteDataset))

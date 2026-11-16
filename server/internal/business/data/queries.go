@@ -29,13 +29,17 @@ const (
 	queryRows = 200000
 	// shapeRows bounds a look at the shape of a database: one row per table, or one row per column.
 	// Past it the answer would be partial, so the three readers below refuse rather than truncate.
-	shapeRows    = 20000
-	queryTimeout = 5 * time.Minute
+	shapeRows = 20000
+	// definitionRows bounds a catalogue look at one table: its columns and its indexes, not its data.
+	definitionRows = 2000
+	queryTimeout   = 5 * time.Minute
 	// Where a statement came from. `agent` for a tool call, `user` for the workbench, and
 	// `schema` for a look at the shape rather than at the data — one of these is not a question
 	// about rows, and a history that mixes them is harder to read.
 	sourceSchema = "schema"
-	sourceUser   = "user"
+	// sourceDefinition is a look at how a table is stored rather than at what it holds.
+	sourceDefinition = "definition"
+	sourceUser       = "user"
 )
 
 // Query runs and records raw SQL; connect checks management capabilities and grants first.
@@ -170,6 +174,22 @@ func (s *SourceService) Schema(ctx context.Context, actor *domain.User, conversa
 			"this table has more than "+strconv.Itoa(shapeRows)+" columns; point the dataset at a narrower one.")
 	}
 	return result, nil
+}
+
+// TableDefinition reads how the source stores one table: its keys, its partitions, how it is
+// distributed, what it indexes. Nothing here is a permission — it answers "how does this read
+// cheaply", which is a different question from "what may I ask of it".
+func (s *SourceService) TableDefinition(ctx context.Context, actor *domain.User, slug, table string) (*domain.QueryResult, error) {
+	item, db, err := s.connect(ctx, actor, slug)
+	if err != nil {
+		return nil, err
+	}
+	statement, err := datasource.DefinitionStatement(datasource.Engine(item.Engine), item.Database, table)
+	if err != nil {
+		return nil, err
+	}
+	return s.execute(ctx, actor, "", sourceDefinition, item, db, statement,
+		datasource.Limits{MaxRows: definitionRows, Timeout: queryTimeout})
 }
 
 // TableColumns lists the columns of one table, for a dataset being described. It is the same
