@@ -71,6 +71,11 @@ export function Table({
         <table className="wb-chart-table">
           <thead>
             <tr>
+              {/* A row number is how somebody points at a row: "the seventh one". A count of how many
+                  there are is something the reader can see. */}
+              <th className="wb-chart-index" scope="col">
+                #
+              </th>
               {answer.columns.map((column, at) => {
                 const active = sort?.column === at
                 return (
@@ -98,6 +103,9 @@ export function Table({
           <tbody>
             {rows.map((row, at) => (
               <tr key={at}>
+                <th className="wb-chart-index" scope="row">
+                  {start + at + 1}
+                </th>
                 {row.map((value, index) => (
                   <td key={index}>{figure(value, format, locale)}</td>
                 ))}

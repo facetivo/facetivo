@@ -1,0 +1,119 @@
+import { object, text } from './shared'
+import { QueryRequest, QueryResponse } from './QueryResult'
+import { DashboardView, DocumentListView, DocumentView } from './Documents'
+import { ContextView, NoteView, ObjectView, PresetView } from './Records'
+
+/**
+ * How a tool's result is shown depends on what the tool is, not on what JSON it happens to return: a
+ * query is a statement and a table, a saved page is a title and a body. Anything without a view falls
+ * back to the generic one, and every view keeps the raw JSON one click away in the panel below it.
+ */
+export interface ToolViewProps {
+  name?: string
+  result: Record<string, unknown>
+  onOpenPage?: (reference: string) => void
+}
+
+function looksLikeQuery(result: Record<string, unknown>): boolean {
+  if (Array.isArray(result.columns) && Array.isArray(result.rows)) return true
+  const inner = object(result.result)
+  return Array.isArray(inner.columns) && Array.isArray(inner.rows)
+}
+
+/** Whether a domain view exists for this result — the caller uses it to decide what else to show. */
+export function hasToolView(name: string | undefined, result: Record<string, unknown>): boolean {
+  if (Object.keys(result).length === 0) return false
+  if (name === 'dataset_ask' || name === 'dataset_preview' || looksLikeQuery(result)) return true
+  return [
+    'document_read',
+    'document_create',
+    'document_update',
+    'document_insert',
+    'document_replace',
+    'document_list',
+    'dashboard_read',
+    'dashboard_create',
+    'dashboard_list',
+    'preset_list',
+    'preset_install',
+    'preset_drop',
+    'note_search',
+    'note_put',
+    'note_forget',
+    'context',
+  ].includes(name ?? '')
+}
+
+/**
+ * What was asked, in the terms it was asked in: a dataset query as the statement the model wrote,
+ * a page or a preset as the target it names. Never the raw payload — that is evidence, not the ask.
+ */
+export function ToolRequestView({ name, request }: { name?: string; request: unknown }) {
+  const input = object(typeof request === 'string' ? safe(request) : request)
+
+  if (name === 'dataset_ask' || name === 'dataset_preview') return <QueryRequest input={input} />
+
+  const target = text(input.slug) ?? text(input.key)
+  if (!target) return null
+  if (!name?.startsWith('document_') && !name?.startsWith('preset_')) return null
+  return (
+    <div className="tool-ask">
+      <span className="tool-ask-label">{name.replace(/^(document|preset)_/, '')}</span>
+      <code className="tool-key">{target}</code>
+    </div>
+  )
+}
+
+/** Whether a request has a view of its own; the caller uses it to decide about the raw payload. */
+export function hasRequestView(name: string | undefined, request: unknown): boolean {
+  const input = object(typeof request === 'string' ? safe(request) : request)
+  if (name === 'dataset_ask' || name === 'dataset_preview') return Boolean(text(input.sql) ?? text(input.statement))
+  if (!name?.startsWith('document_') && !name?.startsWith('preset_')) return false
+  return Boolean(text(input.slug) ?? text(input.key))
+}
+
+function safe(value: string): unknown {
+  try {
+    return JSON.parse(value)
+  } catch {
+    return value
+  }
+}
+
+export function ToolResultView({ name, result, onOpenPage }: ToolViewProps) {
+  if (Object.keys(result).length === 0) return null
+  const open = onOpenPage
+
+  if (name === 'dataset_ask' || name === 'dataset_preview' || looksLikeQuery(result)) {
+    return <QueryResponse result={result} />
+  }
+
+  switch (name) {
+    case 'document_read':
+    case 'document_create':
+    case 'document_update':
+    case 'document_insert':
+    case 'document_replace':
+      return <DocumentView result={result} onOpen={open} />
+    case 'document_list':
+      return <DocumentListView result={result} onOpen={open} />
+    case 'dashboard_read':
+    case 'dashboard_create':
+    case 'dashboard_list':
+      return <DashboardView result={result} />
+    case 'preset_list':
+    case 'preset_install':
+    case 'preset_drop':
+      return <PresetView result={result} />
+    case 'note_search':
+    case 'note_put':
+    case 'note_forget':
+      return <NoteView result={result} />
+    case 'object_put':
+      return <ObjectView result={result} />
+    case 'context':
+      return <ContextView result={result} />
+    default:
+      return null
+  }
+}

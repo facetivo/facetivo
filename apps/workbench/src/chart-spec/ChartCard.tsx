@@ -1,4 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { DownloadIcon } from '@console/components/icons'
+import { downloadCsv } from '../components/tools/csv'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshIcon } from '@console/components/icons'
 import { useSpace } from '../state/space'
@@ -196,17 +198,30 @@ export default function ChartCard({
               duration are how you tell a cached answer from a fresh one, not something to read
               every time the picture is looked at. A stored answer has no duration to show —
               nobody is waiting for it — so it says when it was taken instead. */}
+          {/* A duration belongs to work that was done: a live ask was timed, and that is worth saying.
+              A stored answer and rows written into the fence were neither — nobody waited — so they
+              say when the answer was taken instead of how long it took. */}
           {drawn ? (
             <span className="wb-chart-meta">
-              {t('workbench.chartRowCount', { count: drawn.rowCount })}
-              {/* A live answer was timed; a stored one says when it was taken; rows written into
-                  the fence were neither, and saying "0 ms" would be a duration for work nobody did. */}
               {askLive
-                ? ` · ${drawn.elapsedMs} ms`
+                ? `${drawn.elapsedMs} ms`
                 : drawn.computedAt
-                  ? ` · ${t('workbench.chartComputed', { when: new Date(drawn.computedAt).toLocaleString(locale) })}`
+                  ? t('workbench.chartComputed', { when: new Date(drawn.computedAt).toLocaleString(locale) })
                   : null}
             </span>
+          ) : null}
+          {/* Whatever the picture is — bar, pivot, table, a single number — the rows behind it are
+              the answer, and the answer is downloadable. */}
+          {drawn && drawn.columns.length > 0 && drawn.rows.length > 0 ? (
+            <button
+              type="button"
+              className="wb-chart-icon-button"
+              onClick={() => downloadCsv(panel.dataset ?? title ?? 'result', drawn.columns, drawn.rows)}
+              aria-label={t('workbench.chartCsvTitle')}
+              title={t('workbench.chartCsvTitle')}
+            >
+              <DownloadIcon size={12} />
+            </button>
           ) : null}
           {drawn?.sql ?? panel.sql ? (
             <button

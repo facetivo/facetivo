@@ -9014,3 +9014,386 @@ body {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+/* Tool results in a conversation, rendered as the thing the tool produced: a query as a card with a
+   table, a page as a title and its opening lines, a preset install as the change it made. */
+.tool-view,
+.tool-query,
+.tool-doc,
+.tool-doclist,
+.tool-dashboard {
+  display: flow-root;
+}
+
+.tool-query {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+/* The table is a card: a header that names what was queried, the grid, and its paging. */
+.tool-table-card {
+  overflow: hidden;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+  background: rgb(var(--surface-primary));
+}
+
+.tool-table-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+}
+
+.tool-table-source {
+  overflow: hidden;
+  color: rgb(var(--text-secondary));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The flag is the fact: the reader stopped at its cap and there are more rows. */
+.tool-table-more {
+  margin-left: auto;
+  padding: 0 0.3125rem;
+  border-radius: 999px;
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-secondary));
+}
+
+.tool-table-more + .tool-table-time {
+  margin-left: 0;
+}
+
+.tool-table-time {
+  margin-left: auto;
+  color: rgb(var(--text-tertiary));
+  font-variant-numeric: tabular-nums;
+}
+
+.tool-table-action {
+  padding: 0 0.375rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 999px;
+  background: none;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.tool-table-action:hover {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--text-primary));
+}
+
+.tool-grid {
+  max-height: 18rem;
+}
+
+.tool-modal-sql {
+  max-height: 50vh;
+  margin: 0;
+  overflow: auto;
+  color: rgb(var(--text-primary));
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--font-size-sm);
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+
+.tool-modal-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0.625rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+  background: none;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.tool-modal-copy:hover {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--text-primary));
+}
+
+.tool-note {
+  margin: 0.375rem 0 0;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.tool-note code,
+.tool-key {
+  color: rgb(var(--text-secondary));
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--font-size-xs);
+}
+
+.tool-empty {
+  margin: 0;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+}
+
+.tool-doc-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.tool-doc-title {
+  color: rgb(var(--text-primary));
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+}
+
+.tool-chip {
+  padding: 0 0.375rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 999px;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+  line-height: 1.6;
+}
+
+.tool-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: rgb(var(--link));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.tool-link:hover {
+  text-decoration: underline;
+}
+
+/* A statement is read by the line, and a line in this column is narrow: it wraps rather than
+   running off the edge where nobody can see the end of it. */
+.tool-sql-block .wb-code-body,
+.tool-sql-wrap .wb-code-body {
+  overflow-x: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* A page's opening lines, set the way the page is set: this is a preview of a document, not of
+   its source. */
+.tool-doc-body {
+  max-height: 12rem;
+  margin: 0.375rem 0 0;
+  padding: 0.5rem 0.75rem;
+  overflow: auto;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-primary));
+  font-size: var(--font-size-sm);
+  line-height: 1.65;
+}
+
+.tool-doc-body .wb-markdown {
+  font-size: inherit;
+}
+
+.tool-doclist {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.tool-doclist-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.25rem 0;
+}
+
+.tool-doclist-title {
+  min-width: 0;
+  overflow: hidden;
+  color: rgb(var(--text-primary));
+  font-size: var(--font-size-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-line {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.tool-line-text {
+  color: rgb(var(--text-primary));
+  font-size: var(--font-size-sm);
+}
+
+.tool-field {
+  display: flex;
+  gap: 0.5rem;
+  font-size: var(--font-size-xs);
+}
+
+.tool-field-label {
+  color: rgb(var(--text-tertiary));
+}
+
+.tool-field-value {
+  color: rgb(var(--text-primary));
+}
+
+/* A tool step that has views of its own is flat: the blocks are the containers, and a frame around
+   them would be a frame inside a frame. */
+.wb-call-panel[data-flat] {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+/* Asked and returned are two blocks, not one card with two halves. */
+.tool-block {
+  overflow: hidden;
+  margin-bottom: 0.5rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+  background: rgb(var(--surface-primary));
+}
+
+.tool-block-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+}
+
+.tool-block-label {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.04em;
+}
+
+.tool-block-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: rgb(var(--text-tertiary));
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.tool-block-action:hover {
+  color: rgb(var(--text-primary));
+}
+
+.tool-block-code {
+  max-height: 11rem;
+  margin: 0;
+  padding: 0.5rem 0.625rem;
+  overflow: auto;
+  color: rgb(var(--text-primary));
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--conversation-meta-size);
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+/* The inline form for a named target: a page, a preset. */
+.tool-ask {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.5rem;
+  color: rgb(var(--text-tertiary));
+  font-size: var(--font-size-xs);
+}
+
+.tool-ask-label {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.04em;
+}
+
+/* An icon in a control strip: the download is one action among others, and its name is the format
+   only the tooltip needs. */
+.wb-chart-icon-button {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.125rem;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: rgb(var(--text-tertiary));
+  cursor: pointer;
+}
+
+.wb-chart-icon-button:hover {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--text-primary));
+}
+
+.tool-table-icon {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.25rem;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: rgb(var(--text-tertiary));
+  cursor: pointer;
+}
+
+.tool-table-icon:hover {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--text-primary));
+}
+
+/* The row's own number: how a person names a row when they talk about it. */
+.wb-chart-index {
+  width: 1%;
+  padding-right: 0.5rem;
+  color: rgb(var(--text-tertiary));
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* An html page in a preview: the frame draws itself, and the box around it only decides how much of
+   it a reader sees before opening the page. */
+.tool-doc-frame {
+  height: 12rem;
+  padding: 0;
+  overflow: hidden;
+}
+
+.tool-doc-frame .wb-doc-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}

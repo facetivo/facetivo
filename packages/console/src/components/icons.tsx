@@ -297,6 +297,14 @@ export const PlayIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const DownloadIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M12 3v11" />
+    <path d="m7.5 10 4.5 4.5L16.5 10" />
+    <path d="M4 17.5v1A2.5 2.5 0 0 0 6.5 21h11A2.5 2.5 0 0 0 20 18.5v-1" />
+  </Svg>
+)
+
 export const CopyIcon = (props: IconProps) => (
   <Svg {...props}>
     <rect x="9" y="9" width="12" height="12" rx="2" />

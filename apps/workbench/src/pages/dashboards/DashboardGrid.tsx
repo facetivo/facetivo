@@ -127,12 +127,12 @@ export function DashboardGrid({
               {/* What the answer cost and what can be done with it, on the header's own line and
                   only while the card is looked at. A dashboard of six cards with six control strips is
                   a wall of chrome; the numbers are there when a finger is on one. */}
-              {chromeOf ? (
-                <span className="wb-dashboard-card-meta">
-                  {t('workbench.chartRowCount', { count: chromeOf.rowCount })}
-                  {chromeOf.elapsedMs === undefined ? null : ` · ${chromeOf.elapsedMs} ms`}
-                </span>
+              {/* A duration is said only where work was done: a live ask was timed; a stored answer
+                  was not, and saying "0 ms" would time something nobody waited for. */}
+              {chromeOf?.elapsedMs !== undefined ? (
+                <span className="wb-dashboard-card-meta">{`${chromeOf.elapsedMs} ms`}</span>
               ) : null}
+              {chromeOf?.refreshing ? <span className="wb-dashboard-card-meta">{t('workbench.chartReading')}</span> : null}
               {chromeOf?.hasSql ? (
                 <button
                   type="button"
