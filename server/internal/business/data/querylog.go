@@ -68,7 +68,7 @@ func (r *Repo) FinishQuery(ctx context.Context, id string, status domain.QuerySt
 // connection the run would then be refused. Not cached and not paged — a caller that asks what it
 // can reach is asking a question with a short answer.
 func (r *Repo) ReachableDataSources(ctx context.Context,
-	actorID string) ([]domain.DataSourceSummary, error) {
+	actorID string, groups []string) ([]domain.DataSourceSummary, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT d.slug, d.name, d.engine, d.database_name
 		FROM datasources d
@@ -78,10 +78,9 @@ func (r *Repo) ReachableDataSources(ctx context.Context,
 				SELECT 1 FROM datasource_grants g
 				WHERE g.datasource_id = d.id
 				  AND ((g.principal_type = 'user' AND g.principal_id = $1)
-				    OR (g.principal_type = 'group' AND g.principal_id IN (
-				          SELECT m.group_id FROM group_members m WHERE m.user_id = $1))))
+				    OR (g.principal_type = 'group' AND g.principal_id = ANY($2::uuid[]))))
 		)
-		ORDER BY d.slug`, actorID)
+		ORDER BY d.slug`, actorID, platformdb.UUIDArray(groups))
 	if err != nil {
 		return nil, fmt.Errorf("list reachable data sources: %w", err)
 	}

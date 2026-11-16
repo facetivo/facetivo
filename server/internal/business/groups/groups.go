@@ -268,6 +268,16 @@ func validateGroupName(raw string) (string, map[string]string) {
 
 // IsMember is the membership question other modules ask, answered by the module that owns the
 // table rather than by each caller.
+// GroupsOf is the one question every grant check asks first: which spaces does this account act as.
+// A membership row says yes; so does a space open to everyone, which is what that flag means. It is
+// answered here rather than inside each grant query so that there is one answer to disagree with.
+func (s *Service) GroupsOf(ctx context.Context, userID string) ([]string, error) {
+	if userID == "" {
+		return nil, nil
+	}
+	return s.repo.VisibleGroupsFor(ctx, userID)
+}
+
 // VisibleTo is the group question every list asks before it asks its own: which groups this reader
 // may see. Entity rules come after, on the entity's own terms.
 func (s *Service) VisibleTo(ctx context.Context, actor *domain.User) ([]string, error) {

@@ -7,13 +7,12 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
-// CanQueryDataset answers whether this person may ask this dataset anything.
+// CanQueryDataset answers whether this person may ask this dataset anything, in one workspace.
 //
-// A dataset gate is checked after the connection's, never instead of it: a restricted dataset
-// narrows who may look at one table, and it cannot widen who may reach the database it lives in.
-// A direct grant, or a grant to a group the person belongs to — same rule as the connection.
-// CanQueryDataset answers for one workspace: a personal one asks about the person's own grant, a
-// group's asks about that group's. A grant held by the person does not travel into a group.
+// A personal workspace asks about the person's own grant; a group's asks about a grant to that group.
+// Membership of the workspace is not this function's question — the caller has already answered it,
+// and asking it again here is how the same rule ends up written three times. What is left is a match:
+// is this principal among the grants.
 func (r *Repo) CanQueryDataset(ctx context.Context, datasetID, userID, groupID string) (bool, error) {
 	if userID == "" {
 		return false, nil

@@ -7,31 +7,6 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
-// CanQueryDatasource answers the only question a query asks about grants: may this person reach
-// this connection.
-//
-// One statement, because it is on the path of every tool call: a direct grant, or a grant to a
-// group the person belongs to. A restricted connection with no matching row is closed, which is
-// what "restricted" means — there is no second default to remember.
-func (r *Repo) CanQueryDatasource(ctx context.Context, datasourceID, userID string) (bool, error) {
-	if userID == "" {
-		return false, nil
-	}
-	var allowed bool
-	err := r.db.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM datasource_grants g
-			WHERE g.datasource_id = $1
-			  AND ((g.principal_type = 'user' AND g.principal_id = $2)
-			    OR (g.principal_type = 'group' AND g.principal_id IN (
-			          SELECT m.group_id FROM group_members m WHERE m.user_id = $2)))
-		)`, datasourceID, userID).Scan(&allowed)
-	if err != nil {
-		return false, fmt.Errorf("check data source grant: %w", err)
-	}
-	return allowed, nil
-}
-
 // DatasourceGrants is who may query through one connection, with names.
 //
 // Read for a page rather than for a check, which is why it is allowed to join: a list of uuids

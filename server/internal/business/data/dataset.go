@@ -133,19 +133,20 @@ type DatasetWrite struct {
 // granted to a group they are in. It is visibility rather than ownership — a dataset somebody made and
 // then shared with a group reaches its makers as themselves and its teammates through the group — so
 // it is asked of the grants rather than read off the row.
-func (r *Repo) DatasetReach(ctx context.Context, ids []string, actorID string) (direct, viaGroup map[string]bool, err error) {
+func (r *Repo) DatasetReach(ctx context.Context, ids []string, actorID string,
+	groups []string) (direct, viaGroup map[string]bool, err error) {
 	direct, viaGroup = map[string]bool{}, map[string]bool{}
 	if len(ids) == 0 {
 		return direct, viaGroup, nil
 	}
+	// The groups arrive resolved: this reads grants, it does not decide who somebody is.
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT g.dataset_id::text,
 		       bool_or(g.principal_type = 'user' AND g.principal_id = $2),
-		       bool_or(g.principal_type = 'group' AND g.principal_id IN (
-		           SELECT m.group_id FROM group_members m WHERE m.user_id = $2))
+		       bool_or(g.principal_type = 'group' AND g.principal_id = ANY($3::uuid[]))
 		FROM dataset_grants g
 		WHERE g.dataset_id = ANY($1::uuid[])
-		GROUP BY g.dataset_id`, ids, actorID)
+		GROUP BY g.dataset_id`, ids, actorID, platformdb.UUIDArray(groups))
 	if err != nil {
 		return nil, nil, fmt.Errorf("dataset reach: %w", err)
 	}
@@ -235,9 +236,8 @@ func datasetListWhere(p DatasetListParams) (string, []any) {
 				SELECT 1 FROM dataset_grants g
 				WHERE g.dataset_id = d.id
 				  AND ((g.principal_type = 'user' AND g.principal_id = ?)
-				    OR (g.principal_type = 'group' AND g.principal_id IN (
-				          SELECT m.group_id FROM group_members m WHERE m.user_id = ?)))))`)
-		args = append(args, visible, platformdb.UUIDArray(p.VisibleGroups), visible, visible)
+				    OR (g.principal_type = 'group' AND g.principal_id = ANY(?::uuid[])))))`)
+		args = append(args, visible, platformdb.UUIDArray(p.VisibleGroups), visible, platformdb.UUIDArray(p.VisibleGroups))
 	}
 	if len(where) == 0 {
 		return "", args

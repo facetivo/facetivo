@@ -38,12 +38,17 @@ func NewSources(repo *Repo, authz authorization.Overrides, groups groupScope,
 	return &SourceService{repo: repo, authz: authz, groups: groups, cipher: c, pool: p}
 }
 
-// groupScope is the group question a connection or a dataset asks: is this person in the home that
-// owns it, and do the principals a grant names exist. Groups answers both.
+// groupScope is the group question a connection or a dataset asks: may this person read what the
+// group owns (a space open to everyone says yes without a membership row), is this person in it
+// when something is being changed, and do the principals a grant names exist. Groups answers all
+// three.
 type groupScope interface {
 	IsMember(ctx context.Context, groupID, userID string) (bool, error)
+	CanSee(ctx context.Context, groupID, userID string) (bool, error)
 	PrincipalsExist(ctx context.Context, users, groups []string) (bool, error)
 	VisibleTo(ctx context.Context, actor *domain.User) ([]string, error)
+	// GroupsOf answers for an account without an actor: a hint about a name is not a permission.
+	GroupsOf(ctx context.Context, userID string) ([]string, error)
 }
 
 type CreateDataSourceInput struct {

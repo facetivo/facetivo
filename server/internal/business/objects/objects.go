@@ -30,7 +30,7 @@ const maxObjectBytes = 32 << 20
 // Groups is the membership question a shared object asks. An object put in a space is read by that
 // space, which is the same rule the question that produced it was asked under.
 type Groups interface {
-	IsMember(ctx context.Context, groupID, userID string) (bool, error)
+	CanSee(ctx context.Context, groupID, userID string) (bool, error)
 }
 
 type Service struct {
@@ -109,11 +109,11 @@ func (s *Service) Put(ctx context.Context, actor *domain.User,
 		if s.groups == nil {
 			return nil, httpx.ErrNotFound
 		}
-		member, err := s.groups.IsMember(ctx, in.GroupID, actor.ID)
+		seen, err := s.groups.CanSee(ctx, in.GroupID, actor.ID)
 		if err != nil {
 			return nil, err
 		}
-		if !member {
+		if !seen {
 			return nil, httpx.ErrNotFound
 		}
 	}
@@ -274,5 +274,7 @@ func (s *Service) readable(ctx context.Context, actor *domain.User,
 	if item.GroupID == "" || s.groups == nil {
 		return false, nil
 	}
-	return s.groups.IsMember(ctx, item.GroupID, actor.ID)
+	// Reading what a space holds, so a space open to everyone is readable without joining it; writing
+	// into one still asks IsMember.
+	return s.groups.CanSee(ctx, item.GroupID, actor.ID)
 }

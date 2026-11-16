@@ -46,7 +46,7 @@ type Service struct {
 // GroupSpaces is what a preset asks groups: where somebody may write, and which spaces they are in.
 type GroupSpaces interface {
 	MemberGroups(ctx context.Context, userID string) ([]domain.Group, error)
-	IsMember(ctx context.Context, groupID, userID string) (bool, error)
+	CanSee(ctx context.Context, groupID, userID string) (bool, error)
 	IsManager(ctx context.Context, groupID, userID string) (bool, error)
 	VisibleTo(ctx context.Context, actor *domain.User) ([]string, error)
 }
@@ -224,11 +224,11 @@ func presetHome(ctx context.Context, spaces GroupSpaces, actor *domain.User,
 	if groupID == nil || strings.TrimSpace(*groupID) == "" {
 		return "", nil
 	}
-	member, err := spaces.IsMember(ctx, *groupID, actor.ID)
+	seen, err := spaces.CanSee(ctx, *groupID, actor.ID)
 	if err != nil {
 		return "", err
 	}
-	if !member {
+	if !seen {
 		return "", httpx.ErrNotFound
 	}
 	return *groupID, nil

@@ -497,13 +497,21 @@ func (s *SourceService) executeFor(ctx context.Context, actor *domain.User, conv
 // connection the call would then be refused is worse than no list.
 func (s *SourceService) Reachable(ctx context.Context,
 	actor *domain.User) ([]domain.DataSourceSummary, error) {
-	return s.repo.ReachableDataSources(ctx, actor.ID)
+	groups, err := s.groups.VisibleTo(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.ReachableDataSources(ctx, actor.ID, groups)
 }
 
 // available is the list a wrong slug gets back. A model that guessed a name is one sentence away
 // from the right one, and making it read a schema to find out is a round trip it did not need.
 func (s *SourceService) available(ctx context.Context, userID string) string {
-	items, err := s.repo.ReachableDataSources(ctx, userID)
+	groups, err := s.groups.GroupsOf(ctx, userID)
+	if err != nil {
+		return "none are configured"
+	}
+	items, err := s.repo.ReachableDataSources(ctx, userID, groups)
 	if err != nil || len(items) == 0 {
 		return "none are configured"
 	}

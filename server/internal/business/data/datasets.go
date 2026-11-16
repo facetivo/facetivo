@@ -147,7 +147,7 @@ func (s *DatasetService) List(ctx context.Context, actor *domain.User,
 	for _, one := range result.Items {
 		ids = append(ids, one.ID)
 	}
-	direct, viaGroup, err := s.repo.DatasetReach(ctx, ids, actor.ID)
+	direct, viaGroup, err := s.repo.DatasetReach(ctx, ids, actor.ID, p.VisibleGroups)
 	if err != nil {
 		return result, err
 	}

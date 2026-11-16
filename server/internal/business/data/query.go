@@ -329,16 +329,18 @@ func (s *DatasetService) loadDataset(ctx context.Context, actor *domain.User, sl
 			return nil, httpx.NewError(403, "forbidden", "a dataset requires an actor")
 		}
 		// Whoever made it, and the space it was made in, are its people: a restricted dataset is
-		// closed to strangers, not to its own.
+		// closed to strangers, not to its own — and a space open to everyone is everybody's.
 		mine := actor.ID == item.CreatedBy
 		if !mine && item.GroupID != nil {
-			member, err := s.groups.IsMember(ctx, *item.GroupID, actor.ID)
+			member, err := s.groups.CanSee(ctx, *item.GroupID, actor.ID)
 			if err != nil {
 				return nil, err
 			}
 			mine = member
 		}
 		if !mine {
+			// The workspace the question was asked in, which requireQueryGroup already checked this
+			// person may ask in; the grant is then a match against that workspace.
 			allowed, err := s.repo.CanQueryDataset(ctx, item.ID, actor.ID, groupID)
 			if err != nil {
 				return nil, err

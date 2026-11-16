@@ -66,7 +66,6 @@ type Service struct {
 // GroupSpaces is the one question a dashboard asks about a space: is this person in it. A dashboard lives in
 // somebody's own list or in a group's, and which one is decided once, when it is created.
 type GroupSpaces interface {
-	IsMember(ctx context.Context, groupID, userID string) (bool, error)
 	CanSee(ctx context.Context, groupID, userID string) (bool, error)
 	IsManager(ctx context.Context, groupID, userID string) (bool, error)
 	VisibleTo(ctx context.Context, actor *domain.User) ([]string, error)

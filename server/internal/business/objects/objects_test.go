@@ -65,12 +65,19 @@ func TestPuttingIntoASpaceNeedsMembership(t *testing.T) {
 
 type stubGroups struct {
 	members map[string]bool
-	calls   int
+	// open is a space open to everyone: readable without joining it.
+	open  map[string]bool
+	calls int
 }
 
 func (s *stubGroups) IsMember(_ context.Context, groupID, _ string) (bool, error) {
 	s.calls++
 	return s.members[groupID], nil
+}
+
+func (s *stubGroups) CanSee(_ context.Context, groupID, _ string) (bool, error) {
+	s.calls++
+	return s.members[groupID] || s.open[groupID], nil
 }
 
 // A pair is a name and a value, not a spelling of either: a page asks whether this is one of its own
@@ -112,5 +119,29 @@ func TestMetaOnTheWireIsKeyValue(t *testing.T) {
 	}
 	if _, err := parseMeta([]string{"revenue"}); err == nil {
 		t.Error("a pair with no separator was accepted")
+	}
+}
+
+// A space open to everyone is read without a membership row: that is what "everyone" means, and a
+// grant that reaches the space should reach the people in it.
+func TestReadingFromAnOpenSpaceNeedsNoMembership(t *testing.T) {
+	groups := &stubGroups{members: map[string]bool{}, open: map[string]bool{"team-a": true}}
+	service := New(nil, groups)
+	actor := &domain.User{ID: "u-1"}
+
+	seen, err := service.readable(context.Background(), actor, &domain.Object{GroupID: "team-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !seen {
+		t.Fatal("an object in a space open to everyone was not readable")
+	}
+	// A closed space still asks the membership question.
+	seen, err = service.readable(context.Background(), actor, &domain.Object{GroupID: "team-b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen {
+		t.Fatal("an object in a closed space was readable without membership")
 	}
 }

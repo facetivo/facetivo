@@ -90,7 +90,6 @@ func New(repo *Repo, providers *providers.Service,
 
 // Spaces is the group question a thread asks before it is created in one.
 type Spaces interface {
-	IsMember(ctx context.Context, groupID, userID string) (bool, error)
 	CanSee(ctx context.Context, groupID, userID string) (bool, error)
 }
 

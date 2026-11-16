@@ -77,11 +77,13 @@ func (s *Service) checkTrust(ctx context.Context, actor *domain.User, principalT
 		}
 		return id.String(), doc.BodySHA256, nil
 	case trustSpace:
-		member, err := s.members.IsMember(ctx, id.String(), actor.ID)
+		// Whoever may read what the space holds may vouch for it, and a space open to everyone is
+		// readable by everyone.
+		seen, err := s.members.CanSee(ctx, id.String(), actor.ID)
 		if err != nil {
 			return "", "", fmt.Errorf("check membership: %w", err)
 		}
-		if !member {
+		if !seen {
 			return "", "", httpx.ErrNotFound
 		}
 	default:

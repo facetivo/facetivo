@@ -45,30 +45,31 @@ func TestDatasetListWhere(t *testing.T) {
 	})
 
 	t.Run("a reader is narrowed to what they may ask", func(t *testing.T) {
-		clause, args := datasetListWhere(DatasetListParams{VisibleTo: "user-1"})
+		clause, args := datasetListWhere(DatasetListParams{
+			VisibleTo: "user-1", VisibleGroups: []string{"team-a"},
+		})
 		for _, want := range []string{
 			"d.enabled", "NOT d.restricted", "d.created_by = ?", "d.group_id = ANY(?::uuid[])",
-			"dataset_grants", "d.id", "group_members m WHERE m.user_id",
+			"dataset_grants", "d.id", "g.principal_id = ANY(?::uuid[])",
 		} {
 			if !strings.Contains(clause, want) {
 				t.Errorf("clause does not mention %q: %s", want, clause)
 			}
 		}
-		// The reader is bound four times: as the maker, as the member of the space it was made in,
-		// as the person a grant names, and as the member of a granted group. The spaces they may
-		// see are one list, not a row per group.
+		// Membership is not this clause's question: who the reader is arrives already resolved, twice
+		// — the spaces that own datasets they may see, and the spaces a grant names.
+		if strings.Contains(clause, "group_members") {
+			t.Errorf("the clause looks up membership itself: %s", clause)
+		}
 		if len(args) != 4 {
 			t.Fatalf("args = %v", args)
 		}
-		for index, arg := range args {
-			if index == 1 {
-				if _, ok := arg.(string); !ok {
-					t.Errorf("arg 1 = %v, want the visible groups as an array literal", arg)
-				}
-				continue
-			}
-			if arg != "user-1" {
-				t.Errorf("arg %d = %v", index, arg)
+		if args[0] != "user-1" || args[2] != "user-1" {
+			t.Errorf("args = %v, want the reader bound as a person twice", args)
+		}
+		for _, index := range []int{1, 3} {
+			if _, ok := args[index].(string); !ok {
+				t.Errorf("arg %d = %v, want the visible groups as an array literal", index, args[index])
 			}
 		}
 	})
