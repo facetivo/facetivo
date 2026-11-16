@@ -1365,17 +1365,13 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 		return r.error(path, fmt.Sprintf("this database cannot write %s", fn))
 	}
 	out.sql = sql
-	if discharge || fn == "count" || fn == "count_distinct" {
+	// Counting is not aggregating: a number that says how many, never which, discloses no value and
+	// so asks the column for nothing. That covers every size in the language — rows, a set's members,
+	// an estimate of them, the width of a lookup — because all four are the same statistic: an
+	// estimate is still a count, and how many keys a map has is not one of its values.
+	if discharge || fn == "count" || fn == "count_distinct" || fn == "bitmap_count" ||
+		fn == "bitmap_intersect_count" || fn == "hll_cardinality" || fn == "map_size" {
 		out.refs = nil
-	}
-	// A cohort column counts too: `bitmap_count(bits)` is the size of a set the dataset already
-	// declared as one, and the permission it needs is the column's own — see checkReferences.
-	if fn == "bitmap_count" || fn == "bitmap_intersect_count" || fn == "hll_cardinality" || fn == "map_size" {
-		refs := append([]reference(nil), out.refs...)
-		for i := range refs {
-			refs[i].statistic = true
-		}
-		out.refs = refs
 	}
 	if sqlAggregate {
 		out.aggregate, out.row, out.children = true, false, nil

@@ -2337,6 +2337,55 @@ func TestASetJoinTestsTwoCohortsAgainstEachOther(t *testing.T) {
 	}
 }
 
+// How many people two cohorts share: the size of an intersection belongs in the answer, and it is
+// read off both sides by name because a measure speaks for one dataset and a join has two. Counting
+// the intersection asks for no declaration: the number of people is not a value of any of them.
+func TestTheSizeOfAnIntersectionIsAnAnswer(t *testing.T) {
+	sets := map[string]*domain.Dataset{
+		"age": {
+			Slug: "age", Kind: domain.DatasetPhysical, Schema: "public", Table: "age", ID: "age-id",
+			Columns: []domain.DatasetColumn{
+				{Name: "user_bitmap", DataType: datasource.TypeBitmap},
+			},
+		},
+		"gender": {
+			Slug: "gender", Kind: domain.DatasetPhysical, Schema: "public", Table: "gender", ID: "gender-id",
+			Columns: []domain.DatasetColumn{
+				{Name: "user_bitmap", DataType: datasource.TypeBitmap},
+			},
+		},
+	}
+	question := domain.Question{
+		From: domain.Source{Dataset: "age", As: "a"},
+		Select: selectOne(call("bitmap_count",
+			call("bitmap_and", on("a", "user_bitmap"), on("b", "user_bitmap"))), "people"),
+		Joins: []domain.Join{{
+			As: "b", Source: domain.Source{Dataset: "gender"},
+			On: call("bitmap_intersects", on("a", "user_bitmap"), on("b", "user_bitmap")),
+		}},
+	}
+	sql, fields := resolveRelated(t, datasource.StarRocks, sets, question, func(a, b string) bool { return true })
+	if len(fields) != 0 {
+		t.Fatalf("the size of an intersection was refused: %v", fields)
+	}
+	if !strings.Contains(sql, "bitmap_count(bitmap_and(`a`.`user_bitmap`, `b`.`user_bitmap`))") {
+		t.Errorf("sql = %s", sql)
+	}
+
+	// The same join written as a count compared with zero: a countable set is a comparable one, so
+	// this is the same condition spelled the long way, and it is allowed.
+	counted := question
+	counted.Joins = []domain.Join{{
+		As: "b", Source: domain.Source{Dataset: "gender"},
+		On: binary(domain.OpGt,
+			call("bitmap_intersect_count", on("a", "user_bitmap"), on("b", "user_bitmap")),
+			literal(datasource.TypeNumber, "0")),
+	}}
+	if _, fields := resolveRelated(t, datasource.StarRocks, sets, counted, func(a, b string) bool { return true }); len(fields) != 0 {
+		t.Fatalf("a counted intersection was refused as a condition: %v", fields)
+	}
+}
+
 // The intersection has a size as well as a truth value, and a set that declares itself countable may
 // be asked for it.
 func TestASetCountsItsOwnSize(t *testing.T) {

@@ -314,8 +314,9 @@ What that statement is not, and each of these is refused rather than guessed at:
 
   Bitmap/HLL/percentile/blob states cannot be returned or grouped, even if marked show by mistake.
   Merging and combining collections preserves every source declaration and grants no permission.
-  The displayed number from bitmap_count/hll_cardinality needs source aggregate or a declared
-  measure; returning number is not authorization. WHERE/ON still check source filter/join.
+  Every size asks nothing of the column it measures: bitmap_count, hll_cardinality and map_size all
+  say how many, never which, so none of them needs a declaration. Showing a value, or reading one
+  out of a map, still does. WHERE/ON still check source filter/join.
   bitmap_contains takes a bitmap and a numeric UID; array_contains takes an array and a value.
 - A column typed map<key,value> is a lookup table, not a value: it cannot be printed or grouped, and
   a question asks three things of it, and only these three:
