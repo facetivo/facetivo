@@ -1356,8 +1356,8 @@ func TestDialects(t *testing.T) {
 		want   string
 	}{
 		{datasource.PostgreSQL, "percentile_cont(0.9) WITHIN GROUP (ORDER BY amount) AS p90"},
-		{datasource.StarRocks, "approx_percentile(amount, 0.9) AS p90"},
-		{datasource.Doris, "approx_percentile(amount, 0.9) AS p90"},
+		{datasource.StarRocks, "percentile_approx(amount, 0.9) AS p90"},
+		{datasource.Doris, "percentile_approx(amount, 0.9) AS p90"},
 		{datasource.ClickHouse, "quantileExact(0.9)(amount) AS p90"},
 	}
 	for _, one := range percentiles {

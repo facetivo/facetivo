@@ -27,7 +27,13 @@ func starRocksCall(name string, args, types []string) (string, bool) {
 		if len(args) != 2 {
 			return "", false
 		}
-		return "approx_percentile(" + args[0] + ", " + args[1] + ")", true
+		// `percentile_approx` is this family's name for it: `approx_percentile` belongs to Spark and
+		// Trino, and asking for it here matches no signature for any first argument at all — which
+		// reads like a type error and is not one.
+		//
+		// The share goes as written — `percentile_approx(cost_time, 0.99)` is the documented call —
+		// and it is a constant, which the compiler has already insisted on.
+		return "percentile_approx(" + args[0] + ", " + args[1] + ")", true
 	case "bitmap_union", "bitmap_count", "hll_union", "hll_cardinality":
 		if len(args) != 1 {
 			return "", false

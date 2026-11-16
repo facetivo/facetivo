@@ -664,8 +664,8 @@ func TestPercentile(t *testing.T) {
 		datasource.PostgreSQL: "percentile_cont(0.99) WITHIN GROUP (ORDER BY x)",
 		// StarRocks and Doris answer the same way here, and they are separate entries rather than one
 		// shared one: agreeing today is not the same as being the same engine.
-		datasource.StarRocks:  "approx_percentile(x, 0.99)",
-		datasource.Doris:      "approx_percentile(x, 0.99)",
+		datasource.StarRocks:  "percentile_approx(x, 0.99)",
+		datasource.Doris:      "percentile_approx(x, 0.99)",
 		datasource.ClickHouse: "quantileExact(0.99)(x)",
 	}
 	for engine, one := range engines(t) {
