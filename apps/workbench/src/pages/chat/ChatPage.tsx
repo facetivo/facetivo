@@ -309,6 +309,10 @@ function ConversationPage({ scope, activeId, store, state }: {
         requestId: request.requestId, expectedVersion: request.version, action: request.action, content: request.content,
       })
       store.dispatch({ type: 'ack', turn: result.turn })
+      // The answer starts the run again, and the stream that was open before it ended on the
+      // server's "nothing to follow" frame — the turn was waiting, which is a turn that writes
+      // nothing. Follow it now, without announcing a reconnect: this request just succeeded.
+      store.follow()
       if (store.getState().interaction?.requestId === request.requestId) store.dispatch({ type: 'interaction', interaction: null })
       try { sessionStorage.removeItem(questionDraftKey(scope, question)) } catch {}
     } catch (error) {
@@ -528,7 +532,8 @@ function ConversationPage({ scope, activeId, store, state }: {
             const request = store.getState().interaction
             if (request && interactionMatchesQuestion(request, pending)) void respond(pending, request.action, request.content)
           } : undefined}
-          onReconnect={state.connection !== 'connected' || !isVersionedQuestion(pending) || state.requestError ? store.reconnect : undefined}
+          onReconnect={state.connection === 'reconnecting' || state.connection === 'disconnected' ||
+            !isVersionedQuestion(pending) || state.requestError ? store.reconnect : undefined}
           onCancel={!stopping && !turn?.cancelRequestedAt ? () => void stop() : undefined} /> : null}
         {activeId ? <div className="wb-composer-band" hidden={Boolean(pending)}>{composer}</div> : null}
       </ThreadPrimitive.Root>

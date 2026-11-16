@@ -493,11 +493,15 @@ func (r *Repo) ConversationCursor(ctx context.Context, cid string) (int64, error
 // HasActiveTurn reports whether a turn of this conversation is still being written. The index on
 // the open turns makes it a lookup rather than a scan, which matters: the stream asks this every
 // quarter second while it is open.
+//
+// A waiting turn is not being written. Its next event is caused by the person answering, and until
+// they do the conversation has nothing to say — a stream held open through that silence is a socket
+// and four queries a second spent on waiting for somebody to think.
 func (r *Repo) HasActiveTurn(ctx context.Context, cid string) (bool, error) {
 	var active bool
 	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(
 		SELECT 1 FROM conversation_turns
-		 WHERE conversation_id = $1 AND status IN ('queued','running','waiting'))`, cid).Scan(&active)
+		 WHERE conversation_id = $1 AND status IN ('queued','running'))`, cid).Scan(&active)
 	if err != nil {
 		return false, fmt.Errorf("read active turn: %w", err)
 	}
