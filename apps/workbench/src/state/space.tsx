@@ -66,6 +66,12 @@ export function useSpace(): Space {
   return value
 }
 
+// A page that can be opened outside every space — a shared link, in practice — cannot assume there
+// is one. It is still a question worth asking out loud, so this answers null rather than throwing.
+export function useSpaceOrNull(): Space | null {
+  return useContext(SpaceContext)
+}
+
 export function SpaceProvider({ children }: { children: ReactNode }) {
   const { space = PERSONAL_SPACE } = useParams<{ space?: string }>()
   const key = space || PERSONAL_SPACE

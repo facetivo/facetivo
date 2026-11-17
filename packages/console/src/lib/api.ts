@@ -68,6 +68,8 @@ import type {
   UpdateDataSourcePayload,
   UpdateGroupPayload,
   GroupMemberRole,
+  SharedConversation,
+  ConversationShareSummary,
   GroupMember,
   UpdateProviderPayload,
   UpdateRolePayload,
@@ -983,6 +985,22 @@ export const api = {
 
   deleteGroup: (id: string, version: number) =>
     request<void>(`/groups/${id}${toQuery({ version })}`, { method: 'DELETE' }),
+
+  createConversationShare: (id: string, payload: { messageIds: string[]; includeTools: boolean; includeImages: boolean; expiresInDays: number; title?: string }) =>
+    request<{ share: SharedConversation }>(`/conversations/${id}/shares`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  conversationShares: (id: string) =>
+    request<{ shares: ConversationShareSummary[] }>(`/conversations/${id}/shares`),
+
+  revokeConversationShare: (token: string) =>
+    request<void>(`/shares/${token}`, { method: 'DELETE' }),
+
+  /** The public side: no account, the token is the whole authorization. */
+  sharedConversation: (token: string) =>
+    request<{ share: SharedConversation }>(`/shared/${token}`),
 
   groupMembers: (id: string, query?: { page?: number; pageSize?: number }) =>
     request<Paginated<GroupMember>>(`/groups/${id}/members${toQuery(query)}`),

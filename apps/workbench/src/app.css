@@ -9468,7 +9468,7 @@ body {
 .wb-checkbox input {
   width: 0.95rem;
   height: 0.95rem;
-  accent-color: var(--cui-color-accent-primary);
+  accent-color: var(--cui-color-accent);
 }
 
 .wb-field-hint {
@@ -9478,7 +9478,7 @@ body {
 }
 
 .wb-link {
-  color: var(--cui-color-accent-primary);
+  color: var(--cui-color-accent);
   text-decoration: none;
 }
 
@@ -9502,4 +9502,310 @@ body {
 .wb-member-role-note {
   font-size: 0.75rem;
   color: var(--cui-color-text-muted);
+}
+
+/* A published selection, read outside the app: one column, no chrome, nothing to press. */
+/* The published page is the conversation, minus everything that belongs to its owner: the same
+   column, the same type, the same bubble. A share that looked like a different product would make a
+   reader learn a second way of reading what they were already reading. */
+.wb-shared {
+  min-height: 100vh;
+  padding: 2.5rem 0 6rem;
+  background: var(--cui-color-background-default);
+}
+
+.wb-shared-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--cui-color-stroke-default);
+}
+
+.wb-shared-title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--cui-color-text-default);
+}
+
+.wb-shared-state {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  align-items: center;
+  padding-top: 4rem;
+  text-align: center;
+}
+
+.wb-shared-tool {
+  font-size: 0.8125rem;
+  color: var(--cui-color-text-muted);
+}
+
+.wb-shared-code {
+  margin: 0.35rem 0 0;
+  padding: 0.6rem 0.75rem;
+  overflow-x: auto;
+  border-radius: var(--cui-radii-sm);
+  background: var(--cui-color-background-hover);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+}
+
+/* Choosing what a link carries: one row per message, ticked by default, with the tool switch below
+   saying plainly what it adds. */
+.wb-share-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.wb-share-pick {
+  max-height: 20rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.25rem;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: var(--cui-radii-sm);
+}
+
+.wb-share-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3rem 0.4rem;
+  border-radius: var(--cui-radii-sm);
+  cursor: pointer;
+}
+
+.wb-share-row:hover {
+  background: var(--cui-color-background-hover);
+}
+
+.wb-share-role {
+  flex: none;
+  min-width: 3.5rem;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--cui-color-text-muted);
+}
+
+.wb-share-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  color: var(--cui-color-text-default);
+}
+
+.wb-share-existing {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--cui-color-stroke-default);
+}
+
+.wb-header-action {
+  height: 1.75rem;
+  padding: 0 0.65rem;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--cui-color-text-default);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.wb-header-action:hover {
+  border-color: var(--cui-color-stroke-intense);
+}
+
+.wb-share-term {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* Two containers per turn — the question and the answer — and the box belongs to the container. It
+   cannot be missed the way a box on "the first message" could: the first thing in an answer is often
+   a reasoning trace, which is never published and therefore never carries a tick. */
+/* The spacing a message had as a child of the thread, kept: a half and the messages inside it are
+   both lists, and a wrapper that swallowed the gap made every reasoning row and tool row sit flush
+   against the one above it. */
+.wb-groups,
+.wb-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.wb-group {
+  position: relative;
+}
+
+.wb-group[data-selecting] {
+  cursor: pointer;
+  border-radius: var(--cui-radii-md);
+}
+
+.wb-group[data-selecting]:hover {
+  background: var(--cui-color-background-hover);
+}
+
+.wb-group-pick {
+  position: absolute;
+  left: -2.4rem;
+  top: 0.55rem;
+  display: flex;
+  z-index: 1;
+}
+
+.wb-group-pick input {
+  width: 0.95rem;
+  height: 0.95rem;
+  accent-color: var(--cui-color-accent);
+  pointer-events: none;
+}
+
+/* The tint goes on whatever holds the text, and never on a reasoning trace: the highlight has to
+   mean "this goes into the link", not "this sits inside a half that does". */
+/* Marking a chosen half, quietly: a bar in the gutter, and a faint tint on the answer's own text.
+   A long answer painted edge to edge reads as a selected region rather than a message, which is why
+   this is a stroke and not a fill. Nothing here changes the width of anything. */
+.wb-group[data-picked]::before {
+  content: '';
+  position: absolute;
+  left: -1.05rem;
+  top: 0.4rem;
+  bottom: 0.4rem;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--cui-color-accent);
+}
+
+.wb-group[data-picked] .wb-msg[data-kind='answer'] .wb-turn,
+.wb-group[data-picked] .wb-msg[data-role='assistant']:not([data-kind='reasoning']) .wb-turn {
+  border-radius: var(--cui-radii-md);
+  background: color-mix(in srgb, var(--cui-color-accent) 4%, transparent);
+}
+
+/* A question is a bubble with its own grey; an outline says chosen without touching its colour. */
+.wb-group[data-picked] .wb-msg[data-role='user'] .wb-bubble {
+  box-shadow: 0 0 0 1px var(--cui-color-accent);
+}
+
+/* Selecting a half must not restyle what it selects. The box and a stroke are the whole difference:
+   padding, line height and size are pinned so no rule from another state can re-measure the bubble. */
+.wb-group[data-selecting] .wb-msg[data-role='user'] .wb-bubble {
+  padding: 0.5rem 0.875rem;
+  font-size: var(--conversation-font-size);
+  line-height: 1.6;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.wb-share-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: var(--cui-radii-md);
+  background: var(--cui-color-background-default);
+}
+
+.wb-share-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.wb-share-bar-existing {
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--cui-color-stroke-default);
+}
+
+.wb-share-count {
+  font-size: 0.8125rem;
+  color: var(--cui-color-text-default);
+}
+
+.wb-share-link-input {
+  flex: 1 1 14rem;
+  min-width: 12rem;
+  height: 1.9rem;
+}
+
+.wb-share-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  color: var(--cui-color-text-muted);
+}
+
+.wb-share-chip-revoke {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--cui-color-accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* The share panel sits beside the message it started from: a small column of choices, not a bar. */
+.wb-share-menu {
+  width: 20rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.85rem 0.9rem;
+}
+
+.wb-share-menu-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.wb-share-menu-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.wb-share-menu-existing {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--cui-color-stroke-default);
+}
+
+.wb-share-menu .wb-share-term {
+  justify-content: space-between;
+}
+
+/* The options dialog: three lines, because the selection is already made. */
+.wb-share-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+/* A warning that is information, not a refusal: the reader is told what the text carries. */
+.wb-share-warn {
+  color: var(--cui-color-accent-warning, var(--cui-color-text-muted));
 }

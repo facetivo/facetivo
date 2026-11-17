@@ -13,6 +13,7 @@ import (
 
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 
+	"github.com/facetivo/facetivo/server/internal/business/objects"
 	"github.com/facetivo/facetivo/server/internal/business/presets"
 
 	"github.com/facetivo/facetivo/server/internal/business/titles"
@@ -44,6 +45,9 @@ type Service struct {
 	users *accounts.UserService
 	// spaces answers whether this person may open a thread in a group.
 	spaces Spaces
+	// objects is what a share needs from the object store: the pictures it points at, and a place to
+	// put copies of them. Optional: a build without it publishes text only.
+	objects Objects
 	// agents answers what a thread started from an agent inherits, and who may use that agent.
 	agents Agents
 	// putter stores a tool's answer when the call asked for it. Optional: a build without one answers
@@ -95,6 +99,19 @@ type Spaces interface {
 	InstructionsOf(ctx context.Context, groupID string) (string, error)
 }
 
+// Objects is the part of the object store a share uses: one picture it may read, the bytes of it,
+// a copy written under the link's own prefix, and a read that trusts that prefix.
+type Objects interface {
+	Get(ctx context.Context, actor *domain.User, id string) (*domain.Object, error)
+	Body(ctx context.Context, item *domain.Object) ([]byte, error)
+	Put(ctx context.Context, actor *domain.User, in objects.PutInput) (*domain.Object, error)
+	BodyForPrefix(ctx context.Context, prefix, id string) (*domain.Object, []byte, error)
+	// List and Delete are how a revoked link takes its copies with it.
+	List(ctx context.Context, actor *domain.User, prefix string,
+		meta map[string]string, before time.Time, limit int) (objects.Page, error)
+	Delete(ctx context.Context, actor *domain.User, id string) error
+}
+
 // Agents is what a thread started from an agent needs: the agent itself, and whether this person
 // may use it.
 type Agents interface {
@@ -129,6 +146,14 @@ func (s *Service) GetConversation(ctx context.Context, id string) (*domain.Conve
 // the preset tools, and those install into a thread, so one of the two has to be built first.
 func (s *Service) WithTools(tools *ToolRegistry) *Service {
 	s.tools = tools
+	return s
+}
+
+// WithObjects is how the composition root says this build has an object store. Without it a share
+// publishes the text and leaves the pictures where they were, which is what a deployment without
+// object storage can offer.
+func (s *Service) WithObjects(objects Objects) *Service {
+	s.objects = objects
 	return s
 }
 

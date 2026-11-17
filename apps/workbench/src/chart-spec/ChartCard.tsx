@@ -3,7 +3,7 @@ import { DownloadIcon } from '@console/components/icons'
 import { downloadCsv } from '../components/tools/csv'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshIcon } from '@console/components/icons'
-import { useSpace } from '../state/space'
+import { useSpaceOrNull } from '../state/space'
 import { useI18n } from '@console/i18n'
 import { Modal } from '@console/components/ui'
 import { ApiError, api } from '@console/lib/api'
@@ -60,7 +60,10 @@ export default function ChartCard({
   /** Handed the answer's facts and controls, so a header somewhere above can show them. */
   onChrome?: (chrome: ChartChrome | null) => void
 }) {
-  const { homeKey } = useSpace()
+  // A card can be read on a public share, where there is no space to ask a warehouse of — and no
+  // right to ask one. What such a page shows is what the fence carried with it.
+  const space = useSpaceOrNull()
+  const homeKey = space?.homeKey ?? ''
   const { t, locale } = useI18n()
   // The statement is folded away by default: a picture is read at a glance, and the SQL is what
   // somebody opens when the picture and the numbers disagree.
@@ -98,7 +101,7 @@ export default function ChartCard({
   // numbers are gone, and asking the warehouse again would put today's figure under a fence that was
   // written about a settled one.
   const inline = panel.data
-  const askLive = !inline && !panel.objectId
+  const askLive = !inline && !panel.objectId && space !== null
   const live = useQuery({
     queryKey: ['chart', asked],
     queryFn: () =>

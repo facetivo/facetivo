@@ -198,7 +198,7 @@ func main() {
 	}
 	objectsService := objects.New(objectsRepo, groupsService)
 	// Bytes a call puts away, and bytes a turn carries in: the same store, read from both ends.
-	threads.WithPutter(objectsService).WithPictures(objectsService)
+	threads.WithPutter(objectsService).WithPictures(objectsService).WithObjects(objectsService)
 	toolset := conversations.NewToolRegistry(conversations.HarnessTools(),
 		memories.MemoryTools(memory), notes.NoteTools(notesService),
 		data.DatasetTools(datasets),

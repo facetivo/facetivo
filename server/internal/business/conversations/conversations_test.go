@@ -258,3 +258,36 @@ func TestInstructionSectionsAreAppendedInOrder(t *testing.T) {
 		t.Errorf("indentation was trimmed: %q", got)
 	}
 }
+
+// What a share publishes is somebody's questions and answers. The working-out and the data a tool
+// came back with are not the answer: the first is thinking, the second is a table — and the table
+// only travels when the sharer ticked the box that says it does.
+func TestPublishedItemsLeaveOutWhatAReaderDidNotAskFor(t *testing.T) {
+	service := &Service{}
+	messages := []domain.Message{
+		{Seq: 1, Role: domain.RoleUser, Content: "UV 口径会重复吗？"},
+		{Seq: 2, Role: domain.RoleReasoning, Content: "先看分区…"},
+		{Seq: 3, Role: domain.RoleToolCall, ToolCallID: "call-1"},
+		{Seq: 4, Role: domain.RoleToolResult, Content: `{"rows":[{"cnt":5766608}]}`, ToolCallID: "call-1"},
+		{Seq: 5, Role: domain.RoleAssistant, Content: "不会。"},
+	}
+	items, err := service.publishItems(t.Context(), "cid", messages, false)
+	if err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("published %d items, want the question and the answer: %+v", len(items), items)
+	}
+	if items[0].Role != string(domain.RoleUser) || items[1].Role != string(domain.RoleAssistant) {
+		t.Errorf("roles = %s, %s", items[0].Role, items[1].Role)
+	}
+	// Positions are the transcript's order, and they are contiguous after the dropped rows.
+	if items[0].Position != 0 || items[1].Position != 1 {
+		t.Errorf("positions = %d, %d", items[0].Position, items[1].Position)
+	}
+	for _, item := range items {
+		if strings.Contains(item.Content, "5766608") {
+			t.Errorf("a tool result reached the share without the tools box: %q", item.Content)
+		}
+	}
+}

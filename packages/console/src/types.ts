@@ -110,6 +110,32 @@ export interface CreateGroupPayload {
   everyone?: boolean
 }
 
+/** One message as a share publishes it: what it said, and the calls behind it when included. */
+export interface SharedMessage {
+  position: number
+  role: string
+  content: string
+  tools?: Array<{ name: string; arguments?: string; result?: string; status: string; errorCode?: string }>
+}
+
+export interface SharedConversation {
+  token: string
+  title: string
+  createdAt: string
+  /** The link stops working then, whatever else happens. */
+  expiresAt: string
+  items: SharedMessage[]
+}
+
+export interface ConversationShareSummary {
+  token: string
+  title: string
+  items: number
+  includeTools: boolean
+  createdAt: string
+  expiresAt: string
+}
+
 /** What a member may do in the space. Managers run it; members work in it. */
 export type GroupMemberRole = 'manager' | 'member'
 

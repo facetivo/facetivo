@@ -6,11 +6,13 @@ import { AssistantRuntimeProvider, SelectionToolbarPrimitive, SuggestionPrimitiv
 import { IconButton, Spinner } from '@console/components/ui'
 import { ChevronDownIcon, PanelRightIcon, PlusIcon, RobotIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import type { Agent } from '@console/types'
+import type { Agent, ChatMessage } from '@console/types'
 import { press } from '@console/lib/analytics'
 import { localizedList } from '@console/lib/text'
 import { ApiError, api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
+import { ShareBar } from './ShareBar'
+import { ShareDialog } from './ShareDialog'
 import { useToast } from '@console/state/toast'
 import type { Conversation, PendingQuestion, ReasoningEffort } from '@console/types'
 import { usePresets } from '../../components/presets/usePresets'
@@ -31,6 +33,14 @@ import {
   conversationSpaceKey, getConversationStore, answerBlock, interactionMatchesQuestion, isVersionedQuestion, makeOptimistic, turnIsActive, useConversationStore,
   type ConversationState, type ConversationStore, type PendingSubmission,
 } from './conversationStore'
+
+// A fenced block that says it is SQL, counted rather than interpreted: the point is to tell somebody
+// "this answer contains queries" before they hand it to a reader, not to rewrite their answer.
+const SQL_FENCE = /^```\s*(sql|mysql|postgres|postgresql|clickhouse|hive|spark|trino|starrocks)\b/gim
+
+function sqlBlockCount(content: string): number {
+  return content.match(SQL_FENCE)?.length ?? 0
+}
 
 export function ChatPage() {
   const { conversationId } = useParams()
@@ -112,6 +122,23 @@ function ConversationPage({ scope, activeId, store, state }: {
   // Which agent a new thread starts from. Kept here rather than in the composer: it decides how the
   // conversation is created, and the composer only shows the choice.
   const [pickedAgent, setPickedAgent] = useState<Agent | null>(null)
+  const [selecting, setSelecting] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
+  // What a share can carry: a summary, a reasoning trace or a tool row is part of an answer, not a
+  // message somebody would publish on its own.
+  // What a share publishes is a question or an answer — each half of a turn on its own, because
+  // sometimes the answer is the thing worth sending and sometimes the question is.
+  const unitsOf = (items: ChatMessage[]) => {
+    const seen = new Set<string>()
+    for (const one of items) {
+      if (!one.turnId || one.role === 'reasoning') continue
+      if (one.role === 'user') seen.add(`q:${one.turnId}`)
+      else if (one.role === 'assistant' || one.role === 'tool_result') seen.add(`a:${one.turnId}`)
+    }
+    return [...seen]
+  }
+  const selectableUnits = useMemo(() => unitsOf(snapshot?.items ?? []), [snapshot?.items])
+  const [picked, setPicked] = useState<Set<string>>(() => new Set())
   const [draftContext, setDraftContext] = useState(0)
   const [draftEffort, setDraftEffort] = useState<ReasoningEffort>('')
   const current = active ? choices.find((choice) => choice.providerId === active.providerId && choice.model.id === active.modelId) ?? null : draftModel
@@ -507,6 +534,21 @@ function ConversationPage({ scope, activeId, store, state }: {
               <button type="button" onClick={store.reconnect}>{t('workbench.loadRetry')}</button></div> : <Spinner />}</div> : <>
               {!activeId ? <h1 className="wb-landing-title">{t('workbench.new')}</h1> : null}
               {projected.length ? <ConversationThread messages={projected} tools={snapshot?.tools ?? []} pendingCallId={pending?.id} paused={state.connection !== 'connected'}
+                onShare={(messageId) => {
+                  // The row's share icon ticks the half it belongs to — an answer's icon picks the
+                  // answer, not the question above it.
+                  const one = snapshot?.items.find((item) => item.id === messageId)
+                  if (!one?.turnId || one.role === 'reasoning') return
+                  const unit = one.role === 'user' ? `q:${one.turnId}` : `a:${one.turnId}`
+                  setSelecting(true)
+                  setPicked((current) => current.has(unit) ? current : new Set(current).add(unit))
+                }}
+                selection={selecting ? { picked, toggle: (id) => setPicked((current) => {
+                  const next = new Set(current)
+                  if (next.has(id)) next.delete(id)
+                  else next.add(id)
+                  return next
+                }) } : undefined}
                 onShowQuestion={() => setQuestionReveal((value) => value + 1)}
                 onOpenPage={(reference) => void openPageReference(reference)} onRate={(id, value) => void rate(id, value)}
                 onReuse={() => composerRef.current?.focus()} onQuote={inFlight || state.busy ? undefined : (message) => {
@@ -550,7 +592,12 @@ function ConversationPage({ scope, activeId, store, state }: {
           onReconnect={state.connection === 'reconnecting' || state.connection === 'disconnected' ||
             !isVersionedQuestion(pending) || state.requestError ? store.reconnect : undefined}
           onCancel={!stopping && !turn?.cancelRequestedAt ? () => void stop() : undefined} /> : null}
-        {activeId ? <div className="wb-composer-band" hidden={Boolean(pending)}>{composer}</div> : null}
+          {selecting ? <div className="wb-composer-band"><ShareBar count={picked.size}
+          total={selectableUnits.length}
+          onToggleAll={() => setPicked(picked.size === selectableUnits.length ? new Set() : new Set(selectableUnits))}
+          onCancel={() => { setSelecting(false); setPicked(new Set()) }}
+          onNext={() => setShareOpen(true)} /></div>
+          : activeId ? <div className="wb-composer-band" hidden={Boolean(pending)}>{composer}</div> : null}
       </ThreadPrimitive.Root>
       {artifactOnly ? <section className="aui-artifact-route">
         {artifactRoute ? <ArtifactBody documentId={artifactRoute} loading={documents.isPending}
@@ -558,6 +605,15 @@ function ConversationPage({ scope, activeId, store, state }: {
           : <PagePicker pages={pages} loading={documents.isPending} onPick={openArtifact} />}
       </section> : null}
     </WorkPane>
+    {shareOpen && activeId ? <ShareDialog conversationId={activeId}
+      // What the text itself carries. The toggle below governs tool payloads; a SQL block written
+      // into the answer is prose, and it goes with the prose — so the dialog says so out loud.
+      sqlBlocks={(snapshot?.items ?? [])
+        .filter((one) => one.turnId && picked.has(`${one.role === 'user' ? 'q' : 'a'}:${one.turnId}`))
+        .reduce((total, one) => total + sqlBlockCount(one.content), 0)}
+      messages={(snapshot?.items ?? [])
+        .filter((one) => one.turnId && picked.has(`${one.role === 'user' ? 'q' : 'a'}:${one.turnId}`))}
+      onClose={() => { setShareOpen(false); setSelecting(false); setPicked(new Set()) }} /> : null}
     <ScratchpadDialog open={scratchOpen} onClose={() => setScratchOpen(false)} conversationId={activeId} initialScope={scratchScope} />
     {artifacts.open && !narrow ? <>
       <div className="wb-resize" role="separator" aria-orientation="vertical" aria-label={t('workbench.resizeArtifacts')} tabIndex={0}

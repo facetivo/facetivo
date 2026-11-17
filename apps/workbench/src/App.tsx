@@ -12,6 +12,7 @@ import { ExplorePage } from './pages/dashboards/ExplorePage'
 import { AgentsPage } from './pages/agents/AgentsPage'
 import { AgentEntry } from './pages/agents/AgentEntry'
 import { SpaceSettingsPage } from './pages/space/SpaceSettingsPage'
+import { SharedConversationPage } from './pages/shared/SharedConversationPage'
 import { ConnectorsPage } from './pages/connectors/ConnectorsPage'
 import { LegacyRedirect, SpaceHome, SpaceProvider, rememberedSpace, useSpace } from './state/space'
 
@@ -49,6 +50,8 @@ export function App() {
 
   return (
     <Routes>
+      {/* A share is read by whoever holds the link: outside the door, and outside every space. */}
+      <Route path="/shared/:token" element={<SharedConversationPage />} />
       <Route
         path="/login"
         element={user ? <Navigate to={`/s/${rememberedSpace()}`} replace /> : <LoginPage />}

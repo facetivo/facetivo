@@ -230,6 +230,27 @@ func (s *Service) Body(ctx context.Context, item *domain.Object) ([]byte, error)
 //
 // `before` is the creation time of the oldest row the reader already has, empty for the first page.
 // Time rather than a count, because the list grows at its head while somebody is reading it.
+// BodyForPrefix reads bytes that belong to a prefix the caller authorized by other means — a share
+// token, in practice. It is not a way in: the row has to sit under that prefix, so an object outside
+// it answers nothing, and the caller has already established that whoever is asking may have the
+// rest. A prefix is a string a row starts with, not a separator-delimited path: the name after it is
+// generated, and the token in front of it is what makes the match mean one link.
+func (s *Service) BodyForPrefix(ctx context.Context, prefix, id string,
+) (*domain.Object, []byte, error) {
+	item, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return nil, nil, absent(err)
+	}
+	if !strings.HasPrefix(item.Prefix, prefix) {
+		return nil, nil, httpx.ErrNotFound
+	}
+	body, err := s.repo.Body(ctx, id)
+	if err != nil {
+		return nil, nil, absent(err)
+	}
+	return item, body, nil
+}
+
 func (s *Service) List(ctx context.Context, actor *domain.User, prefix string,
 	meta map[string]string, before time.Time, limit int) (Page, error) {
 	if actor == nil {

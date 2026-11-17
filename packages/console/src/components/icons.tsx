@@ -411,6 +411,15 @@ export const ToolIcon = (props: IconProps) => (
   </Svg>
 )
 
+// A share: the envelope leaving its box, which is what happens to the text.
+export const ShareIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M12 3v12" />
+    <path d="M8 7l4-4 4 4" />
+    <path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" />
+  </Svg>
+)
+
 export const SettingsIcon = (props: IconProps) => (
   <Svg {...props}>
     <circle cx="12" cy="12" r="3" />

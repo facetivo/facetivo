@@ -174,6 +174,15 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("DELETE /api/conversations/{conversationID}/presets/{key}",
 		a.requireAuth(a.conversationHTTP.DropPreset))
 
+	mux.Handle("POST /api/conversations/{conversationID}/shares",
+		a.requireAuth(a.conversationHTTP.CreateShare))
+	mux.Handle("GET /api/conversations/{conversationID}/shares",
+		a.requireAuth(a.conversationHTTP.ListShares))
+	mux.Handle("DELETE /api/shares/{token}", a.requireAuth(a.conversationHTTP.RevokeShare))
+	// A share is read by whoever holds the link, which is why this one route sits outside the door:
+	// the token is the authorization, and it can be revoked.
+	mux.HandleFunc("GET /api/shared/{token}", a.conversationHTTP.SharedConversation)
+	mux.HandleFunc("GET /api/shared/{token}/objects/{objectID}", a.conversationHTTP.SharedObject)
 	mux.Handle("GET /api/conversations/{conversationID}/notes", a.requireAuth(a.notes.ListNotes))
 	mux.Handle("POST /api/conversations/{conversationID}/notes", a.requireAuth(a.notes.CreateNote))
 	mux.Handle("DELETE /api/conversations/{conversationID}/notes/{noteID}", a.requireAuth(a.notes.DeleteNote))
