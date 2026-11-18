@@ -2,6 +2,7 @@ import { object, text } from './shared'
 import { QueryRequest, QueryResponse } from './QueryResult'
 import { DashboardView, DocumentListView, DocumentView } from './Documents'
 import { ContextView, NoteView, ObjectView, PresetView } from './Records'
+import { hasShape, ShapeView, shapeFields } from './Shape'
 
 /**
  * How a tool's result is shown depends on what the tool is, not on what JSON it happens to return: a
@@ -23,6 +24,8 @@ function looksLikeQuery(result: Record<string, unknown>): boolean {
 /** Whether a domain view exists for this result — the caller uses it to decide what else to show. */
 export function hasToolView(name: string | undefined, result: Record<string, unknown>): boolean {
   if (Object.keys(result).length === 0) return false
+  // A payload with a shape is drawn by the generic view, so its JSON is folded like any other.
+  if (hasShape(result)) return true
   if (name === 'dataset_ask' || name === 'dataset_preview' || looksLikeQuery(result)) return true
   return [
     'document_read',
@@ -52,6 +55,7 @@ export function ToolRequestView({ name, request }: { name?: string; request: unk
   const input = object(typeof request === 'string' ? safe(request) : request)
 
   if (name === 'dataset_ask' || name === 'dataset_preview') return <QueryRequest input={input} />
+  if (shapeFields(input)) return <ShapeView result={input} fallbackLabel="request" />
 
   const target = text(input.slug) ?? text(input.key)
   if (!target) return null
@@ -67,6 +71,8 @@ export function ToolRequestView({ name, request }: { name?: string; request: unk
 /** Whether a request has a view of its own; the caller uses it to decide about the raw payload. */
 export function hasRequestView(name: string | undefined, request: unknown): boolean {
   const input = object(typeof request === 'string' ? safe(request) : request)
+  // A request that is only fields — `{ name: "dataset_list" }` — is said in a line, not a payload.
+  if (name !== undefined && name !== null && shapeFields(input)) return true
   if (name === 'dataset_ask' || name === 'dataset_preview') return Boolean(text(input.sql) ?? text(input.statement))
   if (!name?.startsWith('document_') && !name?.startsWith('preset_')) return false
   return Boolean(text(input.slug) ?? text(input.key))
@@ -114,6 +120,6 @@ export function ToolResultView({ name, result, onOpenPage }: ToolViewProps) {
     case 'context':
       return <ContextView result={result} />
     default:
-      return null
+      return hasShape(result) ? <ShapeView result={result} fallbackLabel="result" /> : null
   }
 }

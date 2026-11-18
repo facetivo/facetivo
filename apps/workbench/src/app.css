@@ -9809,3 +9809,113 @@ body {
 .wb-share-warn {
   color: var(--cui-color-accent-warning, var(--cui-color-text-muted));
 }
+
+/* A payload with a shape, drawn as that shape: the columns a reader can compare, the fields they can
+   scan. Everything here is quiet on purpose — this is evidence somebody asked to see, not a result
+   the conversation is about. */
+.tool-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+}
+
+.tool-field {
+  display: grid;
+  grid-template-columns: minmax(6rem, 10rem) 1fr;
+  gap: 0.75rem;
+  align-items: baseline;
+}
+
+.tool-field dt {
+  color: var(--cui-color-text-muted);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.tool-field dd {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--cui-color-text-default);
+  overflow-wrap: anywhere;
+}
+
+.tool-field dd[data-empty] {
+  color: var(--cui-color-text-muted);
+}
+
+.tool-shape {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.tool-shape-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  font-size: 0.75rem;
+  color: var(--cui-color-text-muted);
+}
+
+.tool-shape-count {
+  padding: 0.05rem 0.35rem;
+  border-radius: 999px;
+  background: var(--cui-color-background-hover);
+  font-variant-numeric: tabular-nums;
+}
+
+.tool-grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+.tool-grid th {
+  text-align: left;
+  font-weight: 500;
+  font-size: 0.75rem;
+  color: var(--cui-color-text-muted);
+  padding: 0.25rem 0.6rem 0.25rem 0;
+  border-bottom: 1px solid var(--cui-color-stroke-default);
+  white-space: nowrap;
+}
+
+.tool-grid td {
+  padding: 0.3rem 0.6rem 0.3rem 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--cui-color-stroke-default) 60%, transparent);
+  vertical-align: baseline;
+  max-width: 18rem;
+}
+
+.tool-grid td > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-grid td[data-number] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.tool-shape-more {
+  font-size: 0.75rem;
+  color: var(--cui-color-text-muted);
+}
+
+/* Two accounts of one step, each with the word for what it is. */
+.tool-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.tool-section::before {
+  content: attr(data-label);
+  font-size: 0.6875rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--cui-color-text-muted);
+}

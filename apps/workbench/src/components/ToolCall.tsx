@@ -137,9 +137,20 @@ export default function ToolCall({ message, tool, pendingCallId, paused = false,
       </div> : null}
       {open ? (
         <div id={panelId} className="wb-call-panel" data-flat={hasView || hasAsk || undefined}>
-          {/* What was asked, and what came back: two accounts of one step, each in its own terms. */}
-          <ToolRequestView name={name} request={request} />
-          <ToolResultView name={name} result={result} onOpenPage={onOpenPage} />
+          {/* What was asked, and what came back: two accounts of one step, each in its own terms.
+              When both are drawn, they are labelled — otherwise a request naming a slug and a result
+              naming the same slug read as one list that repeats itself. */}
+          {hasAsk && hasView ? <>
+            <div className="tool-section" data-label={t('workbench.request')}>
+              <ToolRequestView name={name} request={request} />
+            </div>
+            <div className="tool-section" data-label={t('workbench.result')}>
+              <ToolResultView name={name} result={result} onOpenPage={onOpenPage} />
+            </div>
+          </> : <>
+            <ToolRequestView name={name} request={request} />
+            <ToolResultView name={name} result={result} onOpenPage={onOpenPage} />
+          </>}
           {/* With a view, the payload is one folded line: the same statement and rows twice on screen
               is two accounts of one fact, and a reader has to work out which to believe. */}
           {hasView || hasAsk ? (
