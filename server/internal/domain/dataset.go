@@ -115,9 +115,14 @@ type DatasetColumn struct {
 	// answer different questions: the native name says how a value is stored, this says what may be
 	// done with it. A test for "is this a time" over native names is a guess that is wrong the
 	// moment a fourth engine is added.
-	DataType   string `json:"dataType"`
-	Expression string `json:"expression"`
-	Temporal   bool   `json:"temporal"`
+	DataType string `json:"dataType"`
+	// Keep Fields local to STRUCT so nested identifiers are not mistaken for root paths.
+	Fields     []DatasetColumn `json:"fields,omitempty"`
+	Element    *DatasetColumn  `json:"element,omitempty"`
+	Key        *DatasetColumn  `json:"key,omitempty"`
+	Value      *DatasetColumn  `json:"value,omitempty"`
+	Expression string          `json:"expression"`
+	Temporal   bool            `json:"temporal"`
 	// Filterable is whether a condition may be written on this column. It follows Dimension: a
 	// column a question may print has already shown every value it holds, and a predicate on it
 	// reveals less than that.

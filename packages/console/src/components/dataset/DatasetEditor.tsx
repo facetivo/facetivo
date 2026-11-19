@@ -56,11 +56,27 @@ const loadEditor = () => (editorReady ??= import('../../lib/monaco'))
 // shows "layout" for a column that has not said yet, so it is written down when the column enters the
 // form — a chooser that displays a value it has not stored is showing something untrue.
 function withTimeKind<T extends DatasetColumn & { derived?: boolean }>(column: T): T {
-  if (!column.temporal || column.format?.kind) return column
-  // A moment's type is its encoding: writing a layout onto it would be a claim about text the
-  // column does not hold, and the platform reads a moment's zones from the type anyway.
-  if (['date', 'time', 'datetime', 'instant'].includes(column.dataType)) return column
-  return { ...column, format: { ...column.format, kind: 'layout' } }
+  const node = {
+    ...column,
+    ...(column.fields !== undefined ? { fields: column.fields.map(withTimeKind) } : {}),
+    ...(column.element ? { element: withTimeKind(column.element) } : {}),
+    ...(column.key ? { key: withTimeKind(column.key) } : {}),
+    ...(column.value ? { value: withTimeKind(column.value) } : {}),
+  }
+  if (!node.temporal || node.format?.kind) return node
+  // Native temporal types carry their encoding; only text and numeric times need a format.
+  if (['date', 'time', 'datetime', 'instant'].includes(node.dataType)) return node
+  return { ...node, format: { ...node.format, kind: 'layout' } }
+}
+
+function columnForSave({ derived, ...column }: DatasetColumn & { derived?: boolean }): DatasetColumn {
+  return {
+    ...column,
+    ...(column.fields !== undefined ? { fields: column.fields.map(columnForSave) } : {}),
+    ...(column.element ? { element: columnForSave(column.element) } : {}),
+    ...(column.key ? { key: columnForSave(column.key) } : {}),
+    ...(column.value ? { value: columnForSave(column.value) } : {}),
+  }
 }
 
 export function DatasetEditor({
@@ -187,7 +203,9 @@ export function DatasetEditor({
   // columns is not a statement that the other ten are gone.
   const applyFile = (file: DatasetFile, mode: MergeMode) => {
     const merged = mergeColumns(columns, file.dataset.columns, mode)
-    setColumns(merged.columns.map(withTimeKind))
+    setColumns(merged.columns.map((column) => withTimeKind({
+      ...column, derived: Boolean(column.expression),
+    })))
     // A file without measures says nothing about them; clearing this row's would be an inference
     // the file did not make, and the one thing nobody expects an import to do.
     if (file.dataset.measures.length > 0) setMeasures(file.dataset.measures)
@@ -206,6 +224,7 @@ export function DatasetEditor({
       }),
     ]
     if (merged.kept) parts.push(t('datasets.importKept', { kept: merged.kept }))
+    if (merged.incompatible) parts.push(t('datasets.schemaPermissionsReset'))
     push('success', t('datasets.import'), parts.join(' '))
   }
 
@@ -323,7 +342,7 @@ export function DatasetEditor({
     for (const column of columns) {
       const key = column.name.trim().toLowerCase()
       if (column.derived && nameProblem(column.name, (names.get(key) ?? 0) > 1)) return true
-      if (timeProblem(column)) return true
+      if (timeProblem(column, true)) return true
     }
     const measureNames = new Map<string, number>()
     for (const measure of measures) {
@@ -382,18 +401,9 @@ export function DatasetEditor({
       // is not a rewrite: every column keeps its place, a calculated column is untouched (the
       // source cannot describe it), a column the source no longer returns stays where it was, and
       // only genuinely new columns are appended. The bin is the only thing that removes one.
-      setColumns((current) => {
-        const fresh = new Map(result.columns.map((column) => [column.name, column]))
-        const merged = current.map((column) => {
-          const read = fresh.get(column.name)
-          if (!read || column.derived) return column
-          return { ...column, nativeType: read.nativeType, dataType: read.dataType }
-        })
-        const added = result.columns
-          .filter((read) => !current.some((column) => column.name === read.name))
-          .map((read) => ({ ...read, derived: false }))
-        return [...merged, ...added].map(withTimeKind)
-      })
+      setColumns((current) => mergeColumns(current, result.columns, 'merge', 'discovery').columns
+        .map((column) => withTimeKind({ ...column, derived: column.derived ?? Boolean(column.expression) })))
+      push('info', t('datasets.readColumns'), t('datasets.readSchemaHint'))
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -447,7 +457,7 @@ export function DatasetEditor({
       answerTtlSeconds: answerTtl.trim() === '' ? 0 : Number(answerTtl),
       refreshSeconds: refresh.trim() === '' ? 0 : Number(refresh),
       groupId: group === '' ? null : group,
-      columns: columns.map(({ derived, ...column }) => column),
+      columns: columns.map(columnForSave),
       measures,
     }
     try {

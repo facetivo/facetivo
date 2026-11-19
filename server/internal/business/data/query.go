@@ -30,7 +30,7 @@ const (
 	sourceDataset        = "dataset"
 	answerTTL            = 60 * time.Second
 	answerCacheLimit     = 256 * 1024
-	queryCompilerVersion = "lineage-v3"
+	queryCompilerVersion = "lineage-v4-fields"
 )
 
 type askedQuestion struct {
@@ -466,10 +466,7 @@ func selectionKey(one domain.Select) string {
 	if key := strings.TrimSpace(one.As); key != "" {
 		return key
 	}
-	if one.Expr.Kind == domain.ExprColumn {
-		return strings.TrimSpace(one.Expr.Name)
-	}
-	return ""
+	return strings.TrimSpace(one.Expr.OutputName())
 }
 
 func baseOf(item *domain.Dataset) dialect.Base {

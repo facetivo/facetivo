@@ -5,6 +5,8 @@
 // Server: internal/business/data/datasets.go (datasetNamePattern, datasetSlugPattern,
 // maxDatasetLabelRunes, maxDatasetDescriptionRunes) and checkTimeFormat.
 
+import type { DatasetColumn } from '../types'
+
 /** A name the engine will accept back inside an expression. */
 const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/
 
@@ -43,7 +45,18 @@ export function timeProblem(column: {
   temporal?: boolean
   dataType?: string
   format?: Record<string, unknown>
-}): Problem {
+  fields?: DatasetColumn[]
+  element?: DatasetColumn
+  key?: DatasetColumn
+  value?: DatasetColumn
+}, recursive = false): Problem {
+  if (recursive) {
+    for (const child of [...column.fields ?? [], column.element, column.key, column.value]) {
+      if (!child) continue
+      const problem = timeProblem(child, true)
+      if (problem) return problem
+    }
+  }
   if (!column.temporal) return ''
   if (column.dataType && MOMENT_TYPES.includes(column.dataType)) return ''
   const format = column.format ?? {}

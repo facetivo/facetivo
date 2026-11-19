@@ -6,7 +6,7 @@ import "strings"
 // bucket, which MySQL has not, and `from_unixtime` for an instant, which it has. A flag on MySQL
 // could not say that, which is why they are a dialect of their own.
 func starRocksDialect(name string) Dialect {
-	return Dialect{
+	written := Dialect{
 		Name: name,
 		// `date_trunc` is the standard round and both engines have it; an instant is read with
 		// `from_unixtime`, which is the vocabulary they share with MySQL rather than Postgres'.
@@ -18,6 +18,18 @@ func starRocksDialect(name string) Dialect {
 		Quote: quoteBacktick,
 		Call:  starRocksCall,
 	}
+	if name == "starrocks" {
+		written.Field = func(base, field string) (string, bool) {
+			return "(" + base + ")." + written.Quote(field), true
+		}
+		written.Index = func(base, selector, kind string) (string, bool) {
+			if kind != "array" && kind != "map" {
+				return "", false
+			}
+			return "element_at(" + base + ", " + selector + ")", true
+		}
+	}
+	return written
 }
 
 // starRocksCall translates platform percentile, bitmap/HLL and array membership functions.

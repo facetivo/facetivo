@@ -20,6 +20,8 @@ type Column struct {
 	// DataType is the platform's classification of that word (see datatype.go), derived once here
 	// so that nothing downstream has to guess from a string.
 	DataType string
+	// Missing driver metadata must not imply a known subtype.
+	Shape *TypeShape
 }
 
 // Describe runs a statement as a subquery and reports the columns it would return, without
@@ -54,13 +56,21 @@ func Describe(ctx context.Context, engine Engine, db *sql.DB, statement string,
 	}
 	columns := make([]Column, 0, len(types))
 	for _, column := range types {
-		// Postgres spells its type names in lower case; the driver shouts them, and a column that
-		// changes case when the source is read again looks like a different column.
-		native := strings.ToLower(column.DatabaseTypeName())
+		native := column.DatabaseTypeName()
+		shape, err := ParseType(engine, native)
+		if err != nil {
+			return nil, fmt.Errorf("column %q: %w", column.Name(), err)
+		}
+		// Keep legacy PostgreSQL casing without rewriting container or unknown type metadata.
+		if engine == PostgreSQL && shape.Kind != TypeArray && shape.Kind != TypeOther {
+			native = strings.ToLower(native)
+			shape.NativeType = strings.TrimSpace(native)
+		}
 		columns = append(columns, Column{
 			Name:     column.Name(),
 			Type:     native,
-			DataType: TypeOf(engine, native),
+			DataType: legacyType(shape),
+			Shape:    &shape,
 		})
 	}
 	return columns, nil

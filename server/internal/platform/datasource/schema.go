@@ -116,7 +116,8 @@ func SchemaStatement(engine Engine, database, table string) (string, error) {
 		if schema != "" {
 			filters = "table_schema = " + quote(schema)
 		}
-		return fmt.Sprintf(`SELECT column_name, data_type, is_nullable
+		return fmt.Sprintf(`SELECT column_name,
+			CASE WHEN data_type = 'ARRAY' THEN udt_name ELSE data_type END AS data_type, is_nullable
 			FROM information_schema.columns WHERE %s AND table_name = %s
 			ORDER BY ordinal_position`, filters, quote(bare)), nil
 	}

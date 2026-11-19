@@ -1,6 +1,7 @@
 package data
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -277,7 +278,7 @@ func (r *Repo) GetDataset(ctx context.Context, id string) (*domain.Dataset, erro
 func datasetColumnsIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.DatasetColumn, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT name, native_type, data_type, expression, is_temporal, is_filterable, is_dimension,
-			is_aggregatable, allow_map_keys, format, description, labels, tags, position
+			is_aggregatable, allow_map_keys, format, description, labels, tags, position, column_schema
 		FROM dataset_columns WHERE dataset_id = $1 ORDER BY position, name`, id)
 	if err != nil {
 		return nil, fmt.Errorf("list dataset columns: %w", err)
@@ -285,6 +286,7 @@ func datasetColumnsIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.Data
 	defer rows.Close()
 
 	columns := make([]domain.DatasetColumn, 0, 16)
+	nodes := 0
 	for rows.Next() {
 		var (
 			column      domain.DatasetColumn
@@ -292,19 +294,59 @@ func datasetColumnsIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.Data
 			description []byte
 			labels      []byte
 			tags        []byte
+			schema      []byte
 		)
 		if err := rows.Scan(&column.Name, &column.NativeType, &column.DataType,
 			&column.Expression, &column.Temporal, &column.Filterable, &column.Dimension,
 			&column.Aggregatable, &column.AllowMapKeys, &format, &description,
-			&labels, &tags, &column.Position); err != nil {
+			&labels, &tags, &column.Position, &schema); err != nil {
 			return nil, fmt.Errorf("scan dataset column: %w", err)
 		}
 		column.Format = format
-		column.Description = decodeContent(description)
-		column.Labels = decodeContent(labels)
-		column.Tags = decodeTags(tags)
-		if len(column.Format) == 0 {
+		if noFormat(column.Format) {
 			column.Format = []byte("{}")
+		}
+		if _, err := readFormat(column.Format); err != nil {
+			return nil, fmt.Errorf("decode dataset column %s format: %w", column.Name, err)
+		}
+		for _, text := range []struct {
+			name string
+			raw  []byte
+			dest any
+		}{
+			{"description", description, &column.Description},
+			{"labels", labels, &column.Labels},
+			{"tags", tags, &column.Tags},
+		} {
+			if err := json.Unmarshal(text.raw, text.dest); err != nil {
+				return nil, fmt.Errorf("decode dataset column %s %s: %w", column.Name, text.name, err)
+			}
+		}
+		if len(column.Description) == 0 {
+			column.Description = nil
+		}
+		if len(column.Labels) == 0 {
+			column.Labels = nil
+		}
+		var children datasetColumnSchema
+		if trimmed := bytes.TrimSpace(schema); len(trimmed) == 0 || trimmed[0] != '{' {
+			return nil, fmt.Errorf("decode dataset column %s schema: must be a JSON object", column.Name)
+		}
+		schemaFields, err := readFormat(schema)
+		if err != nil {
+			return nil, fmt.Errorf("decode dataset column %s schema: %w", column.Name, err)
+		}
+		decoder := json.NewDecoder(bytes.NewReader(schema))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&children); err != nil {
+			return nil, fmt.Errorf("decode dataset column %s schema: %w", column.Name, err)
+		}
+		column.Fields, column.Element, column.Key, column.Value = children.Fields, children.Element, children.Key, children.Value
+		// Empty legacy schemas keep their old flags; declared schemas must not acquire inferred permissions on read.
+		if len(schemaFields) > 0 || column.DataType == "struct" || column.DataType == "map" {
+			if _, err := normalizeDatasetColumn(column, "column", column.Name, true, 1, &nodes); err != nil {
+				return nil, fmt.Errorf("decode dataset column %s schema: %w", column.Name, err)
+			}
 		}
 		columns = append(columns, column)
 	}
@@ -453,10 +495,17 @@ func (r *Repo) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 // formatOf is the bag as jsonb, and an empty bag when a column has none — the column is NOT NULL,
 // so "no format" is an empty object rather than a null.
 func formatOf(column domain.DatasetColumn) []byte {
-	if len(column.Format) == 0 {
+	if noFormat(column.Format) {
 		return []byte("{}")
 	}
 	return column.Format
+}
+
+// noFormat reads absent and the literal null the same way. A value that said nothing about its
+// format comes back from JSON as `null`, and a schema that refuses that would refuse its own output.
+func noFormat(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
 }
 
 // tagsOf is the list as jsonb, and an empty list when a column carries none.
@@ -508,6 +557,20 @@ func decodeContent(raw []byte) map[string]string {
 	return text
 }
 
+// Keep root properties in SQL only to avoid competing sources of truth within a version.
+type datasetColumnSchema struct {
+	Fields  []domain.DatasetColumn `json:"fields,omitempty"`
+	Element *domain.DatasetColumn  `json:"element,omitempty"`
+	Key     *domain.DatasetColumn  `json:"key,omitempty"`
+	Value   *domain.DatasetColumn  `json:"value,omitempty"`
+}
+
+func columnSchemaOf(column domain.DatasetColumn) ([]byte, error) {
+	return json.Marshal(datasetColumnSchema{
+		Fields: column.Fields, Element: column.Element, Key: column.Key, Value: column.Value,
+	})
+}
+
 func writeDatasetChildren(ctx context.Context, tx *sql.Tx, id string, in DatasetWrite) error {
 	columns := []domain.DatasetColumn{}
 	if in.Columns != nil {
@@ -518,15 +581,22 @@ func writeDatasetChildren(ctx context.Context, tx *sql.Tx, id string, in Dataset
 		measures = *in.Measures
 	}
 	for position, column := range columns {
+		schema, err := columnSchemaOf(column)
+		if err != nil {
+			return fmt.Errorf("encode dataset column %s schema: %w", column.Name, err)
+		}
+		if _, err := readFormat(column.Format); err != nil {
+			return fmt.Errorf("encode dataset column %s format: %w", column.Name, err)
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO dataset_columns (dataset_id, name, native_type, data_type, expression,
 				is_temporal, is_filterable, is_dimension, is_aggregatable, allow_map_keys,
-				format, description, labels, tags, position)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+				format, description, labels, tags, position, column_schema)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
 			id, column.Name, column.NativeType, column.DataType, column.Expression, column.Temporal,
 			column.Filterable, column.Dimension, column.Aggregatable,
 			column.AllowMapKeys, formatOf(column), contentOf(column.Description),
-			contentOf(column.Labels), tagsOf(column.Tags), position); err != nil {
+			contentOf(column.Labels), tagsOf(column.Tags), position, schema); err != nil {
 			return fmt.Errorf("write dataset column %s: %w", column.Name, err)
 		}
 	}

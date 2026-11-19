@@ -18,6 +18,7 @@ type reference struct {
 	column    domain.DatasetColumn
 	statistic bool // Collection counts need aggregate permission; WHERE/ON use the original F/J.
 	condition bool // CASE conditions retain Filterable requirements across aliases.
+	selector  bool
 }
 
 // Each analysis returns an independent result; SQL grouping stays separate from unreleased sources.
@@ -38,6 +39,14 @@ type expression struct {
 	// expression can be moved and rewritten, which is how a window of time becomes one constant.
 	at    time.Time
 	fixed bool
+	field *fieldOrigin
+}
+
+type fieldOrigin struct {
+	dataset string
+	path    string
+	column  domain.DatasetColumn
+	deps    []reference
 }
 
 type name struct {
@@ -196,7 +205,7 @@ func (s *DatasetService) compileQuestion(ctx context.Context, actor *domain.User
 		if key == "" {
 			return fail(path+".key", "this expression has no name of its own")
 		}
-		if !dialect.PlainName(key) {
+		if !dialect.PlainName(key) && !(key == selection.Expr.OutputName() && answerName(key)) {
 			return fail(path+".key", fmt.Sprintf("%q is not a name an answer can carry", key))
 		}
 		if _, exists := out.outputs[key]; exists {
@@ -219,8 +228,8 @@ func (s *DatasetService) compileQuestion(ctx context.Context, actor *domain.User
 			}
 		}
 		if depth == 1 {
-			if isOpaque(value.returns) {
-				return fail(path, "a set is not an answer: opaque values may not be displayed")
+			if opaqueOutput(value) {
+				return fail(path, "opaque values and containers of opaque values may not be displayed; select declared fields instead")
 			}
 			if message := checkReferences(value.refs, "show"); message != "" {
 				return fail(path, message)
@@ -239,7 +248,7 @@ func (s *DatasetService) compileQuestion(ctx context.Context, actor *domain.User
 		if value.aggregate {
 			return fail("select", fmt.Sprintf("group %d is a measure; a group is made of values", position))
 		}
-		if isOpaque(value.returns) {
+		if opaqueOutput(value) {
 			return fail(fmt.Sprintf("select[%d]", position-1), "a group cannot hold an opaque state")
 		}
 		if message := checkReferences(value.refs, "show"); message != "" {
@@ -316,7 +325,7 @@ func (s *DatasetService) compileQuestion(ctx context.Context, actor *domain.User
 		if !ok {
 			continue
 		}
-		if isOpaque(value.returns) {
+		if opaqueOutput(value) {
 			fields[path] = "an order cannot hold an opaque state"
 			continue
 		}
@@ -450,8 +459,8 @@ func (r *resolver) analyzeShift(e domain.Expr, path string, inside bool) (expres
 	if !ok {
 		return r.error(path, "this database cannot move a time by the "+unit)
 	}
-	out := value
-	out.sql, out.countable, out.precedence = sql, false, 100
+	out := combine(amount, value)
+	out.sql, out.returns, out.moment = sql, value.returns, value.moment
 	return out, true
 }
 
@@ -483,7 +492,9 @@ func (r *resolver) analyzeDiff(e domain.Expr, path string, inside bool) (express
 	if !ok {
 		return r.error(path, "this database cannot tell the "+unit+" between two times")
 	}
-	return expression{sql: sql, returns: datasource.TypeNumber, precedence: 100, children: append(append([]expression{}, from), to)}, true
+	out := combine(from, to)
+	out.sql, out.returns = sql, datasource.TypeNumber
+	return out, true
 }
 
 // analyzeToDate reads `to_date(<time>)`: the day a moment falls on, without a clock.
@@ -520,17 +531,24 @@ func (r *resolver) analyzeGrain(e domain.Expr, path string, inside bool) (expres
 	if !ok {
 		return expression{}, false
 	}
-	switch value.returns {
-	case datasource.TypeDate, datasource.TypeDateTime, datasource.TypeInstant:
-	case datasource.TypeText:
-		// A text moment is sliced by the layout its declaration gives it, and a value that is not a
-		// column has no declaration here.
-		return r.error(path, "a text value has no layout to read at a grain: give the column the "+
-			"grain instead, or hold the moment as a time")
-	case datasource.TypeNumber:
-		return r.error(path, "a number carries no unit here, so it cannot be read at a grain")
-	default:
-		return r.error(path, fmt.Sprintf("%q is not a time", value.returns))
+	if value.field != nil {
+		column := value.field.column
+		if !column.Temporal || !grainFits(column, unit.Value) {
+			return r.error(path, "this declared field is not a time that can be read at that grain")
+		}
+	} else {
+		switch value.returns {
+		case datasource.TypeDate, datasource.TypeDateTime, datasource.TypeInstant:
+		case datasource.TypeText:
+			// A text moment is sliced by the layout its declaration gives it, and a value that is not a
+			// column has no declaration here.
+			return r.error(path, "a text value has no layout to read at a grain: give the column the "+
+				"grain instead, or hold the moment as a time")
+		case datasource.TypeNumber:
+			return r.error(path, "a number carries no unit here, so it cannot be read at a grain")
+		default:
+			return r.error(path, fmt.Sprintf("%q is not a time", value.returns))
+		}
 	}
 	at := value.moment
 	if at.DataType == "" {
@@ -541,7 +559,7 @@ func (r *resolver) analyzeGrain(e domain.Expr, path string, inside bool) (expres
 		return r.error(path, "this database cannot read that value by the "+unit.Value)
 	}
 	out := value
-	out.sql, out.countable, out.precedence = sql, false, 100
+	out.sql, out.countable, out.precedence, out.field = sql, false, 100, nil
 	if out.returns != datasource.TypeText {
 		// A bucket is a reading of the clock it was cut in — the target zone when one was named, the
 		// value's own otherwise — and it is a timestamp: a day gains the hours it did not have, and
@@ -642,7 +660,8 @@ func (r *resolver) source(source domain.Source, alias string) (dialect.Base, *di
 		if column.Expression != "" {
 			sql = column.Expression
 		}
-		value := expression{sql: sql, returns: column.DataType, refs: []reference{{dataset: datasetIdentity(item), column: column}}, row: true, precedence: 100, countable: true, moment: momentOf(column)}
+		origin := &fieldOrigin{dataset: datasetIdentity(item), path: column.Name, column: column}
+		value := expression{sql: sql, returns: column.DataType, refs: fieldReferences(origin), row: true, precedence: 100, countable: true, moment: momentOf(column), field: origin}
 		if column.Expression != "" {
 			// Parenthesize declared SQL as a whole inside arithmetic or comparisons.
 			value.precedence = 0
@@ -725,6 +744,12 @@ func checkReferences(refs []reference, use string) string {
 				return fmt.Sprintf("%q may not be compared; the dataset does not allow a condition on it", column.Name)
 			}
 		case "show":
+			if ref.selector {
+				if !column.Filterable {
+					return fmt.Sprintf("%q may not select a collection element; it is not filterable", column.Name)
+				}
+				continue
+			}
 			if ref.statistic {
 				if ref.condition {
 					if !column.Filterable {
@@ -748,6 +773,13 @@ func checkReferences(refs []reference, use string) string {
 // columnOf is the column an expression names directly, for the rules that need the column rather
 // than its value.
 func (r *resolver) columnOf(e domain.Expr) (*domain.DatasetColumn, bool) {
+	if e.Kind == domain.ExprField || e.Kind == domain.ExprIndex {
+		value, ok := r.analyzeAccess(e, "field", false)
+		if ok && value.field != nil {
+			return &value.field.column, true
+		}
+		return nil, false
+	}
 	if e.Kind != domain.ExprColumn {
 		return nil, false
 	}
@@ -770,7 +802,21 @@ func isOpaque(kind string) bool {
 	if _, ok := datasource.MapShapeOf(kind); ok {
 		return true
 	}
-	return isState(kind) || kind == "blob" || kind == datasource.TypeOther
+	return isState(kind) || kind == "blob" || kind == datasource.TypeOther || kind == datasource.TypeMap || kind == datasource.TypeStruct
+}
+
+func opaqueOutput(value expression) bool {
+	if isOpaque(value.returns) {
+		return true
+	}
+	if value.returns == datasource.TypeArray {
+		for _, ref := range value.refs {
+			if !ref.selector && isOpaque(ref.column.DataType) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (r *resolver) error(path, message string) (expression, bool) {
@@ -788,12 +834,143 @@ func combine(values ...expression) expression {
 	return out
 }
 
+func answerName(key string) bool {
+	if key == "" || len(key) > 512 {
+		return false
+	}
+	for _, ch := range key {
+		if ch < 32 || ch == 127 {
+			return false
+		}
+	}
+	return true
+}
+
+func fieldReferences(origin *fieldOrigin) []reference {
+	out := append([]reference(nil), origin.deps...)
+	var visit func(domain.DatasetColumn, string)
+	visit = func(column domain.DatasetColumn, path string) {
+		declared := column
+		declared.Name = path
+		out = append(out, reference{dataset: origin.dataset, column: declared})
+		for _, field := range column.Fields {
+			visit(field, path+"."+field.Name)
+		}
+		if column.Element != nil {
+			visit(*column.Element, path+"[]")
+		}
+		if column.Value != nil {
+			visit(*column.Value, path+"{}")
+		}
+	}
+	visit(origin.column, origin.path)
+	return out
+}
+
+func (r *resolver) analyzeAccess(e domain.Expr, path string, inside bool) (expression, bool) {
+	arity := 1
+	if e.Kind == domain.ExprIndex {
+		arity = 2
+	}
+	if len(e.Args) != arity || e.Name != "" || e.From != "" || e.Fn != "" || e.Op != "" ||
+		e.Grain != "" || e.Zone != "" || e.Type != "" || e.Value != "" || len(e.Whens) != 0 || e.Else != nil ||
+		(e.Kind == domain.ExprField && !dialect.PlainName(e.Field)) || (e.Kind == domain.ExprIndex && e.Field != "") {
+		return r.error(path, "invalid field or index expression")
+	}
+	base, ok := r.analyze(e.Args[0], path+".args[0]", inside)
+	if !ok {
+		return expression{}, false
+	}
+	if base.field == nil {
+		return r.error(path, "this value has no declared field structure")
+	}
+	parent := base.field
+	origin := &fieldOrigin{dataset: parent.dataset, path: parent.path, deps: append([]reference(nil), parent.deps...)}
+	var sql string
+	if e.Kind == domain.ExprField {
+		if base.returns != datasource.TypeStruct {
+			return r.error(path, "only a struct has named fields")
+		}
+		found := false
+		for _, field := range parent.column.Fields {
+			if field.Name == e.Field {
+				origin.column, found = field, true
+				break
+			}
+		}
+		if !found {
+			return r.error(path, fmt.Sprintf("no declared field %q in %q", e.Field, parent.path))
+		}
+		origin.path += "." + e.Field
+		if r.dialect.Field == nil {
+			return r.error(path, "this database cannot access struct fields")
+		}
+		sql, ok = r.dialect.Field(base.sql, e.Field)
+	} else {
+		kind, keyType := base.returns, datasource.TypeNumber
+		switch kind {
+		case datasource.TypeArray:
+			if parent.column.Element == nil {
+				return r.error(path, "this array has no declared element type")
+			}
+			selector := e.Args[1]
+			index, err := strconv.ParseInt(selector.Value, 10, 32)
+			if selector.Kind != domain.ExprLiteral || selector.Type != datasource.TypeNumber || err != nil || index < 1 {
+				return r.error(path+".args[1]", "an array index is a positive integer literal, starting at 1")
+			}
+			origin.column = *parent.column.Element
+			origin.path += "[]"
+		case datasource.TypeMap:
+			if parent.column.Key == nil || parent.column.Value == nil {
+				return r.error(path, "this map has no declared key or value type")
+			}
+			keyType, origin.column = parent.column.Key.DataType, *parent.column.Value
+			origin.path += "{}"
+		default:
+			if shape, legacy := datasource.MapShapeOf(kind); legacy {
+				keyType = shape.Key
+				origin.column = parent.column
+				origin.column.DataType = shape.Value
+				kind = datasource.TypeMap
+			} else {
+				return r.error(path, "only an array or map can be indexed")
+			}
+		}
+		selector, good := r.analyze(e.Args[1], path+".args[1]", inside)
+		if !good {
+			return expression{}, false
+		}
+		if selector.returns != keyType || selector.aggregate {
+			return r.error(path+".args[1]", "the selector must match the declared key type and may not aggregate")
+		}
+		if message := checkReferences(selector.refs, "filter"); message != "" {
+			return r.error(path+".args[1]", message)
+		}
+		for _, ref := range selector.refs {
+			ref.condition, ref.selector = true, true
+			origin.deps = append(origin.deps, ref)
+		}
+		if r.dialect.Index == nil {
+			return r.error(path, "this database cannot index arrays or maps")
+		}
+		sql, ok = r.dialect.Index(base.sql, selector.sql, kind)
+	}
+	if !ok {
+		return r.error(path, "this database cannot write this field access")
+	}
+	return expression{sql: sql, returns: origin.column.DataType, refs: fieldReferences(origin),
+		aggregate: base.aggregate, row: base.row, children: []expression{base}, precedence: 100,
+		countable: true, moment: momentOf(origin.column), field: origin}, true
+}
+
 func (r *resolver) analyze(e domain.Expr, path string, insideAggregate bool) (expression, bool) {
 	// Reject expression subqueries on every compiler path, independently of parser checks.
 	if e.Query != nil || e.Kind == domain.ExprExists {
 		return r.error(path, "exists and in subqueries are not supported; use FROM or JOIN")
 	}
 	switch e.Kind {
+	case domain.ExprField, domain.ExprIndex:
+		return r.analyzeAccess(e, path, insideAggregate)
 	case domain.ExprColumn:
 		alias := e.From
 		if alias == "" {
@@ -1165,6 +1342,15 @@ func (r *resolver) analyzeBinary(e domain.Expr, path string, inside bool) (expre
 
 func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (expression, bool) {
 	fn := strings.ToLower(strings.TrimSpace(e.Fn))
+	if fn == "element_at" && len(e.Args) == 2 {
+		base, ok := r.analyze(e.Args[0], path+".args[0]", inside)
+		if !ok {
+			return expression{}, false
+		}
+		if base.field != nil && (base.returns == datasource.TypeArray || base.returns == datasource.TypeMap) {
+			return r.analyzeAccess(domain.Expr{Kind: domain.ExprIndex, Args: e.Args}, path, inside)
+		}
+	}
 	switch fn {
 	case "date_trunc":
 		return r.analyzeGrain(e, path, inside)
@@ -1257,7 +1443,7 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 		valid = (len(types) == 1 || len(types) == 2) && all(datasource.TypeNumber)
 	case "min", "max":
 		out.returns = types[0]
-		valid = !isOpaque(types[0]) && types[0] != datasource.TypeArray && types[0] != datasource.TypeJSON
+		valid = !isOpaque(types[0]) && types[0] != datasource.TypeArray && types[0] != datasource.TypeJSON && types[0] != datasource.TypeStruct
 	case "upper", "lower", "trim", "length", "concat":
 		valid = all(datasource.TypeText)
 		if fn != "length" {
@@ -1297,7 +1483,10 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 		valid = all(datasource.TypeBitmap)
 		out.returns = datasource.TypeNumber
 	case "array_contains":
-		valid = require(0, datasource.TypeArray) && len(types) == 2 && !isOpaque(types[1]) && types[1] != datasource.TypeArray && types[1] != datasource.TypeJSON
+		valid = require(0, datasource.TypeArray) && len(types) == 2 && !isOpaque(types[1]) && types[1] != datasource.TypeArray && types[1] != datasource.TypeJSON && types[1] != datasource.TypeStruct
+		if values[0].field != nil && values[0].field.column.Element != nil {
+			valid = valid && values[0].field.column.Element.DataType == types[1]
+		}
 		out.returns = datasource.TypeBoolean
 	case "element_at":
 		// A lookup releases one value. The key literal must be written in the key's own kind, which
@@ -1314,12 +1503,12 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 		}
 	case "map_size":
 		_, ok := datasource.MapShapeOf(types[0])
-		valid = len(types) == 1 && ok
+		valid = len(types) == 1 && (ok || types[0] == datasource.TypeMap)
 	case "map_keys":
 		// The key names are a permission of their own, checked below against the column itself:
 		// a reader who may look up one value has not been allowed to learn what the keys are.
 		_, ok := datasource.MapShapeOf(types[0])
-		valid = len(types) == 1 && ok
+		valid = len(types) == 1 && (ok || types[0] == datasource.TypeMap)
 		if valid {
 			out.returns = datasource.TypeArray
 		}
@@ -1327,7 +1516,7 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 		out.returns = datasource.TypeDateTime
 	case "count", "count_distinct":
 		// Direct fields may count presence; computed inputs require filter access to every source.
-		if len(values) != 0 && !(e.Args[0].Kind == domain.ExprColumn && values[0].countable) {
+		if len(values) != 0 && !values[0].countable {
 			if message := checkReferences(out.refs, "filter"); message != "" {
 				return r.error(path, message)
 			}
@@ -1338,6 +1527,9 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	}
 	if fn == "map_keys" {
 		column, ok := r.columnOf(e.Args[0])
+		if values[0].field != nil {
+			column, ok = &values[0].field.column, true
+		}
 		if !ok || !column.AllowMapKeys {
 			return r.error(path, "this column does not allow its keys to be listed")
 		}

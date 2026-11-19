@@ -17,6 +17,9 @@ import (
 // same code, with the same messages. This function only turns a shorthand into the names it stands
 // for; whether each name may be selected is not its question.
 func Expand(q *Query, declared map[string]*domain.Dataset) (*Query, error) {
+	if q == nil {
+		return nil, &Error{Message: "a question cannot be nil"}
+	}
 	out := *q
 	out.Select = make([]Projection, 0, len(q.Select))
 	// One source needs no qualification — a bare name is unambiguous — and two do, so the expanded
@@ -106,7 +109,12 @@ func projectedNames(inner *Query, star Projection) ([]string, error) {
 		}
 		name := one.As
 		if name == "" {
-			name = one.Expr.Name
+			c := &converter{scope: inner.From}
+			expr, err := c.expr(one.Expr)
+			if err != nil {
+				return nil, err
+			}
+			name = expr.OutputName()
 		}
 		if name == "" {
 			return nil, &Error{Clause: "select", Position: star.At,

@@ -4044,6 +4044,17 @@ select:focus-visible {
   color: var(--cui-color-text-secondary);
 }
 
+.schema-role {
+  color: var(--cui-color-text-secondary);
+  font-size: 0.8125rem;
+}
+
+.schema-path {
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 /* A fixed grid: the flags are the columns a reader scans down, so their widths must not depend on
    how long a column's name happens to be. The name takes whatever is left. */
 .table-columns {

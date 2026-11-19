@@ -822,16 +822,27 @@ export interface CreateConversationPayload {
 /** A dataset is what a table means: typed columns, and the measures computed from them. */
 export type DatasetKind = 'physical' | 'virtual'
 
+export type DataType =
+  | 'text' | 'number' | 'boolean' | 'date' | 'time' | 'datetime' | 'instant'
+  | 'struct' | 'array' | 'map' | 'json' | 'bitmap' | 'hll' | 'percentile' | 'other'
+  | `map<${string}>`
+  | (string & {})
+
 export interface DatasetColumn {
+  /** Local source name; element/key/value may be unnamed because their node defines the role. */
   name: string
+  fields?: DatasetColumn[]
+  element?: DatasetColumn
+  key?: DatasetColumn
+  value?: DatasetColumn
   /** The engine's own word for the type: `timestamptz`, `DECIMAL(18,2)`, `Nullable(Int32)`. */
   nativeType: string
   /**
    * The platform's classification of that word — text, number, boolean, date, time, datetime,
-   * instant, array, json, bitmap, hll, percentile, other. Every rule reads this rather than the native
+   * instant, struct, array, map, json, bitmap, hll, percentile, other. Every rule reads this rather than the native
    * name, so nothing has to guess `date|time` out of a string.
    */
-  dataType: string
+  dataType: DataType
   /** A value derived from the other columns; empty for a plain one. */
   expression: string
   temporal: boolean

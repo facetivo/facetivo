@@ -91,17 +91,17 @@ type datasetShape struct {
 type columnShape struct {
 	Name string `json:"name"`
 	Type string `json:"type"`
-	// Show governs display/group/order; Filter, Aggregate and Join govern WHERE, statistics and ON.
-	// Internal projections need no Show or Join, but preserve source declarations across layers.
-	Show      bool `json:"show"`
-	Filter    bool `json:"filter"`
-	Aggregate bool `json:"aggregate"`
-	Join      bool `json:"join"`
-	Time      bool `json:"time"`
-	// Keys is whether this map's key names may be read. Said only when true: it is a permission of
-	// its own, so a map without it can still be looked up by key.
-	Keys        bool   `json:"keys,omitempty"`
-	Description string `json:"description,omitempty"`
+	// Containers must not grant permissions to child fields.
+	Show        bool          `json:"show"`
+	Filter      bool          `json:"filter"`
+	Aggregate   bool          `json:"aggregate"`
+	Time        bool          `json:"time"`
+	Fields      []columnShape `json:"fields,omitempty"`
+	Element     *columnShape  `json:"element,omitempty"`
+	Key         *columnShape  `json:"key,omitempty"`
+	Value       *columnShape  `json:"value,omitempty"`
+	Keys        bool          `json:"keys"`
+	Description string        `json:"description,omitempty"`
 	// Labels is the display name per language. A question is written with `name`; a table is read
 	// under `labels`, and a panel that wants neither says so with its own label.
 	Labels map[string]string `json:"labels,omitempty"`
@@ -143,18 +143,7 @@ func shapeOf(item *domain.Dataset) datasetShape {
 		Measures:      make([]measureShape, 0, len(item.Measures)),
 	}
 	for _, column := range item.Columns {
-		shape.Columns = append(shape.Columns, columnShape{
-			Name:        column.Name,
-			Type:        column.DataType,
-			Show:        column.Dimension,
-			Filter:      column.Filterable,
-			Aggregate:   column.Aggregatable,
-			Time:        column.Temporal,
-			Keys:        column.AllowMapKeys,
-			Description: oneDescription(column.Description, item.DefaultLocale),
-			Labels:      column.Labels,
-			Tags:        column.Tags,
-		})
+		shape.Columns = append(shape.Columns, columnShapeOf(column, item.DefaultLocale))
 	}
 	for _, measure := range item.Measures {
 		shape.Measures = append(shape.Measures, measureShape{
@@ -163,6 +152,34 @@ func shapeOf(item *domain.Dataset) datasetShape {
 			Labels:      measure.Labels,
 			Tags:        measure.Tags,
 		})
+	}
+	return shape
+}
+
+func columnShapeOf(column domain.DatasetColumn, defaultLocale string) columnShape {
+	shape := columnShape{
+		Name: column.Name, Type: column.DataType,
+		Show: column.Dimension, Filter: column.Filterable, Aggregate: column.Aggregatable,
+		Time: column.Temporal, Keys: column.AllowMapKeys,
+		Description: oneDescription(column.Description, defaultLocale), Labels: column.Labels, Tags: column.Tags,
+	}
+	if column.Fields != nil {
+		shape.Fields = make([]columnShape, 0, len(column.Fields))
+		for _, field := range column.Fields {
+			shape.Fields = append(shape.Fields, columnShapeOf(field, defaultLocale))
+		}
+	}
+	if column.Element != nil {
+		element := columnShapeOf(*column.Element, defaultLocale)
+		shape.Element = &element
+	}
+	if column.Key != nil {
+		key := columnShapeOf(*column.Key, defaultLocale)
+		shape.Key = &key
+	}
+	if column.Value != nil {
+		value := columnShapeOf(*column.Value, defaultLocale)
+		shape.Value = &value
 	}
 	return shape
 }
@@ -296,7 +313,9 @@ func NewDatasetDescribeTool(datasets *DatasetService) tooling.Tool {
 	return tooling.Define("dataset_describe",
 		"Describe one dataset: every column with what it may be used for (shown in an answer, named "+
 			"in a condition, aggregated, read at a grain) and the numbers it declares. Read this "+
-			"before asking a dataset anything. Take every name in a question from here.",
+			"before asking a dataset anything. Take every name in a question from here. "+
+			"Fields, array elements and map values carry their own declarations. Use original field paths "+
+			"such as profile.spending.total, orders[1].amount or metrics['key'].amount; array indices start at 1.",
 		func(ctx context.Context, in datasetDescribeIn) (any, error) {
 			rt, ok := tooling.RuntimeFrom(ctx)
 			if !ok {
@@ -382,10 +401,13 @@ What that statement is not, and each of these is refused rather than guessed at:
 - from names a dataset, not a table: from "orders". A slug with a dash in it needs the quotes.
 - A measure is a name, not an expression: total, never sum(total). What it is made of is the
   dataset's business. Every name — column or measure — comes from dataset_describe.
-- show, filter, aggregate and join are administrator declarations, not type properties. Join
-  follows dimension: a column a question may group and compare may also be matched against another
-  dataset's rows.
-  Final values and GROUP/ORDER at any depth need source show; WHERE needs filter; ON needs join.
+- show, filter, aggregate, time and keys are declarations, not permissions granted by types.
+  Explicit schemas recursively carry fields, element, key and value; fields have local names,
+  while the other three are anonymous nodes. Container and child permissions are independent.
+  Key declares only its type; listing keys depends on the map container's keys declaration.
+  Final values and GROUP/ORDER at any level require source show; WHERE requires filter;
+  ON checks the dataset relation or the target dataset's openToJoin. There is no column-level
+  join permission.
   Internal projections may carry any declared field from an accessible dataset, but aliases and
   nested queries preserve all unreleased sources. sum/avg/min/max/percentile check input aggregate
   before releasing only their own statistic. count(*) reads no field; direct count/count_distinct
@@ -418,7 +440,7 @@ What that statement is not, and each of these is refused rather than guessed at:
   Merging and combining collections preserves every source declaration and grants no permission.
   Every size asks nothing of the column it measures: bitmap_count, hll_cardinality and map_size all
   say how many, never which, so none of them needs a declaration. Showing a value, or reading one
-  out of a map, still does. WHERE/ON still check source filter/join.
+  out of a map, still does. WHERE checks source filter; ON checks the dataset relation.
   bitmap_contains takes a bitmap and a numeric UID; array_contains takes an array and a value.
 - A column typed map<key,value> is a lookup table, not a value: it cannot be printed or grouped, and
   a question asks three things of it, and only these three:
@@ -427,9 +449,11 @@ What that statement is not, and each of these is refused rather than guessed at:
       map_size(map)                  how many entries the map holds
       map_keys(map)                  the key names, as an array (only when the column says keys: true)
 
-  A lookup releases one value of the value's kind: map<text,number> may be summed, map<text,datetime>
-  may be shown or filtered as a time, map<text,text> may be shown. Listing the keys is a permission
-  of its own and is not implied by a lookup; a key can name a condition a single value would not.
+  An explicit map lookup returns its value node; array elements are described by element,
+  and struct members by fields. Each node's usage follows only its own declarations, without
+  inheriting permissions from containers or other members. Legacy map<key,value> declarations
+  remain compatible. Listing keys is a separate permission, not implied by a lookup;
+  a key can name a condition a single value would not.
   element_at takes exactly one key, so it answers "what is this metric" — not "which metrics exist".
   That question is map_keys.
 - Standard signatures (documentation only, not an engine registry or authorization source):
@@ -526,7 +550,7 @@ the reader reads over it is the panel's own. A panel written in one language say
 
 ` + "```chart" + `
 {"sql": "select region, sum(amount) as revenue from \"shop-orders-pg\" group by 1",
- "labels": {"revenue": {"en": "Revenue", "zh": "` + "\u6536\u5165" + `"}, "region": "Region"},
+ "labels": {"revenue": {"en": "Revenue"}, "region": "Region"},
  "defaultLocale": "en"}
 ` + "```" + `
 
@@ -547,7 +571,7 @@ a ` + "`span`" + ` there means nothing.
 A panel can carry a ` + "`title`" + `, and in a reply it should not: the sentence above the fence is its
 title already, and two titles over one drawing is one too many. The field exists for a dashboard
 panel, which has no sentence above it. A title, like a label, is a line of text or one line per
-language: ` + "`\"title\": \"\u6536\u5165\"`" + ` or ` + "`\"title\": {\"en\": \"Revenue\", \"zh\": \"\u6536\u5165\"}`" + "."
+language: ` + "`\"title\": \"Revenue\"`" + ` or ` + "`\"title\": {\"en\": \"Revenue\"}`" + "."
 
 // DatasetTools is the semantic layer as a provider: what there is, what it means, and how to ask it.
 func DatasetTools(datasets *DatasetService) tooling.Provider {

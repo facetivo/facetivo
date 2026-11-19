@@ -610,14 +610,18 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 		// to the reader's own rows.
 		return &datasetGroupRows{count: 1}, nil
 	case strings.Contains(query, "FROM dataset_columns WHERE dataset_id = $1"):
-		rows := &datasetGroupRows{count: 14}
+		rows := &datasetGroupRows{count: 15}
 		for _, item := range state.items {
 			if item.ID == arg(0) {
 				for _, column := range item.Columns {
+					schema, err := columnSchemaOf(column)
+					if err != nil {
+						return nil, err
+					}
 					rows.values = append(rows.values, []driver.Value{column.Name, column.NativeType, column.DataType, column.Expression,
 						column.Temporal, column.Filterable, column.Dimension, column.Aggregatable,
 						column.AllowMapKeys,
-						[]byte(`{}`), []byte(`{}`), []byte(`{}`), []byte(`[]`), int64(column.Position)})
+						[]byte(`{}`), []byte(`{}`), []byte(`{}`), []byte(`[]`), int64(column.Position), schema})
 				}
 			}
 		}
@@ -705,5 +709,54 @@ func TestTheDatasetGuidanceNamesSamplingAndMaps(t *testing.T) {
 		if !strings.Contains(datasetInstructions, needle) {
 			t.Errorf("the dataset guidance never mentions %q", needle)
 		}
+	}
+}
+
+func TestDatasetColumnSchemaDescribeIsRecursiveAndPrivate(t *testing.T) {
+	column := datasetNestedFixture()
+	column.Expression = "secret_expression"
+	shape := shapeOf(&domain.Dataset{
+		Slug: "orders", Name: "foobarbaz", DefaultLocale: "en",
+		Schema: "secret_schema", Table: "secret_table", Statement: "secret_statement",
+		DataSourceID: "secret_source", Columns: []domain.DatasetColumn{column},
+	})
+	encoded, err := json.Marshal(shape)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"secret_", "nativeType", "expression", `"join":`, `"binding":`, `"path":`} {
+		if strings.Contains(string(encoded), secret) {
+			t.Fatalf("description leaked physical declarations or additional addressing: %s", encoded)
+		}
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(encoded, &raw); err != nil {
+		t.Fatal(err)
+	}
+	var inspect func(map[string]any)
+	inspect = func(node map[string]any) {
+		for _, flag := range []string{"show", "filter", "aggregate", "time", "keys"} {
+			if _, ok := node[flag].(bool); !ok {
+				t.Fatalf("node lacks usage flag %s: %v", flag, node)
+			}
+		}
+		if fields, ok := node["fields"].([]any); ok {
+			for _, field := range fields {
+				inspect(field.(map[string]any))
+			}
+		}
+		for _, role := range []string{"element", "key", "value"} {
+			if child, ok := node[role].(map[string]any); ok {
+				if child["name"] != "" {
+					t.Fatalf("anonymous node has a name: %v", child)
+				}
+				inspect(child)
+			}
+		}
+	}
+	inspect(raw["columns"].([]any)[0].(map[string]any))
+	m := shape.Columns[0].Fields[1].Element
+	if !m.Keys || m.Value.Fields[0].Description != " Item name " || !m.Value.Fields[1].Time || m.Value.Fields[1].Show {
+		t.Fatalf("recursive description changed semantics: %+v", m)
 	}
 }

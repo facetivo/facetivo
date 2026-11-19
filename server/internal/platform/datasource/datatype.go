@@ -1,6 +1,9 @@
 package datasource
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // The classification a dataset stores beside the engine's own word for a type.
 //
@@ -30,6 +33,7 @@ const (
 	TypeDateTime   = "datetime"
 	TypeInstant    = "instant"
 	TypeArray      = "array"
+	TypeStruct     = "struct"
 	TypeJSON       = "json"
 	TypeBitmap     = "bitmap"
 	TypeHLL        = "hll"
@@ -43,7 +47,7 @@ const (
 func Types() []string {
 	return []string{
 		TypeText, TypeNumber, TypeBoolean, TypeDate, TypeTime, TypeDateTime, TypeInstant,
-		TypeArray, TypeJSON, TypeBitmap, TypeHLL, TypePercentile, TypeOther,
+		TypeArray, TypeStruct, TypeJSON, TypeBitmap, TypeHLL, TypePercentile, TypeOther,
 	}
 }
 
@@ -58,6 +62,341 @@ func KnownType(name string) bool {
 	}
 	_, ok := MapShapeOf(name)
 	return ok
+}
+
+// TypeShape keeps native structure independent of semantic aliases.
+type TypeShape struct {
+	Kind       string
+	NativeType string
+	Fields     []TypeField
+	Element    *TypeShape
+	Key        *TypeShape
+	Value      *TypeShape
+}
+
+// TypeField preserves case so field lookups match native identifiers.
+type TypeField struct {
+	Name string
+	Type TypeShape
+}
+
+// ParseType avoids guessing subtypes: incomplete metadata must not grant execution capabilities.
+func ParseType(engine Engine, native string) (TypeShape, error) {
+	name := strings.TrimSpace(native)
+	parser := typeParser{engine: engine, input: name}
+	if engine != StarRocks && engine != Doris {
+		return parser.conservative(name, 1)
+	}
+	token := parser.word()
+	if !containerType(token) {
+		return TypeShape{Kind: classify(engine, strings.ToLower(name)), NativeType: name}, nil
+	}
+	parser.space()
+	if parser.pos == len(name) {
+		return TypeShape{Kind: strings.ToLower(token), NativeType: name}, nil
+	}
+	parser.pos = 0
+	shape, err := parser.node(1)
+	if err != nil {
+		return TypeShape{}, err
+	}
+	parser.space()
+	if parser.pos != len(name) {
+		return TypeShape{}, parser.invalid("unexpected trailing input")
+	}
+	return shape, nil
+}
+
+const (
+	maxTypeDepth = 64
+	maxTypeNodes = 4096
+)
+
+type typeParser struct {
+	engine Engine
+	input  string
+	pos    int
+	nodes  int
+}
+
+func containerType(name string) bool {
+	switch strings.ToLower(name) {
+	case TypeStruct, TypeArray, TypeMap:
+		return true
+	}
+	return false
+}
+
+func (p *typeParser) invalid(reason string) error {
+	return fmt.Errorf("invalid native type %q at byte %d: %s", p.input, p.pos, reason)
+}
+
+func (p *typeParser) space() {
+	for p.pos < len(p.input) && strings.ContainsRune(" \t\r\n\f", rune(p.input[p.pos])) {
+		p.pos++
+	}
+}
+
+func (p *typeParser) take(ch byte) bool {
+	p.space()
+	if p.pos < len(p.input) && p.input[p.pos] == ch {
+		p.pos++
+		return true
+	}
+	return false
+}
+
+func (p *typeParser) word() string {
+	start := p.pos
+	for p.pos < len(p.input) {
+		ch := p.input[p.pos]
+		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' ||
+			ch >= '0' && ch <= '9' || ch == '_' || ch == '$' || ch >= 0x80) {
+			break
+		}
+		p.pos++
+	}
+	return p.input[start:p.pos]
+}
+
+func (p *typeParser) count(depth int) error {
+	if depth > maxTypeDepth {
+		return p.invalid("type depth exceeds 64")
+	}
+	p.nodes++
+	if p.nodes > maxTypeNodes {
+		return p.invalid("type node count exceeds 4096")
+	}
+	return nil
+}
+
+func (p *typeParser) conservative(native string, depth int) (TypeShape, error) {
+	if err := p.count(depth); err != nil {
+		return TypeShape{}, err
+	}
+	native = strings.TrimSpace(native)
+	name := strings.ToLower(native)
+	shape := TypeShape{Kind: classify(p.engine, name), NativeType: native}
+	var element string
+	switch p.engine {
+	case PostgreSQL:
+		if strings.HasSuffix(name, "[]") {
+			element = strings.TrimSpace(native[:len(native)-2])
+		} else if strings.HasPrefix(name, "_") {
+			// Only pgx built-ins make the _ prefix reliable evidence of an element type.
+			switch name[1:] {
+			case "bool", "int2", "int4", "int8", "numeric", "float4", "float8", "money",
+				"date", "time", "timetz", "timestamp", "timestamptz", "text", "varchar", "bpchar",
+				"name", "uuid", "citext", "xml", "inet", "cidr", "macaddr", "json", "jsonb":
+				element = native[1:]
+			}
+		}
+	case ClickHouse:
+		open := strings.IndexByte(native, '(')
+		if open < 0 {
+			return shape, nil
+		}
+		wrapper := strings.ToLower(strings.TrimSpace(native[:open]))
+		if wrapper != TypeArray && wrapper != "nullable" && wrapper != "lowcardinality" {
+			return shape, nil
+		}
+		inner, err := p.arrayArgument(native, open)
+		if err != nil {
+			return TypeShape{}, err
+		}
+		child, err := p.conservative(inner, depth+1)
+		if err != nil {
+			return TypeShape{}, err
+		}
+		if wrapper != TypeArray {
+			if child.Kind != TypeArray {
+				return shape, nil
+			}
+			child.NativeType = native
+			return child, nil
+		}
+		shape.Kind = TypeArray
+		if child.Kind != TypeOther {
+			shape.Element = &child
+		}
+		return shape, nil
+	}
+	if element != "" {
+		child, err := p.conservative(element, depth+1)
+		if err != nil {
+			return TypeShape{}, err
+		}
+		if child.Kind != TypeOther {
+			shape.Element = &child
+		}
+	}
+	return shape, nil
+}
+
+// Ignore nested and quoted commas so scalar precision is not mistaken for extra arguments.
+func (p *typeParser) arrayArgument(native string, open int) (string, error) {
+	level := 1
+	var quote byte
+	for i := open + 1; i < len(native); i++ {
+		ch := native[i]
+		if quote != 0 {
+			if ch == '\\' {
+				i++
+			} else if ch == quote {
+				if i+1 < len(native) && native[i+1] == quote {
+					i++
+				} else {
+					quote = 0
+				}
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"', '`':
+			quote = ch
+		case '(':
+			level++
+		case ')':
+			level--
+			if level == 0 {
+				inner := strings.TrimSpace(native[open+1 : i])
+				if inner == "" || i != len(native)-1 {
+					return "", p.invalid("empty array argument or unexpected trailing input")
+				}
+				return inner, nil
+			}
+		case ',':
+			if level == 1 {
+				return "", p.invalid("array wrappers require one type argument")
+			}
+		}
+	}
+	return "", p.invalid("expected ) after array argument")
+}
+
+func (p *typeParser) node(depth int) (TypeShape, error) {
+	if err := p.count(depth); err != nil {
+		return TypeShape{}, err
+	}
+	p.space()
+	start := p.pos
+	name := p.word()
+	if name == "" || name[0] >= '0' && name[0] <= '9' {
+		return TypeShape{}, p.invalid("a type name is required")
+	}
+	shape := TypeShape{Kind: classify(p.engine, strings.ToLower(name))}
+	if containerType(name) {
+		shape.Kind = strings.ToLower(name)
+		if !p.take('<') {
+			return TypeShape{}, p.invalid("expected < after container type")
+		}
+		switch shape.Kind {
+		case TypeStruct:
+			for {
+				field, err := p.fieldName()
+				if err != nil {
+					return TypeShape{}, err
+				}
+				child, err := p.node(depth + 1)
+				if err != nil {
+					return TypeShape{}, err
+				}
+				shape.Fields = append(shape.Fields, TypeField{Name: field, Type: child})
+				if !p.take(',') {
+					break
+				}
+			}
+		case TypeArray:
+			child, err := p.node(depth + 1)
+			if err != nil {
+				return TypeShape{}, err
+			}
+			shape.Element = &child
+		case TypeMap:
+			key, err := p.node(depth + 1)
+			if err != nil {
+				return TypeShape{}, err
+			}
+			if !p.take(',') {
+				return TypeShape{}, p.invalid("expected comma between map key and value")
+			}
+			value, err := p.node(depth + 1)
+			if err != nil {
+				return TypeShape{}, err
+			}
+			shape.Key, shape.Value = &key, &value
+		}
+		if !p.take('>') {
+			return TypeShape{}, p.invalid("expected > after container contents")
+		}
+	} else {
+		end := p.pos
+		if p.take('(') {
+			for {
+				p.space()
+				digits := p.pos
+				for p.pos < len(p.input) && p.input[p.pos] >= '0' && p.input[p.pos] <= '9' {
+					p.pos++
+				}
+				if p.pos == digits {
+					return TypeShape{}, p.invalid("expected numeric type parameter")
+				}
+				if !p.take(',') {
+					break
+				}
+			}
+			if !p.take(')') {
+				return TypeShape{}, p.invalid("expected ) after type parameters")
+			}
+			end = p.pos
+		}
+		p.pos = end
+	}
+	shape.NativeType = p.input[start:p.pos]
+	return shape, nil
+}
+
+func (p *typeParser) fieldName() (string, error) {
+	p.space()
+	name := ""
+	if p.pos < len(p.input) && (p.input[p.pos] == '`' || p.input[p.pos] == '"') {
+		quote := p.input[p.pos]
+		p.pos++
+		var field strings.Builder
+		closed := false
+		for p.pos < len(p.input) {
+			ch := p.input[p.pos]
+			p.pos++
+			if ch == quote {
+				if p.pos < len(p.input) && p.input[p.pos] == quote {
+					p.pos++
+				} else {
+					closed = true
+					break
+				}
+			}
+			field.WriteByte(ch)
+		}
+		if !closed {
+			return "", p.invalid("unterminated field identifier")
+		}
+		name = field.String()
+	} else {
+		name = p.word()
+		if len(name) > 0 && name[0] >= '0' && name[0] <= '9' {
+			return "", p.invalid("invalid field identifier")
+		}
+	}
+	if name == "" {
+		return "", p.invalid("a struct field name is required")
+	}
+	end := p.pos
+	p.space()
+	spaced := p.pos > end
+	if !p.take(':') && !spaced {
+		return "", p.invalid("expected whitespace or colon after field name")
+	}
+	return name, nil
 }
 
 // MapShape is a MAP's key and value, each in the platform's own words. An engine may call the key
@@ -76,12 +415,29 @@ func MapDataType(shape MapShape) string {
 
 // MapShapeOf reads that classification back.
 func MapShapeOf(dataType string) (MapShape, bool) {
+	return mapShapeOf(dataType, 1)
+}
+
+func mapShapeOf(dataType string, depth int) (MapShape, bool) {
 	name := strings.TrimSpace(strings.ToLower(dataType))
-	if !strings.HasPrefix(name, TypeMap+"<") || !strings.HasSuffix(name, ">") {
+	if depth >= maxTypeDepth || !strings.HasPrefix(name, TypeMap+"<") || !strings.HasSuffix(name, ">") {
 		return MapShape{}, false
 	}
 	key, value, ok := mapParts(name[len(TypeMap)+1 : len(name)-1])
-	if !ok || !primitiveKey(key) || !KnownType(value) {
+	if !ok || !primitiveKey(key) {
+		return MapShape{}, false
+	}
+	known := false
+	for _, kind := range Types() {
+		if value == kind {
+			known = true
+			break
+		}
+	}
+	if !known {
+		_, known = mapShapeOf(value, depth+1)
+	}
+	if !known {
 		return MapShape{}, false
 	}
 	return MapShape{Key: key, Value: value}, true
@@ -90,29 +446,15 @@ func MapShapeOf(dataType string) (MapShape, bool) {
 // MapOf normalises an engine's own name for a map. The key must be a primitive: the engine permits
 // one, and we need to be able to write a literal in that kind for a lookup.
 func MapOf(engine Engine, native string) (MapShape, bool) {
-	return mapShape(engine, strings.ToLower(strings.TrimSpace(native)))
-}
-
-func mapShape(engine Engine, name string) (MapShape, bool) {
-	// Only the engines that spell a map with angle brackets and whose functions we can translate.
-	// ClickHouse's `Map(...)` stays `other` until its own function set is declared.
 	if engine != StarRocks && engine != Doris {
 		return MapShape{}, false
 	}
-	if !strings.HasPrefix(name, "map<") || !strings.HasSuffix(name, ">") {
+	shape, err := ParseType(engine, native)
+	if err != nil || shape.Kind != TypeMap || shape.Key == nil || shape.Value == nil ||
+		!primitiveKey(shape.Key.Kind) {
 		return MapShape{}, false
 	}
-	key, value, ok := mapParts(name[len("map<") : len(name)-1])
-	if !ok {
-		return MapShape{}, false
-	}
-	// A value may itself be a map or an array, so classification recurses through TypeOf rather
-	// than through the plain engine vocabulary.
-	ks, vs := TypeOf(engine, key), TypeOf(engine, value)
-	if !primitiveKey(ks) {
-		return MapShape{}, false
-	}
-	return MapShape{Key: ks, Value: vs}, true
+	return MapShape{Key: shape.Key.Kind, Value: legacyType(*shape.Value)}, true
 }
 
 // mapParts splits at the comma belonging to the outer pair: `map<varchar, map<int,string>>` has
@@ -148,18 +490,24 @@ func primitiveKey(kind string) bool {
 // a column — it can be listed, described and grouped, and it refuses everything that would need to
 // know what it is. Refusing the whole dataset because one column is exotic would be worse.
 func TypeOf(engine Engine, native string) string {
-	name := strings.TrimSpace(strings.ToLower(native))
-	if name == "" {
+	shape, err := ParseType(engine, native)
+	if err != nil {
 		return TypeOther
 	}
-	if shape, ok := mapShape(engine, name); ok {
-		return MapDataType(shape)
-	}
-	return classify(engine, name)
+	return legacyType(shape)
 }
 
-// classify is the engine's vocabulary for a plain (non-map) type. It is separate so mapShape can
-// classify a key and a value without recursing into another map.
+// Preserve legacy classification strings; TypeShape carries the nested detail.
+func legacyType(shape TypeShape) string {
+	if shape.Kind != TypeMap {
+		return shape.Kind
+	}
+	if shape.Key == nil || shape.Value == nil || !primitiveKey(shape.Key.Kind) {
+		return TypeOther
+	}
+	return MapDataType(MapShape{Key: shape.Key.Kind, Value: legacyType(*shape.Value)})
+}
+
 func classify(engine Engine, name string) string {
 	switch engine {
 	case PostgreSQL:

@@ -27,7 +27,11 @@ func TestDateTruncReadsAColumnByItsGrain(t *testing.T) {
 			if err != nil {
 				t.Fatalf("refused: %v", err)
 			}
-			expr := query.Select[0].Expr
+			converted, err := ToQuestion(query, declared())
+			if err != nil {
+				t.Fatalf("conversion failed: %v", err)
+			}
+			expr := converted.Select[0].Expr
 			if expr.Kind != domain.ExprColumn || expr.Name != one.name || expr.From != one.from {
 				t.Fatalf("read as %+v, want the column %s.%s", expr, one.from, one.name)
 			}
@@ -63,6 +67,27 @@ func TestDateTruncAroundAValueStaysACall(t *testing.T) {
 	}
 	if expr.Args[1].Kind != domain.ExprCall || expr.Args[1].Fn != "now" {
 		t.Fatalf("the clock was not read: %+v", expr.Args[1])
+	}
+}
+
+func TestNestedDateTruncStaysACall(t *testing.T) {
+	for _, sql := range []string{
+		`select date_trunc('day', profile.created_at) as day from records`,
+		`select date_trunc('day', r.orders[1].created_at) as day from records r`,
+	} {
+		q := parsed(t, sql)
+		got, err := ToQuestion(q, nestedDeclared())
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := got.Select[0].Expr
+		if e.Kind != domain.ExprCall || e.Fn != "date_trunc" || e.Args[1].Kind != domain.ExprField {
+			t.Fatalf("nested time access must remain a call: %+v", e)
+		}
+	}
+	q := parsed(t, `select date_trunc('day', date_trunc('month', r.ordered_on)) as day from orders r`)
+	if _, err := ToQuestion(q, declared()); err == nil || !strings.Contains(err.Error(), "already read by the month") {
+		t.Fatalf("duplicate grains on a qualified column must be refused: %v", err)
 	}
 }
 

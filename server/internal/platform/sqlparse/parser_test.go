@@ -13,6 +13,54 @@ import (
 // message instead of a line. Comparing one line rather than a struct keeps the expectation in the
 // test where somebody can read it.
 
+func TestPostfixPaths(t *testing.T) {
+	for _, sql := range []string{
+		`select profile.spending.total from records`,
+		`select orders[1].amount from records`,
+		`select orders[1][2].amount from records`,
+		`select (orders[1]).amount from records`,
+		`select coalesce(profile, other).spending[1].amount as total from records`,
+		`select (profile).spending.total from records`,
+		`select attrs['a''b'][true][1e2].value from records`,
+		`select (case when active then profile else other end).amount as amount from records`,
+	} {
+		t.Run(sql, func(t *testing.T) {
+			q := parsed(t, sql)
+			e := q.Select[0].Expr
+			if e.Kind != domain.ExprField || len(e.Args) != 1 || e.Field == "" {
+				t.Fatalf("not a postfix field access tree: %+v", e)
+			}
+			if e.Name != "" || e.From != "" {
+				t.Fatalf("parser prematurely treated a field as a source: %+v", e)
+			}
+		})
+	}
+	q := parsed(t, `select "Profile"."Spend.Total"."Amount" from records`)
+	e := q.Select[0].Expr
+	if e.Field != "Amount" || e.Args[0].Field != "Spend.Total" || e.Args[0].Args[0].Name != "Profile" {
+		t.Fatalf("quoted field case or dots were changed: %+v", e)
+	}
+	q = parsed(t, `select orders[1 + selector * 2].amount from records`)
+	index := q.Select[0].Expr.Args[0]
+	if index.Kind != domain.ExprIndex || len(index.Args) != 2 || index.Args[1].Op != domain.OpAdd ||
+		index.Args[1].Args[1].Op != domain.OpMul {
+		t.Fatalf("incorrect selector precedence: %+v", index)
+	}
+	for _, sql := range []string{
+		`select orders[] from records`,
+		`select orders[1, 2] from records`,
+		`select orders[1 from records`,
+		`select orders[1]. from records`,
+		`select orders[(select amount from records)] from records`,
+		`select (with x as (select amount from records) select amount from x) from records`,
+		`select profile from schema.records`,
+	} {
+		if _, err := Parse(sql); err == nil {
+			t.Errorf("malformed access or unsupported syntax must be refused: %s", sql)
+		}
+	}
+}
+
 func TestReads(t *testing.T) {
 	cases := []struct {
 		name string
@@ -291,7 +339,6 @@ func TestRefuses(t *testing.T) {
 		{"group by all", "select a from t group by all", "group", "say which columns group the answer"},
 		{"cast", "select cast(a as int) from t", "select", "`cast` is not read here"},
 		{"a null value", "select a from t where a = null", "where", "`null` is not a value here"},
-		{"a name of three parts", "select a.b.c from t", "select", "a name of three parts"},
 		// The coordinate lives on the dataset row; a statement that named one would be a second way
 		// to reach a table, and the ungranted one is the one that would matter.
 		{"a table instead of a dataset", "SELECT a FROM analytics.shop_orders WHERE is_paid", "from",
@@ -496,6 +543,10 @@ func describe(e Expr) string {
 			return e.From + "." + e.Name
 		}
 		return e.Name
+	case domain.ExprField:
+		return describe(e.Args[0]) + "." + e.Field
+	case domain.ExprIndex:
+		return describe(e.Args[0]) + "[" + describe(e.Args[1]) + "]"
 	case domain.ExprLiteral:
 		if e.Type == datasource.TypeText {
 			return "'" + e.Value + "'"

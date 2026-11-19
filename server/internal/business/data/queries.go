@@ -213,16 +213,26 @@ func (s *SourceService) TableColumns(ctx context.Context, actor *domain.User, sl
 		return nil, httpx.NewError(http.StatusUnprocessableEntity, "shape_too_large",
 			table+" has more than "+strconv.Itoa(shapeRows)+" columns; point the dataset at a narrower one.")
 	}
-	columns := make([]datasource.Column, 0, len(result.Rows))
-	for _, row := range result.Rows {
+	return tableColumnsOf(datasource.Engine(item.Engine), result.Rows)
+}
+
+// Nested structure must come from source metadata, not guesses based on classification strings.
+func tableColumnsOf(engine datasource.Engine, rows [][]any) ([]datasource.Column, error) {
+	columns := make([]datasource.Column, 0, len(rows))
+	for _, row := range rows {
 		if len(row) < 2 {
 			continue
 		}
 		native := text(row[1])
+		shape, err := datasource.ParseType(engine, native)
+		if err != nil {
+			return nil, fmt.Errorf("column %q: %w", text(row[0]), err)
+		}
 		columns = append(columns, datasource.Column{
 			Name:     text(row[0]),
 			Type:     native,
-			DataType: datasource.TypeOf(datasource.Engine(item.Engine), native),
+			DataType: datasource.TypeOf(engine, native),
+			Shape:    &shape,
 		})
 	}
 	return columns, nil

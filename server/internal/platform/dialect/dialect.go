@@ -71,11 +71,13 @@ type Dialect struct {
 	// characters. Names are validated as plain identifiers before they get here, so this is a wrap
 	// rather than an escape.
 	Quote func(name string) string
+	Field func(base, field string) (string, bool)
+	Index func(base, selector, kind string) (string, bool)
 }
 
 // quoteDouble and quoteBacktick are the two ways an engine says "this is a name, not a word".
-func quoteDouble(name string) string   { return `"` + name + `"` }
-func quoteBacktick(name string) string { return "`" + name + "`" }
+func quoteDouble(name string) string   { return `"` + strings.ReplaceAll(name, `"`, `""`) + `"` }
+func quoteBacktick(name string) string { return "`" + strings.ReplaceAll(name, "`", "``") + "`" }
 
 // standardCall translates shared platform names, never arbitrary native functions.
 func standardCall(name string, args []string) (string, bool) {

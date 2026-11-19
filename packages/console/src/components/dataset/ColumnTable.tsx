@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { ChevronRightIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { Button, Field, IconButton, Input, Select } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
@@ -8,9 +9,7 @@ import { ContentLanguageTabs } from './ContentLanguageTabs'
 import { ZonePicker } from './ZonePicker'
 import { nameProblem, timeProblem } from '../../lib/validation'
 
-// The thirteen kinds a column may be. A physical column's is read from the engine and shown; a
-// calculated one is picked here, because an expression has no catalogue to be read from and the
-// platform only needs to know what the result *is*, not how it is stored.
+// Source types come from discovery; schema comes from discovery or import, not the calculated-column picker.
 const DATA_TYPES = [
   { value: 'text', label: 'datasets.typeText' },
   { value: 'number', label: 'datasets.typeNumber' },
@@ -19,7 +18,9 @@ const DATA_TYPES = [
   { value: 'time', label: 'datasets.typeTime' },
   { value: 'datetime', label: 'datasets.typeDatetime' },
   { value: 'instant', label: 'datasets.typeInstant' },
+  { value: 'struct', label: 'datasets.typeStruct' },
   { value: 'array', label: 'datasets.typeArray' },
+  { value: 'map', label: 'datasets.typeMap' },
   { value: 'json', label: 'datasets.typeJson' },
   { value: 'bitmap', label: 'datasets.typeBitmap' },
   { value: 'hll', label: 'datasets.typeHll' },
@@ -27,14 +28,13 @@ const DATA_TYPES = [
   { value: 'other', label: 'datasets.typeOther' },
 ] as const
 
-// A normalised map carries its key and value kinds in the classification itself. It is not one of
-// the thirteen kinds a form may pick — only the engine can say what a map holds.
+// Preserve legacy map<...> classifications; new schemas use map with key/value nodes.
 const typeLabel = (dataType: string): MessageKey =>
   DATA_TYPES.find((one) => one.value === dataType)?.label ?? 'datasets.typeOther'
 
 // A map is printed as the shape it is, `map<text,number>`: "Map" alone says nothing about what a
 // lookup returns, and that is what decides whether the column may be summed or shown.
-const isMap = (dataType: string) => dataType.startsWith('map<')
+const isMap = (dataType: string) => dataType === 'map' || dataType.startsWith('map<')
 
 // The three aggregate states: their flags are decided by the kind, not by the form.
 const STATE_TYPES = new Set(['bitmap', 'hll', 'percentile'])
@@ -80,6 +80,49 @@ const inTimeOrder = (layout: string) => {
 // A reading is written by one clock, and a clock is named: `Asia/Shanghai`, `UTC`. An offset is not
 // a name — the engines take one as POSIX and shift the sign — so the field asks for the name.
 type Row = DatasetColumn & { derived?: boolean }
+type Step = number | 'element' | 'key' | 'value'
+type TreeRow = {
+  column: Row
+  index: number
+  steps: Step[]
+  path: string
+  role?: Exclude<Step, number>
+  schema: boolean
+}
+const ROLE_LABELS = {
+  element: 'datasets.schemaElement', key: 'datasets.schemaKey', value: 'datasets.schemaValue',
+} as const
+
+const hasSchema = (column: DatasetColumn) => column.dataType === 'struct' || column.dataType === 'map' ||
+  column.fields !== undefined || Boolean(column.element || column.key || column.value)
+
+const sourcePath = (name: string, parent = '') => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)
+  ? parent ? `${parent}.${name}` : name
+  : `${parent}[${JSON.stringify(name)}]`
+
+function treeRows(columns: Row[]): TreeRow[] {
+  const rows: TreeRow[] = []
+  const visit = (column: Row, index: number, steps: Step[], path: string, schema: boolean, role?: TreeRow['role']) => {
+    rows.push({ column: steps.length ? { ...column, derived: false } : column, index, steps, path, role, schema })
+    column.fields?.forEach((field, at) => visit(field, index, [...steps, at], sourcePath(field.name, path), true))
+    for (const childRole of ['element', 'key', 'value'] as const) {
+      const child = column[childRole]
+      if (child) visit(child, index, [...steps, childRole], `${path}${childRole === 'element' ? '[]' : `{${childRole}}`}`, true, childRole)
+    }
+  }
+  columns.forEach((column, index) => visit(column, index, [], sourcePath(column.name), hasSchema(column)))
+  return rows
+}
+
+// Paths locate tree nodes, not SQL names or aliases; callbacks keep the top-level index and patch.
+function patchNode(column: DatasetColumn, steps: Step[], patch: Partial<DatasetColumn>): DatasetColumn {
+  if (!steps.length) return { ...column, ...patch }
+  const [step, ...rest] = steps
+  if (typeof step === 'number') {
+    return { ...column, fields: column.fields!.map((field, at) => at === step ? patchNode(field, rest, patch) : field) }
+  }
+  return { ...column, [step]: patchNode(column[step]!, rest, patch) }
+}
 
 /**
  * A dataset's columns.
@@ -115,6 +158,8 @@ export function ColumnTable({
   onRemove: (index: number) => void
 }) {
   const { t } = useI18n()
+  const [nestedExpanded, setNestedExpanded] = useState<string | null>(null)
+  const rows = treeRows(columns)
 
   return (
     <>
@@ -149,7 +194,27 @@ export function ColumnTable({
               </tr>
             </thead>
             <tbody>
-              {columns.map((column, index) => {
+              {rows.map(({ column, index, steps, path, role, schema }) => {
+                const rowId = [index, ...steps].join('-')
+                const openRow = expanded === index && (steps.length
+                  ? nestedExpanded === rowId
+                  : !rows.some((row) => row.steps.length && [row.index, ...row.steps].join('-') === nestedExpanded && row.index === index))
+                const change = (patch: Partial<DatasetColumn>) =>
+                  onChange(index, steps.length ? patchNode(columns[index], steps, patch) : patch)
+                const rowName = role ? t(ROLE_LABELS[role]) : column.name
+                const unknownShape = (column.dataType === 'struct' && !column.fields?.length) ||
+                  (column.dataType === 'array' && !column.element) ||
+                  (isMap(column.dataType) && (!column.key || !column.value))
+                // A container is never shown or aggregated itself; its children carry those
+                // declarations, so a box here would offer something the compiler refuses. A
+                // legacy `map<…>` has no children to move them to and keeps its own locked boxes.
+                const containerFlags = !role && (column.dataType === 'struct' || column.dataType === 'array' ||
+                  (column.dataType === 'map' && Boolean(column.key || column.value)))
+                const containerHint = column.dataType === 'struct'
+                  ? t('datasets.schemaFlagsOnFields')
+                  : column.dataType === 'array'
+                    ? t('datasets.schemaFlagsOnElement')
+                    : t('datasets.schemaFlagsOnValue')
                 const impliedTime = isMomentType(column.dataType)
                 const timeIssue = timeProblem(column)
                 const nameIssue = column.derived && column.name.trim()
@@ -158,15 +223,18 @@ export function ColumnTable({
                     ))
                   : ''
                 return [
-                  <tr key={index} data-open={expanded === index}>
+                  <tr key={rowId} data-open={openRow} data-column-path={path} data-schema-role={role}>
                     <td>
-                      <div className="cell-row">
+                      <div className="cell-row" style={steps.length ? { paddingInlineStart: steps.length * 16 } : undefined}>
                         <button
                           type="button"
                           className="row-expand"
-                          aria-expanded={expanded === index}
+                          aria-expanded={openRow}
                           aria-label={t('datasets.columnProperties')}
-                          onClick={() => onExpand(expanded === index ? null : index)}
+                          onClick={() => {
+                            setNestedExpanded(steps.length && !openRow ? rowId : null)
+                            onExpand(openRow ? null : index)
+                          }}
                         >
                           <ChevronRightIcon size={13} />
                         </button>
@@ -177,11 +245,14 @@ export function ColumnTable({
                             value={column.name}
                             placeholder="column"
                             title={nameIssue ? t(nameIssue) : undefined}
-                            onChange={(event) => onChange(index, { name: event.target.value })}
+                            onChange={(event) => change({ name: event.target.value })}
                             spellCheck={false}
                           />
                         ) : (
-                          <span className="cell-static">{column.name}</span>
+                          <span className="cell-static" title={path}>
+                            {role ? <span className="schema-role">{rowName}</span> : rowName}
+                            {role && column.name ? ` ${column.name}` : null}
+                          </span>
                         )}
                       </div>
                     </td>
@@ -194,15 +265,15 @@ export function ColumnTable({
                             className="cell-select"
                             value={column.dataType}
                             aria-label={t('datasets.dataType')}
-                            onChange={(event) => onChange(index, { dataType: event.target.value })}
+                            onChange={(event) => change({ dataType: event.target.value })}
                           >
-                            {DATA_TYPES.map((one) => (
+                            {DATA_TYPES.filter((one) => one.value === column.dataType || (one.value !== 'struct' && one.value !== 'map')).map((one) => (
                               <option key={one.value} value={one.value}>
                                 {t(one.label)}
                               </option>
                             ))}
                           </select>
-                        ) : isMap(column.dataType) ? (
+                        ) : column.dataType.startsWith('map<') ? (
                           <span className="cell-static mono" title={column.dataType}>
                             {column.dataType}
                           </span>
@@ -211,12 +282,16 @@ export function ColumnTable({
                         )}
                       </div>
                     </td>
-                    {FLAGS.map((flag) => {
+                    {containerFlags ? (
+                      <td colSpan={FLAGS.length} className="col-flag">
+                        <span className="schema-role">{containerHint}</span>
+                      </td>
+                    ) : FLAGS.map((flag) => {
                       const isTime = flag.key === 'temporal'
                       // A dimension brings comparison with it: the save path sets it, so the box
                       // says so rather than coming back ticked after an unticked one was sent.
-                      const impliedByDimension = column.dimension && flag.key === 'filterable'
-                      const impliedByTime = !isTime && column.temporal
+                      const impliedByDimension = !schema && column.dimension && flag.key === 'filterable'
+                      const impliedByTime = !schema && !isTime && column.temporal
                       const implied = impliedByTime || impliedByDimension
                       // A set is merged by a declared measure, not by ticking a flag: letting the
                       // box be ticked and then clearing it on save is a silent change to what was
@@ -229,9 +304,24 @@ export function ColumnTable({
                           (flag.key === 'filterable' && column.dataType !== 'bitmap'))
                       // A map's flags are decided by what a lookup releases. Show them, but do not
                       // offer them to be edited: a tick here would be cleared on save.
-                      const mapKind = column.dataType.startsWith('map<')
-                      const locked = stateRefused || mapKind || (isTime ? impliedTime : implied)
-                      const on = stateRefused
+                      const mapKind = !schema && column.dataType.startsWith('map<')
+                      // A map key declares its type and nothing else, so its usage is not a choice.
+                      const locked = role === 'key' || stateRefused ||
+                        (!schema && (mapKind || (isTime ? impliedTime : implied)))
+                      const hint = role === 'key'
+                        ? t('datasets.schemaKeyFlags')
+                        : schema
+                          ? undefined
+                          : mapKind
+                            ? t('datasets.mapFlagLocked')
+                            : stateRefused
+                              ? t('datasets.stateFlagLocked')
+                              : isTime && impliedTime
+                                ? t('datasets.temporalByType')
+                                : impliedByTime
+                                  ? t('datasets.temporalImplies')
+                                  : undefined
+                      const on = schema ? Boolean(column[flag.key]) : stateRefused
                         ? false
                         : mapKind
                           ? Boolean(column[flag.key])
@@ -246,21 +336,12 @@ export function ColumnTable({
                             checked={on}
                             disabled={locked}
                             aria-label={t(flag.label)}
-                            title={
-                              mapKind
-                                ? t('datasets.mapFlagLocked')
-                                : stateRefused
-                                  ? t('datasets.stateFlagLocked')
-                                : isTime && impliedTime
-                                  ? t('datasets.temporalByType')
-                                  : impliedByTime
-                                    ? t('datasets.temporalImplies')
-                                    : undefined
-                            }
+                            title={hint}
                             onChange={() =>
-                              onChange(
-                                index,
-                                isTime
+                              change(
+                                schema
+                                  ? { [flag.key]: !column[flag.key] }
+                                  : isTime
                                   ? column.temporal
                                     ? { temporal: false, format: {} }
                                     : {
@@ -277,26 +358,39 @@ export function ColumnTable({
                       )
                     })}
                     <td className="col-action">
-                      <IconButton
-                        label={t('datasets.remove')}
-                        onClick={() => onRemove(index)}
-                      >
-                        <TrashIcon size={13} />
-                      </IconButton>
+                      {!steps.length ? (
+                        <IconButton
+                          label={t('datasets.remove')}
+                          onClick={() => onRemove(index)}
+                        >
+                          <TrashIcon size={13} />
+                        </IconButton>
+                      ) : null}
                     </td>
                   </tr>,
 
-                  expanded === index ? (
-                    <tr key={`detail-${index}`} className="row-detail">
+                  openRow ? (
+                    <tr key={`detail-${rowId}`} className="row-detail" data-column-detail={path}>
                       <td colSpan={FLAGS.length + 3}>
                         <div className="row-detail-grid">
-                          <Field label={t('datasets.tags')} htmlFor={`tags-${index}`}>
+                          {schema || steps.length ? (
+                            <div className="span-2">
+                              <Field label={t('datasets.schemaPath')}>
+                                <span className="schema-path mono">{path}</span>
+                              </Field>
+                            </div>
+                          ) : null}
+                          {unknownShape ? <p className="muted">{t('datasets.schemaUnknown')}</p> : null}
+                          {/* A container is read by its name and its description; tags and the
+                              engine's own word describe what it holds, which its fields say one by
+                              one. Offering them here asks for the same thing twice. */}
+                          {role !== 'key' && !containerFlags ? <Field label={t('datasets.tags')} htmlFor={`tags-${rowId}`}>
                             <Input
-                              id={`tags-${index}`}
+                              id={`tags-${rowId}`}
                               value={(column.tags ?? []).join(', ')}
                               placeholder="currency, pii"
                               onChange={(event) =>
-                                onChange(index, {
+                                change({
                                   tags: event.target.value
                                     .split(',')
                                     .map((tag) => tag.trim())
@@ -305,20 +399,23 @@ export function ColumnTable({
                               }
                               spellCheck={false}
                             />
-                          </Field>
+                          </Field> : null}
 
                           {/* The kind is edited in the row above; this is the fact it came from —
                               the engine's own word, which a calculated column has none of. */}
-                          <Field label={t('datasets.nativeType')}>
-                            <span className="cell-static mono">
-                              {column.derived ? '—' : column.nativeType}
-                            </span>
-                          </Field>
+                          {containerFlags ? null : (
+                            <Field label={t('datasets.nativeType')}>
+                              <span className="cell-static mono">
+                                {column.derived ? '—' : column.nativeType}
+                              </span>
+                            </Field>
+                          )}
 
+                          {role !== 'key' ? <>
                           {/* A map's keys are a permission of their own: looking up one value
                               does not let a reader learn what the keys are called. Offered only
                               where there are keys to list. */}
-                          {column.dataType.startsWith('map<') ? (
+                          {isMap(column.dataType) ? (
                             <div className="span-2">
                               <Field
                                 label={t('datasets.allowMapKeys')}
@@ -330,7 +427,7 @@ export function ColumnTable({
                                     className="flag-box"
                                     checked={Boolean(column.allowMapKeys)}
                                     onChange={(event) =>
-                                      onChange(index, { allowMapKeys: event.target.checked })
+                                      change({ allowMapKeys: event.target.checked })
                                     }
                                   />
                                   <span className="cell-static">
@@ -360,14 +457,14 @@ export function ColumnTable({
                               above", which is why the placeholder is that name, not an example. */}
                           <Field
                             label={t('datasets.displayName')}
-                            htmlFor={`label-${contentLocale}-${index}`}
+                            htmlFor={`label-${contentLocale}-${rowId}`}
                           >
                             <Input
-                              id={`label-${contentLocale}-${index}`}
+                              id={`label-${contentLocale}-${rowId}`}
                               value={column.labels?.[contentLocale] ?? ''}
-                              placeholder={column.name}
+                              placeholder={rowName}
                               onChange={(event) =>
-                                onChange(index, {
+                                change({
                                   labels: {
                                     ...column.labels,
                                     [contentLocale]: event.target.value,
@@ -381,15 +478,15 @@ export function ColumnTable({
                           <div className="span-2">
                             <Field
                               label={t('datasets.columnDescription')}
-                              htmlFor={`description-${contentLocale}-${index}`}
+                              htmlFor={`description-${contentLocale}-${rowId}`}
                             >
                               <textarea
-                                id={`description-${contentLocale}-${index}`}
+                                id={`description-${contentLocale}-${rowId}`}
                                 className="text-area"
                                 rows={2}
                                 value={column.description?.[contentLocale] ?? ''}
                                 onChange={(event) =>
-                                  onChange(index, {
+                                  change({
                                     description: {
                                       ...column.description,
                                       [contentLocale]: event.target.value,
@@ -408,13 +505,13 @@ export function ColumnTable({
                               <div className="time-fields">
                                 <Field
                                   label={t('datasets.timeEncoding')}
-                                  htmlFor={`kind-${index}`}
+                                  htmlFor={`kind-${rowId}`}
                                 >
                                   <Select
-                                    id={`kind-${index}`}
+                                    id={`kind-${rowId}`}
                                     value={String(column.format?.kind ?? 'layout')}
                                     onChange={(event) =>
-                                      onChange(index, {
+                                      change({
                                         format: { ...column.format, kind: event.target.value },
                                       })
                                     }
@@ -427,13 +524,13 @@ export function ColumnTable({
                                 {column.format?.kind === 'epoch' ? (
                                   <Field
                                     label={t('datasets.timeEpochUnit')}
-                                    htmlFor={`unit-${index}`}
+                                    htmlFor={`unit-${rowId}`}
                                   >
                                     <Select
-                                      id={`unit-${index}`}
+                                      id={`unit-${rowId}`}
                                       value={String(column.format?.unit ?? 's')}
                                       onChange={(event) =>
-                                        onChange(index, {
+                                        change({
                                           format: { ...column.format, unit: event.target.value },
                                         })
                                       }
@@ -448,16 +545,16 @@ export function ColumnTable({
                                 ) : (
                                   <Field
                                     label={t('datasets.timeLayout')}
-                                    htmlFor={`layout-${index}`}
+                                    htmlFor={`layout-${rowId}`}
                                     error={timeIssue ? t(timeIssue) : undefined}
                                   >
                                     <Input
-                                      id={`layout-${index}`}
+                                      id={`layout-${rowId}`}
                                       className="mono"
                                       value={String(column.format?.layout ?? '')}
                                       placeholder="2006-01-02 15:04:05"
                                       onChange={(event) =>
-                                        onChange(index, {
+                                        change({
                                           format: { ...column.format, layout: event.target.value },
                                         })
                                       }
@@ -484,15 +581,15 @@ export function ColumnTable({
                             <div className="span-2">
                               <Field
                                 label={t('datasets.columnExpression')}
-                                htmlFor={`expression-${index}`}
+                                htmlFor={`expression-${rowId}`}
                               >
                                 <Input
-                                  id={`expression-${index}`}
+                                  id={`expression-${rowId}`}
                                   className="mono"
                                   value={column.expression}
                                   placeholder="amount * fx_rate"
                                   onChange={(event) =>
-                                    onChange(index, { expression: event.target.value })
+                                    change({ expression: event.target.value })
                                   }
                                   spellCheck={false}
                                 />
@@ -505,17 +602,18 @@ export function ColumnTable({
                               An instant carries its own zone and a day or a time of day has no
                               clock to place, so neither is offered the field. */}
                           {column.dataType === 'datetime' ? (
-                            <Field label={t('datasets.timeZone')} htmlFor={`tz-${index}`}>
+                            <Field label={t('datasets.timeZone')} htmlFor={`tz-${rowId}`}>
                               <ZonePicker
-                                id={`tz-${index}`}
+                                id={`tz-${rowId}`}
                                 value={String(column.format?.tz ?? '')}
                                 invalid={Boolean(timeIssue)}
                                 onChange={(zone) =>
-                                  onChange(index, { format: { ...column.format, tz: zone } })
+                                  change({ format: { ...column.format, tz: zone } })
                                 }
                               />
                             </Field>
                           ) : null}
+                          </> : null}
                         </div>
                       </td>
                     </tr>

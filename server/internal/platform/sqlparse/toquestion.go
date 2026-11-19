@@ -19,11 +19,10 @@ func ToQuestion(q *Query, declared map[string]*domain.Dataset) (*domain.Question
 	return c.question(q)
 }
 
-// converter turns statements into questions. It carries the declarations because `*` is the one
-// thing that needs them, and it carries nothing else: a name is checked against a declaration by the
-// resolver, after this, where the rules about what may be selected live.
+// Keep source disambiguation local; type and permission checks belong to the compiler.
 type converter struct {
 	declared map[string]*domain.Dataset
+	scope    []Relation
 }
 
 func (c *converter) question(q *Query) (*domain.Question, error) {
@@ -31,6 +30,9 @@ func (c *converter) question(q *Query) (*domain.Question, error) {
 	if err != nil {
 		return nil, err
 	}
+	saved := c.scope
+	c.scope = expanded.From
+	defer func() { c.scope = saved }()
 	out := &domain.Question{Limit: expanded.Limit, Offset: expanded.Offset}
 
 	// A relation is the question's own source, and every other one is a join. The chain is what the
@@ -52,9 +54,14 @@ func (c *converter) question(q *Query) (*domain.Question, error) {
 		if kind == "" {
 			kind = domain.JoinInner
 		}
-		on, err := c.expr(one.On)
-		if err != nil {
-			return nil, err
+		var on domain.Expr
+		if kind != domain.JoinCross {
+			on, err = c.expr(one.On)
+			if err != nil {
+				return nil, err
+			}
+		} else if !emptyExpr(one.On) {
+			return nil, &Error{Clause: "from", Message: "a cross join has no ON expression"}
 		}
 		out.Joins = append(out.Joins, domain.Join{Source: source, As: one.As, Kind: kind, On: on})
 	}
@@ -63,11 +70,15 @@ func (c *converter) question(q *Query) (*domain.Question, error) {
 	// kept beside what it became, because a group key is a position in this list and has to be found
 	// in the list as it was written.
 	taken := make(map[string]bool, len(expanded.Select))
-	written := make([]Expr, 0, len(expanded.Select))
+	written := make([]domain.Expr, 0, len(expanded.Select))
 	for at, one := range expanded.Select {
+		expr, err := c.expr(one.Expr)
+		if err != nil {
+			return nil, err
+		}
 		key := one.As
-		if key == "" && one.Expr.Kind == domain.ExprColumn {
-			key = one.Expr.Name
+		if key == "" {
+			key = expr.OutputName()
 		}
 		if key == "" {
 			return nil, &Error{Clause: "select", Position: one.At,
@@ -79,15 +90,15 @@ func (c *converter) question(q *Query) (*domain.Question, error) {
 					"all point at a name, so a name points at one entry", key)}
 		}
 		taken[key] = true
-		expr, err := c.expr(one.Expr)
-		if err != nil {
-			return nil, err
-		}
 		out.Select = append(out.Select, domain.Select{Expr: expr, Key: key})
-		written = append(written, one.Expr)
+		written = append(written, groupExpr(expr, c.scope))
 	}
 
 	for _, one := range expanded.Group {
+		expr, err := c.expr(one)
+		if err != nil {
+			return nil, err
+		}
 		// A whole number is a position: in SQL `group by 1` means the first entry of the answer, not
 		// the constant 1, and that is the form this tree already speaks in — which is also why the
 		// number has to be read before it is compared as an expression.
@@ -99,7 +110,7 @@ func (c *converter) question(q *Query) (*domain.Question, error) {
 			out.Group = append(out.Group, n)
 			continue
 		}
-		at := positionOf(written, one, len(expanded.From) == 1)
+		at := positionOf(written, groupExpr(expr, c.scope))
 		if at < 0 {
 			return nil, &Error{Clause: "group", Message: "`group by` names something the answer does not " +
 				"carry: a group is a position in the select list here, so the column has to be selected too"}
@@ -118,6 +129,9 @@ func (c *converter) question(q *Query) (*domain.Question, error) {
 		// Resolve order positions and aliases to selection keys, not constants.
 		// Preserve priority, direction, duplicates and qualified sources.
 		if n, ok := positionLiteral(ordered); ok {
+			if _, err := c.expr(ordered); err != nil {
+				return nil, err
+			}
 			if n < 1 || n > len(out.Select) {
 				return nil, &Error{Clause: "order", Message: fmt.Sprintf(
 					"`order by %d` is not a position in this answer: it carries %d entries", n, len(out.Select))}
@@ -155,7 +169,7 @@ func (c *converter) expr(e Expr) (domain.Expr, error) {
 		return domain.Expr{}, &Error{Message: "expression subqueries (`exists` / `in (select …)`) are not read here"}
 	}
 	out := domain.Expr{
-		Kind: e.Kind, Name: e.Name, From: e.From, Grain: e.Grain,
+		Kind: e.Kind, Name: e.Name, Field: e.Field, From: e.From, Grain: e.Grain, Zone: e.Zone,
 		Type: e.Type, Value: e.Value, Fn: e.Fn, Op: e.Op,
 	}
 	args, err := c.exprs(e.Args)
@@ -181,7 +195,139 @@ func (c *converter) expr(e Expr) (domain.Expr, error) {
 		}
 		out.Else = &other
 	}
+	if err := validateExpr(e); err != nil {
+		return domain.Expr{}, err
+	}
+	if e.Kind == domain.ExprColumn && e.From != "" && !c.sourceNamed(e.From) {
+		return domain.Expr{}, &Error{Message: "`" + e.From + "` is not a source of this statement"}
+	}
+	if e.Kind == domain.ExprField {
+		base := out.Args[0]
+		if base.Kind == domain.ExprColumn && base.From == "" && base.Grain == "" && base.Zone == "" {
+			if c.sourceNamed(base.Name) {
+				return domain.Expr{Kind: domain.ExprColumn, Name: e.Field, From: base.Name}, nil
+			}
+			if !c.declaredRoot(base.Name) {
+				return domain.Expr{}, &Error{Message: "`" + base.Name + "` is not a source or declared root column of this statement"}
+			}
+		}
+	}
+	// Resolve sources before folding date_trunc so nested access remains a call.
+	if out.Kind == domain.ExprCall && out.Fn == "date_trunc" && len(out.Args) == 2 &&
+		out.Args[0].Kind == domain.ExprLiteral && out.Args[0].Type == datasource.TypeText &&
+		domain.IsGrain(out.Args[0].Value) && out.Args[1].Kind == domain.ExprColumn {
+		column := out.Args[1]
+		if column.Grain != "" {
+			return domain.Expr{}, &Error{Message: "`" + column.Name + "` is already read by the " + column.Grain}
+		}
+		column.Grain = out.Args[0].Value
+		return column, nil
+	}
 	return out, nil
+}
+
+func (c *converter) sourceNamed(name string) bool {
+	for _, one := range c.scope {
+		if one.Name() == name && name != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// Missing declarations must not turn unknown names into valid sources.
+func (c *converter) declaredRoot(name string) bool {
+	for _, one := range c.scope {
+		if one.Query != nil {
+			expanded, err := Expand(one.Query, c.declared)
+			if err != nil {
+				continue
+			}
+			names, err := projectedNames(expanded, Projection{})
+			if err == nil {
+				for _, key := range names {
+					if key == name {
+						return true
+					}
+				}
+			}
+			continue
+		}
+		item := c.declared[one.Dataset]
+		if item == nil {
+			return true
+		}
+		for _, column := range item.Columns {
+			if column.Name == name {
+				return true
+			}
+		}
+		for _, measure := range item.Measures {
+			if measure.Name == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func emptyExpr(e Expr) bool {
+	return e.Kind == "" && e.Name == "" && e.Field == "" && e.From == "" && e.Grain == "" &&
+		e.Zone == "" && e.Type == "" && e.Value == "" && e.Fn == "" && e.Op == "" &&
+		len(e.Args) == 0 && len(e.Whens) == 0 && e.Else == nil && e.Query == nil
+}
+
+// Reject extra fields and wrong arity so handcrafted nodes are not silently truncated.
+func validateExpr(e Expr) error {
+	unused := e
+	unused.Kind = ""
+	valid := true
+	switch e.Kind {
+	case domain.ExprColumn:
+		valid = e.Name != "" && (e.Grain == "" || domain.IsGrain(e.Grain))
+		unused.Name, unused.From, unused.Grain, unused.Zone = "", "", "", ""
+	case domain.ExprField:
+		valid = e.Field != "" && len(e.Args) == 1
+		unused.Field, unused.Args = "", nil
+	case domain.ExprIndex:
+		valid = len(e.Args) == 2
+		unused.Args = nil
+	case domain.ExprLiteral:
+		switch e.Type {
+		case "text", "number", "boolean", "date", "time", "datetime":
+		default:
+			valid = false
+		}
+		unused.Type, unused.Value = "", ""
+	case domain.ExprCall:
+		valid = e.Fn != ""
+		unused.Fn, unused.Args = "", nil
+	case domain.ExprBinary:
+		valid = len(e.Args) == 2
+		switch e.Op {
+		case domain.OpAdd, domain.OpSub, domain.OpMul, domain.OpDiv, domain.OpMod,
+			domain.OpEq, domain.OpNe, domain.OpGt, domain.OpGte, domain.OpLt, domain.OpLte,
+			domain.OpAnd, domain.OpOr, domain.OpIn, domain.OpNotIn, domain.OpLike, domain.OpNotLike:
+		default:
+			valid = false
+		}
+		unused.Op, unused.Args = "", nil
+	case domain.ExprUnary:
+		valid = len(e.Args) == 1 && (e.Op == domain.OpNot || e.Op == domain.OpIsNull || e.Op == domain.OpIsNotNull)
+		unused.Op, unused.Args = "", nil
+	case domain.ExprCase:
+		valid = len(e.Whens) > 0
+		unused.Whens, unused.Else = nil, nil
+	case domain.ExprList:
+		valid = len(e.Args) > 0
+		unused.Args = nil
+	default:
+		valid = false
+	}
+	if !valid || !emptyExpr(unused) {
+		return &Error{Message: "malformed or unsupported `" + e.Kind + "` expression"}
+	}
+	return nil
 }
 
 func (c *converter) exprs(list []Expr) ([]domain.Expr, error) {
@@ -211,39 +357,53 @@ func positionLiteral(e Expr) (int, bool) {
 	return n, true
 }
 
-// positionOf is which selection a group expression is, or -1 when it is none of them.
-//
-// One source needs no name, so `group by region` and `select t.region` are the same column there and
-// the comparison says so. Two sources do need one, and then the names have to match: guessing which
-// side a bare name meant is the one thing this layer never does.
-func positionOf(written []Expr, wanted Expr, ignoreFrom bool) int {
+// Normalize only verified sources on a copy so matching cannot alter the execution tree.
+func groupExpr(e domain.Expr, scope []Relation) domain.Expr {
+	if len(scope) == 1 && e.Kind == domain.ExprColumn && e.From == scope[0].Name() {
+		e.From = ""
+	}
+	args := make([]domain.Expr, len(e.Args))
+	for at, one := range e.Args {
+		args[at] = groupExpr(one, scope)
+	}
+	e.Args = args
+	whens := make([]domain.When, len(e.Whens))
+	for at, one := range e.Whens {
+		whens[at] = domain.When{Cond: groupExpr(one.Cond, scope), Then: groupExpr(one.Then, scope)}
+	}
+	e.Whens = whens
+	if e.Else != nil {
+		other := groupExpr(*e.Else, scope)
+		e.Else = &other
+	}
+	return e
+}
+
+func positionOf(written []domain.Expr, wanted domain.Expr) int {
 	for at, one := range written {
-		if sameExpr(one, wanted, ignoreFrom) {
+		if sameExpr(one, wanted) {
 			return at + 1
 		}
 	}
 	return -1
 }
 
-func sameExpr(a, b Expr, ignoreFrom bool) bool {
-	if a.Kind != b.Kind || a.Name != b.Name || a.Op != b.Op || a.Fn != b.Fn ||
-		a.Type != b.Type || a.Value != b.Value || a.Grain != b.Grain {
-		return false
-	}
-	if !ignoreFrom && a.From != b.From {
+func sameExpr(a, b domain.Expr) bool {
+	if a.Kind != b.Kind || a.Name != b.Name || a.Field != b.Field || a.From != b.From ||
+		a.Op != b.Op || a.Fn != b.Fn || a.Type != b.Type || a.Value != b.Value ||
+		a.Grain != b.Grain || a.Zone != b.Zone || a.Query != nil || b.Query != nil {
 		return false
 	}
 	if len(a.Args) != len(b.Args) || len(a.Whens) != len(b.Whens) {
 		return false
 	}
 	for at := range a.Args {
-		if !sameExpr(a.Args[at], b.Args[at], ignoreFrom) {
+		if !sameExpr(a.Args[at], b.Args[at]) {
 			return false
 		}
 	}
 	for at := range a.Whens {
-		if !sameExpr(a.Whens[at].Cond, b.Whens[at].Cond, ignoreFrom) ||
-			!sameExpr(a.Whens[at].Then, b.Whens[at].Then, ignoreFrom) {
+		if !sameExpr(a.Whens[at].Cond, b.Whens[at].Cond) || !sameExpr(a.Whens[at].Then, b.Whens[at].Then) {
 			return false
 		}
 	}
@@ -253,7 +413,7 @@ func sameExpr(a, b Expr, ignoreFrom bool) bool {
 	case a.Else == nil || b.Else == nil:
 		return false
 	}
-	return sameExpr(*a.Else, *b.Else, ignoreFrom)
+	return sameExpr(*a.Else, *b.Else)
 }
 
 // ordinal writes a position the way a person counts them.

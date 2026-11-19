@@ -13,6 +13,15 @@ var postgres = Dialect{
 
 	Quote: quoteDouble,
 	Call:  pgCall,
+	Field: func(base, field string) (string, bool) {
+		return "(" + base + ")." + quoteDouble(field), true
+	},
+	Index: func(base, selector, kind string) (string, bool) {
+		if kind != "array" {
+			return "", false
+		}
+		return "(" + base + ")[" + selector + "]", true
+	},
 }
 
 // pgCall writes the one name Postgres spells its own way. `percentile_cont` is an ordered-set

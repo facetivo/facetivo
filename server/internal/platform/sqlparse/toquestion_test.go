@@ -1,6 +1,8 @@
 package sqlparse
 
 import (
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -25,7 +27,7 @@ func asQuestion(t *testing.T, sql string) *domain.Question {
 // mirror each other field for field; a second describer would be a second place for a tree to be
 // read wrongly, and the first thing it would get wrong is the thing nobody looks at.
 func local(e domain.Expr) Expr {
-	out := Expr{Kind: e.Kind, Name: e.Name, From: e.From, Grain: e.Grain,
+	out := Expr{Kind: e.Kind, Name: e.Name, Field: e.Field, From: e.From, Grain: e.Grain, Zone: e.Zone,
 		Type: e.Type, Value: e.Value, Fn: e.Fn, Op: e.Op}
 	for _, one := range e.Args {
 		out.Args = append(out.Args, local(one))
@@ -114,6 +116,293 @@ func qshape(q *domain.Question) string {
 		b.WriteString(" offset " + itoa(q.Offset))
 	}
 	return b.String()
+}
+
+func nestedDeclared() map[string]*domain.Dataset {
+	items := declared()
+	items["records"] = &domain.Dataset{Slug: "records", Columns: []domain.DatasetColumn{
+		{Name: "profile", DataType: "struct", Fields: []domain.DatasetColumn{
+			{Name: "spending", DataType: "struct", Fields: []domain.DatasetColumn{{Name: "total", DataType: "number"}}},
+		}},
+		{Name: "orders", DataType: "array", Element: &domain.DatasetColumn{DataType: "struct", Fields: []domain.DatasetColumn{
+			{Name: "amount", DataType: "number"}, {Name: "created_at", DataType: "datetime"},
+		}}},
+		{Name: "attrs", DataType: "map", Key: &domain.DatasetColumn{DataType: "text"}, Value: &domain.DatasetColumn{DataType: "number"}},
+		{Name: "Profile", DataType: "struct", Fields: []domain.DatasetColumn{{Name: "Spend.Total", DataType: "number"}}},
+		{Name: "a.b", DataType: "text"},
+	}}
+	return items
+}
+
+func TestAccessOutputNamesAndSources(t *testing.T) {
+	for _, one := range []struct {
+		sql  string
+		key  string
+		from string
+		root string
+	}{
+		{`select profile.spending.total from records`, "profile.spending.total", "", "profile"},
+		{`select r.profile.spending.total from records r`, "profile.spending.total", "r", "profile"},
+		{`select records.profile.spending.total from records`, "profile.spending.total", "records", "profile"},
+		{`select orders[1].amount from records`, "orders[1].amount", "", "orders"},
+		{`select r.orders[1].amount from records r`, "orders[1].amount", "r", "orders"},
+		{`select (orders[1]).amount from records`, "orders[1].amount", "", "orders"},
+		{`select attrs['amount'] from records`, "attrs['amount']", "", "attrs"},
+		{`select attrs['a''b\\c'] from records`, `attrs['a''b\\c']`, "", "attrs"},
+		{`select orders[-1].amount from records`, "orders[-1].amount", "", "orders"},
+		{`select orders[1e2].amount from records`, "orders[1e2].amount", "", "orders"},
+		{`select attrs[true] from records`, "attrs[true]", "", "attrs"},
+		{`select "R"."Profile"."Spend.Total" from records "R"`, "Profile.Spend.Total", "R", "Profile"},
+		{`select "a.b" from records`, "a.b", "", "a.b"},
+		{`select o.amount from orders o`, "amount", "o", "amount"},
+		{`select orders.amount from orders`, "amount", "orders", "amount"},
+		{`with c as (select profile from records) select c.profile.spending.total from c`, "profile.spending.total", "c", "profile"},
+	} {
+		t.Run(one.sql, func(t *testing.T) {
+			q := parsed(t, one.sql)
+			before, err := json.Marshal(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ToQuestion(q, nestedDeclared())
+			if err != nil {
+				t.Fatal(err)
+			}
+			selected := got.Select[0]
+			if selected.Key != one.key || selected.Expr.OutputName() != one.key {
+				t.Fatalf("default key: %+v, want %q", selected, one.key)
+			}
+			root := selected.Expr
+			for root.Kind == domain.ExprField || root.Kind == domain.ExprIndex {
+				root = root.Args[0]
+			}
+			if root.Kind != domain.ExprColumn || root.From != one.from || root.Name != one.root {
+				t.Fatalf("incorrect source disambiguation: %+v", root)
+			}
+			after, _ := json.Marshal(q)
+			if string(after) != string(before) {
+				t.Fatal("conversion changed the input tree")
+			}
+		})
+	}
+	for _, sql := range []string{
+		`select orders[1 + 1].amount from records`,
+		`select orders[selector].amount from records`,
+		`select coalesce(profile, profile).total from records`,
+	} {
+		q := parsed(t, sql)
+		if _, err := ToQuestion(q, nestedDeclared()); err == nil || !strings.Contains(err.Error(), "needs a name") {
+			t.Errorf("complex expressions must require AS: %s: %v", sql, err)
+		}
+		q.Select[0].As = "explicit"
+		if _, err := ToQuestion(q, nestedDeclared()); err != nil {
+			t.Errorf("explicit AS must be accepted: %s: %v", sql, err)
+		}
+	}
+	for _, sql := range []string{
+		`select unknown.amount from records r`,
+		`select unknown.amount as amount from records r`,
+		`select records.profile from records r`,
+		`select r.profile from records "R"`,
+		`select r.profile from (select r.profile from records i) r`,
+		`select r.profile from (select profile from records r where outer.profile = 1) i`,
+	} {
+		if _, err := ToQuestion(parsed(t, sql), nestedDeclared()); err == nil {
+			t.Errorf("unknown qualifiers or outer scopes must be refused: %s", sql)
+		}
+	}
+	// Without declarations, an unknown qualifier remains a root column for the compiler to check, not a valid From.
+	q, err := ToQuestion(parsed(t, `select unknown.amount from records r`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := q.Select[0].Expr; e.Kind != domain.ExprField || e.Args[0].Name != "unknown" || e.Args[0].From != "" {
+		t.Fatalf("unknown qualifier was assigned a source: %+v", e)
+	}
+}
+
+func TestAccessGroupsCompareExactly(t *testing.T) {
+	for _, sql := range []string{
+		`select r.orders[1].amount from records r group by orders[1].amount`,
+		`select orders[1].amount from records r group by r.orders[1].amount`,
+		`select profile.spending.total from records r group by r.profile.spending.total`,
+		`select r.orders[1].amount from records r join records s on true group by r.orders[1].amount`,
+		`select r.orders[1].amount, r.orders[2].amount from records r group by r.orders[2].amount, orders[1].amount`,
+		`select orders[1 + 1].amount as amount from records r group by r.orders[1 + 1].amount`,
+		`select case when r.orders[1].amount > 0 then r.profile.spending.total else r.orders[2].amount end as value from records r group by case when orders[1].amount > 0 then profile.spending.total else orders[2].amount end`,
+	} {
+		got, err := ToQuestion(parsed(t, sql), nestedDeclared())
+		if err != nil {
+			t.Fatalf("identical accesses must be groupable: %s: %v", sql, err)
+		}
+		if len(got.Group) == 0 || got.Group[0] != len(got.Select) {
+			t.Errorf("incorrect group position: %s: %v", sql, got.Group)
+		}
+	}
+	for _, sql := range []string{
+		`select orders[1].amount from records group by orders[2].amount`,
+		`select attrs['a'].amount from records group by attrs['b'].amount`,
+		`select profile.spending.total from records group by profile.other.total`,
+		`select profile.spending.total from records group by "Profile".spending.total`,
+		`select r.orders[1].amount from records r join records s on true group by s.orders[1].amount`,
+		`select r.orders[1].amount from records r join records s on true group by orders[1].amount`,
+		`select o.region from orders o group by unknown.region`,
+		`select orders[1 + 1].amount as amount from records group by orders[1 + 2].amount`,
+		`select case when orders[1].amount > 0 then profile.spending.total else orders[2].amount end as value from records group by case when orders[2].amount > 0 then profile.spending.total else orders[2].amount end`,
+	} {
+		if _, err := ToQuestion(parsed(t, sql), nestedDeclared()); err == nil {
+			t.Errorf("different accesses must not be treated as the same group: %s", sql)
+		}
+	}
+	q := parsed(t, `select region from orders o group by region`)
+	q.Group[0].From = "unknown"
+	if _, err := ToQuestion(q, declared()); err == nil {
+		t.Error("a single source must not ignore an unknown From in manually constructed IR")
+	}
+}
+
+func TestDerivedAccessKeysStaySingleNames(t *testing.T) {
+	for _, sql := range []string{
+		`select x.* from (select profile.spending.total, orders[1].amount from records) x`,
+		`with c as (select profile.spending.total, orders[1].amount from records) select c.* from c`,
+		`select x."profile.spending.total", x."orders[1].amount" from (select profile.spending.total, orders[1].amount from records) x`,
+	} {
+		got, err := ToQuestion(parsed(t, sql), nestedDeclared())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for at, key := range []string{"profile.spending.total", "orders[1].amount"} {
+			e := got.Select[at].Expr
+			if e.Kind != domain.ExprColumn || e.Name != key || got.Select[at].Key != key || len(e.Args) != 0 {
+				t.Fatalf("derived key was split again: %+v", got.Select[at])
+			}
+		}
+	}
+	got, err := ToQuestion(parsed(t, `select * from records`), nestedDeclared())
+	if err != nil || len(got.Select) != len(nestedDeclared()["records"].Columns) {
+		t.Fatalf("star must expand only top-level declarations: %+v: %v", got, err)
+	}
+	got, err = ToQuestion(parsed(t, `select profile.spending.total from (select * from records) x`), nestedDeclared())
+	if err != nil || got.Select[0].Key != "profile.spending.total" {
+		t.Fatalf("derived star must preserve declared root columns: %+v: %v", got, err)
+	}
+	got, err = ToQuestion(parsed(t, `select profile.spending.total, profile.tax.total from records`), nestedDeclared())
+	if err != nil || got.Select[0].Key != "profile.spending.total" || got.Select[1].Key != "profile.tax.total" {
+		t.Fatalf("different full paths with the same final segment must not conflict: %+v: %v", got, err)
+	}
+}
+
+func TestAccessIRSchemaAndMalformedNodes(t *testing.T) {
+	branches := (domain.Expr{}).SchemaDef()["oneOf"].([]any)
+	seen := map[string]bool{}
+	for _, raw := range branches {
+		branch := raw.(map[string]any)
+		properties := branch["properties"].(map[string]any)
+		kind := properties["kind"].(map[string]any)["const"].(string)
+		seen[kind] = true
+		if kind != domain.ExprField && kind != domain.ExprIndex {
+			continue
+		}
+		n := 2
+		if kind == domain.ExprField {
+			n = 1
+			if _, ok := properties["field"]; !ok {
+				t.Fatal("field schema is missing the field name")
+			}
+		}
+		args := properties["args"].(map[string]any)
+		if args["minItems"] != n || args["maxItems"] != n || branch["additionalProperties"] != false {
+			t.Fatalf("access node schema is not strict: %+v", branch)
+		}
+		for _, foreign := range []string{"name", "from", "grain", "zone", "query", "fn", "op", "whens", "else", "type", "value"} {
+			if _, ok := properties[foreign]; ok {
+				t.Fatalf("%s exposes field %s from another kind", kind, foreign)
+			}
+		}
+	}
+	for _, kind := range domain.ExprKinds() {
+		if !seen[kind] {
+			t.Errorf("schema is missing %s", kind)
+		}
+	}
+	base := Expr{Kind: domain.ExprColumn, Name: "profile"}
+	literal := Expr{Kind: domain.ExprLiteral, Type: "number", Value: "1"}
+	for _, e := range []Expr{
+		{Kind: domain.ExprField, Field: "x"},
+		{Kind: domain.ExprField, Field: "x", Args: []Expr{base, base}},
+		{Kind: domain.ExprField, Args: []Expr{base}},
+		{Kind: domain.ExprField, Field: "x", From: "r", Args: []Expr{base}},
+		{Kind: domain.ExprIndex, Args: []Expr{base}},
+		{Kind: domain.ExprIndex, Field: "x", Args: []Expr{base, literal}},
+		{Kind: domain.ExprIndex, Args: []Expr{base, {}}},
+		{Kind: domain.ExprColumn, Name: "profile", Args: []Expr{base}},
+		{Kind: domain.ExprCall, Fn: "sum", Name: "profile", Args: []Expr{base}},
+		{Kind: "unknown"},
+	} {
+		q := parsed(t, `select profile from records`)
+		q.Select[0] = Projection{Expr: e, As: "explicit"}
+		if _, err := ToQuestion(q, nestedDeclared()); err == nil {
+			t.Errorf("malformed nodes must be refused: %+v", e)
+		}
+	}
+	q := parsed(t, `select profile from records`)
+	q.Where = []Expr{{Kind: domain.ExprIndex, Args: []Expr{base, {Query: q}}}}
+	if _, err := ToQuestion(q, nestedDeclared()); err == nil || !strings.Contains(err.Error(), "expression subqueries") {
+		t.Fatalf("subqueries inside an index must be refused: %v", err)
+	}
+	if _, err := ToQuestion(nil, nil); err == nil {
+		t.Fatal("nil question must be refused")
+	}
+}
+
+func TestAccessCopyEqualityAndOutputName(t *testing.T) {
+	column := domain.Expr{Kind: domain.ExprColumn, Name: "orders", From: "r", Zone: "UTC"}
+	e := domain.Expr{Kind: domain.ExprField, Field: "Amount.Total", Args: []domain.Expr{{
+		Kind: domain.ExprIndex, Args: []domain.Expr{column, {Kind: domain.ExprLiteral, Type: "number", Value: "1"}},
+	}}}
+	if want := "orders[1].Amount.Total"; e.OutputName() != want {
+		t.Fatalf("OutputName: %q, want %q", e.OutputName(), want)
+	}
+	if !sameExpr(e, e) || !reflect.DeepEqual(local(e).Args[0].Args[0], local(column)) {
+		t.Fatal("IR copying or equality is out of sync")
+	}
+	copy := groupExpr(e, []Relation{{Dataset: "records", As: "r"}})
+	if e.Args[0].Args[0].From != "r" || copy.Args[0].Args[0].From != "" {
+		t.Fatal("GROUP normalization changed the original tree")
+	}
+	if sameExpr(e, copy) {
+		t.Fatal("equality ignores the source")
+	}
+	copy = groupExpr(e, nil)
+	copy.Field = "Other"
+	if sameExpr(e, copy) {
+		t.Fatal("equality ignores the field")
+	}
+	copy = groupExpr(e, nil)
+	copy.Args[0].Args[1].Value = "2"
+	if sameExpr(e, copy) {
+		t.Fatal("equality ignores the index selector")
+	}
+	copy = groupExpr(e, nil)
+	copy.Args[0].Args[0].Zone = "Asia/Shanghai"
+	if sameExpr(e, copy) {
+		t.Fatal("equality ignores the zone")
+	}
+	encoded, err := json.Marshal(e)
+	if err != nil || !strings.Contains(string(encoded), `"field":"Amount.Total"`) {
+		t.Fatalf("field JSON is out of sync: %s: %v", encoded, err)
+	}
+	for _, malformed := range []domain.Expr{
+		{Kind: domain.ExprField, Field: "x"},
+		{Kind: domain.ExprIndex, Args: []domain.Expr{column}},
+		{Kind: domain.ExprIndex, Args: []domain.Expr{column, {Kind: domain.ExprColumn, Name: "selector"}}},
+		{Kind: domain.ExprCall, Fn: "sum", Args: []domain.Expr{column}},
+		{Kind: domain.ExprColumn, Name: "orders", Query: &domain.Question{}},
+	} {
+		if key := malformed.OutputName(); key != "" {
+			t.Errorf("expression without a default name was named: %+v: %s", malformed, key)
+		}
+	}
 }
 
 func TestToQuestion(t *testing.T) {
@@ -466,9 +755,9 @@ func TestToQuestionExpressionSubqueriesRefused(t *testing.T) {
 		{"EXISTS without a subtree", Expr{Kind: domain.ExprExists}},
 		{"IN subquery", binary(domain.OpIn, Expr{Kind: domain.ExprColumn, Name: "order_id"}, Expr{Query: inner})},
 		{"another expression carrying a subquery", Expr{Kind: domain.ExprColumn, Name: "order_id", Query: inner}},
-		{"subquery in a CASE condition", Expr{Kind: domain.ExprCase, Whens: []When{{Cond: Expr{Kind: domain.ExprExists, Query: inner}}}}},
-		{"subquery in a CASE result", Expr{Kind: domain.ExprCase, Whens: []When{{Then: Expr{Query: inner}}}}},
-		{"subquery in CASE ELSE", Expr{Kind: domain.ExprCase, Else: &Expr{Query: inner}}},
+		{"subquery in a CASE condition", Expr{Kind: domain.ExprCase, Whens: []When{{Cond: Expr{Kind: domain.ExprExists, Query: inner}, Then: Expr{Kind: domain.ExprLiteral, Type: "number", Value: "1"}}}}},
+		{"subquery in a CASE result", Expr{Kind: domain.ExprCase, Whens: []When{{Cond: Expr{Kind: domain.ExprLiteral, Type: "boolean", Value: "true"}, Then: Expr{Query: inner}}}}},
+		{"subquery in CASE ELSE", Expr{Kind: domain.ExprCase, Whens: []When{{Cond: Expr{Kind: domain.ExprLiteral, Type: "boolean", Value: "true"}, Then: Expr{Kind: domain.ExprLiteral, Type: "number", Value: "1"}}}, Else: &Expr{Query: inner}}},
 	} {
 		t.Run(one.name, func(t *testing.T) {
 			q := parsed(t, `select order_id from orders`)
