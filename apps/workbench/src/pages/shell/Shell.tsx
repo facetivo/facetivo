@@ -7,6 +7,7 @@ import {
   DashboardIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  ClockIcon,
   ConnectorIcon,
   KeyIcon,
   NotePenIcon,
@@ -51,7 +52,7 @@ interface ShellValue {
 
 const ShellContext = createContext<ShellValue | null>(null)
 
-type Section = 'chat' | 'docs' | 'dashboards' | 'presets' | 'datasets' | 'agents' | 'connectors' | 'settings'
+type Section = 'chat' | 'docs' | 'dashboards' | 'presets' | 'datasets' | 'agents' | 'connectors' | 'schedules' | 'settings'
 
 export function useShell(): ShellValue {
   const value = useContext(ShellContext)
@@ -154,7 +155,9 @@ export function Shell() {
             ? 'datasets'
             : at('/connectors')
               ? 'connectors'
-              : 'chat'
+              : at('/schedules')
+                ? 'schedules'
+                : 'chat'
 
   // Connectors run with their owner's permissions and therefore live in personal space only.
   const sections: Array<{ path: string; section: Section; label: string; icon: ReactNode }> = [
@@ -165,13 +168,13 @@ export function Shell() {
     { path: '/datasets', section: 'datasets', label: t('nav.datasets'), icon: <SchemaIcon size={18} /> },
     { path: '/agents', section: 'agents', label: t('agents.title'), icon: <RobotIcon size={18} /> },
     ...(space.personal
-      ? [{ path: '/connectors', section: 'connectors' as Section, label: t('connector.title'), icon: <ConnectorIcon size={18} /> }]
-      : []),
-    // Where the space describes itself: its name, its notes, who else is in it. A personal space has
-    // no name to give and nobody to tell, so it is not offered one.
-    ...(space.personal
-      ? []
-      : [{ path: '/settings', section: 'settings' as Section, label: t('spaces.settings'), icon: <SettingsIcon size={18} /> }]),
+      ? [
+          { path: '/schedules', section: 'schedules' as Section, label: t('schedule.title'), icon: <ClockIcon size={18} /> },
+          { path: '/connectors', section: 'connectors' as Section, label: t('connector.title'), icon: <ConnectorIcon size={18} /> },
+        ]
+      : [
+          { path: '/settings', section: 'settings' as Section, label: t('spaces.settings'), icon: <SettingsIcon size={18} /> },
+        ]),
   ]
   // Switching space stays in the section you were reading, unless this space has no such section.
   const keep = sections.find((one) => one.section === section)?.path ?? ''

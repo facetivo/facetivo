@@ -2907,6 +2907,9 @@ body {
 
 /* An installed preset, and the way to take it back. A button that reads as text until it is pointed
    at: the row is a status line, not a toolbar. */
+.wb-context-list { display: grid; gap: 0.5rem; margin-bottom: 1rem; }
+.wb-context-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.65rem 0.75rem; border: 1px solid rgb(var(--border-light)); border-radius: 0.65rem; background: rgb(var(--surface-primary-alt)); }
+.wb-context-form { display: grid; gap: 0.9rem; }
 .wb-preset-chip {
   padding: 0;
   border: 0;
@@ -7101,6 +7104,8 @@ body {
 .automation-error { margin: 0; color: rgb(var(--text-destructive)); font-size: 0.84rem; overflow-wrap: anywhere; }
 .automation-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; padding: 0.8rem 0 0; }
 .automation-history { border-top: 1px solid rgb(var(--border-light)); margin-top: 2.5rem; padding-top: 1.5rem; }
+.automation-history-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 0.7rem; }
+.automation-history-head h2 { margin: 0; }
 .automation-history h2 { font-size: 1.05rem; margin: 0 0 0.7rem; }
 .automation-run { border: 1px solid rgb(var(--border-light)); border-radius: 0.85rem; padding: 1rem; margin: 0.75rem 0; background: rgb(var(--surface-primary-alt)); }
 .automation-run-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.8rem; font-size: 0.82rem; }
@@ -7111,7 +7116,7 @@ body {
 .automation-connection-connected { color: rgb(var(--status-positive)); }
 .automation-connection-error { color: rgb(var(--text-destructive)); }
 .automation-warning { border-left: 3px solid rgb(var(--amber-500)); padding: 0.75rem 1rem; background: rgb(var(--surface-secondary)); border-radius: 0.2rem 0.65rem 0.65rem 0.2rem; font-size: 0.85rem; line-height: 1.5; }
-.automation-link { width: fit-content; color: rgb(var(--link)); font-size: 0.84rem; text-decoration: none; }
+.automation-link { width: fit-content; padding: 0; border: 0; background: none; color: rgb(var(--link)); font: inherit; font-size: 0.84rem; text-decoration: none; cursor: pointer; }
 .automation-link:hover { text-decoration: underline; }
 .connector-content .automation-heading { margin-bottom: 1.25rem; }
 .connector-content .automation-form { gap: 1rem; }

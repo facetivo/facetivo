@@ -5,14 +5,16 @@ import { useI18n } from '@console/i18n'
 
 interface MemoryMenuProps {
   onOpen: (scope: 'memory' | 'note') => void
-  /** Notes belong to a thread, so that row is not offered without one. */
+  onOpenPresets: () => void
+  onOpenChannels: () => void
+  /** Notes, presets and channels belong to a thread, so those rows are not offered without one. */
   hasConversation: boolean
 }
 
 // The composer's left corner: one button, an expanding list, and the two things the assistant
 // keeps. The list is not "add" — nothing here is attached to the turn; every row opens what it
 // has already written down.
-export default function MemoryMenu({ onOpen, hasConversation }: MemoryMenuProps) {
+export default function MemoryMenu({ onOpen, onOpenPresets, onOpenChannels, hasConversation }: MemoryMenuProps) {
   const { t } = useI18n()
   const [anchor, setAnchor] = useState<{ left: number; bottom: number } | null>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -74,6 +76,21 @@ export default function MemoryMenu({ onOpen, hasConversation }: MemoryMenuProps)
               role="menu"
               style={{ left: anchor.left, bottom: anchor.bottom }}
             >
+              <div className="wb-add-group">{t('workbench.contextGroup')}</div>
+              <button type="button" role="menuitem" className="wb-add-row" disabled={!hasConversation}
+                onClick={() => { setAnchor(null); onOpenPresets() }}>
+                <span className="wb-add-row-text">
+                  <span className="wb-add-row-title">{t('presets.title')}</span>
+                  <span className="wb-add-row-meta">{t('workbench.presetsHint')}</span>
+                </span>
+              </button>
+              <button type="button" role="menuitem" className="wb-add-row" disabled={!hasConversation}
+                onClick={() => { setAnchor(null); onOpenChannels() }}>
+                <span className="wb-add-row-text">
+                  <span className="wb-add-row-title">{t('channel.title')}</span>
+                  <span className="wb-add-row-meta">{t('workbench.channelsHint')}</span>
+                </span>
+              </button>
               <div className="wb-add-group">{t('workbench.keptGroup')}</div>
               {/* The thread in hand first: inside a conversation, what this conversation
                   needed to keep is the question, and memory across threads is the wider

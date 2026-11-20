@@ -282,6 +282,24 @@ export interface PresetAssembly {
   guidelines?: string[]
 }
 
+export interface ConversationChannel {
+  id: string
+  conversationId: string
+  channelId: string
+  chatType: 'single' | 'group' | 'webhook'
+  chatId: string
+  condition: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ConversationChannelInput {
+  channelId: string
+  chatType: 'single' | 'group' | 'webhook'
+  chatId: string
+  condition: string
+}
+
 export interface PresetPayload {
   key: string
   kind: PresetKind
@@ -1162,6 +1180,56 @@ export interface Connector {
   createdAt: string
   updatedAt: string
   im?: IMConnectorSettings & { secretHint: string }
+}
+
+export type ScheduledTaskChat = 'single' | 'group' | 'webhook'
+
+/**
+ * One unattended run of an agent on a timetable. `new` starts a conversation per
+ * run; `reuse` appends every run to the thread named by `conversationId`.
+ */
+export interface ScheduledTask {
+  id: string
+  ownerId: string
+  name: string
+  prompt: string
+  agentId: string
+  timezone: string
+  hour: number
+  minute: number
+  weekdays: number[]
+  cronExpression: string
+  conversationMode: 'new' | 'reuse'
+  conversationId?: string
+  enabled: boolean
+  nextRunAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ScheduledTaskInput {
+  name: string
+  prompt: string
+  agentId: string
+  timezone: string
+  hour: number
+  minute: number
+  weekdays: number[]
+  cronExpression: string
+  conversationMode: 'new' | 'reuse'
+  enabled: boolean
+}
+
+export interface ScheduledTaskRun {
+  id: string
+  taskId: string
+  scheduledFor: string
+  status: 'running' | 'completed' | 'failed'
+  conversationId: string
+  result: string
+  error: string
+  startedAt: string
+  finishedAt: string | null
 }
 
 /** One field of a change in the audit trail, before and after, as they were. */

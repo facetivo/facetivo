@@ -17,6 +17,7 @@ import { useToast } from '@console/state/toast'
 import type { Conversation, PendingQuestion, ReasoningEffort } from '@console/types'
 import { usePresets } from '../../components/presets/usePresets'
 import ScratchpadDialog from '../../components/ScratchpadDialog'
+import { ChannelsDialog, PresetsDialog } from '../../components/ConversationChannelsDialog'
 import ArtifactsPanel from '../../components/artifacts/ArtifactsPanel'
 import ArtifactBody from '../../components/artifacts/ArtifactBody'
 import PagePicker from '../../components/artifacts/PagePicker'
@@ -192,6 +193,8 @@ function ConversationPage({ scope, activeId, store, state }: {
 
   const presets = usePresets(activeId)
   const [staged, setStaged] = useState<StagedPreset[]>([])
+  const [presetsOpen, setPresetsOpen] = useState(false)
+  const [channelsOpen, setChannelsOpen] = useState(false)
   const stageCommand = async (line: string) => {
     const answer = await presets.run(line)
     if (!answer) return false
@@ -211,6 +214,10 @@ function ConversationPage({ scope, activeId, store, state }: {
   const dropPreset = async (key: string) => {
     if (inFlight || state.submission || !store.acquire()) return
     try { await presets.apply('drop', key) } catch (error) { notifyError(error) } finally { store.release() }
+  }
+  const togglePreset = async (key: string, installed: boolean) => {
+    if (!activeId || inFlight || state.submission || !store.acquire()) return
+    try { await presets.apply(installed ? 'drop' : 'install', key) } catch (error) { notifyError(error) } finally { store.release() }
   }
 
   const postSubmission = async (submission: PendingSubmission) => {
@@ -420,6 +427,7 @@ function ConversationPage({ scope, activeId, store, state }: {
     cancelRequested={Boolean(turn?.cancelRequestedAt)}
     commands={commandItems} onCommand={(line) => void pickCommand(line)}
     installed={presets.installed} onDropPreset={(key) => void dropPreset(key)}
+    onOpenPresets={() => setPresetsOpen(true)} onOpenChannels={() => setChannelsOpen(true)}
     staged={staged} onUnstage={(preset) => setStaged((previous) => previous.filter((one) => one !== preset))}
     onOpenMemory={(scope) => { setScratchScope(scope); setScratchOpen(true) }}
     onAddImages={(files) => void addImages(files)}
@@ -615,6 +623,10 @@ function ConversationPage({ scope, activeId, store, state }: {
         .filter((one) => one.turnId && picked.has(`${one.role === 'user' ? 'q' : 'a'}:${one.turnId}`))}
       onClose={() => { setShareOpen(false); setSelecting(false); setPicked(new Set()) }} /> : null}
     <ScratchpadDialog open={scratchOpen} onClose={() => setScratchOpen(false)} conversationId={activeId} initialScope={scratchScope} />
+    <PresetsDialog open={presetsOpen} onClose={() => setPresetsOpen(false)}
+      available={presets.available} installed={presets.installed} busy={presets.busy}
+      onToggle={(key, installed) => void togglePreset(key, installed)} />
+    <ChannelsDialog open={channelsOpen} onClose={() => setChannelsOpen(false)} conversationId={activeId} />
     {artifacts.open && !narrow ? <>
       <div className="wb-resize" role="separator" aria-orientation="vertical" aria-label={t('workbench.resizeArtifacts')} tabIndex={0}
         onPointerDown={artifacts.resize} onKeyDown={(event) => {

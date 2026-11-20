@@ -8,6 +8,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/business/connectors"
 	"github.com/facetivo/facetivo/server/internal/business/conversations"
 	"github.com/facetivo/facetivo/server/internal/business/presets"
+	"github.com/facetivo/facetivo/server/internal/business/scheduledtasks"
 
 	"github.com/facetivo/facetivo/server/internal/business/titles"
 
@@ -44,6 +45,7 @@ type API struct {
 	conversations    *conversations.Service
 	conversationHTTP *conversations.Handler
 	connectors       *connectors.ConnectorService
+	scheduledTasks   *scheduledtasks.ScheduledTaskService
 	presets          *presets.Service
 	titles           *titles.Handler
 	memories         *memories.Handler
@@ -78,6 +80,11 @@ func (a *API) WithConnectors(connectors *connectors.ConnectorService) *API {
 	return a
 }
 
+func (a *API) WithScheduledTasks(tasks *scheduledtasks.ScheduledTaskService) *API {
+	a.scheduledTasks = tasks
+	return a
+}
+
 func (a *API) Router() http.Handler {
 	mux := http.NewServeMux()
 
@@ -103,6 +110,16 @@ func (a *API) Router() http.Handler {
 			mux.Handle("POST /api/connectors", a.requireAuth(a.createConnector))
 			mux.Handle("PUT /api/connectors/{connectorID}", a.requireAuth(a.updateConnector))
 			mux.Handle("DELETE /api/connectors/{connectorID}", a.requireAuth(a.deleteConnector))
+		}
+		if a.scheduledTasks != nil {
+			mux.Handle("GET /api/scheduled-tasks", a.requireAuth(a.listScheduledTasks))
+			mux.Handle("POST /api/scheduled-tasks", a.requireAuth(a.createScheduledTask))
+			mux.Handle("GET /api/scheduled-tasks/{taskID}", a.requireAuth(a.getScheduledTask))
+			mux.Handle("PUT /api/scheduled-tasks/{taskID}", a.requireAuth(a.updateScheduledTask))
+			mux.Handle("DELETE /api/scheduled-tasks/{taskID}", a.requireAuth(a.deleteScheduledTask))
+			mux.Handle("GET /api/scheduled-tasks/{taskID}/runs", a.requireAuth(a.listScheduledTaskRuns))
+			mux.Handle("POST /api/scheduled-tasks/{taskID}/run", a.requireAuth(a.runScheduledTaskNow))
+			mux.Handle("POST /api/scheduled-tasks/{taskID}/reset-conversation", a.requireAuth(a.resetScheduledTaskConversation))
 		}
 	}
 	if a.cfg.HasRole(config.RoleAdmin) {
@@ -309,6 +326,10 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/conversations/{conversationID}", a.requireAuth(a.conversationHTTP.GetConversation))
 	mux.Handle("PATCH /api/conversations/{conversationID}", a.requireAuth(a.conversationHTTP.UpdateConversation))
 	mux.Handle("DELETE /api/conversations/{conversationID}", a.requireAuth(a.conversationHTTP.DeleteConversation))
+	mux.Handle("GET /api/conversations/{conversationID}/channels", a.requireAuth(a.conversationHTTP.ConversationChannels))
+	mux.Handle("POST /api/conversations/{conversationID}/channels", a.requireAuth(a.conversationHTTP.BindChannel))
+	mux.Handle("PATCH /api/conversations/{conversationID}/channels/{channelID}", a.requireAuth(a.conversationHTTP.UpdateChannel))
+	mux.Handle("DELETE /api/conversations/{conversationID}/channels/{channelID}", a.requireAuth(a.conversationHTTP.DeleteChannel))
 	mux.Handle("POST /api/conversations/{conversationID}/turns", a.requireAuth(a.conversationHTTP.SubmitTurn))
 	mux.Handle("GET /api/conversations/{conversationID}/snapshot", a.requireAuth(a.conversationHTTP.ConversationSnapshot))
 	mux.Handle("GET /api/conversations/{conversationID}/events", a.requireAuth(a.conversationHTTP.ConversationEvents))
