@@ -80,10 +80,12 @@ export default function MemoryMenu({ onOpen, onOpenPresets, onOpenChannels, hasC
               <button type="button" role="menuitem" className="wb-add-row" disabled={!hasConversation}
                 onClick={() => { setAnchor(null); onOpenPresets() }}>
                 <span className="wb-add-row-title">{t('presets.title')}</span>
+                <span className="wb-add-row-meta">{t('workbench.presetsHint')}</span>
               </button>
               <button type="button" role="menuitem" className="wb-add-row" disabled={!hasConversation}
                 onClick={() => { setAnchor(null); onOpenChannels() }}>
                 <span className="wb-add-row-title">{t('channel.title')}</span>
+                <span className="wb-add-row-meta">{t('workbench.channelsHint')}</span>
               </button>
               <div className="wb-add-group">{t('workbench.keptGroup')}</div>
               {/* The thread in hand first: inside a conversation, what this conversation
@@ -97,9 +99,11 @@ export default function MemoryMenu({ onOpen, onOpenPresets, onOpenChannels, hasC
                 onClick={() => pick('note')}
               >
                 <span className="wb-add-row-title">{t('workbench.note')}</span>
+                <span className="wb-add-row-meta">{t('workbench.noteKept')}</span>
               </button>
               <button type="button" role="menuitem" className="wb-add-row" onClick={() => pick('memory')}>
                 <span className="wb-add-row-title">{t('workbench.memory')}</span>
+                <span className="wb-add-row-meta">{t('workbench.memoryKept')}</span>
               </button>
             </div>,
             document.body,
