@@ -12,7 +12,7 @@ import (
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 )
 
-const taskColumns = `id::text, owner_id::text, name, prompt, agent_id::text,
+const taskColumns = `id::text, owner_id::text, name, prompt, COALESCE(agent_id::text,''),
  timezone, hour, minute, weekdays, cron_expression, conversation_mode,
  COALESCE(conversation_id::text,''), enabled, next_run_at, created_at, updated_at`
 
@@ -59,9 +59,9 @@ func (r *Repo) Tasks(ctx context.Context, owner string) ([]domain.ScheduledTask,
 	return items, rows.Err()
 }
 
-// SaveTask writes the timetable and address. The conversation pointer is never
-// written from the request: `new` clears it, and `reuse` leaves whatever the
-// scheduler has already created.
+// SaveTask writes the timetable and the thread it answers in. A bound
+// conversation is written here; a reuse task that has not run yet keeps an
+// empty pointer and the scheduler fills it on the first run.
 func (r *Repo) SaveTask(ctx context.Context, t domain.ScheduledTask) error {
 	days, _ := json.Marshal(t.Weekdays)
 	if t.ID == "" {
@@ -69,16 +69,16 @@ func (r *Repo) SaveTask(ctx context.Context, t domain.ScheduledTask) error {
 	}
 	_, err := r.db.ExecContext(ctx, `INSERT INTO scheduled_tasks
  (id,owner_id,name,prompt,agent_id,timezone,hour,minute,weekdays,cron_expression,
-  conversation_mode,enabled,next_run_at)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
- ON CONFLICT (id) DO UPDATE SET name=$3,prompt=$4,agent_id=$5,
+  conversation_mode,conversation_id,enabled,next_run_at)
+ VALUES ($1,$2,$3,$4,NULLIF($5,'')::uuid,$6,$7,$8,$9,$10,$11,NULLIF($12,'')::uuid,$13,$14)
+ ON CONFLICT (id) DO UPDATE SET name=$3,prompt=$4,agent_id=NULLIF($5,'')::uuid,
   timezone=$6,hour=$7,minute=$8,weekdays=$9,cron_expression=$10,conversation_mode=$11,
-  conversation_id=CASE WHEN $11='new' THEN NULL ELSE scheduled_tasks.conversation_id END,
-  enabled=$12,next_run_at=$13,updated_at=now()
+  conversation_id=NULLIF($12,'')::uuid,
+  enabled=$13,next_run_at=$14,updated_at=now()
  WHERE scheduled_tasks.owner_id=$2`,
 		t.ID, t.OwnerID, t.Name, t.Prompt, t.AgentID,
 		t.Timezone, t.Hour, t.Minute, days, t.CronExpression, t.ConversationMode,
-		t.Enabled, t.NextRunAt)
+		t.ConversationID, t.Enabled, t.NextRunAt)
 	return err
 }
 

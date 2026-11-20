@@ -10,13 +10,15 @@ const (
 	ScheduledConversationReuse = "reuse"
 )
 
-// ScheduledTask is an unattended turn on a local wall-clock timetable. Its
-// result is pushed through a connector when the run completes.
+// ScheduledTask is an unattended turn on a local wall-clock timetable. Channels
+// bound to the conversation it answers in may send during the run.
 type ScheduledTask struct {
-	ID               string     `json:"id"`
-	OwnerID          string     `json:"ownerId"`
-	Name             string     `json:"name"`
-	Prompt           string     `json:"prompt"`
+	ID      string `json:"id"`
+	OwnerID string `json:"ownerId"`
+	Name    string `json:"name"`
+	Prompt  string `json:"prompt"`
+	// AgentID starts conversations. It is empty when the task runs a
+	// conversation that already exists, because that thread has its own agent.
 	AgentID          string     `json:"agentId"`
 	Timezone         string     `json:"timezone"`
 	Hour             int        `json:"hour"`

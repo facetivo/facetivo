@@ -21,16 +21,17 @@ import (
 )
 
 type ScheduledTaskInput struct {
-	Name             string `json:"name"`
-	Prompt           string `json:"prompt"`
-	AgentID          string `json:"agentId"`
-	Timezone         string `json:"timezone"`
-	Hour             int    `json:"hour"`
-	Minute           int    `json:"minute"`
-	Weekdays         []int  `json:"weekdays"`
-	CronExpression   string `json:"cronExpression"`
-	ConversationMode string `json:"conversationMode"`
-	Enabled          *bool  `json:"enabled"`
+	Name             string  `json:"name"`
+	Prompt           string  `json:"prompt"`
+	AgentID          string  `json:"agentId"`
+	ConversationID   *string `json:"conversationId"`
+	Timezone         string  `json:"timezone"`
+	Hour             int     `json:"hour"`
+	Minute           int     `json:"minute"`
+	Weekdays         []int   `json:"weekdays"`
+	CronExpression   string  `json:"cronExpression"`
+	ConversationMode string  `json:"conversationMode"`
+	Enabled          *bool   `json:"enabled"`
 }
 
 type ScheduledTaskService struct {
@@ -136,9 +137,22 @@ func (s *ScheduledTaskService) Runs(ctx context.Context, actor *domain.User, id 
 	return s.store.TaskRuns(ctx, id, actor.ID)
 }
 
-// Save validates the whole chain before storing anything: the agent that runs,
-// the connector that sends, and the destination that connector has approved.
+// Save validates the whole chain before storing anything. A task either names
+// an agent to start its conversations, or points at a conversation that already
+// exists; in the second case the conversation supplies the model and the agent,
+// so the task itself needs neither.
 func (s *ScheduledTaskService) Save(ctx context.Context, actor *domain.User, id string, input ScheduledTaskInput) (*domain.ScheduledTask, error) {
+	var current *domain.ScheduledTask
+	if id != "" {
+		var err error
+		current, err = s.store.Task(ctx, id, actor.ID)
+		if errors.Is(err, platformdb.ErrNotFound) {
+			return nil, httpx.ErrNotFound
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
 	name := strings.TrimSpace(input.Name)
 	if name == "" || utf8.RuneCountInString(name) > 100 {
 		return nil, httpx.ValidationError(map[string]string{"name": "A task name is required and must be at most 100 characters"})
@@ -146,12 +160,6 @@ func (s *ScheduledTaskService) Save(ctx context.Context, actor *domain.User, id 
 	prompt := strings.TrimSpace(input.Prompt)
 	if prompt == "" || utf8.RuneCountInString(prompt) > 4000 {
 		return nil, httpx.ValidationError(map[string]string{"prompt": "A prompt is required and must be at most 4000 characters"})
-	}
-	if input.AgentID == "" {
-		return nil, httpx.ValidationError(map[string]string{"agentId": "Choose an agent to run this task"})
-	}
-	if _, err := s.agents.Get(ctx, actor, input.AgentID); err != nil {
-		return nil, httpx.ValidationError(map[string]string{"agentId": "Choose an agent to run this task"})
 	}
 	if input.Timezone == "" {
 		input.Timezone = "Asia/Shanghai"
@@ -181,31 +189,58 @@ func (s *ScheduledTaskService) Save(ctx context.Context, actor *domain.User, id 
 	}
 	mode := strings.TrimSpace(input.ConversationMode)
 	if mode == "" {
-		mode = domain.ScheduledConversationNew
 		// An older client that does not send the mode keeps the task's current one.
-		if id != "" {
-			current, err := s.store.Task(ctx, id, actor.ID)
-			if errors.Is(err, platformdb.ErrNotFound) {
-				return nil, httpx.ErrNotFound
-			}
-			if err != nil {
-				return nil, err
-			}
+		mode = domain.ScheduledConversationNew
+		if current != nil {
 			mode = current.ConversationMode
 		}
 	}
 	if mode != domain.ScheduledConversationNew && mode != domain.ScheduledConversationReuse {
 		return nil, httpx.ValidationError(map[string]string{"conversationMode": "Choose whether each run starts a new conversation or reuses one"})
 	}
+	conversationID := ""
+	if current != nil {
+		conversationID = current.ConversationID
+	}
+	if input.ConversationID != nil {
+		conversationID = strings.TrimSpace(*input.ConversationID)
+	}
+	// A run that starts fresh each time has no thread to point at.
+	if mode == domain.ScheduledConversationNew {
+		conversationID = ""
+	}
+	agentID := strings.TrimSpace(input.AgentID)
+	if agentID == "" && current != nil {
+		agentID = current.AgentID
+	}
+	// A bound conversation is the configuration: its agent, model and channel
+	// bindings are already pinned. The task follows it rather than re-deciding.
+	var bound *domain.Conversation
+	if conversationID != "" {
+		var err error
+		bound, err = s.threads.Get(ctx, actor, conversationID)
+		if err != nil {
+			return nil, httpx.ValidationError(map[string]string{"conversationId": "Choose a conversation you can open"})
+		}
+		agentID = bound.AgentID
+	}
+	if bound == nil {
+		if agentID == "" {
+			return nil, httpx.ValidationError(map[string]string{"agentId": "Choose an agent to run this task"})
+		}
+		if _, err := s.agents.Get(ctx, actor, agentID); err != nil {
+			return nil, httpx.ValidationError(map[string]string{"agentId": "Choose an agent to run this task"})
+		}
+	}
 	enabled := input.Enabled == nil || *input.Enabled
 	if id == "" {
 		id = platformdb.NewID()
 	}
 	task := domain.ScheduledTask{
-		ID: id, OwnerID: actor.ID, Name: name, Prompt: prompt, AgentID: input.AgentID,
+		ID: id, OwnerID: actor.ID, Name: name, Prompt: prompt, AgentID: agentID,
 		Timezone: input.Timezone, Hour: input.Hour, Minute: input.Minute,
 		Weekdays: input.Weekdays, CronExpression: input.CronExpression,
-		ConversationMode: mode, Enabled: enabled,
+		ConversationMode: mode, ConversationID: conversationID, Enabled: enabled,
 	}
 	next, err := nextScheduledTime(time.Now(), &task)
 	if err != nil {
@@ -231,8 +266,13 @@ func (s *ScheduledTaskService) Delete(ctx context.Context, actor *domain.User, i
 // ResetConversation drops the thread a reuse task has been writing to. The next
 // run starts a fresh one; earlier runs keep their own conversation id.
 func (s *ScheduledTaskService) ResetConversation(ctx context.Context, actor *domain.User, id string) (*domain.ScheduledTask, error) {
-	if _, err := s.Get(ctx, actor, id); err != nil {
+	task, err := s.Get(ctx, actor, id)
+	if err != nil {
 		return nil, err
+	}
+	if task.AgentID == "" {
+		return nil, httpx.NewError(409, "conversation_bound",
+			"This task runs a conversation it did not create; choose another conversation instead of resetting it.")
 	}
 	if err := s.store.ClearTaskConversation(ctx, id, actor.ID); err != nil {
 		if errors.Is(err, platformdb.ErrNotFound) {
@@ -275,8 +315,21 @@ func (s *ScheduledTaskService) conversationFor(ctx context.Context, actor *domai
 		} else if !errors.Is(err, httpx.ErrNotFound) {
 			return "", err
 		}
+		// A task that was bound to somebody's conversation must not silently
+		// replace it: that thread was the reason the task existed.
+		if t.AgentID == "" {
+			return "", errors.New("the conversation this task was bound to no longer exists; choose another conversation")
+		}
 		slog.Warn("scheduled task conversation is gone; starting another",
 			"task_id", t.ID, "conversation_id", t.ConversationID)
+		// The pointer is stale, not empty. Clearing it is what lets the new
+		// thread be recorded below instead of every run starting another one.
+		if err := s.store.ClearTaskConversation(ctx, t.ID, t.OwnerID); err != nil {
+			slog.Warn("clear gone scheduled conversation", "task_id", t.ID, "error", err)
+		}
+	}
+	if t.AgentID == "" {
+		return "", errors.New("this task has no conversation and no agent to start one")
 	}
 	conv, err := s.threads.Create(ctx, actor,
 		conversations.CreateConversationInput{AgentID: t.AgentID, Title: t.Name}, "zh")
@@ -336,7 +389,7 @@ func (s *ScheduledTaskService) execute(run domain.ScheduledTaskRun, t domain.Sch
 		return
 	}
 	if result == "" {
-		failure = "The agent produced no reply"
+		failure = "The run produced no reply"
 	}
 }
 

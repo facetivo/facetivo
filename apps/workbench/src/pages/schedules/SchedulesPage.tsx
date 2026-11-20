@@ -15,7 +15,7 @@ import { PanelBar, usePaneOpen, WorkPane } from '../shell/Pane'
 const weekOrder = [1, 2, 3, 4, 5, 6, 0]
 
 const blank = (): ScheduledTaskInput => ({
-  name: '', prompt: '', agentId: '',
+  name: '', prompt: '', agentId: '', conversationId: '',
   timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai',
   hour: 9, minute: 0, weekdays: [1, 2, 3, 4, 5], cronExpression: '',
   conversationMode: 'new', enabled: true,
@@ -38,6 +38,8 @@ export function SchedulesPage() {
   const queryClient = useQueryClient()
   const tasks = useQuery({ queryKey: ['scheduled-tasks'], queryFn: api.listScheduledTasks, refetchInterval: 10000 })
   const agents = useQuery({ queryKey: ['agents', 'schedule-options'], queryFn: () => api.listAgents({ pageSize: 100 }) })
+  const conversations = useQuery({ queryKey: ['conversations', 'schedule-options'],
+    queryFn: () => api.listConversations({ limit: 100 }) })
   const current = tasks.data?.items.find((task) => task.id === taskId)
   const [draft, setDraft] = useState<ScheduledTaskInput>(blank)
   const [scheduleMode, setScheduleMode] = useState<'simple' | 'cron'>('simple')
@@ -54,6 +56,7 @@ export function SchedulesPage() {
   useEffect(() => {
     setDraft(current ? {
       name: current.name, prompt: current.prompt, agentId: current.agentId,
+      conversationId: current.conversationId ?? '',
       timezone: current.timezone,
       hour: current.hour, minute: current.minute, weekdays: current.weekdays,
       cronExpression: current.cronExpression, conversationMode: current.conversationMode,
@@ -142,11 +145,11 @@ export function SchedulesPage() {
             <Field label={t('schedule.prompt')} htmlFor="schedule-prompt">
               <textarea id="schedule-prompt" className="input automation-textarea" required rows={4} maxLength={4000}
                 value={draft.prompt} onChange={(e) => patch('prompt', e.target.value)} /></Field>
-            <Field label={t('schedule.agent')} htmlFor="schedule-agent">
+            {!(draft.conversationMode === 'reuse' && draft.conversationId) ? <Field label={t('schedule.agent')} htmlFor="schedule-agent">
               <Select id="schedule-agent" required value={draft.agentId} onChange={(e) => patch('agentId', e.target.value)}>
                 <option value="">{t('schedule.pickAgent')}</option>
                 {(agents.data?.items ?? []).map((a) => <option key={a.id} value={a.id}>{localizedText(a.name, a.defaultLocale, locale)}</option>)}
-              </Select></Field>
+              </Select></Field> : <p className="automation-hint">{t('schedule.conversationAgentHint')}</p>}
             <Field label={t('schedule.conversation')}>
               <div className="automation-mode" role="group" aria-label={t('schedule.conversation')}>
                 <button type="button" className={draft.conversationMode === 'new' ? 'selected' : ''}
@@ -157,7 +160,16 @@ export function SchedulesPage() {
                   onClick={() => patch('conversationMode', 'reuse')}>{t('schedule.conversationReuse')}</button>
               </div>
             </Field>
-            {draft.conversationMode === 'reuse' && <p className="automation-hint">{t('schedule.conversationHint')}</p>}
+            {draft.conversationMode === 'reuse' ? <>
+              <Field label={t('schedule.existingConversation')} htmlFor="schedule-conversation">
+                <Select id="schedule-conversation" value={draft.conversationId ?? ''}
+                  onChange={(e) => patch('conversationId', e.target.value)}>
+                  <option value="">{t('schedule.conversationCreate')}</option>
+                  {(conversations.data?.items ?? []).map((conversation) => <option key={conversation.id} value={conversation.id}>
+                    {conversation.title || t('schedule.untitledConversation')}</option>)}
+                </Select></Field>
+              <p className="automation-hint">{draft.conversationId ? t('schedule.conversationBoundHint') : t('schedule.conversationHint')}</p>
+            </> : null}
             <div className="automation-mode" role="group" aria-label={t('schedule.title')}>
               <button type="button" className={scheduleMode === 'simple' ? 'selected' : ''} aria-pressed={scheduleMode === 'simple'}
                 onClick={() => chooseScheduleMode('simple')}>{t('schedule.simple')}</button>
@@ -188,7 +200,7 @@ export function SchedulesPage() {
             {current?.conversationMode === 'reuse' && (current.conversationId
               ? <div className="automation-actions">
                   <Button type="button" onClick={() => openConversation(current.conversationId!)}>{t('schedule.openConversation')}</Button>
-                  <Button type="button" onClick={resetConversation}>{t('schedule.resetConversation')}</Button>
+                  {current.agentId && <Button type="button" onClick={resetConversation}>{t('schedule.resetConversation')}</Button>}
                 </div>
               : null)}
             {error && <p className="automation-error" role="alert">{error}</p>}

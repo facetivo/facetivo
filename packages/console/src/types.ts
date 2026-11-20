@@ -1211,6 +1211,7 @@ export interface ScheduledTaskInput {
   name: string
   prompt: string
   agentId: string
+  conversationId?: string
   timezone: string
   hour: number
   minute: number
