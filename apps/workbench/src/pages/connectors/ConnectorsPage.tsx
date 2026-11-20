@@ -55,7 +55,7 @@ export function ConnectorsPage() {
     setDraft(current ? { category: current.category, kind: current.kind, name: current.name, enabled: current.enabled,
       im: current.im ? { botId: current.im.botId, agentId: current.im.agentId, allowedUsers: current.im.allowedUsers,
         allowedChats: current.im.allowedChats, mentionName: current.im.mentionName } : blankIM(),
-      secret: '', webhookUrl: '' } : blank())
+      secret: '', webhookUrl: current.im?.webhookUrl ?? '' } : blank())
     setChannelId(current ? channels.find((channel) => channel.kinds.includes(current.kind))?.id ?? null : null)
     setSelectedKind(current?.kind ?? null)
     setGroupExpanded(!!current?.im && (!!current.im.mentionName || current.im.allowedChats.length > 0))
@@ -203,13 +203,14 @@ export function ConnectorsPage() {
             </div>
           </> : draft.kind === 'wecom_webhook' ? <>
             <Field label={t('connector.webhookUrl')} htmlFor="connector-webhook-url" hint={current ? t('connector.webhookKeep') : undefined}>
-              <Input id="connector-webhook-url" type="password" required={!current} value={draft.webhookUrl} onChange={(e) => patch('webhookUrl', e.target.value)}
-                autoComplete="new-password" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…" /></Field>
+              <Input id="connector-webhook-url" type="text" required={!current} value={draft.webhookUrl} onChange={(e) => patch('webhookUrl', e.target.value)}
+                autoComplete="off" spellCheck={false} placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…" /></Field>
             <a className="automation-link" href="https://open.work.weixin.qq.com/help2/pc/14931" target="_blank" rel="noopener noreferrer">{t('connector.webhookDocs')}</a>
           </> : <>
             <Field label={t('connector.customUrl')} htmlFor="connector-custom-url" hint={current ? t('connector.customUrlKeep') : t('connector.customUrlHint')}>
-              <Input id="connector-custom-url" type="password" required={!current} maxLength={2048} value={draft.webhookUrl}
-                onChange={(e) => patch('webhookUrl', e.target.value)} autoComplete="new-password" placeholder="https://hooks.example.com/facetivo" /></Field>
+              <Input id="connector-custom-url" type="text" required={!current} maxLength={2048} value={draft.webhookUrl}
+                onChange={(e) => patch('webhookUrl', e.target.value)} autoComplete="off" spellCheck={false}
+                placeholder="https://hooks.example.com/facetivo" /></Field>
             <Field label={t('connector.customHeaders')} htmlFor="connector-custom-headers" hint={current ? t('connector.customHeadersKeep') : undefined}>
               <textarea id="connector-custom-headers" className="input automation-textarea" rows={2} spellCheck={false}
                 value={headersText} onChange={(e) => setHeadersText(e.target.value)} placeholder='{"Authorization":"Bearer …"}' /></Field>

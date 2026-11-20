@@ -1179,7 +1179,7 @@ export interface Connector {
   lastError: string
   createdAt: string
   updatedAt: string
-  im?: IMConnectorSettings & { secretHint: string }
+  im?: IMConnectorSettings & { secretHint: string; webhookUrl?: string }
 }
 
 export type ScheduledTaskChat = 'single' | 'group' | 'webhook'
