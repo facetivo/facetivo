@@ -79,17 +79,11 @@ export default function MemoryMenu({ onOpen, onOpenPresets, onOpenChannels, hasC
               <div className="wb-add-group">{t('workbench.contextGroup')}</div>
               <button type="button" role="menuitem" className="wb-add-row" disabled={!hasConversation}
                 onClick={() => { setAnchor(null); onOpenPresets() }}>
-                <span className="wb-add-row-text">
-                  <span className="wb-add-row-title">{t('presets.title')}</span>
-                  <span className="wb-add-row-meta">{t('workbench.presetsHint')}</span>
-                </span>
+                <span className="wb-add-row-title">{t('presets.title')}</span>
               </button>
               <button type="button" role="menuitem" className="wb-add-row" disabled={!hasConversation}
                 onClick={() => { setAnchor(null); onOpenChannels() }}>
-                <span className="wb-add-row-text">
-                  <span className="wb-add-row-title">{t('channel.title')}</span>
-                  <span className="wb-add-row-meta">{t('workbench.channelsHint')}</span>
-                </span>
+                <span className="wb-add-row-title">{t('channel.title')}</span>
               </button>
               <div className="wb-add-group">{t('workbench.keptGroup')}</div>
               {/* The thread in hand first: inside a conversation, what this conversation
@@ -102,16 +96,10 @@ export default function MemoryMenu({ onOpen, onOpenPresets, onOpenChannels, hasC
                 disabled={!hasConversation}
                 onClick={() => pick('note')}
               >
-                <span className="wb-add-row-text">
-                  <span className="wb-add-row-title">{t('workbench.note')}</span>
-                  <span className="wb-add-row-meta">{t('workbench.noteKept')}</span>
-                </span>
+                <span className="wb-add-row-title">{t('workbench.note')}</span>
               </button>
               <button type="button" role="menuitem" className="wb-add-row" onClick={() => pick('memory')}>
-                <span className="wb-add-row-text">
-                  <span className="wb-add-row-title">{t('workbench.memory')}</span>
-                  <span className="wb-add-row-meta">{t('workbench.memoryKept')}</span>
-                </span>
+                <span className="wb-add-row-title">{t('workbench.memory')}</span>
               </button>
             </div>,
             document.body,

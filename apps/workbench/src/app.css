@@ -4120,7 +4120,7 @@ body {
 .wb-add-panel {
   position: fixed;
   z-index: 70;
-  width: min(19rem, calc(100vw - 1rem));
+  width: min(13rem, calc(100vw - 1rem));
   padding: 0.3rem;
   border: 1px solid rgb(var(--border-light));
   border-radius: var(--theme-surface-radius);
@@ -4157,24 +4157,9 @@ body {
   cursor: default;
 }
 
-.wb-add-row-text {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 0.1rem;
-}
-
 .wb-add-row-title {
   color: rgb(var(--text-primary));
   font-size: var(--font-size-sm);
-}
-
-.wb-add-row-meta {
-  overflow: hidden;
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* What the agent has been told to keep, read back: search, then the entries. There is nothing
