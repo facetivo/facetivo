@@ -368,7 +368,9 @@ func TestSelectionRefusals(t *testing.T) {
 	})
 
 	t.Run("a name an answer cannot carry", func(t *testing.T) {
-		expects(t, over("orders", column("status"), "not a name"), "select[0].key",
+		// A space is a name now — "订单 数量" is a label somebody reads — so what is refused here is a
+		// name that begins with a digit, which reads as a number wherever it is written.
+		expects(t, over("orders", column("status"), "1 status"), "select[0].key",
 			"is not a name an answer can carry")
 	})
 

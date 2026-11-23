@@ -22,9 +22,10 @@ const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_
 	d.statement, d.description, d.default_locale, d.enabled, d.restricted, d.open_to_join, d.version,
 	d.query_timeout_seconds, d.answer_ttl_s, d.refresh_seconds,
 	d.created_at, d.updated_at,
-	s.slug, s.name, s.engine, s.catalog,
+	COALESCE(s.slug, ''), COALESCE(s.name, ''), COALESCE(s.engine, ''), COALESCE(s.catalog, ''),
 	(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
-	(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)`
+	(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id),
+	d.content`
 
 // ReachableDatasets is what this person may ask, as `dataset_list` hands it over.
 //
@@ -41,7 +42,7 @@ func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string, v
 			(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
 			(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)
 		FROM datasets d
-		JOIN datasources s ON s.id = d.datasource_id
+		LEFT JOIN datasources s ON s.id = d.datasource_id
 		WHERE d.enabled
 		  AND (
 			NOT d.restricted
@@ -114,6 +115,9 @@ type DatasetWrite struct {
 	Enabled       bool
 	Restricted    bool
 	OpenToJoin    bool
+	// Rows is the content of a table dataset: what a form edits and a question inlines. Ignored for
+	// the other kinds, whose rows live in the engine.
+	Rows [][]any
 	// CreatedBy is who made it.
 	CreatedBy string
 
@@ -179,8 +183,8 @@ func (r *Repo) ListDatasets(ctx context.Context, p DatasetListParams) (DatasetLi
 
 	page, pageSize := platformdb.ClampPage(p.Page, p.PageSize)
 	rows, err := r.db.QueryContext(ctx, platformdb.Parametrize(
-		`SELECT `+datasetColumns+` FROM datasets d JOIN datasources s ON s.id = d.datasource_id `+
-			clause+` ORDER BY lower(s.name), lower(d.name) LIMIT ? OFFSET ?`),
+		`SELECT `+datasetColumns+` FROM datasets d LEFT JOIN datasources s ON s.id = d.datasource_id `+
+			clause+` ORDER BY lower(COALESCE(s.name, '')), lower(d.name) LIMIT ? OFFSET ?`),
 		append(args, pageSize, (page-1)*pageSize)...)
 	if err != nil {
 		return DatasetListResult{}, fmt.Errorf("list datasets: %w", err)
@@ -257,7 +261,7 @@ func (r *Repo) GetDataset(ctx context.Context, id string) (*domain.Dataset, erro
 	}
 	defer tx.Rollback()
 	row := tx.QueryRowContext(ctx,
-		`SELECT `+datasetColumns+` FROM datasets d JOIN datasources s ON s.id = d.datasource_id
+		`SELECT `+datasetColumns+` FROM datasets d LEFT JOIN datasources s ON s.id = d.datasource_id
 		 WHERE d.id = $1`, id)
 	item, err := scanDataset(row)
 	if err != nil {
@@ -393,14 +397,15 @@ func (r *Repo) CreateDataset(ctx context.Context, in DatasetWrite) (*domain.Data
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO datasets (id, slug, name, datasource_id, kind, schema_name, table_name,
 			statement, description, default_locale, enabled, restricted, open_to_join, created_by, group_id,
-			query_timeout_seconds, answer_ttl_s, refresh_seconds,
+			query_timeout_seconds, answer_ttl_s, refresh_seconds, content,
 			version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14, '')::uuid,
-			NULLIF($15, '')::uuid, $16, $17, $18, 1, $19, $19)`,
+		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14, '')::uuid,
+			NULLIF($15, '')::uuid, $16, $17, $18, $19, 1, $20, $20)`,
 		id, strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
 		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted, in.OpenToJoin,
-		in.CreatedBy, in.GroupID, in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds, now); err != nil {
+		in.CreatedBy, in.GroupID, in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds,
+		rowsOf(in.Rows), now); err != nil {
 		if platformdb.UniqueConstraint(err) == "datasets_slug_uniq" {
 			return nil, ErrDatasetSlugTaken
 		}
@@ -427,7 +432,7 @@ func (r *Repo) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 		UPDATE datasets SET
 			slug         = $1,
 			name         = $2,
-			datasource_id = $3,
+			datasource_id = NULLIF($3, '')::uuid,
 			kind         = $4,
 			schema_name  = $5,
 			table_name   = $6,
@@ -441,14 +446,15 @@ func (r *Repo) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 			answer_ttl_s     = $14,
 			refresh_seconds     = $15,
 			group_id         = NULLIF($16, '')::uuid,
+			content      = $17,
 			version      = version + 1,
-			updated_at   = $17
-		WHERE id = $18 AND version = $19`,
+			updated_at   = $18
+		WHERE id = $19 AND version = $20`,
 		strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
 		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted, in.OpenToJoin,
-		in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds, in.GroupID, time.Now().UTC(), id,
-		expectedVersion)
+		in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds, in.GroupID,
+		rowsOf(in.Rows), time.Now().UTC(), id, expectedVersion)
 	if err != nil {
 		if platformdb.UniqueConstraint(err) == "datasets_slug_uniq" {
 			return nil, ErrDatasetSlugTaken
@@ -632,6 +638,42 @@ func (r *Repo) DeleteDataset(ctx context.Context, id string, expectedVersion int
 	return nil
 }
 
+// rowsOf is the content column of a write. A dataset that keeps no rows of its own writes an empty
+// array rather than NULL, so a reader never has to tell the two apart.
+func rowsOf(rows [][]any) []byte {
+	if rows == nil {
+		rows = [][]any{}
+	}
+	encoded, err := json.Marshal(rows)
+	if err != nil {
+		return []byte("[]")
+	}
+	return encoded
+}
+
+// SetRows replaces the content of a table dataset. The definition is untouched: what changed is what
+// the table holds, and the version moves so an answer written from the old rows is not served again.
+func (r *Repo) SetRows(ctx context.Context, id string, rows [][]any, expectedVersion int64) error {
+	result, err := r.db.ExecContext(ctx,
+		`UPDATE datasets SET content = $1, version = version + 1, updated_at = $2
+		 WHERE id = $3 AND version = $4 AND kind = 'table'`,
+		rowsOf(rows), time.Now().UTC(), id, expectedVersion)
+	if err != nil {
+		return fmt.Errorf("set dataset rows: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		if _, err := r.GetDataset(ctx, id); err != nil {
+			return err
+		}
+		return platformdb.ErrConflict
+	}
+	return nil
+}
+
 // DatasetsBySlug is how a run finds a dataset by the name it was told about.
 func (r *Repo) DatasetBySlug(ctx context.Context, slug string) (*domain.Dataset, error) {
 	var id string
@@ -650,13 +692,17 @@ func scanDataset(row scanner) (*domain.Dataset, error) {
 	var item domain.Dataset
 	var timeout, ttl, refresh sql.NullInt64
 	var group string
-	err := row.Scan(&item.ID, &item.Slug, &item.Name, &item.DataSourceID, &item.Kind,
+	var content []byte
+	// A table dataset keeps its own rows, so there is no connection: the column is NULL rather than
+	// an empty id, and reading it into a string would fail on the one kind that has none.
+	var datasource sql.NullString
+	err := row.Scan(&item.ID, &item.Slug, &item.Name, &datasource, &item.Kind,
 		&item.Schema, &item.Table, &item.CreatedBy, &group,
 		&item.Statement, &item.Description, &item.DefaultLocale,
 		&item.Enabled, &item.Restricted, &item.OpenToJoin, &item.Version, &timeout, &ttl, &refresh,
 		&item.CreatedAt, &item.UpdatedAt,
 		&item.DataSourceSlug, &item.DataSourceName, &item.SourceEngine, &item.SourceCatalog,
-		&item.ColumnCount, &item.MeasureCount)
+		&item.ColumnCount, &item.MeasureCount, &content)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, platformdb.ErrNotFound
 	}
@@ -665,6 +711,18 @@ func scanDataset(row scanner) (*domain.Dataset, error) {
 	}
 	if group != "" {
 		item.GroupID = &group
+	}
+	item.DataSourceID = datasource.String
+	if len(content) > 0 {
+		var rows [][]any
+		if err := json.Unmarshal(content, &rows); err != nil {
+			return nil, fmt.Errorf("decode dataset rows: %w", err)
+		}
+		// An empty array is "this dataset keeps no rows", which is what every kind but a table says:
+		// leaving the field nil avoids telling a caller the table is empty when it has none at all.
+		if len(rows) > 0 {
+			item.Rows = rows
+		}
 	}
 	if timeout.Valid {
 		ms := int(timeout.Int64)

@@ -194,6 +194,14 @@ export const MoreIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const UploadIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M12 15.5V4" />
+    <path d="M8 7.5l4-3.5 4 3.5" />
+    <path d="M4.5 14.5v3.2A1.8 1.8 0 0 0 6.3 19.5h11.4a1.8 1.8 0 0 0 1.8-1.8v-3.2" />
+  </Svg>
+)
+
 export const CloseIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="M6 6l12 12M18 6L6 18" />

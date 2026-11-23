@@ -43,6 +43,9 @@ type askedQuestion struct {
 	// statement of "the last seven days" is a different string every second, and the question is not.
 	question domain.Question
 	read     *scopeSet
+	// local is true when nothing in the question reads a connection: every dataset in it keeps its
+	// own rows, so this process answers — no server is opened and nothing is sent.
+	local bool
 }
 
 // statement writes the question, wrapped in one more layer when conditions arrive.
@@ -66,9 +69,15 @@ func (s *DatasetService) askBound(ctx context.Context, actor *domain.User, quest
 	if err != nil {
 		return nil, err
 	}
-	statement, err := asked.statement()
-	if err != nil {
-		return nil, err
+	// A local answer has no statement: rendering one only to throw it away would put a sentence in
+	// the log that nothing ever ran.
+	statement := ""
+	if !asked.local {
+		rendered, err := asked.statement()
+		if err != nil {
+			return nil, err
+		}
+		statement = rendered
 	}
 	key := asked.answerKey()
 	if cached, err := s.repo.CachedAnswer(ctx, key); err == nil && cached != nil {
@@ -166,20 +175,39 @@ func (s *DatasetService) prepareBound(ctx context.Context, actor *domain.User, q
 			item = loaded
 		}
 	}
-	source, err := s.repo.GetDataSource(ctx, item.DataSourceID)
-	if err != nil {
-		return nil, err
+	// Which engine a question runs on is decided by the datasets that read one. A table dataset keeps
+	// its rows here, so the connection may come from the joined side — and a question that names only
+	// local tables has no engine at all, which is said rather than guessed.
+	sourceID := item.DataSourceID
+	if sourceID == "" {
+		sourceID = scope.datasource
 	}
-	written, ok := dialect.For(datasource.Engine(source.Engine))
-	if !ok {
-		return nil, httpx.NewError(422, "dialect_unknown", fmt.Sprintf("this build cannot write %s", source.Engine))
+	local := sourceID == ""
+	var source *domain.DataSource
+	var written dialect.Dialect
+	if local {
+		// Rows the platform keeps are answered in this process: the statement is a select over values
+		// written into it, so there is no connection to open and nothing to send anywhere.
+		source = &domain.DataSource{}
+		written = dialect.Local()
+	} else {
+		loaded, err := s.repo.GetDataSource(ctx, sourceID)
+		if err != nil {
+			return nil, err
+		}
+		source = loaded
+		var ok bool
+		written, ok = dialect.For(datasource.Engine(source.Engine))
+		if !ok {
+			return nil, httpx.NewError(422, "dialect_unknown", fmt.Sprintf("this build cannot write %s", source.Engine))
+		}
 	}
 	asked, fields := s.resolveQuestion(ctx, actor, &question, nil, written, 1, nil, scope)
 	if len(fields) != 0 {
 		return nil, httpx.ValidationError(fields)
 	}
 	return &askedQuestion{dataset: item, source: source, written: written, query: asked,
-		question: question, read: scope}, nil
+		question: question, read: scope, local: local}, nil
 }
 
 func digestAnswer(value any) string {
@@ -231,6 +259,11 @@ func (s *scopeSet) accepts(path string, item *domain.Dataset) map[string]string 
 	if s == nil || item == nil {
 		return nil
 	}
+	if item.DataSourceID == "" {
+		// A table dataset keeps its rows here: it is a literal relation in whatever question names it,
+		// not a second connection, so it neither sets nor constrains which connection is read.
+		return nil
+	}
 	if s.datasource == "" {
 		s.datasource = item.DataSourceID
 		return nil
@@ -263,13 +296,15 @@ func (s *scopeSet) add(item *domain.Dataset) error {
 	if item.Slug != "" {
 		s.bound[item.Slug] = item
 	}
-	if item.AnswerTTLSeconds != nil {
+	// A dataset that keeps its own rows issues no query, so it does not decide how long an answer is
+	// kept or when it is refreshed: those are facts about the connection, and it has none.
+	if item.AnswerTTLSeconds != nil && item.Kind != domain.DatasetTable {
 		seconds := time.Duration(*item.AnswerTTLSeconds) * time.Second
 		if !s.ttlSet || seconds < s.ttl {
 			s.ttl, s.ttlSet = seconds, true
 		}
 	}
-	if item.RefreshSeconds != nil {
+	if item.RefreshSeconds != nil && item.Kind != domain.DatasetTable {
 		seconds := time.Duration(*item.RefreshSeconds) * time.Second
 		if !s.refreshSet || seconds < s.refresh {
 			s.refresh, s.refreshSet = seconds, true
@@ -470,10 +505,24 @@ func selectionKey(one domain.Select) string {
 }
 
 func baseOf(item *domain.Dataset) dialect.Base {
+	if item.Kind == domain.DatasetTable {
+		// Rows the platform keeps: written as constants, so the engine reads them like any small table.
+		return dialect.Base{Local: localOf(item)}
+	}
 	if item.Statement != "" {
 		return dialect.Base{SQL: item.Statement}
 	}
 	return dialect.Base{Catalog: item.SourceCatalog, Schema: item.Schema, Table: item.Table}
+}
+
+// localOf is a table dataset as the dialect reads it: the columns it declares, and the rows it holds,
+// in the order the columns are declared.
+func localOf(item *domain.Dataset) *dialect.LocalTable {
+	columns := make([]dialect.LocalColumn, len(item.Columns))
+	for i, column := range item.Columns {
+		columns[i] = dialect.LocalColumn{Name: column.Name, Type: column.DataType}
+	}
+	return &dialect.LocalTable{Columns: columns, Rows: item.Rows}
 }
 
 // keepWith registers a named question and answers the name the SQL reads it by. A name written twice

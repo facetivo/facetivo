@@ -135,6 +135,7 @@ export function ColumnTable({
   expanded,
   reading,
   canReadSource,
+  hint,
   contentLocale,
   defaultLocale,
   onChange,
@@ -148,6 +149,8 @@ export function ColumnTable({
   expanded: number | null
   reading: boolean
   canReadSource: boolean
+  /** What to say when there are no columns yet; the source's own sentence is only true of a source. */
+  hint?: string
   contentLocale: Locale
   defaultLocale: Locale
   onChange: (index: number, patch: Partial<DatasetColumn>) => void
@@ -164,17 +167,20 @@ export function ColumnTable({
   return (
     <>
       <div className="dataset-toolbar">
-        <span className="muted">{columns.length === 0 ? t('datasets.readHint') : null}</span>
+        <span className="muted">{columns.length === 0 ? hint ?? t('datasets.readHint') : null}</span>
         <span className="dataset-toolbar-actions">
-          <Button
-            variant="ghost"
-            size="sm"
-            loading={reading}
-            disabled={!canReadSource}
-            onClick={onRead}
-          >
-            {reading ? t('datasets.readingColumns') : t('datasets.readColumns')}
-          </Button>
+          {/* Nothing to read from: a hint of its own means the columns come from somewhere else. */}
+          {hint === undefined ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              loading={reading}
+              disabled={!canReadSource}
+              onClick={onRead}
+            >
+              {reading ? t('datasets.readingColumns') : t('datasets.readColumns')}
+            </Button>
+          ) : null}
         </span>
       </div>
 

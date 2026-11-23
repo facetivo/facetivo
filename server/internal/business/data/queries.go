@@ -126,6 +126,9 @@ func (s *SourceService) queryChecked(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return nil, err
 	}
+	if plan.local {
+		return s.localQuery(ctx, actor, plan)
+	}
 	opened, db, err := s.open(ctx, actor, plan.source.Slug)
 	if err != nil {
 		return nil, err
@@ -137,6 +140,53 @@ func (s *SourceService) queryChecked(ctx context.Context, actor *domain.User,
 		MaxRows: queryRows,
 		Timeout: timeoutOf(plan.dataset),
 	})
+}
+
+// localQuery answers a question about rows the platform keeps.
+//
+// There is no engine here at all: the rows are already in memory, so the question is run over them
+// the way a dataframe would be — filter, group, project, order. Nothing is opened, nothing is sent,
+// and the answer never leaves this process.
+func (s *SourceService) localQuery(ctx context.Context, actor *domain.User,
+	plan *askedQuestion) (*domain.QueryResult, error) {
+	record := domain.Query{
+		ActorID:   actor.ID,
+		Source:    sourceDataset,
+		Statement: fmt.Sprintf("read in process: %d rows of %s", len(plan.dataset.Rows), plan.dataset.Slug),
+	}
+	record.DatasetID, record.DatasetSlug = plan.dataset.ID, plan.dataset.Slug
+	recorded, err := s.repo.StartQuery(ctx, record)
+	if err != nil {
+		return nil, err
+	}
+
+	start := time.Now()
+	columns, rows, runErr := frameOf(plan.dataset).answer(plan.question)
+	elapsed := time.Since(start)
+
+	status, failure := domain.QueryOK, ""
+	if runErr != nil {
+		status, failure = domain.QueryFailed, runErr.Error()
+	}
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.repo.FinishQuery(finishCtx, recorded.ID, status, failure, len(rows), false, elapsed); err != nil {
+		httpx.Logger(ctx).Warn("could not finish the query record", "query_id", recorded.ID, "error", err)
+	}
+	if runErr != nil {
+		// Nothing was sent anywhere, so nothing was refused by an engine: this is the platform saying
+		// what it does not read.
+		return nil, httpx.NewError(422, "local_query_refused", runErr.Error())
+	}
+	return &domain.QueryResult{
+		QueryID:    recorded.ID,
+		ComputedAt: start.UTC(),
+		Cached:     false,
+		Columns:    columns,
+		Rows:       rows,
+		RowCount:   len(rows),
+		ElapsedMS:  elapsed.Milliseconds(),
+	}, nil
 }
 
 // timeoutOf is the dataset's own wall clock, or the platform's when it did not set one.

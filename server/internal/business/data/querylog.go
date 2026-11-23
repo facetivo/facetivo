@@ -34,7 +34,8 @@ func (r *Repo) StartQuery(ctx context.Context, query domain.Query) (*domain.Quer
 		INSERT INTO queries (id, datasource_id, datasource_slug, dataset_id, dataset_slug, actor_id,
 			conversation_id, source, statement, status, created_at)
 		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6, $7, $8, $9, $10, $11)`,
-		id, query.DataSourceID, query.DataSourceSlug, query.DatasetID, query.DatasetSlug,
+		// A question about a table dataset alone has no connection to name: the rows came from here.
+		id, nullable(query.DataSourceID), query.DataSourceSlug, query.DatasetID, query.DatasetSlug,
 		nullable(query.ActorID), nullable(query.ConversationID),
 		query.Source, query.Statement, string(domain.QueryRunning), created)
 	if err != nil {

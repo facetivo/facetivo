@@ -97,13 +97,15 @@ func TestNumber(t *testing.T) {
 }
 
 func TestPlainName(t *testing.T) {
-	valid := []string{"orders", "_x", "a1", "Order_2", "x"}
+	// Spaces and Chinese are names a person writes in a header; a dot is not, because `a.b` already
+	// means a source and a column of it.
+	valid := []string{"orders", "_x", "a1", "Order_2", "x", "a b", "订单 ID", "order status", "a  b"}
 	for _, name := range valid {
 		if !PlainName(name) {
 			t.Errorf("%q was refused as a name", name)
 		}
 	}
-	invalid := []string{"", "1orders", "o.", "a b", "a-b", "a;b", `a"b`, "a'b", "a.b.",
+	invalid := []string{"", "1orders", "1 状态", "o.", "a.b", "a;b", `a"b`, "a'b", "a ", " a",
 		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
 	for _, name := range invalid {
 		if PlainName(name) {

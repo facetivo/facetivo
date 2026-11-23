@@ -5225,3 +5225,99 @@ select:focus-visible {
   width: auto;
 }
 
+
+/* A row's delete is a glyph, not a button: no frame and no fill, and it only comes forward for the
+   row being pointed at, so a table of twenty rows does not read as twenty controls. */
+.dataset-grid .col-action {
+  width: 2.1rem;
+  padding-inline: 0;
+}
+
+.dataset-grid .row-action {
+  width: 1.25rem;
+  height: 1.25rem;
+  /* Not there until the row is: a column of × on every line is a column of controls nobody asked
+     for. The glyph arrives for the row under the pointer, and for the one a keyboard is on. */
+  opacity: 0;
+}
+
+.dataset-grid tbody tr:hover .row-action,
+.dataset-grid tbody tr:focus-within .row-action,
+.dataset-grid .row-action:focus-visible {
+  opacity: 1;
+  background: none;
+  color: var(--cui-color-text-primary);
+}
+
+/* No pointer to hover with: the glyph stays, faintly, or a touch device has no way to delete a row. */
+@media (hover: none) {
+  .dataset-grid .row-action {
+    opacity: 0.5;
+  }
+}
+
+/* The header and the value under it have to start at the same place, and they do not by accident:
+   a cell's text is inset by the cell's own padding (0.25rem, 0.75rem for the first), the input's
+   1px border and the input's 0.375rem. The header gets the same sum, so a column reads as a column
+   instead of a heading floating a few pixels to the right of its values. */
+.dataset-grid table.table-rows th {
+  padding-left: calc(0.25rem + 1px + 0.375rem);
+}
+
+.dataset-grid table.table-rows th.col-flag {
+  width: 2.25rem;
+  padding: 0;
+  text-align: center;
+}
+
+.dataset-grid table.table-rows td.col-flag {
+  width: 2.25rem;
+  padding: 0;
+  text-align: center;
+  color: var(--cui-color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A column's name is typed in the grid's own header: a column added here has no name yet, and the
+   Columns tab is a second place to go for the same word. */
+.dataset-grid table.table-rows th {
+  display: table-cell;
+  white-space: nowrap;
+}
+
+/* Not scoped to the grid on purpose: a name typed in a header is plain text with a caret, and the
+   rule that makes it so must not depend on which wrapper the header happens to sit in. */
+.header-input,
+.dataset-grid .header-input {
+  width: 100%;
+  min-width: 0;
+  padding: 0.0625rem 0;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid transparent;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+}
+
+.dataset-grid .header-input:hover {
+  border-bottom-color: var(--cui-color-stroke-default);
+}
+
+.dataset-grid .header-input:focus {
+  outline: none;
+  border-bottom-color: var(--cui-color-brand);
+}
+
+/* A grid, not a document: the columns share the width the card has, so two columns are two halves and
+   three are three thirds. Left to `auto`, the widest header takes what it wants and the rest bunch at
+   the left with a gap before the add-column cell, which reads as a mistake because it is one. */
+.dataset-grid table.table-rows {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.dataset-grid table.table-rows .header-input {
+  width: 100%;
+}

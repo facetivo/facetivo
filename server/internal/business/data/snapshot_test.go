@@ -448,7 +448,7 @@ func (c *datasetSnapshotConn) QueryContext(_ context.Context, query string, args
 	switch {
 	case strings.HasPrefix(query, "SELECT id FROM datasets WHERE lower(slug) = lower($1)"):
 		kind = "slug"
-	case strings.Contains(query, "FROM datasets d JOIN datasources s ON s.id = d.datasource_id WHERE d.id = $1"):
+	case strings.Contains(query, "FROM datasets d LEFT JOIN datasources s ON s.id = d.datasource_id WHERE d.id = $1"):
 		kind = "record"
 	case strings.Contains(query, "FROM dataset_columns WHERE dataset_id = $1"):
 		kind = "columns"
@@ -536,7 +536,7 @@ func datasetSnapshotRowsFor(kind string, d *domain.Dataset) *datasetSnapshotRows
 			d.CreatedBy, "", d.Statement, d.Description, d.DefaultLocale,
 			d.Enabled, d.Restricted, d.OpenToJoin, d.Version, int64(*d.QueryTimeoutSeconds), int64(*d.AnswerTTLSeconds), int64(*d.RefreshSeconds),
 			d.CreatedAt, d.UpdatedAt, d.DataSourceSlug, d.DataSourceName, d.SourceEngine, d.SourceCatalog,
-			int64(d.ColumnCount), int64(d.MeasureCount),
+			int64(d.ColumnCount), int64(d.MeasureCount), []byte("[]"),
 		}
 	case "columns":
 		column := d.Columns[0]

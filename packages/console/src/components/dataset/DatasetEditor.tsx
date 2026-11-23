@@ -23,6 +23,7 @@ import Editor from '@monaco-editor/react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { ColumnTable } from './ColumnTable'
+import { TableGrid } from './TableGrid'
 import { MeasureTable } from './MeasureTable'
 
 type Tab = 'source' | 'columns' | 'measures' | 'access' | 'relations'
@@ -131,6 +132,8 @@ export function DatasetEditor({
   const [slug, setSlug] = useState('')
   const [dataSourceId, setDataSourceId] = useState('')
   const [kind, setKind] = useState<DatasetKind>('physical')
+  // Rows of a table dataset, edited in the grid and sent as the content of the definition.
+  const [rows, setRows] = useState<unknown[][]>([])
   const [schema, setSchema] = useState('')
   const [table, setTable] = useState('')
   const [statement, setStatement] = useState('')
@@ -271,6 +274,7 @@ export function DatasetEditor({
     setSlug(full?.slug ?? '')
     setDataSourceId(full?.dataSourceId ?? sources[0]?.id ?? '')
     setKind(full?.kind ?? 'physical')
+    setRows(full?.rows ?? [])
     setSchema(full?.schema ?? '')
     setTable(full?.table ?? '')
     setStatement(full?.statement ?? '')
@@ -454,6 +458,9 @@ export function DatasetEditor({
       schema: kind === 'physical' ? schema : '',
       table: kind === 'physical' ? table : '',
       statement: kind === 'virtual' ? statement : '',
+      // Rows travel with the definition: a table dataset is its columns and its content, and a save
+      // that left the rows out would mean "empty it".
+      rows: kind === 'table' ? rows : undefined,
       description,
       defaultLocale,
       enabled,
@@ -461,9 +468,11 @@ export function DatasetEditor({
       openToJoin,
       // Zero is what "no override" travels as: the server turns it into nothing, so clearing the
       // box is how somebody takes a bound off a dataset.
-      queryTimeoutSeconds: queryTimeout.trim() === '' ? 0 : Number(queryTimeout),
-      answerTtlSeconds: answerTtl.trim() === '' ? 0 : Number(answerTtl),
-      refreshSeconds: refresh.trim() === '' ? 0 : Number(refresh),
+      // A local table issues no query, so it carries none of the costs of one: the fields are hidden
+      // for it, and a dataset that used to be a table does not keep a bound it can no longer show.
+      queryTimeoutSeconds: kind === 'table' || queryTimeout.trim() === '' ? 0 : Number(queryTimeout),
+      answerTtlSeconds: kind === 'table' || answerTtl.trim() === '' ? 0 : Number(answerTtl),
+      refreshSeconds: kind === 'table' || refresh.trim() === '' ? 0 : Number(refresh),
       groupId: group === '' ? null : group,
       columns: columns.map(columnForSave),
       measures,
@@ -606,28 +615,10 @@ export function DatasetEditor({
               </div>
 
               <div className="form-row">
-                <Field
-                  label={t('datasets.dataSource')}
-                  htmlFor="dataset-source"
-                  error={fields.dataSourceId}
-                >
-                  <Select
-                    id="dataset-source"
-                    value={dataSourceId}
-                    invalid={Boolean(fields.dataSourceId)}
-                    onChange={(event) => {
-                      setDataSourceId(event.target.value)
-                      setSchema('')
-                      setTable('')
-                    }}
-                  >
-                    {sources.map((source) => (
-                      <option key={source.id} value={source.id}>
-                        {source.name}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
+                {/* Kind comes first, and the connection slot never leaves: a table dataset has no
+                    connection to pick, so the select is replaced by a sentence of the same size. The
+                    row keeps its shape as the choice changes, instead of a field vanishing under the
+                    pointer and everything after it moving up. */}
                 <Field label={t('datasets.kind')} htmlFor="dataset-kind" error={fields.kind}>
                   <Select
                     id="dataset-kind"
@@ -636,7 +627,36 @@ export function DatasetEditor({
                   >
                     <option value="physical">{t('datasets.kindPhysical')}</option>
                     <option value="virtual">{t('datasets.kindVirtual')}</option>
+                    <option value="table">{t('datasets.kindTable')}</option>
                   </Select>
+                </Field>
+                <Field
+                  label={t('datasets.dataSource')}
+                  htmlFor="dataset-source"
+                  error={kind === 'table' ? undefined : fields.dataSourceId}
+                >
+                  {kind === 'table' ? (
+                    <Select id="dataset-source" value="" disabled>
+                      <option value="">{t('datasets.rowsInPlatform')}</option>
+                    </Select>
+                  ) : (
+                    <Select
+                      id="dataset-source"
+                      value={dataSourceId}
+                      invalid={Boolean(fields.dataSourceId)}
+                      onChange={(event) => {
+                        setDataSourceId(event.target.value)
+                        setSchema('')
+                        setTable('')
+                      }}
+                    >
+                      {sources.map((source) => (
+                        <option key={source.id} value={source.id}>
+                          {source.name}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
                 </Field>
               </div>
 
@@ -720,6 +740,14 @@ export function DatasetEditor({
                     )}
                   </Field>
                 </div>
+              ) : kind === 'table' ? (
+                <TableGrid
+                  columns={columns}
+                  rows={rows}
+                  onChange={setRows}
+                  onColumns={setColumns}
+                  disabled={!canWrite}
+                />
               ) : (
                 <div className="dataset-fields">
                   <span className="settings-label">{t('datasets.description')}</span>
@@ -772,7 +800,9 @@ export function DatasetEditor({
               )}
 
               {/* The bounds sit by the preview rather than by the name: they are what running the
-                  query costs, and the preview is where that cost is discovered. */}
+                  query costs, and the preview is where that cost is discovered. A local table costs
+                  nothing to read — it issues no query — so it sets none of them. */}
+              {kind === 'table' ? null : (
               <div className="form-row">
                 <Field
                   label={t('datasets.queryTimeout')}
@@ -820,18 +850,23 @@ export function DatasetEditor({
                   />
                 </Field>
               </div>
+              )}
 
-              <div>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  loading={previewing}
-                  disabled={!canReadSource}
-                  onClick={runPreview}
-                >
-                  {previewing ? t('datasets.previewing') : t('datasets.previewRun')}
-                </Button>
-              </div>
+              {/* Preview runs the dataset on its connection. A local table has none, so there is
+                  nothing to run it on until it is saved and read back through a question. */}
+              {kind === 'table' ? null : (
+                <div>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={previewing}
+                    disabled={!canReadSource}
+                    onClick={runPreview}
+                  >
+                    {previewing ? t('datasets.previewing') : t('datasets.previewRun')}
+                  </Button>
+                </div>
+              )}
 
               {/* Last on the tab, and stated as a language rather than a switch: it is the one the
                   columns' names and descriptions are written in, and what a reader whose own
@@ -870,6 +905,7 @@ export function DatasetEditor({
                 </p>
               ) : null}
             <ColumnTable
+              hint={kind === 'table' ? t('datasets.columnsFromFile') : undefined}
               columns={columns}
               expanded={expanded}
               reading={reading}

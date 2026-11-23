@@ -14,13 +14,14 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/authorization"
+	"github.com/facetivo/facetivo/server/internal/platform/dialect"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
 // A column is a name the engine will accept back inside an expression, so the shape is checked
 // here rather than left to whichever dialect is on the other end.
-var datasetNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
+
 
 // A slug usually comes from a table name, and table names carry underscores: `orders_2024` is a
 // slug. Datasource and provider slugs stay dash-only — those are typed, not derived.
@@ -71,7 +72,8 @@ func NewDatasets(repo *Repo, authz authorization.Overrides, groups groupScope,
 
 // DatasetInput is the whole of a dataset as a page edits it. The children travel with it because
 // a column's meaning and the column are one decision: saving the name without the flags would be
-// saving half a sentence.
+// saving half a sentence. A table dataset's rows travel the same way: a grid sends what it holds, not
+// a diff, because the row that disappeared is as much a part of the edit as the one that was typed.
 type DatasetInput struct {
 	Slug         string             `json:"slug"`
 	Name         string             `json:"name"`
@@ -80,7 +82,9 @@ type DatasetInput struct {
 	Schema       string             `json:"schema"`
 	Table        string             `json:"table"`
 	Statement    string             `json:"statement"`
-	Description  string             `json:"description"`
+	// Rows is the content of a table dataset: what a form edits and a question inlines.
+	Rows        [][]any `json:"rows"`
+	Description string  `json:"description"`
 	// DefaultLocale is the language the columns' display names are written in; empty keeps the
 	// platform's, which is what a form that never asked about languages sends.
 	DefaultLocale string `json:"defaultLocale"`
@@ -262,6 +266,7 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 			fieldChange{"restricted", existing.Restricted, item.Restricted},
 			fieldChange{"openToJoin", existing.OpenToJoin, item.OpenToJoin},
 			fieldChange{"groupId", existing.GroupID, item.GroupID},
+			fieldChange{"rows", rowsSummary(existing.Rows), rowsSummary(item.Rows)},
 			fieldChange{"queryTimeoutSeconds", existing.QueryTimeoutSeconds, item.QueryTimeoutSeconds},
 			fieldChange{"answerTtlSeconds", existing.AnswerTTLSeconds, item.AnswerTTLSeconds},
 			fieldChange{"refreshSeconds", existing.RefreshSeconds, item.RefreshSeconds},
@@ -294,9 +299,6 @@ func (s *DatasetService) Delete(ctx context.Context, actor *domain.User, id stri
 	return nil
 }
 
-// Suggest is what a page fills the form with: the columns the source actually has, each with the
-// meaning its type suggests. The suggestion is a starting point and nothing more — the flags are
-// stored, so a numeric `status_code` can be told it is not a quantity.
 func (s *DatasetService) Suggest(ctx context.Context, actor *domain.User,
 	in SuggestDatasetInput) ([]domain.DatasetColumn, error) {
 	if actor == nil {
@@ -575,6 +577,10 @@ func (s *DatasetService) SetGrants(ctx context.Context, actor *domain.User, id s
 // is the difference between a dataset that reflects who it belongs to and one that quietly widens
 // as people pass through.
 func (s *DatasetService) bindConnection(ctx context.Context, datasourceID, createdBy, groupID string) error {
+	// A table dataset keeps its rows here, so there is no connection to hold a grant for.
+	if strings.TrimSpace(datasourceID) == "" {
+		return nil
+	}
 	source, err := s.repo.GetDataSource(ctx, datasourceID)
 	if err != nil {
 		return translateDataset(err)
@@ -647,7 +653,9 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 	// empty and cover a whole cluster, and then every table it describes has to say which database it
 	// lives in — a statement with no qualifier on such a connection has nothing to resolve against.
 	var connection *domain.DataSource
-	if strings.TrimSpace(in.DataSourceID) == "" {
+	if in.Kind == domain.DatasetTable {
+		// Rows of its own: there is no connection to pick and nothing to resolve a table name against.
+	} else if strings.TrimSpace(in.DataSourceID) == "" {
 		fields["dataSourceId"] = "Pick the connection this dataset lives in."
 	} else if item, err := s.repo.GetDataSource(ctx, in.DataSourceID); err != nil {
 		if errors.Is(err, platformdb.ErrNotFound) {
@@ -667,6 +675,7 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 		Schema:       strings.TrimSpace(in.Schema),
 		Table:        strings.TrimSpace(in.Table),
 		Statement:    strings.TrimSpace(in.Statement),
+		Rows:         in.Rows,
 		Description:  strings.TrimSpace(in.Description),
 		Enabled:      in.Enabled == nil || *in.Enabled,
 		Restricted:   in.Restricted,
@@ -715,6 +724,17 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 			fields["statement"] = "A virtual dataset is a query: write it."
 		}
 		write.Table, write.Schema = "", ""
+	case domain.DatasetTable:
+		write.DataSourceID, write.Table, write.Schema, write.Statement = "", "", "", ""
+		// The rows are checked against what the caller declared, not against the normalised columns:
+		// names and formats are settled further down, but the count and the kinds are already known.
+		columns := []domain.DatasetColumn{}
+		if in.Columns != nil {
+			columns = *in.Columns
+		}
+		for field, message := range checkTableRows(columns, write.Rows) {
+			fields[field] = message
+		}
 	default:
 		fields["kind"] = "A dataset is either a table or a query."
 	}
@@ -741,7 +761,7 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 		measure.Name = strings.TrimSpace(measure.Name)
 		measure.Expression = strings.TrimSpace(measure.Expression)
 		switch {
-		case !datasetNamePattern.MatchString(measure.Name):
+		case !dialect.PlainName(measure.Name):
 			fields["measures"] = fmt.Sprintf("%q is not a measure name.", measure.Name)
 			continue
 		case seenMeasure[strings.ToLower(measure.Name)]:
@@ -833,7 +853,7 @@ func normalizeDatasetColumn(column domain.DatasetColumn, role, location string,
 		column.Format = []byte("{}")
 	}
 	if role == "column" || role == "field" {
-		if !datasetNamePattern.MatchString(column.Name) {
+		if !dialect.PlainName(column.Name) {
 			return column, fmt.Errorf("%s: %q is not a column name.", location, column.Name)
 		}
 	} else if column.Name != "" {

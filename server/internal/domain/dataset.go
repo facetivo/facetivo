@@ -13,6 +13,9 @@ type DatasetKind string
 const (
 	DatasetPhysical DatasetKind = "physical"
 	DatasetVirtual  DatasetKind = "virtual"
+	// DatasetTable is rows the platform keeps and a form edits: an enumeration or a mapping, inlined
+	// into the statement a question sends rather than materialised anywhere.
+	DatasetTable DatasetKind = "table"
 )
 
 // Dataset is one table, or one query, described well enough to be asked about.
@@ -49,6 +52,9 @@ type Dataset struct {
 	Schema      string `json:"schema"`
 	Table       string `json:"table"`
 	Statement   string `json:"statement"`
+	// Rows is the content of a table dataset, row-major and aligned to Columns. Empty for the other
+	// kinds, whose rows live in the engine.
+	Rows [][]any `json:"rows,omitempty"`
 	Description string `json:"description"`
 	// DefaultLocale is the language the columns' labels are written in by default, and therefore
 	// what a reader whose own language has no label falls back to. It is the same idea as an

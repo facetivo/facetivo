@@ -516,6 +516,8 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  // The whole of a dataset: definition and, for a table, its rows. A grid sends what it holds rather
+  // than a diff, so a row that disappeared is part of the same edit as the one that was typed.
   updateDataset: (id: string, payload: DatasetPayload & { expectedVersion: number }) =>
     request<{ dataset: Dataset }>(`/datasets/${id}`, {
       method: 'PATCH',

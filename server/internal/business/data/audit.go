@@ -2,7 +2,9 @@ package data
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/authorization"
@@ -156,4 +158,19 @@ func (s *DatasetService) VerifyAudit(ctx context.Context, actor *domain.User) (m
 		"expected": broken.Expected,
 		"actual":   broken.Actual,
 	}, nil
+}
+
+// rowsSummary is what the trail records about a table's content: how many rows, and a digest of them.
+// The digest says "this changed" to anyone comparing two entries; the content itself stays where it
+// is, because an audit table that copies the data is a second copy of the data.
+func rowsSummary(rows [][]any) string {
+	if len(rows) == 0 {
+		return ""
+	}
+	encoded, err := json.Marshal(rows)
+	if err != nil {
+		return fmt.Sprintf("%d rows", len(rows))
+	}
+	digest := sha256.Sum256(encoded)
+	return fmt.Sprintf("%d rows · %x", len(rows), digest[:4])
 }

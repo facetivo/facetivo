@@ -306,8 +306,8 @@ func (c *datasetSchemaWriteConn) ExecContext(_ context.Context, query string, ar
 		c.version = 1
 		c.state.recordTx = c.tx
 	case strings.HasPrefix(query, "UPDATE datasets SET"):
-		if !strings.Contains(query, "version = version + 1") || !strings.Contains(query, "WHERE id = $18 AND version = $19") ||
-			args[17].Value != c.state.fixture.ID || args[18].Value != c.state.fixture.Version {
+		if !strings.Contains(query, "version = version + 1") || !strings.Contains(query, "WHERE id = $19 AND version = $20") ||
+			args[18].Value != c.state.fixture.ID || args[19].Value != c.state.fixture.Version {
 			return nil, fmt.Errorf("version or ID write contract is incorrect: %s, %v", query, args)
 		}
 		c.version++
@@ -333,7 +333,7 @@ func (c *datasetSchemaWriteConn) QueryContext(_ context.Context, query string, a
 		return nil, errors.New("read has no transaction snapshot for the same ID")
 	}
 	switch {
-	case strings.Contains(query, "FROM datasets d JOIN datasources s"):
+	case strings.Contains(query, "FROM datasets d LEFT JOIN datasources s"):
 		return datasetSnapshotRowsFor("record", c.state.fixture), nil
 	case strings.Contains(query, "FROM dataset_columns WHERE dataset_id = $1"):
 		if !strings.Contains(query, "column_schema") {

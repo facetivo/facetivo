@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -316,7 +317,13 @@ var dialects = map[datasource.Engine]Dialect{
 	datasource.StarRocks:  starRocks,
 	datasource.Doris:      doris,
 	datasource.ClickHouse: clickHouse,
+	// The platform answering itself: rows it keeps, evaluated in process.
+	localEngine: local,
 }
+
+// LocalEngine is the name the in-process dialect is registered under. It is not a connection type:
+// no server is opened, and nothing is sent anywhere.
+const localEngine datasource.Engine = "local"
 
 // For is the dialect of one engine, and whether this build can write it.
 func For(engine datasource.Engine) (Dialect, bool) {
@@ -360,6 +367,8 @@ type Base struct {
 	Schema  string
 	Table   string
 	SQL     string
+	// Local is rows the platform keeps itself, written as constants rather than read from a table.
+	Local *LocalTable
 }
 
 // Join connects a bare dataset or resolved derived query on the given condition.
@@ -514,6 +523,15 @@ func baseOf(base Base, alias string, written Dialect) (string, error) {
 		return sql + " AS " + written.Quote(alias)
 	}
 	var left string
+	if base.Local != nil {
+		// The relation names its own value list; the alias is the caller's, added by `named` like any
+		// other derived table.
+		relation, err := localRelation(*base.Local, "values", written)
+		if err != nil {
+			return "", err
+		}
+		return derived("(" + relation + ")"), nil
+	}
 	if standing := strings.TrimSpace(base.SQL); standing != "" {
 		left = derived("(" + strings.TrimSuffix(standing, ";") + ")")
 	} else {
@@ -589,20 +607,27 @@ func divisorOf(unit string) (string, bool) {
 	return "", false
 }
 
-// PlainName is whether that is an identifier and nothing else. A name goes into a statement as it
-// stands, so this is what says it cannot close one — and it is the same rule for a table, a source
-// and the name an answer carries.
+// PlainName says whether a name may be written as a column: letters of any script, digits, `_`,
+// space and `-`, not starting with a digit or a gap. A dot is not among them: `a.b` already means a
+// source and one of its columns, and a name that reads as two things is refused rather than guessed.
+//
+// It used to be ASCII only. That was never a property of the statement — every name here is quoted,
+// and a quoted identifier may hold any character — it was a shortcut that made "订单 ID" impossible in
+// a product whose labels are written in Chinese. What is still refused is what a *reader* cannot tell
+// apart: an empty name, a name that starts with a digit (`1orders` reads as a number), and control
+// characters.
 func PlainName(name string) bool {
-	if name == "" || len(name) > 64 {
+	if name == "" || len([]rune(name)) > 64 {
 		return false
 	}
-	for at, letter := range name {
+	for at, letter := range []rune(name) {
 		switch {
-		case letter >= 'a' && letter <= 'z',
-			letter >= 'A' && letter <= 'Z',
-			letter == '_':
-		case letter >= '0' && letter <= '9':
-			// A name may hold a digit, but it may not begin with one: `1orders` reads as a number.
+		case unicode.IsLetter(letter), letter == '_':
+		case unicode.IsDigit(letter):
+			if at == 0 {
+				return false
+			}
+		case letter == ' ', letter == '-':
 			if at == 0 {
 				return false
 			}
@@ -610,7 +635,7 @@ func PlainName(name string) bool {
 			return false
 		}
 	}
-	return true
+	return !strings.HasSuffix(name, " ") && !strings.HasSuffix(name, "-")
 }
 
 // quote is a string constant in the SQL every engine here accepts: single quotes, doubled inside.

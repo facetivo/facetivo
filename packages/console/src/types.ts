@@ -827,7 +827,7 @@ export interface CreateConversationPayload {
 }
 
 /** A dataset is what a table means: typed columns, and the measures computed from them. */
-export type DatasetKind = 'physical' | 'virtual'
+export type DatasetKind = 'physical' | 'virtual' | 'table'
 
 export type DataType =
   | 'text' | 'number' | 'boolean' | 'date' | 'time' | 'datetime' | 'instant'
@@ -988,6 +988,8 @@ export interface Dataset {
   slug: string
   name: string
   dataSourceId: string
+  /** The rows of a table dataset, row-major and aligned to `columns`; empty for the other kinds. */
+  rows?: unknown[][]
   /** The group it is filed in; empty means it is its maker's own and offered everywhere they work. */
   groupId?: string
   /** How it reached the reader: granted to them as themselves, or to a group they are in. */
@@ -1084,6 +1086,8 @@ export interface DatasetPayload {
   schema?: string
   table?: string
   statement?: string
+  /** The rows of a table dataset; the other kinds keep theirs in the engine. */
+  rows?: unknown[][]
   description?: string
   /** The language the display names are written in; left out means the platform's default. */
   defaultLocale?: string
