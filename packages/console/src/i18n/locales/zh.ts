@@ -1297,6 +1297,8 @@ export const zh: Record<MessageKey, string> = {
   'datasource.engine': '引擎',
   'datasource.host': '主机',
   'datasource.port': '端口',
+  'datasource.catalog': 'Catalog',
+  'datasource.catalogHint': '这条连接读取的外部 catalog，例如 Iceberg 或 Hive 数据源。留空表示只读集群自身的表。',
   'datasource.database': '数据库',
   'datasource.databaseOptional': '留空即可使用该账号能看到的全部数据库，由数据集自己指定库名。',
   'datasource.username': '用户名',

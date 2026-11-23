@@ -24,7 +24,7 @@ type Repo struct {
 
 func NewRepo(pool *sql.DB) *Repo { return &Repo{db: platformdb.Fenced(pool)} }
 
-const datasourceColumns = `d.id, d.slug, d.name, d.engine, d.host, d.port, d.database_name,
+const datasourceColumns = `d.id, d.slug, d.name, d.engine, d.host, d.port, d.database_name, d.catalog,
 	d.username, d.password IS NOT NULL, d.password_hint, d.params, d.enabled, d.restricted,
 	d.version, d.created_at, d.updated_at`
 
@@ -50,6 +50,7 @@ type DataSourceWrite struct {
 	Host     string
 	Port     int
 	Database string
+	Catalog  string
 	Username string
 
 	// SetPassword distinguishes "keep what is stored" from "replace it". When
@@ -136,11 +137,12 @@ func (r *Repo) CreateDataSource(ctx context.Context, in DataSourceWrite) (*domai
 		return nil, err
 	}
 	_, err = r.db.ExecContext(ctx, `
-		INSERT INTO datasources (id, slug, name, engine, host, port, database_name, username,
+		INSERT INTO datasources (id, slug, name, engine, host, port, database_name, catalog, username,
 			password, password_hint, params, enabled, restricted, version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1, $14, $14)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 1, $15, $15)`,
 		id, strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), strings.TrimSpace(in.Engine),
-		strings.TrimSpace(in.Host), in.Port, strings.TrimSpace(in.Database), strings.TrimSpace(in.Username),
+		strings.TrimSpace(in.Host), in.Port, strings.TrimSpace(in.Database), strings.TrimSpace(in.Catalog),
+		strings.TrimSpace(in.Username),
 		platformdb.NullableBytes(in.Password), in.Hint, params, in.Enabled, in.Restricted, now)
 	if err != nil {
 		if platformdb.UniqueConstraint(err) == "datasources_slug_lower_uniq" {
@@ -164,17 +166,19 @@ func (r *Repo) UpdateDataSource(ctx context.Context, id string, in DataSourceWri
 			host          = $4,
 			port          = $5,
 			database_name = $6,
-			username      = $7,
-			password      = CASE WHEN $8 THEN $9 ELSE password END,
-			password_hint = CASE WHEN $8 THEN $10 ELSE password_hint END,
-			params        = $11,
-			enabled       = $12,
-			restricted    = $13,
+			catalog       = $7,
+			username      = $8,
+			password      = CASE WHEN $9 THEN $10 ELSE password END,
+			password_hint = CASE WHEN $9 THEN $11 ELSE password_hint END,
+			params        = $12,
+			enabled       = $13,
+			restricted    = $14,
 			version       = version + 1,
-			updated_at    = $14
-		WHERE id = $15 AND version = $16`,
+			updated_at    = $15
+		WHERE id = $16 AND version = $17`,
 		strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), strings.TrimSpace(in.Engine),
-		strings.TrimSpace(in.Host), in.Port, strings.TrimSpace(in.Database), strings.TrimSpace(in.Username),
+		strings.TrimSpace(in.Host), in.Port, strings.TrimSpace(in.Database), strings.TrimSpace(in.Catalog),
+		strings.TrimSpace(in.Username),
 		in.SetPassword, platformdb.NullableBytes(in.Password), in.Hint,
 		params, in.Enabled, in.Restricted, time.Now().UTC(), id, expectedVersion)
 	if err != nil {
@@ -233,7 +237,7 @@ func scanDataSource(row scanner) (*domain.DataSource, error) {
 		params []byte
 	)
 	err := row.Scan(&item.ID, &item.Slug, &item.Name, &item.Engine, &item.Host, &item.Port,
-		&item.Database, &item.Username, &item.HasPassword, &item.PasswordHint,
+		&item.Database, &item.Catalog, &item.Username, &item.HasPassword, &item.PasswordHint,
 		&params, &item.Enabled, &item.Restricted, &item.Version, &item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, platformdb.ErrNotFound

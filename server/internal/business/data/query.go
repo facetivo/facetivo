@@ -473,7 +473,7 @@ func baseOf(item *domain.Dataset) dialect.Base {
 	if item.Statement != "" {
 		return dialect.Base{SQL: item.Statement}
 	}
-	return dialect.Base{Schema: item.Schema, Table: item.Table}
+	return dialect.Base{Catalog: item.SourceCatalog, Schema: item.Schema, Table: item.Table}
 }
 
 // keepWith registers a named question and answers the name the SQL reads it by. A name written twice

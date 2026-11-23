@@ -16,6 +16,9 @@ type DataSource struct {
 	Host     string `json:"host"`
 	Port     int    `json:"port"`
 	Database string `json:"database"`
+	// Catalog is where the tables live on the engines that have more than one: a StarRocks or Doris
+	// cluster reads an Iceberg or Hive source as `catalog.database.table`. Empty is the engine's own.
+	Catalog  string `json:"catalog"`
 	Username string `json:"username"`
 
 	// Params is the escape hatch for driver options the platform does not model.
@@ -43,6 +46,9 @@ type DataSourceSummary struct {
 	Name     string `json:"name"`
 	Engine   string `json:"engine"`
 	Database string `json:"database"`
+	// Catalog is where the tables live on the engines that have more than one: a StarRocks or Doris
+	// cluster reads an Iceberg or Hive source as `catalog.database.table`. Empty is the engine's own.
+	Catalog  string `json:"catalog"`
 }
 
 // PrincipalType is who a grant is made to. A role is not one of them, deliberately: a role
@@ -77,6 +83,9 @@ type Dialect struct {
 	// the connection rather than a default. The console asks the registry instead of deciding,
 	// because which engines those are is dialect knowledge and already lives in one place.
 	RequiresDatabase bool `json:"requiresDatabase"`
+	// SupportsCatalog says whether the form has a catalog to fill in: tables outside the engine are
+	// addressed as catalog.database.table, and only some engines have that third part.
+	SupportsCatalog bool `json:"supportsCatalog"`
 }
 
 // DataSourceProbe answers "does this connection work". A failed probe is a

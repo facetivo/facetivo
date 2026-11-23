@@ -53,7 +53,19 @@ func (h *Handler) GetDataSource(w http.ResponseWriter, r *http.Request) {
 // handleListDataSourceTables is the catalogue a dataset form offers, so schema and table are picked
 // from what the engine has rather than typed from memory.
 func (h *Handler) ListDataSourceTables(w http.ResponseWriter, r *http.Request) {
-	items, err := h.sources.Tables(r.Context(), httpx.Actor(r.Context()), r.PathValue("slug"))
+	items, err := h.sources.Tables(r.Context(), httpx.Actor(r.Context()), r.PathValue("slug"),
+		r.URL.Query().Get("schema"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// ListDataSourceSchemas is the first half of that catalogue: the databases a connection can read.
+// The tables are a second question, asked inside the schema somebody picked.
+func (h *Handler) ListDataSourceSchemas(w http.ResponseWriter, r *http.Request) {
+	items, err := h.sources.Schemas(r.Context(), httpx.Actor(r.Context()), r.PathValue("slug"))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

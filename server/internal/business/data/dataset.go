@@ -22,7 +22,7 @@ const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_
 	d.statement, d.description, d.default_locale, d.enabled, d.restricted, d.open_to_join, d.version,
 	d.query_timeout_seconds, d.answer_ttl_s, d.refresh_seconds,
 	d.created_at, d.updated_at,
-	s.slug, s.name, s.engine,
+	s.slug, s.name, s.engine, s.catalog,
 	(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
 	(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)`
 
@@ -655,7 +655,7 @@ func scanDataset(row scanner) (*domain.Dataset, error) {
 		&item.Statement, &item.Description, &item.DefaultLocale,
 		&item.Enabled, &item.Restricted, &item.OpenToJoin, &item.Version, &timeout, &ttl, &refresh,
 		&item.CreatedAt, &item.UpdatedAt,
-		&item.DataSourceSlug, &item.DataSourceName, &item.SourceEngine,
+		&item.DataSourceSlug, &item.DataSourceName, &item.SourceEngine, &item.SourceCatalog,
 		&item.ColumnCount, &item.MeasureCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, platformdb.ErrNotFound

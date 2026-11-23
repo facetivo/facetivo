@@ -64,6 +64,8 @@ type CreateDataSourceInput struct {
 	Enabled  *bool             `json:"enabled"`
 	// Restricted asks for a grant before anyone may query through this connection.
 	Restricted bool `json:"restricted"`
+	// Catalog is the external catalog on the engines that have one; empty everywhere else.
+	Catalog string `json:"catalog"`
 }
 
 // UpdateDataSourceInput keeps "absent" and "set to empty" apart. password is
@@ -75,6 +77,7 @@ type UpdateDataSourceInput struct {
 	Host     *string            `json:"host"`
 	Port     *int               `json:"port"`
 	Database *string            `json:"database"`
+	Catalog  *string            `json:"catalog"`
 	Username *string            `json:"username"`
 	Password *string            `json:"password"`
 	Params   *map[string]string `json:"params"`
@@ -93,6 +96,7 @@ type TestDraftInput struct {
 	Host     string            `json:"host"`
 	Port     int               `json:"port"`
 	Database string            `json:"database"`
+	Catalog  string            `json:"catalog"`
 	Username string            `json:"username"`
 	Password string            `json:"password"`
 	Params   map[string]string `json:"params"`
@@ -133,6 +137,7 @@ func (s *SourceService) Create(ctx context.Context, actor *domain.User, in Creat
 		Host:     strings.TrimSpace(in.Host),
 		Port:     in.Port,
 		Database: strings.TrimSpace(in.Database),
+		Catalog:  strings.TrimSpace(in.Catalog),
 		Username: strings.TrimSpace(in.Username),
 		Params:   in.Params,
 		// Off by default: a connection is open to anyone holding the capability until somebody
@@ -196,7 +201,7 @@ func (s *SourceService) Update(ctx context.Context, actor *domain.User, id strin
 
 	next := DataSourceWrite{
 		Slug: current.Slug, Name: current.Name, Engine: current.Engine,
-		Host: current.Host, Port: current.Port, Database: current.Database,
+		Host: current.Host, Port: current.Port, Database: current.Database, Catalog: current.Catalog,
 		Username: current.Username, Params: current.Params, Enabled: current.Enabled,
 		Restricted: current.Restricted,
 	}
@@ -214,6 +219,9 @@ func (s *SourceService) Update(ctx context.Context, actor *domain.User, id strin
 	}
 	if in.Port != nil {
 		next.Port = *in.Port
+	}
+	if in.Catalog != nil {
+		next.Catalog = strings.TrimSpace(*in.Catalog)
 	}
 	if in.Database != nil {
 		next.Database = strings.TrimSpace(*in.Database)
@@ -427,6 +435,7 @@ func (s *SourceService) TestDraft(ctx context.Context, actor *domain.User, in Te
 		Host:     strings.TrimSpace(in.Host),
 		Port:     in.Port,
 		Database: strings.TrimSpace(in.Database),
+		Catalog:  strings.TrimSpace(in.Catalog),
 		Username: strings.TrimSpace(in.Username),
 		Params:   in.Params,
 	}
@@ -450,6 +459,7 @@ func (s *SourceService) TestDraft(ctx context.Context, actor *domain.User, in Te
 		Host:     next.Host,
 		Port:     next.Port,
 		Database: next.Database,
+		Catalog:  next.Catalog,
 		Username: next.Username,
 		Password: password,
 		Params:   next.Params,
@@ -534,6 +544,7 @@ func configOf(item *domain.DataSource, password string) datasource.Config {
 		Host:     item.Host,
 		Port:     item.Port,
 		Database: item.Database,
+		Catalog:  item.Catalog,
 		Username: item.Username,
 		Password: password,
 		Params:   item.Params,

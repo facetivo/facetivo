@@ -158,9 +158,9 @@ func (s *SourceService) Schema(ctx context.Context, actor *domain.User, conversa
 	if err != nil {
 		return nil, err
 	}
-	statement, err := datasource.SchemaStatement(datasource.Engine(item.Engine), item.Database, table)
+	statement, err := namespaceOf(item).Columns(datasource.Engine(item.Engine), table)
 	if err != nil {
-		return nil, err
+		return nil, incomplete(err)
 	}
 	result, err := s.execute(ctx, actor, conversationID, sourceSchema, item, db, statement,
 		datasource.Limits{MaxRows: shapeRows, Timeout: queryTimeout})
@@ -200,9 +200,9 @@ func (s *SourceService) TableColumns(ctx context.Context, actor *domain.User, sl
 	if err != nil {
 		return nil, err
 	}
-	statement, err := datasource.SchemaStatement(datasource.Engine(item.Engine), item.Database, table)
+	statement, err := namespaceOf(item).Columns(datasource.Engine(item.Engine), table)
 	if err != nil {
-		return nil, err
+		return nil, incomplete(err)
 	}
 	result, err := s.execute(ctx, actor, "", sourceSchema, item, db, statement,
 		datasource.Limits{MaxRows: shapeRows, Timeout: queryTimeout})
@@ -242,14 +242,20 @@ func tableColumnsOf(engine datasource.Engine, rows [][]any) ([]datasource.Column
 // inside them. The same dialect statement as Schema with no table named, read as names rather than
 // as a result a model sees.
 func (s *SourceService) Tables(ctx context.Context, actor *domain.User,
-	slug string) ([]datasource.Table, error) {
+	slug, schema string) ([]datasource.Table, error) {
 	item, db, err := s.connect(ctx, actor, slug)
 	if err != nil {
 		return nil, err
 	}
-	statement, err := datasource.SchemaStatement(datasource.Engine(item.Engine), item.Database, "")
+	// The schema in the request wins over the connection's own, and none at all means the
+	// connection's: a form picks a schema first, and then asks for what is inside it.
+	where := namespaceOf(item)
+	if picked := strings.TrimSpace(schema); picked != "" {
+		where.Database = picked
+	}
+	statement, err := where.Tables(datasource.Engine(item.Engine))
 	if err != nil {
-		return nil, err
+		return nil, incomplete(err)
 	}
 	result, err := s.execute(ctx, actor, "", sourceSchema, item, db, statement,
 		datasource.Limits{MaxRows: shapeRows, Timeout: queryTimeout})
@@ -260,18 +266,32 @@ func (s *SourceService) Tables(ctx context.Context, actor *domain.User,
 		return nil, httpx.NewError(http.StatusUnprocessableEntity, "shape_too_large",
 			"this connection has more than "+strconv.Itoa(shapeRows)+" tables; give the dataset a schema of its own.")
 	}
-	tables := make([]datasource.Table, 0, len(result.Rows))
-	for _, row := range result.Rows {
-		if len(row) < 2 {
-			continue
-		}
-		table := datasource.Table{Schema: text(row[0]), Name: text(row[1])}
-		if len(row) > 2 {
-			table.Type = text(row[2])
-		}
-		tables = append(tables, table)
+	return where.ReadTables(result.Rows), nil
+}
+
+// Schemas is the first half of the catalogue a dataset form offers: which databases this connection
+// can read. The tables are asked for afterwards, inside one of them.
+func (s *SourceService) Schemas(ctx context.Context, actor *domain.User,
+	slug string) ([]datasource.Table, error) {
+	item, db, err := s.connect(ctx, actor, slug)
+	if err != nil {
+		return nil, err
 	}
-	return tables, nil
+	where := namespaceOf(item)
+	statement, err := where.Schemas(datasource.Engine(item.Engine))
+	if err != nil {
+		return nil, incomplete(err)
+	}
+	result, err := s.execute(ctx, actor, "", sourceSchema, item, db, statement,
+		datasource.Limits{MaxRows: shapeRows, Timeout: queryTimeout})
+	if err != nil {
+		return nil, err
+	}
+	if result.Truncated {
+		return nil, httpx.NewError(http.StatusUnprocessableEntity, "shape_too_large",
+			"this connection has more than "+strconv.Itoa(shapeRows)+" schemas; give the dataset a schema of its own.")
+	}
+	return where.ReadSchemas(result.Rows), nil
 }
 
 // StatementColumns asks a statement what it returns, without reading it: a virtual dataset has no
@@ -283,6 +303,18 @@ func (s *SourceService) StatementColumns(ctx context.Context, actor *domain.User
 		return nil, err
 	}
 	return datasource.Describe(ctx, datasource.Engine(item.Engine), db, statement, queryTimeout)
+}
+
+// namespaceOf is where a connection reads. Every question about a catalogue goes through it, so the
+// one place that knows a catalog has three parts is the namespace rather than each caller.
+func namespaceOf(item *domain.DataSource) datasource.Namespace {
+	return datasource.NewNamespace(item.Catalog, item.Database)
+}
+
+// incomplete is a form that has not said where to look: the sentence names the field, and 422 says
+// it is the caller's to fix rather than a fault on this side.
+func incomplete(err error) error {
+	return httpx.NewError(http.StatusUnprocessableEntity, "datasource_incomplete", err.Error())
 }
 
 // text reads a value the driver handed back as a string, without inventing one for a NULL.

@@ -123,6 +123,13 @@ func SchemaStatement(engine Engine, database, table string) (string, error) {
 	}
 }
 
+// ident quotes an identifier the way the MySQL family does, for the statements that take names
+// rather than string literals. The name was checked against inList first, so nothing else in it
+// needs escaping.
+func ident(value string) string {
+	return "`" + value + "`"
+}
+
 // quote puts a name inside a literal. Doubling the quote is the one escaping every dialect here
 // shares; the name itself was already checked against tableName, so there is nothing else in it.
 func quote(value string) string {

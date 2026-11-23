@@ -167,24 +167,32 @@ export function DatasetEditor({
   // The catalogue comes from the connection rather than from memory: a schema nobody can spell is a
   // schema that gets typed wrong. A failed read leaves both fields as text instead of emptying them.
   const origin = sources.find((source) => source.id === dataSourceId)
-  const catalogue = useQuery({
-    queryKey: ['datasource-tables', origin?.slug ?? ''],
-    queryFn: () => api.dataSourceTables(origin!.slug),
+  // Two questions in the order the form asks them: which schemas this connection has, then the
+  // tables inside the one that was picked. Asking for both at once means reading every table of
+  // every database to draw one dropdown.
+  const schemaQuery = useQuery({
+    queryKey: ['datasource-schemas', origin?.slug ?? ''],
+    queryFn: () => api.dataSourceSchemas(origin!.slug),
     enabled: open && canReadSource && Boolean(origin?.slug),
     staleTime: 60_000,
     retry: false,
   })
-  const catalogued = useMemo(
-    () => canReadSource ? catalogue.data?.items ?? [] : [],
-    [canReadSource, catalogue.data],
-  )
   const schemas = useMemo(
-    () => [...new Set(catalogued.map((entry) => entry.schema))].sort(),
-    [catalogued],
+    () => canReadSource ? (schemaQuery.data?.items ?? []).map((entry) => entry.name).filter(Boolean).sort() : [],
+    [canReadSource, schemaQuery.data],
   )
+  const tableQuery = useQuery({
+    queryKey: ['datasource-tables', origin?.slug ?? '', schema],
+    queryFn: () => api.dataSourceTables(origin!.slug, schema || undefined),
+    // No schema picked is the connection's own database, which the server knows: asking for the
+    // tables of it is not the same question as asking for nothing.
+    enabled: open && canReadSource && Boolean(origin?.slug),
+    staleTime: 60_000,
+    retry: false,
+  })
   const tablesInSchema = useMemo(
-    () => catalogued.filter((entry) => (schema ? entry.schema === schema : true)),
-    [catalogued, schema],
+    () => canReadSource ? tableQuery.data?.items ?? [] : [],
+    [canReadSource, tableQuery.data],
   )
 
   const [fields, setFields] = useState<Record<string, string>>({})

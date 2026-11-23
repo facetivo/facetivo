@@ -1323,6 +1323,8 @@ export const en = {
   'datasource.engine': 'Engine',
   'datasource.host': 'Host',
   'datasource.port': 'Port',
+  'datasource.catalog': 'Catalog',
+  'datasource.catalogHint': "The external catalog this connection reads through, e.g. an Iceberg or Hive source. Leave empty for the cluster's own tables.",
   'datasource.database': 'Database',
   'datasource.databaseOptional':
     'Leave it empty to reach every database this account can see; a dataset then names its own.',

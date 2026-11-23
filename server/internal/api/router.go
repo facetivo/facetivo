@@ -205,6 +205,7 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("POST /api/datasources", a.requireAuth(a.dataHandler.CreateDataSource))
 	mux.Handle("GET /api/datasources/dialects", a.requireAuth(a.dataHandler.ListDialects))
 	mux.Handle("POST /api/datasources/test", a.requireAuth(a.dataHandler.TestDataSourceDraft))
+	mux.Handle("GET /api/datasources/{slug}/schemas", a.requireAuth(a.dataHandler.ListDataSourceSchemas))
 	mux.Handle("GET /api/datasources/{slug}/tables", a.requireAuth(a.dataHandler.ListDataSourceTables))
 	mux.Handle("GET /api/datasources/{dataSourceID}", a.requireAuth(a.dataHandler.GetDataSource))
 	mux.Handle("PATCH /api/datasources/{dataSourceID}", a.requireAuth(a.dataHandler.UpdateDataSource))

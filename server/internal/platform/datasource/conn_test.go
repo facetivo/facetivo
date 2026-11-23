@@ -55,3 +55,31 @@ func TestANamedDatabaseReachesTheDriver(t *testing.T) {
 		t.Fatalf("clickhouse rendered %q", dsn)
 	}
 }
+
+// A connection that reads through an external catalog selects no default database: the driver would
+// resolve that name inside default_catalog and refuse the connection with "unknown database", which
+// is a fact about the wrong catalog. Every table such a connection touches is named in full anyway.
+func TestAnExternalCatalogLeavesNoDefaultDatabase(t *testing.T) {
+	_, dsn, err := Config{Engine: StarRocks, Host: "fe.internal", Port: 9030,
+		Database: "analytics", Catalog: "lakehouse", Username: "svc", Password: "p"}.DSN()
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	if !strings.Contains(dsn, "tcp(fe.internal:9030)/?") {
+		t.Fatalf("starrocks rendered %q", dsn)
+	}
+	if strings.Contains(dsn, "analytics") {
+		t.Fatalf("the database was named anyway: %q", dsn)
+	}
+
+	// Without a catalog the name is the default database, exactly as before.
+	_, plain, err := Config{Engine: StarRocks, Host: "fe.internal", Port: 9030,
+		Database: "analytics", Username: "svc", Password: "p"}.DSN()
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	if !strings.Contains(plain, "tcp(fe.internal:9030)/analytics?") {
+		t.Fatalf("without a catalog it rendered %q", plain)
+	}
+}
+

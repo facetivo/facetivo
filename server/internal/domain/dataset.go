@@ -39,6 +39,10 @@ type Dataset struct {
 	// written in that engine's dialect: which functions exist, and what a percentile costs, are its
 	// answers rather than the platform's.
 	SourceEngine string      `json:"sourceEngine"`
+	// SourceCatalog is the external catalog the source reads through, on the engines that have one.
+	// It is carried here because a table's name has three parts there, and the question is written
+	// from the dataset alone.
+	SourceCatalog string `json:"sourceCatalog"`
 	Kind         DatasetKind `json:"kind"`
 	// Schema and Table are the physical source; Statement is the virtual one. Which pair is
 	// filled is decided by Kind, and the row's CHECK constraint says the same thing.

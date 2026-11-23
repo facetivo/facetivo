@@ -366,6 +366,8 @@ export interface DataSource {
   host: string
   port: number
   database: string
+  /** The external catalog on the engines that have one; empty everywhere else. */
+  catalog: string
   username: string
   params: Record<string, string>
   enabled: boolean
@@ -401,6 +403,8 @@ export interface Dialect {
   // True where the database name is the connection rather than a default: the form has to fill it
   // in. The server says which engines those are, so this is read rather than decided here.
   requiresDatabase: boolean
+  /** True where tables can live outside the engine, under a named catalog. */
+  supportsCatalog: boolean
 }
 
 export interface DataSourceProbe {
@@ -418,6 +422,7 @@ export interface CreateDataSourcePayload {
   host: string
   port: number
   database: string
+  catalog?: string
   username: string
   password: string
   params?: Record<string, string>
@@ -432,6 +437,7 @@ export interface UpdateDataSourcePayload {
   host?: string
   port?: number
   database?: string
+  catalog?: string
   username?: string
   password?: string
   params?: Record<string, string>
@@ -445,6 +451,7 @@ export interface TestDataSourcePayload {
   host: string
   port: number
   database: string
+  catalog?: string
   username: string
   password?: string
   params?: Record<string, string>

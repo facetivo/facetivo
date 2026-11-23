@@ -354,9 +354,12 @@ type Asked struct {
 // Base is where the rows come from: a table, or a statement whose result stands in for one. A whole
 // question is not a base — it arrives as `Join.Right`, where it is written once and named.
 type Base struct {
-	Schema string
-	Table  string
-	SQL    string
+	// Catalog is where the table lives on the engines that read outside themselves: a StarRocks
+	// cluster names an Iceberg or Hive source as the first part of `catalog.schema.table`.
+	Catalog string
+	Schema  string
+	Table   string
+	SQL     string
 }
 
 // Join connects a bare dataset or resolved derived query on the given condition.
@@ -515,12 +518,16 @@ func baseOf(base Base, alias string, written Dialect) (string, error) {
 		left = derived("(" + strings.TrimSuffix(standing, ";") + ")")
 	} else {
 		// A schema is optional — a connection may have a default one — but a table is not.
-		if !PlainName(base.Table) || (base.Schema != "" && !PlainName(base.Schema)) {
+		if !PlainName(base.Table) || (base.Schema != "" && !PlainName(base.Schema)) ||
+			(base.Catalog != "" && !PlainName(base.Catalog)) {
 			return "", fmt.Errorf("this dataset's table is not a name this build will write into a statement")
 		}
 		left = written.Quote(base.Table)
 		if base.Schema != "" {
 			left = written.Quote(base.Schema) + "." + written.Quote(base.Table)
+		}
+		if base.Catalog != "" {
+			left = written.Quote(base.Catalog) + "." + left
 		}
 		left = named(left)
 	}

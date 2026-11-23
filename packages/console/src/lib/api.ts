@@ -728,8 +728,13 @@ export const api = {
 
   // What a dataset form offers instead of asking somebody to type a table name: the schemas this
   // connection has, and the tables inside them.
-  dataSourceTables: (slug: string) =>
-    request<{ items: DataSourceTable[] }>(`/datasources/${encodeURIComponent(slug)}/tables`),
+  dataSourceTables: (slug: string, schema?: string) =>
+    request<{ items: DataSourceTable[] }>(
+      `/datasources/${encodeURIComponent(slug)}/tables${schema ? `?schema=${encodeURIComponent(schema)}` : ''}`,
+    ),
+  // The first question the form asks: which databases this connection can read.
+  dataSourceSchemas: (slug: string) =>
+    request<{ items: DataSourceTable[] }>(`/datasources/${encodeURIComponent(slug)}/schemas`),
 
   datasetGrants: (id: string) => request<{ grants: DatasourceGrant[] }>(`/datasets/${id}/grants`),
   setDatasetGrants: (id: string, grants: DatasourceGrant[]) =>

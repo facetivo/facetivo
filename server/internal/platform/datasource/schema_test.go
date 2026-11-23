@@ -397,3 +397,6 @@ func (*describeTypeRows) Next([]driver.Value) error { return io.EOF }
 func (r *describeTypeRows) ColumnTypeDatabaseTypeName(index int) string {
 	return r.types[index]
 }
+
+
+

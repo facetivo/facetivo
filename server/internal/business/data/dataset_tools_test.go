@@ -601,10 +601,10 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 				return datasetGroupRow(item.ID, item.Slug, item.Name, item.DataSourceID, string(item.Kind), item.Schema, item.Table,
 					item.CreatedBy, groupID, item.Statement, item.Description, item.DefaultLocale,
 					item.Enabled, item.Restricted, item.OpenToJoin, item.Version, nil, nil, nil, time.Time{}, time.Time{},
-					"warehouse", "Warehouse", item.SourceEngine, int64(len(item.Columns)), int64(len(item.Measures))), nil
+					"warehouse", "Warehouse", item.SourceEngine, item.SourceCatalog, int64(len(item.Columns)), int64(len(item.Measures))), nil
 			}
 		}
-		return &datasetGroupRows{count: 26}, nil
+		return &datasetGroupRows{count: 27}, nil
 	case strings.Contains(query, "FROM group_members m WHERE m.user_id = $1"):
 		// Nobody is in a group in these cases; the visible set is empty and the filters fall back
 		// to the reader's own rows.
@@ -640,7 +640,7 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 		if arg(0) != "warehouse-id" {
 			return nil, fmt.Errorf("datasource ID mismatch: %v", args)
 		}
-		return datasetGroupRow("warehouse-id", "warehouse", "Warehouse", "postgresql", "", int64(5432), "", "",
+		return datasetGroupRow("warehouse-id", "warehouse", "Warehouse", "postgresql", "", int64(5432), "", "", "",
 			false, "", []byte(`{}`), true, false, int64(1), time.Time{}, time.Time{}), nil
 	case strings.Contains(query, "SELECT answer, computed_at FROM dataset_answers"):
 		state.reads["cache"]++
