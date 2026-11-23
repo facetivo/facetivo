@@ -595,7 +595,8 @@ export const api = {
 
   // The bytes of one object, as a URL a browser can draw: same origin, the session cookie travels,
   // and a response that never changes means the browser keeps it.
-  storedObjectUrl: (id: string) => `/api/objects/${encodeURIComponent(id)}/body`,
+  storedObjectUrl: (id: string, filename?: string) =>
+    `/api/objects/${encodeURIComponent(id)}/body${toQuery({ download: filename })}`,
 
   // An object that was put away: where it sits, what its bytes are, and how many. Not the bytes
   // themselves — those are a resource of their own, for the same reason a page's text is.

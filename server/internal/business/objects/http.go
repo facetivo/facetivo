@@ -4,9 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
@@ -90,16 +94,27 @@ func (h *Handler) GetObject(w http.ResponseWriter, r *http.Request) {
 // have to spell out an encoding for everything that is not text, which is a decision the caller
 // already made when it said what its bytes were.
 func (h *Handler) GetObjectBody(w http.ResponseWriter, r *http.Request) {
+	disposition, err := downloadDisposition(r.URL.Query())
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
 	item, err := h.service.Get(r.Context(), httpx.Actor(r.Context()), r.PathValue("objectID"))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
+	}
+	if disposition != "" {
+		w.Header().Set("Content-Disposition", disposition)
 	}
 	if httpx.Immutable(w, r, objectTag(item.ID)) {
 		return
 	}
 	body, err := h.service.Body(r.Context(), item)
 	if err != nil {
+		w.Header().Del("Content-Disposition")
+		w.Header().Del("ETag")
+		w.Header().Set("Cache-Control", "no-store")
 		httpx.Fail(w, r, err)
 		return
 	}
@@ -110,6 +125,24 @@ func (h *Handler) GetObjectBody(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
+}
+
+func downloadDisposition(query url.Values) (string, error) {
+	values, present := query["download"]
+	if !present {
+		return "", nil
+	}
+	if len(values) != 1 {
+		return "", httpx.NewError(http.StatusBadRequest, "invalid_input", "Specify one download filename.")
+	}
+	filename := strings.TrimSpace(values[0])
+	if filename == "" || filename == "." || filename == ".." || len(filename) > 255 ||
+		!utf8.ValidString(filename) || strings.ContainsAny(filename, `/\`) ||
+		strings.IndexFunc(values[0], unicode.IsControl) >= 0 {
+		return "", httpx.NewError(http.StatusBadRequest, "invalid_input",
+			"download must be a filename of at most 255 bytes, without paths or control characters.")
+	}
+	return mime.FormatMediaType("attachment", map[string]string{"filename": filename}), nil
 }
 
 // ListObjects is what the reader may read, newest first. A page asks with the prefix it was given and

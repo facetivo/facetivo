@@ -3,6 +3,9 @@ package objects
 import (
 	"context"
 	"database/sql"
+	"mime"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -12,8 +15,138 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 )
+
+func TestObjectBodyDownload(t *testing.T) {
+	db, ctx := scratch(t)
+	owner := ownerOf(t, db, ctx)
+	repo := NewRepo(db)
+	const body = `{"columns":["day"],"rows":[["2026-11-01"]]}`
+	item, err := repo.Create(ctx, CreateParams{
+		OwnerID: owner, Kind: KindUpload, ContentType: "application/json", Body: []byte(body),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := repo.Delete(context.Background(), item.ID); err != nil {
+			t.Errorf("remove test object: %v", err)
+		}
+	})
+	handler := NewHandler(New(repo, nil))
+	for _, tc := range []struct {
+		name     string
+		filename string
+		cached   bool
+		stranger bool
+	}{
+		{name: "preview"},
+		{name: "ascii download", filename: "Report.json"},
+		{name: "unicode download", filename: "季度报表.json"},
+		{name: "query delimiters", filename: "report + summary&notes.json"},
+		{name: "cached preview", cached: true},
+		{name: "cached download", filename: "report.json", cached: true},
+		{name: "private download", filename: "report.json", stranger: true},
+		{name: "private cached download", filename: "report.json", cached: true, stranger: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := "/api/objects/" + item.ID + "/body"
+			if tc.filename != "" {
+				target += "?download=" + url.QueryEscape(tc.filename)
+			}
+			r := httptest.NewRequest(http.MethodGet, target, nil)
+			r.SetPathValue("objectID", item.ID)
+			actor := &domain.User{ID: owner}
+			if tc.stranger {
+				actor.ID = "00000000-0000-0000-0000-000000000000"
+			}
+			r = r.WithContext(httpx.WithActor(ctx, actor))
+			if tc.cached {
+				r.Header.Set("If-None-Match", objectTag(item.ID))
+			}
+			w := httptest.NewRecorder()
+			handler.GetObjectBody(w, r)
+			if tc.stranger {
+				if w.Code != http.StatusNotFound || w.Header().Get("Content-Disposition") != "" || w.Header().Get("ETag") != "" {
+					t.Fatalf("private download = %d, %v", w.Code, w.Header())
+				}
+				return
+			}
+			status := http.StatusOK
+			if tc.cached {
+				status = http.StatusNotModified
+			}
+			if w.Code != status {
+				t.Fatalf("status = %d, want %d: %s", w.Code, status, w.Body.String())
+			}
+			if tc.cached {
+				if w.Body.Len() != 0 {
+					t.Fatal("cached response contains a body")
+				}
+			} else if w.Body.String() != body || w.Header().Get("Content-Type") != item.ContentType ||
+				w.Header().Get("X-Content-Type-Options") != "nosniff" {
+				t.Fatalf("body or content headers changed: %v, %s", w.Header(), w.Body.String())
+			}
+			if w.Header().Get("ETag") != objectTag(item.ID) ||
+				w.Header().Get("Cache-Control") != "private, max-age=31536000, immutable" {
+				t.Fatalf("cache headers changed: %v", w.Header())
+			}
+			disposition := w.Header().Get("Content-Disposition")
+			if tc.filename == "" {
+				if disposition != "" {
+					t.Fatalf("preview forced a download: %q", disposition)
+				}
+				return
+			}
+			kind, params, err := mime.ParseMediaType(disposition)
+			if err != nil || kind != "attachment" || params["filename"] != tc.filename {
+				t.Fatalf("disposition = %q, parsed %q, %v, %v", disposition, kind, params, err)
+			}
+		})
+	}
+}
+
+func TestObjectBodyFailureIsNotCached(t *testing.T) {
+	db, ctx := scratch(t)
+	owner := ownerOf(t, db, ctx)
+	_, endpoint := newLocalGateway(t, "facetivo-objects")
+	bucket, err := NewS3Bucket(ctx, S3Config{
+		Bucket: "facetivo-objects", Endpoint: endpoint, AccessKey: "local", SecretKey: "local-secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := NewRepo(db).Storing(bucket, 1)
+	item, err := repo.Create(ctx, CreateParams{
+		OwnerID: owner, Kind: KindUpload, ContentType: "text/plain", Body: []byte("report"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := repo.Delete(context.Background(), item.ID); err != nil {
+			t.Errorf("remove test object: %v", err)
+		}
+	})
+	for _, query := range []string{"", "?download=report.txt"} {
+		r := httptest.NewRequest(http.MethodGet, "/api/objects/"+item.ID+"/body"+query, nil)
+		r.SetPathValue("objectID", item.ID)
+		r = r.WithContext(httpx.WithActor(ctx, &domain.User{ID: owner}))
+		w := httptest.NewRecorder()
+		NewHandler(New(NewRepo(db), nil)).GetObjectBody(w, r)
+		if w.Code != http.StatusInternalServerError || w.Header().Get("Content-Disposition") != "" ||
+			w.Header().Get("ETag") != "" || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("failed body read = %d, %v, %s", w.Code, w.Header(), w.Body.String())
+		}
+		w = httptest.NewRecorder()
+		NewHandler(New(repo, nil)).GetObjectBody(w, r)
+		if w.Code != http.StatusOK || w.Body.String() != "report" || w.Header().Get("ETag") != objectTag(item.ID) {
+			t.Fatalf("recovered body read = %d, %v, %s", w.Code, w.Header(), w.Body.String())
+		}
+	}
+}
 
 // scratch opens the database these tests write to, or ends the test.
 //

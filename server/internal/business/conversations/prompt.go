@@ -26,6 +26,17 @@ not among them has to be read first — ` + "`tool_schema`" + ` with its name, o
 several turns after that. Guessing an argument is worse than reading it, and a call to a tool
 you have not read is refused with what to do about it.`
 
+const ObjectLinksPrompt = `## Object links
+
+When a tool returns an objectId, its stored bytes are available at /api/objects/<objectId>/body.
+Use a same-origin Markdown link to offer a file: [Download report](/api/objects/<objectId>/body?download=report.json).
+Use only an actual returned objectId. URL-encode the id and download filename separately, including
+spaces, non-ASCII characters and query delimiters. Choose a filename with an extension matching the
+stored content: download names the file, it does not convert its bytes to another format.
+Without download the browser may preview the content; with download it saves an attachment using
+that filename. These links require the reader's signed-in session and object access, and are not
+public share links.`
+
 // Prompt assembles the whole system prompt: what the person configured, the tool listing, one
 // section per provider, and the harness's own closing section.
 //
@@ -39,7 +50,7 @@ you have not read is refused with what to do about it.`
 // it has no `ask_user` in its catalogue — a prompt that named a tool the run cannot offer would be
 // advice about a capability that is not there.
 func Prompt(configured string, catalogue []tooling.Catalogue, instructions []string, asks bool) string {
-	sections := make([]string, 0, 3+len(instructions))
+	sections := make([]string, 0, 4+len(instructions))
 	if trimmed := strings.TrimSpace(configured); trimmed != "" {
 		sections = append(sections, trimmed)
 	}
@@ -53,6 +64,7 @@ func Prompt(configured string, catalogue []tooling.Catalogue, instructions []str
 			sections = append(sections, trimmed)
 		}
 	}
+	sections = append(sections, ObjectLinksPrompt)
 	if asks {
 		sections = append(sections, AskPrompt)
 	}
