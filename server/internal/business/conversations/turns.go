@@ -140,6 +140,41 @@ func (s *Service) sees(ctx context.Context, conversation *domain.Conversation) b
 	return true
 }
 
+// RunUnattended submits a turn to the normal executor and waits for its final
+// reply. It is used by scheduled tasks and message channels: both have no
+// browser to follow a stream, so they read the turn once its executor settles it.
+func (s *Service) RunUnattended(ctx context.Context, actor *domain.User, cid, prompt, locale string) (string, error) {
+	submitted, err := s.SubmitTurn(ctx, actor, cid, SubmitTurnInput{
+		ClientMessageID: platformdb.NewID(), Content: prompt,
+	}, locale)
+	if err != nil {
+		return "", err
+	}
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-ticker.C:
+			turn, err := s.repo.GetTurn(ctx, submitted.Turn.ID)
+			if err != nil {
+				return "", err
+			}
+			switch turn.Status {
+			case domain.TurnCompleted:
+				answer, err := s.repo.TurnAnswer(ctx, turn.ID)
+				if err != nil {
+					return "", err
+				}
+				return answer.Content, nil
+			case domain.TurnFailed, domain.TurnCancelled, domain.TurnInterrupted, domain.TurnWaiting:
+				return "", fmt.Errorf("unattended conversation turn %s: %s: %s", turn.ID, turn.Status, turn.ErrorMessage)
+			}
+		}
+	}
+}
+
 func (s *Service) Snapshot(ctx context.Context, actor *domain.User, cid string) (*ConversationSnapshot, error) {
 	var snapshot ConversationSnapshot
 	err := s.repo.ReadSnapshot(ctx, func(read *Repo) error {

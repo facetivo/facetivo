@@ -21,7 +21,7 @@ export interface StagedPreset {
 // actions upward.
 export default function ChatComposer({
   onDraft, inputRef, pending, busy, inFlight, running, stopping, cancelRequested,
-  commands, onCommand, installed, onDropPreset, staged, onUnstage, onOpenMemory,
+  commands, onCommand, installed, onDropPreset, staged, onUnstage, onOpenMemory, onOpenPresets, onOpenChannels,
   context, choices, current, fallbackLabel, contextWindow, effort, pickerDisabled, onPickModel, onSubmit,
   agents, agent, onPickAgent,
   hasConversation, onAddImages, richRef, draft,
@@ -44,6 +44,8 @@ export default function ChatComposer({
   staged: StagedPreset[]
   onUnstage: (preset: StagedPreset) => void
   onOpenMemory: (scope: 'memory' | 'note') => void
+  onOpenPresets: () => void
+  onOpenChannels: () => void
   context?: ChatContext
   choices: ModelChoice[]
   current: ModelChoice | null
@@ -117,7 +119,8 @@ export default function ChatComposer({
         anchor={inputRef} onPick={(preset: Preset) => onCommand(`/${preset.key}`)} />
       <div className="wb-composer-bar">
         <div className="wb-composer-context">
-          <MemoryMenu hasConversation={hasConversation} onOpen={onOpenMemory} />
+          <MemoryMenu hasConversation={hasConversation} onOpen={onOpenMemory}
+            onOpenPresets={onOpenPresets} onOpenChannels={onOpenChannels} />
           {installed.map((preset) => <button type="button" key={preset.id} className="wb-hint wb-preset-chip"
             disabled={busy || inFlight} title={t('workbench.presetDropHint')} onClick={() => onDropPreset(preset.key)}>{preset.title}</button>)}
           {staged.map((preset) => <button type="button" key={preset.key} className="wb-hint wb-preset-chip" data-pending="true"

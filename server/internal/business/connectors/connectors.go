@@ -164,14 +164,58 @@ func (s *ConnectorService) Send(ctx context.Context, connectorID string, m Messa
 	return fmt.Errorf("unsupported connector kind %q", c.Kind)
 }
 func (s *ConnectorService) List(ctx context.Context, actor *domain.User) ([]domain.Connector, error) {
-	return s.store.Connectors(ctx, actor.ID)
+	items, err := s.store.Connectors(ctx, actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		s.revealWebhookURL(ctx, &items[i])
+	}
+	return items, nil
 }
 func (s *ConnectorService) Get(ctx context.Context, actor *domain.User, id string) (*domain.Connector, error) {
 	c, err := s.store.Connector(ctx, id, actor.ID)
 	if errors.Is(err, platformdb.ErrNotFound) {
 		return nil, httpx.ErrNotFound
 	}
-	return c, err
+	if err != nil {
+		return nil, err
+	}
+	s.revealWebhookURL(ctx, c)
+	return c, nil
+}
+
+// revealWebhookURL reads the address back out of the sealed credential. A
+// webhook URL is what a person configured and must be able to edit; hiding it
+// behind a password field made the channel impossible to inspect. Custom
+// webhook headers stay sealed: they are credentials, the URL is not.
+func (s *ConnectorService) revealWebhookURL(ctx context.Context, c *domain.Connector) {
+	if c.IM == nil || (c.Kind != "wecom_webhook" && c.Kind != "custom_webhook") {
+		return
+	}
+	sealed, err := s.store.ConnectorSecret(ctx, c.ID)
+	if err != nil || len(sealed) == 0 {
+		return
+	}
+	raw, err := s.cipher.Open(sealed)
+	if err != nil {
+		slog.Warn("read webhook url", "connector_id", c.ID, "error", err)
+		return
+	}
+	defer func() {
+		for i := range raw {
+			raw[i] = 0
+		}
+	}()
+	if c.Kind == "custom_webhook" {
+		var credential webhook.Credential
+		if err := json.Unmarshal(raw, &credential); err != nil {
+			return
+		}
+		c.IM.WebhookURL = credential.URL
+		return
+	}
+	c.IM.WebhookURL = strings.TrimSpace(string(raw))
 }
 func (s *ConnectorService) Destinations(ctx context.Context, actor *domain.User, id string) ([]domain.IMDestination, error) {
 	if _, err := s.Get(ctx, actor, id); err != nil {

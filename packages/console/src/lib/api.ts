@@ -53,6 +53,11 @@ import type {
   Connector,
   ConnectorInput,
   ConnectorDestination,
+  ConversationChannel,
+  ConversationChannelInput,
+  ScheduledTask,
+  ScheduledTaskInput,
+  ScheduledTaskRun,
   Preset,
   PresetAssembly,
   PresetPayload,
@@ -397,6 +402,17 @@ export const api = {
 
   deletePreset: (id: string, version: number) =>
     request<void>(`/presets/${id}${toQuery({ version })}`, { method: 'DELETE' }),
+
+  listConversationChannels: (conversationID: string) =>
+    request<{ items: ConversationChannel[] }>(`/conversations/${conversationID}/channels`),
+  bindConversationChannel: (conversationID: string, payload: ConversationChannelInput) =>
+    request<{ channel: ConversationChannel }>(`/conversations/${conversationID}/channels`,
+      { method: 'POST', body: JSON.stringify(payload) }),
+  updateConversationChannel: (conversationID: string, id: string, payload: ConversationChannelInput) =>
+    request<{ channel: ConversationChannel }>(`/conversations/${conversationID}/channels/${id}`,
+      { method: 'PATCH', body: JSON.stringify(payload) }),
+  deleteConversationChannel: (conversationID: string, id: string) =>
+    request<void>(`/conversations/${conversationID}/channels/${id}`, { method: 'DELETE' }),
 
   conversationPresets: (conversationID: string) =>
     request<{ assembly: PresetAssembly; installed: Preset[] }>(
@@ -788,6 +804,19 @@ export const api = {
   updateConnector: (id: string, payload: ConnectorInput) =>
     request<{ connector: Connector }>(`/connectors/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteConnector: (id: string) => request<void>(`/connectors/${id}`, { method: 'DELETE' }),
+
+  listScheduledTasks: () => request<{ items: ScheduledTask[] }>('/scheduled-tasks'),
+  getScheduledTask: (id: string) => request<{ task: ScheduledTask }>(`/scheduled-tasks/${id}`),
+  createScheduledTask: (payload: ScheduledTaskInput) =>
+    request<{ task: ScheduledTask }>('/scheduled-tasks', { method: 'POST', body: JSON.stringify(payload) }),
+  updateScheduledTask: (id: string, payload: ScheduledTaskInput) =>
+    request<{ task: ScheduledTask }>(`/scheduled-tasks/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteScheduledTask: (id: string) => request<void>(`/scheduled-tasks/${id}`, { method: 'DELETE' }),
+  listScheduledTaskRuns: (id: string) => request<{ items: ScheduledTaskRun[] }>(`/scheduled-tasks/${id}/runs`),
+  runScheduledTaskNow: (id: string) =>
+    request<{ run: ScheduledTaskRun }>(`/scheduled-tasks/${id}/run`, { method: 'POST' }),
+  resetScheduledTaskConversation: (id: string) =>
+    request<{ task: ScheduledTask }>(`/scheduled-tasks/${id}/reset-conversation`, { method: 'POST' }),
 
   // A saved way of working. The tool catalogue comes from the registry rather than a table kept
   // in this page: a page's copy of what a tool does would be somebody else's knowledge, and the

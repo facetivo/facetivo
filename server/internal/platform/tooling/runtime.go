@@ -19,6 +19,9 @@ type Runtime struct {
 	GroupID string
 	// Turn is the seq of the message this run is answering: the clock residency is measured against.
 	Turn int64
+	// CallID is the stored identity of the tool call being executed. A tool with a side effect uses
+	// it as its idempotency key, so retrying the same call cannot send twice.
+	CallID string
 	// Actor is who is running: a domain tool answers for itself — permissions, ownership — and that
 	// is the difference between a domain tool and a harness one.
 	Actor *domain.User

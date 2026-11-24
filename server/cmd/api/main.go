@@ -15,6 +15,8 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/business/agents"
 	"github.com/facetivo/facetivo/server/internal/business/connectors"
+	"github.com/facetivo/facetivo/server/internal/business/messagepush"
+	"github.com/facetivo/facetivo/server/internal/business/scheduledtasks"
 
 	"github.com/facetivo/facetivo/server/internal/business/conversations"
 
@@ -164,6 +166,11 @@ func main() {
 	threads := conversations.New(conversations.NewRepo(conn), providersService, nil, users).
 		WithPresets(presetsService).
 		WithSpaces(groupsService)
+	connectorRepo := connectors.NewRepo(conn)
+	threads.WithConnectors(connectorRepo)
+	// The channel tool is part of the catalogue; its queue is built below because the worker
+	// needs the connector service, which in turn needs this catalogue's agent service.
+	connectorTools := messagepush.NewToolProvider(threads, connectorRepo)
 	// A note belongs to a thread, and the thread decides who may read it.
 	notesService := notes.New(notes.NewRepo(conn), threads)
 	// Bytes a run put away. Stored by a call that says something is going to refer to them, read back
@@ -204,6 +211,7 @@ func main() {
 		data.DatasetTools(datasets),
 		objects.Tools(objectsService),
 		documents.DocumentTools(documentsService), conversations.PresetTools(presetsService, threads),
+		connectorTools,
 		dashboards.DashboardProvider(dashboardsService),
 		conversations.ContextTools())
 	threads.WithTools(toolset)
@@ -217,9 +225,15 @@ func main() {
 	// the agent module — after both exist.
 	threads.WithAgents(agentsService)
 	go threads.RunExecutor(ctx)
-	connectorsService := connectors.New(ctx, connectors.NewRepo(conn), agentsService, cipher)
+	connectorsService := connectors.New(ctx, connectorRepo, agentsService, cipher)
+	pushes := messagepush.New(ctx, conn, connectorsService, connectorRepo)
+	connectorTools.SetQueue(pushes)
+	scheduledTasks := scheduledtasks.New(ctx, scheduledtasks.NewRepo(conn),
+		users, agentsService, threads)
 	if cfg.HasRole(config.RoleAdmin) || cfg.HasRole(config.RoleWorkbench) {
 		connectorsService.Start()
+		pushes.Start()
+		scheduledTasks.Start()
 	}
 
 	// Closing a socket is bookkeeping over a map held in this process: no SQL, no
@@ -295,7 +309,7 @@ func main() {
 			documents.NewHandler(documentsService), threads, presetsService, titles.NewHandler(titlesService),
 			memories.NewHandler(memory), notes.NewHandler(notesService),
 			objects.NewHandler(objectsService),
-			signIn, session).WithConnectors(connectorsService).Router(),
+			signIn, session).WithConnectors(connectorsService).WithScheduledTasks(scheduledTasks).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		// A turn is a stream, and a stream is as long as the work: a write deadline here would

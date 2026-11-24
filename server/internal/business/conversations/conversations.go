@@ -50,6 +50,9 @@ type Service struct {
 	objects Objects
 	// agents answers what a thread started from an agent inherits, and who may use that agent.
 	agents Agents
+	// connectors answers what a channel binding may use. Optional: a build without channels has no
+	// binding rows and no channel tool.
+	connectors ConnectorLookup
 	// putter stores a tool's answer when the call asked for it. Optional: a build without one answers
 	// every question and stores none of the answers.
 	putter   Putter
@@ -81,6 +84,18 @@ func (s *Service) WithPictures(pictures Pictures) *Service {
 // WithPutter is what a build has when a run may put away what it was given.
 func (s *Service) WithPutter(putter Putter) *Service {
 	s.putter = putter
+	return s
+}
+
+// ConnectorLookup is the small part of channels a conversation needs: who owns one, and whether a
+// destination is one the channel has actually heard from.
+type ConnectorLookup interface {
+	Connector(ctx context.Context, id, owner string) (*domain.Connector, error)
+	KnownDestination(ctx context.Context, connectorID, chatType, chatID string) (bool, error)
+}
+
+func (s *Service) WithConnectors(connectors ConnectorLookup) *Service {
+	s.connectors = connectors
 	return s
 }
 
@@ -230,6 +245,15 @@ func (s *Service) Get(ctx context.Context, actor *domain.User, id string) (*doma
 		return nil, httpx.ErrNotFound
 	}
 	return item, nil
+}
+
+// DisableAsks keeps unattended runs from stopping to wait for a browser
+// interaction: a scheduler or a message channel has nobody to answer it.
+func (s *Service) DisableAsks(ctx context.Context, actor *domain.User, id string) error {
+	if _, err := s.Get(ctx, actor, id); err != nil {
+		return err
+	}
+	return s.repo.DisableConversationAsks(ctx, id, actor.ID)
 }
 
 func (s *Service) Create(ctx context.Context, actor *domain.User, in CreateConversationInput,
@@ -1004,6 +1028,7 @@ func (s *Service) runTool(ctx context.Context, rt ToolRuntime, conversationID st
 		}
 	}
 
+	rt.CallID = recorded.ID
 	value, err := tool.Invoke(withRuntime(ctx, rt), json.RawMessage(call.Arguments))
 	if err != nil {
 		// The model asked for something the tool does not do; it gets to read that and retry.
@@ -1216,7 +1241,38 @@ func (s *Service) withInstalled(ctx context.Context,
 			}
 		}
 	}
-	return assembleInstructions(space, conversation.SystemPrompt, installed)
+	text := assembleInstructions(space, conversation.SystemPrompt, installed)
+	return joinSections([]string{text, s.channelInstructions(ctx, conversation)})
+}
+
+// channelInstructions describes the channels bound to this conversation. It is context, not
+// permission: what may be sent, and where, comes from the binding rows the tool reads.
+func (s *Service) channelInstructions(ctx context.Context, conversation *domain.Conversation) string {
+	if s.connectors == nil {
+		return ""
+	}
+	channels, err := s.repo.Channels(ctx, conversation.ID)
+	if err != nil || len(channels) == 0 {
+		return ""
+	}
+	lines := make([]string, 0, len(channels))
+	for _, channel := range channels {
+		connector, err := s.connectors.Connector(ctx, channel.ChannelID, conversation.CreatedBy)
+		if err != nil {
+			continue
+		}
+		destination := channel.ChatType
+		if channel.ChatID != "" {
+			destination += ":" + channel.ChatID
+		}
+		lines = append(lines, fmt.Sprintf(
+			"### Channel: %s\nUse when: %s\nCall `channel_send` with channelId `%s`.\nDestination: %s",
+			connector.Name, channel.Condition, channel.ID, destination))
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "## Channels\n\n" + strings.Join(lines, "\n\n")
 }
 
 // assembleInstructions is the order itself, in one place: the space, then the agent, then what this

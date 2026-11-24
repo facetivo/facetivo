@@ -100,6 +100,30 @@ func (r *Repo) GetConversation(ctx context.Context, id string) (*domain.Conversa
 	return scanConversation(row)
 }
 
+// DisableConversationAsks prevents bot replies from waiting for interactive questions.
+// SetConversationTools changes only the tool allowlist. It is how binding a channel grants the
+// tool that makes the channel useful, without rewriting the rest of the thread.
+func (r *Repo) SetConversationTools(ctx context.Context, id string, tools []string) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE conversations SET tools=$2, version=version+1, updated_at=now()
+ WHERE id=$1`, id, platformdb.EncodeList(tools))
+	return err
+}
+
+func (r *Repo) DisableConversationAsks(ctx context.Context, id, owner string) error {
+	result, err := r.db.ExecContext(ctx, `UPDATE conversations SET asks=false WHERE id=$1 AND created_by=$2`, id, owner)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return platformdb.ErrNotFound
+	}
+	return nil
+}
+
 func (r *Repo) CreateConversation(ctx context.Context, userID string, in ConversationWrite) (*domain.Conversation, error) {
 	id := platformdb.NewID()
 	now := time.Now().UTC().Truncate(time.Second)
