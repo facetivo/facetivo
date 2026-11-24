@@ -1147,6 +1147,8 @@ export const zh: Record<MessageKey, string> = {
   'datasets.importSlugIgnored': '文件里的 slug「{slug}」会被忽略——这里填的是「{here}」。',
   'datasets.importMerge': '按列名合并：本行已有的标签与语义保留，文件没提到的列也保留。',
   'datasets.importReplace': '整体替换：文件就是全部列，它没提的列会被删掉。',
+  'datasets.importRowsTooMany': '本地表最多 5000 行。',
+  'datasets.importRowsTooWide': '一行最多 200 列。',
   'datasets.import': '导入',
   'datasets.importPasteHint': '把数据集文件粘贴到这里，或在上方选一个文件',
   'datasets.importSchemaDepth': '列结构最多允许 64 层。',

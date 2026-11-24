@@ -220,6 +220,10 @@ export function DatasetEditor({
     // A file without measures says nothing about them; clearing this row's would be an inference
     // the file did not make, and the one thing nobody expects an import to do.
     if (file.dataset.measures.length > 0) setMeasures(file.dataset.measures)
+    // The rows are what a table dataset is; a file that carries none leaves what this one holds.
+    if ((file.dataset.kind === 'table' || kind === 'table') && file.dataset.rows) {
+      setRows(file.dataset.rows)
+    }
     if (!description.trim()) setDescription(file.dataset.description)
     if (!dataset) {
       // Creating: the file also decides what kind of dataset this is, and its query.

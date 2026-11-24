@@ -1172,6 +1172,8 @@ export const en = {
   'datasets.importSlugIgnored': 'Its slug “{slug}” is ignored — this fills “{here}”.',
   'datasets.importMerge': 'Merge by name: columns here keep their labels and meaning, columns the file does not mention stay.',
   'datasets.importReplace': 'Replace: the file is the whole column list, and anything it omits is gone.',
+  'datasets.importRowsTooMany': 'A table dataset holds at most 5000 rows.',
+  'datasets.importRowsTooWide': 'A row holds at most 200 columns.',
   'datasets.import': 'Import',
   'datasets.importPasteHint': 'Paste a dataset file here, or choose one above',
   'datasets.importSchemaDepth': 'Column schemas may be at most 64 levels deep.',

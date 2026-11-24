@@ -25,6 +25,8 @@ export interface DatasetFile {
     kind: DatasetKind
     /** A virtual dataset is a query: the SQL travels with it, because it is the definition. */
     statement: string
+    /** A table dataset keeps its own rows, so they are part of what it is, not a binding to a source. */
+    rows?: unknown[][]
     defaultLocale: string
     columns: DatasetColumn[]
     measures: DatasetMeasure[]
@@ -41,6 +43,7 @@ export function datasetFileOf(full: Dataset): DatasetFile {
       description: full.description,
       kind: full.kind,
       statement: full.statement,
+      ...(full.kind === 'table' ? { rows: full.rows } : {}),
       defaultLocale: full.defaultLocale,
       columns: full.columns,
       measures: full.measures,
@@ -112,8 +115,29 @@ export function parse(text: string): DatasetFile {
       ...raw.dataset,
       columns: raw.dataset.columns.map((column) => columnOf(column)),
       measures: raw.dataset.measures ?? [],
+      ...(raw.dataset.rows === undefined ? {} : { rows: rowsOf(raw.dataset.rows, raw.dataset.columns.length) }),
     },
   } as DatasetFile
+}
+
+// rowsOf checks a file's rows the way the form does: whole rows of plain values, within the size a
+// table dataset may be. A cell that is an object is not a value a grid can show.
+function rowsOf(value: unknown, columns: number): unknown[][] {
+  if (!Array.isArray(value)) throw new Error('a table dataset\'s rows must be an array')
+  if (value.length > 5000) throw new DatasetImportError('datasets.importRowsTooMany')
+  return value.map((row) => {
+    if (!Array.isArray(row)) throw new Error('a row must be an array')
+    if (row.length > 200) throw new DatasetImportError('datasets.importRowsTooWide')
+    const cells = row.map((cell) => {
+      if (cell === null || typeof cell === 'string' || typeof cell === 'number' || typeof cell === 'boolean') {
+        return cell
+      }
+      throw new Error('a cell must be a string, a number, a boolean or empty')
+    })
+    // A short row is padded so the grid has a cell under every column.
+    while (cells.length < columns) cells.push(null)
+    return cells
+  })
 }
 
 export type MergeMode = 'merge' | 'replace'
