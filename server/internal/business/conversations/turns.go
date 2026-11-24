@@ -394,6 +394,6 @@ func (s *Service) executeSteps(ctx context.Context, turn *domain.Turn) error {
 	}
 	_, err = s.runSteps(ctx, conversation, client, provider.ChatOptions{
 		MaxTokens: maxOutputFor(item, conversation.ModelID), ReasoningEffort: string(conversation.ReasoningEffort),
-	}, rt, nil)
+	}, rt)
 	return err
 }

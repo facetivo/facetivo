@@ -36,7 +36,7 @@ func (s *thinkSplitter) feed(chunk string) (text, reasoning string) {
 			if trimmed != "" {
 				s.afterThink = false
 				s.held = trimmed
-				lower = strings.ToLower(s.held)
+				// The loop recomputes `lower` from what was just kept.
 				continue
 			}
 			// Nothing but spacing so far: it may still be the start of the answer, and it is

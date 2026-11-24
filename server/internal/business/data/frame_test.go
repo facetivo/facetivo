@@ -10,7 +10,6 @@ import (
 // The frame tests name their own helpers: this package already has `column`, `number` and `text`
 // for the compiler's fixtures, and a second meaning for the same word is how a test starts lying.
 
-
 func frameFixture() *frame {
 	return newFrame(
 		[]string{"code", "label", "priority"},

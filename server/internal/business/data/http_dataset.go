@@ -27,9 +27,7 @@ func (h *Handler) ListDatasets(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, datasetListResponse{
-		Items: result.Items, Total: result.Total, Page: result.Page, PageSize: result.PageSize,
-	})
+	httpx.JSON(w, http.StatusOK, datasetListResponse(result))
 }
 
 func (h *Handler) GetDataset(w http.ResponseWriter, r *http.Request) {

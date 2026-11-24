@@ -41,21 +41,21 @@ type Dataset struct {
 	// SourceEngine is the physical engine behind the connection, carried because a question is
 	// written in that engine's dialect: which functions exist, and what a percentile costs, are its
 	// answers rather than the platform's.
-	SourceEngine string      `json:"sourceEngine"`
+	SourceEngine string `json:"sourceEngine"`
 	// SourceCatalog is the external catalog the source reads through, on the engines that have one.
 	// It is carried here because a table's name has three parts there, and the question is written
 	// from the dataset alone.
-	SourceCatalog string `json:"sourceCatalog"`
-	Kind         DatasetKind `json:"kind"`
+	SourceCatalog string      `json:"sourceCatalog"`
+	Kind          DatasetKind `json:"kind"`
 	// Schema and Table are the physical source; Statement is the virtual one. Which pair is
 	// filled is decided by Kind, and the row's CHECK constraint says the same thing.
-	Schema      string `json:"schema"`
-	Table       string `json:"table"`
-	Statement   string `json:"statement"`
+	Schema    string `json:"schema"`
+	Table     string `json:"table"`
+	Statement string `json:"statement"`
 	// Rows is the content of a table dataset, row-major and aligned to Columns. Empty for the other
 	// kinds, whose rows live in the engine.
-	Rows [][]any `json:"rows,omitempty"`
-	Description string `json:"description"`
+	Rows        [][]any `json:"rows,omitempty"`
+	Description string  `json:"description"`
 	// DefaultLocale is the language the columns' labels are written in by default, and therefore
 	// what a reader whose own language has no label falls back to. It is the same idea as an
 	// agent's default locale: a real language, visible and editable, rather than a '*' bucket.

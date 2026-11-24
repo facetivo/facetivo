@@ -281,9 +281,7 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 	}
 	flat := make([]domain.DashboardFilter, 0, dashboardFiltersLimit)
 	for at, row := range body.FilterRows {
-		for _, one := range row.Filters {
-			flat = append(flat, one)
-		}
+		flat = append(flat, row.Filters...)
 		if len(row.Filters) > dashboardFiltersLimit {
 			fields[fmt.Sprintf("body.filterRows[%d]", at)] = fmt.Sprintf(
 				"A line holds at most %d conditions.", dashboardFiltersLimit)

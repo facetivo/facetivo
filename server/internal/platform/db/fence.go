@@ -61,7 +61,6 @@ func Settling(ctx context.Context) context.Context {
 	return context.WithValue(ctx, settlementKey{}, true)
 }
 
-// IsSettling reports whether this context is settling a turn.
 func IsSettling(ctx context.Context) bool {
 	return ctx.Value(settlementKey{}) == true
 }

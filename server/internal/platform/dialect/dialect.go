@@ -1,16 +1,11 @@
 // Package dialect turns a resolved question into a statement, one database at a time.
 //
-// A question is resolved before it gets here: every name in `Asked` is already the SQL of what it
-// names — a physical column, a computed column's expression, a measure's aggregate — and every
-// constant is already written the way its column holds it. What is left is the part that differs
-// between engines, and that part is four functions, not a parser: how a moment is rounded, how a
-// value is written, how a comparison reads, what an aggregate is called.
+// Names arrive already written: a column, a computed column's expression, a measure's aggregate, and
+// every constant in the form its column holds. What is left is what differs between engines — how a
+// moment is rounded, a value written, a comparison read, an aggregate named.
 //
-// The functions answer `false` when a database cannot write the thing. That is a result and not a
-// failure of nerve: `percentile` has three different meanings in three engines, `date_trunc` does
-// not exist in MySQL, and a fourth engine that cannot express a question should say so rather than
-// approximate it. An approximation that is silently wrong is worse than a refusal, because a sum
-// that is wrong looks exactly like a sum that is right.
+// A function answers `false` when the engine cannot write the thing, and that is a result: a refusal
+// is visible, an approximation is not.
 package dialect
 
 import (

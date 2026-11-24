@@ -160,9 +160,8 @@ func (s *DatasetService) VerifyAudit(ctx context.Context, actor *domain.User) (m
 	}, nil
 }
 
-// rowsSummary is what the trail records about a table's content: how many rows, and a digest of them.
-// The digest says "this changed" to anyone comparing two entries; the content itself stays where it
-// is, because an audit table that copies the data is a second copy of the data.
+// rowsSummary is what the trail records about a table's content: how many rows, and a digest of
+// them. The content stays where it is — an audit table that copies the data is a second copy of it.
 func rowsSummary(rows [][]any) string {
 	if len(rows) == 0 {
 		return ""

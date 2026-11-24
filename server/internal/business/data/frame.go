@@ -33,7 +33,6 @@ func newFrame(names []string, rows [][]any) *frame {
 	return out
 }
 
-// frameOf is a dataset read as a frame.
 func frameOf(item *domain.Dataset) *frame {
 	names := make([]string, len(item.Columns))
 	for i, column := range item.Columns {
@@ -42,7 +41,6 @@ func frameOf(item *domain.Dataset) *frame {
 	return newFrame(names, item.Rows)
 }
 
-// frameRow is one row of the table being read.
 type frameRow []any
 
 // answer runs a question over the frames it names.
@@ -172,7 +170,6 @@ func sortAnswer(rows [][]any, names []string, order []domain.Sort) error {
 	return nil
 }
 
-// sortKey is the name a sort entry orders by.
 func sortKey(entry domain.Sort) string {
 	if entry.Expr.Kind == domain.ExprColumn {
 		return entry.Expr.Name
@@ -180,7 +177,6 @@ func sortKey(entry domain.Sort) string {
 	return ""
 }
 
-// selectName is what the answer calls a selection.
 func selectName(item domain.Select, position int) string {
 	if name := strings.TrimSpace(item.Key); name != "" {
 		return name
@@ -194,7 +190,6 @@ func selectName(item domain.Select, position int) string {
 	return fmt.Sprintf("column_%d", position+1)
 }
 
-// value reads one expression against one row of the table.
 func (f *frame) value(expr domain.Expr, row frameRow) (any, error) {
 	switch expr.Kind {
 	case domain.ExprColumn:

@@ -30,7 +30,7 @@ type LocalColumn struct {
 // column read as text compares as text, and `'2026-09-30' >= '2026-09-01 00:00:00'` is true by luck.
 var localTypes = map[string]map[string]string{
 	"postgresql": {
-		datasource.TypeText:    "text",
+		datasource.TypeText: "text",
 		// Double rather than numeric: a sum or an average over these rows comes back as a number the
 		// platform can compare, where `numeric` arrives as decimal text through the driver. The other
 		// engines here are already double, so this is also the same answer from every dialect.

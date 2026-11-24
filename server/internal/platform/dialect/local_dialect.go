@@ -19,5 +19,4 @@ var local = Dialect{
 	},
 }
 
-// Local is that dialect.
 func Local() Dialect { return local }

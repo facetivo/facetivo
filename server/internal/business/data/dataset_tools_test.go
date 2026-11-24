@@ -166,28 +166,6 @@ func TestAColumnIsDescribedWithItsDisplayName(t *testing.T) {
 	}
 }
 
-// enumAt walks a schema by keys and returns the choices a field offers.
-func enumAt(t *testing.T, schema map[string]any, path ...string) []string {
-	t.Helper()
-	var node any = schema
-	for _, step := range path {
-		object, ok := node.(map[string]any)
-		if !ok {
-			t.Fatalf("%s: %q is not an object", strings.Join(path, "."), step)
-		}
-		node, ok = object[step]
-		if !ok {
-			t.Fatalf("%s: no %q", strings.Join(path, "."), step)
-		}
-	}
-	field, ok := node.(map[string]any)
-	if !ok {
-		return nil
-	}
-	values, _ := field["enum"].([]string)
-	return values
-}
-
 // The schema is derived from the type, so the only thing to check is that the derivation reaches the
 // parts a question is written in — a recursively shaped node is written as a plain object, and a
 // model that cannot see inside it has to be told by the description instead.

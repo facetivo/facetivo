@@ -14,14 +14,13 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/authorization"
-	"github.com/facetivo/facetivo/server/internal/platform/dialect"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
+	"github.com/facetivo/facetivo/server/internal/platform/dialect"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
 // A column is a name the engine will accept back inside an expression, so the shape is checked
 // here rather than left to whichever dialect is on the other end.
-
 
 // A slug usually comes from a table name, and table names carry underscores: `orders_2024` is a
 // slug. Datasource and provider slugs stay dash-only — those are typed, not derived.

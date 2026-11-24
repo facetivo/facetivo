@@ -14,7 +14,6 @@ import (
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
-	"github.com/facetivo/facetivo/server/internal/platform/authorization"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
 	"github.com/facetivo/facetivo/server/internal/platform/dialect"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
@@ -341,11 +340,6 @@ func (s *DatasetService) remember(ctx context.Context, key string, answer *domai
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	_ = s.repo.CacheAnswer(ctx, key, *answer, len(payload), computedAt, computedAt.Add(ttl))
-}
-
-func canManageDatasets(ctx context.Context, overrides authorization.Overrides, actor *domain.User) bool {
-	manages, err := authorization.Allow(ctx, overrides, actor, domain.PermDatasetsUpdate)
-	return err == nil && manages
 }
 
 func (s *DatasetService) loadDataset(ctx context.Context, actor *domain.User, slug, groupID string) (*domain.Dataset, error) {

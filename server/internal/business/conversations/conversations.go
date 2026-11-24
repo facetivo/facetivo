@@ -600,8 +600,7 @@ func (s *Service) newRuntime(ctx context.Context, conversation *domain.Conversat
 // runSteps drives the model calls of one turn. It is shared by the paths that start a turn
 // and the ones that resume a parked one: from here on they are the same thing.
 func (s *Service) runSteps(ctx context.Context, conversation *domain.Conversation,
-	client provider.Client, options provider.ChatOptions, rt ToolRuntime,
-	assistant *domain.Message) (*domain.Message, error) {
+	client provider.Client, options provider.ChatOptions, rt ToolRuntime) (*domain.Message, error) {
 	id := conversation.ID
 	var last *domain.Message
 
@@ -627,9 +626,6 @@ func (s *Service) runSteps(ctx context.Context, conversation *domain.Conversatio
 			return last, httpx.ErrForbidden
 		}
 		rt.Actor = actor
-		if step > 0 {
-			assistant = nil
-		}
 
 		// Before every step, not only the first: a run grows between steps, and a step with
 		// three tool results can be the one that no longer fits. What gets summarised is still
@@ -1099,32 +1095,6 @@ func askedToPut(arguments string) putAsk {
 func (s *Service) finishTool(ctx context.Context, conversationID, callID,
 	content string, status domain.ToolStatus, code string) error {
 	return s.repo.FinishToolCall(ctx, callID, content, status, code)
-}
-
-func (s *Service) appendToolResult(ctx context.Context, conversationID, callID,
-	content string) error {
-	_, err := s.repo.AppendToolMessage(ctx, domain.Message{
-		ConversationID: conversationID,
-		Role:           domain.RoleToolResult,
-		Content:        content,
-		ToolCallID:     callID,
-	})
-	return err
-}
-
-// discard removes a turn's reply when it never produced text: no assistant row is
-// left behind, and the user's message keeps the question they asked.
-// discard drops a reply nobody wrote anything into. It gets a context of its own: the caller
-// is usually reacting to a dead request, which is exactly when the request's context is gone.
-func (s *Service) discard(ctx context.Context, assistant *domain.Message) {
-	// A reply that never began has no row: an upstream that failed before its first token leaves
-	// nothing to delete, and the caller cannot know that in advance.
-	if assistant == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	_ = s.repo.DeleteStreamingMessage(ctx, assistant.ID, assistant.Version)
 }
 
 // toolFailure is what a failed call hands back, in the shape the model can act on.

@@ -36,9 +36,7 @@ func (h *Handler) ListDataSources(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, dataSourceListResponse{
-		Items: result.Items, Total: result.Total, Page: result.Page, PageSize: result.PageSize,
-	})
+	httpx.JSON(w, http.StatusOK, dataSourceListResponse(result))
 }
 
 func (h *Handler) GetDataSource(w http.ResponseWriter, r *http.Request) {

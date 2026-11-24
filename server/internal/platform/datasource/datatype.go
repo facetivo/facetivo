@@ -8,22 +8,18 @@ import (
 // The classification a dataset stores beside the engine's own word for a type.
 //
 // The engine's word answers "how is this stored"; the platform needs "what may be done with it".
-// Those are different questions and they disagree on purpose: a numeric `status_code` is not a
-// quantity, a varchar holding `2026-10-21` is a date to the person reading it, and `tinyint(1)` is
-// a truth value in MySQL and a number everywhere else. Six engines differ in vocabulary; these
-// thirteen words do not.
+// They disagree on purpose: a numeric `status_code` is not a quantity, a varchar holding
+// `2026-10-21` is a date to the reader, and `tinyint(1)` is a truth value in MySQL and a number
+// elsewhere. Six engines differ in vocabulary; these thirteen words do not.
 //
-// `datetime` and `instant` are the one pair that look interchangeable and are not. A datetime is a
-// reading of a clock — `09:00`, written down, with no clock named — and the same reading written
-// down somewhere else is a different moment. An instant is a moment on the timeline that every
-// clock agrees on: showing it in another zone respells it and changes nothing. That distinction
-// decides whether a conversion is a move or a reinterpretation, so it belongs to the type and not
-// to a question: `timestamptz` is an instant, `timestamp` is a reading, and no statement has to ask
-// which one it was handed.
+// `datetime` is a reading of a clock with no clock named — the same reading elsewhere is a different
+// moment; `instant` is a point every clock agrees on, and showing it in another zone only respells
+// it. That decides whether a conversion moves a moment or reinterprets one, so it belongs to the
+// type: `timestamptz` is an instant, `timestamp` is a reading, and no statement has to ask.
 //
-// Everything here is derived once, when a dataset's columns are read, and stored on the column.
-// Nothing downstream classifies a native name again — a front end that guessed from a string is
-// how `int8` ends up treated as a number when it is holding an epoch.
+// All of it is derived once, when a dataset's columns are read, and stored on the column. Nothing
+// downstream classifies a native name again — a front end guessing from a string is how `int8` gets
+// treated as a number while it holds an epoch.
 const (
 	TypeText       = "text"
 	TypeNumber     = "number"
@@ -413,7 +409,6 @@ func MapDataType(shape MapShape) string {
 	return TypeMap + "<" + shape.Key + "," + shape.Value + ">"
 }
 
-// MapShapeOf reads that classification back.
 func MapShapeOf(dataType string) (MapShape, bool) {
 	return mapShapeOf(dataType, 1)
 }

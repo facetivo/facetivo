@@ -2,7 +2,6 @@ package sqlparse
 
 import (
 	"fmt"
-	"strings"
 	"unicode/utf8"
 )
 
@@ -39,7 +38,6 @@ func (e *Error) Error() string {
 	return where + ": " + e.Message
 }
 
-// errorAt builds one from an offset in src.
 func (l *lexer) errorAt(offset int, message string) error {
 	return &Error{Position: positionIn(l.src, offset), Message: message}
 }
@@ -57,16 +55,4 @@ func positionIn(src string, offset int) Position {
 		}
 	}
 	return Position{Line: line, Column: utf8.RuneCountInString(src[start:offset]) + 1, Offset: offset}
-}
-
-// quoted writes a name the way a message wants to show it: bare if it reads as one, otherwise in
-// the quotes it arrived in.
-func quoted(name string) string {
-	if name == "" {
-		return "``"
-	}
-	if strings.ContainsAny(name, " \t\n\"'`(),.;") {
-		return "`" + name + "`"
-	}
-	return name
 }

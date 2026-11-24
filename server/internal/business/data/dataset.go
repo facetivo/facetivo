@@ -651,29 +651,6 @@ func rowsOf(rows [][]any) []byte {
 	return encoded
 }
 
-// SetRows replaces the content of a table dataset. The definition is untouched: what changed is what
-// the table holds, and the version moves so an answer written from the old rows is not served again.
-func (r *Repo) SetRows(ctx context.Context, id string, rows [][]any, expectedVersion int64) error {
-	result, err := r.db.ExecContext(ctx,
-		`UPDATE datasets SET content = $1, version = version + 1, updated_at = $2
-		 WHERE id = $3 AND version = $4 AND kind = 'table'`,
-		rowsOf(rows), time.Now().UTC(), id, expectedVersion)
-	if err != nil {
-		return fmt.Errorf("set dataset rows: %w", err)
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
-		if _, err := r.GetDataset(ctx, id); err != nil {
-			return err
-		}
-		return platformdb.ErrConflict
-	}
-	return nil
-}
-
 // DatasetsBySlug is how a run finds a dataset by the name it was told about.
 func (r *Repo) DatasetBySlug(ctx context.Context, slug string) (*domain.Dataset, error) {
 	var id string

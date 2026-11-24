@@ -144,6 +144,8 @@ func run(ctx context.Context, conn driver.Conn, statement string) error {
 			_, err = execer.ExecContext(ctx, nil)
 			return err
 		}
+		//lint:ignore SA1019 A driver that offers only `Stmt` has no context variant to call; the
+		// fallback is what keeps such a driver usable at all.
 		_, err = stmt.Exec(nil)
 		return err
 	}
@@ -152,6 +154,7 @@ func run(ctx context.Context, conn driver.Conn, statement string) error {
 		return err
 	}
 	defer func() { _ = stmt.Close() }()
+	//lint:ignore SA1019 Same fallback as above: `Stmt` and nothing newer is what this driver has.
 	_, err = stmt.Exec(nil)
 	return err
 }

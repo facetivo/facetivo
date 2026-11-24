@@ -79,9 +79,7 @@ func (h *Handler) ListDashboards(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, dashboardListResponse{
-		Items: result.Items, Total: result.Total, Page: result.Page, PageSize: result.PageSize,
-	})
+	httpx.JSON(w, http.StatusOK, dashboardListResponse(result))
 }
 
 // handleCreateDashboard writes one dashboard. Its id is the address, so a name can be changed

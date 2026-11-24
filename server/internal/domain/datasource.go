@@ -48,7 +48,7 @@ type DataSourceSummary struct {
 	Database string `json:"database"`
 	// Catalog is where the tables live on the engines that have more than one: a StarRocks or Doris
 	// cluster reads an Iceberg or Hive source as `catalog.database.table`. Empty is the engine's own.
-	Catalog  string `json:"catalog"`
+	Catalog string `json:"catalog"`
 }
 
 // PrincipalType is who a grant is made to. A role is not one of them, deliberately: a role

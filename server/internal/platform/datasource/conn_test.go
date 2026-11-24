@@ -82,4 +82,3 @@ func TestAnExternalCatalogLeavesNoDefaultDatabase(t *testing.T) {
 		t.Fatalf("without a catalog it rendered %q", plain)
 	}
 }
-

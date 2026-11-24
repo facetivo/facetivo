@@ -196,9 +196,6 @@ export function TableGrid({
                   key={index}
                   style={{ width: `calc((100% - 4.35rem) / ${Math.max(columns.length, 1)})` }}
                 >
-                  {/* The name is edited here because a column added from the grid has none yet, and
-                      sending somebody to another tab to type it is the reason this page had only an
-                      import button. */}
                   <input
                     className="cell-input header-input"
                     value={draft?.index === index ? draft.value : column.name}
