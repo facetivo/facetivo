@@ -112,11 +112,14 @@ type Objects interface {
 	Delete(ctx context.Context, actor *domain.User, id string) error
 }
 
-// Agents is what a thread started from an agent needs: the agent itself, and whether this person
-// may use it.
+// Agents is what a thread started from an agent needs: the agent, read as this person may read it.
+//
+// One method, because there is one question — may this reader reach this agent at all — and it is
+// already answered where the list and the agent page ask it. A second answer here is how an agent
+// becomes one somebody can open but not start: `AgentAccess` alone says "was this granted to you",
+// which is narrower than the list's "can you see the space it lives in".
 type Agents interface {
-	GetAgent(ctx context.Context, id string) (*domain.Agent, error)
-	AgentAccess(ctx context.Context, agentID, userID string) (domain.AgentAccess, error)
+	Get(ctx context.Context, actor *domain.User, id string) (*domain.Agent, error)
 }
 
 // WithSpaces and WithAgents are how the composition root answers those two questions.
@@ -321,27 +324,10 @@ func (s *Service) Create(ctx context.Context, actor *domain.User, in CreateConve
 // agentFor is the ownership check a thread from an agent makes: an agent is somebody's, and a
 // person cannot start a thread from one they cannot see. It will read a grant as well when agents
 // are shared; today the only owner is the author.
-func (s *Service) agentFor(ctx context.Context, actor *domain.User,
-	id string) (*domain.Agent, error) {
-	// A thread may be started from an agent somebody else wrote: a grant, or the platform, is
-	// permission to use it. The run is still authorized as the person starting it, never as the
-	// author; `docs/agent.md` has the difference between "may reach for it" and "may do it".
-	access, err := s.agents.AgentAccess(ctx, id, actor.ID)
-	if err != nil {
-		return nil, err
-	}
-	if access == "" {
-		return nil, httpx.ErrNotFound
-	}
-	agent, err := s.agents.GetAgent(ctx, id)
-	if errors.Is(err, platformdb.ErrNotFound) {
-		return nil, httpx.ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	agent.Access = access
-	return agent, nil
+func (s *Service) agentFor(ctx context.Context, actor *domain.User, id string) (*domain.Agent, error) {
+	// Nothing is decided here: the rule is the one the list, the agent page and this all share, so
+	// that an agent offered by a space can be started from that space.
+	return s.agents.Get(ctx, actor, id)
 }
 
 func (s *Service) Update(ctx context.Context, actor *domain.User, id string, in UpdateConversationInput) (*domain.Conversation, error) {
