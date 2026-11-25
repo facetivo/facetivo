@@ -24,13 +24,14 @@ export default function ChatComposer({
   commands, onCommand, installed, onDropPreset, staged, onUnstage, onOpenMemory,
   context, choices, current, fallbackLabel, contextWindow, effort, pickerDisabled, onPickModel, onSubmit,
   agents, agent, onPickAgent,
-  hasConversation, onAddImages, richRef, draft,
+  hasConversation, onAddImages, richRef, draft, uploading = false,
 }: {
   onDraft: (value: string) => void
   inputRef: RefObject<HTMLDivElement | null>
   /** The editor's imperative side: putting a picture where the cursor is. */
   richRef: RefObject<RichComposerHandle | null>
   draft: string
+  uploading?: boolean
   pending: PendingQuestion | null
   busy: boolean
   inFlight: boolean
@@ -66,19 +67,21 @@ export default function ChatComposer({
   const [shown, setShown] = useState<string | null>(null)
   const [height, setHeight] = useState<number | null>(null)
   const [matchIndex, setMatchIndex] = useState(0)
-  const composing = useRef(false)
-  const compositionEnd = useRef(0)
   const active = commands.length > 0 && !pending
   const signature = commands.map((one) => one.key).join()
+  const dragEnd = useRef<(() => void) | null>(null)
+  useEffect(() => () => dragEnd.current?.(), [])
 
   useEffect(() => setMatchIndex(0), [signature])
 
   const resize = (event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault()
+    dragEnd.current?.()
     const start = event.clientY
     const from = boxRef.current?.offsetHeight ?? 96
     const move = (next: PointerEvent) => setHeight(Math.min(window.innerHeight * 0.6, Math.max(96, from + start - next.clientY)))
-    const end = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end) }
+    const end = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); dragEnd.current = null }
+    dragEnd.current = end
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', end)
   }
@@ -105,13 +108,13 @@ export default function ChatComposer({
             if (event.key === 'Tab') { event.preventDefault(); onDraft(choose()); return true }
             if (event.key === 'Escape') { event.preventDefault(); onDraft(''); return true }
           }
-          if (composing.current || event.nativeEvent.isComposing || Date.now() - compositionEnd.current < 50) return true
           if (event.key === 'Enter' && !event.shiftKey) {
-            if (pending) return true
-            if (commands.length) { onCommand(choose()); return true }
+            if (pending || uploading) { event.preventDefault(); return true }
+            if (commands.length) { event.preventDefault(); onCommand(choose()); return true }
           }
           return false
         }} />
+      {uploading ? <span className="wb-hint" role="status">{t('workbench.uploadingPictures')}</span> : null}
       {shown ? <ImageLightbox id={shown} onClose={() => setShown(null)} /> : null}
       <PresetCommands open={active} items={commands} index={Math.min(matchIndex, Math.max(0, commands.length - 1))}
         anchor={inputRef} onPick={(preset: Preset) => onCommand(`/${preset.key}`)} />
@@ -133,7 +136,7 @@ export default function ChatComposer({
             disabled={pickerDisabled}
             onPick={onPickModel} />}
           {running ? <ComposerPrimitive.Cancel className="wb-send wb-send-stop" disabled={stopping || cancelRequested} aria-label={t('workbench.stop')}><StopIcon size={16} /></ComposerPrimitive.Cancel>
-            : <ComposerPrimitive.Send className="wb-send" disabled={(!current && !agent) || busy} aria-label={t('workbench.send')}><SendIcon size={16} /></ComposerPrimitive.Send>}
+            : <ComposerPrimitive.Send className="wb-send" disabled={(!current && !agent) || busy || uploading} aria-label={t('workbench.send')}><SendIcon size={16} /></ComposerPrimitive.Send>}
         </div>
       </div>
     </ComposerPrimitive.Root>

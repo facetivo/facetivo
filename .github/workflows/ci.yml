@@ -45,6 +45,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -52,7 +54,19 @@ jobs:
           cache: npm
 
       - run: npm ci
+      - name: Incremental format check
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: |
+          base="${PR_BASE:-$PUSH_BASE}"
+          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            base="$(git hash-object -w -t tree /dev/null)"
+          fi
+          FORMAT_BASE_REF="$base" npm run format:check
+      - run: npm run lint
       - run: npm run typecheck
+      - run: npm test
       - run: npm run build
 
   image:

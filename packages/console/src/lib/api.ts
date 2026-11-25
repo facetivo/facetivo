@@ -169,6 +169,7 @@ async function parsed<T>(response: Response): Promise<T> {
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const generation = readerGeneration
   const headers = new Headers(init.headers)
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
@@ -182,7 +183,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers,
     credentials: 'include',
   })
-  return parsed<T>(response)
+  const value = await parsed<T>(response)
+  if (path !== '/auth/config' && generation !== readerGeneration) throw new DOMException('The reader changed during this request.', 'AbortError')
+  return value
 }
 
 // What the metadata endpoint answers with: everything a page is except the words.
@@ -207,22 +210,33 @@ interface HeldBody {
 // response, the only thing a validator could answer for was the pair.
 const heldMeta = new Map<string, Held<{ document: DocumentWire; draft: DraftWire | null }>>()
 const heldText = new Map<string, { document: HeldBody; draft?: HeldBody }>()
+let readerGeneration = 0
+
+export function resetReaderCache(): void {
+  readerGeneration++
+  heldMeta.clear()
+  heldText.clear()
+}
 
 async function metadataOf(ref: string): Promise<{ document: DocumentWire; draft: DraftWire | null }> {
+  const generation = readerGeneration
   const path = `/documents/${encodeURIComponent(ref)}`
   const prior = heldMeta.get(ref)
   const headers = new Headers({ 'Accept-Language': acceptLanguage() })
   if (prior) headers.set('If-None-Match', prior.etag)
 
   const response = await fetch(`/api${path}`, { credentials: 'include', headers })
+  if (generation !== readerGeneration) throw new DOMException('The reader changed during this request.', 'AbortError')
   // The one thing this call does that a plain request cannot: 304 is not an error, it is the answer
   // "nothing changed", and the copy that came with the validator is what it means.
   if (response.status === 304 && prior) return prior.value
 
   const value = await parsed<{ document: DocumentWire; draft: DraftWire | null }>(response)
   const etag = response.headers.get('ETag')
-  if (etag) heldMeta.set(ref, { etag, value })
-  else heldMeta.delete(ref)
+  if (generation === readerGeneration) {
+    if (etag) heldMeta.set(ref, { etag, value })
+    else heldMeta.delete(ref)
+  }
   return value
 }
 
@@ -248,6 +262,7 @@ async function bodyOf(path: string, sha: string, prior: HeldBody | undefined): P
 }
 
 async function getDocument(ref: string): Promise<{ document: Document; draft: DocumentDraft | null }> {
+  const generation = readerGeneration
   const meta = await metadataOf(ref)
   const prior = heldText.get(ref)
   const path = `/documents/${encodeURIComponent(ref)}`
@@ -259,6 +274,7 @@ async function getDocument(ref: string): Promise<{ document: Document; draft: Do
     meta.draft ? bodyOf(`${path}/draft`, meta.draft.bodySha256, prior?.draft) : Promise.resolve(''),
   ])
 
+  if (generation !== readerGeneration) throw new DOMException('The reader changed during this request.', 'AbortError')
   heldText.set(ref, {
     document: { sha: meta.document.bodySha256, text: documentBody },
     draft: meta.draft ? { sha: meta.draft.bodySha256, text: draftBody } : undefined,
@@ -302,15 +318,13 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ identifier, password }),
     })
-    heldText.clear()
-    heldMeta.clear()
+    resetReaderCache()
     return signed
   },
 
   logout: async () => {
     await request<void>('/auth/logout', { method: 'POST' })
-    heldText.clear()
-    heldMeta.clear()
+    resetReaderCache()
   },
 
   changePassword: (currentPassword: string, newPassword: string) =>
@@ -388,6 +402,10 @@ export const api = {
   // Where this person may write one: their groups. Their own space is not a row anywhere, so it is
   // the page that draws it.
   presetSpaces: () => request<{ items: Group[] }>('/presets/spaces'),
+
+  getPreset: (id: string) => request<{ preset: Preset }>(`/presets/${encodeURIComponent(id)}`),
+  namedPreset: (key: string, home: string) =>
+    request<{ preset: Preset }>(`/presets/by-key/${encodeURIComponent(key)}${toQuery({ home })}`),
 
   createPreset: (payload: PresetPayload) =>
     request<{ preset: Preset }>('/presets', { method: 'POST', body: JSON.stringify(payload) }),
@@ -493,10 +511,10 @@ export const api = {
 
   // The semantic layer: what a table means rather than where it is. `suggest` asks the source
   // what columns it has, so a form starts filled in rather than typed from memory.
-  listDatasets: (query: { q?: string; dataSourceId?: string; page?: number; pageSize?: number }) =>
-    request<Paginated<Dataset>>(`/datasets${toQuery({ ...query })}`),
+  listDatasets: (query: { home?: string; group?: string; q?: string; dataSourceId?: string; page?: number; pageSize?: number }) =>
+    request<Paginated<Dataset>>(`/datasets${toQuery({ ...query, home: query.home ?? query.group, group: undefined })}`),
 
-  dataset: (id: string) => request<{ dataset: Dataset }>(`/datasets/${id}`),
+  dataset: (id: string, query?: { group?: string; management?: '1' }) => request<{ dataset: Dataset }>(`/datasets/${encodeURIComponent(id)}${toQuery(query)}`),
   // A join is allowed because the pair was declared related; these are that declaration.
   datasetRelations: (id: string) =>
     request<{ relations: DatasetRelation[] }>(`/datasets/${id}/relations`),
@@ -649,10 +667,11 @@ export const api = {
 
   // The values a column actually holds, which is what a filter's list is made of: a panel that
   // selects nothing but that column's distinct values.
-  listColumnValues: (slug: string, field: string) =>
+  listColumnValues: (slug: string, field: string, groupId = '') =>
     request<DatasetAnswer>('/panels/ask', {
       method: 'POST',
       body: JSON.stringify({
+        groupId,
         panel: {
           dataset: slug,
           question: {
@@ -726,8 +745,8 @@ export const api = {
   // question writes, and the display name each carries. The answer only carries keys.
   // What a panel's field list reads before it knows what to offer: the columns by the name a
   // question writes, what each may be used for, and the display name it carries.
-  datasetShape: (slug: string) =>
-    request<{ dataset: DatasetShape }>(`/datasets/${encodeURIComponent(slug)}/shape`),
+  datasetShape: (slug: string, query?: { group?: string }) =>
+    request<{ dataset: DatasetShape }>(`/datasets/${encodeURIComponent(slug)}/shape${toQuery(query)}`),
 
   // What a dataset form offers instead of asking somebody to type a table name: the schemas this
   // connection has, and the tables inside them.
@@ -1010,6 +1029,9 @@ export const api = {
   sharedConversation: (token: string) =>
     request<{ share: SharedConversation }>(`/shared/${token}`),
 
+  groupAccess: (id: string) =>
+    request<{ group: Group; canEnter: boolean; canEdit: boolean; canManage: boolean }>(`/groups/${encodeURIComponent(id)}/access`),
+
   groupMembers: (id: string, query?: { page?: number; pageSize?: number }) =>
     request<Paginated<GroupMember>>(`/groups/${id}/members${toQuery(query)}`),
 
@@ -1028,7 +1050,7 @@ export const api = {
   removeGroupMember: (id: string, userId: string) =>
     request<void>(`/groups/${id}/members/${userId}`, { method: 'DELETE' }),
 
-  listDashboards: (query?: { page?: number; pageSize?: number }) =>
+  listDashboards: (query?: { group?: string; page?: number; pageSize?: number }) =>
     request<Paginated<DashboardSummary>>(`/dashboards${toQuery(query)}`),
 
   dashboard: (id: string) =>
@@ -1036,8 +1058,8 @@ export const api = {
 
   // Where dashboards can be put. The page builds one tree from this and the list above. `total` is
   // what the tree would hold if it were not cut at the ceiling.
-  listFolders: () =>
-    request<{ items: DashboardFolder[]; total: number }>('/dashboard-folders'),
+  listFolders: (query?: { group?: string }) =>
+    request<{ items: DashboardFolder[]; total: number }>(`/dashboard-folders${toQuery(query)}`),
 
   createFolder: (payload: { name: string; parentId?: string | null; groupId?: string | null }) =>
     request<{ folder: DashboardFolder }>('/dashboard-folders', {

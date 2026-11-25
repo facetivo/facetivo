@@ -12,13 +12,15 @@ import type { DocumentNode } from '@console/types'
 export default function PagePicker({
   pages,
   loading,
-  onPick,
+  onPick, error, onRetry,
 }: {
   pages: DocumentNode[]
+  error?: unknown
+  onRetry?: () => void
   loading: boolean
   onPick: (slug: string) => void
 }) {
-  const { t } = useI18n()
+  const { t, errorText } = useI18n()
   const [query, setQuery] = useState('')
 
   const shown = useMemo(() => {
@@ -39,7 +41,8 @@ export default function PagePicker({
         />
       </label>
       {loading ? <p className="wb-pagepick-empty">{t('docs.loading')}</p> : null}
-      {!loading && pages.length === 0 ? (
+      {error ? <div role="alert">{errorText(error)}{onRetry ? <button type="button" onClick={onRetry}>{t('workbench.loadRetry')}</button> : null}</div> : null}
+      {!loading && !error && pages.length === 0 ? (
         <p className="wb-pagepick-empty">{t('docs.empty')}</p>
       ) : null}
       {!loading && pages.length > 0 ? (

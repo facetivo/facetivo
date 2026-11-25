@@ -1,0 +1,125 @@
+import { useState } from 'react'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { I18nProvider } from '@console/i18n'
+import ChartCard, { validateAnswer, type ChartChrome } from './ChartCard'
+import type { ChartPanel } from './spec'
+
+const mocks = vi.hoisted(() => ({
+  home: null as null | { homeKey: string }, ask: vi.fn(), shape: vi.fn(), object: vi.fn(),
+}))
+vi.mock('../state/space', () => ({ useSpaceOrNull: () => mocks.home }))
+vi.mock('@console/i18n', async (original) => ({ ...(await original<typeof import('@console/i18n')>()),
+  useI18n: () => ({ locale: 'en', t: (key: string) => key }),
+}))
+vi.mock('@console/lib/api', async (original) => ({ ...(await original<typeof import('@console/lib/api')>()),
+  api: { askPanel: mocks.ask, askStatement: mocks.ask, datasetShape: mocks.shape, storedObjectBody: mocks.object },
+}))
+vi.mock('./Chart', () => ({ default: ({ drawn }: { drawn: unknown }) => <pre data-testid="drawn">{JSON.stringify(drawn)}</pre> }))
+
+const data = { columns: ['amount', 'cost'], rows: [[5, 3]], rowCount: 1, truncated: false, elapsedMs: 2 }
+const inline: ChartPanel = { data, viz: { kind: 'table' } }
+const query: ChartPanel = { dataset: 'orders', question: { select: [{ key: 'amount', expr: { kind: 'column', name: 'amount' } }] }, viz: { kind: 'table' } }
+const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } })
+const wrap = (node: React.ReactNode, cache = client()) => <QueryClientProvider client={cache}><I18nProvider>{node}</I18nProvider></QueryClientProvider>
+
+beforeEach(() => {
+  mocks.home = null
+  mocks.ask.mockResolvedValue(data)
+  mocks.shape.mockResolvedValue({ dataset: { slug: 'orders', name: 'Orders', defaultLocale: 'en', columns: [], measures: [] } })
+  mocks.object.mockResolvedValue(data)
+})
+
+it('does not report chrome again after a parent update, preventing live wrapper loops', async () => {
+  const reports = vi.fn()
+  let renders = 0
+  function Host() {
+    const [chrome, setChrome] = useState<ChartChrome | null>(null)
+    renders++
+    if (renders > 12) throw new Error('chrome render loop')
+    return <><span data-testid="count">{chrome?.rowCount}</span><ChartCard panel={inline} onChrome={(next) => { reports(next); setChrome(next) }} /></>
+  }
+  render(wrap(<Host />))
+  await waitFor(() => expect(screen.getByTestId('count').textContent).toBe('1'))
+  expect(reports).toHaveBeenCalledTimes(1)
+  expect(renders).toBeLessThan(5)
+  expect(reports.mock.calls[0][0].canRefresh).toBe(false)
+})
+
+it('live query result wrapper updates do not cause repeated chrome reports', async () => {
+  mocks.home = { homeKey: '' }
+  let renders = 0
+  const reports = vi.fn()
+  function Host() {
+    const [chrome, setChrome] = useState<ChartChrome | null>(null)
+    if (++renders > 20) throw new Error('live chrome render loop')
+    return <><span data-testid="live-count">{chrome?.rowCount}</span><ChartCard panel={query} onChrome={(next) => { reports(next); setChrome(next) }} /></>
+  }
+  render(wrap(<Host />))
+  await waitFor(() => expect(screen.getByTestId('live-count').textContent).toBe('1'))
+  expect(reports.mock.calls.length).toBeLessThan(5)
+  expect(renders).toBeLessThan(12)
+})
+
+it('public shares without inline data show unavailable without live/shape/object requests or endless loading', () => {
+  render(wrap(<ChartCard panel={{ dataset: 'orders', objectId: 'snapshot', viz: { kind: 'table' } }} />))
+  expect(screen.queryByText('workbench.chartReading')).toBeNull()
+  expect(screen.getByText('workbench.chartUnavailable')).toBeTruthy()
+  expect(mocks.ask).not.toHaveBeenCalled()
+  expect(mocks.shape).not.toHaveBeenCalled()
+  expect(mocks.object).not.toHaveBeenCalled()
+})
+
+it('chart caches are isolated by space and execution and shape requests carry the same space', async () => {
+  mocks.home = { homeKey: 'first' }
+  const cache = client()
+  const view = render(wrap(<ChartCard panel={query} />, cache))
+  await waitFor(() => expect(mocks.ask).toHaveBeenCalledTimes(1))
+  expect(mocks.ask.mock.calls[0][2]).toBe('first')
+  expect(mocks.shape).toHaveBeenCalledWith('orders', { group: 'first' })
+  mocks.home = { homeKey: 'second' }
+  view.rerender(wrap(<ChartCard panel={query} />, cache))
+  await waitFor(() => expect(mocks.ask).toHaveBeenCalledTimes(2))
+  expect(mocks.ask.mock.calls[1][2]).toBe('second')
+  expect(cache.getQueryCache().findAll({ queryKey: ['chart'] })).toHaveLength(2)
+})
+
+it('only manual refreshKey changes trigger requests, not parent updates', async () => {
+  mocks.home = { homeKey: '' }
+  const cache = client()
+  const view = render(wrap(<ChartCard panel={query} refreshKey={0} />, cache))
+  await waitFor(() => expect(mocks.ask).toHaveBeenCalledTimes(1))
+  view.rerender(wrap(<ChartCard panel={{ ...query }} refreshKey={0} />, cache))
+  expect(mocks.ask).toHaveBeenCalledTimes(1)
+  view.rerender(wrap(<ChartCard panel={query} refreshKey={1} />, cache))
+  await waitFor(() => expect(mocks.ask).toHaveBeenCalledTimes(2))
+})
+
+it('scatter uses viz.x/y and reports missing axes accurately', async () => {
+  render(wrap(<ChartCard panel={{ data, viz: { kind: 'scatter', x: 'amount', y: 'cost' } }} />))
+  await waitFor(() => expect(screen.getByTestId('drawn').textContent).toContain('"points":[[5,3]]'))
+})
+
+it('pivot headers align with column-major cells and list multiple measures in order under each category', () => {
+  render(wrap(<ChartCard panel={{ data: { columns: ['region', 'channel', 'sales', 'cost'], rows: [['A', 'Web', 10, 3], ['A', 'App', 20, 7]] },
+    viz: { kind: 'pivot', x: 'region', split: 'channel', series: [{ key: 'sales', type: 'bar' }, { key: 'cost', type: 'bar' }] } }} />))
+  const rows = document.querySelectorAll('thead tr')
+  expect(rows[0].textContent).toBe('WebApp')
+  expect(rows[1].textContent).toBe('salescostsalescost')
+  expect(Array.from(document.querySelectorAll('tbody td')).map((one) => one.textContent)).toEqual(['10', '3', '20', '7'])
+})
+
+it('rejects invalid external answers before they enter the renderer', () => {
+  expect(() => validateAnswer({ ...data, rows: [null] })).toThrow()
+  expect(() => validateAnswer({ ...data, rows: [[5, {}]] })).toThrow()
+  expect(() => validateAnswer({ ...data, rows: [[5]] })).toThrow()
+  expect(() => validateAnswer({ ...data, elapsedMs: '2' })).toThrow()
+  expect(() => validateAnswer(data)).not.toThrow()
+})
+
+it('SQL does not carry external conditions ignored by the backend', async () => {
+  mocks.home = { homeKey: 'team' }
+  await act(async () => { render(wrap(<ChartCard panel={{ sql: 'select 1', viz: { kind: 'table' } }} />)) })
+  await waitFor(() => expect(mocks.ask).toHaveBeenCalledWith('select 1', 'team'))
+})

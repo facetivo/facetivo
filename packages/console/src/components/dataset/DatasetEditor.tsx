@@ -20,8 +20,8 @@ import type {
   DatasourceGrant,
 } from '@console/types'
 import Editor from '@monaco-editor/react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ColumnTable } from './ColumnTable'
 import { TableGrid } from './TableGrid'
 import { MeasureTable } from './MeasureTable'
@@ -118,16 +118,19 @@ export function DatasetEditor({
   const dark = document.documentElement.dataset.theme === 'dark'
   const { push } = useToast()
   const queryClient = useQueryClient()
+  const [tab, setTab] = useState<Tab>('source')
   // The groups this person may file into: their own membership, which is the same list the server
   // would check a write against.
-  const groupsQuery = useQuery({
-    queryKey: ['groups', 'mine'],
-    queryFn: () => api.listGroups({ mine: '1', pageSize: 100 }),
+  const groupsQuery = useInfiniteQuery({
+    queryKey: ['groups', 'mine', 'dataset-picker'],
+    queryFn: ({ pageParam }) => api.listGroups({ mine: '1', page: pageParam, pageSize: 100 }),
+    initialPageParam: 1,
+    getNextPageParam: (last) => last.page * last.pageSize < last.total ? last.page + 1 : undefined,
+    enabled: open && tab === 'source' && homeProp === undefined,
     staleTime: 60_000,
   })
-  const groups = groupsQuery.data?.items ?? []
+  const groups = groupsQuery.data?.pages.flatMap((page) => page.items) ?? []
 
-  const [tab, setTab] = useState<Tab>('source')
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
   const [dataSourceId, setDataSourceId] = useState('')
@@ -208,11 +211,17 @@ export function DatasetEditor({
   const [preview, setPreview] = useState<DatasetPreview | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewing, setPreviewing] = useState(false)
+  const savingRef = useRef(false)
+  const sessionRef = useRef(0)
+  const sourceReadRef = useRef(0)
+  const initializedRef = useRef<string | null>(null)
+  const savedDatasetRef = useRef<Dataset | null>(null)
 
   // A file fills this row: its columns and measures replace or merge with what is on screen, and
   // nothing is written until Save. Columns it does not mention stay, because a file about two
   // columns is not a statement that the other ten are gone.
   const applyFile = (file: DatasetFile, mode: MergeMode) => {
+    if (!canWrite || savingRef.current || reading) return
     const merged = mergeColumns(columns, file.dataset.columns, mode)
     setColumns(merged.columns.map((column) => withTimeKind({
       ...column, derived: Boolean(column.expression),
@@ -221,14 +230,22 @@ export function DatasetEditor({
     // the file did not make, and the one thing nobody expects an import to do.
     if (file.dataset.measures.length > 0) setMeasures(file.dataset.measures)
     // The rows are what a table dataset is; a file that carries none leaves what this one holds.
-    if ((file.dataset.kind === 'table' || kind === 'table') && file.dataset.rows) {
-      setRows(file.dataset.rows)
+    if ((dataset ? kind : file.dataset.kind) === 'table' && file.dataset.rows) {
+      const positions = new Map(file.dataset.columns.map((column, index) => [column.name, index]))
+      setRows(file.dataset.rows.map((row) => merged.columns.map((column) => {
+        const index = positions.get(column.name)
+        return index === undefined ? null : row[index] ?? null
+      })))
     }
     if (!description.trim()) setDescription(file.dataset.description)
     if (!dataset) {
       // Creating: the file also decides what kind of dataset this is, and its query.
       setKind(file.dataset.kind)
       setStatement(file.dataset.statement)
+      if (isLocale(file.dataset.defaultLocale)) {
+        setDefaultLocale(file.dataset.defaultLocale)
+        setContentLocale(file.dataset.defaultLocale)
+      }
       if (!name.trim()) setName(file.dataset.name)
     }
     const parts = [
@@ -248,31 +265,60 @@ export function DatasetEditor({
   // mean. One read fills the form, cached for the life of the dialog — a refetch would rewrite
   // the columns somebody is in the middle of editing.
   const detailQuery = useQuery({
-    queryKey: ['dataset', dataset?.id],
-    queryFn: () => api.dataset(dataset!.id),
+    queryKey: ['dataset', 'management', dataset?.id],
+    queryFn: () => api.dataset(dataset!.id, { management: '1' }),
     enabled: open && Boolean(dataset),
     staleTime: Number.POSITIVE_INFINITY,
   })
 
-  const userQuery = useQuery({
-    queryKey: ['users', 'grant-picker'],
-    queryFn: () => api.listUsers({ page: 1, pageSize: 100 }),
-    enabled: tab === 'access',
+  const pickingGrant = open && tab === 'access' && restricted && canWrite && grants.some((grant) => !grant.principalId)
+  const userQuery = useInfiniteQuery({
+    queryKey: ['users', 'dataset-grant-picker'],
+    queryFn: ({ pageParam }) => api.listUsers({ page: pageParam, pageSize: 100 }),
+    initialPageParam: 1,
+    getNextPageParam: (last) => last.page * last.pageSize < last.total ? last.page + 1 : undefined,
+    enabled: pickingGrant,
   })
-  const groupQuery = useQuery({
-    queryKey: ['groups', 'grant-picker'],
-    queryFn: () => api.listGroups({ page: 1, pageSize: 100 }),
-    enabled: tab === 'access',
+  const groupQuery = useInfiniteQuery({
+    queryKey: ['groups', 'dataset-grant-picker'],
+    queryFn: ({ pageParam }) => api.listGroups({ page: pageParam, pageSize: 100 }),
+    initialPageParam: 1,
+    getNextPageParam: (last) => last.page * last.pageSize < last.total ? last.page + 1 : undefined,
+    enabled: pickingGrant,
   })
+  const selectedGroupQuery = useQuery({
+    queryKey: ['group-access', group],
+    queryFn: () => api.groupAccess(group),
+    enabled: open && tab === 'source' && Boolean(group) && !groups.some((one) => one.id === group),
+    staleTime: 60_000,
+  })
+  const selectedGroupName = groups.find((one) => one.id === group)?.name ?? selectedGroupQuery.data?.group.name ?? group
 
   const grantQuery = useQuery({
     queryKey: ['dataset-grants', dataset?.id],
     queryFn: () => api.datasetGrants(dataset!.id),
-    enabled: Boolean(dataset) && restricted,
+    enabled: open && Boolean(dataset) && restricted,
   })
+  const formDisabled = !canWrite || saving || reading || Boolean(dataset && !detailQuery.data)
+  const accessDisabled = formDisabled || Boolean(dataset && restricted && !grantQuery.data)
+  const canSave = !formDisabled && !accessDisabled
+
+  useEffect(() => {
+    sessionRef.current += 1
+    sourceReadRef.current += 1
+    setReading(false)
+    setPreviewing(false)
+    setPreviewOpen(false)
+    initializedRef.current = null
+    savedDatasetRef.current = null
+  }, [open, dataset?.id])
 
   useEffect(() => {
     if (!open) return
+    const identity = dataset?.id ?? 'new'
+    if (initializedRef.current === identity || (dataset && !detailQuery.data)) return
+    initializedRef.current = identity
+    savedDatasetRef.current = null
     const full = detailQuery.data?.dataset ?? dataset
     setName(full?.name ?? '')
     setSlug(full?.slug ?? '')
@@ -309,10 +355,8 @@ export function DatasetEditor({
     setMeasureExpanded(null)
     setFields({})
     setError('')
-    setSaving(false)
-    // The connection list is read inside, not depended on: a refetch would otherwise reset the
-    // form somebody is halfway through filling in.
-  }, [open, dataset?.id, detailQuery.data])
+    // Initialize once per opening; background refreshes and save cache updates must not overwrite unsaved input.
+  }, [open, dataset, detailQuery.data, homeProp, locale, sources])
 
   useEffect(() => {
     if (!open || kind !== 'virtual' || editorLoaded) return
@@ -320,16 +364,16 @@ export function DatasetEditor({
   }, [open, kind, editorLoaded])
 
   useEffect(() => {
-    if (!grantQuery.data) return
+    if (!open || !grantQuery.data || grantsTouched) return
     setGrants(grantQuery.data.grants)
-  }, [grantQuery.data])
+  }, [open, dataset?.id, detailQuery.data, grantQuery.data, grantsTouched])
 
   const principals = useMemo(() => {
-    const users = (userQuery.data?.items ?? []).map((user) => ({
+    const users = (userQuery.data?.pages.flatMap((page) => page.items) ?? []).map((user) => ({
       key: `user:${user.id}`,
       label: user.name,
     }))
-    const groups = (groupQuery.data?.items ?? []).map((group) => ({
+    const groups = (groupQuery.data?.pages.flatMap((page) => page.items) ?? []).map((group) => ({
       key: `group:${group.id}`,
       label: group.name,
     }))
@@ -341,6 +385,7 @@ export function DatasetEditor({
   // Whatever makes a column a time — ticking it, reading it from the source — also decides how it is
   // stored, so the default encoding is recorded at that moment rather than left for the save to guess.
   const updateColumn = (index: number, patch: Partial<DatasetColumn>) => {
+    if (formDisabled || savingRef.current) return
     setColumns((current) =>
       current.map((column, at) => (at === index ? withTimeKind({ ...column, ...patch }) : column)),
     )
@@ -374,13 +419,15 @@ export function DatasetEditor({
   })()
 
   const updateMeasure = (index: number, patch: Partial<DatasetMeasure>) => {
+    if (formDisabled || savingRef.current) return
     setMeasures((current) =>
       current.map((measure, at) => (at === index ? { ...measure, ...patch } : measure)),
     )
   }
 
   const runPreview = async () => {
-    if (!canReadSource) return
+    if (!canReadSource || previewing || savingRef.current) return
+    const session = sessionRef.current
     press('dataset.preview')
     setPreviewing(true)
     setError('')
@@ -392,17 +439,19 @@ export function DatasetEditor({
         table: kind === 'physical' ? table : undefined,
         statement: kind === 'virtual' ? statement : undefined,
       })
+      if (session !== sessionRef.current) return
       setPreview(result)
       setPreviewOpen(true)
     } catch (err) {
-      setError(errorText(err))
+      if (session === sessionRef.current) setError(errorText(err))
     } finally {
-      setPreviewing(false)
+      if (session === sessionRef.current) setPreviewing(false)
     }
   }
 
   const readColumns = async () => {
-    if (!canReadSource) return
+    if (!canReadSource || formDisabled || savingRef.current) return
+    const request = ++sourceReadRef.current
     setReading(true)
     setError('')
     try {
@@ -413,6 +462,7 @@ export function DatasetEditor({
         table: kind === 'physical' ? table : undefined,
         statement: kind === 'virtual' ? statement : undefined,
       })
+      if (request !== sourceReadRef.current) return
       // Reading the source says what the table has; it does not say what the dataset means, and it
       // is not a rewrite: every column keeps its place, a calculated column is untouched (the
       // source cannot describe it), a column the source no longer returns stays where it was, and
@@ -421,20 +471,21 @@ export function DatasetEditor({
         .map((column) => withTimeKind({ ...column, derived: column.derived ?? Boolean(column.expression) })))
       push('info', t('datasets.readColumns'), t('datasets.readSchemaHint'))
     } catch (err) {
-      setError(errorText(err))
+      if (request === sourceReadRef.current) setError(errorText(err))
     } finally {
-      setReading(false)
+      if (request === sourceReadRef.current) setReading(false)
     }
   }
 
   // The chip is the picker: adding one puts an empty chip in the list with the choice inside it,
   // instead of asking for a choice in one place and showing its result in another.
   const addGrant = () => {
+    if (accessDisabled || savingRef.current) return
     setGrants((current) => [...current, { principalType: 'user', principalId: '', name: '' }])
   }
 
   const pickGrant = (index: number, key: string) => {
-    if (!key) return
+    if (!key || accessDisabled || savingRef.current) return
     const [type, id] = key.split(':')
     const name = principals.find((item) => item.key === key)?.label ?? id
     setGrants((current) => {
@@ -450,7 +501,8 @@ export function DatasetEditor({
   }
 
   const save = async () => {
-    if (!canWrite) return
+    if (!canSave || blocking || savingRef.current) return
+    savingRef.current = true
     setSaving(true)
     setFields({})
     setError('')
@@ -483,19 +535,17 @@ export function DatasetEditor({
     }
     try {
       press(dataset ? 'dataset.update' : 'dataset.create')
-      const saved = dataset
-        ? await api.updateDataset(dataset.id, { ...payload, expectedVersion: dataset.version })
+      const target = savedDatasetRef.current ?? detailQuery.data?.dataset ?? dataset
+      const saved = target
+        ? await api.updateDataset(target.id, { ...payload, expectedVersion: target.version })
         : await api.createDataset(payload)
+      savedDatasetRef.current = saved.dataset
+      queryClient.setQueryData(['dataset', 'management', saved.dataset.id], saved)
       if (restricted && grantsTouched) {
-        await api.setDatasetGrants(
-          saved.dataset.id,
-          grants.filter((grant) => grant.principalId),
-        )
+        const selected = grants.filter((grant) => grant.principalId)
+        await api.setDatasetGrants(saved.dataset.id, selected)
+        queryClient.setQueryData(['dataset-grants', saved.dataset.id], { grants: selected })
       }
-      // The detail read is cached for the life of the dialog, so a save has to replace it by hand:
-      // without this, reopening shows the columns from before the edit — a removed column comes
-      // back, and the only way to see it gone would be to reload the page.
-      queryClient.setQueryData(['dataset', saved.dataset.id], saved)
       push('success', dataset ? t('datasets.saved') : t('datasets.created'), saved.dataset.name)
       onSaved()
     } catch (err) {
@@ -510,6 +560,7 @@ export function DatasetEditor({
         setError(errorText(err))
       }
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
@@ -518,7 +569,8 @@ export function DatasetEditor({
     <>
       <Modal
         open={open}
-        onClose={onClose}
+        onClose={() => { if (!savingRef.current) onClose() }}
+        busy={saving}
         size="xl"
         title={dataset ? name || dataset.name : t('datasets.new')}
         description={
@@ -530,7 +582,7 @@ export function DatasetEditor({
           <>
             <span className="modal-note">{t('datasets.saveNotice')}</span>
             {dataset && canDelete ? (
-              <Button variant="ghost" className="btn-danger-text" onClick={() => onDelete(dataset)}>
+              <Button variant="ghost" className="btn-danger-text" disabled={saving} onClick={() => onDelete(dataset)}>
                 {t('common.delete')}
               </Button>
             ) : (
@@ -539,7 +591,7 @@ export function DatasetEditor({
             <Button variant="ghost" onClick={onClose} disabled={saving}>
               {t('common.cancel')}
             </Button>
-            <Button variant="primary" loading={saving} disabled={!canWrite || blocking} onClick={() => save()}>
+            <Button variant="primary" loading={saving} disabled={!canSave || blocking} onClick={() => save()}>
               {dataset ? t('common.saveChanges') : t('datasets.new')}
             </Button>
           </>
@@ -570,10 +622,11 @@ export function DatasetEditor({
               <DatasetImportSection
                 target={dataset ? { name: dataset.name, slug: dataset.slug } : null}
                 onApply={applyFile}
+                disabled={formDisabled}
               />
               <div className="form-row">
                 <Field label={t('datasets.name')} htmlFor="dataset-name" error={fields.name}>
-                  <Input
+                  <Input disabled={formDisabled}
                     id="dataset-name"
                     value={name}
                     invalid={Boolean(fields.name)}
@@ -587,7 +640,7 @@ export function DatasetEditor({
                   hint={t('datasets.slugHint')}
                   error={fields.slug}
                 >
-                  <Input
+                  <Input disabled={formDisabled}
                     id="dataset-slug"
                     value={slug}
                     invalid={Boolean(fields.slug)}
@@ -603,18 +656,27 @@ export function DatasetEditor({
                     picker here would be a second, quieter answer to the same question. */}
                 <Field label={t('datasets.group')} htmlFor="dataset-group" hint={t('datasets.groupHint')}>
                   {homeProp === undefined ? (
-                    <Combobox
+                    <Combobox disabled={formDisabled} key={formDisabled ? 'disabled' : 'editable'}
                       id="dataset-group"
                       value={group}
                       onChange={setGroup}
                       options={[
                         { value: '', label: t('datasets.groupNone') },
+                        ...(group && !groups.some((one) => one.id === group)
+                          ? [{ value: group, label: selectedGroupName }] : []),
                         ...groups.map((one) => ({ value: one.id, label: one.name })),
                       ]}
                     />
                   ) : (
-                    <p>{groups.find((one) => one.id === group)?.name ?? t('datasets.groupOwn')}</p>
+                    <p>{group ? selectedGroupName : t('datasets.groupOwn')}</p>
                   )}
+                  {homeProp === undefined && groupsQuery.hasNextPage ? (
+                    <Button variant="ghost" size="sm" disabled={formDisabled}
+                      loading={groupsQuery.isFetchingNextPage} onClick={() => void groupsQuery.fetchNextPage()}>
+                      {t('common.loadMore')}
+                    </Button>
+                  ) : null}
+                  {groupsQuery.error ? <p className="field-error" role="alert">{errorText(groupsQuery.error)}</p> : null}
                 </Field>
               </div>
 
@@ -624,7 +686,7 @@ export function DatasetEditor({
                     row keeps its shape as the choice changes, instead of a field vanishing under the
                     pointer and everything after it moving up. */}
                 <Field label={t('datasets.kind')} htmlFor="dataset-kind" error={fields.kind}>
-                  <Select
+                  <Select disabled={formDisabled}
                     id="dataset-kind"
                     value={kind}
                     onChange={(event) => setKind(event.target.value as DatasetKind)}
@@ -644,7 +706,7 @@ export function DatasetEditor({
                       <option value="">{t('datasets.rowsInPlatform')}</option>
                     </Select>
                   ) : (
-                    <Select
+                    <Select disabled={formDisabled}
                       id="dataset-source"
                       value={dataSourceId}
                       invalid={Boolean(fields.dataSourceId)}
@@ -668,7 +730,7 @@ export function DatasetEditor({
                 <div className="form-row">
                   <Field label={t('datasets.schema')} htmlFor="dataset-schema" error={fields.schema}>
                     {schemas.length ? (
-                      <Select
+                      <Select disabled={formDisabled}
                         id="dataset-schema"
                         value={schema}
                         invalid={Boolean(fields.schema)}
@@ -697,7 +759,7 @@ export function DatasetEditor({
                         ))}
                       </Select>
                     ) : (
-                      <Input
+                      <Input disabled={formDisabled}
                         id="dataset-schema"
                         value={schema}
                         placeholder="public"
@@ -709,7 +771,7 @@ export function DatasetEditor({
                   </Field>
                   <Field label={t('datasets.table')} htmlFor="dataset-table" error={fields.table}>
                     {tablesInSchema.length ? (
-                      <Combobox
+                      <Combobox disabled={formDisabled} key={formDisabled ? 'disabled' : 'editable'}
                         id="dataset-table"
                         value={table}
                         invalid={Boolean(fields.table)}
@@ -732,7 +794,7 @@ export function DatasetEditor({
                         ]}
                       />
                     ) : (
-                      <Input
+                      <Input disabled={formDisabled}
                         id="dataset-table"
                         value={table}
                         invalid={Boolean(fields.table)}
@@ -750,12 +812,12 @@ export function DatasetEditor({
                   rows={rows}
                   onChange={setRows}
                   onColumns={setColumns}
-                  disabled={!canWrite}
+                  disabled={formDisabled}
                 />
               ) : (
                 <div className="dataset-fields">
                   <span className="settings-label">{t('datasets.description')}</span>
-                  <textarea
+                  <textarea disabled={formDisabled}
                     id="dataset-description"
                     className="text-area"
                     value={description}
@@ -773,6 +835,7 @@ export function DatasetEditor({
                         value={statement}
                         onChange={(value) => setStatement(value ?? '')}
                         options={{
+                          readOnly: formDisabled,
                           minimap: { enabled: false },
                           lineNumbers: 'on',
                           // Two digits are enough for a dataset query, and the default five leaves a
@@ -813,7 +876,7 @@ export function DatasetEditor({
                   htmlFor="dataset-timeout"
                   error={fields.queryTimeoutSeconds}
                 >
-                  <Input
+                  <Input disabled={formDisabled}
                     id="dataset-timeout"
                     inputMode="numeric"
                     value={queryTimeout}
@@ -828,7 +891,7 @@ export function DatasetEditor({
                   htmlFor="dataset-ttl"
                   error={fields.answerTtlSeconds}
                 >
-                  <Input
+                  <Input disabled={formDisabled}
                     id="dataset-ttl"
                     inputMode="numeric"
                     value={answerTtl}
@@ -843,7 +906,7 @@ export function DatasetEditor({
                   htmlFor="dataset-refresh"
                   error={fields.refreshSeconds}
                 >
-                  <Input
+                  <Input disabled={formDisabled}
                     id="dataset-refresh"
                     inputMode="numeric"
                     value={refresh}
@@ -864,7 +927,7 @@ export function DatasetEditor({
                     variant="primary"
                     size="sm"
                     loading={previewing}
-                    disabled={!canReadSource}
+                    disabled={!canReadSource || saving || Boolean(dataset && !detailQuery.data)}
                     onClick={runPreview}
                   >
                     {previewing ? t('datasets.previewing') : t('datasets.previewRun')}
@@ -883,7 +946,7 @@ export function DatasetEditor({
                   hint={t('datasets.defaultLanguageHint')}
                   error={fields.defaultLocale}
                 >
-                  <Select
+                  <Select disabled={formDisabled}
                     id="dataset-locale"
                     value={defaultLocale}
                     invalid={Boolean(fields.defaultLocale)}
@@ -911,6 +974,7 @@ export function DatasetEditor({
             <ColumnTable
               hint={kind === 'table' ? t('datasets.columnsFromFile') : undefined}
               columns={columns}
+              disabled={formDisabled}
               expanded={expanded}
               reading={reading}
               canReadSource={canReadSource}
@@ -951,6 +1015,7 @@ export function DatasetEditor({
           {tab === 'measures' ? (
             <MeasureTable
               measures={measures}
+              disabled={formDisabled}
               expanded={measureExpanded}
               contentLocale={contentLocale}
               defaultLocale={defaultLocale}
@@ -971,7 +1036,7 @@ export function DatasetEditor({
 
           {tab === 'relations' ? (
             dataset ? (
-              <DatasetRelations datasetID={dataset.id} canWrite={canWrite} />
+              <DatasetRelations key={formDisabled ? 'readonly' : 'editable'} datasetID={dataset.id} canWrite={!formDisabled} />
             ) : (
               <p className="dataset-relations-note">{t('datasets.relationsNeedSaved')}</p>
             )
@@ -984,7 +1049,7 @@ export function DatasetEditor({
               <div className="settings-row">
                 <span className="settings-label">{t('datasets.openToJoin')}</span>
                 <span className="settings-control">
-                  <Toggle
+                  <Toggle disabled={accessDisabled}
                     checked={openToJoin}
                     onChange={setOpenToJoin}
                     label={t('datasets.openToJoin')}
@@ -994,7 +1059,7 @@ export function DatasetEditor({
               <div className="settings-row">
                 <span className="settings-label">{t('datasets.access')}</span>
                 <span className="settings-control">
-                  <Toggle
+                  <Toggle disabled={accessDisabled}
                     checked={restricted}
                     onChange={(next) => {
                       setRestricted(next)
@@ -1014,24 +1079,21 @@ export function DatasetEditor({
                       {grant.principalId ? (
                         grant.name || grant.principalId
                       ) : (
-                        <select
+                        <Combobox
+                          key={accessDisabled ? 'disabled' : 'editable'}
                           className="chip-select"
                           value=""
-                          autoFocus
+                          disabled={accessDisabled}
+                          placeholder={t('datasets.pickPerson')}
                           aria-label={t('datasets.addPerson')}
-                          onChange={(event) => pickGrant(index, event.target.value)}
-                        >
-                          <option value="">{t('datasets.pickPerson')}</option>
-                          {principals.map((item) => (
-                            <option key={item.key} value={item.key}>
-                              {item.label}
-                            </option>
-                          ))}
-                        </select>
+                          onChange={(key) => pickGrant(index, key)}
+                          options={principals.map((item) => ({ value: item.key, label: item.label }))}
+                        />
                       )}
                       <button
                         type="button"
                         className="chip-remove"
+                        disabled={accessDisabled}
                         aria-label={t('datasets.remove')}
                         onClick={() => {
                           setGrants((current) => current.filter((_, at) => at !== index))
@@ -1042,15 +1104,30 @@ export function DatasetEditor({
                       </button>
                     </span>
                   ))}
-                  <IconButton label={t('datasets.addPerson')} onClick={addGrant}>
+                  <IconButton label={t('datasets.addPerson')} onClick={addGrant} disabled={accessDisabled}>
                     <PlusIcon size={14} />
                   </IconButton>
+                  {pickingGrant && (userQuery.hasNextPage || groupQuery.hasNextPage) ? (
+                    <Button variant="ghost" size="sm" disabled={accessDisabled}
+                      loading={userQuery.isFetchingNextPage || groupQuery.isFetchingNextPage}
+                      onClick={() => {
+                        if (userQuery.hasNextPage) void userQuery.fetchNextPage()
+                        if (groupQuery.hasNextPage) void groupQuery.fetchNextPage()
+                      }}>
+                      {t('common.loadMore')}
+                    </Button>
+                  ) : null}
+                  {pickingGrant && (userQuery.error || groupQuery.error) ? (
+                    <p className="field-error" role="alert">{errorText(userQuery.error ?? groupQuery.error)}</p>
+                  ) : null}
+                  {grantQuery.error ? <p className="field-error" role="alert">{errorText(grantQuery.error)}</p> : null}
                 </div>
               ) : null}
             </div>
           ) : null}
 
-          {error ? <p className="form-error">{error}</p> : null}
+          {detailQuery.error ? <p className="form-error" role="alert">{errorText(detailQuery.error)}</p> : null}
+          {error ? <p className="form-error" role="alert">{error}</p> : null}
         </div>
       </Modal>
 

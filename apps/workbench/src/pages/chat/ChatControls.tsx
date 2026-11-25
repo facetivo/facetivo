@@ -48,7 +48,7 @@ export function AgentPicker({ agents, current, disabled, onPick }: {
       <ChevronDownIcon size={14} />
     </button>
     {open && anchor ? createPortal(<>
-      <div className="wb-popover-scrim" onClick={() => setOpen(false)} />
+      <button type="button" className="wb-popover-scrim" aria-label={t('common.close')} onClick={() => setOpen(false)} />
       <div className="wb-popover" style={anchor} role="dialog" aria-label={t('workbench.agent')}>
         <div className="wb-popover-group">
           <button type="button" className="wb-popover-row" disabled={disabled}
@@ -117,7 +117,7 @@ export function ModelPicker({ choices, current, fallbackLabel, contextWindow, ef
       <ChevronDownIcon size={14} />
     </button>
     {open && anchor ? createPortal(<>
-      <div className="wb-popover-scrim" onClick={() => setOpen(false)} />
+      <button type="button" className="wb-popover-scrim" aria-label={t('common.close')} onClick={() => setOpen(false)} />
       <div className="wb-popover" style={anchor} role="dialog" aria-label={t('workbench.model')}>
         {[...groups].map(([id, items]) => <div className="wb-popover-group" key={id}>
           <div className="wb-popover-group-label">{items[0].providerName}</div>

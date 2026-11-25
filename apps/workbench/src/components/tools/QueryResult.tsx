@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useI18n } from '@console/i18n'
 import { DownloadIcon } from '@console/components/icons'
 import { Modal } from '@console/components/ui'
 import { downloadCsv } from './csv'
@@ -29,6 +30,7 @@ export function QueryRequest({ input }: { input: Record<string, unknown> }) {
  * whether the reader stopped at its cap.
  */
 export function QueryResponse({ result }: { result: Record<string, unknown> }) {
+  const { t } = useI18n()
   const body = object(result.result) // dataset_ask wraps its answer; a plain QueryResult does not
   const answer = 'columns' in result ? result : body
   const columns = list(answer.columns).filter((one): one is string => typeof one === 'string')
@@ -48,8 +50,8 @@ export function QueryResponse({ result }: { result: Record<string, unknown> }) {
       <div className="tool-table-head">
         <span className="tool-table-source">{source ?? ''}</span>
         {truncated ? (
-          <span className="tool-table-more" title="more rows than shown">
-            truncated
+          <span className="tool-table-more" title={t('tools.truncatedHint')}>
+            {t('tools.truncated')}
           </span>
         ) : null}
         {/* An ask was made either way: a cached answer still went through the dataset and came back,
@@ -60,8 +62,8 @@ export function QueryResponse({ result }: { result: Record<string, unknown> }) {
             type="button"
             className="tool-table-icon"
             onClick={() => downloadCsv(source ?? 'result', columns, rows)}
-            aria-label="Download these rows as CSV"
-            title="Download these rows as CSV"
+            aria-label={t('tools.downloadCsv')}
+            title={t('tools.downloadCsv')}
           >
             <DownloadIcon size={12} />
           </button>
@@ -109,7 +111,7 @@ export function QueryResponse({ result }: { result: Record<string, unknown> }) {
       <Modal
         open={statement}
         onClose={() => setStatement(false)}
-        title="SQL as executed"
+        title={t('tools.executedSql')}
         description={source}
         size="lg"
       >

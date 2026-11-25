@@ -1,7 +1,7 @@
 import { ArrowUpRightIcon } from '@console/components/icons'
 import Markdown from '../Markdown'
-import ScriptedDocument from '../documents/ScriptedDocument'
-import { useTheme } from '@console/state/theme'
+import HtmlDocument from '../documents/HtmlDocument'
+import { useI18n } from '@console/i18n'
 import { Chip, Note, count, list, object, text } from './shared'
 
 const PREVIEW_LINES = 12
@@ -29,7 +29,7 @@ export function DocumentView({
   const format = text(page.format)
   const body = text(page.body) ?? text(page.content) ?? text(page.markdown)
   const documentId = text(artifact.documentId) ?? text(page.documentId)
-  const { choice: theme } = useTheme()
+  const { t } = useI18n()
 
   if (!title && !slug && !body) return null
 
@@ -37,19 +37,18 @@ export function DocumentView({
     <div className="tool-doc">
       <div className="tool-doc-head">
         <span className="tool-doc-title">{title ?? slug}</span>
-        {format === 'html' ? <Chip>runs scripts</Chip> : null}
+        {format === 'html' ? <Chip>{t('tools.staticPreview')}</Chip> : null}
         {onOpen && documentId ? (
           <button type="button" className="tool-link" onClick={() => onOpen(documentId)}>
             <ArrowUpRightIcon size={12} />
-            Open
+            {t('workbench.openAsPage')}
           </button>
         ) : null}
       </div>
-      {/* Read the way the page will be read: markdown set as markdown, an html page drawn in the same
-          sandboxed frame the document page uses — a preview of the page, not of its source. */}
+      {/* Tool results show only static previews; the document page handles permission to run. */}
       {body && format === 'html' ? (
         <div className="tool-doc-body tool-doc-frame">
-          <ScriptedDocument text={body} title={title ?? slug ?? 'page'} theme={theme} />
+          <HtmlDocument text={body} />
         </div>
       ) : body ? (
         <div className="tool-doc-body">
@@ -68,21 +67,22 @@ export function DocumentListView({
   result: Record<string, unknown>
   onOpen?: (documentId: string) => void
 }) {
+  const { t } = useI18n()
   const pages = list(result.pages).map(object)
   if (pages.length === 0) return null
   return (
     <div className="tool-doclist">
       {pages.map((page) => {
         const id = text(page.documentId)
-        const title = text(page.title) ?? text(page.slug) ?? 'untitled'
+        const title = text(page.title) ?? text(page.slug) ?? t('docs.untitled')
         return (
           <div className="tool-doclist-row" key={id ?? title}>
             <span className="tool-doclist-title">{title}</span>
-            {text(page.inside) ? <span className="tool-note">inside {text(page.inside)}</span> : null}
+            {text(page.inside) ? <span className="tool-note">{t('tools.inside', { name: text(page.inside)! })}</span> : null}
             {onOpen && id ? (
               <button type="button" className="tool-link" onClick={() => onOpen(id)}>
                 <ArrowUpRightIcon size={12} />
-                Open
+                {t('workbench.openAsPage')}
               </button>
             ) : null}
           </div>
@@ -100,15 +100,16 @@ export function DashboardView({
   result: Record<string, unknown>
   onOpen?: (dashboardId: string) => void
 }) {
+  const { t } = useI18n()
   const many = list(result.dashboards).map(object)
   if (many.length > 0) {
     return (
       <div className="tool-doclist">
         {many.map((one, index) => (
           <div className="tool-doclist-row" key={text(one.dashboardId) ?? index}>
-            <span className="tool-doclist-title">{text(one.name) ?? text(one.dashboardId) ?? 'dashboard'}</span>
+            <span className="tool-doclist-title">{text(one.name) ?? text(one.dashboardId) ?? t('dashboards.untitled')}</span>
             {count(one.panelCount) === undefined ? null : (
-              <span className="tool-chip">{count(one.panelCount)} panels</span>
+              <span className="tool-chip">{t('dashboards.panelCount', { count: count(one.panelCount)! })}</span>
             )}
           </div>
         ))}
@@ -128,12 +129,12 @@ export function DashboardView({
   return (
     <div className="tool-dashboard">
       <div className="tool-doc-head">
-        <span className="tool-doc-title">{name ?? 'dashboard'}</span>
-        <Chip>{panelCount === undefined ? undefined : `${panelCount} panels`}</Chip>
+        <span className="tool-doc-title">{name ?? t('dashboards.untitled')}</span>
+        <Chip>{panelCount === undefined ? undefined : t('dashboards.panelCount', { count: panelCount })}</Chip>
         {onOpen && id ? (
           <button type="button" className="tool-link" onClick={() => onOpen(id)}>
             <ArrowUpRightIcon size={12} />
-            Open
+            {t('workbench.openAsPage')}
           </button>
         ) : null}
       </div>
@@ -142,7 +143,7 @@ export function DashboardView({
         <div className="tool-doclist">
           {panels.map((panel, index) => (
             <div className="tool-doclist-row" key={text(panel.panelId) ?? index}>
-              <span className="tool-doclist-title">{text(panel.title) ?? text(panel.dataset) ?? 'panel'}</span>
+              <span className="tool-doclist-title">{text(panel.title) ?? text(panel.dataset) ?? t('dashboards.untitledPanel')}</span>
               <Chip>{text(panel.viz)}</Chip>
             </div>
           ))}

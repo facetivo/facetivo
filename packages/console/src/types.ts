@@ -995,6 +995,8 @@ export interface Dataset {
   /** How it reached the reader: granted to them as themselves, or to a group they are in. */
   grantedToMe?: boolean
   grantedToGroup?: boolean
+  canQuery?: boolean
+  provenance?: { groupName: string; owned: boolean }
   kind: DatasetKind
   schema: string
   table: string

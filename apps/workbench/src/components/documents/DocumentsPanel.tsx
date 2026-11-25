@@ -23,6 +23,8 @@ interface Props {
   /** How many top-level pages this home has, loaded or not. */
   total: number
   loading: boolean
+  error?: string
+  onRetry?: () => void
   /** Another page of branches is on its way. */
   fetching: boolean
   hasMore: boolean
@@ -31,9 +33,15 @@ interface Props {
   /** Every group the reader is in, including this one: a page moves between homes, and the dialog
    *  that asks has to name them all. */
   groups: { id: string; name: string }[]
+  groupsLoading?: boolean
+  groupsError?: string
+  hasMoreGroups?: boolean
+  onLoadMoreGroups?: () => void
+  onRetryGroups?: () => void
   /** Who is looking. Taking a page out of a group is its owner's decision, and the tree offers it
    *  to nobody else. */
   viewerId: string | null
+  creating?: boolean
   onSelect: (slug: string) => void
   onNew: (parentId: string | null, format: DocumentFormat) => void
   onMove: (slug: string, parentId: string | null, beforeId: string | null) => void
@@ -58,19 +66,27 @@ export default function DocumentsPanel({
   items,
   total,
   loading,
+  error,
+  onRetry,
   fetching,
   hasMore,
   onLoadMore,
   activeId,
   groups,
+  groupsLoading = false,
+  groupsError,
+  hasMoreGroups = false,
+  onLoadMoreGroups,
+  onRetryGroups,
   viewerId,
+  creating = false,
   onSelect,
   onNew,
   onMove,
   onMoveHome,
   onDelete,
 }: Props) {
-  const { t } = useI18n()
+  const { t, errorText } = useI18n()
   const [closed, setClosed] = useState<Set<string>>(new Set())
   // The node being dragged is in a ref as well as in state: the state paints the row, but the drop
   // handler runs in the same burst as the start of the gesture and cannot wait for a render.
@@ -102,6 +118,8 @@ export default function DocumentsPanel({
   // Which home the page would land in: nil is the reader's own tree.
   const [target, setTarget] = useState<{ id: string; name: string } | null>(null)
   const [movingBusy, setMovingBusy] = useState(false)
+  const [moveError, setMoveError] = useState('')
+  const [deleteError, setDeleteError] = useState('')
 
   const byID = useMemo(() => {
     const map = new Map<string, DocumentNode>()
@@ -181,11 +199,13 @@ export default function DocumentsPanel({
   const newMenu = (parentId: string | null) => [
     {
       label: t('docs.newMarkdown'),
+      disabled: creating,
       icon: <PlusIcon size={13} />,
       onSelect: () => onNew(parentId, 'markdown'),
     },
     {
       label: t('docs.newHtml'),
+      disabled: creating,
       icon: <PlusIcon size={13} />,
       onSelect: () => onNew(parentId, 'html'),
     },
@@ -198,8 +218,9 @@ export default function DocumentsPanel({
   // different answer to "who reads it". Whoever drops a row by accident has dragged a page into a
   // folder; publishing a branch by accident is not a mistake a tree should make possible.
   const openMove = (node: DocumentNode) => {
-    const from = node.groupId === null ? null : (groups.find((one) => one.id === node.groupId) ?? null)
+    const from = node.groupId === null ? null : (groups.find((one) => one.id === node.groupId) ?? { id: node.groupId, name: node.groupId })
     setTarget(node.groupId === null ? (groups[0] ?? null) : null)
+    setMoveError('')
     setMoving({ node, from, inside: countInside(node) })
   }
 
@@ -208,7 +229,7 @@ export default function DocumentsPanel({
     // decision — the server refuses it from a member, and the tree does not offer it. A page with
     // nowhere to go (no groups at all, and already personal) has nothing to offer either.
     if (node.groupId !== null && node.ownerId !== viewerId) return []
-    if (node.groupId === null && groups.length === 0) return []
+    if (node.groupId === null && groups.length === 0 && !groupsLoading && !groupsError) return []
     return [
       {
         label: t('docs.move'),
@@ -249,6 +270,8 @@ export default function DocumentsPanel({
               dragging?.id === node.id ? ' wb-row-dragging' : ''
             }${mark ? ` wb-row-drop-${mark}` : ''}`}
             style={{ paddingLeft: depth * 13 }}
+            role="group"
+            aria-label={node.title || t('docs.untitled')}
             draggable
             onDragStart={(event) => {
               event.dataTransfer.effectAllowed = 'move'
@@ -347,7 +370,7 @@ export default function DocumentsPanel({
                         label: t('docs.delete'),
                         icon: <TrashIcon size={13} />,
                         tone: 'danger' as const,
-                        onSelect: () => setDeleting({ node, inside: countInside(node) }),
+                        onSelect: () => { setDeleteError(''); setDeleting({ node, inside: countInside(node) }) },
                       },
                     ]
                   : []),
@@ -389,7 +412,8 @@ export default function DocumentsPanel({
         : null}
       <div className="wb-pane-scroll">
         {loading ? <p className="wb-pane-empty">{t('docs.loading')}</p> : null}
-        {!loading && items.length === 0 ? (
+        {error ? <p role="alert" className="wb-pane-empty">{error} <Button onClick={onRetry}>{t('docs.reload')}</Button></p> : null}
+        {!loading && !error && items.length === 0 ? (
           <p className="wb-pane-empty">{t('docs.empty')}</p>
         ) : null}
         {!loading ? (
@@ -401,12 +425,12 @@ export default function DocumentsPanel({
       </div>
       <Modal
         open={moving !== null}
-        onClose={() => setMoving(null)}
+        onClose={() => { if (!movingBusy) setMoving(null) }}
         size="sm"
         title={t('docs.moveTitle')}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setMoving(null)}>
+            <Button variant="secondary" disabled={movingBusy} onClick={() => setMoving(null)}>
               {t('common.cancel')}
             </Button>
             <Button
@@ -414,10 +438,12 @@ export default function DocumentsPanel({
               disabled={moving !== null && (target?.id ?? null) === (moving.node.groupId ?? null)}
               onClick={() => {
                 const ask = moving
-                if (!ask) return
+                if (!ask || movingBusy) return
+                setMoveError('')
                 setMovingBusy(true)
                 void onMoveHome(ask.node.id, target?.id ?? null)
                   .then(() => setMoving(null))
+                  .catch((failure) => setMoveError(errorText(failure)))
                   .finally(() => setMovingBusy(false))
               }}
             >
@@ -441,6 +467,7 @@ export default function DocumentsPanel({
                     key={home.id ?? 'mine'}
                     type="button"
                     role="radio"
+                    disabled={movingBusy}
                     aria-checked={chosen}
                     className="doc-move-home"
                     data-chosen={chosen || undefined}
@@ -455,19 +482,23 @@ export default function DocumentsPanel({
                 )
               })}
             </div>
+            {groupsLoading ? <p role="status">{t('docs.loading')}</p> : null}
+            {groupsError ? <p role="alert">{groupsError} <Button onClick={onRetryGroups}>{t('docs.reload')}</Button></p> : null}
+            {hasMoreGroups ? <Button disabled={groupsLoading || movingBusy} onClick={onLoadMoreGroups}>{t('common.loadMore')}</Button> : null}
             <p className="doc-delete-text">{moveText(moving)}</p>
+            {moveError ? <p role="alert">{moveError}</p> : null}
           </>
         ) : null}
       </Modal>
 
       <Modal
         open={deleting !== null}
-        onClose={() => setDeleting(null)}
+        onClose={() => { if (!removing) setDeleting(null) }}
         size="sm"
         title={t('docs.deleteTitle')}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setDeleting(null)}>
+            <Button variant="secondary" disabled={removing} onClick={() => setDeleting(null)}>
               {t('common.cancel')}
             </Button>
             <Button
@@ -475,12 +506,13 @@ export default function DocumentsPanel({
               loading={removing}
               onClick={() => {
                 const target = deleting
-                if (!target) return
+                if (!target || removing) return
+                setDeleteError('')
                 setRemoving(true)
-                void onDelete(target.node).finally(() => {
-                  setRemoving(false)
-                  setDeleting(null)
-                })
+                void onDelete(target.node)
+                  .then(() => setDeleting(null))
+                  .catch((failure) => setDeleteError(errorText(failure)))
+                  .finally(() => setRemoving(false))
               }}
             >
               {t('docs.deleteConfirm')}
@@ -496,6 +528,7 @@ export default function DocumentsPanel({
             })}
           </p>
         ) : null}
+        {deleteError ? <p role="alert">{deleteError}</p> : null}
       </Modal>
     </>
   )

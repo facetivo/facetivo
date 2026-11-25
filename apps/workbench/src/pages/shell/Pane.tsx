@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode, Ref } from 'react'
 import { useBeforeUnload, useBlocker, useLocation, useNavigate } from 'react-router-dom'
 import type { NavigateOptions } from 'react-router-dom'
-import { MenuIcon, PanelLeftIcon } from '@console/components/icons'
+import { PanelLeftIcon } from '@console/components/icons'
+import { Button, Modal } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useShell } from './Shell'
 
@@ -68,17 +69,8 @@ export function PageHead({ toggle, slotRef, action, children }: {
   action?: ReactNode
   children?: ReactNode
 }) {
-  const { phone, openDrawer } = useShell()
-  const { t } = useI18n()
   return (
     <div className="wb-main-head">
-      {/* On a phone the sidebar is a drawer; this is its handle. Everything it used to hold —
-          sections, spaces, language, light, sign-out — is still in there, one tap away. */}
-      {phone ? (
-        <button type="button" className="wb-pane-switch" aria-label={t('nav.openSidebar')} title={t('nav.openSidebar')} onClick={openDrawer}>
-          <MenuIcon size={17} />
-        </button>
-      ) : null}
       {toggle}
       <div className="wb-main-slot" ref={slotRef}>{children}</div>
       {action}
@@ -100,6 +92,8 @@ export interface WorkPaneProps {
   /** What the page does to the whole of itself: saving, settings, the rest of it. */
   action?: ReactNode
   children: ReactNode
+  auxiliary?: ReactNode
+  expanded?: boolean
 }
 
 export function paneVisibility(phone: boolean, detailSelected: boolean, open: boolean) {
@@ -112,37 +106,46 @@ export function paneVisibility(phone: boolean, detailSelected: boolean, open: bo
 
 export function WorkPane({
   label, listHref, detailSelected: selected, onShowList, className,
-  open, onOpenChange, panel, head, headSlot, action, children,
+  open, onOpenChange, panel, head, headSlot, action, children, auxiliary, expanded = false,
 }: WorkPaneProps) {
   const { phone } = useShell()
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const panelId = useId()
+  const mainRef = useRef<HTMLElement>(null)
   const panelRef = useRef<HTMLElement>(null)
   const detailRef = useRef<HTMLDivElement>(null)
-  const detailSelected = selected ?? pathname !== listHref
-  const visible = paneVisibility(phone, detailSelected, open)
+  const [width, setWidth] = useState(() => typeof window === 'undefined' ? 1200 : window.innerWidth)
+  useEffect(() => {
+    if (!mainRef.current) return
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
+    observer.observe(mainRef.current)
+    return () => observer.disconnect()
+  }, [])
+  const compact = phone || width < 720
+  const detailSelected = selected ?? pathname.replace(/\/+$/, '') !== listHref.replace(/\/+$/, '')
+  const visible = paneVisibility(compact, detailSelected, open)
 
   useEffect(() => {
-    if (!phone) return
+    if (!compact) return
     const target = detailSelected ? detailRef.current : panelRef.current
     target?.focus({ preventScroll: true })
-  }, [phone, pathname, detailSelected])
+  }, [compact, pathname, detailSelected])
 
   const revealList = () => {
-    if (!phone) onOpenChange(!open)
+    if (!compact) onOpenChange(!open)
     else if (onShowList) onShowList()
     else navigate(listHref)
   }
 
   return (
-    <main className={`wb-main${className ? ` ${className}` : ''}`} data-pane={open ? 'open' : 'closed'} data-list-view={phone && !detailSelected || undefined}>
+    <main ref={mainRef} className={`wb-main${className ? ` ${className}` : ''}`} data-pane={visible.list ? 'open' : 'closed'} data-compact={compact || undefined} data-expanded={expanded || undefined} data-list-view={compact && !detailSelected || undefined}>
       <PageHead
         action={action}
         slotRef={headSlot?.ref}
         toggle={visible.switch ? (
           <button type="button" className="wb-pane-switch" aria-label={label} title={label}
-            aria-expanded={phone ? undefined : open} aria-controls={phone ? undefined : panelId}
+            aria-expanded={compact ? undefined : open} aria-controls={compact ? undefined : panelId}
             onClick={revealList}>
             <PanelLeftIcon size={17} />
           </button>
@@ -151,13 +154,22 @@ export function WorkPane({
         {head}
       </PageHead>
       <div className="wb-main-body">
-        <aside id={panelId} ref={panelRef} tabIndex={-1} className={`wb-pane${phone && !visible.list ? ' wb-step-aside' : ''}`} aria-label={label} inert={!visible.list}>
+        <aside id={panelId} ref={panelRef} tabIndex={-1} className={`wb-pane${expanded || compact && !visible.list ? ' wb-step-aside' : ''}`} aria-label={label} inert={expanded || !visible.list}>
           <div className="wb-pane-inner">{panel}</div>
         </aside>
-        <div ref={detailRef} tabIndex={-1} className={`wb-view${phone && !visible.detail ? ' wb-step-aside' : ''}`} inert={!visible.detail}>{children}</div>
+        <div ref={detailRef} tabIndex={-1} className={`wb-view${expanded || compact && !visible.detail ? ' wb-step-aside' : ''}`} inert={expanded || !visible.detail}>{children}</div>
+        {auxiliary}
       </div>
     </main>
   )
+}
+
+export function UnsavedDialog({ navigation }: { navigation: ReturnType<typeof useUnsavedNavigation> }) {
+  const { t } = useI18n()
+  return <Modal open={navigation.blocker.state === 'blocked'} onClose={navigation.cancel} title={t('agents.unsavedTitle')} size="sm"
+    footer={<><Button onClick={navigation.cancel}>{t('agents.keepEditing')}</Button><Button variant="danger" onClick={navigation.discard}>{t('agents.discard')}</Button></>}>
+    <p>{t('agents.unsaved')}</p>
+  </Modal>
 }
 
 export function PanelBar({ label, count, action }: {

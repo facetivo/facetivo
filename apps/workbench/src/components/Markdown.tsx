@@ -195,7 +195,7 @@ function CodeBlock({
 //
 // `streaming` only adds the caret, and it is a data attribute rather than an element: the
 // cursor belongs at the end of the last thing written, wherever markdown ended that.
-function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
+function Markdown({ text, streaming = false, charts = true }: { text: string; streaming?: boolean; charts?: boolean }) {
   const { t } = useI18n()
   const components = useMemo<Components>(
     () => ({
@@ -211,6 +211,9 @@ function Markdown({ text, streaming = false }: { text: string; streaming?: boole
             </CodeBlock>
           )
         }
+        // Public shares have no chart data snapshots; nested fences must show only source text.
+        if (!charts) return <><p className="wb-field-hint">{t('shared.chartSnapshotUnavailable')}</p>
+          <CodeBlock code={source} language={language}>{children}</CodeBlock></>
         const parsed = parseChartSpec(source)
         if (parsed.ok) return <ChartBlock spec={parsed.spec} />
         // A fence still being written is half a JSON object. It is shown as code and nothing is said
@@ -251,7 +254,7 @@ function Markdown({ text, streaming = false }: { text: string; streaming?: boole
       // GFM task lists arrive as disabled checkboxes with no label of their own.
       input: ({ checked }) => <input type="checkbox" checked={checked} readOnly tabIndex={-1} />,
     }),
-    [streaming, t],
+    [streaming, charts, t],
   )
 
   return (

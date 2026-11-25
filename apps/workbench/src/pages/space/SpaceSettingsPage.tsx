@@ -2,26 +2,21 @@ import { useEffect, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
 import type { GroupMemberRole, User } from '@console/types'
-import { useAuth } from '@console/state/auth'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
-import { Button, IconButton, Spinner } from '@console/components/ui'
+import { Button, IconButton, Spinner, Modal } from '@console/components/ui'
 import { PlusIcon, TrashIcon } from '@console/components/icons'
 import LoadMore from '../../components/LoadMore'
 import { nextPage, useLoaded } from '../../paging'
 import { useSpace } from '../../state/space'
-import { PageHead } from '../shell/Pane'
+import { PageHead, UnsavedDialog, useUnsavedNavigation } from '../shell/Pane'
 
 // A roster is read top to bottom; twenty at a time is enough to see who is here.
 const ROSTER_PAGE = 20
 
 // What this space is, and what it prefers.
 //
-// A space is a place people work in, so the things about the place belong here rather than in a
-// console: its name, what it is for, the notes every thread in it is answered with, and whether
-// there are any other people in it at all. A personal space has no roster and no name to change, but
-// it does have a preference — whether its own pages run as written — and that is the same kind of
-// setting, so it lives on the same page instead of only inside a document's prompt.
+// Members have their own page; these settings describe the work rather than its readers.
 export function SpaceSettingsPage() {
   const { t } = useI18n()
   const space = useSpace()
@@ -55,7 +50,6 @@ export function SpaceSettingsPage() {
           {space.group ? (
             <>
               <GroupPanel key={space.group.id} />
-              <PeoplePanel />
             </>
           ) : <Spinner />}
         </div>
@@ -87,8 +81,11 @@ function GroupPanel() {
   // decision, and it is made in the console rather than by whoever made the space.
   const dirty = name.trim() !== group.name || description.trim() !== group.description ||
     instructions.trim() !== group.instructions
+  const navigation = useUnsavedNavigation(dirty)
+  const readonly = !space.canEdit
 
   const save = async () => {
+    if (readonly || saving) return
     press('space.settings.save')
     setSaving(true)
     setFailure('')
@@ -116,36 +113,44 @@ function GroupPanel() {
       </div>
       <label className="wb-field">
         <span className="wb-field-label">{t('groups.name')}</span>
-        <input className="wb-search-input" value={name} onChange={(event) => setName(event.target.value)} />
+        <input className="wb-search-input" disabled={readonly || saving} value={name} onChange={(event) => setName(event.target.value)} />
       </label>
       <label className="wb-field">
         <span className="wb-field-label">{t('spaces.description')}</span>
-        <input className="wb-search-input" value={description}
+        <input className="wb-search-input" disabled={readonly || saving} value={description}
           onChange={(event) => setDescription(event.target.value)} />
       </label>
       <label className="wb-field">
         <span className="wb-field-label">{t('spaces.notes')}</span>
-        <textarea className="textarea" rows={5} value={instructions}
+        <textarea className="textarea" disabled={readonly || saving} rows={5} value={instructions}
           placeholder={t('spaces.notesPlaceholder')}
           onChange={(event) => setInstructions(event.target.value)} />
         <span className="wb-field-hint">{t('spaces.notesHint')}</span>
       </label>
       <div className="wb-settings-actions">
-        <Button variant="primary" loading={saving} disabled={!dirty || saving || !name.trim()} onClick={save}>
+        <Button variant="primary" loading={saving} disabled={readonly || !dirty || saving || !name.trim()} onClick={save}>
           {t('common.saveChanges')}
         </Button>
         {saved && !dirty ? <span className="wb-settings-note" role="status">{t('spaces.settingsSaved')}</span> : null}
         {failure ? <span className="wb-settings-error" role="alert">{failure}</span> : null}
       </div>
+      <UnsavedDialog navigation={navigation} />
     </section>
   )
 }
 
-// Who else is here, and what each of them may do. The roster lives on this page rather than on one of
-// its own: a space has one place to be described, and who is in it is part of that description.
+// The people entry in the global header opens this space's roster.
+export function SpacePeoplePage() {
+  const { t } = useI18n()
+  const space = useSpace()
+  return <main className="wb-main">
+    <PageHead><h1 className="wb-page-title">{t('spaces.people')} · {space.group?.name ?? t('spaces.personal')}</h1></PageHead>
+    <div className="wb-view"><div className="content"><div className="wb-settings">{space.group ? <PeoplePanel key={space.key} /> : <p>{t('spaces.personalSettingsHint')}</p>}</div></div></div>
+  </main>
+}
+
 function PeoplePanel() {
   const { t } = useI18n()
-  const { can, user } = useAuth()
   const space = useSpace()
   const group = space.group!
   const client = useQueryClient()
@@ -159,10 +164,11 @@ function PeoplePanel() {
   })
   const members = useLoaded(membersQuery.data)
   const total = membersQuery.data?.pages.at(-1)?.total ?? 0
-  const me = members.find((one) => one.id === user?.id)
-  // Three ways to be one of the people who run a space: you made it, you were made a manager of it,
-  // or you administer the platform.
-  const mayManage = group.createdBy === user?.id || me?.role === 'manager' || can('platform:groups:members')
+  const mayManage = space.canManage
+  const [failure, setFailure] = useState('')
+  const [pending, setPending] = useState<string | null>(null)
+  const [removing, setRemoving] = useState<User | null>(null)
+  const { errorText } = useI18n()
 
   // Only while somebody is looking for one: the directory is not something to draw by default.
   const candidatesQuery = useQuery({
@@ -173,15 +179,16 @@ function PeoplePanel() {
   const here = new Set(members.map((one) => one.id))
   const candidates = (candidatesQuery.data?.items ?? []).filter((one) => !here.has(one.id))
 
-  const refresh = () => void client.invalidateQueries({ queryKey: ['groups'] })
-  const add = (one: User) => {
-    press('member.invite')
-    void api.addGroupMember(group.id, one.id).then(() => { setQuery(''); refresh() })
+  const mutate = async (id: string, run: () => Promise<void>) => {
+    if (pending) return
+    setPending(id)
+    setFailure('')
+    try { await run(); await client.invalidateQueries({ queryKey: ['groups'] }); setRemoving(null); setQuery('') }
+    catch (error) { setFailure(errorText(error)) }
+    finally { setPending(null) }
   }
-  const remove = (one: User) =>
-    void api.removeGroupMember(group.id, one.id).then(refresh)
-  const setRole = (one: User, role: GroupMemberRole) =>
-    void api.setGroupMemberRole(group.id, one.id, role).then(refresh)
+  const add = (one: User) => { press('member.invite'); void mutate(one.id, () => api.addGroupMember(group.id, one.id)) }
+  const setRole = (one: User, role: GroupMemberRole) => { void mutate(one.id, () => api.setGroupMemberRole(group.id, one.id, role)) }
 
   return (
     <section className="wb-settings-section">
@@ -202,7 +209,7 @@ function PeoplePanel() {
               {candidatesQuery.isPending ? <p className="wb-list-empty"><Spinner /></p>
                 : candidates.length === 0 ? <p className="wb-list-empty">{t('groups.noCandidates', { query })}</p>
                 : candidates.map((one) => (
-                  <button key={one.id} type="button" className="wb-group-candidate" onClick={() => add(one)}>
+                  <button key={one.id} type="button" className="wb-group-candidate" disabled={Boolean(pending)} onClick={() => add(one)}>
                     <PlusIcon size={13} />
                     <span>{one.name}</span>
                     <span className="wb-row-meta">@{one.username}</span>
@@ -221,7 +228,7 @@ function PeoplePanel() {
               <span className="wb-member-meta">@{one.username}</span>
               {owner ? <span className="wb-member-role-note">{t('groups.owner')}</span>
                 : mayManage ? (
-                  <select className="wb-role-select" value={one.role} aria-label={t('groups.roleFor', { name: one.name })}
+                  <select className="wb-role-select" disabled={Boolean(pending)} value={one.role} aria-label={t('groups.roleFor', { name: one.name })}
                     onChange={(event) => setRole(one, event.target.value as GroupMemberRole)}>
                     <option value="member">{t('groups.roleMember')}</option>
                     <option value="manager">{t('groups.roleManager')}</option>
@@ -230,7 +237,7 @@ function PeoplePanel() {
                   {t(one.role === 'manager' ? 'groups.roleManager' : 'groups.roleMember')}
                 </span>}
               {mayManage && !owner ? (
-                <IconButton label={t('groups.removeMember', { name: one.name })} onClick={() => remove(one)}>
+                <IconButton label={t('groups.removeMember', { name: one.name })} disabled={Boolean(pending)} onClick={() => setRemoving(one)}>
                   <TrashIcon size={13} />
                 </IconButton>
               ) : null}
@@ -242,6 +249,12 @@ function PeoplePanel() {
             onReach={() => void membersQuery.fetchNextPage()} />
         ) : null}
       </div>
+      {membersQuery.isError ? <><p className="field-error" role="alert">{errorText(membersQuery.error)}</p><Button onClick={() => void membersQuery.refetch()}>{t('common.retry')}</Button></> : null}
+      {failure ? <p className="field-error" role="alert">{failure}</p> : null}
+      <Modal open={Boolean(removing)} onClose={() => { if (!pending) setRemoving(null) }} title={t('common.delete')} size="sm"
+        footer={<><Button disabled={Boolean(pending)} onClick={() => setRemoving(null)}>{t('common.cancel')}</Button><Button variant="danger" loading={Boolean(pending)} onClick={() => { if (removing) void mutate(removing.id, () => api.removeGroupMember(group.id, removing.id)) }}>{t('common.delete')}</Button></>}>
+        <p>{removing?.name} · {group.name}</p>{failure ? <p className="field-error" role="alert">{failure}</p> : null}
+      </Modal>
       <p className="wb-field-hint">{mayManage ? t('groups.roleHint') : t('groups.readOnlyHint')}</p>
     </section>
   )

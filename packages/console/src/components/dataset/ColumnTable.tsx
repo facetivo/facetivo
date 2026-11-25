@@ -132,6 +132,7 @@ function patchNode(column: DatasetColumn, steps: Step[], patch: Partial<DatasetC
  */
 export function ColumnTable({
   columns,
+  disabled = false,
   expanded,
   reading,
   canReadSource,
@@ -146,6 +147,7 @@ export function ColumnTable({
   onRemove,
 }: {
   columns: Row[]
+  disabled?: boolean
   expanded: number | null
   reading: boolean
   canReadSource: boolean
@@ -175,7 +177,7 @@ export function ColumnTable({
               variant="ghost"
               size="sm"
               loading={reading}
-              disabled={!canReadSource}
+              disabled={disabled || !canReadSource}
               onClick={onRead}
             >
               {reading ? t('datasets.readingColumns') : t('datasets.readColumns')}
@@ -246,6 +248,7 @@ export function ColumnTable({
                         </button>
                         {column.derived ? (
                           <input
+                            disabled={disabled}
                             className={`cell-input${nameIssue ? ' cell-input-invalid' : ''}`}
                             autoFocus={!column.name && index === columns.length - 1}
                             value={column.name}
@@ -267,7 +270,7 @@ export function ColumnTable({
                         {/* What may be done with the column, not how it is stored. A calculated
                             column picks its kind here; a source column's is the engine's answer. */}
                         {column.derived ? (
-                          <select
+                          <select disabled={disabled}
                             className="cell-select"
                             value={column.dataType}
                             aria-label={t('datasets.dataType')}
@@ -340,7 +343,7 @@ export function ColumnTable({
                             type="checkbox"
                             className="flag-box"
                             checked={on}
-                            disabled={locked}
+                            disabled={disabled || locked}
                             aria-label={t(flag.label)}
                             title={hint}
                             onChange={() =>
@@ -368,6 +371,7 @@ export function ColumnTable({
                         <IconButton
                           label={t('datasets.remove')}
                           onClick={() => onRemove(index)}
+                          disabled={disabled}
                         >
                           <TrashIcon size={13} />
                         </IconButton>
@@ -391,7 +395,7 @@ export function ColumnTable({
                               engine's own word describe what it holds, which its fields say one by
                               one. Offering them here asks for the same thing twice. */}
                           {role !== 'key' && !containerFlags ? <Field label={t('datasets.tags')} htmlFor={`tags-${rowId}`}>
-                            <Input
+                            <Input disabled={disabled}
                               id={`tags-${rowId}`}
                               value={(column.tags ?? []).join(', ')}
                               placeholder="currency, pii"
@@ -431,6 +435,7 @@ export function ColumnTable({
                                   <input
                                     type="checkbox"
                                     className="flag-box"
+                                    disabled={disabled}
                                     checked={Boolean(column.allowMapKeys)}
                                     onChange={(event) =>
                                       change({ allowMapKeys: event.target.checked })
@@ -465,7 +470,7 @@ export function ColumnTable({
                             label={t('datasets.displayName')}
                             htmlFor={`label-${contentLocale}-${rowId}`}
                           >
-                            <Input
+                            <Input disabled={disabled}
                               id={`label-${contentLocale}-${rowId}`}
                               value={column.labels?.[contentLocale] ?? ''}
                               placeholder={rowName}
@@ -486,7 +491,7 @@ export function ColumnTable({
                               label={t('datasets.columnDescription')}
                               htmlFor={`description-${contentLocale}-${rowId}`}
                             >
-                              <textarea
+                              <textarea disabled={disabled}
                                 id={`description-${contentLocale}-${rowId}`}
                                 className="text-area"
                                 rows={2}
@@ -513,7 +518,7 @@ export function ColumnTable({
                                   label={t('datasets.timeEncoding')}
                                   htmlFor={`kind-${rowId}`}
                                 >
-                                  <Select
+                                  <Select disabled={disabled}
                                     id={`kind-${rowId}`}
                                     value={String(column.format?.kind ?? 'layout')}
                                     onChange={(event) =>
@@ -532,7 +537,7 @@ export function ColumnTable({
                                     label={t('datasets.timeEpochUnit')}
                                     htmlFor={`unit-${rowId}`}
                                   >
-                                    <Select
+                                    <Select disabled={disabled}
                                       id={`unit-${rowId}`}
                                       value={String(column.format?.unit ?? 's')}
                                       onChange={(event) =>
@@ -554,7 +559,7 @@ export function ColumnTable({
                                     htmlFor={`layout-${rowId}`}
                                     error={timeIssue ? t(timeIssue) : undefined}
                                   >
-                                    <Input
+                                    <Input disabled={disabled}
                                       id={`layout-${rowId}`}
                                       className="mono"
                                       value={String(column.format?.layout ?? '')}
@@ -589,7 +594,7 @@ export function ColumnTable({
                                 label={t('datasets.columnExpression')}
                                 htmlFor={`expression-${rowId}`}
                               >
-                                <Input
+                                <Input disabled={disabled}
                                   id={`expression-${rowId}`}
                                   className="mono"
                                   value={column.expression}
@@ -609,14 +614,16 @@ export function ColumnTable({
                               clock to place, so neither is offered the field. */}
                           {column.dataType === 'datetime' ? (
                             <Field label={t('datasets.timeZone')} htmlFor={`tz-${rowId}`}>
-                              <ZonePicker
-                                id={`tz-${rowId}`}
-                                value={String(column.format?.tz ?? '')}
-                                invalid={Boolean(timeIssue)}
-                                onChange={(zone) =>
-                                  change({ format: { ...column.format, tz: zone } })
-                                }
-                              />
+                              {disabled ? (
+                                <Input id={`tz-${rowId}`} className="mono" value={String(column.format?.tz ?? '')} disabled />
+                              ) : (
+                                <ZonePicker
+                                  id={`tz-${rowId}`}
+                                  value={String(column.format?.tz ?? '')}
+                                  invalid={Boolean(timeIssue)}
+                                  onChange={(zone) => change({ format: { ...column.format, tz: zone } })}
+                                />
+                              )}
                             </Field>
                           ) : null}
                           </> : null}
@@ -629,7 +636,7 @@ export function ColumnTable({
 
               <tr>
                 <td colSpan={FLAGS.length + 3} className="table-add-cell">
-                  <button type="button" className="table-add" onClick={onAdd}>
+                  <button type="button" className="table-add" onClick={onAdd} disabled={disabled}>
                     <PlusIcon size={13} />
                     {t('datasets.addCalculated')}
                   </button>

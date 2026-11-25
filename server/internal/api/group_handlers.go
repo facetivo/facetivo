@@ -53,6 +53,15 @@ func (a *API) handleGetGroup(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"group": group})
 }
 
+func (a *API) handleGroupAccess(w http.ResponseWriter, r *http.Request) {
+	access, err := a.groups.Access(r.Context(), actorFrom(r.Context()), r.PathValue("groupID"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, access)
+}
+
 func (a *API) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	var body groups.CreateInput
 	if err := httpx.DecodeJSON(r, &body); err != nil {

@@ -399,6 +399,7 @@ export function RoleDialog({
                           key={candidate.id}
                           type="button"
                           role="option"
+                          aria-selected={false}
                           className="access-pick"
                           disabled={assignMutation.isPending}
                           // Keep focus in the input so the bubble does not close

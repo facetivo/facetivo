@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { DatasetColumn } from '../../types'
 import { IconButton } from '../ui'
 import { CloseIcon, PlusIcon, UploadIcon } from '../icons'
@@ -32,6 +32,11 @@ export function TableGrid({
 }) {
   const { t } = useI18n()
   const fileInput = useRef<HTMLInputElement>(null)
+  const fileReadRef = useRef(0)
+  useEffect(() => {
+    fileReadRef.current += 1
+    return () => { fileReadRef.current += 1 }
+  }, [disabled])
   // Where a paste lands: the cell that was last focused, or the first one.
   const [cursor, setCursor] = useState({ row: 0, column: 0 })
   const [notice, setNotice] = useState('')
@@ -126,8 +131,15 @@ export function TableGrid({
   }
 
   const takeFile = async (file: File) => {
-    const bytes = await file.arrayBuffer()
-    imported(parseTable(decodeText(bytes)), 'replace')
+    if (disabled) return
+    const request = ++fileReadRef.current
+    try {
+      const bytes = await file.arrayBuffer()
+      if (request !== fileReadRef.current) return
+      imported(parseTable(decodeText(bytes)), 'replace')
+    } catch {
+      if (request === fileReadRef.current) setNotice(t('error.validationFailed'))
+    }
   }
 
   const filePicker = (
@@ -143,6 +155,7 @@ export function TableGrid({
         ref={fileInput}
         type="file"
         accept=".csv,.tsv,.txt,text/csv,text/plain"
+        disabled={disabled}
         hidden
         onChange={(event) => {
           const file = event.target.files?.[0]

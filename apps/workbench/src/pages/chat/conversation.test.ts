@@ -1,3 +1,5 @@
+// @vitest-environment node
+import { expect, it } from 'vitest'
 import type { ChatMessage, ConversationSnapshot, ConversationTurn, ConversationTool } from '@console/types'
 import { api, ApiError } from '@console/lib/api'
 import { fromThreadMessageLike } from '@assistant-ui/core'
@@ -548,3 +550,11 @@ async function runConversationApiTests(): Promise<number> {
     return count
   } finally { globalThis.fetch = previousFetch }
 }
+
+it('runs all 37 conversation state and projection contracts', () => {
+  expect(runConversationTests()).toBe(37)
+})
+
+it('runs all 18 connection and real API contracts', async () => {
+  expect(await runConversationConnectionTests()).toBe(18)
+})

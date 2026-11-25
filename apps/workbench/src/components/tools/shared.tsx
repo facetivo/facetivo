@@ -14,16 +14,6 @@ export const flag = (value: unknown): boolean => value === true
 
 export const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
 
-export function Field({ label, value }: { label: string; value: ReactNode }) {
-  if (value === undefined || value === null || value === '') return null
-  return (
-    <div className="tool-field">
-      <span className="tool-field-label">{label}</span>
-      <span className="tool-field-value">{value}</span>
-    </div>
-  )
-}
-
 /** One sentence about the result, said in words rather than assembled from fragments. */
 export function Note({ children }: { children?: ReactNode }) {
   if (children === undefined || children === null || children === '') return null

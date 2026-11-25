@@ -1,4 +1,6 @@
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import { useToast } from '@console/state/toast'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
 import type { DocumentFormat, DocumentNode } from '@console/types'
@@ -10,7 +12,7 @@ import { NotePenIcon, PlusIcon } from '@console/components/icons'
 import DocumentsPanel from '../../components/documents/DocumentsPanel'
 import DocumentEditor from '../../components/documents/DocumentEditor'
 import { nextPage, useLoaded } from '../../paging'
-import { useSpace } from '../../state/space'
+import { spaceHref, spaceKeyOf, useSpace } from '../../state/space'
 import { useHeadSlot, usePaneOpen, WorkPane } from '../shell/Pane'
 
 const PAGE_SIZE = 20
@@ -19,7 +21,10 @@ const PAGE_SIZE = 20
 // title row it shares with the page — so the section owns its queries, its navigations and its two
 // surfaces; the shell only lends the sidebar and the measurements.
 export function DocsPage() {
-  const { t } = useI18n()
+  const { t, errorText } = useI18n()
+  const { push } = useToast()
+  const [creating, setCreating] = useState(false)
+  const creatingNow = useRef(false)
   const { user } = useAuth()
   const { id } = useParams()
   const navigate = useNavigate()
@@ -40,14 +45,29 @@ export function DocsPage() {
     initialPageParam: 1,
     getNextPageParam: nextPage,
   })
-  // A page moves between homes, and the dialog that asks has to name them: this is every group the
-  // reader is in, while the tree below is only the one the address names.
-  const groupsQuery = useQuery({
-    queryKey: ['groups', 'mine'],
-    queryFn: () => api.listGroups({ pageSize: 100 }),
+  const documentQuery = useQuery({
+    queryKey: ['document', id],
+    queryFn: () => api.getDocument(id!),
+    enabled: Boolean(id),
   })
+  const actual = documentQuery.data?.document
+  useEffect(() => {
+    if (!id || !actual || spaceKeyOf(actual.groupId) === space.key) return
+    if (actual.groupId ? !space.groups.some((group) => group.id === actual.groupId) : actual.ownerId !== user?.id) return
+    navigate(spaceHref(spaceKeyOf(actual.groupId), `/doc/${encodeURIComponent(id)}`), { replace: true })
+  }, [actual, id, navigate, space.key, space.groups, user?.id])
 
   const items = useLoaded(documentsQuery.data)
+  const containsActive = (root: string) => {
+    const seen = new Set<string>()
+    let current = id
+    while (current && !seen.has(current)) {
+      if (current === root) return true
+      seen.add(current)
+      current = items.find((item) => item.id === current)?.parentId ?? undefined
+    }
+    return false
+  }
   const total = documentsQuery.data?.pages.at(-1)?.total ?? 0
 
   // A page is opened by its id: a name is only unique inside one tree.
@@ -56,30 +76,44 @@ export function DocsPage() {
   // A drop: the tree is redrawn from the answer rather than patched, because a move renumbers the
   // siblings it left and the ones it joined, and guessing that locally is how a tree drifts.
   const moveDocument = async (target: string, parentId: string | null, beforeId: string | null) => {
-    await api.moveDocument(target, { parentId, beforeId })
-    void client.invalidateQueries({ queryKey: ['documents'] })
+    try {
+      await api.moveDocument(target, { parentId, beforeId })
+      void client.invalidateQueries({ queryKey: ['documents'] })
+      void client.invalidateQueries({ queryKey: ['document', target] })
+    } catch (failure) {
+      push('error', t('docs.move'), errorText(failure))
+    }
   }
 
   // The other kind of move: another home, which is another answer to who may read it. An empty
   // group is the person's own tree, which is how the endpoint spells "take it back out".
   const moveDocumentHome = async (target: string, groupId: string | null) => {
-    await api.moveDocument(target, { groupId: groupId ?? '', parentId: null, beforeId: null })
+    const { document: moved } = await api.moveDocument(target, { groupId: groupId ?? '', parentId: null, beforeId: null })
     void client.invalidateQueries({ queryKey: ['documents'] })
+    void client.invalidateQueries({ queryKey: ['document'] })
+    if (id && containsActive(target)) navigate(spaceHref(spaceKeyOf(moved.groupId), `/doc/${encodeURIComponent(id)}`))
   }
 
   // A page is created before it is named. The name is typed in the editor, so the tree never
   // interrupts anybody with a dialog asking what to call it. Where it is created is not a question
   // the tree asks either: it is the space the reader is standing in.
   const createDocument = async (parentId: string | null, format: DocumentFormat) => {
+    if (creatingNow.current) return
+    creatingNow.current = true
+    setCreating(true)
     press('document.create', { format })
-    const { document: created } = await api.createDocument({
-      title: '',
-      parentId,
-      format,
-      groupId: homeKey === '' ? null : homeKey,
-    })
-    void client.invalidateQueries({ queryKey: ['documents'] })
-    navigate(space.href(`/doc/${encodeURIComponent(created.id)}`))
+    try {
+      const { document: created } = await api.createDocument({
+        title: '', parentId, format, groupId: homeKey === '' ? null : homeKey,
+      })
+      void client.invalidateQueries({ queryKey: ['documents'] })
+      navigate(spaceHref(spaceKeyOf(created.groupId), `/doc/${encodeURIComponent(created.id)}`))
+    } catch (failure) {
+      push('error', t('docs.new'), errorText(failure))
+    } finally {
+      creatingNow.current = false
+      setCreating(false)
+    }
   }
 
   // Deleting belongs to the tree, so this has to answer the question the tree cannot: where the
@@ -88,7 +122,7 @@ export function DocsPage() {
     press('document.delete')
     await api.deleteDocument(node.id, node.version)
     void client.invalidateQueries({ queryKey: ['documents'] })
-    if (node.id === id) navigate(space.href('/doc'))
+    if (containsActive(node.id)) navigate(space.href('/doc'))
   }
 
   return (
@@ -104,14 +138,19 @@ export function DocsPage() {
           items={items}
           total={total}
           loading={documentsQuery.isPending}
+          error={documentsQuery.isError ? errorText(documentsQuery.error) : undefined}
+          onRetry={() => void documentsQuery.refetch()}
+          creating={creating}
           fetching={documentsQuery.isFetchingNextPage}
           hasMore={Boolean(documentsQuery.hasNextPage)}
           onLoadMore={() => void documentsQuery.fetchNextPage()}
           activeId={id ?? null}
-          groups={(groupsQuery.data?.items ?? []).map((group) => ({
-            id: group.id,
-            name: group.name,
-          }))}
+          groups={space.groups.map((group) => ({ id: group.id, name: group.name }))}
+          groupsLoading={space.groupsLoading}
+          groupsError={space.groupsError ? errorText(space.groupsError) : undefined}
+          hasMoreGroups={space.hasMoreGroups}
+          onLoadMoreGroups={space.loadMoreGroups}
+          onRetryGroups={space.retryGroups}
           onSelect={openDocument}
           onNew={(parentId, format) => void createDocument(parentId, format)}
           onMove={(target, parentId, beforeId) => void moveDocument(target, parentId, beforeId)}
@@ -132,6 +171,7 @@ export function DocsPage() {
           <p className="ag-empty-text">{t('docs.landingText')}</p>
           <Button
             variant="primary"
+            loading={creating}
             icon={<PlusIcon size={14} />}
             onClick={() => void createDocument(null, 'markdown')}
           >

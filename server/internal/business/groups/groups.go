@@ -60,6 +60,42 @@ func (s *Service) Get(ctx context.Context, id string) (*domain.Group, error) {
 	return group, err
 }
 
+type Access struct {
+	Group     *domain.Group `json:"group"`
+	CanEnter  bool          `json:"canEnter"`
+	CanEdit   bool          `json:"canEdit"`
+	CanManage bool          `json:"canManage"`
+}
+
+// Access resolves the current reader independently of roster pagination.
+func (s *Service) Access(ctx context.Context, actor *domain.User, id string) (*Access, error) {
+	group, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	enter, err := s.repo.CanSee(ctx, id, actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	role, err := s.repo.GroupRole(ctx, id, actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	manages := group.CreatedBy == actor.ID || role == RoleManager
+	edit, err := authorization.Allow(ctx, s.access, actor, domain.PermGroupsUpdate)
+	if err != nil {
+		return nil, err
+	}
+	members, err := authorization.Allow(ctx, s.access, actor, domain.PermGroupsMembers)
+	if err != nil {
+		return nil, err
+	}
+	if !enter && !edit && !members {
+		return nil, httpx.ErrNotFound
+	}
+	return &Access{Group: group, CanEnter: enter, CanEdit: manages || edit, CanManage: manages || members}, nil
+}
+
 // Count is how many groups exist, for the overview page that joins it with the account counts.
 func (s *Service) Count(ctx context.Context) (int, error) {
 	return s.repo.CountGroups(ctx)

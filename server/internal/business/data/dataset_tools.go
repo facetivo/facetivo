@@ -196,7 +196,7 @@ func (s *DatasetService) Shape(ctx context.Context, actor *domain.User,
 	if err := s.requireQueryGroup(ctx, actor, groupID); err != nil {
 		return datasetShape{}, err
 	}
-	item, err := s.loadDataset(ctx, actor, slug, groupID)
+	item, err := s.loadDatasetMetadata(ctx, actor, slug, groupID)
 	if err != nil {
 		return datasetShape{}, err
 	}
@@ -233,7 +233,7 @@ func (s *DatasetService) Reference(ctx context.Context, actor *domain.User, slug
 	if err := s.requireQueryGroup(ctx, actor, groupID); err != nil {
 		return datasetReference{}, err
 	}
-	item, err := s.loadDataset(ctx, actor, slug, groupID)
+	item, err := s.loadDatasetMetadata(ctx, actor, slug, groupID)
 	if err != nil {
 		return datasetReference{}, err
 	}

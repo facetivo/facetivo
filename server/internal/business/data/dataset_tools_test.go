@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
+	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 )
@@ -483,6 +484,9 @@ type datasetGroupConnector struct {
 	personalGrants map[string]bool
 	groupGrants    map[string]bool
 	reads          map[string]int
+	permissions    map[string]bool
+	catalogParams  *DatasetListParams
+	queries        []string
 }
 
 func newDatasetGroupService(t *testing.T) (*DatasetService, *datasetGroupConnector) {
@@ -538,6 +542,7 @@ func (*datasetGroupConn) BeginTx(_ context.Context, options driver.TxOptions) (d
 
 func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	state := c.state
+	state.queries = append(state.queries, query)
 	arg := func(index int) string {
 		if index >= len(args) {
 			return ""
@@ -546,6 +551,57 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 		return value
 	}
 	switch {
+	case strings.Contains(query, "FROM role_permissions WHERE role_key = $1"):
+		rows := &datasetGroupRows{count: 2}
+		for permission, granted := range state.permissions {
+			rows.values = append(rows.values, []driver.Value{permission, granted})
+		}
+		return rows, nil
+	case strings.Contains(query, "SELECT g.dataset_id::text"):
+		rows := &datasetGroupRows{count: 3}
+		for _, item := range state.items {
+			if !strings.Contains(arg(0), item.ID) {
+				continue
+			}
+			direct := state.personalGrants[item.ID+":"+arg(1)]
+			viaGroup := false
+			for key, granted := range state.groupGrants {
+				id, group, found := strings.Cut(key, ":")
+				if found && id == item.ID && strings.Contains(arg(2), group) && granted {
+					viaGroup = true
+				}
+			}
+			rows.values = append(rows.values, []driver.Value{item.ID, direct, viaGroup})
+		}
+		return rows, nil
+	case strings.Contains(query, "JOIN groups g ON g.id = d.group_id"):
+		rows := &datasetGroupRows{count: 2}
+		for _, item := range state.items {
+			if item.GroupID != nil && strings.Contains(arg(0), item.ID) {
+				rows.values = append(rows.values, []driver.Value{item.ID, "Origin " + *item.GroupID})
+			}
+		}
+		return rows, nil
+	case strings.Contains(query, "SELECT COUNT(1) FROM datasets d") || strings.Contains(query, "LIMIT") && strings.Contains(query, "FROM datasets d LEFT JOIN datasources s"):
+		if state.catalogParams == nil {
+			return nil, errors.New("catalog query requires expected parameters")
+		}
+		clause, _ := datasetListWhere(*state.catalogParams)
+		clause = platformdb.Parametrize(clause)
+		if !strings.Contains(query, clause) {
+			return nil, fmt.Errorf("catalog filters must precede counting and pagination: %s", query)
+		}
+		if strings.HasPrefix(query, "SELECT COUNT(1)") {
+			return datasetGroupRow(int64(21)), nil
+		}
+		if !strings.Contains(query, "'[]'::jsonb AS content") || strings.Contains(query, "d.content") {
+			return nil, errors.New("catalog listing must not select table content")
+		}
+		if args[len(args)-2].Value != int64(20) || args[len(args)-1].Value != int64(20) {
+			return nil, fmt.Errorf("second catalog page must bind limit 20 and offset 20: %v", args)
+		}
+		item := state.items["orders"]
+		return datasetCatalogRecord(item, false), nil
 	case strings.Contains(query, "FROM group_members WHERE group_id = $1 AND user_id = $2"):
 		key := arg(0) + ":" + arg(1)
 		state.reads["member:"+key]++
@@ -572,21 +628,19 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 		state.reads["dataset:"+arg(0)]++
 		for _, item := range state.items {
 			if item.ID == arg(0) {
-				groupID := ""
-				if item.GroupID != nil {
-					groupID = *item.GroupID
-				}
-				return datasetGroupRow(item.ID, item.Slug, item.Name, item.DataSourceID, string(item.Kind), item.Schema, item.Table,
-					item.CreatedBy, groupID, item.Statement, item.Description, item.DefaultLocale,
-					item.Enabled, item.Restricted, item.OpenToJoin, item.Version, nil, nil, nil, time.Time{}, time.Time{},
-					"warehouse", "Warehouse", item.SourceEngine, item.SourceCatalog, int64(len(item.Columns)), int64(len(item.Measures)), []byte("[]")), nil
+				return datasetCatalogRecord(item, strings.Contains(query, "d.content")), nil
 			}
 		}
 		return &datasetGroupRows{count: 28}, nil
 	case strings.Contains(query, "FROM group_members m WHERE m.user_id = $1"):
-		// Nobody is in a group in these cases; the visible set is empty and the filters fall back
-		// to the reader's own rows.
-		return &datasetGroupRows{count: 1}, nil
+		rows := &datasetGroupRows{count: 1}
+		for key, member := range state.members {
+			group, user, found := strings.Cut(key, ":")
+			if found && user == arg(0) && member {
+				rows.values = append(rows.values, []driver.Value{group})
+			}
+		}
+		return rows, nil
 	case strings.Contains(query, "FROM dataset_columns WHERE dataset_id = $1"):
 		rows := &datasetGroupRows{count: 15}
 		for _, item := range state.items {
@@ -626,6 +680,21 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 	default:
 		return nil, fmt.Errorf("unexpected group test query: %s, args: %v", query, args)
 	}
+}
+
+func datasetCatalogRecord(item *domain.Dataset, content bool) *datasetGroupRows {
+	groupID := ""
+	if item.GroupID != nil {
+		groupID = *item.GroupID
+	}
+	rows := []byte("[]")
+	if content {
+		rows = rowsOf(item.Rows)
+	}
+	return datasetGroupRow(item.ID, item.Slug, item.Name, item.DataSourceID, string(item.Kind), item.Schema, item.Table,
+		item.CreatedBy, groupID, item.Statement, item.Description, item.DefaultLocale,
+		item.Enabled, item.Restricted, item.OpenToJoin, item.Version, nil, nil, nil, time.Time{}, time.Time{},
+		"warehouse", "Warehouse", item.SourceEngine, item.SourceCatalog, int64(len(item.Columns)), int64(len(item.Measures)), rows)
 }
 
 type datasetGroupRows struct {

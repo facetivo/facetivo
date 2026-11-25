@@ -1,10 +1,26 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import {
+  cloneElement,
+  createContext,
+  isValidElement,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { createPortal } from 'react-dom'
 import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
   KeyboardEvent as ReactKeyboardEvent,
+  MouseEvent as ReactMouseEvent,
+  ReactElement,
   ReactNode,
+  Ref,
+  RefObject,
   SelectHTMLAttributes,
 } from 'react'
 import { avatarTone, initials } from '../lib/format'
@@ -19,6 +35,7 @@ export function cn(...values: Array<string | false | null | undefined>): string 
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger'
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  ref?: Ref<HTMLButtonElement>
   variant?: ButtonVariant
   size?: 'sm' | 'md'
   loading?: boolean
@@ -52,7 +69,7 @@ export function IconButton({
   className,
   children,
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; ref?: Ref<HTMLButtonElement> }) {
   return (
     <button className={cn('icon-btn', className)} aria-label={label} title={label} {...rest}>
       {children}
@@ -68,41 +85,89 @@ interface FieldProps {
   children: ReactNode
 }
 
+interface FieldContextValue {
+  htmlFor?: string
+  labelId: string
+  descriptionId?: string
+  invalid: boolean
+  register: (id: string) => () => void
+}
+
+const FieldContext = createContext<FieldContextValue | null>(null)
+
 export function Field({ label, htmlFor, hint, error, children }: FieldProps) {
+  const id = useId()
+  const [controls, setControls] = useState<string[]>([])
+  const register = useCallback((controlId: string) => {
+    setControls((current) => [...current, controlId])
+    return () => setControls((current) => current.filter((one) => one !== controlId))
+  }, [])
+  const context = useMemo(() => ({
+    htmlFor,
+    labelId: `${id}-label`,
+    descriptionId: error || hint ? `${id}-description` : undefined,
+    invalid: Boolean(error),
+    register,
+  }), [htmlFor, id, error, hint, register])
   return (
-    <div className="field">
-      <label className="field-label" htmlFor={htmlFor}>
-        {label}
-      </label>
-      {children}
-      {error ? (
-        <p className="field-error">
-          <AlertIcon size={13} />
-          {error}
-        </p>
-      ) : hint ? (
-        <p className="field-hint">{hint}</p>
-      ) : null}
-    </div>
+    <FieldContext.Provider value={context}>
+      <div className="field">
+        <label id={context.labelId} className="field-label" htmlFor={htmlFor ?? controls[0]}>
+          {label}
+        </label>
+        {children}
+        {error ? (
+          <p id={context.descriptionId} className="field-error">
+            <AlertIcon size={13} />
+            {error}
+          </p>
+        ) : hint ? (
+          <p id={context.descriptionId} className="field-hint">{hint}</p>
+        ) : null}
+      </div>
+    </FieldContext.Provider>
   )
+}
+
+type FieldControlProps = Pick<InputHTMLAttributes<HTMLInputElement>,
+  'id' | 'aria-label' | 'aria-labelledby' | 'aria-describedby' | 'aria-invalid'> & { invalid?: boolean }
+
+export function useFieldControl(props: FieldControlProps) {
+  const generatedId = useId()
+  const field = useContext(FieldContext)
+  const id = props.id ?? field?.htmlFor ?? generatedId
+  const register = field?.register
+  useLayoutEffect(() => register?.(id), [register, id])
+  const invalid = Boolean(props.invalid || field?.invalid ||
+    props['aria-invalid'] === true || props['aria-invalid'] === 'true')
+  return {
+    id,
+    'aria-labelledby': props['aria-labelledby'] ?? (props['aria-label'] ? undefined : field?.labelId),
+    'aria-describedby': cn(props['aria-describedby'], field?.descriptionId) || undefined,
+    'aria-invalid': invalid || props['aria-invalid'],
+  }
 }
 
 interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   invalid?: boolean
+  ref?: Ref<HTMLInputElement>
 }
 
 export function Input({ invalid, className, ...rest }: InputProps) {
-  return <input className={cn('input', invalid && 'input-invalid', className)} {...rest} />
+  const field = useFieldControl({ ...rest, invalid })
+  return <input {...rest} {...field} className={cn('input', field['aria-invalid'] === true && 'input-invalid', className)} />
 }
 
 interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
   invalid?: boolean
+  ref?: Ref<HTMLSelectElement>
 }
 
 export function Select({ invalid, className, children, ...rest }: SelectProps) {
+  const field = useFieldControl({ ...rest, invalid })
   return (
-    <div className={cn('select-wrap', invalid && 'input-invalid')}>
-      <select className={cn('select', className)} {...rest}>
+    <div className={cn('select-wrap', field['aria-invalid'] === true && 'input-invalid')}>
+      <select {...rest} {...field} className={cn('select', className)}>
         {children}
       </select>
       <ChevronDownIcon size={14} className="select-caret" />
@@ -134,6 +199,9 @@ interface ComboboxProps {
    */
   editable?: boolean
   'aria-label'?: string
+  'aria-labelledby'?: string
+  'aria-describedby'?: string
+  'aria-invalid'?: InputHTMLAttributes<HTMLInputElement>['aria-invalid']
   className?: string
 }
 
@@ -152,6 +220,9 @@ export function Combobox({
   className,
   editable = false,
   'aria-label': ariaLabel,
+  'aria-labelledby': ariaLabelledBy,
+  'aria-describedby': ariaDescribedBy,
+  'aria-invalid': ariaInvalid,
 }: ComboboxProps) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
@@ -166,6 +237,9 @@ export function Combobox({
   const typedRef = useRef<HTMLInputElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const field = useFieldControl({ id, invalid, 'aria-label': ariaLabel,
+    'aria-labelledby': ariaLabelledBy, 'aria-describedby': ariaDescribedBy, 'aria-invalid': ariaInvalid })
+  useLayer({ open, rootRef: panelRef, onClose: () => setOpen(false), restoreFocusRef: editable ? typedRef : buttonRef })
 
   const chosen = options.find((option) => option.value === value)
   const asked = query.trim().toLowerCase()
@@ -173,6 +247,7 @@ export function Combobox({
     ? options.filter((option) =>
         `${option.label} ${option.keywords ?? ''} ${option.value}`.toLowerCase().includes(asked))
     : options
+  const activeIndex = shown[cursor] && !shown[cursor].disabled ? cursor : shown.findIndex((option) => !option.disabled)
 
   // Opening measures the button: the panel is fixed, so where it goes has to be decided at the
   // moment it is put there rather than by the layout it is leaving.
@@ -228,11 +303,11 @@ export function Combobox({
       window.removeEventListener('scroll', onMove, true)
       document.removeEventListener('mousedown', onDown)
     }
-  }, [open])
+  }, [open, editable])
 
   const step = (by: 1 | -1) => {
     if (shown.length === 0) return
-    let next = cursor
+    let next = activeIndex
     for (let moved = 0; moved < shown.length; moved++) {
       next = (next + by + shown.length) % shown.length
       if (!shown[next].disabled) break
@@ -240,36 +315,41 @@ export function Combobox({
     setCursor(next)
   }
 
-  const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'ArrowDown') {
-      event.preventDefault()
-      step(1)
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement | HTMLButtonElement>) => {
+    if (!open) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        openPanel()
+      }
       return
     }
-    if (event.key === 'ArrowUp') {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
-      step(-1)
-      return
-    }
-    if (event.key === 'Enter') {
+      step(event.key === 'ArrowDown' ? 1 : -1)
+    } else if (event.key === 'Home' || event.key === 'End') {
       event.preventDefault()
-      const option = shown[cursor]
+      const enabled = shown.map((option, index) => option.disabled ? -1 : index).filter((index) => index >= 0)
+      setCursor((event.key === 'Home' ? enabled[0] : enabled.at(-1)) ?? 0)
+    } else if (event.key === 'Enter') {
+      event.preventDefault()
+      const option = shown[activeIndex]
       if (option) pick(option)
-      return
-    }
-    if (event.key === 'Escape' || event.key === 'Tab') {
-      event.preventDefault()
+    } else if (event.key === 'Escape' || event.key === 'Tab') {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+      }
       close()
       ;(editable ? typedRef.current : buttonRef.current)?.focus()
     }
   }
 
   return (
-    <div className={cn('combo', invalid && 'input-invalid', className)}>
+    <div className={cn('combo', field['aria-invalid'] === true && 'input-invalid', className)}>
       {editable ? (
         <input
           ref={typedRef}
-          id={id}
+          {...field}
           type="text"
           className="combo-btn combo-typed"
           disabled={disabled}
@@ -278,6 +358,8 @@ export function Combobox({
           role="combobox"
           aria-expanded={open}
           aria-controls={open ? listId : undefined}
+          aria-activedescendant={open && activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
+          aria-autocomplete="list"
           aria-label={ariaLabel}
           onChange={(event) => {
             if (!open) setOpen(true)
@@ -298,8 +380,12 @@ export function Combobox({
       ) : (
         <button
           ref={buttonRef}
-          id={id}
+          {...field}
           type="button"
+          role="combobox"
+          aria-controls={open ? listId : undefined}
+          aria-activedescendant={open && activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
+          onKeyDown={onKeyDown}
           className="combo-btn"
           disabled={disabled}
           aria-haspopup="listbox"
@@ -335,6 +421,7 @@ export function Combobox({
                 role="combobox"
                 aria-expanded="true"
                 aria-controls={listId}
+                aria-activedescendant={activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
                 onChange={(event) => {
                   setQuery(event.target.value)
                   setCursor(0)
@@ -348,11 +435,14 @@ export function Combobox({
                   shown.map((option, index) => (
                     <button
                       key={option.value}
+                      id={`${listId}-${index}`}
                       type="button"
+                      tabIndex={-1}
                       role="option"
+                      onMouseDown={(event) => event.preventDefault()}
                       aria-selected={option.value === value}
                       disabled={option.disabled}
-                      className={cn('combo-option', index === cursor && 'combo-option-active',
+                      className={cn('combo-option', index === activeIndex && 'combo-option-active',
                         option.value === value && 'combo-option-chosen')}
                       onMouseEnter={() => setCursor(index)}
                       onClick={() => pick(option)}
@@ -430,20 +520,166 @@ export function EmptyState({
   )
 }
 
-function useDismiss(open: boolean, onClose: () => void) {
-  useEffect(() => {
-    if (!open) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+const OverlayContext = createContext<string | undefined>(undefined)
+
+interface Layer {
+  id: string
+  parentId?: string
+  root: HTMLElement
+  dialog?: HTMLElement
+  dismiss: () => void
+  restoreFocus: HTMLElement | null
+}
+
+const layers: Layer[] = []
+const inertElements = new Map<HTMLElement, boolean>()
+let bodyOverflow = ''
+let scrollLocks = 0
+let backgroundObserver: MutationObserver | undefined
+
+const focusableSelector = 'button, a[href], input, select, textarea, summary, [tabindex], [contenteditable="true"]'
+
+function focusableElements(root: HTMLElement) {
+  return Array.from(root.querySelectorAll<HTMLElement>(focusableSelector)).filter((element) =>
+    element.tabIndex >= 0 && !element.matches(':disabled, [aria-disabled="true"]') &&
+    !element.closest('[hidden], [inert]') && getComputedStyle(element).display !== 'none' &&
+    getComputedStyle(element).visibility !== 'hidden')
+}
+
+function activeDialog() {
+  return [...layers].reverse().find((layer) => layer.dialog)
+}
+
+function syncLayers() {
+  for (const [element, inert] of inertElements) {
+    if (inert) element.setAttribute('inert', '')
+    else element.removeAttribute('inert')
+  }
+  inertElements.clear()
+  const dialog = activeDialog()
+  if (dialog) {
+    const allowed = layers.filter((layer) => layer === dialog || layer.parentId === dialog.id).map((layer) => layer.root)
+    const protect = (element: HTMLElement) => {
+      if (allowed.includes(element)) return
+      if (allowed.some((root) => element.contains(root))) {
+        for (const child of element.children) if (child instanceof HTMLElement) protect(child)
+      } else {
+        inertElements.set(element, element.hasAttribute('inert'))
+        element.setAttribute('inert', '')
+      }
     }
-    document.addEventListener('keydown', onKey)
-    const previous = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
+    for (const child of document.body.children) if (child instanceof HTMLElement) protect(child)
+  }
+  layers.forEach((layer, index) => {
+    layer.root.style.zIndex = `calc(var(--z-overlay) + ${index + 1})`
+  })
+}
+
+function onLayerKeyDown(event: KeyboardEvent) {
+  if (event.defaultPrevented) return
+  const top = layers.at(-1)
+  if (event.key === 'Escape' && top) {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    top.dismiss()
+    return
+  }
+  const layer = activeDialog()
+  if (event.key !== 'Tab' || !layer?.dialog) return
+  const roots = layers.filter((one) => one === layer || one.parentId === layer.id).map((one) => one.dialog ?? one.root)
+  const controls = roots.flatMap(focusableElements)
+  const first = controls[0]
+  const last = controls.at(-1)
+  const active = document.activeElement
+  if (!first) {
+    event.preventDefault()
+    layer.dialog.focus()
+  } else if (event.shiftKey ? active === first || !controls.includes(active as HTMLElement)
+    : active === last || !controls.includes(active as HTMLElement)) {
+    event.preventDefault()
+    ;(event.shiftKey ? last : first)?.focus()
+  }
+}
+
+function onLayerFocus(event: FocusEvent) {
+  const layer = activeDialog()
+  if (!layer?.dialog) return
+  if (layers.some((one) => (one === layer || one.parentId === layer.id) && one.root.contains(event.target as Node))) return
+  ;(focusableElements(layer.dialog)[0] ?? layer.dialog).focus()
+}
+
+function useLayer({ open, rootRef, dialogRef, onClose, initialFocusRef, restoreFocusRef }: {
+  open: boolean
+  rootRef: RefObject<HTMLElement | null>
+  dialogRef?: RefObject<HTMLElement | null>
+  onClose: () => void
+  initialFocusRef?: RefObject<HTMLElement | null>
+  restoreFocusRef?: RefObject<HTMLElement | null>
+}) {
+  const id = useId()
+  const parentId = useContext(OverlayContext)
+  const closeRef = useRef(onClose)
+  const initialRef = useRef(initialFocusRef)
+  const restoreTarget = useRef<HTMLElement | null>(null)
+  const wasOpen = useRef(false)
+  if (open && !wasOpen.current && typeof document !== 'undefined') {
+    restoreTarget.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  }
+  wasOpen.current = open
+  closeRef.current = onClose
+  initialRef.current = initialFocusRef
+  useLayoutEffect(() => {
+    if (!open || !rootRef.current) return
+    const layer: Layer = {
+      id, parentId, root: rootRef.current, dialog: dialogRef?.current ?? undefined,
+      dismiss: () => closeRef.current(),
+      restoreFocus: restoreFocusRef?.current ?? restoreTarget.current,
+    }
+    if (!layers.length) {
+      document.addEventListener('keydown', onLayerKeyDown)
+      document.addEventListener('focusin', onLayerFocus)
+    }
+    const descendant = layers.findIndex((one) => one.parentId === id)
+    layers.splice(descendant < 0 ? layers.length : descendant, 0, layer)
+    if (layer.dialog) {
+      if (scrollLocks++ === 0) {
+        bodyOverflow = document.body.style.overflow
+        document.body.style.overflow = 'hidden'
+        backgroundObserver = new MutationObserver(syncLayers)
+        backgroundObserver.observe(document.body, { childList: true })
+      }
+    }
+    syncLayers()
+    if (layer.dialog && activeDialog() === layer) {
+      ;(initialRef.current?.current ?? layer.dialog.querySelector<HTMLElement>('[autofocus], [data-autofocus]') ??
+        (layer.dialog.contains(document.activeElement) ? document.activeElement as HTMLElement : null) ??
+        focusableElements(layer.dialog)[0] ?? layer.dialog).focus()
+    }
     return () => {
-      document.removeEventListener('keydown', onKey)
-      document.body.style.overflow = previous
+      const wasTop = layers.at(-1) === layer
+      layers.splice(layers.indexOf(layer), 1)
+      if (layer.dialog && --scrollLocks === 0) {
+        document.body.style.overflow = bodyOverflow
+        backgroundObserver?.disconnect()
+        backgroundObserver = undefined
+      }
+      syncLayers()
+      if (!layers.length) {
+        document.removeEventListener('keydown', onLayerKeyDown)
+        document.removeEventListener('focusin', onLayerFocus)
+      }
+      if (wasTop) {
+        const remaining = activeDialog()
+        if (layer.restoreFocus?.isConnected && !layer.restoreFocus.closest('[inert]') &&
+          (!remaining || remaining.root.contains(layer.restoreFocus))) {
+          layer.restoreFocus.focus()
+        } else if (remaining?.dialog) {
+          ;(focusableElements(remaining.dialog)[0] ?? remaining.dialog).focus()
+        }
+      }
     }
-  }, [open, onClose])
+  }, [open, id, parentId, rootRef, dialogRef, restoreFocusRef])
+  return id
 }
 
 interface OverlayProps {
@@ -451,8 +687,12 @@ interface OverlayProps {
   onClose: () => void
   title: string
   description?: string
-  children: ReactNode
+  children?: ReactNode
   footer?: ReactNode
+  busy?: boolean
+  closeDisabled?: boolean
+  onBeforeClose?: () => boolean
+  initialFocusRef?: RefObject<HTMLElement | null>
   /** A drawer for work rather than for a form: wide enough to read a table in. */
   wide?: boolean
 }
@@ -463,71 +703,72 @@ interface OverlayProps {
 // styles.css); a dialog that needs more than `xl` is a different surface, not a bigger dialog.
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl'
 
-export function Modal({
-  open,
-  onClose,
-  title,
-  description,
-  children,
-  footer,
-  size = 'md',
-}: OverlayProps & { size?: ModalSize }) {
+function OverlaySurface({
+  open, onClose, title, description, children, footer, wide, busy = false, closeDisabled = false,
+  onBeforeClose, initialFocusRef, size = 'md', side = false,
+}: OverlayProps & { size?: ModalSize; side?: boolean }) {
   const { t } = useI18n()
-  useDismiss(open, onClose)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const dialogRef = useRef<HTMLElement>(null)
+  const titleId = useId()
+  const descriptionId = useId()
+  const requestClose = () => {
+    if (layers.at(-1)?.id !== layerId || busy || closeDisabled || onBeforeClose?.() === false) return
+    onClose()
+  }
+  const layerId = useLayer({ open, rootRef, dialogRef, onClose: requestClose, initialFocusRef })
+  const prefix = side ? 'drawer' : 'modal'
+  const Surface = side ? 'aside' : 'div'
   if (!open) return null
-  return (
-    <div className="overlay" role="presentation" onMouseDown={onClose}>
-      <div
-        className="modal"
-        data-size={size}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <header className="modal-header">
-          <div>
-            <h2 className="modal-title">{title}</h2>
-            {description ? <p className="modal-description">{description}</p> : null}
-          </div>
-          <IconButton label={t('common.close')} onClick={onClose}>
-            <CloseIcon size={15} />
-          </IconButton>
-        </header>
-        <div className="modal-body">{children}</div>
-        {footer ? <footer className="modal-footer">{footer}</footer> : null}
+  return createPortal(
+    <OverlayContext.Provider value={layerId}>
+      <div ref={rootRef} className={cn('overlay', side && 'overlay-side')} role="presentation"
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || event.defaultPrevented) return
+          event.preventDefault()
+          event.stopPropagation()
+          layers.at(-1)?.dismiss()
+        }}
+        onMouseDown={(event) => {
+          event.stopPropagation()
+          if (event.target === event.currentTarget) requestClose()
+        }}>
+        <Surface
+          ref={dialogRef as Ref<HTMLDivElement>}
+          className={cn(prefix, side && wide && 'drawer-wide')}
+          data-size={side ? undefined : size}
+          role="dialog"
+          tabIndex={-1}
+          aria-modal="true"
+          aria-labelledby={titleId}
+          aria-describedby={description ? descriptionId : undefined}
+          aria-busy={busy || undefined}
+          onMouseDown={(event) => event.stopPropagation()}
+        >
+          <header className={`${prefix}-header`}>
+            <div>
+              <h2 id={titleId} className={`${prefix}-title`}>{title}</h2>
+              {description ? <p id={descriptionId} className={`${prefix}-description`}>{description}</p> : null}
+            </div>
+            <IconButton type="button" label={t('common.close')} onClick={requestClose} disabled={busy || closeDisabled}>
+              <CloseIcon size={15} />
+            </IconButton>
+          </header>
+          <div className={`${prefix}-body`}>{children}</div>
+          {footer ? <footer className={`${prefix}-footer`}>{footer}</footer> : null}
+        </Surface>
       </div>
-    </div>
+    </OverlayContext.Provider>,
+    document.body,
   )
 }
 
-export function Drawer({ open, onClose, title, description, children, footer, wide }: OverlayProps) {
-  const { t } = useI18n()
-  useDismiss(open, onClose)
-  if (!open) return null
-  return (
-    <div className="overlay overlay-side" role="presentation" onMouseDown={onClose}>
-      <aside
-        className={wide ? 'drawer drawer-wide' : 'drawer'}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <header className="drawer-header">
-          <div>
-            <h2 className="drawer-title">{title}</h2>
-            {description ? <p className="drawer-description">{description}</p> : null}
-          </div>
-          <IconButton label={t('common.close')} onClick={onClose}>
-            <CloseIcon size={15} />
-          </IconButton>
-        </header>
-        <div className="drawer-body">{children}</div>
-        {footer ? <footer className="drawer-footer">{footer}</footer> : null}
-      </aside>
-    </div>
-  )
+export function Modal(props: OverlayProps & { size?: ModalSize }) {
+  return <OverlaySurface {...props} />
+}
+
+export function Drawer(props: OverlayProps) {
+  return <OverlaySurface {...props} side />
 }
 
 /** A labelled set of options inside a menu: a setting, not a command. */
@@ -556,12 +797,14 @@ export function Menu({
   header,
   panelWidth = 184,
   panelClassName,
+  triggerClassName,
   side = 'below',
 }: {
   label: string
   items: MenuItem[]
   selects?: MenuSelect[]
   trigger?: ReactNode
+  triggerClassName?: string
   header?: ReactNode
   panelWidth?: number
   /** For a menu that belongs to a dense surface: the row it hangs off sets its own scale. */
@@ -578,6 +821,72 @@ export function Menu({
   const buttonRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const menuId = useId()
+  const entryFocus = useRef<'first' | 'last'>('first')
+  useLayer({ open, rootRef: menuRef, onClose: () => setOpen(false), restoreFocusRef: buttonRef })
+
+  const menuButtons = () => Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled):not([aria-disabled="true"])') ?? [])
+  const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      setOpen(false)
+      return
+    }
+    const controls = menuButtons()
+    const at = controls.indexOf(document.activeElement as HTMLButtonElement)
+    let next: number | undefined
+    if (event.key === 'ArrowDown') next = (at + 1) % controls.length
+    if (event.key === 'ArrowUp') next = (at - 1 + controls.length) % controls.length
+    if (event.key === 'Home') next = 0
+    if (event.key === 'End') next = controls.length - 1
+    if (next !== undefined) {
+      event.preventDefault()
+      controls[next]?.focus()
+    }
+    if (event.key === 'Tab') {
+      buttonRef.current?.focus()
+      setOpen(false)
+    }
+  }
+
+  const triggerElement = isValidElement(trigger) && (trigger.type === 'button' || trigger.type === Button || trigger.type === IconButton)
+    ? trigger as ReactElement<ButtonHTMLAttributes<HTMLButtonElement> & { ref?: Ref<HTMLButtonElement> }>
+    : undefined
+  const originalRef = triggerElement?.props.ref
+  const composedRef = useCallback((element: HTMLButtonElement | null) => {
+    buttonRef.current = element
+    const cleanup = typeof originalRef === 'function' ? originalRef(element) : undefined
+    if (originalRef && typeof originalRef !== 'function') originalRef.current = element
+    return () => {
+      buttonRef.current = null
+      if (typeof cleanup === 'function') cleanup()
+      else if (typeof originalRef === 'function') originalRef(null)
+      else if (originalRef) originalRef.current = null
+    }
+  }, [originalRef])
+  const triggerProps = {
+    ref: composedRef,
+    type: 'button' as const,
+    className: cn(trigger ? 'menu-trigger' : 'icon-btn', triggerElement?.props.className, triggerClassName),
+    'aria-label': triggerElement?.props['aria-label'] ?? label,
+    'aria-haspopup': 'menu' as const,
+    'aria-expanded': open,
+    'aria-controls': open ? menuId : undefined,
+    onClick: (event: ReactMouseEvent<HTMLButtonElement>) => {
+      triggerElement?.props.onClick?.(event)
+      if (event.defaultPrevented) return
+      entryFocus.current = 'first'
+      setOpen((value) => !value)
+    },
+    onKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+      triggerElement?.props.onKeyDown?.(event)
+      if (event.defaultPrevented || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+      event.preventDefault()
+      entryFocus.current = event.key === 'ArrowUp' || event.key === 'End' ? 'last' : 'first'
+      if (open) (entryFocus.current === 'last' ? menuButtons().at(-1) : menuButtons()[0])?.focus()
+      else setOpen(true)
+    },
+  }
 
   // The panel is portaled to <body>: table cells clip overflow, which would
   // otherwise cut the menu off at the row boundary.
@@ -608,23 +917,18 @@ export function Menu({
       })
     }
     place()
+    ;(entryFocus.current === 'last' ? menuButtons().at(-1) : menuButtons()[0])?.focus()
 
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as Node
       if (buttonRef.current?.contains(target) || menuRef.current?.contains(target)) return
       setOpen(false)
     }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false)
-    }
-
     document.addEventListener('mousedown', onPointerDown)
-    document.addEventListener('keydown', onKey)
     window.addEventListener('scroll', place, true)
     window.addEventListener('resize', place)
     return () => {
       document.removeEventListener('mousedown', onPointerDown)
-      document.removeEventListener('keydown', onKey)
       window.removeEventListener('scroll', place, true)
       window.removeEventListener('resize', place)
     }
@@ -632,31 +936,27 @@ export function Menu({
 
   return (
     <>
-      <button
-        ref={buttonRef}
-        className={cn(trigger ? 'menu-trigger' : 'icon-btn')}
-        aria-label={label}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={menuId}
-        onClick={() => setOpen((value) => !value)}
-      >
-        {trigger ?? (
-          <span className="menu-dots" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-          </span>
-        )}
-      </button>
+      {triggerElement ? cloneElement(triggerElement, triggerProps) : (
+        <button {...triggerProps}>
+          {trigger ?? (
+            <span className="menu-dots" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
+          )}
+        </button>
+      )}
       {open
         ? createPortal(
             <div
               ref={menuRef}
               className={cn('menu-panel menu-panel-floating', panelClassName)}
               role="menu"
+              aria-label={label}
               id={menuId}
-              style={{ top: position.top, left: position.left }}
+              onKeyDown={onMenuKeyDown}
+              style={{ top: position.top, left: position.left, width: panelWidth, maxWidth: 'calc(100vw - 16px)' }}
             >
               {header ? <div className="menu-panel-header">{header}</div> : null}
               {selects.map((select) => (
@@ -668,7 +968,9 @@ export function Menu({
                         key={option.value}
                         type="button"
                         className="menu-select-option"
-                        aria-pressed={option.value === select.value}
+                        role="menuitemradio"
+                        tabIndex={-1}
+                        aria-checked={option.value === select.value}
                         onClick={() => select.onChange(option.value)}
                       >
                         {option.label}
@@ -680,6 +982,8 @@ export function Menu({
               {items.map((item) => (
                 <button
                   key={item.label}
+                  type="button"
+                  tabIndex={-1}
                   role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
                   aria-checked={item.checked}
                   className={cn(

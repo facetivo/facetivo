@@ -45,6 +45,24 @@ func (a *API) handlePresetSpaces(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+func (a *API) handleGetPreset(w http.ResponseWriter, r *http.Request) {
+	item, err := a.presets.Get(r.Context(), actorFrom(r.Context()), r.PathValue("presetID"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"preset": item})
+}
+
+func (a *API) handleNamedPreset(w http.ResponseWriter, r *http.Request) {
+	item, err := a.presets.Named(r.Context(), actorFrom(r.Context()), r.PathValue("key"), r.URL.Query().Get("home"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"preset": item})
+}
+
 func (a *API) handleCreatePreset(w http.ResponseWriter, r *http.Request) {
 	var body presets.Input
 	if err := httpx.DecodeJSON(r, &body); err != nil {

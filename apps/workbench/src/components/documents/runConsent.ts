@@ -8,7 +8,8 @@
 // body, so there is one way to produce the pair and no way for them to disagree. This module only
 // remembers the answer.
 
-const key = (slug: string) => `facetivo.docRun.${slug}`
+const key = (account: string, id: string) =>
+  `facetivo.docRun.${encodeURIComponent(account)}.${encodeURIComponent(id)}`
 
 // A page has more than one body in play — what was published, what is being drafted — and the
 // reader may have allowed both. Keeping a short list rather than the last one means discarding a
@@ -16,42 +17,52 @@ const key = (slug: string) => `facetivo.docRun.${slug}`
 const LIMIT = 8
 
 /** Every digest of this page that has been allowed in this session. */
-export function allowedBy(slug: string): string[] {
+export function allowedBy(account: string, id: string): string[] {
   try {
-    const stored = sessionStorage.getItem(key(slug))
+    const stored = sessionStorage.getItem(key(account, id))
     return stored ? stored.split(',').filter(Boolean) : []
   } catch {
     return []
   }
 }
 
-export function allow(slug: string, digest: string): void {
-  if (!digest) return
+export function allow(account: string, id: string, digest: string): void {
+  if (!account || !digest) return
   try {
-    const kept = allowedBy(slug).filter((seen) => seen !== digest)
+    const kept = allowedBy(account, id).filter((seen) => seen !== digest)
     kept.push(digest)
-    sessionStorage.setItem(key(slug), kept.slice(-LIMIT).join(','))
+    sessionStorage.setItem(key(account, id), kept.slice(-LIMIT).join(','))
   } catch {
     // A browser that refuses storage simply asks again; nothing here is a source of truth.
+  }
+}
+
+export function revokeAllowed(account: string, id: string): void {
+  try {
+    sessionStorage.removeItem(key(account, id))
+  } catch {
+    // If the browser refuses storage, the next read will ask again.
   }
 }
 
 // Saying no is remembered for the body it was said about. Without that, the dialog would reopen on
 // the next render of the same page — and a page that was declined is not a page to keep asking
 // about. A body that changed is a new question, so the digest is what is stored.
-const declinedKey = (slug: string) => `facetivo.docDeclined.${slug}`
+const declinedKey = (account: string, id: string) =>
+  `facetivo.docDeclined.${encodeURIComponent(account)}.${encodeURIComponent(id)}`
 
-export function declinedBody(slug: string): string {
+export function declinedBody(account: string, id: string): string {
   try {
-    return sessionStorage.getItem(declinedKey(slug)) ?? ''
+    return sessionStorage.getItem(declinedKey(account, id)) ?? ''
   } catch {
     return ''
   }
 }
 
-export function declineBody(slug: string, digest: string): void {
+export function declineBody(account: string, id: string, digest: string): void {
+  if (!account) return
   try {
-    sessionStorage.setItem(declinedKey(slug), digest)
+    sessionStorage.setItem(declinedKey(account, id), digest)
   } catch {
     // Nothing to remember with; the dialog comes back, which is not harmful.
   }

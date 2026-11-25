@@ -1,44 +1,11 @@
 import { useEffect, useRef } from 'react'
 import type { DocumentFormat } from '@console/types'
-import * as monaco from 'monaco-editor/editor/editor.api'
+import { monaco, observeEditorTheme, syncEditorTheme } from '../editor'
 // Two languages, registered by name: a page is markdown or html, and the package's "all languages"
 // entry pulls every grammar in the world. Whatever a page is not costs nothing at run time, and
 // both grammars together are smaller than the editor around them.
 import 'monaco-editor/languages/definitions/html/register'
 import 'monaco-editor/languages/definitions/markdown/register'
-import editorWorker from 'monaco-editor/editor/editor.worker?worker'
-
-// The editor runs its layout and its tokenising in a worker, and this is where it is told which
-// one: monaco asks the page for it rather than shipping a fixed path, so bundling it is the
-// page's job.
-(self as unknown as { MonacoEnvironment: monaco.Environment }).MonacoEnvironment = {
-  getWorker: () => new editorWorker(),
-}
-
-// The editor's own backgrounds are not this app's: `vs-dark` is #1e1e1e against a page that is
-// nearly black, so the pane reads as a lighter strip beside its own preview. One theme per choice,
-// painted from the same custom properties everything else uses.
-function paintTheme(choice: 'light' | 'dark') {
-  // A custom property is three numbers ("247 247 248") and monaco's colour registry only takes
-  // `#rrggbb`: handing it `rgb(…)` throws, and a throw here means no editor at all.
-  const raw = getComputedStyle(document.documentElement)
-    .getPropertyValue('--surface-primary-alt')
-    .trim()
-  const parts = raw.split(/\s+/).map(Number)
-  const background =
-    parts.length === 3 && parts.every((n) => Number.isFinite(n))
-      ? '#' + parts.map((n) => n.toString(16).padStart(2, '0')).join('')
-      : choice === 'dark'
-        ? '#18181b'
-        : '#fafafa'
-  monaco.editor.defineTheme(`facetivo-${choice}`, {
-    base: choice === 'dark' ? 'vs-dark' : 'vs',
-    inherit: true,
-    rules: [],
-    colors: { 'editor.background': background, 'editorGutter.background': background },
-  })
-  monaco.editor.setTheme(`facetivo-${choice}`)
-}
 
 // The editor, not the page: what it is given is text and what it reports is text, so the document
 // component does not know which editor is drawing it — or, since a page has a format, in which
@@ -66,15 +33,17 @@ export default function SourceEditor({
   // same event a keystroke does, and a page that reported it back would call a discarded draft an
   // edit and write it again a second later.
   const ours = useRef(false)
+  const initial = useRef({ value, format, theme, label })
 
   useEffect(() => {
+    const { value, format, theme, label } = initial.current
     const element = host.current
     if (!element) return
-    paintTheme(theme)
+    const stopTheme = observeEditorTheme(theme)
+    const model = monaco.editor.createModel(value, format)
     const created = monaco.editor.create(element, {
-      value,
-      language: format,
-      theme: `facetivo-${theme}`,
+      model,
+      theme: syncEditorTheme(theme),
       ariaLabel: label,
       // The panes resize when the window does, and the sidebar when it collapses.
       automaticLayout: true,
@@ -103,10 +72,11 @@ export default function SourceEditor({
     return () => {
       subscription.dispose()
       created.dispose()
+      model.dispose()
+      stopTheme()
       editor.current = null
     }
     // Created once per mount. A document is keyed by its slug, so a new page is a new editor.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // A change from outside — a discard, a reload after a conflict, or a run editing the page —
@@ -120,12 +90,8 @@ export default function SourceEditor({
     const model = instance?.getModel()
     if (!instance || !model || model.getValue() === value) return
     ours.current = true
-    instance.executeEdits('external', [{ range: model.getFullModelRange(), text: value }])
-    // The event is dispatched inside the call, but a flag that survives one turn of the loop is
-    // cheaper than betting on it.
-    queueMicrotask(() => {
-      ours.current = false
-    })
+    try { instance.executeEdits('external', [{ range: model.getFullModelRange(), text: value }]) }
+    finally { ours.current = false }
   }, [value])
 
   // Declaring a page the other format re-tokenises the same text: nothing is converted, so nothing
@@ -135,9 +101,8 @@ export default function SourceEditor({
     if (model) monaco.editor.setModelLanguage(model, format)
   }, [format])
 
-  useEffect(() => {
-    paintTheme(theme)
-  }, [theme])
+  useEffect(() => { syncEditorTheme(theme) }, [theme])
+  useEffect(() => { editor.current?.updateOptions({ ariaLabel: label }) }, [label])
 
   return <div className="wb-doc-editor" ref={host} />
 }

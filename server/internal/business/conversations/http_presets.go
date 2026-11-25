@@ -26,8 +26,7 @@ func (h *Handler) ConversationPresets(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleInstallPreset takes a key rather than an id: it is what a person reads in the list and what a
-// model names when it asks for one, and the space it resolves in is the caller's own.
+// Install presets by the listed key, resolving matching names only within the current conversation's home.
 func (h *Handler) InstallPreset(w http.ResponseWriter, r *http.Request) {
 	actor := httpx.Actor(r.Context())
 	id := r.PathValue("conversationID")

@@ -1,0 +1,333 @@
+/// <reference types="vite/client" />
+/// <reference types="node" />
+import '@testing-library/jest-dom/vitest'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import postcss from 'postcss'
+import { createRef, StrictMode, useRef, useState } from 'react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import { Button, Combobox, Drawer, Field, Input, Menu, Modal, Select } from './ui'
+
+vi.mock('../i18n', () => ({
+  useI18n: () => ({ t: (key: string) => key === 'common.close' ? 'Close' : key }),
+}))
+
+const items = [
+  { label: 'First', onSelect: vi.fn() },
+  { label: 'Unavailable', disabled: true, onSelect: vi.fn() },
+  { label: 'Last', onSelect: vi.fn() },
+]
+
+describe('shared menus', () => {
+  it('reuses existing buttons, merges styles, events and refs, and skips disabled items', async () => {
+    const user = userEvent.setup()
+    const onClick = vi.fn()
+    const ref = createRef<HTMLButtonElement>()
+    const { container } = render(<Menu label="Actions" items={items} triggerClassName="toolbar-action"
+      trigger={<button ref={ref} className="original-action" onClick={onClick}>Open actions</button>} />)
+    const trigger = screen.getByRole('button', { name: 'Actions' })
+    expect(container.querySelector('button button')).toBeNull()
+    expect(trigger).toHaveClass('menu-trigger', 'original-action', 'toolbar-action')
+    expect(ref.current).toBe(trigger)
+    await user.click(trigger)
+    expect(onClick).toHaveBeenCalledOnce()
+    expect(screen.getByRole('menuitem', { name: 'First' })).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('menuitem', { name: 'Last' })).toHaveFocus()
+    await user.keyboard('{ArrowDown}{End}')
+    expect(screen.getByRole('menuitem', { name: 'Last' })).toHaveFocus()
+    await user.keyboard('{Home}')
+    expect(screen.getByRole('menuitem', { name: 'First' })).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(trigger).toHaveFocus()
+  })
+
+  it('supports shared Button triggers and ArrowUp entry from the last item', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<Menu label="Actions" items={items} trigger={<Button>Actions</Button>} />)
+    const trigger = screen.getByRole('button', { name: 'Actions' })
+    trigger.focus()
+    await user.keyboard('{ArrowUp}')
+    expect(container.querySelectorAll('button')).toHaveLength(1)
+    expect(screen.getByRole('menuitem', { name: 'Last' })).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(trigger).toHaveFocus()
+  })
+
+  it('preserves trigger disabled state and preventDefault guards', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<Menu label="Actions" items={items} trigger={<button disabled>Actions</button>} />)
+    await user.click(screen.getByRole('button', { name: 'Actions' }))
+    expect(screen.queryByRole('menu')).toBeNull()
+    rerender(<Menu label="Actions" items={items} trigger={<button onClick={(event) => event.preventDefault()}>Actions</button>} />)
+    await user.click(screen.getByRole('button', { name: 'Actions' }))
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+})
+
+function OverlayExample({ side = false, autoFocus = false }: { side?: boolean; autoFocus?: boolean }) {
+  const [open, setOpen] = useState(false)
+  const initialFocusRef = useRef<HTMLInputElement>(null)
+  const Overlay = side ? Drawer : Modal
+  return <>
+    <Button onClick={() => setOpen(true)}>Launch</Button>
+    <Overlay open={open} onClose={() => setOpen(false)} title="Edit item" description="Change the item"
+      initialFocusRef={autoFocus ? undefined : initialFocusRef} footer={<Button>Save</Button>}>
+      <Field label="Name"><Input ref={initialFocusRef} autoFocus={autoFocus} /></Field>
+      <Button disabled>Disabled action</Button>
+    </Overlay>
+  </>
+}
+
+describe('shared overlays', () => {
+  it.each([false, true])('unifies Modal/Drawer initial focus, focus cycling and focus restoration: side=%s', async (side) => {
+    const user = userEvent.setup()
+    const { container } = render(<OverlayExample side={side} />)
+    const trigger = screen.getByRole('button', { name: 'Launch' })
+    await user.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: 'Edit item' })
+    expect(dialog).toHaveAccessibleDescription('Change the item')
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveFocus()
+    expect(container).toHaveAttribute('inert')
+    expect(document.body.style.overflow).toBe('hidden')
+    screen.getByRole('button', { name: 'Save' }).focus()
+    await user.tab()
+    expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveFocus()
+    trigger.focus()
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(trigger).toHaveFocus()
+    expect(container).not.toHaveAttribute('inert')
+    expect(document.body.style.overflow).toBe('')
+  })
+
+  it('preserves autoFocus and restores the actual external trigger on close', async () => {
+    const user = userEvent.setup()
+    render(<StrictMode><OverlayExample autoFocus /></StrictMode>)
+    const trigger = screen.getByRole('button', { name: 'Launch' })
+    await user.click(trigger)
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(trigger).toHaveFocus()
+  })
+
+  it('nested Modals close only the top layer and preserve outer scroll locks and focus', async () => {
+    const user = userEvent.setup()
+    function Nested() {
+      const [outer, setOuter] = useState(false)
+      const [inner, setInner] = useState(false)
+      return <><Button onClick={() => setOuter(true)}>Launch</Button>
+        <Modal open={outer} onClose={() => setOuter(false)} title="Outer">
+          <Button onClick={() => setInner(true)}>Launch inner</Button>
+          <Modal open={inner} onClose={() => setInner(false)} title="Inner"><Input aria-label="Inner name" /></Modal>
+        </Modal></>
+    }
+    document.body.style.overflow = 'scroll'
+    render(<Nested />)
+    const trigger = screen.getByRole('button', { name: 'Launch' })
+    await user.click(trigger)
+    const outer = screen.getByRole('dialog', { name: 'Outer' })
+    const innerTrigger = screen.getByRole('button', { name: 'Launch inner' })
+    await user.click(innerTrigger)
+    expect(outer.closest('.overlay')).toHaveAttribute('inert')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog', { name: 'Inner' })).toBeNull()
+    expect(outer.closest('.overlay')).not.toHaveAttribute('inert')
+    expect(innerTrigger).toHaveFocus()
+    expect(document.body.style.overflow).toBe('hidden')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(trigger).toHaveFocus()
+    expect(document.body.style.overflow).toBe('scroll')
+    document.body.style.overflow = ''
+  })
+
+  it('portal menus in Modals are not inert and Escape closes the menu before the Modal', async () => {
+    const user = userEvent.setup()
+    function Example() {
+      const [open, setOpen] = useState(true)
+      return <Modal open={open} onClose={() => setOpen(false)} title="Outer"><Menu label="Actions" items={items} /></Modal>
+    }
+    render(<Example />)
+    const trigger = screen.getByRole('button', { name: 'Actions' })
+    await user.click(trigger)
+    expect(screen.getByRole('menu').closest('[inert]')).toBeNull()
+    expect(screen.getByRole('menuitem', { name: 'First' })).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Outer' })).toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('busy, closeDisabled and close guards apply to buttons, the backdrop and Escape', () => {
+    const close = vi.fn()
+    const guard = vi.fn(() => false)
+    const { rerender } = render(<Modal open busy title="Busy" onClose={close}><Input /></Modal>)
+    const assertBlocked = () => {
+      fireEvent.keyDown(document, { key: 'Escape' })
+      fireEvent.mouseDown(screen.getByRole('dialog').closest('.overlay')!)
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+      expect(close).not.toHaveBeenCalled()
+    }
+    expect(screen.getByRole('dialog')).toHaveAttribute('aria-busy', 'true')
+    assertBlocked()
+    rerender(<Modal open closeDisabled title="Busy" onClose={close}><Input /></Modal>)
+    assertBlocked()
+    rerender(<Modal open title="Busy" onClose={close} onBeforeClose={guard}><Input /></Modal>)
+    assertBlocked()
+    expect(guard).toHaveBeenCalledTimes(3)
+  })
+
+  it('Escape does not also trigger registered close listeners on the underlying Shell', async () => {
+    const user = userEvent.setup()
+    const shellClose = vi.fn()
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) shellClose()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    try {
+      render(<OverlayExample />)
+      await user.click(screen.getByRole('button', { name: 'Launch' }))
+      await user.keyboard('{Escape}')
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(shellClose).not.toHaveBeenCalled()
+    } finally {
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  })
+
+  it('outer unmounts do not leak nested overlay scroll locks or inert state', async () => {
+    const user = userEvent.setup()
+    const background = document.createElement('div')
+    background.setAttribute('inert', '')
+    document.body.append(background)
+    const { unmount } = render(<Modal open title="Outer" onClose={() => {}}>
+      <Modal open title="Inner" onClose={() => {}}><Input /></Modal>
+    </Modal>)
+    await user.keyboard('{Tab}')
+    expect(document.body.style.overflow).toBe('hidden')
+    unmount()
+    expect(document.body.style.overflow).toBe('')
+    expect(background).toHaveAttribute('inert')
+    background.remove()
+  })
+})
+
+describe('shared Field and associated controls', () => {
+  it('automatically associates labels, hints and errors while merging existing descriptions', () => {
+    const { rerender } = render(<><p id="extra">Additional details</p><Field label="Name" hint="Use your name">
+      <Input aria-describedby="extra" />
+    </Field></>)
+    const input = screen.getByRole('textbox', { name: 'Name' })
+    expect(input).toHaveAccessibleDescription('Additional details Use your name')
+    expect(screen.getByText('Name')).toHaveAttribute('for', input.id)
+    rerender(<><p id="extra">Additional details</p><Field label="Name" error="Name is required">
+      <Input aria-describedby="extra" />
+    </Field></>)
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(input).toHaveClass('input-invalid')
+    expect(input).toHaveAccessibleDescription('Additional details Name is required')
+  })
+
+  it('Select and grouped controls get unique IDs while native controls retain explicit htmlFor', () => {
+    render(<><Field label="Range" hint="Choose range">
+      <Input /><Input />
+    </Field><Field label="Kind" error="Choose kind"><Select><option>Table</option></Select></Field>
+      <Field label="Notes" htmlFor="notes"><textarea id="notes" /></Field></>)
+    const inputs = screen.getAllByRole('textbox', { name: 'Range' })
+    expect(inputs[0].id).not.toBe(inputs[1].id)
+    for (const input of inputs) expect(input).toHaveAccessibleDescription('Choose range')
+    const select = screen.getByRole('combobox', { name: 'Kind' })
+    expect(select).toHaveAttribute('aria-invalid', 'true')
+    expect(select).toHaveAccessibleDescription('Choose kind')
+    expect(screen.getByRole('textbox', { name: 'Notes' })).toHaveAttribute('id', 'notes')
+  })
+
+  it('Combobox associates errors, skips disabled items with the keyboard and maintains a valid active descendant', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    render(<Field label="Dataset" error="Choose a dataset"><Combobox value="" onChange={onChange}
+      options={[{ value: 'disabled', label: 'Disabled', disabled: true }, { value: 'a', label: 'Alpha' }, { value: 'b', label: 'Beta' }]} /></Field>)
+    const trigger = screen.getByRole('combobox', { name: 'Dataset' })
+    expect(trigger).toHaveAttribute('aria-invalid', 'true')
+    expect(trigger).toHaveAccessibleDescription('Choose a dataset')
+    await user.click(trigger)
+    const search = screen.getByRole('combobox', { name: 'common.filterOptions' })
+    expect(document.getElementById(search.getAttribute('aria-activedescendant')!)).toHaveTextContent('Alpha')
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(onChange).toHaveBeenCalledWith('b')
+    expect(trigger).toHaveFocus()
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('Combobox Tab preserves normal keyboard navigation', async () => {
+    const user = userEvent.setup()
+    render(<><Combobox value="" onChange={() => {}} options={[{ value: 'a', label: 'Alpha' }]} aria-label="Dataset" />
+      <Button>Next</Button></>)
+    await user.click(screen.getByRole('combobox', { name: 'Dataset' }))
+    await user.tab()
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Next' })).toHaveFocus()
+  })
+})
+
+describe('responsive style regressions', () => {
+  const directory = dirname(fileURLToPath(import.meta.url))
+  const shared = postcss.parse(readFileSync(resolve(directory, '../styles.css'), 'utf8'))
+  const workbench = postcss.parse(readFileSync(resolve(directory, '../../../../apps/workbench/src/app.css'), 'utf8'))
+
+  it('mobile Dashboard overrides inline row height and Explore uses one column with unselected panels truly hidden', () => {
+    const mobileGrid: string[] = []
+    const mobileExplore: string[] = []
+    const hidden: string[] = []
+    workbench.walkRules((rule) => {
+      if (rule.selector === '.wb-dashboard-grid' && rule.parent instanceof postcss.AtRule && rule.parent.params.includes('max-width')) {
+        rule.walkDecls('grid-auto-rows', (decl) => { mobileGrid.push(`${decl.value}:${decl.important}`) })
+      }
+      if (rule.selector === '.wb-explore-body' && rule.parent instanceof postcss.AtRule && rule.parent.params === '(max-width: 767px)') {
+        rule.walkDecls('display', (decl) => { mobileExplore.push(decl.value) })
+      }
+      if (rule.selector === '.wb-explore-body > [hidden]') rule.walkDecls('display', (decl) => { hidden.push(decl.value) })
+    })
+    expect(mobileGrid).toEqual(['minmax(16rem, auto):true'])
+    expect(mobileExplore).toEqual(['flex'])
+    expect(hidden).toEqual(['none'])
+  })
+
+  it('mobile Dataset toolbar selectors match the real DOM and column budgets support shrinking layouts', () => {
+    const toolbar: string[] = []
+    const columns: string[] = []
+    workbench.walkRules((rule) => {
+      if (!(rule.parent instanceof postcss.AtRule) || rule.parent.params !== '(max-width: 767px)') return
+      if (rule.selector === '.wb-main-head > .wb-band-tools') rule.walkDecls('flex-basis', (decl) => { toolbar.push(decl.value) })
+      if (rule.selector === '.wb-dataset-row') rule.walkDecls('grid-template-columns', (decl) => { columns.push(decl.value) })
+    })
+    expect(toolbar).toEqual(['100%'])
+    expect(columns).toEqual(['minmax(0, 1fr) 3.5rem 4.5rem'])
+  })
+
+  it('shared focus-visible rules do not alter position/z-index and reduced motion covers body portals', () => {
+    const positioning: string[] = []
+    const reducedSelectors: string[] = []
+    shared.walkRules((rule) => {
+      if (rule.selector.includes(':focus-visible')) {
+        rule.walkDecls((decl) => { if (decl.prop === 'position' || decl.prop === 'z-index') positioning.push(decl.prop) })
+      }
+      if (rule.parent instanceof postcss.AtRule && rule.parent.params === '(prefers-reduced-motion: reduce)') {
+        reducedSelectors.push(rule.selector)
+      }
+    })
+    expect(positioning).toEqual([])
+    expect(reducedSelectors).toContain('*,\n  *::before,\n  *::after')
+    expect(workbench.toString()).not.toContain('.wb-sql-editor .suggest-widget')
+  })
+})

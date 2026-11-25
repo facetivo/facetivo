@@ -8,6 +8,7 @@ import { Button, Menu, Modal } from '@console/components/ui'
 import type { MenuItem } from '@console/components/ui'
 import { ChevronDownIcon, GroupsIcon, PlusIcon, UserIcon } from '@console/components/icons'
 import { PERSONAL_SPACE, useSpace } from '../../state/space'
+import { sectionFor, spaceSectionPath } from './Shell'
 
 /**
  * Which space you are in, and the way to another one. It sits above the sections because it is
@@ -18,7 +19,7 @@ import { PERSONAL_SPACE, useSpace } from '../../state/space'
  * except for the one section a personal space does not have.
  */
 export function SpaceSwitcher({ keep, collapsed }: { keep: string; collapsed: boolean }) {
-  const { t } = useI18n()
+  const { t, errorText } = useI18n()
   const space = useSpace()
   const navigate = useNavigate()
   const client = useQueryClient()
@@ -34,7 +35,7 @@ export function SpaceSwitcher({ keep, collapsed }: { keep: string; collapsed: bo
 
   const go = (key: string) => {
     if (space.is(key)) return
-    const section = key === PERSONAL_SPACE && keep === '/members' ? '' : keep
+    const section = spaceSectionPath(sectionFor(keep), key === PERSONAL_SPACE)
     navigate(`/s/${key}${section}`)
   }
 
@@ -51,7 +52,7 @@ export function SpaceSwitcher({ keep, collapsed }: { keep: string; collapsed: bo
         void client.invalidateQueries({ queryKey: ['groups'] })
         navigate(`/s/${group.id}`)
       })
-      .catch(() => setFailure(t('groups.nameTaken')))
+      .catch((error) => setFailure(errorText(error)))
       .finally(() => setSaving(false))
   }
 
@@ -68,6 +69,8 @@ export function SpaceSwitcher({ keep, collapsed }: { keep: string; collapsed: bo
       checked: group.id === space.key,
       onSelect: () => go(group.id),
     })),
+    ...(space.hasMoreGroups ? [{ label: t('common.loadMore'), onSelect: space.loadMoreGroups }] : []),
+    ...(space.groupsError ? [{ label: t('common.retry'), onSelect: space.retryGroups }] : []),
     {
       label: t('spaces.new'),
       icon: <PlusIcon size={15} />,
@@ -119,7 +122,8 @@ export function SpaceSwitcher({ keep, collapsed }: { keep: string; collapsed: bo
       />
       <Modal
         open={creating}
-        onClose={() => setCreating(false)}
+        busy={saving}
+        onClose={() => { if (!saving) setCreating(false) }}
         title={t('spaces.newTitle')}
         footer={
           <>

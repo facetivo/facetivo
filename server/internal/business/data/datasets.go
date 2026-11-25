@@ -59,7 +59,7 @@ func NewDatasets(repo *Repo, authz authorization.Overrides, groups groupScope,
 	sources *SourceService) *DatasetService {
 	found := &DatasetService{repo: repo, authz: authz, groups: groups, sources: sources}
 	found.reach = func(ctx context.Context, actor *domain.User, slug string) (*domain.Dataset, error) {
-		return found.loadDataset(ctx, actor, slug, "")
+		return found.loadDatasetMetadata(ctx, actor, slug, "")
 	}
 	if repo != nil {
 		found.related = func(ctx context.Context, _ *domain.User, a, b string) (bool, error) {
@@ -130,17 +130,27 @@ type SuggestDatasetInput struct {
 // is the same rule a question is held to.
 func (s *DatasetService) List(ctx context.Context, actor *domain.User,
 	p DatasetListParams) (DatasetListResult, error) {
+	if actor == nil {
+		return DatasetListResult{}, httpx.ErrForbidden
+	}
 	manages, err := authorization.Allow(ctx, s.authz, actor, domain.PermDatasetsUpdate)
 	if err != nil {
 		return DatasetListResult{}, err
 	}
-	if !manages {
-		p.VisibleTo = actor.ID
-		visible, err := s.groups.VisibleTo(ctx, actor)
-		if err != nil {
+	if p.Home != nil {
+		home := strings.TrimSpace(*p.Home)
+		p.Home = &home
+		if err := s.requireQueryGroup(ctx, actor, home); err != nil {
 			return DatasetListResult{}, err
 		}
-		p.VisibleGroups = visible
+	}
+	visible, err := s.groups.VisibleTo(ctx, actor)
+	if err != nil {
+		return DatasetListResult{}, err
+	}
+	p.VisibleTo, p.VisibleGroups = "", visible
+	if !manages || p.Home != nil {
+		p.VisibleTo = actor.ID
 	}
 	result, err := s.repo.ListDatasets(ctx, p)
 	if err != nil {
@@ -150,22 +160,113 @@ func (s *DatasetService) List(ctx context.Context, actor *domain.User,
 	for _, one := range result.Items {
 		ids = append(ids, one.ID)
 	}
-	direct, viaGroup, err := s.repo.DatasetReach(ctx, ids, actor.ID, p.VisibleGroups)
+	groups := visible
+	home := ""
+	if p.Home != nil {
+		home = *p.Home
+		groups = nil
+		if home != "" {
+			groups = []string{home}
+		}
+	}
+	direct, viaGroup, err := s.repo.DatasetReach(ctx, ids, actor.ID, groups)
+	if err != nil {
+		return result, err
+	}
+	names, err := s.repo.DatasetGroupNames(ctx, ids)
 	if err != nil {
 		return result, err
 	}
 	for index := range result.Items {
-		result.Items[index].GrantedToMe = direct[result.Items[index].ID]
-		result.Items[index].GrantedToGroup = viaGroup[result.Items[index].ID]
+		one := &result.Items[index]
+		one.GrantedToMe, one.GrantedToGroup = direct[one.ID], viaGroup[one.ID]
+		grant := direct[one.ID]
+		if home != "" {
+			grant = viaGroup[one.ID]
+		}
+		one.CanQuery = datasetCanQuery(one, actor.ID, visible, grant)
+		one.Provenance = datasetProvenance(one, actor.ID, home, names[one.ID])
 	}
 	return result, nil
 }
 
+func datasetCanQuery(item *domain.Dataset, actorID string, visible []string, grant bool) bool {
+	if !item.Enabled {
+		return false
+	}
+	if !item.Restricted || item.CreatedBy == actorID || grant {
+		return true
+	}
+	if item.GroupID != nil {
+		for _, id := range visible {
+			if *item.GroupID == id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func datasetProvenance(item *domain.Dataset, actorID, home, groupName string) *domain.DatasetProvenance {
+	owned := home == "" && item.GroupID == nil && item.CreatedBy == actorID
+	if item.GroupID != nil {
+		owned = home != "" && *item.GroupID == home
+	}
+	return &domain.DatasetProvenance{GroupName: groupName, Owned: owned}
+}
+
 func (s *DatasetService) Get(ctx context.Context, id string) (*domain.Dataset, error) {
-	item, err := s.repo.GetDataset(ctx, id)
+	item, err := s.repo.GetDatasetMetadata(ctx, id)
+	return item, translateDataset(err)
+}
+
+func (s *DatasetService) Read(ctx context.Context, actor *domain.User, id, groupID string,
+	management bool) (*domain.Dataset, error) {
+	if err := s.requireQueryGroup(ctx, actor, groupID); err != nil {
+		return nil, err
+	}
+	manages, err := authorization.Allow(ctx, s.authz, actor, domain.PermDatasetsUpdate)
+	if err != nil {
+		return nil, err
+	}
+	if management && !manages {
+		return nil, httpx.ErrForbidden
+	}
+	var item *domain.Dataset
+	if management {
+		item, err = s.repo.GetDataset(ctx, id)
+	} else {
+		item, err = s.repo.GetDatasetMetadata(ctx, id)
+	}
 	if err != nil {
 		return nil, translateDataset(err)
 	}
+	visible, err := s.groups.VisibleTo(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	direct, viaGroup, err := s.repo.DatasetReach(ctx, []string{id}, actor.ID, visible)
+	if err != nil {
+		return nil, err
+	}
+	if !manages && !datasetCanQuery(item, actor.ID, visible, direct[id] || viaGroup[id]) {
+		return nil, httpx.ErrForbidden
+	}
+	grant := direct[id]
+	if groupID != "" {
+		_, current, err := s.repo.DatasetReach(ctx, []string{id}, actor.ID, []string{groupID})
+		if err != nil {
+			return nil, err
+		}
+		grant, viaGroup = current[id], current
+	}
+	item.GrantedToMe, item.GrantedToGroup = direct[id], viaGroup[id]
+	item.CanQuery = datasetCanQuery(item, actor.ID, visible, grant)
+	names, err := s.repo.DatasetGroupNames(ctx, []string{id})
+	if err != nil {
+		return nil, err
+	}
+	item.Provenance = datasetProvenance(item, actor.ID, groupID, names[id])
 	return item, nil
 }
 
@@ -495,7 +596,16 @@ func (s *DatasetService) Reachable(ctx context.Context,
 // dataset somebody may not ask is a description of somebody else's table.
 func (s *DatasetService) Describe(ctx context.Context, actor *domain.User,
 	slug string) (*domain.Dataset, error) {
-	return s.reach(ctx, actor, slug)
+	if err := s.requireQueryGroup(ctx, actor, ""); err != nil {
+		return nil, err
+	}
+	item, err := s.reach(ctx, actor, slug)
+	if err != nil {
+		return nil, err
+	}
+	metadata := *item
+	metadata.Rows = nil
+	return &metadata, nil
 }
 
 // Grants is who may query one dataset, on top of who may reach its connection.

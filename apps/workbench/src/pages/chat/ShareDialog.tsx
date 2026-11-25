@@ -1,122 +1,128 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
 import type { ChatMessage } from '@console/types'
 import { useI18n } from '@console/i18n'
-import { Button, Modal } from '@console/components/ui'
+import { Button, Modal, Spinner } from '@console/components/ui'
 
-// How long, and whether the SQL goes with it. Asked once the messages are already chosen, because
-// these are decisions about the link, not about the thread: the thread is behind a scrim now, and
-// nothing here needs to be ticked.
-export function ShareDialog({ conversationId, messages, sqlBlocks = 0, onClose }: {
-  conversationId: string
-  /** The messages the chosen halves contain, before anything the link will not carry is dropped. */
-  messages: ChatMessage[]
-  /** Fenced SQL blocks inside those messages: prose, not a tool payload, so only worth saying. */
-  sqlBlocks?: number
-  onClose: () => void
+export function ShareDialog({ conversationId, scope, messages, sqlBlocks = 0, onClose }: {
+  conversationId: string; scope: string; messages: ChatMessage[]; sqlBlocks?: number; onClose: () => void
 }) {
-  const { t } = useI18n()
+  const { t, errorText } = useI18n()
+  const client = useQueryClient()
+  const key = ['conversation-shares', conversationId, scope]
+  const shares = useQuery({ queryKey: key, queryFn: () => api.conversationShares(conversationId) })
   const [days, setDays] = useState(7)
   const [includeTools, setIncludeTools] = useState(false)
   const [includeImages, setIncludeImages] = useState(false)
-  const [link, setLink] = useState('')
-  const [token, setToken] = useState('')
+  const [published, setPublished] = useState<{ token: string; expiresAt: string; summary: string } | null>(null)
   const [publishing, setPublishing] = useState(false)
+  const publishingRef = useRef(false)
+  const revokingRef = useRef(new Set<string>())
+  const [revoking, setRevoking] = useState<Set<string>>(() => new Set())
   const [copied, setCopied] = useState(false)
   const [failure, setFailure] = useState('')
-
-  // What actually goes into the link: a reasoning trace is never published, a tool result only when
-  // this switch says so. The count below is that number, not the selection's raw size — a link that
-  // says five and carries three is the kind of thing nobody trusts twice.
+  const mounted = useRef(true)
+  const copyTimer = useRef(0)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false; window.clearTimeout(copyTimer.current) }
+  }, [])
+  const linkOf = (token: string) => `${window.location.origin}/shared/${encodeURIComponent(token)}`
   const carried = messages.filter((one) => one.role !== 'reasoning' && one.role !== 'tool_call' &&
     (one.role !== 'tool_result' || includeTools)).map((one) => one.id)
-
   const publish = async () => {
+    if (publishingRef.current || !carried.length) return
+    publishingRef.current = true
     setPublishing(true)
     setFailure('')
     try {
       const { share } = await api.createConversationShare(conversationId, {
         messageIds: carried, includeTools, includeImages, expiresInDays: days,
       })
-      setLink(`${window.location.origin}/shared/${share.token}`)
-      setToken(share.token)
-    } catch {
-      setFailure(t('shared.publishFailed'))
-    } finally {
-      setPublishing(false)
+      void client.invalidateQueries({ queryKey: key })
+      if (!mounted.current) return
+      const summary = [
+        t(share.items.length === 1 ? 'shared.oneMessage' : 'shared.manyMessages', { count: share.items.length }),
+        t('shared.expiresOn', { date: share.expiresAt.slice(0, 10) }),
+        t(includeTools ? 'shared.withTools' : 'shared.withoutTools'),
+        includeImages ? t('shared.withPictures') : null,
+      ].filter(Boolean).join(' · ')
+      setPublished({ token: share.token, expiresAt: share.expiresAt, summary })
+    } catch (error) { if (mounted.current) setFailure(errorText(error)) }
+    finally { publishingRef.current = false; if (mounted.current) setPublishing(false) }
+  }
+  const revoke = async (token: string) => {
+    if (revokingRef.current.has(token)) return
+    revokingRef.current.add(token)
+    setRevoking(new Set(revokingRef.current))
+    setFailure('')
+    try {
+      await api.revokeConversationShare(token)
+      client.setQueryData<Awaited<ReturnType<typeof api.conversationShares>>>(key,
+        (previous) => previous ? { shares: previous.shares.filter((one) => one.token !== token) } : previous)
+      if (mounted.current) setPublished((previous) => previous?.token === token ? null : previous)
+    } catch (error) { if (mounted.current) setFailure(errorText(error)) }
+    finally {
+      revokingRef.current.delete(token)
+      if (mounted.current) setRevoking(new Set(revokingRef.current))
     }
   }
-
-  // What the link was made with, said once: the count, the term, and the two things that travelled
-  // with it. Expired and revoked both end it, so the date is the one fact worth keeping on screen.
-  const expires = link ? new Date(Date.now() + days * 86400000).toISOString().slice(0, 10) : ''
-  const summary = [
-    t(carried.length === 1 ? 'shared.oneMessage' : 'shared.manyMessages', { count: carried.length }),
-    t(days === 30 ? 'shared.termMonth' : 'shared.termWeek'),
-    t('shared.expiresOn', { date: expires }),
-    includeTools ? t('shared.withTools') : t('shared.withoutTools'),
-    includeImages ? t('shared.withPictures') : null,
-  ].filter(Boolean).join(' · ')
-
-  const copy = async () => {
+  const copy = async (token: string) => {
     try {
-      await navigator.clipboard.writeText(link)
+      await navigator.clipboard.writeText(linkOf(token))
+      if (!mounted.current) return
       setCopied(true)
-      window.setTimeout(() => setCopied(false), 1400)
-    } catch { /* the field can be selected by hand */ }
+      window.clearTimeout(copyTimer.current)
+      copyTimer.current = window.setTimeout(() => setCopied(false), 1400)
+    } catch (error) { if (mounted.current) setFailure(errorText(error)) }
   }
-
-  return (
-    <Modal open onClose={onClose} size="sm" title={t('shared.title')} footer={
-      link ? <>
-        <Button variant="ghost" onClick={() => void api.revokeConversationShare(token).then(() => {
-          setLink('')
-          setToken('')
-        })}>{t('shared.revoke')}</Button>
-        <Button variant="ghost" onClick={() => void copy()}>{copied ? t('shared.copied') : t('shared.copy')}</Button>
-        <Button variant="primary" onClick={onClose}>{t('shared.done')}</Button>
-      </> : <>
-        <Button variant="ghost" onClick={onClose}>{t('shared.cancel')}</Button>
-        <Button variant="primary" loading={publishing} disabled={publishing} onClick={() => void publish()}>
-          {t('shared.publish')}
-        </Button>
-      </>
-    }>
-      <div className="wb-share-dialog-body">
-        {link ? <>
-          {/* Once the link exists its terms are fixed, so what is left on screen is a description of
-              them — a select and two switches would suggest they can still be changed. */}
-          <span className="wb-share-count">{t('shared.ready')}</span>
-          <span className="wb-field-hint">{summary}</span>
-          <input className="wb-search-input" value={link} readOnly aria-label={t('shared.link')}
+  const close = () => { if (!publishingRef.current && !revokingRef.current.size) onClose() }
+  return <Modal open onClose={close} size="sm" title={t('shared.title')} footer={published ? <>
+    <Button variant="ghost" loading={revoking.has(published.token)} disabled={revoking.has(published.token)}
+      onClick={() => void revoke(published.token)}>{t('shared.revoke')}</Button>
+    <Button variant="ghost" onClick={() => void copy(published.token)}>{copied ? t('shared.copied') : t('shared.copy')}</Button>
+    <Button variant="primary" disabled={revoking.size > 0} onClick={close}>{t('shared.done')}</Button>
+  </> : <>
+    <Button variant="ghost" disabled={publishing || revoking.size > 0} onClick={close}>{t('shared.cancel')}</Button>
+    {messages.length ? <Button variant="primary" loading={publishing} disabled={publishing || carried.length === 0}
+      onClick={() => void publish()}>{t('shared.publish')}</Button> : null}
+  </>}>
+    <div className="wb-share-dialog-body">
+      {published ? <>
+        <span className="wb-share-count">{t('shared.ready')}</span>
+        <span className="wb-field-hint">{published.summary}</span>
+        <input className="wb-search-input" value={linkOf(published.token)} readOnly aria-label={t('shared.link')}
+          onFocus={(event) => event.currentTarget.select()} />
+      </> : messages.length ? <>
+        <span className="wb-field-hint">{t(carried.length === 1 ? 'shared.chosenOne' : 'shared.chosenOther', { count: carried.length })}</span>
+        <label className="wb-share-term">
+          <span className="wb-field-label">{t('shared.term')}</span>
+          <select className="wb-role-select" disabled={publishing} value={days} onChange={(event) => setDays(Number(event.target.value))}>
+            <option value={7}>{t('shared.termWeek')}</option><option value={30}>{t('shared.termMonth')}</option>
+          </select>
+        </label>
+        <label className="wb-checkbox"><input type="checkbox" disabled={publishing} checked={includeTools}
+          onChange={(event) => setIncludeTools(event.target.checked)} /><span>{t('shared.includeTools')}</span></label>
+        <span className="wb-field-hint">{t('shared.includeToolsHint')}</span>
+        {sqlBlocks > 0 ? <span className="wb-field-hint wb-share-warn">{t(sqlBlocks === 1 ? 'shared.sqlInTextOne' : 'shared.sqlInTextOther', { count: sqlBlocks })}</span> : null}
+        <label className="wb-checkbox"><input type="checkbox" disabled={publishing} checked={includeImages}
+          onChange={(event) => setIncludeImages(event.target.checked)} /><span>{t('shared.includeImages')}</span></label>
+        <span className="wb-field-hint">{t('shared.includeImagesHint')}</span>
+      </> : null}
+      {messages.some((one) => /^\s*(?:`{3,}|~{3,})\s*chart\b/m.test(one.content))
+        ? <p className="wb-field-hint">{t('shared.chartSnapshotUnavailable')}</p> : null}
+      <h2 className="wb-field-label">{t('shared.existingLinks')}</h2>
+      {shares.isPending ? <Spinner /> : shares.isError ? <div role="alert">{errorText(shares.error)}
+        <button type="button" onClick={() => void shares.refetch()}>{t('workbench.loadRetry')}</button></div>
+        : shares.data.shares.length ? shares.data.shares.map((one) => <div key={one.token} className="wb-share-term">
+          <input className="wb-search-input" readOnly value={linkOf(one.token)} aria-label={`${t('shared.link')} ${one.title}`}
             onFocus={(event) => event.currentTarget.select()} />
-        </> : <>
-          <span className="wb-field-hint">
-            {t(carried.length === 1 ? 'shared.chosenOne' : 'shared.chosenOther', { count: carried.length })}
-          </span>
-          <label className="wb-share-term">
-            <span className="wb-field-label">{t('shared.term')}</span>
-            <select className="wb-role-select" value={days} onChange={(event) => setDays(Number(event.target.value))}>
-              <option value={7}>{t('shared.termWeek')}</option>
-              <option value={30}>{t('shared.termMonth')}</option>
-            </select>
-          </label>
-          <label className="wb-checkbox">
-            <input type="checkbox" checked={includeTools} onChange={(event) => setIncludeTools(event.target.checked)} />
-            <span>{t('shared.includeTools')}</span>
-          </label>
-          <span className="wb-field-hint">{t('shared.includeToolsHint')}</span>
-          {sqlBlocks > 0 ? <span className="wb-field-hint wb-share-warn">
-            {t(sqlBlocks === 1 ? 'shared.sqlInTextOne' : 'shared.sqlInTextOther', { count: sqlBlocks })}
-          </span> : null}
-          <label className="wb-checkbox">
-            <input type="checkbox" checked={includeImages} onChange={(event) => setIncludeImages(event.target.checked)} />
-            <span>{t('shared.includeImages')}</span>
-          </label>
-          <span className="wb-field-hint">{t('shared.includeImagesHint')}</span>
-        </>}
-        {failure ? <span className="wb-settings-error" role="alert">{failure}</span> : null}
-      </div>
-    </Modal>
-  )
+          <span className="wb-field-hint">{t('shared.expiresOn', { date: one.expiresAt.slice(0, 10) })}</span>
+          <Button variant="ghost" disabled={revoking.has(one.token)} loading={revoking.has(one.token)}
+            onClick={() => void revoke(one.token)}>{t('shared.revoke')}</Button>
+        </div>) : <p className="wb-field-hint">{t('shared.noLinks')}</p>}
+      {failure ? <span className="wb-settings-error" role="alert">{failure}</span> : null}
+    </div>
+  </Modal>
 }

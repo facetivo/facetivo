@@ -69,6 +69,26 @@ func (s *Service) List(ctx context.Context, actor *domain.User, home *string, qu
 	})
 }
 
+// Get reads a preset independently of catalogue search and pagination.
+func (s *Service) Get(ctx context.Context, actor *domain.User, id string) (*domain.Preset, error) {
+	visible, err := s.groups.VisibleTo(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	item, err := s.repo.GetPreset(ctx, id, actor.ID, visible)
+	return item, presetFailure(err)
+}
+
+// Named resolves a key within one explicit home.
+func (s *Service) Named(ctx context.Context, actor *domain.User, key, home string) (*domain.Preset, error) {
+	visible, err := s.groups.VisibleTo(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	item, err := s.repo.PresetInHome(ctx, actor.ID, key, home, visible)
+	return item, presetFailure(err)
+}
+
 // Spaces is where this person may write a preset: their own space, plus every group they are in.
 // The console draws the first itself — "personal" is a word, and words are the page's business.
 func (s *Service) Spaces(ctx context.Context, actor *domain.User) ([]domain.Group, error) {

@@ -4,6 +4,10 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Shared component kit, API client, i18n catalogue and session state, consumed from source by apps/admin and apps/workbench under the @console alias.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "npm --prefix ../.. test -- packages/console"
+  },
   "peerDependencies": {
     "@tanstack/react-query": "^5.90.2",
     "react": "^19.1.1",

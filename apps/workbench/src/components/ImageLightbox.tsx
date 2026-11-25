@@ -11,8 +11,15 @@ export default function ImageLightbox({ id, src, onClose }: { id: string; src?: 
   }, [onClose])
 
   return createPortal(
-    <div className="wb-lightbox" role="dialog" aria-modal="true" onClick={onClose}>
-      <img src={src ?? api.storedObjectUrl(id)} alt="" onClick={(event) => event.stopPropagation()} />
+    <div className="wb-lightbox" role="dialog" aria-modal="true"
+      onClick={(event) => { if (event.target === event.currentTarget) onClose() }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation()
+          onClose()
+        }
+      }}>
+      <img src={src ?? api.storedObjectUrl(id)} alt="" />
     </div>,
     document.body,
   )

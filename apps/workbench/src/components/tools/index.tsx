@@ -1,3 +1,4 @@
+import { useI18n } from '@console/i18n'
 import { object, text } from './shared'
 import { QueryRequest, QueryResponse } from './QueryResult'
 import { DashboardView, DocumentListView, DocumentView } from './Documents'
@@ -52,17 +53,18 @@ export function hasToolView(name: string | undefined, result: Record<string, unk
  * a page or a preset as the target it names. Never the raw payload — that is evidence, not the ask.
  */
 export function ToolRequestView({ name, request }: { name?: string; request: unknown }) {
+  const { t } = useI18n()
   const input = object(typeof request === 'string' ? safe(request) : request)
 
   if (name === 'dataset_ask' || name === 'dataset_preview') return <QueryRequest input={input} />
-  if (shapeFields(input)) return <ShapeView result={input} fallbackLabel="request" />
+  if (shapeFields(input)) return <ShapeView result={input} fallbackLabel={t('workbench.request')} />
 
   const target = text(input.slug) ?? text(input.key)
   if (!target) return null
   if (!name?.startsWith('document_') && !name?.startsWith('preset_')) return null
   return (
     <div className="tool-ask">
-      <span className="tool-ask-label">{name.replace(/^(document|preset)_/, '')}</span>
+      <span className="tool-ask-label">{t('workbench.request')}</span>
       <code className="tool-key">{target}</code>
     </div>
   )
@@ -87,6 +89,7 @@ function safe(value: string): unknown {
 }
 
 export function ToolResultView({ name, result, onOpenPage }: ToolViewProps) {
+  const { t } = useI18n()
   if (Object.keys(result).length === 0) return null
   const open = onOpenPage
 
@@ -120,6 +123,6 @@ export function ToolResultView({ name, result, onOpenPage }: ToolViewProps) {
     case 'context':
       return <ContextView result={result} />
     default:
-      return hasShape(result) ? <ShapeView result={result} fallbackLabel="result" /> : null
+      return hasShape(result) ? <ShapeView result={result} fallbackLabel={t('workbench.result')} /> : null
   }
 }

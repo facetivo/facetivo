@@ -24,8 +24,10 @@ const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_
 	d.created_at, d.updated_at,
 	COALESCE(s.slug, ''), COALESCE(s.name, ''), COALESCE(s.engine, ''), COALESCE(s.catalog, ''),
 	(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
-	(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id),
-	d.content`
+	(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)`
+
+const datasetMetadataColumns = datasetColumns + `, '[]'::jsonb AS content`
+const datasetContentColumns = datasetColumns + `, d.content`
 
 // ReachableDatasets is what this workspace may ask, which is what `dataset_list` hands a run. A
 // personal workspace uses the person's own grants; a group workspace uses that group's, and never the
@@ -79,6 +81,7 @@ func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string, v
 type DatasetListParams struct {
 	Query        string
 	DataSourceID string
+	Home         *string
 	// VisibleTo is who is looking. When it is set, the list holds only what that person may ask —
 	// switched on, and either open to everybody or granted to them — because what a reader may see
 	// and what a reader may ask should be the same list. Empty lists everything, which is what a page
@@ -153,7 +156,7 @@ func (r *Repo) DatasetReach(ctx context.Context, ids []string, actorID string,
 		       bool_or(g.principal_type = 'group' AND g.principal_id = ANY($3::uuid[]))
 		FROM dataset_grants g
 		WHERE g.dataset_id = ANY($1::uuid[])
-		GROUP BY g.dataset_id`, ids, actorID, platformdb.UUIDArray(groups))
+		GROUP BY g.dataset_id`, platformdb.UUIDArray(ids), actorID, platformdb.UUIDArray(groups))
 	if err != nil {
 		return nil, nil, fmt.Errorf("dataset reach: %w", err)
 	}
@@ -174,6 +177,27 @@ func (r *Repo) DatasetReach(ctx context.Context, ids []string, actorID string,
 	return direct, viaGroup, rows.Err()
 }
 
+func (r *Repo) DatasetGroupNames(ctx context.Context, ids []string) (map[string]string, error) {
+	names := map[string]string{}
+	if len(ids) == 0 {
+		return names, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT d.id::text, g.name FROM datasets d
+		JOIN groups g ON g.id = d.group_id WHERE d.id = ANY($1::uuid[])`, platformdb.UUIDArray(ids))
+	if err != nil {
+		return nil, fmt.Errorf("dataset origins: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		names[id] = name
+	}
+	return names, rows.Err()
+}
+
 func (r *Repo) ListDatasets(ctx context.Context, p DatasetListParams) (DatasetListResult, error) {
 	clause, args := datasetListWhere(p)
 
@@ -185,8 +209,8 @@ func (r *Repo) ListDatasets(ctx context.Context, p DatasetListParams) (DatasetLi
 
 	page, pageSize := platformdb.ClampPage(p.Page, p.PageSize)
 	rows, err := r.db.QueryContext(ctx, platformdb.Parametrize(
-		`SELECT `+datasetColumns+` FROM datasets d LEFT JOIN datasources s ON s.id = d.datasource_id `+
-			clause+` ORDER BY lower(COALESCE(s.name, '')), lower(d.name) LIMIT ? OFFSET ?`),
+		`SELECT `+datasetMetadataColumns+` FROM datasets d LEFT JOIN datasources s ON s.id = d.datasource_id `+
+			clause+` ORDER BY lower(COALESCE(s.name, '')), lower(d.name), d.id LIMIT ? OFFSET ?`),
 		append(args, pageSize, (page-1)*pageSize)...)
 	if err != nil {
 		return DatasetListResult{}, fmt.Errorf("list datasets: %w", err)
@@ -232,19 +256,37 @@ func datasetListWhere(p DatasetListParams) (string, []any) {
 		args = append(args, id)
 	}
 	if visible := strings.TrimSpace(p.VisibleTo); visible != "" {
-		// What somebody may see is what they may ask: switched on, and either open to everybody or
-		// granted to them. The same predicate `Reachable` and a question use, so three lists cannot
-		// drift into three different answers.
+		grant := `((g.principal_type = 'user' AND g.principal_id = ?)
+			OR (g.principal_type = 'group' AND g.principal_id = ANY(?::uuid[])))`
+		grantArgs := []any{visible, platformdb.UUIDArray(p.VisibleGroups)}
+		if p.Home != nil {
+			if *p.Home == "" {
+				grant = `(g.principal_type = 'user' AND g.principal_id = ?)`
+				grantArgs = []any{visible}
+			} else {
+				grant = `(g.principal_type = 'group' AND g.principal_id = ?::uuid)`
+				grantArgs = []any{*p.Home}
+			}
+		}
 		where = append(where, `d.enabled AND (
-			NOT d.restricted
-			OR d.created_by = ?
-			OR d.group_id = ANY(?::uuid[])
-			OR EXISTS (
-				SELECT 1 FROM dataset_grants g
-				WHERE g.dataset_id = d.id
-				  AND ((g.principal_type = 'user' AND g.principal_id = ?)
-				    OR (g.principal_type = 'group' AND g.principal_id = ANY(?::uuid[])))))`)
-		args = append(args, visible, platformdb.UUIDArray(p.VisibleGroups), visible, platformdb.UUIDArray(p.VisibleGroups))
+			NOT d.restricted OR d.created_by = ? OR d.group_id = ANY(?::uuid[])
+			OR EXISTS (SELECT 1 FROM dataset_grants g WHERE g.dataset_id = d.id AND `+grant+`))`)
+		args = append(args, visible, platformdb.UUIDArray(p.VisibleGroups))
+		args = append(args, grantArgs...)
+	}
+	if p.Home != nil {
+		grant := `(g.principal_type = 'user' AND g.principal_id = ?)`
+		principal := p.VisibleTo
+		context := `d.group_id IS NULL`
+		if *p.Home != "" {
+			context += ` OR d.group_id = ?::uuid`
+			args = append(args, *p.Home)
+			grant = `(g.principal_type = 'group' AND g.principal_id = ?::uuid)`
+			principal = *p.Home
+		}
+		where = append(where, `(`+context+` OR EXISTS (
+			SELECT 1 FROM dataset_grants g WHERE g.dataset_id = d.id AND `+grant+`))`)
+		args = append(args, principal)
 	}
 	if len(where) == 0 {
 		return "", args
@@ -256,6 +298,14 @@ func datasetListWhere(p DatasetListParams) (string, []any) {
 // queries rather than a join because they are two shapes, and a joined cross product would need
 // de-duplicating by hand.
 func (r *Repo) GetDataset(ctx context.Context, id string) (*domain.Dataset, error) {
+	return r.getDataset(ctx, id, datasetContentColumns)
+}
+
+func (r *Repo) GetDatasetMetadata(ctx context.Context, id string) (*domain.Dataset, error) {
+	return r.getDataset(ctx, id, datasetMetadataColumns)
+}
+
+func (r *Repo) getDataset(ctx context.Context, id, projection string) (*domain.Dataset, error) {
 	// Storage location and field permissions must come from the same committed definition.
 	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
@@ -263,7 +313,7 @@ func (r *Repo) GetDataset(ctx context.Context, id string) (*domain.Dataset, erro
 	}
 	defer tx.Rollback()
 	row := tx.QueryRowContext(ctx,
-		`SELECT `+datasetColumns+` FROM datasets d LEFT JOIN datasources s ON s.id = d.datasource_id
+		`SELECT `+projection+` FROM datasets d LEFT JOIN datasources s ON s.id = d.datasource_id
 		 WHERE d.id = $1`, id)
 	item, err := scanDataset(row)
 	if err != nil {
@@ -655,6 +705,14 @@ func rowsOf(rows [][]any) []byte {
 
 // DatasetsBySlug is how a run finds a dataset by the name it was told about.
 func (r *Repo) DatasetBySlug(ctx context.Context, slug string) (*domain.Dataset, error) {
+	return r.datasetBySlug(ctx, slug, true)
+}
+
+func (r *Repo) DatasetMetadataBySlug(ctx context.Context, slug string) (*domain.Dataset, error) {
+	return r.datasetBySlug(ctx, slug, false)
+}
+
+func (r *Repo) datasetBySlug(ctx context.Context, slug string, content bool) (*domain.Dataset, error) {
 	var id string
 	err := r.db.QueryRowContext(ctx,
 		`SELECT id FROM datasets WHERE lower(slug) = lower($1)`, strings.TrimSpace(slug)).Scan(&id)
@@ -664,7 +722,10 @@ func (r *Repo) DatasetBySlug(ctx context.Context, slug string) (*domain.Dataset,
 	if err != nil {
 		return nil, fmt.Errorf("find dataset: %w", err)
 	}
-	return r.GetDataset(ctx, id)
+	if content {
+		return r.GetDataset(ctx, id)
+	}
+	return r.GetDatasetMetadata(ctx, id)
 }
 
 func scanDataset(row scanner) (*domain.Dataset, error) {

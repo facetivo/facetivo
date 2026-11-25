@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { PlusIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
@@ -17,12 +17,22 @@ export default function MemoryMenu({ onOpen, hasConversation }: MemoryMenuProps)
   const [anchor, setAnchor] = useState<{ left: number; bottom: number } | null>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+  const panelId = useId()
+  const open = anchor !== null
 
   useEffect(() => {
-    if (!anchor) return
+    if (!open) return
+    panelRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setAnchor(null)
+      if (event.key === 'Escape') { event.preventDefault(); setAnchor(null); triggerRef.current?.focus() }
+      if (event.key === 'Tab') setAnchor(null)
     }
+    const place = () => {
+      const rect = triggerRef.current?.getBoundingClientRect()
+      if (rect) setAnchor({ left: Math.max(8, Math.min(rect.left, window.innerWidth - 256)), bottom: window.innerHeight - rect.top + 6 })
+    }
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
     const onPointer = (event: MouseEvent) => {
       const target = event.target as Node
       if (triggerRef.current?.contains(target) || panelRef.current?.contains(target)) return
@@ -33,8 +43,10 @@ export default function MemoryMenu({ onOpen, hasConversation }: MemoryMenuProps)
     return () => {
       document.removeEventListener('keydown', onKey)
       document.removeEventListener('mousedown', onPointer)
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
     }
-  }, [anchor])
+  }, [open])
 
   const toggle = () => {
     if (anchor) {
@@ -48,6 +60,7 @@ export default function MemoryMenu({ onOpen, hasConversation }: MemoryMenuProps)
 
   const pick = (scope: 'memory' | 'note') => {
     setAnchor(null)
+    triggerRef.current?.focus()
     onOpen(scope)
   }
 
@@ -60,6 +73,8 @@ export default function MemoryMenu({ onOpen, hasConversation }: MemoryMenuProps)
         aria-label={t('workbench.memory')}
         aria-haspopup="menu"
         aria-expanded={anchor !== null}
+        aria-controls={anchor ? panelId : undefined}
+        onKeyDown={(event) => { if (!anchor && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); toggle() } }}
         title={t('workbench.memoryShortcut')}
         onClick={toggle}
       >
@@ -72,6 +87,15 @@ export default function MemoryMenu({ onOpen, hasConversation }: MemoryMenuProps)
               ref={panelRef}
               className="wb-add-panel"
               role="menu"
+              id={panelId}
+              onKeyDown={(event) => {
+                const buttons = [...(panelRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])]
+                const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+                const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+                  : event.key === 'ArrowDown' ? (index + 1) % buttons.length
+                  : event.key === 'ArrowUp' ? (index - 1 + buttons.length) % buttons.length : null
+                if (next !== null) { event.preventDefault(); buttons[next]?.focus() }
+              }}
               style={{ left: anchor.left, bottom: anchor.bottom }}
             >
               <div className="wb-add-group">{t('workbench.keptGroup')}</div>

@@ -89,7 +89,7 @@ export function GroupsTab({ onCreate }: { onCreate: () => void }) {
       ) : (
         <div className="access-list">
           {groups.map((group) => (
-            <div className="access-row" key={group.id} onClick={() => setEditTarget(group)}>
+            <div className="access-row access-row-clickable" key={group.id}>
               <button
                 type="button"
                 className="access-row-main"

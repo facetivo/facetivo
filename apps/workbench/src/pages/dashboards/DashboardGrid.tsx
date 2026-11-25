@@ -65,7 +65,7 @@ export function DashboardGrid({
       pointerX: event.clientX,
       pointerY: event.clientY,
       origin: panel,
-      columnWidth: (rect.width - grid.gap * (grid.columns - 1)) / grid.columns,
+      columnWidth: (rect.width + grid.gap) / grid.columns,
       rowStep: grid.rowHeight + grid.gap,
     })
   }
@@ -143,7 +143,7 @@ export function DashboardGrid({
                   {t('workbench.chartSql')}
                 </button>
               ) : null}
-              {chromeOf ? (
+              {chromeOf?.canRefresh ? (
                 <button
                   type="button"
                   className="wb-dashboard-card-act"

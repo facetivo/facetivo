@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { useInfiniteQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
-import { Button, Modal, Spinner } from '@console/components/ui'
+import { Button, Spinner } from '@console/components/ui'
 import { KeyIcon, PlusIcon } from '@console/components/icons'
 import PresetsPanel from '../../components/presets/PresetsPanel'
 import PresetEditor from '../../components/presets/PresetEditor'
 import { nextPage, useLoaded } from '../../paging'
 import { useSpace } from '../../state/space'
-import { useHeadSlot, usePaneOpen, useUnsavedNavigation, WorkPane } from '../shell/Pane'
+import { useHeadSlot, usePaneOpen, useUnsavedNavigation, UnsavedDialog, WorkPane } from '../shell/Pane'
 
 const PAGE_SIZE = 20
 
@@ -48,15 +48,12 @@ export function PresetsPage() {
   })
   const items = useLoaded(presetsQuery.data)
   const total = presetsQuery.data?.pages.at(-1)?.total ?? 0
-  const editing = routedKey ? (items.find((one) => one.key === routedKey) ?? null) : null
-
-  // A preset has an address, and the address can name one that sits on a page nobody has scrolled
-  // to. The editor is written from the row, so the list keeps asking until it holds that one — and
-  // only for that: reading a preset by name is not the same as scrolling to the end of the library.
-  useEffect(() => {
-    if (!routedKey || editing || !presetsQuery.hasNextPage || presetsQuery.isFetchingNextPage) return
-    void presetsQuery.fetchNextPage()
-  }, [routedKey, editing, presetsQuery])
+  const detail = useQuery({
+    queryKey: ['preset', homeKey, routedKey],
+    queryFn: () => api.namedPreset(routedKey!, homeKey),
+    enabled: Boolean(routedKey),
+  })
+  const editing = detail.data?.preset ?? null
 
   const showList = () => navigate(listHref)
   const openNewPreset = () => {
@@ -76,7 +73,7 @@ export function PresetsPage() {
         headSlot={head}
         head={creating || editing ? null : <h1 className="wb-page-title">{t('presets.title')}</h1>}
         panel={
-          <PresetsPanel
+          <><PresetsPanel
             items={items}
             total={total}
             loading={presetsQuery.isPending}
@@ -93,6 +90,8 @@ export function PresetsPage() {
             }}
             onNew={openNewPreset}
           />
+          {presetsQuery.isError ? <div className="wb-pane-empty" role="alert"><p>{t('common.loadFailed')}</p><Button onClick={() => void presetsQuery.refetch()}>{t('common.retry')}</Button></div> : null}
+          </>
         }
       >
         {creating || editing ? (
@@ -107,11 +106,9 @@ export function PresetsPage() {
             }}
             onDeleted={() => navigation.afterSave(listHref)}
           />
-        ) : routedKey && presetsQuery.hasNextPage ? (
-          // The address names a preset the list has not reached yet. A blank editor here would be a
-          // form that overwrites somebody's writing with an empty key the moment it is saved.
-          <div className="wb-blank">
-            <Spinner />
+        ) : routedKey ? (
+          <div className="wb-blank" role={detail.isError ? 'alert' : 'status'}>
+            {detail.isPending ? <Spinner /> : <><p>{t('common.loadFailed')}</p><Button onClick={() => void detail.refetch()}>{t('common.retry')}</Button><Button onClick={showList}>{t('presets.title')}</Button></>}
           </div>
         ) : (
           <div className="ag-empty-main">
@@ -126,24 +123,7 @@ export function PresetsPage() {
           </div>
         )}
       </WorkPane>
-      <Modal
-        open={navigation.blocker.state === 'blocked'}
-        onClose={navigation.cancel}
-        title={t('agents.unsavedTitle')}
-        size="sm"
-        footer={
-          <>
-            <Button variant="secondary" onClick={navigation.cancel}>
-              {t('agents.keepEditing')}
-            </Button>
-            <Button variant="danger" onClick={navigation.discard}>
-              {t('agents.discard')}
-            </Button>
-          </>
-        }
-      >
-        <p className="muted">{t('agents.unsaved')}</p>
-      </Modal>
+      <UnsavedDialog navigation={navigation} />
     </>
   )
 }

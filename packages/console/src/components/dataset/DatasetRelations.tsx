@@ -1,10 +1,10 @@
-import { Combobox } from '@console/components/ui'
+import { Button, Combobox, Input } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
 import { api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
 import type { Dataset, DatasetRelation } from '@console/types'
-import { useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
 /**
@@ -13,7 +13,7 @@ import { useState } from 'react'
  * pair, read from either side.
  */
 export function DatasetRelations({ datasetID, canWrite }: { datasetID: string; canWrite: boolean }) {
-  const { t } = useI18n()
+  const { t, errorText } = useI18n()
   const { push } = useToast()
   const [busy, setBusy] = useState(false)
 
@@ -23,9 +23,13 @@ export function DatasetRelations({ datasetID, canWrite }: { datasetID: string; c
   })
   // What it may be related to: the datasets this person can see, minus itself and minus the ones
   // already here.
-  const choices = useQuery({
-    queryKey: ['datasets', 'for-relations'],
-    queryFn: () => api.listDatasets({ pageSize: 200 }),
+  const [search, setSearch] = useState('')
+  const choices = useInfiniteQuery({
+    queryKey: ['datasets', 'for-relations', search],
+    queryFn: ({ pageParam }) => api.listDatasets({ q: search, pageSize: 20, page: pageParam }),
+    initialPageParam: 1,
+    getNextPageParam: (last) => last.page * last.pageSize < last.total ? last.page + 1 : undefined,
+    enabled: canWrite,
   })
 
   const run = async (work: () => Promise<unknown>) => {
@@ -34,7 +38,7 @@ export function DatasetRelations({ datasetID, canWrite }: { datasetID: string; c
       await work()
       await relations.refetch()
     } catch (error) {
-      push('error', error instanceof Error ? error.message : String(error))
+      push('error', errorText(error))
     } finally {
       setBusy(false)
     }
@@ -45,11 +49,12 @@ export function DatasetRelations({ datasetID, canWrite }: { datasetID: string; c
     ? { id: one.highDatasetId, name: one.highName }
     : { id: one.lowDatasetId, name: one.lowName })
   const known = new Set(peers.map((one) => one.id))
-  const options = (choices.data?.items ?? []).filter((one: Dataset) => one.id !== datasetID && !known.has(one.id))
+  const options = (choices.data?.pages.flatMap((page) => page.items) ?? []).filter((one: Dataset) => one.id !== datasetID && !known.has(one.id))
 
   return (
     <div className="dataset-relations">
       <p className="dataset-relations-note">{t('datasets.relationsHint')}</p>
+      {canWrite ? <Input aria-label={t('datasets.searchLabel')} placeholder={t('datasets.searchPlaceholder')} value={search} onChange={(event) => setSearch(event.target.value)} /> : null}
       <div className="dataset-relations-chips">
         {peers.map((peer) => (
           <span key={peer.id} className="dataset-relations-chip">
@@ -83,6 +88,8 @@ export function DatasetRelations({ datasetID, canWrite }: { datasetID: string; c
           }}
         />
       </div>
+      {choices.hasNextPage ? <Button size="sm" disabled={choices.isFetching} onClick={() => void choices.fetchNextPage()}>{t('common.loadMore')}</Button> : null}
+      {relations.isError || choices.isError ? <p role="alert">{errorText(relations.error ?? choices.error)}</p> : null}
     </div>
   )
 }

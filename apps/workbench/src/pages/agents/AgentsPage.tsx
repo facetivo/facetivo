@@ -15,7 +15,7 @@ import { useHeadSlot, usePaneOpen, useUnsavedNavigation, WorkPane } from '../she
 const PAGE_SIZE = 20
 
 export function AgentsPage() {
-  const { t, locale } = useI18n()
+  const { t, locale, errorText } = useI18n()
   const { agentId } = useParams()
   const navigate = useNavigate()
   const space = useSpace()
@@ -47,7 +47,7 @@ export function AgentsPage() {
   })
   const agents = useLoaded(agentsQuery.data)
   const total = agentsQuery.data?.pages.at(-1)?.total ?? 0
-  const homeName = space.group?.name ?? t('spaces.personal')
+  const homeName = space.personal ? t('spaces.personal') : space.group?.name || space.key
   const creating = agentId === 'new'
   const listHref = space.href('/agents')
   const showList = () => navigate(listHref)
@@ -69,6 +69,8 @@ export function AgentsPage() {
             items={agents}
             total={total}
             loading={agentsQuery.isPending}
+            error={agentsQuery.isError ? errorText(agentsQuery.error) : undefined}
+            onRetry={() => void agentsQuery.refetch()}
             fetching={agentsQuery.isFetchingNextPage}
             hasMore={Boolean(agentsQuery.hasNextPage)}
             onLoadMore={() => void agentsQuery.fetchNextPage()}
@@ -82,6 +84,7 @@ export function AgentsPage() {
           />
         }
       >
+        {providers.isError ? <p role="alert">{errorText(providers.error)} <Button onClick={() => void providers.refetch()}>{t('docs.reload')}</Button></p> : null}
         {agentId ? (
           <AgentEditor
             key={agentId}
@@ -91,16 +94,13 @@ export function AgentsPage() {
             homeName={homeName}
             headSlot={head.node}
             onDirtyChange={setDirty}
-            onSaved={(agent) => {
-              setDirty(false)
-              if (creating) navigation.afterSave(space.href(`/agents/${agent.id}`), { replace: true })
+            onSaved={(agent, stillDirty) => {
+              setDirty(stillDirty)
+              if (creating && !stillDirty) navigation.afterSave(spaceHref(spaceKeyOf(agent.groupId), `/agents/${encodeURIComponent(agent.id)}`), { replace: true })
             }}
             onDeleted={() => { setDirty(false); navigation.afterSave(listHref) }}
             onStartChat={(conversationId, groupId) => {
               setDirty(false)
-              // The thread belongs to the agent's space, not to the one it was opened from: going
-              // to the current space would land on a page whose list does not hold it. An agent
-              // nobody filed in a group is a personal one, and its threads are personal too.
               navigation.afterSave(spaceHref(spaceKeyOf(groupId), `/c/${conversationId}`))
             }}
             onBack={showList}

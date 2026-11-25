@@ -2,6 +2,7 @@ package dashboards
 
 import (
 	"encoding/json"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -184,6 +185,71 @@ func TestABoardIsBounded(t *testing.T) {
 // The domain offers three tools and says what they are for. A section without a heading is
 // appended to the prompt as prose glued to whatever came before it, which is how a prompt becomes
 // unreadable one paragraph at a time.
+func TestListHomeDistinguishesOmittedPersonalAndGroup(t *testing.T) {
+	for _, one := range []struct {
+		query string
+		want  *string
+	}{
+		{"", nil},
+		{"?group=", stringPointer("")},
+		{"?group=team", stringPointer("team")},
+		{"?group=%20team%20", stringPointer("team")},
+	} {
+		request := httptest.NewRequest("GET", "/dashboards"+one.query, nil)
+		got := listHome(request)
+		if one.want == nil {
+			if got != nil {
+				t.Fatalf("omitted space should be nil, got %v", *got)
+			}
+		} else if got == nil || *got != *one.want {
+			t.Fatalf("%s: incorrect space parsing: %v", one.query, got)
+		}
+	}
+	for _, alias := range []string{"d", "f"} {
+		clause := homeClause(alias, "$3")
+		if !strings.Contains(clause, "$3::text IS NULL") || !strings.Contains(clause, "COALESCE("+alias+".group_id::text, '') = $3::text") {
+			t.Fatalf("list and count must share the complete space predicate: %s", clause)
+		}
+	}
+}
+
+func stringPointer(value string) *string { return &value }
+
+func TestCorruptDashboardBodyDoesNotBecomeAnEmptyBoard(t *testing.T) {
+	if _, err := decodeDashboardBody([]byte(`{"panels":[{"x":"bad"}]}`)); err == nil {
+		t.Fatal("corrupt JSON bodies must return an error")
+	}
+	if body, err := decodeDashboardBody([]byte(`{"panels":[]}`)); err != nil || body.Panels == nil {
+		t.Fatalf("a valid blank dashboard should decode successfully: %v", err)
+	}
+}
+
+func TestDashboardMoveKeepsTheOriginalSpace(t *testing.T) {
+	for _, one := range []struct {
+		a, b *string
+		want bool
+	}{
+		{nil, nil, true}, {nil, stringPointer(""), true},
+		{nil, stringPointer("team"), false},
+		{stringPointer("team"), stringPointer("other"), false},
+		{stringPointer("team"), stringPointer("team"), true},
+	} {
+		if got := sameHome(one.a, one.b); got != one.want {
+			t.Fatalf("cross-space move check = %v, want %v", got, one.want)
+		}
+	}
+}
+
+func TestDashboardAcceptsNumericFilters(t *testing.T) {
+	body := domain.DashboardBody{
+		Panels:  []domain.DashboardPanel{panel("one", "select 1 as amount")},
+		Filters: []domain.DashboardFilter{{ID: "abcd", Slot: domain.DashboardSlot{Field: "amount"}, Kind: "number", Op: "gte"}},
+	}
+	if fields := check("Numbers", &body); len(fields) > 0 {
+		t.Fatalf("numeric conditions must not be rejected by save validation: %v", fields)
+	}
+}
+
 func TestDashboardProviderOffersThreeToolsUnderAHeading(t *testing.T) {
 	provider := DashboardProvider(nil)
 	if got := provider.Name(); got != "dashboards" {

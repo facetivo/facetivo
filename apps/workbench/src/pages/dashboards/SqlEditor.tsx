@@ -1,58 +1,11 @@
 import { useEffect, useRef } from 'react'
-import * as monaco from 'monaco-editor/editor/editor.api'
+import { monaco, observeEditorTheme, syncEditorTheme } from '../../components/editor'
+import { useI18n } from '@console/i18n'
 // One grammar, registered by name: a statement is SQL and nothing else, and the package's
 // "all languages" entry would pull every grammar in the world for a field of one line's work.
 import 'monaco-editor/languages/definitions/sql/register'
-import editorWorker from 'monaco-editor/editor/editor.worker?worker'
-// The core API is an editor without opinions: the list of suggestions, and the widget it is drawn
-// in, are contributions. A build that wants them names them.
 import 'monaco-editor/editor/contrib/suggest/browser/suggestController'
 import 'monaco-editor/editor/contrib/snippet/browser/snippetController2'
-
-// The editor lays out and tokenises in a worker, and this is where it is told which one. Setting it
-// twice (the document editor sets it too) is harmless: it is the same worker.
-;(self as unknown as { MonacoEnvironment: monaco.Environment }).MonacoEnvironment = {
-  getWorker: () => new editorWorker(),
-}
-
-// The editor's own backgrounds are not this app's: `vs-dark` is #1e1e1e against a page that is nearly
-// black, so the pane reads as a lighter strip inside it. Painted from the same custom properties
-// everything else uses — and a custom property is three numbers, which the colour registry refuses.
-function paintTheme(choice: 'light' | 'dark') {
-  const raw = getComputedStyle(document.documentElement)
-    .getPropertyValue('--surface-primary-alt')
-    .trim()
-  const parts = raw.split(/\s+/).map(Number)
-  const background =
-    parts.length === 3 && parts.every((n) => Number.isFinite(n))
-      ? '#' + parts.map((n) => n.toString(16).padStart(2, '0')).join('')
-      : choice === 'dark'
-        ? '#18181b'
-        : '#fafafa'
-  // The suggestion list is painted from these colours, not from CSS: a theme that names only its
-  // background leaves the list drawing text in a colour nothing else on the page uses.
-  const ink = choice === 'dark' ? '#e5e5e7' : '#18181b'
-  const paper = choice === 'dark' ? '#27272a' : '#ffffff'
-  monaco.editor.defineTheme(`facetivo-${choice}`, {
-    base: choice === 'dark' ? 'vs-dark' : 'vs',
-    inherit: true,
-    rules: [],
-    colors: {
-      'editor.background': background,
-      'editorGutter.background': background,
-      'editorSuggestWidget.background': paper,
-      'editorSuggestWidget.foreground': ink,
-      'editorSuggestWidget.border': choice === 'dark' ? '#3f3f46' : '#e4e4e7',
-      'editorSuggestWidget.selectedBackground': choice === 'dark' ? '#3f3f46' : '#e8eaf0',
-      'editorSuggestWidget.selectedForeground': ink,
-      'editorSuggestWidget.highlightForeground': choice === 'dark' ? '#93c5fd' : '#1d4ed8',
-      'editorWidget.background': paper,
-      'editorWidget.foreground': ink,
-      'editorWidget.border': choice === 'dark' ? '#3f3f46' : '#e4e4e7',
-    },
-  })
-  monaco.editor.setTheme(`facetivo-${choice}`)
-}
 
 // What a statement is made of. The words are the ones a dialect will accept, grouped so the list
 // reads as clauses, functions and nothing else.
@@ -68,12 +21,6 @@ const KEYWORDS = [
  * the names it could mean: the datasets a reader may ask, the columns they last looked at, and the
  * words every statement starts with.
  */
-function currentTheme(): 'light' | 'dark' {
-  const marked = document.documentElement.dataset.theme
-  if (marked === 'dark' || marked === 'light') return marked
-  return document.documentElement.classList.contains('dark') ? 'dark' : 'light'
-}
-
 export default function SqlEditor({
   value,
   onChange,
@@ -89,6 +36,10 @@ export default function SqlEditor({
   tables: string[]
   columns: string[]
 }) {
+  const { t } = useI18n()
+  const translate = useRef(t)
+  translate.current = t
+  const ours = useRef(false)
   const host = useRef<HTMLDivElement | null>(null)
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   // The editor is created once, so the callbacks it calls have to be the current ones rather than the
@@ -97,16 +48,17 @@ export default function SqlEditor({
   report.current = onChange
   const names = useRef({ tables, columns })
   names.current = { tables, columns }
+  const initial = useRef({ value, label, placeholder })
 
   useEffect(() => {
+    const { value, label, placeholder } = initial.current
     const element = host.current
     if (!element) return
-    const theme = currentTheme()
-    paintTheme(theme)
+    const stopTheme = observeEditorTheme()
+    const ownModel = monaco.editor.createModel(value, 'sql')
     const created = monaco.editor.create(element, {
-      value,
-      language: 'sql',
-      theme: `facetivo-${theme}`,
+      model: ownModel,
+      theme: syncEditorTheme(),
       ariaLabel: label,
       placeholder,
       automaticLayout: true,
@@ -137,13 +89,14 @@ export default function SqlEditor({
     })
     editor.current = created
 
-    const subscription = created.onDidChangeModelContent(() => report.current(created.getValue()))
+    const subscription = created.onDidChangeModelContent(() => { if (!ours.current) report.current(created.getValue()) })
 
     // One provider for this editor: the datasets, the columns last seen, and the words. Registered
     // per mount because the names change with the panel, and disposed with it.
-    const provider = monaco.languages.registerCompletionItemProvider('*', {
+    const provider = monaco.languages.registerCompletionItemProvider('sql', {
       triggerCharacters: ['"', ' ', '.'],
       provideCompletionItems(model, position) {
+        if (model !== ownModel) return { suggestions: [] }
         const word = model.getWordUntilPosition(position)
         const range = {
           startLineNumber: position.lineNumber,
@@ -160,7 +113,7 @@ export default function SqlEditor({
             label: `"${slug}"`,
             kind: kind.Struct,
             insertText: `"${slug}"`,
-            detail: 'dataset',
+            detail: translate.current('nav.datasets'),
             range,
           })
         }
@@ -169,7 +122,7 @@ export default function SqlEditor({
             label: column,
             kind: kind.Field,
             insertText: `"${column}"`,
-            detail: 'column',
+            detail: translate.current('datasets.columnName'),
             range,
           })
         }
@@ -189,10 +142,11 @@ export default function SqlEditor({
       provider.dispose()
       subscription.dispose()
       created.dispose()
+      ownModel.dispose()
+      stopTheme()
       editor.current = null
     }
     // Created once per mount; the names it suggests are read through a ref.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // A statement replaced from outside — a reload, or a discarded draft — replaces the text without
@@ -201,15 +155,11 @@ export default function SqlEditor({
     const instance = editor.current
     if (!instance) return
     if (instance.getValue() === value) return
-    instance.setValue(value)
+    ours.current = true
+    try { instance.setValue(value) } finally { ours.current = false }
   }, [value])
 
-  // The page's own choice of light or dark can change while this is open.
-  useEffect(() => {
-    const observer = new MutationObserver(() => paintTheme(currentTheme()))
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class'] })
-    return () => observer.disconnect()
-  }, [])
+  useEffect(() => { editor.current?.updateOptions({ ariaLabel: label, placeholder }) }, [label, placeholder])
 
   return <div className="wb-sql-editor" ref={host} />
 }

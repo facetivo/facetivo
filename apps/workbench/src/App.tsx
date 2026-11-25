@@ -1,20 +1,29 @@
-import { Navigate, Route, Routes, useParams } from 'react-router-dom'
+import { lazy, Suspense } from 'react'
+import type { ReactNode } from 'react'
+import { Navigate, Route, Routes, useParams, useLocation } from 'react-router-dom'
+import { Spinner } from '@console/components/ui'
 import { useAuth } from '@console/state/auth'
 import { FirstPasswordPage } from './pages/FirstPassword'
 import { LoginPage } from './pages/Login'
-import { RequireUser, Shell } from './pages/shell/Shell'
-import { ChatPage } from './pages/chat/ChatPage'
-import { DocsPage } from './pages/docs/DocsPage'
-import { PresetsPage } from './pages/presets/PresetsPage'
-import { DatasetsPage } from './pages/datasets/DatasetsPage'
-import { DashboardPage } from './pages/dashboards/DashboardPage'
-import { ExplorePage } from './pages/dashboards/ExplorePage'
-import { AgentsPage } from './pages/agents/AgentsPage'
-import { AgentEntry } from './pages/agents/AgentEntry'
-import { SpaceSettingsPage } from './pages/space/SpaceSettingsPage'
-import { SharedConversationPage } from './pages/shared/SharedConversationPage'
-import { ConnectorsPage } from './pages/connectors/ConnectorsPage'
+import { RequireUser, Shell, safeReturnTo } from './pages/shell/Shell'
 import { LegacyRedirect, SpaceHome, SpaceProvider, rememberedSpace, useSpace } from './state/space'
+
+const ChatPage = lazy(() => import('./pages/chat/ChatPage').then((module) => ({ default: module.ChatPage })))
+const DocsPage = lazy(() => import('./pages/docs/DocsPage').then((module) => ({ default: module.DocsPage })))
+const PresetsPage = lazy(() => import('./pages/presets/PresetsPage').then((module) => ({ default: module.PresetsPage })))
+const DatasetsPage = lazy(() => import('./pages/datasets/DatasetsPage').then((module) => ({ default: module.DatasetsPage })))
+const DashboardPage = lazy(() => import('./pages/dashboards/DashboardPage').then((module) => ({ default: module.DashboardPage })))
+const ExplorePage = lazy(() => import('./pages/dashboards/ExplorePage').then((module) => ({ default: module.ExplorePage })))
+const AgentsPage = lazy(() => import('./pages/agents/AgentsPage').then((module) => ({ default: module.AgentsPage })))
+const AgentEntry = lazy(() => import('./pages/agents/AgentEntry').then((module) => ({ default: module.AgentEntry })))
+const SpaceSettingsPage = lazy(() => import('./pages/space/SpaceSettingsPage').then((module) => ({ default: module.SpaceSettingsPage })))
+const SpacePeoplePage = lazy(() => import('./pages/space/SpaceSettingsPage').then((module) => ({ default: module.SpacePeoplePage })))
+const SharedConversationPage = lazy(() => import('./pages/shared/SharedConversationPage').then((module) => ({ default: module.SharedConversationPage })))
+const ConnectorsPage = lazy(() => import('./pages/connectors/ConnectorsPage').then((module) => ({ default: module.ConnectorsPage })))
+
+function page(element: ReactNode) {
+  return <Suspense fallback={<main className="wb-main"><div className="wb-blank" role="status"><Spinner /></div></main>}>{element}</Suspense>
+}
 
 // Every address names a space first: `/s/me/...` is the person's own, `/s/<groupId>/...` is that
 // group's. Which space you are in is not a filter on a page — it is what the page is, so it lives in
@@ -27,18 +36,13 @@ function PersonalConnectorsPage() {
   const space = useSpace()
   const { connectorId } = useParams()
   return space.personal
-    ? <ConnectorsPage />
+    ? page(<ConnectorsPage />)
     : <Navigate to={`/s/me/connectors${connectorId ? `/${encodeURIComponent(connectorId)}` : ''}`} replace />
-}
-
-// An address somebody bookmarked before the roster moved. It lands where the roster lives now.
-function MembersRedirect() {
-  const space = useSpace()
-  return <Navigate to={space.href('/settings')} replace />
 }
 
 export function App() {
   const { user, ready, config } = useAuth()
+  const location = useLocation()
 
   if (!ready) return <div className="boot" />
 
@@ -51,10 +55,10 @@ export function App() {
   return (
     <Routes>
       {/* A share is read by whoever holds the link: outside the door, and outside every space. */}
-      <Route path="/shared/:token" element={<SharedConversationPage />} />
+      <Route path="/shared/:token" element={page(<SharedConversationPage />)} />
       <Route
         path="/login"
-        element={user ? <Navigate to={`/s/${rememberedSpace()}`} replace /> : <LoginPage />}
+        element={user ? <Navigate to={safeReturnTo(location.search, `/s/${rememberedSpace(user.id)}`)} replace /> : <LoginPage />}
       />
       <Route element={<RequireUser />}>
         <Route
@@ -66,35 +70,36 @@ export function App() {
           }
         >
           {/* A conversation has an address: reloading, bookmarking and going Back all work. */}
-          <Route index element={<ChatPage />} />
-          <Route path="history" element={<ChatPage />} />
-          <Route path="c/:conversationId" element={<ChatPage />} />
+          <Route index element={page(<ChatPage />)} />
+          <Route path="history" element={page(<ChatPage />)} />
+          <Route path="c/:conversationId" element={page(<ChatPage />)} />
           {/* A page has an address too, and the tree beside it is the same sidebar. */}
-          <Route path="doc" element={<DocsPage />} />
-          <Route path="doc/:id" element={<DocsPage />} />
+          <Route path="doc" element={page(<DocsPage />)} />
+          <Route path="doc/:id" element={page(<DocsPage />)} />
           {/* The datasets this space may ask. */}
-          <Route path="datasets" element={<DatasetsPage />} />
+          <Route path="datasets" element={page(<DatasetsPage />)} />
+          <Route path="datasets/:id" element={page(<DatasetsPage />)} />
           {/* A dashboard is a page of answers: the list, then one dashboard with its own address, then the
               workspace a panel is made in — a statement and the drawing it becomes. */}
-          <Route path="dashboard" element={<DashboardPage />} />
-          <Route path="dashboard/:id" element={<DashboardPage />} />
-          <Route path="dashboard/:id/explore" element={<ExplorePage />} />
-          <Route path="dashboard/:id/explore/:panelId" element={<ExplorePage />} />
+          <Route path="dashboard" element={page(<DashboardPage />)} />
+          <Route path="dashboard/:id" element={page(<DashboardPage />)} />
+          <Route path="dashboard/:id/explore" element={page(<ExplorePage />)} />
+          <Route path="dashboard/:id/explore/:panelId" element={page(<ExplorePage />)} />
           {/* A preset is edited where the list points at: `presets/:key`. */}
-          <Route path="presets" element={<PresetsPage />} />
-          <Route path="presets/:key" element={<PresetsPage />} />
+          <Route path="presets" element={page(<PresetsPage />)} />
+          <Route path="presets/:key" element={page(<PresetsPage />)} />
           {/* The roster moved onto the space's own page; this keeps an old link working. */}
-          <Route path="members" element={<MembersRedirect />} />
+          <Route path="members" element={page(<SpacePeoplePage />)} />
           {/* What this space is, and what it prefers. Personal spaces have no roster and are still
               a place with a preference, so the page is not group-only. */}
-          <Route path="settings" element={<SpaceSettingsPage />} />
+          <Route path="settings" element={page(<SpaceSettingsPage />)} />
           {/* An agent is the same page in three states: the list, a blank editor, one editor. */}
-          <Route path="agents" element={<AgentsPage />} />
+          <Route path="agents" element={page(<AgentsPage />)} />
           {/* `agents/new` is a value of the same parameter, not a route of its own: an address
               without a parameter hands the page no `agentId`, and the page then draws the list. */}
-          <Route path="agents/:agentId" element={<AgentsPage />} />
+          <Route path="agents/:agentId" element={page(<AgentsPage />)} />
           {/* An agent's own address: open it and you are back in the last thread with it. */}
-          <Route path="a/:agentId" element={<AgentEntry />} />
+          <Route path="a/:agentId" element={page(<AgentEntry />)} />
           {/* Connectors belong to the signed-in owner, not the current group space. */}
           <Route path="connectors" element={<PersonalConnectorsPage />} />
           <Route path="connectors/:connectorId" element={<PersonalConnectorsPage />} />

@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Button, Field, Input, Select } from '@console/components/ui'
+import { Button, Field, Input, Select, Modal } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { api } from '@console/lib/api'
 import type { Preset, PresetKind, PresetPayload } from '@console/types'
@@ -39,6 +39,11 @@ export default function PresetEditor({
   const [body, setBody] = useState(preset?.body ?? '')
   const [baseline, setBaseline] = useState({ key, kind, title, body })
   const [error, setError] = useState('')
+  const [confirming, setConfirming] = useState(false)
+  const version = useRef(preset?.version)
+  const savedPreset = useRef(preset)
+  const current = useRef({ key, kind, title, body })
+  current.current = { key, kind, title, body }
   const dirty =
     key !== baseline.key || kind !== baseline.kind || title !== baseline.title || body !== baseline.body
 
@@ -59,24 +64,30 @@ export default function PresetEditor({
         kind: draft.kind,
         title: draft.title.trim(),
         body: draft.body,
-        expectedVersion: preset?.version,
+        expectedVersion: version.current,
       }
       // A preset is written into the space it is written in; moving one later would change who can
       // see it, and that is a different decision from fixing a typo in it.
-      if (!preset && home) payload.groupId = home
-      return preset ? api.updatePreset(preset.id, payload) : api.createPreset(payload)
+      if (!savedPreset.current && home) payload.groupId = home
+      return savedPreset.current ? api.updatePreset(savedPreset.current.id, payload) : api.createPreset(payload)
     },
     onSuccess: (answer, draft) => {
-      setBaseline(draft)
+      version.current = answer.preset.version
+      savedPreset.current = answer.preset
+      setBaseline({ key: answer.preset.key, kind: answer.preset.kind, title: answer.preset.title, body: answer.preset.body })
+      queryClient.setQueryData(['preset', home, answer.preset.key], answer)
       refresh()
       setError('')
-      onSaved(answer.preset)
+      if (JSON.stringify(current.current) === JSON.stringify(draft)) onSaved(answer.preset)
     },
     onError: (err) => setError(errorText(err)),
   })
 
   const remove = useMutation({
-    mutationFn: () => api.deletePreset((preset as Preset).id, (preset as Preset).version),
+    mutationFn: () => {
+      if (!savedPreset.current) throw new Error('No preset selected')
+      return api.deletePreset(savedPreset.current.id, version.current ?? savedPreset.current.version)
+    },
     onSuccess: () => {
       refresh()
       onDeleted()
@@ -95,7 +106,8 @@ export default function PresetEditor({
               size="sm"
               className="btn-danger-text"
               loading={remove.isPending}
-              onClick={() => remove.mutate()}
+              disabled={save.isPending || remove.isPending}
+              onClick={() => setConfirming(true)}
             >
               {t('common.delete')}
             </Button>
@@ -104,6 +116,7 @@ export default function PresetEditor({
             variant="primary"
             size="sm"
             loading={save.isPending}
+            disabled={!dirty || remove.isPending}
             onClick={() => save.mutate({ key, kind, title, body })}
           >
             {t('common.save')}
@@ -147,6 +160,11 @@ export default function PresetEditor({
         {error ? <p className="field-error">{error}</p> : null}
       </div>
       </div>
+      <Modal open={confirming} onClose={() => { if (!remove.isPending) setConfirming(false) }} title={t('common.delete')} size="sm"
+        footer={<><Button disabled={remove.isPending} onClick={() => setConfirming(false)}>{t('common.cancel')}</Button><Button variant="danger" loading={remove.isPending} onClick={() => remove.mutate()}>{t('common.delete')}</Button></>}>
+        <p>{preset?.title || preset?.key}</p>
+        {error ? <p className="field-error" role="alert">{error}</p> : null}
+      </Modal>
     </>
   )
 }

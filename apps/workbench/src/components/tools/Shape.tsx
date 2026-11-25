@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { useI18n, type I18n } from '@console/i18n'
 
 // What to draw for a tool that has no view of its own. The rule is shape, not tool name: an answer
 // that is one list of records is a table, an answer that is a handful of fields is a short list of
@@ -36,12 +37,12 @@ export function shapeRows(result: Record<string, unknown>): { rows: Record<strin
  * saying in three lines rather than in forty; several nested objects are a structure, and JSON is
  * the honest way to show a structure.
  */
-export function shapeFields(result: Record<string, unknown>): Array<[string, Cell | { nested: string }]> | null {
+export function shapeFields(result: Record<string, unknown>): Array<[string, Cell | { nested: unknown }]> | null {
   const entries = Object.entries(result)
   if (entries.length === 0 || entries.length > 8) return null
   const plain = entries.filter(([, value]) => isCell(value)).length
   if (plain < Math.ceil(entries.length / 2)) return null
-  return entries.map(([key, value]) => [key, isCell(value) ? value as Cell : { nested: brief(value) }])
+  return entries.map(([key, value]) => [key, isCell(value) ? value as Cell : { nested: value }])
 }
 
 export function hasShape(result: Record<string, unknown>): boolean {
@@ -49,21 +50,21 @@ export function hasShape(result: Record<string, unknown>): boolean {
   return shapeFields(result) !== null || shapeRows(result) !== null
 }
 
-function shown(value: Cell | { nested: string }): string {
-  if (typeof value === 'object' && value !== null) return value.nested
+function shown(value: Cell | { nested: unknown }, t: I18n['t']): string {
+  if (typeof value === 'object' && value !== null) return brief(value.nested, t)
   if (value === null || value === undefined) return '—'
-  if (typeof value === 'boolean') return value ? 'yes' : 'no'
+  if (typeof value === 'boolean') return t(value ? 'tools.yes' : 'tools.no')
   if (typeof value === 'number') return value.toLocaleString()
   return value
 }
 
-function brief(value: unknown): string {
-  if (Array.isArray(value)) return `${value.length} items`
+function brief(value: unknown, t: I18n['t']): string {
+  if (Array.isArray(value)) return t('tools.items', { count: value.length })
   if (isRecord(value)) {
     const keys = Object.keys(value)
     return keys.length === 0 ? '{}' : `{${keys.slice(0, 3).join(', ')}${keys.length > 3 ? '…' : ''}}`
   }
-  return shown(value as Cell)
+  return shown(value as Cell, t)
 }
 
 // Five columns is what fits beside a sentence; a sixth would make the reader scroll a table whose
@@ -71,6 +72,7 @@ function brief(value: unknown): string {
 const MAX_COLUMNS = 5
 
 export function ShapeView({ result, fallbackLabel }: { result: Record<string, unknown>; fallbackLabel: string }): ReactNode {
+  const { t } = useI18n()
   const fields = shapeFields(result)
   if (fields) {
     return <dl className="tool-fields">
@@ -78,7 +80,7 @@ export function ShapeView({ result, fallbackLabel }: { result: Record<string, un
         <div className="tool-field" key={key}>
           <dt>{key}</dt>
           <dd data-empty={value === null || value === undefined ? true : undefined}
-            data-nested={typeof value === 'object' && value !== null ? true : undefined}>{shown(value)}</dd>
+            data-nested={typeof value === 'object' && value !== null ? true : undefined}>{shown(value, t)}</dd>
         </div>
       ))}
     </dl>
@@ -102,7 +104,7 @@ export function ShapeView({ result, fallbackLabel }: { result: Record<string, un
             {columns.map((column) => {
               const value = row[column]
               return <td key={column} data-number={typeof value === 'number' ? true : undefined}>
-                <span title={typeof value === 'string' ? value : undefined}>{isCell(value) ? shown(value) : brief(value)}</span>
+                <span title={typeof value === 'string' ? value : undefined}>{isCell(value) ? shown(value, t) : brief(value, t)}</span>
               </td>
             })}
           </tr>

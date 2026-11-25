@@ -343,7 +343,24 @@ func (s *DatasetService) remember(ctx context.Context, key string, answer *domai
 }
 
 func (s *DatasetService) loadDataset(ctx context.Context, actor *domain.User, slug, groupID string) (*domain.Dataset, error) {
-	item, err := s.repo.DatasetBySlug(ctx, slug)
+	return s.loadDatasetProjection(ctx, actor, slug, groupID, true)
+}
+
+func (s *DatasetService) loadDatasetMetadata(ctx context.Context, actor *domain.User, slug, groupID string) (*domain.Dataset, error) {
+	return s.loadDatasetProjection(ctx, actor, slug, groupID, false)
+}
+
+func (s *DatasetService) loadDatasetProjection(ctx context.Context, actor *domain.User, slug, groupID string, content bool) (*domain.Dataset, error) {
+	if actor == nil {
+		return nil, httpx.ErrForbidden
+	}
+	var item *domain.Dataset
+	var err error
+	if content {
+		item, err = s.repo.DatasetBySlug(ctx, slug)
+	} else {
+		item, err = s.repo.DatasetMetadataBySlug(ctx, slug)
+	}
 	if err != nil {
 		if errors.Is(err, platformdb.ErrNotFound) {
 			return nil, httpx.NewError(404, "dataset_not_found", fmt.Sprintf("no dataset named %q", slug))

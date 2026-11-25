@@ -54,7 +54,7 @@ export function SharedConversationPage() {
                 <div className="wb-turn">
                   {item.role === 'tool_result'
                     ? <ToolResult content={item.content} name={item.tools?.[0]?.name} />
-                    : <Markdown text={item.content} />}
+                    : <Markdown text={item.content} charts={false} />}
                 </div>
               </article>
             )}

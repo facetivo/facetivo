@@ -18,6 +18,8 @@ export default function DashboardsPanel({
   total,
   folders,
   loading,
+  error,
+  onRetry,
   fetching,
   hasMore,
   onLoadMore,
@@ -33,20 +35,33 @@ export default function DashboardsPanel({
   total: number
   folders: DashboardFolder[]
   loading: boolean
+  error?: unknown
+  onRetry: () => void
   fetching: boolean
   hasMore: boolean
   onLoadMore: () => void
   activeId: string | null
   onSelect: (id: string) => void
-  onNew: (folderId: string | null) => void
-  onNewFolder: (name: string, parentId: string | null) => void
-  onDeleteFolder: (id: string) => void
-  onMove: (id: string, folderId: string | null) => void
+  onNew: (folderId: string | null) => Promise<void>
+  onNewFolder: (name: string, parentId: string | null) => Promise<void>
+  onDeleteFolder: (id: string) => Promise<void>
+  onMove: (id: string, folderId: string | null) => Promise<void>
 }) {
   const { t } = useI18n()
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [naming, setNaming] = useState<{ parentId: string | null } | null>(null)
   const [name, setName] = useState('')
+  const [pending, setPending] = useState(false)
+  const [problem, setProblem] = useState('')
+  const [deleting, setDeleting] = useState<DashboardFolder | null>(null)
+  const run = async (action: () => Promise<void>): Promise<boolean> => {
+    if (pending) return false
+    setPending(true)
+    setProblem('')
+    try { await action(); return true }
+    catch (error) { setProblem(error instanceof Error ? error.message : String(error)); return false }
+    finally { setPending(false) }
+  }
   // What is being dragged, and what it is currently over: the second one is drawn, the first is only
   // remembered.
   const [dragging, setDragging] = useState<string | null>(null)
@@ -61,7 +76,11 @@ export default function DashboardsPanel({
     })
 
   const dropOn = (folderId: string | null) => {
-    if (dragging) onMove(dragging, folderId)
+    if (dragging && !pending) {
+      const board = items.find((one) => one.id === dragging)
+      const folder = folders.find((one) => one.id === folderId)
+      if (!folder || (folder.groupId ?? '') === (board?.groupId ?? '')) void run(() => onMove(dragging, folderId))
+    }
     setDragging(null)
     setOver(null)
   }
@@ -69,6 +88,7 @@ export default function DashboardsPanel({
   const row = (one: DashboardSummary, depth: number) => (
     <div
       className={`access-row wb-leaf${one.id === activeId ? ' is-active' : ''}`}
+      role="group"
       key={one.id}
       draggable
       onDragStart={() => setDragging(one.id)}
@@ -96,6 +116,7 @@ export default function DashboardsPanel({
   )
 
   const branch = (folder: DashboardFolder, depth: number): ReactNode => {
+    if (depth > folders.length) return null
     const inside = folders.filter((one) => one.parentId === folder.id)
     const here = items.filter((one) => one.folderId === folder.id)
     const open = expanded.has(folder.id)
@@ -104,6 +125,7 @@ export default function DashboardsPanel({
       <Fragment key={folder.id}>
         <div
           className={`access-row wb-fold${over === folder.id ? ' is-drop' : ''}`}
+          role="group"
           onDragOver={(event) => {
             // It stops here: the list behind this row would otherwise claim the same drop and take
             // the dashboard back out to the top.
@@ -134,17 +156,15 @@ export default function DashboardsPanel({
             label={folder.name}
             panelWidth={168}
             trigger={
-              <button type="button" className="wb-fold-more" aria-label={folder.name}>
-                ⋯
-              </button>
+              <span className="wb-fold-more">⋯</span>
             }
             items={[
-              { label: t('dashboards.new'), onSelect: () => onNew(folder.id) },
+              { label: t('dashboards.new'), onSelect: () => { void run(() => onNew(folder.id)) } },
               { label: t('dashboards.newFolder'), onSelect: () => setNaming({ parentId: folder.id }) },
               {
                 label: t('dashboards.menuDelete'),
                 tone: 'danger',
-                onSelect: () => onDeleteFolder(folder.id),
+                onSelect: () => { setProblem(''); setDeleting(folder) },
               },
             ]}
           />
@@ -159,8 +179,8 @@ export default function DashboardsPanel({
     )
   }
 
-  const roots = folders.filter((one) => !one.parentId)
-  const top = items.filter((one) => !one.folderId)
+  const roots = folders.filter((one) => !one.parentId || !folders.some((parent) => parent.id === one.parentId))
+  const top = items.filter((one) => !one.folderId || !folders.some((folder) => folder.id === one.folderId))
 
   return (
     <>
@@ -172,28 +192,26 @@ export default function DashboardsPanel({
             label={t('dashboards.new')}
             panelWidth={176}
             trigger={
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={<PlusIcon size={14} />}
-                aria-label={t('dashboards.new')}
-                title={t('dashboards.new')}
-              />
+              <span className="btn btn-ghost btn-sm" title={t('dashboards.new')}><PlusIcon size={14} /></span>
             }
             items={[
-              { label: t('dashboards.new'), onSelect: () => onNew(null) },
+              { label: t('dashboards.new'), onSelect: () => { void run(() => onNew(null)) } },
               { label: t('dashboards.newFolder'), onSelect: () => setNaming({ parentId: null }) },
             ]}
           />
         }
       />
-      {loading ? (
+      {problem && !naming && !deleting ? <p className="field-error" role="alert">{problem}</p> : null}
+      {pending ? <p className="field-hint" role="status">{t('dashboards.saving')}</p> : null}
+      {error ? <div className="content"><p className="field-error">{error instanceof Error ? error.message : String(error)}</p>
+        <Button onClick={onRetry}>{t('common.retry')}</Button></div> : loading ? (
         <div className="panel-loading">
           <Spinner />
         </div>
       ) : (
         <div
           className={`access-list wb-tree${over === 'top' ? ' is-drop' : ''}`}
+          role="group"
           onDragOver={(event) => {
             event.preventDefault()
             setOver('top')
@@ -211,20 +229,21 @@ export default function DashboardsPanel({
 
       <Modal
         open={naming !== null}
-        onClose={() => setNaming(null)}
+        onClose={() => { if (!pending) setNaming(null) }}
         title={t('dashboards.newFolder')}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setNaming(null)}>
+            <Button variant="ghost" disabled={pending} onClick={() => setNaming(null)}>
               {t('common.cancel')}
             </Button>
             <Button
               variant="primary"
-              disabled={name.trim() === ''}
-              onClick={() => {
-                if (naming) onNewFolder(name.trim(), naming.parentId)
-                setName('')
-                setNaming(null)
+              disabled={pending || name.trim() === ''}
+              onClick={async () => {
+                if (naming && await run(() => onNewFolder(name.trim(), naming.parentId))) {
+                  setName('')
+                  setNaming(null)
+                }
               }}
             >
               {t('common.save')}
@@ -233,8 +252,17 @@ export default function DashboardsPanel({
         }
       >
         <Field label={t('dashboards.folderName')}>
-          <Input value={name} autoFocus onChange={(event) => setName(event.target.value)} />
+          <Input value={name} maxLength={120} autoFocus onChange={(event) => setName(event.target.value)} />
         </Field>
+        {problem ? <p className="field-error" role="alert">{problem}</p> : null}
+      </Modal>
+      <Modal open={deleting !== null} onClose={() => { if (!pending) setDeleting(null) }}
+        title={t('common.delete')} description={deleting?.name}
+        footer={<Button variant="danger" disabled={pending} onClick={async () => {
+          if (deleting && await run(() => onDeleteFolder(deleting.id))) setDeleting(null)
+        }}>{t('common.delete')}</Button>}>
+        <p className="field-hint">{t('dashboards.folderDeleteHint')}</p>
+        {problem ? <p className="field-error" role="alert">{problem}</p> : null}
       </Modal>
     </>
   )

@@ -1,10 +1,10 @@
 import { newID } from '@console/lib/id'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { AssistantRuntimeProvider, SelectionToolbarPrimitive, SuggestionPrimitive, ThreadPrimitive, useExternalStoreRuntime } from '@assistant-ui/react'
-import { IconButton, Spinner } from '@console/components/ui'
-import { ChevronDownIcon, PanelRightIcon, PlusIcon, RobotIcon, TrashIcon } from '@console/components/icons'
+import { Button, IconButton, Modal, Spinner } from '@console/components/ui'
+import { ChevronDownIcon, PanelRightIcon, PlusIcon, RobotIcon, ShareIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { Agent, ChatMessage } from '@console/types'
 import { press } from '@console/lib/analytics'
@@ -17,6 +17,7 @@ import { useToast } from '@console/state/toast'
 import type { Conversation, PendingQuestion, ReasoningEffort } from '@console/types'
 import { usePresets } from '../../components/presets/usePresets'
 import { shrinkPicture } from '@console/lib/images'
+import { inlineTags, PICTURE_TAG } from '@console/lib/inlineTags'
 import ScratchpadDialog from '../../components/ScratchpadDialog'
 import ArtifactsPanel from '../../components/artifacts/ArtifactsPanel'
 import ArtifactBody from '../../components/artifacts/ArtifactBody'
@@ -48,13 +49,9 @@ export function ChatPage() {
   const space = useSpace()
   const { user } = useAuth()
   const scope = `${user!.id}:${space.key}`
-  const { t } = useI18n()
   const { store, state } = useConversationStore(scope, conversationId ?? null)
   const targetSpace = state.snapshot ? conversationSpaceKey(state.snapshot.conversation.groupId) : space.key
   if (targetSpace !== space.key) {
-    if (targetSpace !== 'me' && !space.groups.some((group) => group.id === targetSpace)) {
-      return <div className="wb-blank" role="alert">{t('error.notFound')}</div>
-    }
     return <Navigate to={`/s/${encodeURIComponent(targetSpace)}/c/${encodeURIComponent(conversationId!)}`} replace />
   }
   return <ConversationPage key={`${scope}:${conversationId ?? 'new'}`} scope={scope} activeId={conversationId ?? null} store={store} state={state} />
@@ -72,6 +69,7 @@ function ConversationPage({ scope, activeId, store, state }: {
   const historyRoute = pathname === space.href('/history')
   const queryClient = useQueryClient()
   const { shellWidth, railWidth, artifactsExpanded, setArtifactsExpanded } = useShell()
+  useEffect(() => () => setArtifactsExpanded(false), [setArtifactsExpanded])
   const snapshot = state.snapshot
   const active = snapshot?.conversation ?? null
   const turn = snapshot?.turn
@@ -80,20 +78,17 @@ function ConversationPage({ scope, activeId, store, state }: {
   const inFlight = turnIsActive(turn)
   const running = turn?.status === 'queued' || turn?.status === 'running'
   const [historyOpen, setHistoryOpen] = usePaneOpen('chat', false)
-  useEffect(() => {
-    if (historyRoute) setHistoryOpen(true)
-  }, [historyRoute, setHistoryOpen])
   const [search, setSearch] = useSearchParams()
   const artifactRoute = search.get('artifact')
   const [narrow, setNarrow] = useState(() => window.innerWidth < 768)
   const draftKey = `facetivo.chat.draft:${scope}:${activeId ?? 'new'}`
-  const [draft, setDraftState] = useState(() => readStorage(sessionStorage, draftKey))
+  const [draft, setDraftState] = useState(() => readStorage(sessionStorage, draftKey).replace(/\[\[img:upload:[^\]]+\]\]/g, ''))
   const draftRef = useRef(draft)
-  const setDraft = (value: string) => {
+  const setDraft = useCallback((value: string) => {
     draftRef.current = value
     setDraftState(value)
-    writeStorage(sessionStorage, draftKey, value)
-  }
+    writeStorage(sessionStorage, draftKey, value.replace(/\[\[img:upload:[^\]]+\]\]/g, ''))
+  }, [draftKey])
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -102,16 +97,16 @@ function ConversationPage({ scope, activeId, store, state }: {
   const notifyError = (error: unknown) => push('error', t('workbench.turnFailed'), errorText(error))
   const homeKey = space.personal ? '' : space.key
   const conversations = useInfiniteQuery({
-    queryKey: ['conversations', homeKey],
+    queryKey: ['conversations', homeKey, scope],
     queryFn: ({ pageParam }) => api.listConversations({ cursor: pageParam || undefined, group: homeKey }),
     initialPageParam: '', getNextPageParam: (page) => page.nextCursor || undefined,
   })
-  const threads = conversations.data?.pages.flatMap((page) => page.items) ?? []
+  const threads = useMemo(() => conversations.data?.pages.flatMap((page) => page.items) ?? [], [conversations.data])
   const providers = useQuery({ queryKey: ['providers'], queryFn: () => api.listProviders({ pageSize: 100 }) })
   // The agents this space offers as a way to start a thread. Read once per space, not per keystroke.
   const agentChoices = useQuery({
-    queryKey: ['agents', 'chat', homeKey],
-    queryFn: () => api.listAgents({ home: homeKey || undefined, pageSize: 50 }),
+    queryKey: ['agents', 'chat', homeKey, scope],
+    queryFn: () => api.listAgents({ home: homeKey, pageSize: 50 }),
   })
   const choices = useMemo<ModelChoice[]>(() => (providers.data?.items ?? []).filter((provider) => provider.enabled)
     .flatMap((provider) =>
@@ -150,14 +145,18 @@ function ConversationPage({ scope, activeId, store, state }: {
     setDraftModel(choice)
     setDraftContext(choice.model.contextWindows.at(-1)?.value ?? 0)
     setDraftEffort(choice.model.reasoningEfforts[0] ?? '')
-  }, [activeId, choices, draftModel, conversations.data])
+  }, [activeId, choices, draftModel, threads])
 
+  const conversationId = active?.id
   useEffect(() => {
-    if (!active) return
+    if (!conversationId) return
     void queryClient.invalidateQueries({ queryKey: ['conversations', homeKey] })
-  }, [active?.title, active?.version])
+  }, [conversationId, active?.title, active?.version, homeKey, queryClient])
 
   const [titleDraft, setTitleDraft] = useState('')
+  const cancelledTitle = useRef(false)
+  const [deleteTarget, setDeleteTarget] = useState<Conversation | null>(null)
+  const deleteRequest = useRef(false)
   useEffect(() => setTitleDraft(active?.title ?? ''), [active?.id, active?.title])
   const rename = useMutation({
     mutationFn: (input: { conversation: Conversation; title: string }) => api.updateConversation(input.conversation.id, {
@@ -167,7 +166,8 @@ function ConversationPage({ scope, activeId, store, state }: {
     onError: (error) => { setTitleDraft(active?.title ?? ''); notifyError(error) },
   })
   const commitTitle = () => {
-    if (!active) return
+    if (cancelledTitle.current) { cancelledTitle.current = false; return }
+    if (!active || rename.isPending) return
     const title = titleDraft.trim()
     if (!title || title === active.title) { setTitleDraft(active.title); return }
     rename.mutate({ conversation: active, title })
@@ -175,10 +175,16 @@ function ConversationPage({ scope, activeId, store, state }: {
   const remove = useMutation({
     mutationFn: (conversation: Conversation) => api.deleteConversation(conversation.id, conversation.version),
     onSuccess: (_result, conversation) => {
+      setDeleteTarget(null)
       if (activeId === conversation.id) navigate(space.href(''))
       void queryClient.invalidateQueries({ queryKey: ['conversations'] })
     }, onError: notifyError,
   })
+  const confirmDelete = () => {
+    if (!deleteTarget || deleteRequest.current) return
+    deleteRequest.current = true
+    remove.mutate(deleteTarget, { onSettled: () => { deleteRequest.current = false } })
+  }
   const applyChoice = async (choice: ModelChoice, contextWindow: number, reasoningEffort: ReasoningEffort) => {
     if (inFlight || state.submission || !store.acquire()) return
     try {
@@ -191,11 +197,12 @@ function ConversationPage({ scope, activeId, store, state }: {
     } catch (error) { notifyError(error) } finally { store.release() }
   }
 
-  const presets = usePresets(activeId)
+  const presets = usePresets(activeId, homeKey, scope)
   const [staged, setStaged] = useState<StagedPreset[]>([])
   const stageCommand = async (line: string) => {
     const answer = await presets.run(line)
     if (!answer) return false
+    if (!mounted.current) return true
     if (answer.ok) {
       setStaged((previous) => [...previous.filter((one) => one.key !== answer.key), {
         action: answer.action, key: answer.key, title: answer.title,
@@ -207,7 +214,7 @@ function ConversationPage({ scope, activeId, store, state }: {
   }
   const pickCommand = async (line: string) => {
     if (inFlight || state.submission || !store.acquire()) return
-    try { await stageCommand(line) } finally { store.release() }
+    try { await stageCommand(line) } catch (error) { if (mounted.current) notifyError(error) } finally { store.release() }
   }
   const dropPreset = async (key: string) => {
     if (inFlight || state.submission || !store.acquire()) return
@@ -253,26 +260,61 @@ function ConversationPage({ scope, activeId, store, state }: {
 
   // A pasted picture becomes `[[img:<id>]]` where the cursor was: text, like everything else in the
   // message, which is why it can be moved, copied and deleted.
+  const uploads = useRef(new Set<string>())
+  const [uploading, setUploading] = useState(false)
+  const executionTarget = active ?? pickedAgent
+  const executionModel = executionTarget
+    ? providers.data?.items.find((one) => one.id === executionTarget.providerId)?.models.find((one) => one.id === executionTarget.modelId)
+    : current?.model
+  useEffect(() => () => {
+    // Temporary references must not restore as uploaded attachments, and async results must not write into another conversation.
+    writeStorage(sessionStorage, draftKey, draftRef.current.replace(/\[\[img:upload:[^\]]+\]\]/g, ''))
+  }, [draftKey])
   const addImages = async (files: File[]) => {
-    if (current && !current.model.vision) {
+    if (!executionModel?.vision) {
       push('error', t('workbench.picturesNeedVision'))
       return
     }
-    for (const file of files) {
+    const stagedFiles = files.filter((file) => file.type.startsWith('image/')).map((file) => {
+      const id = `upload:${newID()}`
+      uploads.current.add(id)
+      richRef.current?.insertPicture(id, '')
+      return { id, file }
+    })
+    if (!stagedFiles.length) return
+    setUploading(true)
+    await Promise.all(stagedFiles.map(async ({ id, file }) => {
+      let reference = ''
       try {
-        // The preview is of the file that is uploaded, not of the one that was pasted: a badge that
-        // opens something other than what a person just saw is worse than no preview at all.
         const picture = await shrinkPicture(file)
+        if (!mounted.current) return
         const { object } = await api.uploadObject(picture, { prefix: 'chat/' })
-        richRef.current?.insertPicture(object.id, URL.createObjectURL(picture))
-      } catch (error) { notifyError(error) }
-    }
+        reference = `[[img:${object.id}]]`
+      } catch (error) { if (mounted.current) notifyError(error) }
+      finally {
+        uploads.current.delete(id)
+        if (mounted.current) {
+          setDraft(draftRef.current.replaceAll(`[[img:${id}]]`, reference))
+          setUploading(uploads.current.size > 0)
+        }
+      }
+    }))
   }
 
   const send = async (content: string) => {
     const text = content.trim()
+    if (uploads.current.size || /\[\[img:upload:/.test(text)) {
+      if (!draftRef.current) setDraft(content)
+      return
+    }
     // An agent brings its own model, so a thread started from one needs no model picked by hand.
-    if (!text || inFlight || state.submission || (activeId && (!snapshot || state.connection !== 'connected')) || !store.acquire()) return
+    if (!text || inFlight || state.submission || (activeId && (!snapshot || state.connection !== 'connected'))) return
+    if (inlineTags(text).some((one) => one.tag === PICTURE_TAG) && !executionModel?.vision) {
+      if (!draftRef.current) setDraft(text)
+      push('error', t('workbench.picturesNeedVision'))
+      return
+    }
+    if (!store.acquire()) return
     let id = activeId
     press('chat.send')
     setDraft('')
@@ -395,13 +437,14 @@ function ConversationPage({ scope, activeId, store, state }: {
     } finally { feedbackRequests.current.delete(messageId) }
   }
 
-  const projected = useMemo(() => projectConversation(state), [snapshot, state.optimistic])
+  const optimistic = state.optimistic
+  const projected = useMemo(() => projectConversation({ snapshot, optimistic }), [snapshot, optimistic])
   const starters = localizedList(active?.starters, active?.agentDefaultLocale ?? 'en', locale)
   const suggestions = projected.length ? [] : starters.map((prompt) => ({ prompt }))
   const runtime = useExternalStoreRuntime({
     messages: projected, convertMessage: convertProjectedMessage,
     isRunning: Boolean(running), isLoading: Boolean(activeId && !snapshot),
-    isSendDisabled: state.busy || Boolean(state.submission) || inFlight || Boolean(activeId && (!snapshot || state.connection !== 'connected')),
+    isSendDisabled: uploading || state.busy || Boolean(state.submission) || inFlight || Boolean(activeId && (!snapshot || state.connection !== 'connected')),
     activeRunId: turn?.id,
     suggestions,
     onNew: async (message) => { await send(submissionText(message)) },
@@ -411,7 +454,7 @@ function ConversationPage({ scope, activeId, store, state }: {
   useEffect(() => runtime.thread.composer.subscribe(() => {
     const text = runtime.thread.composer.getState().text
     if (text !== draftRef.current) setDraft(text)
-  }), [runtime])
+  }), [runtime, setDraft])
   const composerRef = useRef<HTMLDivElement>(null)
   const richRef = useRef<RichComposerHandle>(null)
   const [scratchOpen, setScratchOpen] = useState(false)
@@ -419,7 +462,7 @@ function ConversationPage({ scope, activeId, store, state }: {
   const prefix = draft.startsWith('/') && !draft.includes(' ') ? draft.slice(1) : null
   const commandItems = prefix === null ? [] : presets.available.filter((preset) => preset.key.startsWith(prefix))
   const composer = <ChatComposer
-    onDraft={setDraft} inputRef={composerRef} richRef={richRef} draft={draft} pending={pending} busy={state.busy}
+    onDraft={setDraft} inputRef={composerRef} richRef={richRef} draft={draft} pending={pending} busy={state.busy} uploading={uploading}
     inFlight={inFlight} running={Boolean(running)} stopping={stopping}
     cancelRequested={Boolean(turn?.cancelRequestedAt)}
     commands={commandItems} onCommand={(line) => void pickCommand(line)}
@@ -435,9 +478,14 @@ function ConversationPage({ scope, activeId, store, state }: {
     onPickModel={(choice, context, effort) => void applyChoice(choice, context, effort)}
     onSubmit={() => void runtime.thread.composer.send()} hasConversation={Boolean(activeId)} />
 
-  const artifacts = useArtifactWorkspace({ scope, homeKey, route: artifactRoute, narrow, setNarrow,
-    setSearch, shellWidth, railWidth, collapse: () => setArtifactsExpanded(false) })
+  const artifacts = useArtifactWorkspace({ scope, homeKey, route: artifactRoute, setNarrow,
+    setSearch, shellWidth, railWidth,
+    historyWidth: historyOpen || historyRoute ? 20 * parseFloat(getComputedStyle(document.documentElement).fontSize) : 0,
+    collapse: () => setArtifactsExpanded(false) })
   const { documents, pages, openTab, strip, openArtifact, newTab, closeTab } = artifacts
+  useEffect(() => {
+    if (narrow || !artifacts.open) setArtifactsExpanded(false)
+  }, [narrow, artifacts.open, setArtifactsExpanded])
 
   const openPageReference = async (reference: string) => {
     try {
@@ -448,11 +496,17 @@ function ConversationPage({ scope, activeId, store, state }: {
         else push('error', t('workbench.artifactNotFound'))
         return
       }
-      // A name is a name inside one home, so the reference is resolved against this space's tree —
-      // one page of it, read fresh: a page somebody just wrote is exactly the one a message links to.
+      // Resolve names only within the current home and traverse pages to find documents later in the catalog.
       const fresh = await api.listDocuments({ group: homeKey, pageSize: 100 })
+      const items = [...fresh.items]
+      for (let index = 2; items.length < fresh.total; index++) {
+        const next = await api.listDocuments({ group: homeKey, pageSize: 100, page: index })
+        if (!mounted.current) return
+        if (!next.items.length) break
+        items.push(...next.items)
+      }
       if (!mounted.current) return
-      const page = fresh.items.find((one) => one.id === reference) ?? fresh.items.find((one) => one.slug === reference)
+      const page = items.find((one) => one.id === reference) ?? items.find((one) => one.slug === reference)
       if (page) openArtifact(page.id)
       else push('error', t('workbench.artifactNotFound'))
     } catch (error) { if (mounted.current) notifyError(error) }
@@ -469,17 +523,39 @@ function ConversationPage({ scope, activeId, store, state }: {
     ? state.interaction : null
   return <AssistantRuntimeProvider runtime={runtime}>
     <WorkPane label={t('workbench.history')} listHref={space.href('/history')} className="wb-chat-pane"
-      detailSelected={!historyRoute} open={historyOpen || historyRoute} onOpenChange={(open) => {
+      auxiliary={artifacts.open && !narrow ? <>
+      <div className="wb-resize" role="separator" aria-orientation="vertical" aria-label={t('workbench.resizeArtifacts')} tabIndex={0}
+        onPointerDown={artifacts.resize} onKeyDown={(event) => {
+          const step = event.key === 'ArrowLeft' ? 24 : event.key === 'ArrowRight' ? -24 : 0
+          if (step) { event.preventDefault(); artifacts.resizeKey(step) }
+        }} />
+      <ArtifactsPanel width={artifacts.width} expanded={artifactsExpanded} tabs={strip} activeId={openTab?.id ?? null}
+        onActivate={artifacts.setActiveTab} onCloseTab={closeTab} onNewTab={newTab} onToggleExpanded={() => {
+          if (!artifactsExpanded) press('chat.artifact.open')
+          setArtifactsExpanded(!artifactsExpanded)
+        }} onClose={artifacts.close}
+        onOpenFull={openTab?.docId ? () => navigate(space.href(`/doc/${encodeURIComponent(openTab.docId!)}`)) : undefined}>
+        {openTab?.docId ? <ArtifactBody documentId={openTab.docId} scope={scope} homeKey={homeKey} />
+          : <PagePicker pages={pages} loading={documents.isPending} error={documents.error}
+            onRetry={() => void documents.refetch()} onPick={openArtifact} />}
+      </ArtifactsPanel>
+    </> : null}
+      expanded={artifactsExpanded && !narrow}
+      detailSelected={!historyRoute} open={historyRoute || historyOpen && !artifacts.hideHistory} onOpenChange={(open) => {
+        if (open && artifacts.hideHistory) artifacts.close()
         setHistoryOpen(open)
         if (historyRoute && !open) navigate(space.href())
       }}
       head={historyRoute ? <h1 className="wb-page-title">{t('workbench.history')}</h1> : <header className="wb-header">
         {active ? <input className="wb-title" value={titleDraft} aria-label={t('workbench.renameTitle')} spellCheck={false}
+          onFocus={() => { cancelledTitle.current = false }}
           onChange={(event) => setTitleDraft(event.target.value)} onBlur={commitTitle} onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return
             if (event.key === 'Enter') event.currentTarget.blur()
-            if (event.key === 'Escape') { setTitleDraft(active.title); event.currentTarget.blur() }
+            if (event.key === 'Escape') { cancelledTitle.current = true; setTitleDraft(active.title); event.currentTarget.blur() }
           }} /> : <span className="wb-header-title">{t('workbench.new')}</span>}
         <div className="wb-header-spacer" />
+        {activeId ? <IconButton label={t('shared.title')} onClick={() => setShareOpen(true)}><ShareIcon size={16} /></IconButton> : null}
         {active?.agentName ? <span className="wb-agent-chip"><RobotIcon size={12} />{active.agentName}</span> : null}
         {activeId ? <IconButton
           label={artifactOnly || artifacts.open ? t('workbench.collapseArtifacts') : t('workbench.expandArtifacts')}
@@ -505,17 +581,25 @@ function ConversationPage({ scope, activeId, store, state }: {
       } />
         <div className="wb-pane-scroll" onScroll={(event) => {
           const node = event.currentTarget
-          if (node.scrollHeight - node.scrollTop - node.clientHeight < 240 && conversations.hasNextPage && !conversations.isFetchingNextPage) void conversations.fetchNextPage()
+          if (node.scrollHeight - node.scrollTop - node.clientHeight < 240 && conversations.hasNextPage && !conversations.isFetching && !conversations.isError) void conversations.fetchNextPage()
         }}>
           {conversations.isPending ? <div className="wb-blank"><Spinner /></div>
-            : conversations.isError ? <div role="alert">{errorText(conversations.error)}<button type="button" onClick={() => void conversations.refetch()}>{t('workbench.loadRetry')}</button></div>
+            : conversations.isError && !conversations.data ? <div role="alert">{errorText(conversations.error)}<button type="button" onClick={() => void conversations.refetch()}>{t('workbench.loadRetry')}</button></div>
             : threads.length ? threads.map((item) => <div key={item.id} className={`wb-row${item.id === activeId ? ' wb-row-on' : ''}`}>
               <button type="button" className="wb-row-main" onClick={() => navigate(space.href(`/c/${item.id}`))}>
                 <span className="wb-row-text"><span className="wb-row-title"><span className="wb-row-name">{item.title}</span></span></span>
               </button>
               <span className="wb-row-aside">{relative(item.updatedAt)}</span>
-              <button type="button" className="wb-row-action" aria-label={`${t('common.delete')} ${item.title}`} onClick={() => remove.mutate(item)}><TrashIcon size={13} /></button>
+              <button type="button" className="wb-row-action" aria-label={`${t('common.delete')} ${item.title}`} disabled={remove.isPending} onClick={() => { remove.reset(); setDeleteTarget(item) }}><TrashIcon size={13} /></button>
             </div>) : <p className="wb-pane-empty">{t('workbench.emptyDescription')}</p>}
+          {conversations.isError && conversations.data ? <div role="alert">{errorText(conversations.error)}
+            {!conversations.isFetchNextPageError ? <button type="button" disabled={conversations.isFetching}
+              onClick={() => void conversations.refetch()}>{t('workbench.loadRetry')}</button> : null}
+          </div> : null}
+          {conversations.isFetchNextPageError || conversations.hasNextPage ? <button type="button"
+            disabled={conversations.isFetching} onClick={() => void conversations.fetchNextPage()}>
+            {t(conversations.isFetchNextPageError ? 'workbench.loadRetry' : 'workbench.loadMore')}
+          </button> : null}
           {conversations.isFetchingNextPage ? <Spinner /> : null}
         </div>
       </>}>
@@ -604,12 +688,18 @@ function ConversationPage({ scope, activeId, store, state }: {
           : activeId ? <div className="wb-composer-band" hidden={Boolean(pending)}>{composer}</div> : null}
       </ThreadPrimitive.Root>
       {artifactOnly ? <section className="aui-artifact-route">
-        {artifactRoute ? <ArtifactBody documentId={artifactRoute} loading={documents.isPending}
-          known={pages.some((page) => page.id === artifactRoute)} error={documents.error} />
-          : <PagePicker pages={pages} loading={documents.isPending} onPick={openArtifact} />}
+        {artifactRoute ? <ArtifactBody documentId={artifactRoute} scope={scope} homeKey={homeKey} />
+          : <PagePicker pages={pages} loading={documents.isPending} error={documents.error}
+            onRetry={() => void documents.refetch()} onPick={openArtifact} />}
       </section> : null}
     </WorkPane>
-    {shareOpen && activeId ? <ShareDialog conversationId={activeId}
+    {deleteTarget ? <Modal open title={t('workbench.deleteTitle')} onClose={() => { if (!deleteRequest.current) setDeleteTarget(null) }}
+      footer={<><Button variant="ghost" disabled={remove.isPending} onClick={() => setDeleteTarget(null)}>{t('common.cancel')}</Button>
+        <Button variant="danger" loading={remove.isPending} disabled={remove.isPending} onClick={confirmDelete}>{t('common.delete')}</Button></>}>
+      <p>{t('workbench.deleteHint', { title: deleteTarget.title })}</p>
+      {remove.isError ? <p role="alert">{errorText(remove.error)}</p> : null}
+    </Modal> : null}
+    {shareOpen && activeId ? <ShareDialog conversationId={activeId} scope={scope}
       // What the text itself carries. The toggle below governs tool payloads; a SQL block written
       // into the answer is prose, and it goes with the prose — so the dialog says so out loud.
       sqlBlocks={(snapshot?.items ?? [])
@@ -619,23 +709,6 @@ function ConversationPage({ scope, activeId, store, state }: {
         .filter((one) => one.turnId && picked.has(`${one.role === 'user' ? 'q' : 'a'}:${one.turnId}`))}
       onClose={() => { setShareOpen(false); setSelecting(false); setPicked(new Set()) }} /> : null}
     <ScratchpadDialog open={scratchOpen} onClose={() => setScratchOpen(false)} conversationId={activeId} initialScope={scratchScope} />
-    {artifacts.open && !narrow ? <>
-      <div className="wb-resize" role="separator" aria-orientation="vertical" aria-label={t('workbench.resizeArtifacts')} tabIndex={0}
-        onPointerDown={artifacts.resize} onKeyDown={(event) => {
-          const step = event.key === 'ArrowLeft' ? 24 : event.key === 'ArrowRight' ? -24 : 0
-          if (step) { event.preventDefault(); artifacts.resizeKey(step) }
-        }} />
-      <ArtifactsPanel width={artifacts.width} expanded={artifactsExpanded} tabs={strip} activeId={openTab?.id ?? null}
-        onActivate={artifacts.setActiveTab} onCloseTab={closeTab} onNewTab={newTab} onToggleExpanded={() => {
-          if (!artifactsExpanded) press('chat.artifact.open')
-          setArtifactsExpanded(!artifactsExpanded)
-        }} onClose={artifacts.close}
-        onOpenFull={openTab?.docId ? () => navigate(space.href(`/doc/${encodeURIComponent(openTab.docId!)}`)) : undefined}>
-        {openTab?.docId ? <ArtifactBody documentId={openTab.docId} loading={documents.isPending}
-          known={pages.some((page) => page.id === openTab.docId)} error={documents.error} />
-          : <PagePicker pages={pages} loading={documents.isPending} onPick={openArtifact} />}
-      </ArtifactsPanel>
-    </> : null}
   </AssistantRuntimeProvider>
 }
 

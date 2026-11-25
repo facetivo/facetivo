@@ -1,124 +1,166 @@
 import { newID } from '@console/lib/id'
-import { useEffect, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { SetURLSearchParams } from 'react-router-dom'
 import { api } from '@console/lib/api'
 import type { ArtifactTab } from '../../components/artifacts/ArtifactsPanel'
 
-export interface OpenTab {
-  id: string
-  docId: string | null
-}
-
+export interface OpenTab { id: string; docId: string | null }
 export const MIN_ARTIFACT_WIDTH = 400
-
-// A tab is named by the page it holds, and the tree is what says what a page is called. One page of
-// it is a lookup table here rather than a list to scroll: a tab beyond the first hundred keeps its
-// id as its name, which is worse to read and never wrong.
-const TAB_TITLES = 100
-
+export const MIN_CHAT_WIDTH = 360
+const RESIZE_WIDTH = 6
 const KEY = (scope: string) => `facetivo.artifact:${scope}`
+interface Workspace { scope: string; tabs: OpenTab[]; active: string | null; open: boolean }
 
-function readTabs(key: string): OpenTab[] {
+function readWorkspace(scope: string): Workspace {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(key) || '[]')
-    return Array.isArray(value)
-      ? value.filter((tab): tab is OpenTab => Boolean(tab) && typeof tab.id === 'string' &&
-        (typeof tab.docId === 'string' || tab.docId === null))
-      : []
-  } catch { return [] }
+    const saved = JSON.parse(localStorage.getItem(KEY(scope)) || 'null')
+    const value: unknown = Array.isArray(saved) ? saved : saved?.tabs
+    const tabs = Array.isArray(value) ? value.filter((tab): tab is OpenTab =>
+      Boolean(tab) && typeof tab.id === 'string' && (typeof tab.docId === 'string' || tab.docId === null)) : []
+    return { scope, tabs, active: tabs.find((tab) => tab.id === saved?.active)?.id ?? tabs[0]?.id ?? null,
+      open: typeof saved?.open === 'boolean' ? saved.open : tabs.length > 0 }
+  } catch { return { scope, tabs: [], active: null, open: false } }
 }
 
-// The artifacts dock: which documents are open beside the conversation, how wide it is, and
-// where a phone shows them. It owns its own storage so the page only decides when to show it.
-export function useArtifactWorkspace({ scope, homeKey, route, narrow, setNarrow, setSearch,
-  shellWidth, railWidth, collapse }: {
-  scope: string
-  homeKey: string
-  route: string | null
-  narrow: boolean
-  setNarrow: (narrow: boolean) => void
-  setSearch: SetURLSearchParams
-  shellWidth: number
-  railWidth: number
-  collapse: () => void
+export function artifactBudget(shellWidth: number, railWidth: number, historyWidth: number) {
+  const available = Math.max(0, shellWidth - railWidth)
+  const narrow = available < MIN_CHAT_WIDTH + MIN_ARTIFACT_WIDTH + RESIZE_WIDTH
+  const hideHistory = historyWidth > 0 && available - historyWidth < MIN_CHAT_WIDTH + MIN_ARTIFACT_WIDTH + RESIZE_WIDTH
+  const limit = Math.max(MIN_ARTIFACT_WIDTH, available - (hideHistory ? 0 : historyWidth) - MIN_CHAT_WIDTH - RESIZE_WIDTH)
+  return { narrow, hideHistory, limit }
+}
+
+export function useArtifactWorkspace({ scope, homeKey, route, setNarrow, setSearch,
+  shellWidth, railWidth, historyWidth = 0, collapse }: {
+  scope: string; homeKey: string; route: string | null
+  setNarrow: (narrow: boolean) => void; setSearch: SetURLSearchParams
+  shellWidth: number; railWidth: number; historyWidth?: number; collapse: () => void
 }) {
   const queryClient = useQueryClient()
-  const key = KEY(scope)
-  const [tabs, setTabs] = useState<OpenTab[]>(() => readTabs(key))
-  const [activeTab, setActiveTab] = useState<string | null>(() => readTabs(key)[0]?.id ?? null)
-  const [open, setOpen] = useState(() => readTabs(key).length > 0)
+  const [workspace, setWorkspace] = useState(() => readWorkspace(scope))
+  const current = workspace.scope === scope ? workspace : readWorkspace(scope)
+  if (workspace.scope !== scope) setWorkspace(current)
+  const { tabs, active: activeTab, open } = current
   const [width, setWidth] = useState(480)
+  const dragEnd = useRef<(() => void) | null>(null)
+  const previousRoute = useRef<string | null>(null)
+  const previousScope = useRef(scope)
+  if (previousScope.current !== scope) { previousScope.current = scope; previousRoute.current = null }
+  const budget = artifactBudget(shellWidth, railWidth, historyWidth)
   const documents = useQuery({
-    queryKey: ['documents', 'tab-titles', homeKey],
-    queryFn: () => api.listDocuments({ group: homeKey, pageSize: TAB_TITLES }),
-    enabled: open || Boolean(route),
+    queryKey: ['documents', 'artifact-picker', homeKey, scope],
+    queryFn: async () => {
+      const first = await api.listDocuments({ group: homeKey, pageSize: 100 })
+      const items = [...first.items]
+      for (let page = 2; items.length < first.total; page++) {
+        const next = await api.listDocuments({ group: homeKey, pageSize: 100, page })
+        if (!next.items.length) break
+        items.push(...next.items)
+      }
+      return { ...first, items }
+    },
+    enabled: open || route !== null,
   })
   const pages = documents.data?.items ?? []
+  const ids = [...new Set(tabs.flatMap((tab) => tab.docId ? [tab.docId] : []))]
+  const details = useQueries({ queries: ids.map((id) => ({
+    queryKey: ['document', id, scope], queryFn: () => api.getDocument(id),
+    enabled: open || route !== null,
+  })) })
   const openTab = tabs.find((tab) => tab.id === activeTab) ?? tabs[0] ?? null
-  const strip: ArtifactTab[] = tabs.map((tab) => ({
-    id: tab.id,
-    label: tab.docId ? pages.find((page) => page.id === tab.docId)?.title ?? tab.docId : null,
-  }))
-  const limit = () => Math.max(MIN_ARTIFACT_WIDTH, (shellWidth - railWidth) * 0.7)
+  const strip: ArtifactTab[] = tabs.map((tab) => {
+    const document = tab.docId ? details[ids.indexOf(tab.docId)]?.data?.document : undefined
+    return { id: tab.id, label: tab.docId
+      ? document && (document.groupId ?? '') === homeKey ? document.title : tab.docId
+      : null }
+  })
+  const updateRoute = (docId: string | null) => setSearch((previous) => {
+    const next = new URLSearchParams(previous)
+    if (docId === null) next.delete('artifact'); else next.set('artifact', docId)
+    return next
+  })
 
   useEffect(() => {
-    try { localStorage.setItem(key, JSON.stringify(tabs)) } catch {}
-  }, [tabs, key])
-
+    if (workspace.scope !== scope) return
+    try { localStorage.setItem(KEY(scope), JSON.stringify(workspace)) } catch {}
+  }, [workspace, scope])
   useEffect(() => {
     const resize = () => {
-      setNarrow(window.innerWidth < 768)
-      setWidth((current) => Math.min(current, limit()))
+      setNarrow(budget.narrow || window.innerWidth < 768)
+      setWidth((value) => Math.min(value, budget.limit))
     }
+    resize()
     window.addEventListener('resize', resize)
     return () => window.removeEventListener('resize', resize)
-  }, [shellWidth, railWidth])
+  }, [budget.narrow, budget.limit, setNarrow])
+  useEffect(() => () => dragEnd.current?.(), [])
+  useEffect(() => {
+    if (route !== null) {
+      setWorkspace((previous) => {
+        const state = previous.scope === scope ? previous : readWorkspace(scope)
+        const docId = route || null
+        const tab = state.tabs.find((one) => one.id === state.active && one.docId === docId)
+          ?? state.tabs.find((one) => one.docId === docId) ?? { id: newID(), docId }
+        return { ...state, open: true, active: tab.id,
+          tabs: state.tabs.some((one) => one.id === tab.id) ? state.tabs : [...state.tabs, tab] }
+      })
+    } else if (previousRoute.current !== null) {
+      setWorkspace((previous) => ({ ...previous, open: false }))
+    }
+    previousRoute.current = route
+  }, [route, scope])
 
-  // A phone shows one thing at a time, so opening a document there is a route change rather
-  // than a second column.
   const openArtifact = (docId: string) => {
-    setOpen(true)
-    const existing = tabs.find((tab) => tab.docId === docId)
-    if (existing) setActiveTab(existing.id)
-    else {
-      const id = newID()
-      setTabs((previous) => [...previous.filter((tab) => tab.docId !== null), { id, docId }])
-      setActiveTab(id)
-    }
-    if (narrow) {
-      setSearch((previous) => { const next = new URLSearchParams(previous); next.set('artifact', docId); return next })
-    }
-    void queryClient.invalidateQueries({ queryKey: ['documents'] })
+    setWorkspace((previous) => {
+      const tab = previous.tabs.find((one) => one.docId === docId) ?? { id: newID(), docId }
+      return { ...previous, open: true, active: tab.id, tabs: previous.tabs.some((one) => one.id === tab.id)
+        ? previous.tabs : [...previous.tabs.filter((one) => one.docId !== null), tab] }
+    })
+    updateRoute(docId)
+    void queryClient.invalidateQueries({ queryKey: ['documents', 'artifact-picker', homeKey, scope] })
+  }
+  const setActiveTab = (id: string) => {
+    const tab = tabs.find((one) => one.id === id)
+    if (!tab) return
+    setWorkspace((previous) => ({ ...previous, active: id }))
+    updateRoute(tab.docId ?? '')
   }
   const newTab = () => {
-    const id = newID()
-    setTabs((previous) => [...previous, { id, docId: null }])
-    setActiveTab(id)
-    setOpen(true)
+    const tab = { id: newID(), docId: null }
+    setWorkspace((previous) => ({ ...previous, tabs: [...previous.tabs, tab], active: tab.id, open: true }))
+    updateRoute('')
   }
   const closeTab = (id: string) => {
+    const index = tabs.findIndex((tab) => tab.id === id)
     const next = tabs.filter((tab) => tab.id !== id)
-    setTabs(next)
-    if (activeTab === id) setActiveTab(next.at(-1)?.id ?? null)
-    if (!next.length) { setOpen(false); collapse() }
+    const selected = activeTab !== id ? openTab : tabs[index + 1] ?? tabs[index - 1] ?? null
+    setWorkspace((previous) => ({ ...previous, tabs: next, active: selected?.id ?? null, open: next.length > 0 }))
+    updateRoute(next.length ? selected?.docId ?? '' : null)
+    if (!next.length) collapse()
   }
   const close = () => {
-    setOpen(false)
+    setWorkspace((previous) => ({ ...previous, open: false }))
     collapse()
-    setSearch((previous) => { const next = new URLSearchParams(previous); next.delete('artifact'); return next }, { replace: true })
+    updateRoute(null)
+  }
+  const setOpen = (value: boolean) => {
+    if (!value) { close(); return }
+    setWorkspace((previous) => ({ ...previous, open: true }))
+    updateRoute(openTab?.docId ?? '')
   }
   const resize = (event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault()
+    dragEnd.current?.()
     const start = event.clientX
     const from = width
-    const move = (next: PointerEvent) => setWidth(Math.min(limit(), Math.max(MIN_ARTIFACT_WIDTH, from + start - next.clientX)))
-    const end = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end) }
+    const move = (next: PointerEvent) => setWidth(Math.min(budget.limit, Math.max(MIN_ARTIFACT_WIDTH, from + start - next.clientX)))
+    const end = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); dragEnd.current = null }
+    dragEnd.current = end
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', end)
   }
-  const resizeKey = (delta: number) => setWidth((current) => Math.max(MIN_ARTIFACT_WIDTH, Math.min(limit(), current + delta)))
-
-  return { tabs, activeTab, setActiveTab, open, setOpen, width, openTab, strip, pages, documents,
-    openArtifact, newTab, closeTab, close, resize, resizeKey }
+  const resizeKey = (delta: number) => setWidth((value) => Math.max(MIN_ARTIFACT_WIDTH, Math.min(budget.limit, value + delta)))
+  return { tabs, activeTab, setActiveTab, open, setOpen, width: Math.min(width, budget.limit), openTab, strip, pages, documents,
+    hideHistory: open && budget.hideHistory, openArtifact, newTab, closeTab, close, resize, resizeKey }
 }

@@ -156,6 +156,7 @@ export function ConversationThread({ messages, tools, pendingCallId, paused = fa
   onReuse?: () => void
   onQuote?: (message: ChatMessage) => void
 }) {
+  const { t } = useI18n()
   const byId = useMemo(() => new Map(messages.map((entry, index) => {
     const previous = messages[index - 1]
     const kind = entry.summary !== undefined ? 'summary' : entry.tool ? 'tool'
@@ -210,6 +211,15 @@ export function ConversationThread({ messages, tools, pendingCallId, paused = fa
         const picked = picking && selection!.picked.has(group.unit!)
         return <section key={group.key} className="wb-group" data-selecting={picking || undefined}
           data-picked={picked || undefined}
+          role="group"
+          tabIndex={picking ? -1 : undefined}
+          aria-label={picking ? t(group.unit!.startsWith('q:') ? 'shared.question' : 'shared.answer') : undefined}
+          onKeyDown={picking ? (event) => {
+            if (event.target === event.currentTarget && event.key === ' ') {
+              event.preventDefault()
+              selection!.toggle(group.unit!)
+            }
+          } : undefined}
           onClick={picking ? (event) => {
             // Picking a half must not take the message's own controls away, so a click that lands on
             // one of them is theirs: the group only answers clicks on the message itself.
@@ -217,8 +227,10 @@ export function ConversationThread({ messages, tools, pendingCallId, paused = fa
             if (target.closest('button, a, input, .wb-msg-actions, .wb-user-actions')) return
             selection!.toggle(group.unit!)
           } : undefined}>
-          {picking ? <span className="wb-group-pick" aria-hidden="true">
-            <input type="checkbox" checked={picked} readOnly tabIndex={-1} />
+          {picking ? <span className="wb-group-pick">
+            <input type="checkbox" checked={picked} style={{ pointerEvents: 'auto' }}
+              aria-label={t(group.unit!.startsWith('q:') ? 'shared.question' : 'shared.answer')}
+              onChange={() => selection!.toggle(group.unit!)} />
           </span> : null}
           {group.ids.map((id) => <ThreadPrimitive.Unstable_MessageById key={id} messageId={id}
             components={messageComponents} />)}

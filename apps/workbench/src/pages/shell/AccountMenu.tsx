@@ -1,66 +1,88 @@
-import { Avatar, Menu } from '@console/components/ui'
-import { LogOutIcon } from '@console/components/icons'
+import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { Avatar, Button, Field, Input, Menu, Modal, Select } from '@console/components/ui'
+import { ConnectorIcon, LogOutIcon, SettingsIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
 import { useTheme } from '@console/state/theme'
-import type { ThemeChoice } from '@console/state/theme'
+import { useToast } from '@console/state/toast'
+import { catalogs } from '@console/i18n/locales'
+import { api } from '@console/lib/api'
 
-// Who is signed in, and the two choices that belong to a person rather than to a page: the
-// language it speaks and the light it is read in.
-//
-// It lives in its own file because it has two homes. On a wide screen it sits at the foot of the
-// sidebar; on a phone there is no sidebar, and hiding that column took the language and the theme
-// with it — the toolbar carries the same menu instead.
 export function AccountMenu({ flat = false }: { flat?: boolean }) {
-  const { t } = useI18n()
+  const { t, errorText } = useI18n()
   const { user, logout } = useAuth()
-  const { choice, setChoice } = useTheme()
-  const { locale, setLocale } = useI18n()
+  const { push } = useToast()
+  const navigate = useNavigate()
+  const [preferences, setPreferences] = useState(false)
+  const [leaving, setLeaving] = useState(false)
   if (!user) return null
-  return (
-    <Menu
-      label={t('layout.accountMenu')}
-      panelWidth={232}
-      trigger={
-        <span className="wb-rail-account">
-          <Avatar name={user.name} size={28} plain />
-          {flat ? null : <span className="wb-rail-account-name">{user.name}</span>}
-        </span>
-      }
-      header={
-        <>
-          <p className="menu-panel-header-name">{user.name}</p>
-          <p className="menu-panel-header-meta">{user.email || `@${user.username}`}</p>
-        </>
-      }
-      selects={[
-        {
-          label: t('layout.language'),
-          value: locale,
-          // A language names itself in itself: "Chinese" reads wrong to somebody reading Chinese.
-          options: [
-            { value: 'zh', label: '中文' },
-            { value: 'en', label: 'English' },
-          ],
-          onChange: (next) => setLocale(next as typeof locale),
-        },
-        {
-          label: t('layout.appearance'),
-          value: choice,
-          options: [
-            { value: 'light', label: t('layout.themeLight') },
-            { value: 'dark', label: t('layout.themeDark') },
-          ],
-          onChange: (next) => setChoice(next as ThemeChoice),
-        },
-      ]}
+  const signOut = async () => {
+    setLeaving(true)
+    try { await logout() } catch (error) { push('error', t('common.failed'), errorText(error)) }
+    finally { setLeaving(false) }
+  }
+  return <>
+    <Menu label={t('layout.accountMenu')} panelWidth={232}
+      trigger={<span className="wb-account-trigger"><Avatar name={user.name} size={28} plain />{flat ? null : <span>{user.name}</span>}</span>}
+      header={<><p className="menu-panel-header-name">{user.name}</p><p className="menu-panel-header-meta">{user.email || `@${user.username}`}</p></>}
       items={[
-        {
-          label: t('layout.signOut'),
-          icon: <LogOutIcon size={14} />,
-          onSelect: () => logout(),
-        },
-      ]}
-    />
-  )
+        { label: t('account.preferences'), icon: <SettingsIcon size={15} />, onSelect: () => setPreferences(true) },
+        { label: t('connector.title'), icon: <ConnectorIcon size={15} />, onSelect: () => navigate('/s/me/connectors') },
+        { label: t('layout.signOut'), icon: <LogOutIcon size={15} />, disabled: leaving, onSelect: () => { void signOut() } },
+      ]} />
+    {preferences ? <Preferences onClose={() => setPreferences(false)} /> : null}
+  </>
+}
+
+function Preferences({ onClose }: { onClose: () => void }) {
+  const { t, errorText, locale, setLocale } = useI18n()
+  const { user, config, applyUser } = useAuth()
+  const { choice, setChoice } = useTheme()
+  const [name, setName] = useState(user?.name ?? '')
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [failure, setFailure] = useState('')
+  const [saved, setSaved] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const dirty = name.trim() !== user?.name || Boolean(password || currentPassword || confirmation)
+  const save = async () => {
+    if (!user || saving) return
+    setFailure('')
+    if ((password || confirmation || currentPassword) && (!password || password !== confirmation || password.length < 8 || !currentPassword)) { setFailure(t('account.passwordValidation')); return }
+    setSaving(true)
+    try {
+      if (name.trim() !== user.name) { const result = await api.updateProfile(name.trim()); applyUser(result.user) }
+      if (password) { await api.changePassword(currentPassword, password); setCurrentPassword(''); setPassword(''); setConfirmation('') }
+      setSaved(true)
+    } catch (error) { setFailure(errorText(error)) }
+    finally { setSaving(false) }
+  }
+  const close = () => { if (!saving) { if (dirty) setConfirming(true); else onClose() } }
+  return <><Modal open busy={saving} onClose={close}
+    title={t('account.preferences')} size="md"
+    footer={<><Button disabled={saving} onClick={close}>{t('common.close')}</Button><Button loading={saving} disabled={!dirty || !name.trim()} variant="primary" onClick={() => void save()}>{t('common.save')}</Button></>}>
+    <div className="dialog-stack">
+      <Field label={t('account.name')}><Input value={name} disabled={saving} onChange={(event) => { setName(event.target.value); setSaved(false) }} /></Field>
+      <Field label={t('layout.language')}><Select value={locale} onChange={(event) => { const next = event.target.value; if (next === 'en' || next === 'zh') setLocale(next) }}>
+        {Object.entries(catalogs).map(([code, one]) => <option key={code} value={code}>{one.name}</option>)}
+      </Select></Field>
+      <Field label={t('layout.appearance')}><Select value={choice} onChange={(event) => { if (event.target.value === 'light' || event.target.value === 'dark') setChoice(event.target.value) }}>
+        <option value="light">{t('layout.themeLight')}</option><option value="dark">{t('layout.themeDark')}</option>
+      </Select></Field>
+      {config?.mode === 'standalone' ? <>
+        <Field label={t('account.currentPassword')}><Input type="password" autoComplete="current-password" disabled={saving} value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></Field>
+        <Field label={t('account.newPassword')} hint={t('account.passwordHint')}><Input type="password" autoComplete="new-password" disabled={saving} value={password} onChange={(event) => setPassword(event.target.value)} /></Field>
+        <Field label={t('account.confirmPassword')}><Input type="password" autoComplete="new-password" disabled={saving} value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></Field>
+      </> : null}
+      {failure ? <p className="field-error" role="alert">{failure}</p> : null}
+      {saved ? <p className="wb-settings-note" role="status">{t('common.saved')}</p> : null}
+    </div>
+  </Modal>
+  <Modal open={confirming} onClose={() => setConfirming(false)} title={t('agents.unsavedTitle')} size="sm"
+    footer={<><Button onClick={() => setConfirming(false)}>{t('agents.keepEditing')}</Button><Button variant="danger" onClick={onClose}>{t('agents.discard')}</Button></>}>
+    <p>{t('agents.unsaved')}</p>
+  </Modal></>
 }

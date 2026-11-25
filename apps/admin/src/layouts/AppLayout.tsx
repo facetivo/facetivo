@@ -176,7 +176,14 @@ export function AppLayout() {
         </button>
       </aside>
 
-      {mobileNavOpen ? <div className="sidebar-scrim" onClick={() => setMobileNavOpen(false)} /> : null}
+      {mobileNavOpen ? (
+        <button
+          type="button"
+          className="sidebar-scrim"
+          aria-label={t('app.toggleNav')}
+          onClick={() => setMobileNavOpen(false)}
+        />
+      ) : null}
 
       <div className="main">
         <header className="topbar">

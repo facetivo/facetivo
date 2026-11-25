@@ -113,6 +113,14 @@ func (r *Repo) GetPreset(ctx context.Context, id, userID string, visibleGroups [
 	return scanPreset(row)
 }
 
+// PresetInHome resolves an editor address without depending on a filtered list.
+func (r *Repo) PresetInHome(ctx context.Context, userID, key, home string, visibleGroups []string) (*domain.Preset, error) {
+	row := r.db.QueryRowContext(ctx, `SELECT `+presetColumns+` FROM presets p
+		WHERE p.key = $3 AND coalesce(p.group_id::text, '') = $4 AND `+presetVisible,
+		userID, platformdb.UUIDArray(visibleGroups), key, home)
+	return scanPreset(row)
+}
+
 // PresetByKey finds one by the name a person or a model calls it by. The caller's own space is
 // searched first: a personal `colors` is how somebody says "not the team's colours, this time".
 func (r *Repo) PresetByKey(ctx context.Context, userID, key string, visibleGroups []string) (*domain.Preset, error) {

@@ -56,7 +56,7 @@ export function Table({
         return left.at - right.at
       })
       .map((entry) => entry.row)
-  }, [answer.rows, sort, locale])
+  }, [answer.rows, sort, locale, uiLocale])
 
   const rows = ordered.slice(start, start + TABLE_ROWS)
   const toggle = (column: number) => {

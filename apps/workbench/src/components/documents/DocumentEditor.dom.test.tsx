@@ -1,0 +1,244 @@
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryRouter, RouterProvider } from 'react-router-dom'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { api } from '@console/lib/api'
+import type { Document, DocumentDraft } from '@console/types'
+import DocumentEditor from './DocumentEditor'
+import { allow, allowedBy, declineBody, declinedBody } from './runConsent'
+import { useDocumentTrust, type Trust } from '../../state/documentTrust'
+import DocumentsPanel from './DocumentsPanel'
+
+vi.mock('@console/i18n', () => ({ useI18n: () => ({
+  t: (key: string) => key, relative: () => '', dateTime: () => '',
+  errorText: (error: unknown) => error instanceof Error ? error.message : String(error),
+}) }))
+vi.mock('@console/state/auth', () => ({ useAuth: () => ({ user: { id: 'account-a' } }) }))
+vi.mock('@console/state/theme', () => ({ useTheme: () => ({ choice: 'light' }) }))
+vi.mock('../../state/space', () => ({ useSpaceOrNull: () => null }))
+vi.mock('../Markdown', () => ({ default: ({ text }: { text: string }) => <div>{text}</div> }))
+vi.mock('./HtmlPane', () => ({ default: ({ running }: { running: boolean }) => <div>{running ? 'Running' : 'Static'}</div> }))
+vi.mock('./SourceEditor', () => ({ default: ({ value, onChange, label }: { value: string; onChange: (value: string) => void; label: string }) =>
+  <textarea aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} />,
+}))
+
+const published: Document = {
+  id: 'doc', ownerId: 'account-a', groupId: null, parentId: null, position: 0,
+  title: 'Published', slug: 'published', format: 'markdown', visibility: 'private',
+  body: 'published body', bodySha256: 'published-hash', version: 1, canEdit: true,
+  createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+}
+const draftOf = (body: string, seq = 1): DocumentDraft => ({
+  documentId: 'doc', ownerId: 'account-a', title: 'Published', body,
+  bodySha256: `hash-${body}`, seq, baseVersion: 1, updatedAt: '2026-01-02T00:00:00Z',
+})
+function deferred<T>() {
+  let resolve!: (result: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no })
+  return { promise, resolve, reject }
+}
+async function openEditor() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } })
+  const router = createMemoryRouter([
+    { path: '/doc', element: <DocumentEditor id="doc" onSaved={() => {}} /> },
+    { path: '/away', element: <p>Away</p> },
+  ], { initialEntries: ['/doc'] })
+  const view = render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'docs.modeEdit' }) || screen.queryByRole('textbox', { name: /^docs\.bodyLabel/ })).toBeInTheDocument())
+  const enter = screen.queryByRole('button', { name: 'docs.modeEdit' })
+  if (enter) fireEvent.click(enter)
+  const editor = await screen.findByRole('textbox', { name: /^docs\.bodyLabel/ })
+  return { client, router, editor, ...view }
+}
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.spyOn(api, 'getDocument').mockResolvedValue({ document: published, draft: null })
+  vi.spyOn(api, 'documentTrusts').mockResolvedValue({ items: [] })
+})
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+it('serializes draft writes, waits for in-flight writes before publishing, skips old queues and preserves edits made during publication', async () => {
+  const first = deferred<{ draft: DocumentDraft }>()
+  const publishing = deferred<{ document: Document }>()
+  const saves = vi.spyOn(api, 'saveDraft').mockImplementation(async (_id, sent) => ({ draft: draftOf(sent.body, 2) }))
+  saves.mockReturnValueOnce(first.promise)
+  const update = vi.spyOn(api, 'updateDocument').mockReturnValue(publishing.promise)
+  const { editor } = await openEditor()
+  vi.useFakeTimers()
+  fireEvent.change(editor, { target: { value: 'first edit' } })
+  await act(async () => { await vi.advanceTimersByTimeAsync(1200) })
+  expect(saves).toHaveBeenCalledTimes(1)
+  fireEvent.change(editor, { target: { value: 'second edit' } })
+  await act(async () => { await vi.advanceTimersByTimeAsync(1200) })
+  expect(saves).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: 'docs.publish' }))
+  expect(update).not.toHaveBeenCalled()
+  await act(async () => { first.resolve({ draft: draftOf('first edit') }); await first.promise })
+  expect(update).toHaveBeenCalledExactlyOnceWith('doc', { title: 'Published', body: 'second edit', expectedVersion: 1 })
+  fireEvent.change(editor, { target: { value: 'third edit' } })
+  await act(async () => { publishing.resolve({ document: { ...published, body: 'second edit', version: 2 } }); await publishing.promise })
+  expect(editor).toHaveValue('third edit')
+  await act(async () => { await vi.advanceTimersByTimeAsync(1200) })
+  expect(saves).toHaveBeenCalledTimes(2)
+  expect(saves).toHaveBeenLastCalledWith('doc', { title: 'Published', body: 'third edit' })
+})
+
+it('discard waits for in-flight drafts, cancels old queues and prevents deleted drafts from being written back', async () => {
+  const first = deferred<{ draft: DocumentDraft }>()
+  const saves = vi.spyOn(api, 'saveDraft').mockReturnValue(first.promise)
+  const discard = vi.spyOn(api, 'discardDraft').mockResolvedValue(undefined)
+  const { editor } = await openEditor()
+  vi.useFakeTimers()
+  fireEvent.change(editor, { target: { value: 'first edit' } })
+  await act(async () => { await vi.advanceTimersByTimeAsync(1200) })
+  fireEvent.change(editor, { target: { value: 'queued edit' } })
+  await act(async () => { await vi.advanceTimersByTimeAsync(1200) })
+  fireEvent.click(screen.getByRole('button', { name: 'docs.discardDraft' }))
+  fireEvent.click(screen.getByRole('button', { name: 'docs.confirmDiscard' }))
+  expect(discard).not.toHaveBeenCalled()
+  await act(async () => { first.resolve({ draft: draftOf('first edit') }); await first.promise })
+  expect(discard).toHaveBeenCalledExactlyOnceWith('doc')
+  expect(screen.getByRole('textbox', { name: 'docs.bodyLabel' })).toHaveValue('published body')
+  await act(async () => { await vi.advanceTimersByTimeAsync(1800) })
+  expect(saves).toHaveBeenCalledTimes(1)
+})
+
+it('failed publication preserves dirty text and quitting editing or navigation waits for successful draft saves', async () => {
+  vi.spyOn(api, 'updateDocument').mockRejectedValue(new Error('publish failed'))
+  const saves = vi.spyOn(api, 'saveDraft').mockRejectedValue(new Error('draft failed'))
+  const { editor, router } = await openEditor()
+  fireEvent.change(editor, { target: { value: 'keep these words' } })
+  fireEvent.click(screen.getByRole('button', { name: 'docs.publish' }))
+  await screen.findByText('publish failed')
+  expect(editor).toHaveValue('keep these words')
+  fireEvent.click(screen.getByRole('button', { name: 'docs.quitEditing' }))
+  await screen.findByText('draft failed')
+  expect(editor).toHaveValue('keep these words')
+  const unload = new Event('beforeunload', { cancelable: true })
+  window.dispatchEvent(unload)
+  expect(unload.defaultPrevented).toBe(true)
+  await act(async () => { await router.navigate('/away') })
+  expect(screen.queryByText('Away')).not.toBeInTheDocument()
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  saves.mockResolvedValue({ draft: draftOf('keep these words') })
+  fireEvent.click(screen.getAllByRole('button', { name: 'common.saveChanges' }).at(-1)!)
+  await screen.findByText('Away')
+})
+
+it('conflict reload explicitly adopts the server draft and resets the version for the next publication', async () => {
+  const saves = vi.spyOn(api, 'saveDraft').mockResolvedValue({ draft: draftOf('local edit') })
+  const update = vi.spyOn(api, 'updateDocument').mockResolvedValue({ document: { ...published, version: 3 } })
+  const { editor, client } = await openEditor()
+  fireEvent.change(editor, { target: { value: 'local edit' } })
+  const fresh = { document: { ...published, version: 2 }, draft: { ...draftOf('server draft', 4), baseVersion: 2 } }
+  act(() => client.setQueryData(['document', 'doc'], fresh))
+  expect(editor).toHaveValue('local edit')
+  await screen.findByText('docs.conflict')
+  vi.mocked(api.getDocument).mockResolvedValue(fresh)
+  fireEvent.click(screen.getByRole('button', { name: 'docs.reload' }))
+  fireEvent.click(screen.getByRole('button', { name: 'docs.useServerDraft' }))
+  await waitFor(() => expect(screen.getByRole('textbox', { name: 'docs.bodyLabel' })).toHaveValue('server draft'))
+  fireEvent.click(screen.getByRole('button', { name: 'docs.publish' }))
+  await waitFor(() => expect(update).toHaveBeenCalledWith('doc', { title: 'Published', body: 'server draft', expectedVersion: 2 }))
+  expect(saves).not.toHaveBeenCalled()
+})
+
+it('session run consent and denial are isolated by account without inheriting legacy unscoped storage', () => {
+  sessionStorage.setItem('facetivo.docRun.doc', 'legacy-hash')
+  allow('account-a', 'doc', 'body-hash')
+  declineBody('account-a', 'doc', 'declined-hash')
+  expect(allowedBy('account-a', 'doc')).toEqual(['body-hash'])
+  expect(allowedBy('account-b', 'doc')).toEqual([])
+  expect(declinedBody('account-b', 'doc')).toBe('')
+  expect(declinedBody('account-a', 'doc')).toBe('declined-hash')
+})
+
+it('failed draft writes on forced unmount recover text from account-isolated copies', async () => {
+  const saves = vi.spyOn(api, 'saveDraft').mockRejectedValue(new Error('offline'))
+  const first = await openEditor()
+  fireEvent.change(first.editor, { target: { value: 'recover these words' } })
+  first.unmount()
+  await waitFor(() => expect(saves).toHaveBeenCalled())
+  const second = await openEditor()
+  expect(second.editor).toHaveValue('recover these words')
+  expect(screen.getByRole('button', { name: 'docs.publish' })).toBeEnabled()
+})
+
+it('trust queries do not inherit caches after account switches and old in-flight revocations do not modify new account caches', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
+  vi.mocked(api.documentTrusts).mockResolvedValueOnce({ items: [{ type: 'user', id: 'writer' }] }).mockResolvedValue({ items: [] })
+  const pending = deferred<void>()
+  vi.spyOn(api, 'setDocumentTrust').mockReturnValue(pending.promise)
+  const { result, rerender } = renderHook(({ account }) => useDocumentTrust(account), {
+    initialProps: { account: 'account-a' },
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  })
+  await waitFor(() => expect(result.current.trustsWriter('writer')).toBe(true))
+  let revoke!: Promise<unknown>
+  act(() => { revoke = result.current.setTrustAsync('user', 'writer', false) })
+  rerender({ account: 'account-b' })
+  expect(result.current.trustsWriter('writer')).toBe(false)
+  await act(async () => { pending.resolve(); await revoke })
+  expect(client.getQueryData(['document-trust', 'account-b'])).toEqual({ items: [] })
+  expect(result.current.trustsWriter('writer')).toBe(false)
+})
+
+it('failed document deletion preserves the confirmation dialog and error for retry', async () => {
+  const remove = vi.fn().mockRejectedValue(new Error('delete failed'))
+  render(<DocumentsPanel items={[published]} total={1} loading={false} fetching={false} hasMore={false}
+    groups={[]} activeId={null} viewerId="account-a" onLoadMore={() => {}} onSelect={() => {}}
+    onNew={() => {}} onMove={() => {}} onMoveHome={async () => {}} onDelete={remove} />)
+  fireEvent.click(screen.getByRole('button', { name: 'docs.rowMenu' }))
+  fireEvent.click(screen.getByText('docs.delete'))
+  fireEvent.click(screen.getByRole('button', { name: 'docs.deleteConfirm' }))
+  await screen.findByText('delete failed')
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  remove.mockResolvedValue(undefined)
+  fireEvent.click(screen.getByRole('button', { name: 'docs.deleteConfirm' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(remove).toHaveBeenCalledTimes(2)
+})
+
+it('failed document moves preserve the target and dialog without claiming success', async () => {
+  const move = vi.fn().mockRejectedValue(new Error('move failed'))
+  render(<DocumentsPanel items={[published]} total={1} loading={false} fetching={false} hasMore={false}
+    groups={[{ id: 'group', name: 'Destination' }]} activeId={null} viewerId="account-a" onLoadMore={() => {}} onSelect={() => {}}
+    onNew={() => {}} onMove={() => {}} onMoveHome={move} onDelete={async () => {}} />)
+  fireEvent.click(screen.getByRole('button', { name: 'docs.rowMenu' }))
+  fireEvent.click(screen.getByText('docs.move'))
+  fireEvent.click(screen.getByRole('button', { name: 'docs.moveConfirm' }))
+  await screen.findByText('move failed')
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  expect(screen.getByRole('radio', { name: /Destination/ })).toHaveAttribute('aria-checked', 'true')
+  move.mockResolvedValue(undefined)
+  fireEvent.click(screen.getByRole('button', { name: 'docs.moveConfirm' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(move).toHaveBeenCalledTimes(2)
+})
+
+it('the current document explicitly shows document, writer and space trust and stops running after each is revoked', async () => {
+  vi.mocked(api.getDocument).mockResolvedValue({ document: { ...published, groupId: 'group', format: 'html', body: '<style>p { color: red }</style><p>Document</p>' }, draft: null })
+  let trusts: Trust[] = [
+    { type: 'document', id: 'doc', bodySha256: 'published-hash' },
+    { type: 'user', id: 'account-a' },
+    { type: 'group', id: 'group' },
+  ]
+  vi.mocked(api.documentTrusts).mockImplementation(async () => ({ items: trusts }))
+  const set = vi.spyOn(api, 'setDocumentTrust').mockImplementation(async (type, id, trusted) => {
+    if (!trusted) trusts = trusts.filter((one) => one.type !== type || one.id !== id)
+  })
+  await openEditor()
+  await screen.findByText('Running')
+  fireEvent.click(screen.getByRole('button', { name: 'docs.trustSettings' }))
+  for (const label of ['docs.scopeDocument', 'docs.scopeWriter', 'docs.scopeSpace']) {
+    const row = screen.getByText(label).closest('p')!
+    fireEvent.click(within(row).getByRole('button', { name: 'docs.trustedWriterStop' }))
+    await waitFor(() => expect(within(row).getByRole('button', { name: 'docs.trustedWriterStop' })).toBeDisabled())
+  }
+  expect(set.mock.calls).toEqual([
+    ['document', 'doc', false], ['user', 'account-a', false], ['group', 'group', false],
+  ])
+  await screen.findByText('Static')
+})

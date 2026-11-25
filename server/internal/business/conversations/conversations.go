@@ -1328,7 +1328,11 @@ func (s *Service) Assembly(ctx context.Context, conversationID string) (domain.A
 // why this is safe for a model to call on a hunch: the worst it can do is name something twice.
 func (s *Service) Install(ctx context.Context, actor *domain.User, conversationID,
 	key string) (domain.Assembly, *domain.Preset, error) {
-	preset, err := s.presets.ByKey(ctx, actor, key)
+	conversation, err := s.Get(ctx, actor, conversationID)
+	if err != nil {
+		return domain.Assembly{}, nil, err
+	}
+	preset, err := s.presets.Named(ctx, actor, key, conversation.GroupID)
 	if err != nil {
 		return domain.Assembly{}, nil, err
 	}
@@ -1363,7 +1367,11 @@ func (s *Service) Install(ctx context.Context, actor *domain.User, conversationI
 // and it is gone.
 func (s *Service) Drop(ctx context.Context, actor *domain.User, conversationID,
 	key string) (domain.Assembly, error) {
-	preset, err := s.presets.ByKey(ctx, actor, key)
+	conversation, err := s.Get(ctx, actor, conversationID)
+	if err != nil {
+		return domain.Assembly{}, err
+	}
+	preset, err := s.presets.Named(ctx, actor, key, conversation.GroupID)
 	if errors.Is(err, httpx.ErrNotFound) {
 		return s.repo.ConversationAssembly(ctx, conversationID)
 	}
