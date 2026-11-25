@@ -175,6 +175,24 @@ HTML page bridge. They share the same compiler. EXISTS and IN subqueries are ref
 and multiple JOINs are supported. JOINs preserve row multiplicity and never synthesize grouping or
 deduplication. Expressions preserve arithmetic precedence.
 
+### What the reader refuses, and why
+
+A statement is read, not rewritten: the tree the reader builds has to hold exactly what was written,
+so a few shapes are refused by name rather than approximated.
+
+- **No set operations.** `UNION`, `INTERSECT` and `EXCEPT` have no node in that tree — "a set
+  operation is not read here". A funnel written as four `UNION ALL` branches is not one answer this
+  platform can give; the same question is a select list with conditional aggregates.
+- **One name per output column.** Two selections under one name — `evt AS k, base AS k`, and equally
+  `evt, evt`, whose default names collide — are refused: "two entries are carried under `k`: a group,
+  an order and a drawing all point at a name, so a name points at one entry". Grouping, ordering and a
+  chart's field bindings all refer to output columns by name, so a duplicated name is an ambiguous
+  reference rather than a display quirk. Two spellings of one metric (`uv_1d`, `uv_7d`) are the fix.
+- **No alias that shadows an input field, on ClickHouse.** An output alias that repeats a column of
+  the source is refused there and only there: "The output alias conflicts with an input field on
+  ClickHouse; choose a distinct alias." The other engines resolve it, so a template that works on
+  Postgres can fail on ClickHouse with no change to the question.
+
 ### Narrowing a statement without rewriting it
 
 A question arrives one of two ways, and either may carry conditions.
