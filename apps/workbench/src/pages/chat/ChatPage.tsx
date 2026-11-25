@@ -16,6 +16,7 @@ import { ShareDialog } from './ShareDialog'
 import { useToast } from '@console/state/toast'
 import type { Conversation, PendingQuestion, ReasoningEffort } from '@console/types'
 import { usePresets } from '../../components/presets/usePresets'
+import { shrinkPicture } from '@console/lib/images'
 import ScratchpadDialog from '../../components/ScratchpadDialog'
 import ArtifactsPanel from '../../components/artifacts/ArtifactsPanel'
 import ArtifactBody from '../../components/artifacts/ArtifactBody'
@@ -259,8 +260,11 @@ function ConversationPage({ scope, activeId, store, state }: {
     }
     for (const file of files) {
       try {
-        const { object } = await api.uploadObject(file, { prefix: 'chat/' })
-        richRef.current?.insertPicture(object.id, URL.createObjectURL(file))
+        // The preview is of the file that is uploaded, not of the one that was pasted: a badge that
+        // opens something other than what a person just saw is worse than no preview at all.
+        const picture = await shrinkPicture(file)
+        const { object } = await api.uploadObject(picture, { prefix: 'chat/' })
+        richRef.current?.insertPicture(object.id, URL.createObjectURL(picture))
       } catch (error) { notifyError(error) }
     }
   }

@@ -115,7 +115,11 @@ function GroupMessage() {
             {/* A message that points at a picture is drawn by hand: the badge sits where its
                 reference sits, which is the whole reason the reference is in the text at all. */}
             {entry.role === 'user' && inlineTags(entry.source?.content ?? '').some((one) => one.tag === PICTURE_TAG)
-              ? <InlineMessage content={entry.source!.content} />
+              // The bubble is not the parts' business: a message drawn by hand still sits in one, or a
+              // question with a picture in it stops looking like a question.
+              ? <div className="wb-bubble" data-sending={entry.optimistic || undefined}>
+                  <InlineMessage content={entry.source!.content} />
+                </div>
               : <MessagePrimitive.Parts components={context.components} unstable_showEmptyOnNonTextEnd={false} />}
           </div>
           {entry.actionable && entry.source ? <MessageActions
