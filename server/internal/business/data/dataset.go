@@ -27,18 +27,20 @@ const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_
 	(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id),
 	d.content`
 
-// ReachableDatasets is what this person may ask, as `dataset_list` hands it over.
+// ReachableDatasets is what this workspace may ask, which is what `dataset_list` hands a run. A
+// personal workspace uses the person's own grants; a group workspace uses that group's, and never the
+// person's — a permission somebody holds as themselves is not a permission of the group they happen
+// to be working in.
 //
-// Filtered by the same rule a question is checked against — enabled, and either unrestricted or
-// granted to them — so the list cannot name a dataset the call it invites would then refuse.
-// Projected rather than loaded: a listing is a short answer, and the columns of one dataset are
-// `dataset_describe`'s business.
-// ReachableDatasets is what this workspace may ask. A personal workspace uses the person's own
-// grants; a group workspace uses that group's, and never the person's — a permission somebody holds
-// as themselves is not a permission of the group they happen to be working in.
+// Filtered by the rule a question is checked against — enabled, and either unrestricted or granted —
+// so the list cannot name a dataset the call it invites would then refuse. Projected rather than
+// loaded: a listing is a short answer, and one dataset's columns are `dataset_describe`'s business.
+//
+// The connection's slug is coalesced for the same reason `datasetColumns` coalesces it: a table
+// dataset has no connection, and the column is NULL rather than empty.
 func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string, visibleGroups []string) ([]domain.DatasetSummary, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT d.slug, d.name, d.description, d.kind, s.slug,
+		SELECT d.slug, d.name, d.description, d.kind, COALESCE(s.slug, ''),
 			(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
 			(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)
 		FROM datasets d
