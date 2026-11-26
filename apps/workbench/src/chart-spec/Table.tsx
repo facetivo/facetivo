@@ -1,9 +1,13 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { Button } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
-import type { DatasetAnswer } from '@console/types'
-import type { PanelFormat } from './spec'
-import { figure } from './format'
+import type { MessageKey } from '@console/i18n'
+import type { DatasetAnswer, PanelCompareAnswer, PanelTone } from '@console/types'
+import type { ChartViz, PanelFormat } from './spec'
+import { change, figure, formatFor, pointsText } from './format'
+import { lookColumn, ruleFor, type CellLook } from './conditional'
+import { changesAt, compareActive, comparedColumns, pointsScale, type Change } from './compare'
+import { columnSums, numericColumns, shareOf, totalsOf } from './totals'
 
 // A table is the one thing here that can be longer than a conversation should be: a page at a time,
 // with the range it is showing, so the foot accounts for rows somebody can actually reach.
@@ -13,6 +17,23 @@ const TABLE_ROWS = 50
 // arrived in is the one the statement asked for. So the third click puts that order back rather than
 // leaving a sort nobody asked for on top of it.
 type Sort = { column: number; descending: boolean } | null
+
+export const KIND_TEXT: Record<Change['kind'], MessageKey> = {
+  yoy: 'dashboards.compareYoY',
+  mom: 'dashboards.compareMoM',
+}
+
+export const TOTALS_TEXT: Record<'sum' | 'avg' | 'count', MessageKey> = {
+  sum: 'dashboards.totalsSum',
+  avg: 'dashboards.totalsAvg',
+  count: 'dashboards.totalsCount',
+}
+
+/** One column as it is laid out: an answer column, a comparison beside it, or a share of it. */
+type Slot =
+  | { type: 'value'; column: number }
+  | { type: 'change'; column: number; kind: Change['kind'] }
+  | { type: 'share'; column: number }
 
 /**
  * A table is the answer's columns under the names a reader should see.
@@ -26,84 +47,238 @@ export function Table({
   headers,
   format,
   locale,
+  viz,
+  compare,
 }: {
   answer: DatasetAnswer
   headers: string[]
   /** How this panel writes its numbers: shortening and unit belong to the panel, not the column. */
   format?: PanelFormat
   locale?: string
+  /** What a dashboard panel adds: table style, column formats, rules, totals, comparisons. */
+  viz?: ChartViz
+  compare?: PanelCompareAnswer | null
 }) {
   const { t, locale: uiLocale } = useI18n()
+  const reading = locale ?? uiLocale
   const [page, setPage] = useState(0)
   const [sort, setSort] = useState<Sort>(null)
   const total = answer.rows.length
   const pages = Math.max(1, Math.ceil(total / TABLE_ROWS))
   const current = Math.min(page, pages - 1)
   const start = current * TABLE_ROWS
+  const style = viz?.style ?? {}
+  const width = answer.columns.length
+
+  const numericAt = useMemo(() => numericColumns(answer.rows, width), [answer.rows, width])
+  const looks = useMemo(
+    () =>
+      answer.columns.map((key, column) =>
+        lookColumn(
+          answer.rows.map((row) => row[column]),
+          ruleFor(viz?.conditional, key),
+        ),
+      ),
+    [answer, viz?.conditional],
+  )
+  const comparing = compare && compareActive(viz?.compare) ? viz.compare : undefined
+  // A scale's two ends, per column, so a cell mixes its own shade between them.
+  const scales = useMemo(
+    () =>
+      answer.columns.map((key) => {
+        const rule = ruleFor(viz?.conditional, key)
+        return rule?.mode === 'scale' ? scaleVars(rule) : undefined
+      }),
+    [answer.columns, viz?.conditional],
+  )
+  const compared = useMemo(
+    () => new Set(comparing ? comparedColumns(answer.columns, comparing) : []),
+    [answer.columns, comparing],
+  )
+  // A share of a total is only honest when every row is here.
+  const shared = useMemo(
+    () =>
+      new Set(
+        answer.truncated
+          ? []
+          : answer.columns.flatMap((key, column) =>
+              viz?.totals?.shares?.includes(key) && numericAt[column] ? [column] : [],
+            ),
+      ),
+    [answer.columns, answer.truncated, viz?.totals?.shares, numericAt],
+  )
+  const sums = useMemo(() => columnSums(answer.rows, width), [answer.rows, width])
+  const totals = useMemo(
+    () =>
+      totalsOf(answer.rows, width, viz?.totals, Boolean(answer.truncated), (column) =>
+        Boolean(viz?.totals?.columns && !viz.totals.columns.includes(answer.columns[column])),
+      ),
+    [answer, width, viz?.totals],
+  )
+
+  const slots: Slot[] = answer.columns.flatMap((_, column) => [
+    { type: 'value' as const, column },
+    ...(compared.has(column) && comparing
+      ? comparing.kinds.map((kind) => ({ type: 'change' as const, column, kind }))
+      : []),
+    ...(shared.has(column) ? [{ type: 'share' as const, column }] : []),
+  ])
 
   // A header is a button: an answer of seventeen rows in a column of numbers is read in whichever
   // direction the question is in, and that is not the direction the statement happened to return.
-  const ordered = useMemo(() => {
-    if (!sort) return answer.rows
-    const columns = collator(locale ?? uiLocale)
+  // Indices are sorted rather than rows, so a row keeps its comparison and its look.
+  const order = useMemo(() => {
+    const indices = answer.rows.map((_, at) => at)
+    if (!sort) return indices
+    const columns = collator(reading)
     // Stable: equal values keep the order they arrived in, which is how the answer's own order
     // survives a sort by a column that ties.
-    return answer.rows
-      .map((row, at) => ({ row, at }))
-      .sort((left, right) => {
-        const compared = compare(left.row[sort.column], right.row[sort.column], columns)
-        if (compared !== 0) return sort.descending ? -compared : compared
-        return left.at - right.at
-      })
-      .map((entry) => entry.row)
-  }, [answer.rows, sort, locale])
+    return indices.sort((left, right) => {
+      const compared = compareCells(answer.rows[left][sort.column], answer.rows[right][sort.column], columns)
+      if (compared !== 0) return sort.descending ? -compared : compared
+      return left - right
+    })
+  }, [answer.rows, sort, reading])
 
-  const rows = ordered.slice(start, start + TABLE_ROWS)
+  const visible = order.slice(start, start + TABLE_ROWS)
   const toggle = (column: number) => {
     setSort((was) => {
       if (!was || was.column !== column) return { column, descending: false }
       return was.descending ? null : { column, descending: true }
     })
   }
+  const blank = style.empty === 'dash' ? '—' : ''
+  const rightAligned = (column: number) => (style.align ?? 'auto') === 'auto' && numericAt[column]
+  const valueText = (value: unknown, column: number) => {
+    if (value === null || value === undefined || value === '') return blank
+    return figure(value, formatFor(answer.columns[column], { viz, format }), reading)
+  }
+  // The row the totals are named in: the first column that is not a number.
+  const labelColumn = numericAt.findIndex((isNumber) => !isNumber)
+
+  const head = (slot: Slot, at: number) => {
+    if (slot.type === 'change') {
+      return (
+        <th key={`c${at}`} scope="col" data-num="">
+          {t(KIND_TEXT[slot.kind])}
+        </th>
+      )
+    }
+    if (slot.type === 'share') {
+      return (
+        <th key={`s${at}`} scope="col" data-num="">
+          {t('dashboards.totalsShare')}
+        </th>
+      )
+    }
+    const active = sort?.column === slot.column
+    return (
+      <th
+        key={answer.columns[slot.column]}
+        scope="col"
+        aria-sort={active ? (sort.descending ? 'descending' : 'ascending') : 'none'}
+        data-num={rightAligned(slot.column) ? '' : undefined}
+      >
+        <button
+          type="button"
+          className="wb-chart-sort"
+          data-active={active}
+          onClick={() => toggle(slot.column)}
+        >
+          {headers[slot.column] ?? answer.columns[slot.column]}
+          <span className="wb-chart-sort-arrow" aria-hidden="true">
+            {active ? (sort.descending ? '\u25BC' : '\u25B2') : ''}
+          </span>
+        </button>
+      </th>
+    )
+  }
+
   return (
     <div className="wb-chart-stack">
       <div className="wb-chart-scroll">
-        <table className="wb-chart-table">
+        <table
+          className="wb-chart-table"
+          data-density={style.density}
+          data-zebra={style.zebra ? '' : undefined}
+          data-borders={style.borders}
+          data-header={style.header}
+        >
           <thead>
-            <tr>
-              {answer.columns.map((column, at) => {
-                const active = sort?.column === at
-                return (
-                  <th
-                    key={column}
-                    scope="col"
-                    aria-sort={active ? (sort.descending ? 'descending' : 'ascending') : 'none'}
-                  >
-                    <button
-                      type="button"
-                      className="wb-chart-sort"
-                      data-active={active}
-                      onClick={() => toggle(at)}
-                    >
-                      {headers[at] ?? column}
-                      <span className="wb-chart-sort-arrow" aria-hidden="true">
-                        {active ? (sort.descending ? '\u25BC' : '\u25B2') : ''}
-                      </span>
-                    </button>
-                  </th>
-                )
-              })}
-            </tr>
+            <tr>{slots.map(head)}</tr>
           </thead>
           <tbody>
-            {rows.map((row, at) => (
-              <tr key={at}>
-                {row.map((value, index) => (
-                  <td key={index}>{figure(value, format, locale)}</td>
-                ))}
+            {visible.map((row) => (
+              <tr key={row}>
+                {slots.map((slot, at) => {
+                  if (slot.type === 'change' && compare && comparing) {
+                    const scale = pointsScale(formatFor(answer.columns[slot.column], { viz, format }))
+                    const one = changesAt(compare, comparing, row, slot.column, scale).find(
+                      (two) => two.kind === slot.kind,
+                    )
+                    return (
+                      <td key={at} data-num="">
+                        <ChangeText one={one} locale={reading} blank="—" />
+                      </td>
+                    )
+                  }
+                  if (slot.type === 'share') {
+                    const share = shareOf(answer.rows[row][slot.column], sums[slot.column])
+                    return (
+                      <td key={at} data-num="" className="wb-cell-share">
+                        {share === null ? '—' : percentText(share, reading)}
+                      </td>
+                    )
+                  }
+                  const value = answer.rows[row][slot.column]
+                  return (
+                    <Cell
+                      key={at}
+                      look={looks[slot.column][row]}
+                      right={Boolean(rightAligned(slot.column))}
+                      text={valueText(value, slot.column)}
+                      t={t}
+                      scale={scales[slot.column]}
+                    />
+                  )
+                })}
               </tr>
             ))}
           </tbody>
+          {totals && viz?.totals ? (
+            <tfoot>
+              <tr>
+                {slots.map((slot, at) => {
+                  if (slot.type === 'share') {
+                    return (
+                      <td key={at} data-num="">
+                        {percentText(1, reading)}
+                      </td>
+                    )
+                  }
+                  if (slot.type !== 'value') return <td key={at} />
+                  if (slot.column === labelColumn) {
+                    return (
+                      <th key={at} scope="row">
+                        {t(TOTALS_TEXT[viz.totals!.fn])}
+                      </th>
+                    )
+                  }
+                  const value = totals.values[slot.column]
+                  if (value === null) return <td key={at} />
+                  const text =
+                    viz.totals!.fn === 'count'
+                      ? value.toLocaleString(reading)
+                      : valueText(value, slot.column)
+                  return (
+                    <td key={at} data-num={rightAligned(slot.column) ? '' : undefined}>
+                      {text}
+                    </td>
+                  )
+                })}
+              </tr>
+            </tfoot>
+          ) : null}
         </table>
       </div>
       {total > TABLE_ROWS ? (
@@ -128,9 +303,152 @@ export function Table({
   )
 }
 
+export function percentText(share: number, locale: string): string {
+  return `${(share * 100).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`
+}
+
+/** A tone as the colour it stands for, on whichever page this is. */
+export function toneColor(tone: PanelTone | undefined): string {
+  return `rgb(var(--wb-tone-${tone ?? 'accent'}))`
+}
+
+/** The two ends of a colour scale, as custom properties the cell's shade is mixed from. */
+export function scaleVars(rule?: {
+  from?: PanelTone
+  to?: PanelTone
+  fromColor?: string
+  toColor?: string
+}): CSSProperties {
+  if (!rule) return {}
+  return {
+    '--wb-scale-low': rule.fromColor ?? toneColor(rule.from ?? 'danger'),
+    '--wb-scale-high': rule.toColor ?? toneColor(rule.to ?? 'success'),
+  } as CSSProperties
+}
+
+/** One cell, dressed by its column's rule: a bar behind it, a shade under it, an icon beside it. */
+export function Cell({
+  look,
+  right,
+  text,
+  t,
+  scale,
+}: {
+  look?: CellLook
+  right: boolean
+  text: ReactNode
+  t: (key: MessageKey) => string
+  /** The scale's two ends, when the column has a colour scale. */
+  scale?: CSSProperties
+}) {
+  const cellStyle: CSSProperties = { ...scale }
+  if (look?.scale !== undefined) {
+    // Mixed toward transparent so the number on top keeps its contrast on either page.
+    cellStyle.background = `color-mix(in srgb, color-mix(in srgb, var(--wb-scale-high) ${Math.round(
+      look.scale * 100,
+    )}%, var(--wb-scale-low)) 26%, transparent)`
+  }
+  return (
+    <td
+      data-num={right ? '' : undefined}
+      className={look?.bar !== undefined ? 'wb-cell-barred' : undefined}
+      style={cellStyle}
+    >
+      {look?.bar !== undefined ? (
+        <span
+          className="wb-cell-bar"
+          data-negative={look.negative ? '' : undefined}
+          style={{
+            width: `${Math.max(2, look.bar * 100)}%`,
+            background: `color-mix(in srgb, ${look.color ?? toneColor(look.tone)} 24%, transparent)`,
+          }}
+          aria-hidden="true"
+        />
+      ) : null}
+      <span className="wb-cell-text">
+        {look?.icon ? (
+          <ConditionIcon icon={look.icon} color={look.color ?? toneColor(look.tone)} t={t} />
+        ) : null}
+        {text}
+      </span>
+    </td>
+  )
+}
+
+const ICON_TEXT: Record<NonNullable<CellLook['icon']>, MessageKey> = {
+  up: 'dashboards.iconUp',
+  down: 'dashboards.iconDown',
+  flat: 'dashboards.iconFlat',
+  warn: 'dashboards.iconWarn',
+  ok: 'dashboards.iconOk',
+}
+
+/** The shape is the meaning: a colour alone is not enough for somebody who cannot tell two apart. */
+export function ConditionIcon({
+  icon,
+  color,
+  t,
+}: {
+  icon: NonNullable<CellLook['icon']>
+  color: string
+  t: (key: MessageKey) => string
+}) {
+  const shapes: Record<typeof icon, ReactNode> = {
+    up: <path d="M6 1.5 10.5 9h-9z" fill="currentColor" stroke="none" />,
+    down: <path d="M6 10.5 1.5 3h9z" fill="currentColor" stroke="none" />,
+    flat: <path d="M2 6h8" />,
+    warn: (
+      <>
+        <path d="M6 1.5 11 10H1z" />
+        <path d="M6 5v2M6 8.6v.1" />
+      </>
+    ),
+    ok: <path d="M2 6.2 4.8 9 10 3" />,
+  }
+  return (
+    <svg
+      className="wb-cell-icon"
+      width="11"
+      height="11"
+      viewBox="0 0 12 12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      style={{ color }}
+      role="img"
+      aria-label={t(ICON_TEXT[icon])}
+    >
+      {shapes[icon]}
+    </svg>
+  )
+}
+
+/** A change written as a reader reads one: an arrow for which way, a percentage for how much. */
+export function ChangeText({ one, locale, blank }: { one?: Change; locale: string; blank: string }) {
+  const amount = one ? (one.points !== undefined ? one.points : one.ratio) : null
+  if (!one || amount === null || amount === undefined) {
+    return (
+      <span className="wb-change" data-tone="none">
+        {blank}
+      </span>
+    )
+  }
+  const arrow = one.direction === 'up' ? '\u25B2' : one.direction === 'down' ? '\u25BC' : '\u2013'
+  return (
+    <span className="wb-change" data-tone={one.tone}>
+      <span className="wb-change-arrow" aria-hidden="true">
+        {arrow}
+      </span>
+      {one.points !== undefined ? pointsText(amount, locale) : change(amount, locale)}
+    </span>
+  )
+}
+
 // A cell is whatever the answer carried. Numbers sort as numbers even when the engine handed them
 // over as text — a column of "9", "10", "100" sorted as text is the one bug every reader notices.
-function compare(left: unknown, right: unknown, columns: Intl.Collator): number {
+function compareCells(left: unknown, right: unknown, columns: Intl.Collator): number {
   if (left === right) return 0
   // Nothing to the left of a number: an empty cell is not small, it is absent, and it belongs at the
   // end whichever way the column is sorted.

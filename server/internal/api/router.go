@@ -245,6 +245,9 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	// A panel is a question this side writes and the dataset side runs: one door for the panel as it
 	// is being edited, before it is saved to any dashboard.
 	mux.Handle("POST /api/panels/ask", a.requireAuth(a.dashboards.AskPanel))
+	// The same panel over the board's period and the period before it: year on year and period on
+	// period are computed from the panel's own question, not read from a column somebody stored.
+	mux.Handle("POST /api/panels/compare", a.requireAuth(a.dashboards.ComparePanel))
 	mux.Handle("GET /api/dashboards/{id}", a.requireAuth(a.dashboards.GetDashboard))
 	mux.Handle("PUT /api/dashboards/{id}", a.requireAuth(a.dashboards.UpdateDashboard))
 	mux.Handle("DELETE /api/dashboards/{id}", a.requireAuth(a.dashboards.DeleteDashboard))

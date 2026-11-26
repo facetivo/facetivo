@@ -10,6 +10,14 @@
 // somebody made, not something a layout algorithm should guess.
 
 import { parse as parseYaml } from 'yaml'
+import type {
+  PanelCompare,
+  PanelConditional,
+  PanelFieldFormat,
+  PanelReference,
+  PanelTableStyle,
+  PanelTotals,
+} from '@console/types'
 import type { Localized } from './text'
 
 export type ChartKind =
@@ -29,6 +37,8 @@ export type ChartKind =
   | 'boxplot'
   | 'gauge'
   | 'scatter'
+  | 'histogram'
+  | 'divergingBar'
 
 /**
  * A picture's slots, named by the role they play rather than by the shape of one chart.
@@ -67,6 +77,23 @@ export interface ChartViz {
    * are read against.
    */
   series?: ChartSeries[]
+  // ── What a dashboard panel adds to the drawing ──────────────────────────────────────────────
+  // A fence never carries these: the parser reads the slots above and nothing else, so a reply
+  // stays a picture of an answer, and a board stays the place where an author tunes one.
+  /** How a table is drawn: density, stripes, borders, header, blanks, alignment. */
+  style?: PanelTableStyle
+  /** How each column of the answer writes its numbers, by the name the answer carries it under. */
+  fields?: Record<string, PanelFieldFormat>
+  /** Rules that make a column readable at a glance: bars, a colour scale, icons. */
+  conditional?: PanelConditional[]
+  /** Lines across a cartesian chart: a target, the average. */
+  reference?: PanelReference[]
+  /** A row under a table summing up what it shows. */
+  totals?: PanelTotals
+  /** How many bins a histogram cuts its values into. */
+  bins?: number
+  /** Year on year and period on period, computed from the panel's own question. */
+  compare?: PanelCompare
 }
 
 /** One drawn key: a column of the answer, and how it is read. */
@@ -120,6 +147,10 @@ export const SLOTS: Record<ChartKind, ChartSlots> = {
   scatter: { x: false, path: false, split: false, series: 'many', stack: false },
   // A sunburst is a path of levels and one number at the end of it.
   sunburst: { x: true, path: true, split: false, series: 1, stack: false },
+  // A histogram is the spread of one column's raw values: no axis of its own, the bins are its axis.
+  histogram: { x: false, path: false, split: false, series: 1, stack: false },
+  // A diverging bar is one signed number per category, drawn either side of zero.
+  divergingBar: { x: true, path: false, split: false, series: 1, stack: false },
 }
 
 /** What a number is written as. `short` is one of the units, not a second axis beside it. */
@@ -132,7 +163,10 @@ export type PanelUnit =
   | 'duration'
   | 'scientific'
 
-/** How a panel writes its numbers down. Absent is plain, unscaled, two decimals. */
+/**
+ * How a panel — or one column of it — writes its numbers down. Absent is plain, unscaled, two
+ * decimals. `prefix`, `suffix` and `percentScale` only ever come from a column's own format.
+ */
 export interface PanelFormat {
   unit?: PanelUnit
   /** ISO 4217, read only when unit is currency. */
@@ -140,6 +174,10 @@ export interface PanelFormat {
   /** Which base a size counts in: 1024 steps or 1000. Read only when unit is bytes. */
   bytesMode?: 'binary' | 'decimal'
   decimals?: number
+  prefix?: string
+  suffix?: string
+  /** `ratio` multiplies by a hundred before writing `%`; `value` writes the number as it is. */
+  percentScale?: 'value' | 'ratio'
 }
 
 /** Rows written into the fence itself: the answer a call already handed over. */

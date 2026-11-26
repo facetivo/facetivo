@@ -1097,6 +1097,143 @@ export interface QueryFilter {
   values: string[]
 }
 
+/** What a panel draws: one kind of picture, and the columns of the answer each of its slots reads. */
+export type DashboardKind =
+  | 'table'
+  | 'number'
+  | 'line'
+  | 'bar'
+  | 'area'
+  | 'pie'
+  | 'sunburst'
+  | 'funnel'
+  | 'radar'
+  | 'heatmap'
+  | 'pivot'
+  | 'waterfall'
+  | 'sankey'
+  | 'boxplot'
+  | 'gauge'
+  | 'scatter'
+  | 'histogram'
+  | 'divergingBar'
+
+/** A colour by what it means, never by its value: each meaning has a light and a dark rendering. */
+export type PanelTone = 'accent' | 'success' | 'warning' | 'danger' | 'muted'
+
+/** How a table is drawn. Every field is optional and absent is how tables were drawn before. */
+export interface PanelTableStyle {
+  density?: 'compact' | 'comfortable'
+  zebra?: boolean
+  borders?: 'rows' | 'grid' | 'none'
+  header?: 'muted' | 'plain'
+  empty?: 'blank' | 'dash'
+  align?: 'auto' | 'left'
+}
+
+/** How one column of the answer writes its numbers down. Overrides the panel's own format. */
+export interface PanelFieldFormat {
+  unit?: 'none' | 'short' | 'currency' | 'percent' | 'bytes' | 'duration' | 'scientific'
+  currency?: string
+  bytesMode?: 'binary' | 'decimal'
+  decimals?: number
+  prefix?: string
+  suffix?: string
+  /** `ratio` reads 0.25 as 25%; `value` (the default) prints 0.25%. */
+  percentScale?: 'value' | 'ratio'
+}
+
+export type ConditionalIcon = 'up' | 'down' | 'flat' | 'warn' | 'ok'
+
+/** One icon rule: the first rule a value meets decides its icon. */
+export interface ConditionalIconRule {
+  op: 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte'
+  value: string
+  icon: ConditionalIcon
+  tone?: PanelTone
+  /** A colour of the author's own, used only where it stays readable on the page. */
+  color?: string
+}
+
+/** A rule that makes one column's values visible at a glance. One rule per column. */
+export interface PanelConditional {
+  field: string
+  mode: 'bar' | 'scale' | 'icons'
+  tone?: PanelTone
+  color?: string
+  /** Scale ends. Absent is the column's own smallest and largest value. */
+  min?: string
+  max?: string
+  from?: PanelTone
+  to?: PanelTone
+  fromColor?: string
+  toColor?: string
+  rules?: ConditionalIconRule[]
+}
+
+/** A line across a cartesian chart: a fixed value, or the average of what is drawn. */
+export interface PanelReference {
+  kind: 'const' | 'avg'
+  value?: string
+  label?: string
+  axis?: 'left' | 'right'
+  tone?: PanelTone
+}
+
+/** A row under a table summing up what it shows. */
+export interface PanelTotals {
+  fn: 'sum' | 'avg' | 'count'
+  /** The columns the row sums up. Absent is every numeric column. */
+  columns?: string[]
+  /** The columns that also show each row's share of their sum. */
+  shares?: string[]
+}
+
+/** Which way a change is good: rising revenue is good news, rising cost is not. */
+export type CompareGood = 'up' | 'down' | 'neutral'
+
+/**
+ * Year on year and period on period, computed by the server from the panel's own question over the
+ * period before. Nothing has to be stored for it.
+ */
+export interface PanelCompare {
+  /** The column the period is read on: a dataset column, or a column of a statement's answer. */
+  timeField: string
+  /** The size of one bucket, for a statement grouped by its time column. */
+  grain?: string
+  kinds: ('yoy' | 'mom')[]
+  metrics: { key: string; good: CompareGood }[]
+}
+
+export interface DashboardViz {
+  kind: DashboardKind
+  x?: string
+  y?: string
+  /** The levels below `x`: what a hierarchy is made of. */
+  path?: string[]
+  /** A second dimension a bar is cut by. */
+  split?: string
+  stack?: 'grouped' | 'stacked' | 'percent'
+  series?: { key: string; type: 'bar' | 'line'; axis?: 'left' | 'right' }[]
+  style?: PanelTableStyle
+  fields?: Record<string, PanelFieldFormat>
+  conditional?: PanelConditional[]
+  reference?: PanelReference[]
+  totals?: PanelTotals
+  /** How many bins a histogram cuts its values into. */
+  bins?: number
+  compare?: PanelCompare
+}
+
+/** What the server answers for a panel compared with earlier periods. */
+export interface PanelCompareAnswer {
+  current: DatasetAnswer
+  periods?: Record<string, { from: string; to: string }>
+  /** Per kind, the earlier period's row lined up with each current row, or null. */
+  previous?: Record<string, (unknown[] | null)[]>
+  unavailable?: 'time' | 'range' | 'kind'
+}
+
 /**
  * One answer on a dashboard: where it sits, what it asks, and how it is drawn.
  *
@@ -1121,33 +1258,7 @@ export interface DashboardPanel {
   as?: string
   /** A statement the panel runs instead of a declared dataset's question. */
   sql?: string
-  viz: {
-    kind:
-      | 'table'
-      | 'number'
-      | 'line'
-      | 'bar'
-      | 'area'
-      | 'pie'
-      | 'sunburst'
-      | 'funnel'
-      | 'radar'
-      | 'heatmap'
-      | 'pivot'
-      | 'waterfall'
-      | 'sankey'
-      | 'boxplot'
-      | 'gauge'
-      | 'scatter'
-    x?: string
-    y?: string
-    /** The levels below `x`: what a hierarchy is made of. */
-    path?: string[]
-    /** A second dimension a bar is cut by. */
-    split?: string
-    stack?: 'grouped' | 'stacked' | 'percent'
-    series?: { key: string; type: 'bar' | 'line'; axis?: 'left' | 'right' }[]
-  }
+  viz: DashboardViz
   title?: string | Record<string, string>
   labels?: Record<string, string | Record<string, string>>
   /** How this panel writes its numbers down: shortening, unit and decimals. */
@@ -1234,6 +1345,14 @@ export interface DashboardBody {
   /** Dashboards saved before the bar had lines carry this flat list; read once, folded into one line. */
   filters?: DashboardFilter[]
   links: DashboardLink[]
+  /** The palette the board's series are drawn in. Absent is the platform's own. */
+  theme?: DashboardTheme
+}
+
+export type DashboardPalette = 'default' | 'warm' | 'cool' | 'mono'
+
+export interface DashboardTheme {
+  palette?: DashboardPalette
 }
 
 /** One line of the filter bar. A line may be empty. */

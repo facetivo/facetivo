@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1500px;height:1760px;background:#f5f6f7;font-family:"Noto Sans CJK SC","Noto Sans SC",-apple-system,"Segoe UI",sans-serif;color:#161517;-webkit-font-smoothing:antialiased}
+.top{height:64px;display:flex;align-items:center;gap:14px;padding:0 16px;background:#fff;border-bottom:1px solid #e3e5e8}
+.burger{width:18px;height:18px;display:flex;flex-direction:column;justify-content:center;gap:3px}
+.burger i{display:block;height:1.5px;background:#6c6f77}
+.top h1{font-size:20px;font-weight:600;letter-spacing:-.01em;flex:1}
+.btn{height:32px;padding:0 14px;border-radius:6px;border:1px solid #e3e5e8;background:#fff;color:#161517;font-size:12px;display:flex;align-items:center}
+.btn.primary{background:#437eef;border-color:#437eef;color:#fff}
+.toolbar{height:52px;display:flex;align-items:center;gap:8px;padding:0 16px;background:#fff;border-bottom:1px solid #e3e5e8}
+.chip{height:30px;display:flex;align-items:center;gap:7px;padding:0 10px;border:1px solid #e3e5e8;border-radius:6px;background:#fff;font-size:12px;color:#161517}
+.chip .k{color:#6c6f77}
+.chip.on{border-color:#437eef;background:#e7effd;color:#2559c8}
+.chip .x{color:#9a9ea7;margin-left:2px}
+.chip.add{border-style:dashed;color:#9a9ea7}
+.spacer{flex:1}
+.newline{height:30px;display:flex;align-items:center;gap:6px;padding:0 10px;border:1px dashed #d7dae0;border-radius:6px;color:#6c6f77;font-size:12px}
+.grid{position:relative;margin:0 16px;height:1640px}
+.panel{position:absolute;background:#fff;border:1px solid #e3e5e8;border-radius:8px;padding:12px 14px;overflow:hidden}
+.ph{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.pt{font-size:12px;font-weight:600;color:#161517;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pm{font-size:10px;color:#9a9ea7;white-space:nowrap}
+.psub{font-size:9px;color:#9a9ea7;margin:-2px 0 4px}
+.legend{display:flex;align-items:center;gap:6px;font-size:10px;color:#6c6f77;white-space:nowrap}
+.legend i{display:inline-block;flex:none}
+.legend .sq{width:8px;height:8px;border-radius:2px}
+.legend .ln{width:12px;height:2px;border-radius:1px}
+.blue{background:#2563eb} .green{background:#047857} .orange{background:#b45309}
+.kpi{display:flex;flex-direction:column;justify-content:center;gap:7px}
+.kpi .kt{font-size:12px;color:#6c6f77}
+.kpi .kv{font-size:34px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.1}
+.kpi .kc{font-size:11px;color:#9a9ea7}
+.kpi .cmp{display:flex;align-items:center;gap:6px;font-size:10px;font-variant-numeric:tabular-nums}
+.kpi .cmp .sep{color:#d7dae0}
+.good{color:#16a34a}
+.bad{color:#dc2626}
+.mut{color:#6c6f77}
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl th{font-size:11px;font-weight:500;color:#6c6f77;text-align:left;padding:7px 8px;background:#fafbfc;white-space:nowrap}
+.tbl td{padding:7px 8px;border-top:1px solid #eef0f2;white-space:nowrap}
+.tbl .num{text-align:right;font-variant-numeric:tabular-nums}
+.tbl tbody tr:nth-child(even){background:#f7f8fa}
+.bar-cell{position:relative}
+.dbar{position:absolute;left:6px;top:5px;bottom:5px;border-radius:3px;background:#dbe7fd;z-index:0}
+.bar-val{position:relative;z-index:1}
+.up{color:#16a34a}
+.down{color:#dc2626}
+.tfoot{display:flex;justify-content:space-between;margin-top:10px;padding-top:8px;border-top:1px solid #eef0f2;font-size:10px;color:#9a9ea7}
+.chart{height:calc(100% - 30px)}
+.legacy .tbl th,.legacy .tbl td{padding:8px 10px}
+</style></head><body>
+<div class="top">
+  <div class="burger"><i></i><i></i><i></i></div>
+  <h1>看板样式 PRD 对照</h1>
+  <span class="btn primary">添加面板</span><span class="btn">放弃</span><span class="btn">保存</span>
+</div>
+<div class="toolbar">
+  <span class="chip on"><span class="k">日期</span>最近 7 天<span class="x">×</span></span>
+  <span class="chip"><span class="k">区域</span>全部<span style="color:#9a9ea7">⌄</span></span>
+  <span class="chip add">＋ 筛选</span>
+  <span class="spacer"></span>
+  <span class="newline">＋ 新的一行</span>
+</div>
+<div class="grid">
+  <div class="panel kpi" style="left:0;top:0;width:358px;height:188px"><div class="kt">安装总量</div><div class="kv">9,230 <span style="font-size:18px;font-weight:500">次</span></div><div class="cmp"><span class="good">同比 ▲ 12.4%</span><span class="sep">·</span><span class="good">环比 ▲ 3.1%</span></div></div>
+  <div class="panel kpi" style="left:370px;top:0;width:358px;height:188px"><div class="kt">总消耗</div><div class="kv">¥10,750</div><div class="cmp"><span class="mut">同比 ▲ 8.6%</span><span class="sep">·</span><span class="mut">环比 ▼ 2.0%</span></div></div>
+  <div class="panel kpi" style="left:740px;top:0;width:358px;height:188px"><div class="kt">每安装成本</div><div class="kv">¥1.16</div><div class="cmp"><span class="good">同比 ▼ 4.2%</span><span class="sep">·</span><span class="bad">环比 ▲ 1.1%</span></div></div>
+  <div class="panel kpi" style="left:1110px;top:0;width:358px;height:188px"><div class="kt">广告回报率</div><div class="kv">0.32<span style="font-size:18px;font-weight:500">x</span></div><div class="cmp"><span class="good">同比 ▲ 9.4%</span><span class="sep">·</span><span class="bad">环比 ▼ 3.0%</span></div></div>
+
+  <div class="panel" style="left:0;top:200px;width:728px;height:488px">
+    <div class="ph"><span class="pt">每日投放明细</span><span class="pm">共 7 天</span></div>
+    <table class="tbl">
+      <thead><tr><th>日期</th><th class="num">消耗</th><th class="num">同比</th><th class="num">环比</th><th class="num">安装</th><th class="num">每安装成本</th><th class="num">ROAS</th></tr></thead>
+      <tbody><tr><td>11-01</td><td class="num bar-cell"><span class="dbar" style="width:92%"></span><span class="bar-val">¥1,200</span></td><td class="num mut">▲ 8.2%</td><td class="num mut">▲ 3.1%</td><td class="num">1,100</td><td class="num">¥1.09</td><td class="num">30.0%</td></tr><tr><td>11-02</td><td class="num bar-cell"><span class="dbar" style="width:81%"></span><span class="bar-val">¥1,450</span></td><td class="num mut">▲ 6.4%</td><td class="num mut">▼ 1.2%</td><td class="num">1,200</td><td class="num">¥1.21</td><td class="num">29.0%</td></tr><tr><td>11-03</td><td class="num bar-cell"><span class="dbar" style="width:77%"></span><span class="bar-val">¥1,380</span></td><td class="num mut">▲ 4.1%</td><td class="num mut">▲ 2.0%</td><td class="num">1,180</td><td class="num">¥1.17</td><td class="num">28.0%</td></tr><tr><td>11-04</td><td class="num bar-cell"><span class="dbar" style="width:92%"></span><span class="bar-val">¥1,660</span></td><td class="num mut">▲ 9.8%</td><td class="num mut">▲ 5.2%</td><td class="num">1,400</td><td class="num">¥1.19</td><td class="num">33.0%</td></tr><tr><td>11-05</td><td class="num bar-cell"><span class="dbar" style="width:83%"></span><span class="bar-val">¥1,500</span></td><td class="num mut">▲ 7.0%</td><td class="num mut">▼ 3.4%</td><td class="num">1,250</td><td class="num">¥1.20</td><td class="num">33.0%</td></tr><tr><td>11-06</td><td class="num bar-cell"><span class="dbar" style="width:100%"></span><span class="bar-val">¥1,800</span></td><td class="num mut">▲ 11.2%</td><td class="num mut">▲ 4.6%</td><td class="num">1,500</td><td class="num">¥1.20</td><td class="num">32.0%</td></tr><tr><td>11-07</td><td class="num bar-cell"><span class="dbar" style="width:98%"></span><span class="bar-val">¥1,760</span></td><td class="num mut">▲ 10.5%</td><td class="num mut">▲ 2.8%</td><td class="num">1,600</td><td class="num">¥1.10</td><td class="num">35.0%</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="panel" style="left:740px;top:200px;width:728px;height:488px">
+    <div class="ph"><span class="pt">日消耗与安装</span><span class="legend"><i class="sq blue"></i>消耗 <i class="ln green"></i>安装</span></div>
+    <div class="psub">左轴 消耗（¥）· 右轴 安装（次）</div>
+    <div class="chart"><svg viewBox="0 0 700 390" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg"><line x1="52" y1="356.0" x2="654" y2="356.0" stroke="#eef0f2" stroke-width="1"/><text x="42" y="360.0" text-anchor="end" font-size="10" fill="#9a9ea7">0</text><text x="664" y="360.0" text-anchor="start" font-size="10" fill="#9a9ea7">0</text><line x1="52" y1="299.3" x2="654" y2="299.3" stroke="#eef0f2" stroke-width="1"/><text x="42" y="303.3" text-anchor="end" font-size="10" fill="#9a9ea7">300</text><text x="664" y="303.3" text-anchor="start" font-size="10" fill="#9a9ea7">300</text><line x1="52" y1="242.7" x2="654" y2="242.7" stroke="#eef0f2" stroke-width="1"/><text x="42" y="246.7" text-anchor="end" font-size="10" fill="#9a9ea7">600</text><text x="664" y="246.7" text-anchor="start" font-size="10" fill="#9a9ea7">600</text><line x1="52" y1="186.0" x2="654" y2="186.0" stroke="#eef0f2" stroke-width="1"/><text x="42" y="190.0" text-anchor="end" font-size="10" fill="#9a9ea7">900</text><text x="664" y="190.0" text-anchor="start" font-size="10" fill="#9a9ea7">900</text><line x1="52" y1="129.3" x2="654" y2="129.3" stroke="#eef0f2" stroke-width="1"/><text x="42" y="133.3" text-anchor="end" font-size="10" fill="#9a9ea7">1200</text><text x="664" y="133.3" text-anchor="start" font-size="10" fill="#9a9ea7">1200</text><line x1="52" y1="72.7" x2="654" y2="72.7" stroke="#eef0f2" stroke-width="1"/><text x="42" y="76.7" text-anchor="end" font-size="10" fill="#9a9ea7">1500</text><text x="664" y="76.7" text-anchor="start" font-size="10" fill="#9a9ea7">1500</text><line x1="52" y1="16.0" x2="654" y2="16.0" stroke="#eef0f2" stroke-width="1"/><text x="42" y="20.0" text-anchor="end" font-size="10" fill="#9a9ea7">1800</text><text x="664" y="20.0" text-anchor="start" font-size="10" fill="#9a9ea7">1800</text><rect x="79.0" y="129.3" width="32" height="226.7" rx="3" fill="#2563eb"/><rect x="165.0" y="82.1" width="32" height="273.9" rx="3" fill="#2563eb"/><rect x="251.0" y="95.3" width="32" height="260.7" rx="3" fill="#2563eb"/><rect x="337.0" y="42.4" width="32" height="313.6" rx="3" fill="#2563eb"/><rect x="423.0" y="72.7" width="32" height="283.3" rx="3" fill="#2563eb"/><rect x="509.0" y="16.0" width="32" height="340.0" rx="3" fill="#2563eb"/><rect x="595.0" y="23.6" width="32" height="332.4" rx="3" fill="#2563eb"/><polyline points="95.0,148.2 181.0,129.3 267.0,133.1 353.0,91.6 439.0,119.9 525.0,72.7 611.0,53.8" fill="none" stroke="#047857" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="95.0" cy="148.2" r="3.5" fill="#fff" stroke="#047857" stroke-width="2"/><circle cx="181.0" cy="129.3" r="3.5" fill="#fff" stroke="#047857" stroke-width="2"/><circle cx="267.0" cy="133.1" r="3.5" fill="#fff" stroke="#047857" stroke-width="2"/><circle cx="353.0" cy="91.6" r="3.5" fill="#fff" stroke="#047857" stroke-width="2"/><circle cx="439.0" cy="119.9" r="3.5" fill="#fff" stroke="#047857" stroke-width="2"/><circle cx="525.0" cy="72.7" r="3.5" fill="#fff" stroke="#047857" stroke-width="2"/><circle cx="611.0" cy="53.8" r="3.5" fill="#fff" stroke="#047857" stroke-width="2"/><text x="95.0" y="376" text-anchor="middle" font-size="10" fill="#6c6f77">11-01</text><text x="181.0" y="376" text-anchor="middle" font-size="10" fill="#6c6f77">11-02</text><text x="267.0" y="376" text-anchor="middle" font-size="10" fill="#6c6f77">11-03</text><text x="353.0" y="376" text-anchor="middle" font-size="10" fill="#6c6f77">11-04</text><text x="439.0" y="376" text-anchor="middle" font-size="10" fill="#6c6f77">11-05</text><text x="525.0" y="376" text-anchor="middle" font-size="10" fill="#6c6f77">11-06</text><text x="611.0" y="376" text-anchor="middle" font-size="10" fill="#6c6f77">11-07</text></svg></div>
+  </div>
+
+  <div class="panel" style="left:0;top:700px;width:728px;height:438px">
+    <div class="ph"><span class="pt">D0 / D7 回报率</span><span class="legend"><i class="ln blue"></i>D0 回报率 <i class="ln green"></i>D7 回报率</span></div>
+    <div class="chart"><svg viewBox="0 0 700 340" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg"><line x1="52" y1="306.0" x2="682" y2="306.0" stroke="#eef0f2" stroke-width="1"/><text x="42" y="310.0" text-anchor="end" font-size="10" fill="#9a9ea7">0.0</text><line x1="52" y1="248.0" x2="682" y2="248.0" stroke="#eef0f2" stroke-width="1"/><text x="42" y="252.0" text-anchor="end" font-size="10" fill="#9a9ea7">0.1</text><line x1="52" y1="190.0" x2="682" y2="190.0" stroke="#eef0f2" stroke-width="1"/><text x="42" y="194.0" text-anchor="end" font-size="10" fill="#9a9ea7">0.2</text><line x1="52" y1="132.0" x2="682" y2="132.0" stroke="#eef0f2" stroke-width="1"/><text x="42" y="136.0" text-anchor="end" font-size="10" fill="#9a9ea7">0.3</text><line x1="52" y1="74.0" x2="682" y2="74.0" stroke="#eef0f2" stroke-width="1"/><text x="42" y="78.0" text-anchor="end" font-size="10" fill="#9a9ea7">0.4</text><line x1="52" y1="16.0" x2="682" y2="16.0" stroke="#eef0f2" stroke-width="1"/><text x="42" y="20.0" text-anchor="end" font-size="10" fill="#9a9ea7">0.5</text><polyline points="52.0,236.4 157.0,213.2 262.0,201.6 367.0,219.0 472.0,184.2 577.0,195.8 682.0,178.4" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="52.0" cy="236.4" r="3.2" fill="#fff" stroke="#2563eb" stroke-width="2"/><circle cx="157.0" cy="213.2" r="3.2" fill="#fff" stroke="#2563eb" stroke-width="2"/><circle cx="262.0" cy="201.6" r="3.2" fill="#fff" stroke="#2563eb" stroke-width="2"/><circle cx="367.0" cy="219.0" r="3.2" fill="#fff" stroke="#2563eb" stroke-width="2"/><circle cx="472.0" cy="184.2" r="3.2" fill="#fff" stroke="#2563eb" stroke-width="2"/><circle cx="577.0" cy="195.8" r="3.2" fill="#fff" stroke="#2563eb" stroke-width="2"/><circle cx="682.0" cy="178.4" r="3.2" fill="#fff" stroke="#2563eb" stroke-width="2"/><polyline points="52.0,155.2 157.0,120.4 262.0,85.6 367.0,132.0 472.0,62.4 577.0,74.0 682.0,39.2" fill="none" stroke="#047857" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="52.0" cy="155.2" r="3.2" fill="#fff" stroke="#047857" stroke-width="2"/><circle cx="157.0" cy="120.4" r="3.2" fill="#fff" stroke="#047857" stroke-width="2"/><circle cx="262.0" cy="85.6" r="3.2" fill="#fff" stroke="#047857" stroke-width="2"/><circle cx="367.0" cy="132.0" r="3.2" fill="#fff" stroke="#047857" stroke-width="2"/><circle cx="472.0" cy="62.4" r="3.2" fill="#fff" stroke="#047857" stroke-width="2"/><circle cx="577.0" cy="74.0" r="3.2" fill="#fff" stroke="#047857" stroke-width="2"/><circle cx="682.0" cy="39.2" r="3.2" fill="#fff" stroke="#047857" stroke-width="2"/><text x="52.0" y="326" text-anchor="middle" font-size="10" fill="#6c6f77">11-01</text><text x="157.0" y="326" text-anchor="middle" font-size="10" fill="#6c6f77">11-02</text><text x="262.0" y="326" text-anchor="middle" font-size="10" fill="#6c6f77">11-03</text><text x="367.0" y="326" text-anchor="middle" font-size="10" fill="#6c6f77">11-04</text><text x="472.0" y="326" text-anchor="middle" font-size="10" fill="#6c6f77">11-05</text><text x="577.0" y="326" text-anchor="middle" font-size="10" fill="#6c6f77">11-06</text><text x="682.0" y="326" text-anchor="middle" font-size="10" fill="#6c6f77">11-07</text></svg></div>
+  </div>
+
+  <div class="panel" style="left:740px;top:700px;width:728px;height:438px">
+    <div class="ph"><span class="pt">产品消耗分组</span><span class="legend"><i class="sq blue"></i>101 <i class="sq green"></i>102 <i class="sq orange"></i>103</span></div>
+    <div class="chart"><svg viewBox="0 0 700 340" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg"><line x1="52" y1="306.0" x2="682" y2="306.0" stroke="#eef0f2" stroke-width="1"/><text x="42" y="310.0" text-anchor="end" font-size="10" fill="#9a9ea7">0</text><line x1="52" y1="257.7" x2="682" y2="257.7" stroke="#eef0f2" stroke-width="1"/><text x="42" y="261.7" text-anchor="end" font-size="10" fill="#9a9ea7">50</text><line x1="52" y1="209.3" x2="682" y2="209.3" stroke="#eef0f2" stroke-width="1"/><text x="42" y="213.3" text-anchor="end" font-size="10" fill="#9a9ea7">100</text><line x1="52" y1="161.0" x2="682" y2="161.0" stroke="#eef0f2" stroke-width="1"/><text x="42" y="165.0" text-anchor="end" font-size="10" fill="#9a9ea7">150</text><line x1="52" y1="112.7" x2="682" y2="112.7" stroke="#eef0f2" stroke-width="1"/><text x="42" y="116.7" text-anchor="end" font-size="10" fill="#9a9ea7">200</text><line x1="52" y1="64.3" x2="682" y2="64.3" stroke="#eef0f2" stroke-width="1"/><text x="42" y="68.3" text-anchor="end" font-size="10" fill="#9a9ea7">250</text><line x1="52" y1="16.0" x2="682" y2="16.0" stroke="#eef0f2" stroke-width="1"/><text x="42" y="20.0" text-anchor="end" font-size="10" fill="#9a9ea7">300</text><rect x="63.0" y="238.3" width="20" height="67.7" rx="2.5" fill="#2563eb"/><rect x="87.0" y="190.0" width="20" height="116.0" rx="2.5" fill="#047857"/><rect x="111.0" y="141.7" width="20" height="164.3" rx="2.5" fill="#b45309"/><text x="97.0" y="326" text-anchor="middle" font-size="10" fill="#6c6f77">11-01</text><rect x="153.0" y="219.0" width="20" height="87.0" rx="2.5" fill="#2563eb"/><rect x="177.0" y="170.7" width="20" height="135.3" rx="2.5" fill="#047857"/><rect x="201.0" y="122.3" width="20" height="183.7" rx="2.5" fill="#b45309"/><text x="187.0" y="326" text-anchor="middle" font-size="10" fill="#6c6f77">11-02</text><rect x="243.0" y="199.7" width="20" height="106.3" rx="2.5" fill="#2563eb"/><rect x="267.0" y="151.3" width="20" height="154.7" rx="2.5" fill="#047857"/><rect x="291.0" y="103.0" width="20" height="203.0" rx="2.5" fill="#b45309"/><text x="277.0" y="326" text-anchor="middle" font-size="10" fill="#6c6f77">11-03</text><rect x="333.0" y="180.3" width="20" height="125.7" rx="2.5" fill="#2563eb"/><rect x="357.0" y="132.0" width="20" height="174.0" rx="2.5" fill="#047857"/><rect x="381.0" y="83.7" width="20" height="222.3" rx="2.5" fill="#b45309"/><text x="367.0" y="326" text-anchor="middle" font-size="10" fill="#6c6f77">11-04</text><rect x="423.0" y="161.0" width="20" height="145.0" rx="2.5" fill="#2563eb"/><rect x="447.0" y="112.7" width="20" height="193.3" rx="2.5" fill="#047857"/><rect x="471.0" y="64.3" width="20" height="241.7" rx="2.5" fill="#b45309"/><text x="457.0" y="326" text-anchor="middle" font-size="10" fill="#6c6f77">11-05</text><rect x="513.0" y="141.7" width="20" height="164.3" rx="2.5" fill="#2563eb"/><rect x="537.0" y="93.3" width="20" height="212.7" rx="2.5" fill="#047857"/><rect x="561.0" y="45.0" width="20" height="261.0" rx="2.5" fill="#b45309"/><text x="547.0" y="326" text-anchor="middle" font-size="10" fill="#6c6f77">11-06</text><rect x="603.0" y="122.3" width="20" height="183.7" rx="2.5" fill="#2563eb"/><rect x="627.0" y="74.0" width="20" height="232.0" rx="2.5" fill="#047857"/><rect x="651.0" y="25.7" width="20" height="280.3" rx="2.5" fill="#b45309"/><text x="637.0" y="326" text-anchor="middle" font-size="10" fill="#6c6f77">11-07</text></svg></div>
+  </div>
+
+  <div class="panel legacy" style="left:0;top:1150px;width:1468px;height:388px">
+    <div class="ph"><span class="pt">旧面板</span></div>
+    <table class="tbl">
+      <thead><tr><th>日期</th><th class="num">消耗</th><th class="num">安装</th></tr></thead>
+      <tbody>
+        <tr><td>11-01</td><td class="num">¥1,200</td><td class="num">1,100</td></tr>
+        <tr><td>11-02</td><td class="num">¥1,450</td><td class="num">1,200</td></tr>
+        <tr><td>11-03</td><td class="num">¥1,380</td><td class="num">1,180</td></tr>
+        <tr><td>11-04</td><td class="num">¥1,660</td><td class="num">1,400</td></tr>
+        <tr><td>11-05</td><td class="num">¥1,500</td><td class="num">1,250</td></tr>
+        <tr><td>11-06</td><td class="num">¥1,800</td><td class="num">1,500</td></tr>
+        <tr><td>11-07</td><td class="num">¥1,760</td><td class="num">1,600</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+</body></html>

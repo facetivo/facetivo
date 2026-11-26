@@ -308,8 +308,10 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 		if strings.TrimSpace(filter.Slot.Field) == "" {
 			fields[path+".slot"] = "A filter names the column it narrows."
 		}
-		if filter.Kind != "date" && filter.Kind != "text" && filter.Kind != "enum" {
-			fields[path+".kind"] = "A filter collects an `enum`, a `text` or a `date`."
+		// `number` is what the bar offers for a column compared by size; refusing it here made a board
+		// with such a filter impossible to save after the page had already let somebody add one.
+		if filter.Kind != "date" && filter.Kind != "text" && filter.Kind != "enum" && filter.Kind != "number" {
+			fields[path+".kind"] = "A filter collects an `enum`, a `text`, a `number` or a `date`."
 		}
 		switch filter.Op {
 		// `range` is what a date filter calls its two ends; the condition itself is written as two
@@ -339,6 +341,11 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 		if strings.TrimSpace(link.From.Field) == "" {
 			fields[path+".from.field"] = "A link names the column a click was made in."
 		}
+	}
+
+	// A palette is named, not described: an unknown name would draw in colours nobody defined.
+	if body.Theme != nil && body.Theme.Palette != "" && !domain.DashboardPalettes[body.Theme.Palette] {
+		fields["body.theme.palette"] = "A board's palette is `default`, `warm`, `cool` or `mono`."
 	}
 
 	body.Normalize()

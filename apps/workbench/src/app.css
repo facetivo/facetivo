@@ -7921,6 +7921,17 @@ body {
   padding-right: 0.875rem;
 }
 
+/* Settings in the side column are a list, not a form: each one stands apart from the next, and a
+   setting's name is quieter than the group headings above it, so the column reads top-down. */
+.wb-explore-config > .field {
+  margin-top: 0.875rem;
+}
+
+.wb-explore-config .field-label {
+  font-size: 0.8125rem;
+  color: rgb(var(--text-secondary));
+}
+
 .wb-explore-search {
   padding: 0 0.25rem 0.25rem;
 }
@@ -8182,7 +8193,9 @@ body {
 
 .wb-explore-preview {
   display: flex;
+  flex-direction: column;
   flex: 1;
+  min-width: 0;
   min-height: 0;
   padding: 1rem 1.25rem 1.25rem;
 }
@@ -9013,4 +9026,696 @@ body {
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* ── Dashboard display layer ────────────────────────────────────────────────────────────────────
+   What a board adds to an answer once it is on the page: tones that mean something, a palette the
+   board chooses, tables dressed by the panel, rules that make a column readable at a glance, and
+   comparisons with earlier periods. Every colour here is a token, so the dark page has its own. */
+
+:root {
+  /* A colour by what it means. Rules, icons, changes and reference lines are all drawn in these. */
+  --wb-tone-accent: 37 99 235;
+  --wb-tone-success: 22 163 74;
+  --wb-tone-warning: 217 119 6;
+  --wb-tone-danger: 220 38 38;
+  --wb-tone-muted: 107 114 128;
+}
+
+[data-theme='dark'] {
+  --wb-tone-accent: 96 165 250;
+  --wb-tone-success: 74 222 128;
+  --wb-tone-warning: 251 191 36;
+  --wb-tone-danger: 248 113 113;
+  --wb-tone-muted: 156 163 175;
+}
+
+/* A board's palette changes its series and nothing else: the page keeps its own light or dark. */
+.wb-dashboard-board {
+  display: contents;
+}
+
+[data-palette='warm'] {
+  --chart-series-1: 180 83 9;
+  --chart-series-2: 190 18 60;
+  --chart-series-3: 202 138 4;
+  --chart-series-4: 124 58 237;
+  --chart-stroke: 180 83 9;
+}
+
+[data-palette='cool'] {
+  --chart-series-1: 3 105 161;
+  --chart-series-2: 15 118 110;
+  --chart-series-3: 67 56 202;
+  --chart-series-4: 8 145 178;
+  --chart-stroke: 3 105 161;
+}
+
+[data-palette='mono'] {
+  --chart-series-1: 30 58 138;
+  --chart-series-2: 37 99 235;
+  --chart-series-3: 96 165 250;
+  --chart-series-4: 147 197 253;
+  --chart-stroke: 30 58 138;
+}
+
+[data-theme='dark'] [data-palette='warm'] {
+  --chart-series-1: 251 146 60;
+  --chart-series-2: 251 113 133;
+  --chart-series-3: 250 204 21;
+  --chart-series-4: 167 139 250;
+  --chart-stroke: 251 146 60;
+}
+
+[data-theme='dark'] [data-palette='cool'] {
+  --chart-series-1: 56 189 248;
+  --chart-series-2: 45 212 191;
+  --chart-series-3: 129 140 248;
+  --chart-series-4: 34 211 238;
+  --chart-stroke: 56 189 248;
+}
+
+[data-theme='dark'] [data-palette='mono'] {
+  --chart-series-1: 191 219 254;
+  --chart-series-2: 147 197 253;
+  --chart-series-3: 96 165 250;
+  --chart-series-4: 59 130 246;
+  --chart-stroke: 191 219 254;
+}
+
+/* The palette chooser: each choice is its four colours and its name. */
+.wb-palettes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.wb-palette {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.5rem;
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-primary));
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.wb-palette[data-on] {
+  border-color: rgb(var(--wb-tone-accent));
+  box-shadow: 0 0 0 1px rgb(var(--wb-tone-accent));
+}
+
+.wb-palette-swatches {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.wb-palette-swatches i {
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 999px;
+}
+
+/* ── Tables, as the panel dresses them ── */
+
+/* Numbers line up on their last digit; words on their first. */
+.wb-chart-table [data-num],
+.wb-chart-grid [data-num] {
+  text-align: right;
+}
+
+.wb-chart-table th[data-num] .wb-chart-sort {
+  flex-direction: row-reverse;
+}
+
+.wb-chart-table[data-density='compact'] th,
+.wb-chart-table[data-density='compact'] td,
+.wb-chart-grid[data-density='compact'] th,
+.wb-chart-grid[data-density='compact'] td {
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+}
+
+.wb-chart-table[data-zebra] tbody tr:nth-child(even) td,
+.wb-chart-grid[data-zebra] tbody tr:nth-child(even) td,
+.wb-chart-grid[data-zebra] tbody tr:nth-child(even) th {
+  background-color: color-mix(in srgb, rgb(var(--text-primary)) 4%, transparent);
+}
+
+.wb-chart-table[data-borders='grid'] th,
+.wb-chart-table[data-borders='grid'] td,
+.wb-chart-grid[data-borders='grid'] th,
+.wb-chart-grid[data-borders='grid'] td {
+  border: 1px solid var(--cui-color-stroke-default);
+}
+
+/* No lines between rows; the header keeps its rule, or the table loses its top. */
+.wb-chart-table[data-borders='none'] tbody td,
+.wb-chart-grid[data-borders='none'] tbody td,
+.wb-chart-grid[data-borders='none'] tbody th {
+  border-bottom-color: transparent;
+}
+
+.wb-chart-table[data-header='plain'] thead th,
+.wb-chart-grid[data-header='plain'] thead th {
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-primary));
+}
+
+.wb-chart-table:not([data-header='plain']) thead th {
+  background: color-mix(in srgb, rgb(var(--text-primary)) 3%, rgb(var(--surface-primary)));
+}
+
+.wb-chart-grid[data-align='left'] td {
+  text-align: left;
+}
+
+.wb-chart-table tfoot th,
+.wb-chart-table tfoot td,
+.wb-chart-grid tfoot th,
+.wb-chart-grid tfoot td {
+  position: sticky;
+  bottom: 0;
+  border-top: 1px solid var(--cui-color-stroke-default);
+  border-bottom: 0;
+  background: color-mix(in srgb, rgb(var(--text-primary)) 3%, rgb(var(--surface-primary)));
+  font-weight: 600;
+  color: rgb(var(--text-primary));
+  text-align: right;
+}
+
+.wb-chart-table tfoot th,
+.wb-chart-grid tfoot th {
+  text-align: left;
+}
+
+/* A data bar sits behind its number and never changes the cell's width. */
+.wb-cell-barred {
+  position: relative;
+}
+
+.wb-cell-bar {
+  position: absolute;
+  top: 0.25rem;
+  bottom: 0.25rem;
+  left: 0.375rem;
+  max-width: calc(100% - 0.75rem);
+  border-radius: 0.1875rem;
+  pointer-events: none;
+}
+
+[data-num] > .wb-cell-bar {
+  left: auto;
+  right: 0.375rem;
+}
+
+.wb-cell-text {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.wb-cell-icon {
+  flex: none;
+}
+
+.wb-cell-share {
+  color: rgb(var(--text-tertiary));
+}
+
+/* ── Changes against earlier periods ── */
+
+.wb-change {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.1875rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wb-change-arrow {
+  font-size: 0.625em;
+}
+
+.wb-change[data-tone='good'] {
+  color: rgb(var(--wb-tone-success));
+}
+
+.wb-change[data-tone='bad'] {
+  color: rgb(var(--wb-tone-danger));
+}
+
+.wb-change[data-tone='neutral'],
+.wb-change[data-tone='none'] {
+  color: rgb(var(--text-secondary));
+}
+
+.wb-chart-number-compare {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+}
+
+.wb-chart-number-change {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.wb-chart-number-kind {
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-chart-number-sep {
+  color: rgb(var(--border-medium));
+  margin-right: 0.125rem;
+}
+
+/* A pivot cell keeps its comparisons under the number, smaller, on the same right edge. */
+.wb-cell-changes {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 0.6875rem;
+}
+
+.wb-chart-grid [data-num] .wb-cell-text {
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.wb-cell-change {
+  display: inline-flex;
+  gap: 0.25rem;
+}
+
+.wb-cell-change-kind {
+  color: rgb(var(--text-tertiary));
+}
+
+/* ── The panel editor's settings ── */
+
+.wb-explore-tabs button {
+  width: auto;
+  padding: 0 0.625rem;
+  font-size: 0.8125rem;
+}
+
+.wb-explore-tabs button:disabled {
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  cursor: default;
+  opacity: 0.45;
+}
+
+.wb-set-group {
+  margin-top: 1rem;
+}
+
+.wb-set-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+}
+
+.wb-set-group-head h3 {
+  margin: 0;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-set-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.wb-set-stack[aria-disabled] {
+  opacity: 0.5;
+}
+
+.wb-set {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 1.75rem;
+}
+
+.wb-set-name {
+  font-size: 0.8125rem;
+  color: rgb(var(--text-secondary));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wb-set-control {
+  display: inline-flex;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.wb-set-control .select-wrap {
+  min-width: 7.5rem;
+}
+
+.wb-set-label {
+  font-size: 0.75rem;
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-seg {
+  display: inline-flex;
+  border: 1px solid rgb(var(--border-medium));
+  border-radius: 0.375rem;
+  overflow: hidden;
+}
+
+.wb-seg button {
+  padding: 0.1875rem 0.5rem;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.wb-seg button + button {
+  border-left: 1px solid rgb(var(--border-light));
+}
+
+.wb-seg button[data-on] {
+  background: color-mix(in srgb, rgb(var(--wb-tone-accent)) 14%, transparent);
+  color: rgb(var(--text-primary));
+}
+
+.wb-switch {
+  position: relative;
+  width: 1.75rem;
+  height: 1rem;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(var(--border-medium));
+  cursor: pointer;
+}
+
+.wb-switch::after {
+  content: '';
+  position: absolute;
+  top: 0.125rem;
+  left: 0.125rem;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 999px;
+  background: rgb(var(--surface-primary));
+  transition: transform var(--theme-motion-fast, 150ms) ease;
+}
+
+.wb-switch[data-on] {
+  background: rgb(var(--wb-tone-accent));
+}
+
+.wb-switch[data-on]::after {
+  transform: translateX(0.75rem);
+}
+
+.wb-tones {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.wb-tone {
+  width: 1rem;
+  height: 1rem;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.08);
+}
+
+.wb-tone[data-on] {
+  border-color: rgb(var(--surface-primary));
+  box-shadow: 0 0 0 2px rgb(var(--text-primary));
+}
+
+.wb-tone-custom {
+  position: relative;
+  overflow: hidden;
+  background: conic-gradient(#ef4444, #f59e0b, #22c55e, #3b82f6, #a855f7, #ef4444);
+}
+
+.wb-tone-custom input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.wb-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.wb-pair .field {
+  margin: 0;
+}
+
+.wb-field-rows {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.wb-field-row + .wb-field-row {
+  border-top: 1px solid rgb(var(--border-light));
+}
+
+.wb-field-row-head {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  width: 100%;
+  padding: 0.4375rem 0.625rem;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--text-primary));
+  font-size: 0.8125rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-field-row-head svg {
+  flex: none;
+  color: rgb(var(--text-tertiary));
+  transform: rotate(-90deg);
+  transition: transform var(--theme-motion-fast, 150ms) ease;
+}
+
+.wb-field-row[data-open] .wb-field-row-head svg {
+  transform: none;
+}
+
+.wb-field-row-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-field-row-key {
+  margin-left: auto;
+  font-size: 0.6875rem;
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-field-row-dot {
+  flex: none;
+  width: 0.375rem;
+  height: 0.375rem;
+  margin-left: 0.25rem;
+  border-radius: 999px;
+  background: rgb(var(--wb-tone-accent));
+}
+
+.wb-field-row-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.25rem 0.625rem 0.75rem;
+}
+
+.wb-field-row-body .field {
+  margin: 0;
+}
+
+.wb-rule {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.625rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.5rem;
+}
+
+.wb-rule + .wb-rule {
+  margin-top: 0.5rem;
+}
+
+.wb-rule-head {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.wb-rule-head .select-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.wb-icon-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.wb-icon-rule {
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0, 1fr) 3.25rem 4.25rem auto;
+  gap: 0.25rem;
+  align-items: center;
+}
+
+.wb-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  cursor: pointer;
+}
+
+.wb-icon-button:hover {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--text-primary));
+}
+
+.wb-add-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  align-self: flex-start;
+  padding: 0.125rem 0;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--wb-tone-accent));
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.wb-checklist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+}
+
+.wb-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.8125rem;
+  color: rgb(var(--text-secondary));
+}
+
+/* A filter's default reads as a value once set, and as a quiet word until then. */
+.wb-filter-default {
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-filter-default[data-set] {
+  color: rgb(var(--wb-tone-accent));
+}
+
+.wb-dashboard-filter-top .menu-trigger:last-child {
+  max-width: 7.5rem;
+}
+
+/* ── The card a panel sits in ── */
+
+/* One title size and one line height across every card, so two cards side by side share a baseline. */
+.wb-dashboard-card-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+}
+
+/* A lone figure sits in the middle of its card, the way a reader's eye arrives at it. */
+.wb-dashboard-card-body .wb-chart[data-kind='number'] {
+  justify-content: center;
+}
+
+.wb-dashboard-card-body .wb-chart-number {
+  padding: 0.25rem 0.875rem 0.5rem;
+}
+
+.wb-dashboard-card-body .wb-chart-note {
+  font-size: 0.75rem;
+}
+
+/* A card's name is the one thing on its header that is always read. The controls beside it are
+   shown only while the card is looked at, and until then they stand aside rather than hold their
+   room: a three-column card used to lose its whole title to buttons nobody could see. They stay in
+   the page while hidden, so a keyboard still reaches them and focus brings them back. */
+.wb-dashboard-card {
+  container-type: inline-size;
+}
+
+.wb-dashboard-card-head {
+  position: relative;
+}
+
+.wb-dashboard-card-tools {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.wb-dashboard-card:not(:hover):not(:focus-within) .wb-dashboard-card-tools {
+  position: absolute;
+  top: 50%;
+  right: 0.5rem;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+/* A narrow card keeps its name over its row count: the count is a detail, the name is the card. */
+@container (max-width: 22rem) {
+  .wb-dashboard-card-meta {
+    display: none;
+  }
 }

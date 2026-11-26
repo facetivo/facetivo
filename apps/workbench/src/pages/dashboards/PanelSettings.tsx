@@ -1,0 +1,970 @@
+// The settings column of the panel editor, past the picture's slots: what each column is called and
+// how it writes its numbers, how it compares with earlier periods, and how the table is dressed.
+//
+// Every control here says what it does by what it is — a name, a choice of words, a colour — so
+// nothing in this column carries a sentence explaining it.
+
+import { useState, type ReactNode } from 'react'
+import { Button, Field, Input, Select } from '@console/components/ui'
+import { ChevronDownIcon, CloseIcon, PlusIcon } from '@console/components/icons'
+import type { MessageKey } from '@console/i18n'
+import type {
+  CompareGood,
+  ConditionalIcon,
+  ConditionalIconRule,
+  PanelCompare,
+  PanelConditional,
+  PanelFieldFormat,
+  PanelReference,
+  PanelTableStyle,
+  PanelTone,
+  PanelTotals,
+} from '@console/types'
+import type { ChartKind } from '../../chart-spec/spec'
+import type { Localized } from '../../chart-spec/text'
+import { displaySlots, type PanelDisplay } from './dashboard'
+
+type T = (key: MessageKey, params?: Record<string, string | number>) => string
+
+/** A choice of a few words, side by side: the words are the control. */
+export function Seg<V extends string>({
+  value,
+  options,
+  onChange,
+  label,
+}: {
+  value: V
+  options: { value: V; text: string }[]
+  onChange: (value: V) => void
+  label: string
+}) {
+  return (
+    <div className="wb-seg" role="radiogroup" aria-label={label}>
+      {options.map((one) => (
+        <button
+          key={one.value}
+          type="button"
+          role="radio"
+          aria-checked={one.value === value}
+          data-on={one.value === value ? '' : undefined}
+          onClick={() => onChange(one.value)}
+        >
+          {one.text}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function Switch({ on, onChange, label }: { on: boolean; onChange: (on: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      className="wb-switch"
+      data-on={on ? '' : undefined}
+      onClick={() => onChange(!on)}
+    />
+  )
+}
+
+/** One setting on a line: its name on the left, its control on the right. */
+function Row({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <div className="wb-set">
+      <span className="wb-set-name">{name}</span>
+      <span className="wb-set-control">{children}</span>
+    </div>
+  )
+}
+
+/** A titled group of settings. */
+export function Group({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
+  return (
+    <section className="wb-set-group">
+      <header className="wb-set-group-head">
+        <h3>{title}</h3>
+        {action}
+      </header>
+      {children}
+    </section>
+  )
+}
+
+const TONES: PanelTone[] = ['accent', 'success', 'warning', 'danger', 'muted']
+const TONE_TEXT: Record<PanelTone, MessageKey> = {
+  accent: 'dashboards.toneAccent',
+  success: 'dashboards.toneSuccess',
+  warning: 'dashboards.toneWarning',
+  danger: 'dashboards.toneDanger',
+  muted: 'dashboards.toneMuted',
+}
+
+/** A colour chosen by meaning, or written by hand: swatches, then a box for the author's own. */
+function ToneChoice({
+  tone,
+  color,
+  onChange,
+  t,
+  label,
+  custom: allowCustom = true,
+}: {
+  tone?: PanelTone
+  color?: string
+  onChange: (next: { tone?: PanelTone; color?: string }) => void
+  t: T
+  label: string
+  /** Whether an author's own colour is offered. A line across a chart keeps to the meanings. */
+  custom?: boolean
+}) {
+  const [custom, setCustom] = useState(Boolean(color))
+  return (
+    <span className="wb-tones" role="radiogroup" aria-label={label}>
+      {TONES.map((one) => (
+        <button
+          key={one}
+          type="button"
+          role="radio"
+          className="wb-tone"
+          aria-checked={!custom && (tone ?? 'accent') === one}
+          aria-label={t(TONE_TEXT[one])}
+          title={t(TONE_TEXT[one])}
+          data-on={!custom && (tone ?? 'accent') === one ? '' : undefined}
+          style={{ background: `rgb(var(--wb-tone-${one}))` }}
+          onClick={() => {
+            setCustom(false)
+            onChange({ tone: one, color: undefined })
+          }}
+        />
+      ))}
+      {allowCustom ? (
+        <label className="wb-tone wb-tone-custom" data-on={custom ? '' : undefined} title={t('dashboards.toneCustom')}>
+          <input
+            type="color"
+            aria-label={t('dashboards.toneCustom')}
+            value={color ?? '#2563eb'}
+            onChange={(event) => {
+              setCustom(true)
+              onChange({ tone, color: event.target.value })
+            }}
+          />
+        </label>
+      ) : null}
+    </span>
+  )
+}
+
+const UNITS: { value: NonNullable<PanelFieldFormat['unit']>; key: MessageKey }[] = [
+  { value: 'none', key: 'dashboards.formatPlain' },
+  { value: 'short', key: 'dashboards.formatShort' },
+  { value: 'currency', key: 'dashboards.formatCurrency' },
+  { value: 'percent', key: 'dashboards.formatPercent' },
+  { value: 'bytes', key: 'dashboards.formatBytes' },
+  { value: 'duration', key: 'dashboards.formatDuration' },
+  { value: 'scientific', key: 'dashboards.formatScientific' },
+]
+
+export const CURRENCIES = ['CNY', 'USD', 'EUR', 'JPY', 'HKD', 'SGD', 'GBP']
+
+/** A column's name and format, folded to one line until it is opened. */
+function FieldRow({
+  name,
+  shown,
+  label,
+  format,
+  numeric,
+  onLabel,
+  onFormat,
+  t,
+}: {
+  name: string
+  shown: string
+  label?: Localized
+  format?: PanelFieldFormat
+  numeric: boolean
+  onLabel: (next: Localized | undefined) => void
+  onFormat: (next: PanelFieldFormat | undefined) => void
+  t: T
+}) {
+  const [open, setOpen] = useState(false)
+  const byLanguage = typeof label === 'string' ? { zh: label, en: label } : (label ?? {})
+  const setLanguage = (tag: 'zh' | 'en', text: string) => {
+    const next: Record<string, string> = { ...byLanguage, [tag]: text }
+    for (const key of Object.keys(next)) if (!next[key].trim()) delete next[key]
+    onLabel(Object.keys(next).length > 0 ? next : undefined)
+  }
+  const patch = (next: Partial<PanelFieldFormat>) => {
+    const merged: PanelFieldFormat = { ...format, ...next }
+    for (const key of Object.keys(merged) as (keyof PanelFieldFormat)[]) {
+      if (merged[key] === undefined || merged[key] === '') delete merged[key]
+    }
+    onFormat(Object.keys(merged).length > 0 ? merged : undefined)
+  }
+  const unit = format?.unit ?? 'none'
+  const changed = Boolean(label) || Boolean(format && Object.keys(format).length > 0)
+  return (
+    <div className="wb-field-row" data-open={open ? '' : undefined}>
+      <button type="button" className="wb-field-row-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <ChevronDownIcon size={11} />
+        <span className="wb-field-row-name">{shown}</span>
+        {shown !== name ? <code className="wb-field-row-key">{name}</code> : null}
+        {changed ? <span className="wb-field-row-dot" aria-hidden="true" /> : null}
+      </button>
+      {open ? (
+        <div className="wb-field-row-body">
+          <div className="wb-pair">
+            <Field label={t('dashboards.fieldNameZh')}>
+              <Input value={byLanguage.zh ?? ''} placeholder={name} onChange={(event) => setLanguage('zh', event.target.value)} />
+            </Field>
+            <Field label={t('dashboards.fieldNameEn')}>
+              <Input value={byLanguage.en ?? ''} placeholder={name} onChange={(event) => setLanguage('en', event.target.value)} />
+            </Field>
+          </div>
+          {numeric ? (
+            <>
+              <div className="wb-pair">
+                <Field label={t('dashboards.formatUnit')}>
+                  <Select
+                    value={format?.unit ?? ''}
+                    onChange={(event) =>
+                      patch({ unit: (event.target.value || undefined) as PanelFieldFormat['unit'] })
+                    }
+                  >
+                    <option value="">—</option>
+                    {UNITS.map((one) => (
+                      <option key={one.value} value={one.value}>
+                        {t(one.key)}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label={t('dashboards.formatDecimals')}>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={6}
+                    value={format?.decimals === undefined ? '' : String(format.decimals)}
+                    onChange={(event) =>
+                      patch({
+                        decimals:
+                          event.target.value === ''
+                            ? undefined
+                            : Math.min(6, Math.max(0, Math.round(Number(event.target.value) || 0))),
+                      })
+                    }
+                  />
+                </Field>
+              </div>
+              {unit === 'currency' ? (
+                <Field label={t('dashboards.formatCurrencyCode')}>
+                  <Select value={format?.currency ?? 'CNY'} onChange={(event) => patch({ currency: event.target.value })}>
+                    {CURRENCIES.map((code) => (
+                      <option key={code} value={code}>
+                        {code}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              ) : null}
+              {unit === 'bytes' ? (
+                <Field label={t('dashboards.formatBytesMode')}>
+                  <Seg
+                    label={t('dashboards.formatBytesMode')}
+                    value={format?.bytesMode ?? 'binary'}
+                    onChange={(value) => patch({ bytesMode: value })}
+                    options={[
+                      { value: 'binary', text: t('dashboards.formatBytesBinary') },
+                      { value: 'decimal', text: t('dashboards.formatBytesDecimal') },
+                    ]}
+                  />
+                </Field>
+              ) : null}
+              {unit === 'percent' ? (
+                <Field label={t('dashboards.percentScale')}>
+                  <Seg
+                    label={t('dashboards.percentScale')}
+                    value={format?.percentScale ?? 'value'}
+                    onChange={(value) => patch({ percentScale: value === 'value' ? undefined : value })}
+                    options={[
+                      { value: 'value', text: t('dashboards.percentValue') },
+                      { value: 'ratio', text: t('dashboards.percentRatio') },
+                    ]}
+                  />
+                </Field>
+              ) : null}
+              <div className="wb-pair">
+                <Field label={t('dashboards.prefix')}>
+                  <Input value={format?.prefix ?? ''} maxLength={8} onChange={(event) => patch({ prefix: event.target.value })} />
+                </Field>
+                <Field label={t('dashboards.suffix')}>
+                  <Input value={format?.suffix ?? ''} maxLength={8} onChange={(event) => patch({ suffix: event.target.value })} />
+                </Field>
+              </div>
+            </>
+          ) : null}
+          {changed ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                onLabel(undefined)
+                onFormat(undefined)
+              }}
+            >
+              {t('dashboards.fieldReset')}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/** Every column of the answer: its name in each language, and how its numbers are written. */
+export function FieldsSection({
+  keys,
+  shown,
+  numeric,
+  labels,
+  fields,
+  onLabels,
+  onFields,
+  t,
+}: {
+  keys: string[]
+  shown: (key: string) => string
+  numeric: (key: string) => boolean
+  labels?: Record<string, Localized>
+  fields?: Record<string, PanelFieldFormat>
+  onLabels: (next: Record<string, Localized> | undefined) => void
+  onFields: (next: Record<string, PanelFieldFormat> | undefined) => void
+  t: T
+}) {
+  if (keys.length === 0) return null
+  const put = <V,>(current: Record<string, V> | undefined, key: string, value: V | undefined) => {
+    const next = { ...current }
+    if (value === undefined) delete next[key]
+    else next[key] = value
+    return Object.keys(next).length > 0 ? next : undefined
+  }
+  return (
+    <Group title={t('dashboards.fields')}>
+      <div className="wb-field-rows">
+        {keys.map((key) => (
+          <FieldRow
+            key={key}
+            name={key}
+            shown={shown(key)}
+            label={labels?.[key]}
+            format={fields?.[key]}
+            numeric={numeric(key)}
+            onLabel={(next) => onLabels(put(labels, key, next))}
+            onFormat={(next) => onFields(put(fields, key, next))}
+            t={t}
+          />
+        ))}
+      </div>
+    </Group>
+  )
+}
+
+const GOOD: { value: CompareGood | 'off'; key: MessageKey }[] = [
+  { value: 'up', key: 'dashboards.goodUp' },
+  { value: 'down', key: 'dashboards.goodDown' },
+  { value: 'neutral', key: 'dashboards.goodNeutral' },
+  { value: 'off', key: 'dashboards.goodOff' },
+]
+
+const GRAINS: { value: string; key: MessageKey }[] = [
+  { value: 'hour', key: 'dashboards.grainHour' },
+  { value: 'day', key: 'dashboards.grainDay' },
+  { value: 'week', key: 'dashboards.grainWeek' },
+  { value: 'month', key: 'dashboards.grainMonth' },
+  { value: 'quarter', key: 'dashboards.grainQuarter' },
+  { value: 'year', key: 'dashboards.grainYear' },
+]
+
+/**
+ * Year on year and period on period. The comparison is computed from the panel's own question over
+ * the earlier period, so all an author chooses is the time column, which comparisons, and which way
+ * is good news for each number.
+ */
+export function CompareSection({
+  compare,
+  times,
+  metrics,
+  grain,
+  onChange,
+  t,
+}: {
+  compare?: PanelCompare
+  /** The columns a period can be read on. Empty is a panel nothing can be compared on. */
+  times: { value: string; text: string }[]
+  metrics: { key: string; text: string }[]
+  /** Whether the bucket size has to be said: a statement does not declare its time column. */
+  grain: boolean
+  onChange: (next: PanelCompare | undefined) => void
+  t: T
+}) {
+  const timeField = compare?.timeField ?? ''
+  const kinds = compare?.kinds ?? []
+  const disabled = times.length === 0 || metrics.length === 0
+  const write = (next: Partial<PanelCompare>) => {
+    const merged: PanelCompare = {
+      timeField: next.timeField ?? timeField ?? times[0]?.value ?? '',
+      kinds: next.kinds ?? kinds,
+      metrics: next.metrics ?? compare?.metrics ?? metrics.map((one) => ({ key: one.key, good: 'up' as const })),
+      ...(grain ? { grain: next.grain ?? compare?.grain ?? 'day' } : {}),
+    }
+    if (!merged.timeField) merged.timeField = times[0]?.value ?? ''
+    onChange(merged.kinds.length > 0 ? merged : merged.timeField ? { ...merged, kinds: [] } : undefined)
+  }
+  const toggleKind = (kind: 'yoy' | 'mom', on: boolean) =>
+    write({ kinds: on ? [...kinds.filter((one) => one !== kind), kind].sort().reverse() as PanelCompare['kinds'] : kinds.filter((one) => one !== kind) })
+  const goodOf = (key: string): CompareGood | 'off' => {
+    if (!compare) return 'up'
+    const found = compare.metrics.find((one) => one.key === key)
+    return found ? found.good : 'off'
+  }
+  const setGood = (key: string, value: CompareGood | 'off') => {
+    const current = compare?.metrics ?? metrics.map((one) => ({ key: one.key, good: 'up' as const }))
+    const rest = current.filter((one) => one.key !== key)
+    write({
+      metrics:
+        value === 'off'
+          ? rest
+          : metrics
+              .map((one) => one.key)
+              .filter((one) => one === key || rest.some((two) => two.key === one))
+              .map((one) => (one === key ? { key, good: value } : rest.find((two) => two.key === one)!)),
+    })
+  }
+  return (
+    <Group title={t('dashboards.compare')}>
+      <div className="wb-set-stack" aria-disabled={disabled || undefined}>
+        <Row name={t('dashboards.compareTime')}>
+          <Select
+            value={timeField}
+            disabled={disabled}
+            onChange={(event) => write({ timeField: event.target.value })}
+          >
+            {timeField === '' ? <option value="">—</option> : null}
+            {times.map((one) => (
+              <option key={one.value} value={one.value}>
+                {one.text}
+              </option>
+            ))}
+          </Select>
+        </Row>
+        {grain ? (
+          <Row name={t('dashboards.compareGrain')}>
+            <Select
+              value={compare?.grain ?? 'day'}
+              disabled={disabled}
+              onChange={(event) => write({ grain: event.target.value })}
+            >
+              {GRAINS.map((one) => (
+                <option key={one.value} value={one.value}>
+                  {t(one.key)}
+                </option>
+              ))}
+            </Select>
+          </Row>
+        ) : null}
+        <Row name={t('dashboards.compareYoY')}>
+          <Switch on={kinds.includes('yoy')} onChange={(on) => !disabled && toggleKind('yoy', on)} label={t('dashboards.compareYoY')} />
+        </Row>
+        <Row name={t('dashboards.compareMoM')}>
+          <Switch on={kinds.includes('mom')} onChange={(on) => !disabled && toggleKind('mom', on)} label={t('dashboards.compareMoM')} />
+        </Row>
+        {kinds.length > 0
+          ? metrics.map((one) => (
+              <Row key={one.key} name={one.text}>
+                <Select
+                  aria-label={t('dashboards.compareGood')}
+                  value={goodOf(one.key)}
+                  onChange={(event) => setGood(one.key, event.target.value as CompareGood | 'off')}
+                >
+                  {GOOD.map((two) => (
+                    <option key={two.value} value={two.value}>
+                      {t(two.key)}
+                    </option>
+                  ))}
+                </Select>
+              </Row>
+            ))
+          : null}
+      </div>
+    </Group>
+  )
+}
+
+const ICONS: ConditionalIcon[] = ['up', 'down', 'flat', 'warn', 'ok']
+const ICON_GLYPH: Record<ConditionalIcon, string> = { up: '▲', down: '▼', flat: '–', warn: '!', ok: '✓' }
+const OPS: ConditionalIconRule['op'][] = ['gt', 'gte', 'lt', 'lte', 'eq', 'ne']
+const OP_GLYPH: Record<ConditionalIconRule['op'], string> = { gt: '>', gte: '≥', lt: '<', lte: '≤', eq: '=', ne: '≠' }
+
+function RuleEditor({
+  rule,
+  keys,
+  shown,
+  onChange,
+  onRemove,
+  t,
+}: {
+  rule: PanelConditional
+  keys: string[]
+  shown: (key: string) => string
+  onChange: (next: PanelConditional) => void
+  onRemove: () => void
+  t: T
+}) {
+  const patch = (next: Partial<PanelConditional>) => onChange({ ...rule, ...next })
+  return (
+    <div className="wb-rule">
+      <div className="wb-rule-head">
+        <Select aria-label={t('dashboards.conditionalField')} value={rule.field} onChange={(event) => patch({ field: event.target.value })}>
+          {keys.map((key) => (
+            <option key={key} value={key}>
+              {shown(key)}
+            </option>
+          ))}
+        </Select>
+        <Select
+          aria-label={t('dashboards.conditional')}
+          value={rule.mode}
+          onChange={(event) => {
+            const mode = event.target.value as PanelConditional['mode']
+            onChange(
+              mode === 'icons'
+                ? { field: rule.field, mode, rules: rule.rules ?? defaultIconRules() }
+                : mode === 'scale'
+                  ? { field: rule.field, mode, from: 'danger', to: 'success' }
+                  : { field: rule.field, mode, tone: 'accent' },
+            )
+          }}
+        >
+          <option value="bar">{t('dashboards.modeBar')}</option>
+          <option value="scale">{t('dashboards.modeScale')}</option>
+          <option value="icons">{t('dashboards.modeIcons')}</option>
+        </Select>
+        <button type="button" className="wb-icon-button" aria-label={t('dashboards.remove')} title={t('dashboards.remove')} onClick={onRemove}>
+          <CloseIcon size={12} />
+        </button>
+      </div>
+      {rule.mode === 'bar' ? (
+        <Row name={t('dashboards.tone')}>
+          <ToneChoice
+            label={t('dashboards.tone')}
+            tone={rule.tone}
+            color={rule.color}
+            onChange={(next) => patch(next)}
+            t={t}
+          />
+        </Row>
+      ) : null}
+      {rule.mode === 'scale' ? (
+        <>
+          <Row name={t('dashboards.scaleLow')}>
+            <ToneChoice
+              label={t('dashboards.scaleLow')}
+              tone={rule.from ?? 'danger'}
+              color={rule.fromColor}
+              onChange={(next) => patch({ from: next.tone, fromColor: next.color })}
+              t={t}
+            />
+          </Row>
+          <Row name={t('dashboards.scaleHigh')}>
+            <ToneChoice
+              label={t('dashboards.scaleHigh')}
+              tone={rule.to ?? 'success'}
+              color={rule.toColor}
+              onChange={(next) => patch({ to: next.tone, toColor: next.color })}
+              t={t}
+            />
+          </Row>
+          <div className="wb-pair">
+            <Field label={t('dashboards.scaleMin')}>
+              <Input
+                type="number"
+                value={rule.min ?? ''}
+                placeholder={t('dashboards.scaleAuto')}
+                onChange={(event) => patch({ min: event.target.value || undefined })}
+              />
+            </Field>
+            <Field label={t('dashboards.scaleMax')}>
+              <Input
+                type="number"
+                value={rule.max ?? ''}
+                placeholder={t('dashboards.scaleAuto')}
+                onChange={(event) => patch({ max: event.target.value || undefined })}
+              />
+            </Field>
+          </div>
+        </>
+      ) : null}
+      {rule.mode === 'icons' ? (
+        <div className="wb-icon-rules">
+          {(rule.rules ?? []).map((one, at) => {
+            const setOne = (next: Partial<ConditionalIconRule>) =>
+              patch({ rules: (rule.rules ?? []).map((two, index) => (index === at ? { ...two, ...next } : two)) })
+            return (
+              <div className="wb-icon-rule" key={at}>
+                <Select aria-label={t('dashboards.filterOp')} value={one.op} onChange={(event) => setOne({ op: event.target.value as ConditionalIconRule['op'] })}>
+                  {OPS.map((op) => (
+                    <option key={op} value={op}>
+                      {OP_GLYPH[op]}
+                    </option>
+                  ))}
+                </Select>
+                <Input aria-label={t('dashboards.conditionValue')} value={one.value} onChange={(event) => setOne({ value: event.target.value })} />
+                <Select aria-label={t('dashboards.iconRuleIcon')} value={one.icon} onChange={(event) => setOne({ icon: event.target.value as ConditionalIcon })}>
+                  {ICONS.map((icon) => (
+                    <option key={icon} value={icon}>
+                      {ICON_GLYPH[icon]}
+                    </option>
+                  ))}
+                </Select>
+                <Select aria-label={t('dashboards.tone')} value={one.tone ?? ''} onChange={(event) => setOne({ tone: (event.target.value || undefined) as PanelTone | undefined })}>
+                  <option value="">—</option>
+                  {TONES.map((tone) => (
+                    <option key={tone} value={tone}>
+                      {t(TONE_TEXT[tone])}
+                    </option>
+                  ))}
+                </Select>
+                <button
+                  type="button"
+                  className="wb-icon-button"
+                  aria-label={t('dashboards.remove')}
+                  title={t('dashboards.remove')}
+                  onClick={() => patch({ rules: (rule.rules ?? []).filter((_, index) => index !== at) })}
+                >
+                  <CloseIcon size={12} />
+                </button>
+              </div>
+            )
+          })}
+          <button
+            type="button"
+            className="wb-add-line"
+            onClick={() => patch({ rules: [...(rule.rules ?? []), { op: 'gte', value: '0', icon: 'up' }] })}
+          >
+            <PlusIcon size={11} />
+            {t('dashboards.iconRuleAdd')}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function defaultIconRules(): ConditionalIconRule[] {
+  return [
+    { op: 'gt', value: '0', icon: 'up', tone: 'success' },
+    { op: 'lt', value: '0', icon: 'down', tone: 'danger' },
+    { op: 'eq', value: '0', icon: 'flat', tone: 'muted' },
+  ]
+}
+
+const TOTALS: { value: PanelTotals['fn'] | 'none'; key: MessageKey }[] = [
+  { value: 'none', key: 'dashboards.totalsNone' },
+  { value: 'sum', key: 'dashboards.totalsSum' },
+  { value: 'avg', key: 'dashboards.totalsAvg' },
+  { value: 'count', key: 'dashboards.totalsCount' },
+]
+
+/** A checklist of columns: what a totals row sums, which columns show a share. */
+function Checklist({
+  keys,
+  shown,
+  checked,
+  onChange,
+}: {
+  keys: string[]
+  shown: (key: string) => string
+  checked: (key: string) => boolean
+  onChange: (key: string, on: boolean) => void
+}) {
+  return (
+    <div className="wb-checklist">
+      {keys.map((key) => (
+        <label key={key} className="wb-check">
+          <input type="checkbox" checked={checked(key)} onChange={(event) => onChange(key, event.target.checked)} />
+          {shown(key)}
+        </label>
+      ))}
+    </div>
+  )
+}
+
+/** How the panel is dressed: table style, rules, totals, reference lines, bins. */
+export function StyleSection({
+  kind,
+  display,
+  keys,
+  numericKeys,
+  shown,
+  twoAxes,
+  onChange,
+  t,
+}: {
+  kind: ChartKind
+  display: PanelDisplay
+  keys: string[]
+  numericKeys: string[]
+  shown: (key: string) => string
+  twoAxes: boolean
+  onChange: (next: PanelDisplay) => void
+  t: T
+}) {
+  const slots = displaySlots(kind)
+  const style = display.style ?? {}
+  const setStyle = (next: Partial<PanelTableStyle>) => onChange({ ...display, style: { ...style, ...next } })
+  const rules = display.conditional ?? []
+  const setRules = (next: PanelConditional[]) => onChange({ ...display, conditional: next })
+  const free = numericKeys.find((key) => !rules.some((one) => one.field === key)) ?? numericKeys[0]
+  const totals = display.totals
+  const references = display.reference ?? []
+  const setReferences = (next: PanelReference[]) => onChange({ ...display, reference: next })
+
+  return (
+    <>
+      {slots.table ? (
+        <Group title={t('dashboards.sectionTable')}>
+          <div className="wb-set-stack">
+            <Row name={t('dashboards.density')}>
+              <Seg
+                label={t('dashboards.density')}
+                value={style.density ?? 'comfortable'}
+                onChange={(value) => setStyle({ density: value })}
+                options={[
+                  { value: 'compact', text: t('dashboards.densityCompact') },
+                  { value: 'comfortable', text: t('dashboards.densityComfortable') },
+                ]}
+              />
+            </Row>
+            <Row name={t('dashboards.zebra')}>
+              <Switch on={Boolean(style.zebra)} onChange={(on) => setStyle({ zebra: on })} label={t('dashboards.zebra')} />
+            </Row>
+            <Row name={t('dashboards.borders')}>
+              <Seg
+                label={t('dashboards.borders')}
+                value={style.borders ?? 'rows'}
+                onChange={(value) => setStyle({ borders: value })}
+                options={[
+                  { value: 'rows', text: t('dashboards.bordersRows') },
+                  { value: 'grid', text: t('dashboards.bordersGrid') },
+                  { value: 'none', text: t('dashboards.bordersNone') },
+                ]}
+              />
+            </Row>
+            <Row name={t('dashboards.header')}>
+              <Seg
+                label={t('dashboards.header')}
+                value={style.header ?? 'muted'}
+                onChange={(value) => setStyle({ header: value })}
+                options={[
+                  { value: 'muted', text: t('dashboards.headerMuted') },
+                  { value: 'plain', text: t('dashboards.headerPlain') },
+                ]}
+              />
+            </Row>
+            <Row name={t('dashboards.emptyCells')}>
+              <Seg
+                label={t('dashboards.emptyCells')}
+                value={style.empty ?? (kind === 'pivot' ? 'dash' : 'blank')}
+                onChange={(value) => setStyle({ empty: value })}
+                options={[
+                  { value: 'blank', text: t('dashboards.emptyBlank') },
+                  { value: 'dash', text: t('dashboards.emptyDash') },
+                ]}
+              />
+            </Row>
+            <Row name={t('dashboards.alignNumbers')}>
+              <Seg
+                label={t('dashboards.alignNumbers')}
+                value={style.align ?? 'auto'}
+                onChange={(value) => setStyle({ align: value })}
+                options={[
+                  { value: 'auto', text: t('dashboards.alignAuto') },
+                  { value: 'left', text: t('dashboards.alignLeft') },
+                ]}
+              />
+            </Row>
+          </div>
+        </Group>
+      ) : null}
+
+      {slots.conditional ? (
+        <Group
+          title={t('dashboards.conditional')}
+          action={
+            free ? (
+              <button
+                type="button"
+                className="wb-icon-button"
+                aria-label={t('dashboards.conditionalAdd')}
+                title={t('dashboards.conditionalAdd')}
+                onClick={() => setRules([...rules, { field: free, mode: 'bar', tone: 'accent' }])}
+              >
+                <PlusIcon size={12} />
+              </button>
+            ) : null
+          }
+        >
+          {rules.map((rule, at) => (
+            <RuleEditor
+              key={at}
+              rule={rule}
+              keys={keys}
+              shown={shown}
+              t={t}
+              onChange={(next) => setRules(rules.map((one, index) => (index === at ? next : one)))}
+              onRemove={() => setRules(rules.filter((_, index) => index !== at))}
+            />
+          ))}
+        </Group>
+      ) : null}
+
+      {slots.totals ? (
+        <Group title={t('dashboards.totals')}>
+          <div className="wb-set-stack">
+            <Seg
+              label={t('dashboards.totals')}
+              value={totals?.fn ?? 'none'}
+              onChange={(value) =>
+                onChange({ ...display, totals: value === 'none' ? undefined : { ...totals, fn: value } })
+              }
+              options={TOTALS.map((one) => ({ value: one.value, text: t(one.key) }))}
+            />
+            {totals && numericKeys.length > 0 ? (
+              <>
+                <span className="wb-set-label">{t('dashboards.totalsColumns')}</span>
+                <Checklist
+                  keys={numericKeys}
+                  shown={shown}
+                  checked={(key) => !totals.columns || totals.columns.includes(key)}
+                  onChange={(key, on) => {
+                    const current = totals.columns ?? numericKeys
+                    const next = on ? [...current, key] : current.filter((one) => one !== key)
+                    onChange({
+                      ...display,
+                      totals: { ...totals, columns: next.length === numericKeys.length ? undefined : next },
+                    })
+                  }}
+                />
+                <span className="wb-set-label">{t('dashboards.totalsShares')}</span>
+                <Checklist
+                  keys={numericKeys}
+                  shown={shown}
+                  checked={(key) => Boolean(totals.shares?.includes(key))}
+                  onChange={(key, on) => {
+                    const current = totals.shares ?? []
+                    const next = on ? [...current, key] : current.filter((one) => one !== key)
+                    onChange({ ...display, totals: { ...totals, shares: next.length > 0 ? next : undefined } })
+                  }}
+                />
+              </>
+            ) : null}
+          </div>
+        </Group>
+      ) : null}
+
+      {slots.reference ? (
+        <Group
+          title={t('dashboards.reference')}
+          action={
+            <button
+              type="button"
+              className="wb-icon-button"
+              aria-label={t('dashboards.referenceAdd')}
+              title={t('dashboards.referenceAdd')}
+              onClick={() => setReferences([...references, { kind: 'const', value: '', tone: 'danger' }])}
+            >
+              <PlusIcon size={12} />
+            </button>
+          }
+        >
+          {references.map((one, at) => {
+            const setOne = (next: Partial<PanelReference>) =>
+              setReferences(references.map((two, index) => (index === at ? { ...two, ...next } : two)))
+            return (
+              <div className="wb-rule" key={at}>
+                <div className="wb-rule-head">
+                  <Seg
+                    label={t('dashboards.reference')}
+                    value={one.kind}
+                    onChange={(value) => setOne({ kind: value, tone: value === 'avg' ? 'muted' : 'danger' })}
+                    options={[
+                      { value: 'const', text: t('dashboards.referenceConst') },
+                      { value: 'avg', text: t('dashboards.referenceAvg') },
+                    ]}
+                  />
+                  <button
+                    type="button"
+                    className="wb-icon-button"
+                    aria-label={t('dashboards.remove')}
+                    title={t('dashboards.remove')}
+                    onClick={() => setReferences(references.filter((_, index) => index !== at))}
+                  >
+                    <CloseIcon size={12} />
+                  </button>
+                </div>
+                <div className="wb-pair">
+                  {one.kind === 'const' ? (
+                    <Field label={t('dashboards.referenceValue')}>
+                      <Input type="number" value={one.value ?? ''} onChange={(event) => setOne({ value: event.target.value })} />
+                    </Field>
+                  ) : null}
+                  <Field label={t('dashboards.referenceLabel')}>
+                    <Input value={one.label ?? ''} maxLength={40} onChange={(event) => setOne({ label: event.target.value || undefined })} />
+                  </Field>
+                </div>
+                {twoAxes ? (
+                  <Row name={t('dashboards.axis')}>
+                    <Seg
+                      label={t('dashboards.axis')}
+                      value={one.axis ?? 'left'}
+                      onChange={(value) => setOne({ axis: value })}
+                      options={[
+                        { value: 'left', text: t('dashboards.axisLeft') },
+                        { value: 'right', text: t('dashboards.axisRight') },
+                      ]}
+                    />
+                  </Row>
+                ) : null}
+                <Row name={t('dashboards.tone')}>
+                  <ToneChoice
+                    label={t('dashboards.tone')}
+                    tone={one.tone}
+                    custom={false}
+                    onChange={(next) => setOne({ tone: next.tone ?? one.tone })}
+                    t={t}
+                  />
+                </Row>
+              </div>
+            )
+          })}
+        </Group>
+      ) : null}
+
+      {slots.bins ? (
+        <Group title={t('dashboards.bins')}>
+          <Input
+            type="number"
+            min={2}
+            max={50}
+            aria-label={t('dashboards.bins')}
+            value={String(display.bins ?? 10)}
+            onChange={(event) =>
+              onChange({ ...display, bins: Math.min(50, Math.max(2, Math.round(Number(event.target.value) || 10))) })
+            }
+          />
+        </Group>
+      ) : null}
+    </>
+  )
+}

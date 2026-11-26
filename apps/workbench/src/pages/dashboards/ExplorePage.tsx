@@ -5,7 +5,7 @@ import { useQueries, useQuery } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n/locales'
-import type { PanelUnit } from '../../chart-spec/spec'
+import { SLOTS, type PanelUnit } from '../../chart-spec/spec'
 import { useSpace } from '../../state/space'
 import { dashboardDrafts } from '../../state/dashboardDraft'
 import { Button, Combobox, Field, Input, Modal, Select, Spinner } from '@console/components/ui'
@@ -20,13 +20,18 @@ import {
 import type { DashboardPanel, DatasetAnswer, DatasetShape, PanelFilter } from '@console/types'
 import ChartCard from '../../chart-spec/ChartCard'
 import { KindIcon } from '../../chart-spec/kinds'
-import { pickText } from '../../chart-spec/text'
+import { fieldLabelsOf, pickText } from '../../chart-spec/text'
 import SqlEditor from './SqlEditor'
 import {filterRowsOf, filtersOf, GRID,
+  answerKeys,
   asChartPanel,
   buildQuestion,
+  defaultsOf,
+  displaySlots,
   emptyForm,
   figure,
+  formReady,
+  hasStyle,
   measureBase,
   measureFn,
   measureKey,
@@ -36,6 +41,7 @@ import {filterRowsOf, filtersOf, GRID,
   type PanelForm,
   editorSlots,
 } from './dashboard'
+import { CompareSection, CURRENCIES, FieldsSection, StyleSection } from './PanelSettings'
 
 
 // What a moment can be rounded to. The words are the platform's; each engine writes them its own
@@ -417,7 +423,7 @@ export function ExplorePage() {
   const [menu, setMenu] = useState<
     { kind: 'measure'; at: number } | { kind: 'dimension'; where: 'rows' | 'columns'; at: number } | null
   >(null)
-  const [tab, setTab] = useState<'feature' | 'content'>('feature')
+  const [tab, setTab] = useState<'chart' | 'content' | 'style'>('chart')
 
   // How a field gets into a slot, in order of how deliberate it is: the plus opens the list a slot
   // can hold, the drag puts it exactly where it is dropped, and a click on the left is the shortcut
@@ -634,8 +640,11 @@ export function ExplorePage() {
       const rest = form.measures.filter((one) => one !== name)
       return patch({ measures: rest.length > 0 ? rest : [''] })
     }
-    const room = form.kind === 'pie' || form.kind === 'sunburst' ? 1 : 4
-    if (form.measures.filter(Boolean).length >= room) return
+    // One number for the kinds that draw one: picking a second replaces the first rather than doing
+    // nothing, which is what a click that seems ignored is.
+    const single = SLOTS[form.kind].series === 1
+    if (single) return patch({ measures: [name] })
+    if (form.measures.filter(Boolean).length >= 4) return
     patch({ measures: [...form.measures.filter(Boolean), name] })
   }
 
@@ -720,18 +729,63 @@ export function ExplorePage() {
     () => (form && form.mode === 'dataset' ? buildQuestion(form) : {}),
     [form],
   )
-  // A scatter reads two columns, not two numbers: it is ready only when both are there.
-  const needsAxes = form?.kind !== 'number' && form?.kind !== 'gauge'
-  const ready =
-    form !== null &&
-    (form.mode === 'sql'
-      ? form.sql.trim() !== ''
-      : Boolean(form.dataset)) &&
-    (form.kind === 'scatter'
-      ? form.measures.filter(Boolean).length >= 2
-      : form.kind === 'table'
-        ? form.rows.some(Boolean) || form.measures.some(Boolean)
-        : form.measures.some(Boolean) && (!needsAxes || form.rows.length > 0))
+  const ready = form !== null && formReady(form)
+  // A kind with nothing to dress greys its Style tab; one that was open falls back to the chart.
+  const styled = form !== null && hasStyle(form.kind)
+  const shownTab = tab === 'style' && !styled ? 'chart' : tab
+
+  // The keys the answer will carry: a dataset panel's are the question's own, a statement's are the
+  // columns it returned. Fields, rules and comparisons all name these.
+  const keysOfAnswer = useMemo(
+    () => (form ? answerKeys(form, answerQuery.data?.columns ?? []) : []),
+    [form, answerQuery.data?.columns],
+  )
+  // A declared name for a key — a dataset's own label, or the one a bucket or an aggregate reads under.
+  const declaredLabels = useMemo(
+    () => (form?.mode === 'dataset' ? fieldLabelsOf(shape, question) : {}),
+    [form?.mode, shape, question],
+  )
+  const shownName = (key: string) =>
+    pickText(form?.labels?.[key], locale, form?.defaultLocale) ??
+    pickText(declaredLabels[key], locale, shape?.defaultLocale) ??
+    key
+  const isNumeric = (key: string) => {
+    if (!form) return false
+    if (form.mode === 'sql') return shape?.columns.find((one) => one.name === key)?.type === 'number'
+    const entry = ((question.select as { key: string; expr?: { kind?: string; name?: string } }[] | undefined) ?? []).find(
+      (one) => one.key === key,
+    )
+    if (!entry?.expr) return false
+    if (entry.expr.kind === 'call') return true
+    if (measures.some((one) => one.name === entry.expr?.name)) return true
+    const group = (question.group as number[] | undefined) ?? []
+    const grouped = group.some(
+      (at) => (question.select as { key: string }[] | undefined)?.[at - 1]?.key === key,
+    )
+    return !grouped && shape?.columns.find((one) => one.name === entry.expr?.name)?.type === 'number'
+  }
+  const numericKeys = keysOfAnswer.filter(isNumeric)
+  // What a period can be read on: a declared time column, or a column of a statement's answer whose
+  // values are dates.
+  const compareTimes = useMemo(() => {
+    if (!form) return []
+    if (form.mode === 'dataset') {
+      return (shape?.columns ?? [])
+        .filter((one) => one.time && one.filter)
+        .map((one) => ({ value: one.name, text: label(one) }))
+    }
+    const answer = answerQuery.data
+    if (!answer) return []
+    return answer.columns
+      .filter((_, at) => {
+        const values = answer.rows.map((row) => row[at]).filter((one) => one !== null && one !== '')
+        return values.length > 0 && values.every((one) => /^\d{4}-\d{2}-\d{2}/.test(String(one)))
+      })
+      .map((name) => ({ value: name, text: name }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form?.mode, shape, answerQuery.data])
+  const patchDisplay = (next: Partial<PanelForm['display']>) =>
+    setForm((current) => (current ? { ...current, display: { ...current.display, ...next } } : current))
 
   // The preview is the panel itself, drawn by the same card a dashboard draws. It is rebuilt only
   // when what it asks has changed: a new object per render makes the card re-ask for the same answer,
@@ -744,6 +798,8 @@ export function ExplorePage() {
     title: form?.title ?? '',
     applied,
     format: form?.format ?? null,
+    labels: form?.labels ?? null,
+    timezone: form?.timezone ?? '',
   })
   const preview: DashboardPanel | null = useMemo(
     () =>
@@ -761,16 +817,22 @@ export function ExplorePage() {
           title: form.title,
           filters: applied,
           ...(form.format ? { format: form.format } : {}),
+          ...(form.labels ? { labels: form.labels } : {}),
+          ...(form.defaultLocale ? { defaultLocale: form.defaultLocale } : {}),
+          ...(form.timezone ? { timezone: form.timezone } : {}),
         }
       : null,
     [previewPrint, ready],
   )
 
   // The narrowing the preview asks with, in the same shape the card expects, built once per panel
-  // rather than once per render — a new array is a new question as far as the card can tell.
+  // rather than once per render — a new array is a new question as far as the card can tell. A
+  // comparison needs a period: the board's date filters are where a period comes from, so the
+  // preview reads them at their defaults.
+  const boardFilters = useMemo(() => filtersOf(filterRowsOf(body ?? {})), [body])
   const previewFilters = useMemo(
-    () => (preview ? panelFilters(preview, [], {}) : []),
-    [preview],
+    () => (preview ? panelFilters(preview, boardFilters, defaultsOf(boardFilters)) : []),
+    [preview, boardFilters],
   )
 
   // Nothing is awaited here: applying a panel is a write to memory and a route change, so there is no
@@ -782,6 +844,13 @@ export function ExplorePage() {
       // The panel's own id, not the dashboard's: the two are both called `id` in this page's scope,
       // and using the wrong one saved a panel onto a dashboard that does not exist.
       const panelID = editing?.id ?? newID()
+      // A title written per language stays as it was unless the box was edited: the box shows one
+      // language, and saving that one string would throw the others away.
+      const stored = form.storedTitle
+      const title =
+        stored !== undefined && typeof stored !== 'string' && form.title === (typeof stored === 'string' ? stored : '')
+          ? stored
+          : form.title.trim()
       const built: DashboardPanel = {
         id: panelID,
         x: editing?.x ?? 0,
@@ -795,10 +864,13 @@ export function ExplorePage() {
         // A panel nobody named has no name: the columns it happens to read are not a title, and a
         // string assembled out of them is one nobody can find later. It shows as untitled and can
         // be renamed from the panel's own pencil.
-        title: form.title.trim(),
+        title,
         filters: form.filters,
         ...(form.format ? { format: form.format } : {}),
         ...(form.timezone ? { timezone: form.timezone } : {}),
+        // What each column is called is the panel's own, and it was dropped on every edit before.
+        ...(form.labels ? { labels: form.labels } : {}),
+        ...(form.defaultLocale ? { defaultLocale: form.defaultLocale } : {}),
       }
       const panels = editing
         ? body.panels.map((one) => (one.id === editing.id ? built : one))
@@ -817,7 +889,14 @@ export function ExplorePage() {
         )
       // A panel is applied to the dashboard, not saved to it: the reader goes back and looks at the
       // whole thing before deciding, and until then nothing in the database has changed.
-      dashboardDrafts.set(id, { grid: GRID, panels, filterRows: filterRowsOf(body), links })
+      dashboardDrafts.set(id, {
+        grid: GRID,
+        panels,
+        filterRows: filterRowsOf(body),
+        links,
+        // The board's own palette rides along with the plan, or applying a panel would reset it.
+        ...(body.theme ? { theme: body.theme } : {}),
+      })
       navigate(space.href(`/dashboard/${id}`))
     } catch (error) {
       setProblem(error instanceof Error ? error.message : String(error))
@@ -834,26 +913,47 @@ export function ExplorePage() {
     )
   }
 
-  // What each drawing needs, said where the drawing is chosen: a word tells a reader nothing about
-  // whether two numbers fit in it.
-  const kinds: [PanelForm['kind'], string, string][] = [
-    ['bar', t('dashboards.chartBar'), t('dashboards.needBarLine')],
-    ['line', t('dashboards.chartLine'), t('dashboards.needBarLine')],
-    ['area', t('dashboards.chartArea'), t('dashboards.needBarLine')],
-    ['pie', t('dashboards.chartPie'), t('dashboards.needPie')],
-    ['sunburst', t('dashboards.chartSunburst'), t('dashboards.needSunburst')],
-    ['funnel', t('dashboards.chartFunnel'), t('dashboards.needFunnel')],
-    ['radar', t('dashboards.chartRadar'), t('dashboards.needRadar')],
-    ['heatmap', t('dashboards.chartHeatmap'), t('dashboards.needMatrix')],
-    ['pivot', t('dashboards.chartPivot'), t('dashboards.needMatrix')],
-    ['waterfall', t('dashboards.chartWaterfall'), t('dashboards.needFunnel')],
-    ['sankey', t('dashboards.chartSankey'), t('dashboards.needMatrix')],
-    ['boxplot', t('dashboards.chartBoxplot'), t('dashboards.needBox')],
-    ['gauge', t('dashboards.chartGauge'), t('dashboards.needGauge')],
-    ['scatter', t('dashboards.chartScatter'), t('dashboards.needScatter')],
-    ['table', t('dashboards.chartTable'), t('dashboards.needTable')],
-    ['number', t('dashboards.chartNumber'), t('dashboards.needNumber')],
+  // What each drawing is called. The shape is the label; whether a kind fits this source is said by
+  // the button being greyed, not by a sentence.
+  const kinds: [PanelForm['kind'], string][] = [
+    ['bar', t('dashboards.chartBar')],
+    ['line', t('dashboards.chartLine')],
+    ['area', t('dashboards.chartArea')],
+    ['pie', t('dashboards.chartPie')],
+    ['sunburst', t('dashboards.chartSunburst')],
+    ['funnel', t('dashboards.chartFunnel')],
+    ['radar', t('dashboards.chartRadar')],
+    ['heatmap', t('dashboards.chartHeatmap')],
+    ['pivot', t('dashboards.chartPivot')],
+    ['waterfall', t('dashboards.chartWaterfall')],
+    ['sankey', t('dashboards.chartSankey')],
+    ['boxplot', t('dashboards.chartBoxplot')],
+    ['gauge', t('dashboards.chartGauge')],
+    ['scatter', t('dashboards.chartScatter')],
+    ['histogram', t('dashboards.chartHistogram')],
+    ['divergingBar', t('dashboards.chartDiverging')],
+    ['table', t('dashboards.chartTable')],
+    ['number', t('dashboards.chartNumber')],
   ]
+  // What the source can feed: a grid needs two things to cross, a scatter two raw numbers, a
+  // histogram or a box one raw number, an axis one thing to name a row by. Before the source is
+  // known nothing is greyed.
+  // A raw number is one a reader may see row by row: shown, and a number. The platform refuses raw
+  // values of any other column, so a kind that reads them is only offered where one exists.
+  const rawNumbers = (shape?.columns ?? []).filter((one) => one.show && one.type === 'number')
+  const summed = (shape?.columns ?? []).filter((one) => one.aggregate).length
+  const namers = (shape?.columns ?? []).filter((one) =>
+    form.mode === 'sql' ? one.show && one.type !== 'number' : one.show,
+  ).length
+  const kindFits = (kind: PanelForm['kind']) => {
+    if (!shape) return true
+    if (kind === 'heatmap' || kind === 'sankey' || kind === 'pivot') return namers >= 2
+    if (kind === 'scatter') return rawNumbers.length >= 2
+    if (kind === 'histogram') return rawNumbers.length >= 1
+    if (kind === 'boxplot') return summed >= 1
+    if (SLOTS[kind].x) return namers >= 1
+    return true
+  }
   const needleLower = needle.trim().toLowerCase()
   const kept = <T extends { name: string; labels?: Record<string, string> }>(list: T[]) =>
     needleLower
@@ -864,11 +964,18 @@ export function ExplorePage() {
   // opens is the same list as the left column, narrowed to what the slot can hold.
 
   const addable = (where: 'rows' | 'columns' | 'measures') => {
+    // A histogram bins a column's own values, so what it can take is a number the dataset lets a
+    // reader see row by row — a fold would be one value to cut into bins.
+    if (where === 'measures' && form?.kind === 'histogram') {
+      return kept(rawNumbers)
+        .filter((one) => !form.measures.some((spec) => measureBase(spec) === one.name))
+        .map((one) => ({ key: one.name, label: label(one), spec: `col:${one.name}` }))
+    }
     if (where === 'measures') {
       // The kind decides how many numbers it can hold, and a plus that opens a list of things it
       // will refuse is worse than one that says there is nothing to add.
-      const room = form?.kind === 'pie' || form?.kind === 'sunburst' ? 1 : 4
-      if ((form?.measures.filter(Boolean).length ?? 0) >= room) return []
+      if (!form) return []
+      if (SLOTS[form.kind].series !== 1 && form.measures.filter(Boolean).length >= 4) return []
       const taken = new Set((form?.measures ?? []).filter(Boolean))
       return [
         ...kept(measures)
@@ -1532,37 +1639,34 @@ export function ExplorePage() {
         </section>
 
         <aside className="wb-explore-config">
-          {/* Two kinds of setting, so two tabs rather than one long scroll: what the picture is,
-              and what it is called and wired to. */}
+          {/* Three kinds of setting, named rather than drawn: what the picture is, what it is
+              called and compared with, and how it is dressed. */}
           <div className="wb-explore-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'feature'}
-              data-on={tab === 'feature' ? '' : undefined}
-              aria-label={t('dashboards.tabFeature')}
-              title={t('dashboards.tabFeature')}
-              onClick={() => setTab('feature')}
-            >
-              <SchemaIcon size={14} />
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'content'}
-              data-on={tab === 'content' ? '' : undefined}
-              aria-label={t('dashboards.tabContent')}
-              title={t('dashboards.tabContent')}
-              onClick={() => setTab('content')}
-            >
-              <NotePenIcon size={14} />
-            </button>
+            {(
+              [
+                ['chart', 'dashboards.tabChart'],
+                ['content', 'dashboards.tabContent'],
+                ['style', 'dashboards.tabStyle'],
+              ] as const
+            ).map(([value, key]) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={shownTab === value}
+                data-on={shownTab === value ? '' : undefined}
+                disabled={value === 'style' && !styled}
+                onClick={() => setTab(value)}
+              >
+                {t(key)}
+              </button>
+            ))}
           </div>
 
-          {tab === 'feature' ? (
+          {shownTab === 'chart' ? (
             <>
               <div className="wb-explore-kinds">
-                {kinds.map(([value, text, need]) => (
+                {kinds.map(([value, text]) => (
                   <button
                     key={value}
                     type="button"
@@ -1570,7 +1674,10 @@ export function ExplorePage() {
                     data-on={form.kind === value ? '' : undefined}
                     aria-label={text}
                     aria-pressed={form.kind === value}
-                    title={`${text} · ${need}`}
+                    title={text}
+                    // A kind this source cannot feed is greyed rather than explained: the shape
+                    // says what it is, and a disabled shape says it does not fit.
+                    disabled={form.kind !== value && !kindFits(value)}
                     onClick={() => patch({ kind: value })}
                   >
                     <KindIcon kind={value} />
@@ -1581,40 +1688,65 @@ export function ExplorePage() {
               {/* A grouped answer has an order, and the useful one is usually a number's rather
                   than the axis's: "the biggest regions first" is a question about the answer. */}
               {form.mode === 'dataset' && form.rows.length > 0 ? (
-                <Field label={t('dashboards.order')}>
-                  <div className="wb-explore-pair">
-                    <Select
-                      value={form.order?.by ?? ''}
-                      onChange={(event) =>
+                <>
+                  <Field label={t('dashboards.order')}>
+                    <div className="wb-explore-pair">
+                      <Select
+                        value={form.order?.by ?? ''}
+                        onChange={(event) =>
+                          patch({
+                            order: { by: event.target.value, desc: form.order?.desc ?? false },
+                            // A top N is a cut by a number: ordering by the axis again takes it away.
+                            ...(event.target.value === '' ? { limit: undefined } : {}),
+                          })
+                        }
+                      >
+                        <option value="">{t('dashboards.orderByAxis')}</option>
+                        {form.measures.filter(Boolean).map((spec) => (
+                          <option key={spec} value={spec}>
+                            {t('dashboards.orderByMeasure', { name: measureLabel(spec) })}
+                          </option>
+                        ))}
+                      </Select>
+                      <Select
+                        value={form.order?.desc ? 'desc' : 'asc'}
+                        onChange={(event) =>
+                          patch({
+                            order: { by: form.order?.by ?? '', desc: event.target.value === 'desc' },
+                          })
+                        }
+                      >
+                        <option value="asc">{t('dashboards.orderAsc')}</option>
+                        <option value="desc">{t('dashboards.orderDesc')}</option>
+                      </Select>
+                    </div>
+                  </Field>
+                  <Field label={t('dashboards.topN')}>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={form.limit ? String(form.limit) : ''}
+                      placeholder={t('dashboards.topNAll')}
+                      onChange={(event) => {
+                        const raw = event.target.value
+                        if (raw === '') return patch({ limit: undefined })
+                        const limit = Math.min(500, Math.max(1, Math.round(Number(raw) || 1)))
+                        const first = form.measures.find(Boolean)
+                        // "The top ten" is ten by a number: with no number chosen yet, the first one
+                        // on the panel, biggest first, is what the words mean.
                         patch({
-                          order: { by: event.target.value, desc: form.order?.desc ?? false },
+                          limit,
+                          ...(!form.order?.by && first ? { order: { by: first, desc: true } } : {}),
                         })
-                      }
-                    >
-                      <option value="">{t('dashboards.orderByAxis')}</option>
-                      {form.measures.filter(Boolean).map((spec) => (
-                        <option key={spec} value={spec}>
-                          {t('dashboards.orderByMeasure', { name: spec })}
-                        </option>
-                      ))}
-                    </Select>
-                    <Select
-                      value={form.order?.desc ? 'desc' : 'asc'}
-                      onChange={(event) =>
-                        patch({
-                          order: { by: form.order?.by ?? '', desc: event.target.value === 'desc' },
-                        })
-                      }
-                    >
-                      <option value="asc">{t('dashboards.orderAsc')}</option>
-                      <option value="desc">{t('dashboards.orderDesc')}</option>
-                    </Select>
-                  </div>
-                </Field>
+                      }}
+                    />
+                  </Field>
+                </>
               ) : null}
 
-              {form.kind === 'bar' ? (
-                <Field label={t('dashboards.stack')} hint={t('dashboards.stackHint')}>
+              {SLOTS[form.kind].stack && form.columns.length > 0 ? (
+                <Field label={t('dashboards.stack')}>
                   <Select
                     value={form.stack ?? 'grouped'}
                     onChange={(event) => patch({ stack: event.target.value as PanelForm['stack'] })}
@@ -1627,8 +1759,9 @@ export function ExplorePage() {
               ) : null}
 
               {/* How the panel writes its numbers down: the same figure is a different size in a
-                  summary and in a detail list, so this belongs to the panel. */}
-              <Field label={t('dashboards.formatUnit')} hint={t('dashboards.formatUnitHint')}>
+                  summary and in a detail list, so this belongs to the panel. A column of its own
+                  overrides it under Content. */}
+              <Field label={t('dashboards.formatUnit')}>
                 <Select
                   value={form.format?.unit ?? 'none'}
                   onChange={(event) =>
@@ -1653,7 +1786,7 @@ export function ExplorePage() {
                       patch({ format: { ...form.format, currency: event.target.value } })
                     }
                   >
-                    {['CNY', 'USD', 'EUR', 'JPY', 'HKD', 'SGD', 'GBP'].map((code) => (
+                    {CURRENCIES.map((code) => (
                       <option key={code} value={code}>
                         {code}
                       </option>
@@ -1663,7 +1796,7 @@ export function ExplorePage() {
               ) : null}
 
               {form.format?.unit === 'bytes' ? (
-                <Field label={t('dashboards.formatBytesMode')} hint={t('dashboards.formatBytesModeHint')}>
+                <Field label={t('dashboards.formatBytesMode')}>
                   <Select
                     value={form.format?.bytesMode ?? 'binary'}
                     onChange={(event) =>
@@ -1689,20 +1822,44 @@ export function ExplorePage() {
                   }
                 />
               </Field>
-
             </>
-          ) : (
+          ) : shownTab === 'content' ? (
             <>
               <Field label={t('dashboards.panelTitle')}>
                 <Input
                   value={form.title}
                   maxLength={120}
-                  placeholder={t('dashboards.panelTitlePlaceholder')}
+                  placeholder={
+                    (typeof form.storedTitle === 'object' ? pickText(form.storedTitle, locale) : undefined) ??
+                    t('dashboards.panelTitlePlaceholder')
+                  }
                   onChange={(event) => patch({ title: event.target.value })}
                 />
               </Field>
 
-              <Field label={t('dashboards.timezone')} hint={t('dashboards.timezoneHint')}>
+              <FieldsSection
+                keys={keysOfAnswer}
+                shown={shownName}
+                numeric={isNumeric}
+                labels={form.labels}
+                fields={form.display.fields}
+                onLabels={(labels) => patch({ labels })}
+                onFields={(fields) => patchDisplay({ fields })}
+                t={t}
+              />
+
+              {displaySlots(form.kind).compare ? (
+                <CompareSection
+                  compare={form.display.compare}
+                  times={compareTimes}
+                  metrics={numericKeys.map((key) => ({ key, text: shownName(key) }))}
+                  grain={form.mode === 'sql'}
+                  onChange={(compare) => patchDisplay({ compare })}
+                  t={t}
+                />
+              ) : null}
+
+              <Field label={t('dashboards.timezone')}>
                 <Select value={form.timezone} onChange={(event) => patch({ timezone: event.target.value })}>
                   <option value="">{t('dashboards.timezoneColumn')}</option>
                   <option value="UTC">UTC</option>
@@ -1715,7 +1872,7 @@ export function ExplorePage() {
                 </Select>
               </Field>
 
-              <Field label={t('dashboards.link')} hint={t('dashboards.linkHint')}>
+              <Field label={t('dashboards.link')}>
                 <Select value={link} onChange={(event) => setLink(event.target.value)}>
                   <option value="">{t('dashboards.linkNone')}</option>
                   {filtersOf(filterRowsOf(body ?? {})).map((one) => (
@@ -1725,8 +1882,18 @@ export function ExplorePage() {
                   ))}
                 </Select>
               </Field>
-
             </>
+          ) : (
+            <StyleSection
+              kind={form.kind}
+              display={form.display}
+              keys={keysOfAnswer}
+              numericKeys={numericKeys}
+              shown={shownName}
+              twoAxes={form.rightAxis.length > 0}
+              onChange={(display) => patch({ display })}
+              t={t}
+            />
           )}
         </aside>
 

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="figures.css">
+<style>
+  body { width: 1100px; height: 560px; }
+  .canvas { height: 560px; }
+  .cols { display: flex; gap: 14px; margin-top: 18px; }
+  .left { width: 480px; height: 430px; }
+  .right { width: 560px; height: 430px; }
+  .tabs { padding: 0 10px; }
+  .body { padding: 14px; }
+  .grp-title { font-size: 10px; font-weight: 600; color: var(--faint); letter-spacing: .04em; margin-bottom: 9px; }
+  .field { margin-bottom: 12px; }
+  .field .label { margin-bottom: 5px; }
+  .input { justify-content: space-between; }
+  .cmp { border: 1px solid var(--stroke); border-radius: 6px; padding: 8px; margin-bottom: 7px; }
+  .cmp.on { border-color: var(--accent); background: #f7faff; }
+  .cmp-row { display: grid; grid-template-columns: 38px 26px 1fr 86px; align-items: center; gap: 7px; }
+  .cmp-row .who { font-size: 11px; color: var(--text); }
+  .cmp-row .col { font-size: 10px; color: var(--muted); }
+  .cmp-head { display: grid; grid-template-columns: 38px 26px 1fr 86px; gap: 7px; margin-bottom: 5px; padding: 0 2px; }
+  .cmp-head span { font-size: 9px; color: var(--faint); }
+  .switch.off { background: #d7dae0; }
+  .switch.off::after { right: auto; left: 2px; }
+  .preview { padding: 14px; }
+  .kpi-box { border: 1px solid var(--stroke-soft); border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; }
+  .kpi-box .kt { font-size: 11px; color: var(--muted); }
+  .kpi-box .kv { font-size: 26px; font-weight: 600; margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .kpi-box .cmp-line { display: flex; gap: 8px; margin-top: 5px; font-size: 11px; font-variant-numeric: tabular-nums; }
+  .kpi-box .cmp-line b { font-weight: 600; }
+  .kpi-box .sep { color: #d7dae0; }
+  .good { color: var(--success); }
+  .bad { color: var(--danger); }
+  .mut { color: var(--muted); }
+  .tbl th, .tbl td { padding: 6px 8px; font-size: 11px; }
+  .tbl th { font-size: 10px; }
+  .tbl tbody tr:nth-child(even) { background: #f7f8fa; }
+  .tbl .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .ph { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .pt { font-size: 12px; font-weight: 600; }
+  .pm { font-size: 9px; color: var(--faint); }
+</style>
+</head>
+<body>
+<div class="canvas">
+  <div class="eyebrow">Facetivo · 同比 / 环比</div>
+  <h1>在「内容」标签里开对比，在 KPI 与表格里读结果</h1>
+
+  <div class="cols">
+    <div class="card left">
+      <div class="tabs">
+        <span class="tab">图表</span>
+        <span class="tab on">内容</span>
+        <span class="tab">样式</span>
+      </div>
+      <div class="body">
+        <div class="field">
+          <div class="label">指标</div>
+          <div class="input">消耗<span class="caret">⌄</span></div>
+        </div>
+
+        <div class="field" style="display:flex;gap:8px">
+          <div style="flex:1"><div class="label">时间维度</div><div class="input">period<span class="caret">⌄</span></div></div>
+          <div style="width:90px"><div class="label">粒度</div><div class="input">日<span class="caret">⌄</span></div></div>
+        </div>
+
+        <div class="grp-title">对比</div>
+        <div class="cmp-head"><span>对比</span><span>开关</span><span>周期</span><span>好方向</span></div>
+
+        <div class="cmp on">
+          <div class="cmp-row">
+            <span class="who">同比</span>
+            <span class="switch"></span>
+            <span class="col">去年同期</span>
+            <span class="input">中性<span class="caret">⌄</span></span>
+          </div>
+        </div>
+
+        <div class="cmp on">
+          <div class="cmp-row">
+            <span class="who">环比</span>
+            <span class="switch"></span>
+            <span class="col">上一周期</span>
+            <span class="input">中性<span class="caret">⌄</span></span>
+          </div>
+        </div>
+
+        <div class="add" style="font-size:10px;color:var(--accent-ink)">＋ 添加对比</div>
+      </div>
+    </div>
+
+    <div class="card right">
+      <div class="preview">
+        <div class="kpi-box">
+          <div class="kt">总消耗</div>
+          <div class="kv">¥10,750</div>
+          <div class="cmp-line">
+            <b>同比</b><span class="mut">▲ 8.6%</span>
+            <span class="sep">·</span>
+            <b>环比</b><span class="mut">▼ 2.0%</span>
+          </div>
+        </div>
+
+        <div class="ph"><span class="pt">每日投放明细</span><span class="pm">共 7 天</span></div>
+        <table class="tbl">
+          <thead><tr><th>日期</th><th class="num">消耗</th><th class="num">同比</th><th class="num">环比</th></tr></thead>
+          <tbody>
+            <tr><td>11-01</td><td class="num">¥1,200</td><td class="num mut">▲ 8.2%</td><td class="num mut">▲ 3.1%</td></tr>
+            <tr><td>11-02</td><td class="num">¥1,450</td><td class="num mut">▲ 6.4%</td><td class="num mut">▼ 1.2%</td></tr>
+            <tr><td>11-03</td><td class="num">¥1,380</td><td class="num mut">▲ 4.1%</td><td class="num mut">▲ 2.0%</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

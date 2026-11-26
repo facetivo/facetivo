@@ -126,57 +126,60 @@ export function DashboardGrid({
               <span className="wb-dashboard-card-title">{title}</span>
               {/* What the answer cost and what can be done with it, on the header's own line and
                   only while the card is looked at. A dashboard of six cards with six control strips is
-                  a wall of chrome; the numbers are there when a finger is on one. */}
-              {chromeOf ? (
-                <span className="wb-dashboard-card-meta">
-                  {t('workbench.chartRowCount', { count: chromeOf.rowCount })}
-                  {chromeOf.elapsedMs === undefined ? null : ` · ${chromeOf.elapsedMs} ms`}
-                </span>
-              ) : null}
-              {chromeOf?.hasSql ? (
-                <button
-                  type="button"
-                  className="wb-dashboard-card-act wb-dashboard-card-sql"
-                  aria-expanded={chromeOf.sqlOpen}
-                  onClick={chromeOf.toggleSql}
-                >
-                  {t('workbench.chartSql')}
-                </button>
-              ) : null}
-              {chromeOf ? (
-                <button
-                  type="button"
-                  className="wb-dashboard-card-act"
-                  aria-label={t('workbench.chartRefresh')}
-                  title={t('workbench.chartRefresh')}
-                  disabled={chromeOf.refreshing}
-                  onClick={chromeOf.refresh}
-                >
-                  <RefreshIcon size={13} />
-                </button>
-              ) : null}
-              {editable ? (
-                <button
-                  type="button"
-                  className="wb-dashboard-card-act"
-                  aria-label={t('dashboards.editPanel')}
-                  title={t('dashboards.editPanel')}
-                  onClick={() => onOpen(panel)}
-                >
-                  <PencilIcon size={13} />
-                </button>
-              ) : null}
-              {editable ? (
-                <button
-                  type="button"
-                  className="wb-dashboard-card-act"
-                  aria-label={t('dashboards.removePanel')}
-                  title={t('dashboards.removePanel')}
-                  onClick={() => onRemove(panel)}
-                >
-                  <CloseIcon size={13} />
-                </button>
-              ) : null}
+                  a wall of chrome; the numbers are there when a finger is on one. They are held
+                  together so that, while hidden, they stand aside and leave the line to the name. */}
+              <span className="wb-dashboard-card-tools">
+                {chromeOf ? (
+                  <span className="wb-dashboard-card-meta">
+                    {t('workbench.chartRowCount', { count: chromeOf.rowCount })}
+                    {chromeOf.elapsedMs === undefined ? null : ` · ${chromeOf.elapsedMs} ms`}
+                  </span>
+                ) : null}
+                {chromeOf?.hasSql ? (
+                  <button
+                    type="button"
+                    className="wb-dashboard-card-act wb-dashboard-card-sql"
+                    aria-expanded={chromeOf.sqlOpen}
+                    onClick={chromeOf.toggleSql}
+                  >
+                    {t('workbench.chartSql')}
+                  </button>
+                ) : null}
+                {chromeOf ? (
+                  <button
+                    type="button"
+                    className="wb-dashboard-card-act"
+                    aria-label={t('workbench.chartRefresh')}
+                    title={t('workbench.chartRefresh')}
+                    disabled={chromeOf.refreshing}
+                    onClick={chromeOf.refresh}
+                  >
+                    <RefreshIcon size={13} />
+                  </button>
+                ) : null}
+                {editable ? (
+                  <button
+                    type="button"
+                    className="wb-dashboard-card-act"
+                    aria-label={t('dashboards.editPanel')}
+                    title={t('dashboards.editPanel')}
+                    onClick={() => onOpen(panel)}
+                  >
+                    <PencilIcon size={13} />
+                  </button>
+                ) : null}
+                {editable ? (
+                  <button
+                    type="button"
+                    className="wb-dashboard-card-act"
+                    aria-label={t('dashboards.removePanel')}
+                    title={t('dashboards.removePanel')}
+                    onClick={() => onRemove(panel)}
+                  >
+                    <CloseIcon size={13} />
+                  </button>
+                ) : null}
+              </span>
             </header>
             <div className="wb-dashboard-card-body">
               {renderPanel(panel, (next) =>

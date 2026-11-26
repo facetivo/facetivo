@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="figures.css">
+<style>
+  body { width: 1100px; height: 460px; }
+  .canvas { height: 460px; }
+  .lanes { display: flex; align-items: stretch; margin-top: 20px; }
+  .lane { width: 310px; }
+  .lane .cap { font-size: 10px; color: var(--faint); margin-bottom: 6px; }
+  .lane .card { padding: 12px; }
+  .lane .card + .card { margin-top: 8px; }
+  .lane .h { font-size: 12px; font-weight: 600; }
+  .lane .p { font-size: 10px; color: var(--muted); line-height: 1.55; margin-top: 4px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; background: #f0f1f3; border-radius: 3px; padding: 1px 4px; }
+  .flow-arrow { width: 44px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: #b3b7bf; }
+  .flow-arrow .a { font-size: 18px; }
+  .flow-arrow .t { font-size: 9px; writing-mode: vertical-rl; letter-spacing: .08em; color: var(--faint); }
+  .guard { margin-top: 18px; border: 1px dashed #c9ccd1; border-radius: 8px; background: #fbfcfd; padding: 12px 14px; }
+  .guard .gh { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
+  .guard .gt { font-size: 11px; font-weight: 600; }
+  .guard .gn { font-size: 9px; color: var(--faint); }
+  .chips { display: flex; gap: 8px; }
+  .gchip { flex: 1; border: 1px solid var(--stroke); background: #fff; border-radius: 5px; padding: 7px 9px; }
+  .gchip .k { font-size: 10px; font-weight: 600; }
+  .gchip .v { font-size: 9px; color: var(--muted); margin-top: 1px; }
+  .gchip .lock { float: right; font-size: 10px; color: var(--faint); }
+  .highlight { border-color: var(--accent); background: var(--accent-soft); }
+  .highlight .h { color: var(--accent-ink); }
+</style>
+</head>
+<body>
+<div class="canvas">
+  <div class="eyebrow">Facetivo · 数据流与边界</div>
+  <h1>样式是附加字段：写进去、原样存、读出来变好看</h1>
+  <p class="sub">本方案不新增接口、不改查询编译、不动权限与缓存。唯一进入查询的是已有的 <code>question.order</code> / <code>limit</code>。</p>
+
+  <div class="lanes">
+    <div class="lane">
+      <div class="cap">写入 · workbench</div>
+      <div class="card">
+        <div class="h">面板编辑器</div>
+        <div class="p">样式、字段格式、条件格式、TopN 都改同一个 <span class="mono">viz</span>。</div>
+      </div>
+      <div class="card highlight">
+        <div class="h">body.panels[].viz</div>
+        <div class="p"><span class="mono">style</span> <span class="mono">fields</span> <span class="mono">conditional</span> 作为可选键附加，缺省即现状。</div>
+      </div>
+    </div>
+
+    <div class="flow-arrow"><div class="a">→</div><div class="t">保存</div></div>
+
+    <div class="lane">
+      <div class="cap">存储 · Go API</div>
+      <div class="card">
+        <div class="h">json.RawMessage</div>
+        <div class="p"><span class="mono">DashboardPanel.Viz</span> 原样保存、原样返回；无结构体改动、无迁移。</div>
+      </div>
+      <div class="card">
+        <div class="h">checkDashboard</div>
+        <div class="p">继续只校验布局、面板问法、筛选与联动；body ≤ 256 KB。</div>
+      </div>
+    </div>
+
+    <div class="flow-arrow"><div class="a">→</div><div class="t">读取</div></div>
+
+    <div class="lane">
+      <div class="cap">读出 · 渲染</div>
+      <div class="card">
+        <div class="h">ChartCard</div>
+        <div class="p">查询键 <span class="mono">asked</span> 不含 <span class="mono">viz</span>：改样式不重新查询。</div>
+      </div>
+      <div class="card highlight">
+        <div class="h">Table / Pivot / Chart</div>
+        <div class="p">同一份答案，按 <span class="mono">style</span> 与 <span class="mono">conditional</span> 决定怎么画。</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="guard">
+    <div class="gh">
+      <span class="gt">不变量 · 不碰</span>
+      <span class="gn">改样式 = 0 新增请求；改 TopN = 复用已有字段</span>
+    </div>
+    <div class="chips">
+      <div class="gchip"><span class="lock">●</span><div class="k">Measure</div><div class="v">聚合与语义层不动</div></div>
+      <div class="gchip"><span class="lock">●</span><div class="k">拖拽</div><div class="v">settle / repack 不动</div></div>
+      <div class="gchip"><span class="lock">●</span><div class="k">查询</div><div class="v">编译、执行、缓存不动</div></div>
+      <div class="gchip"><span class="lock">●</span><div class="k">权限</div><div class="v">面板仍逐条检查</div></div>
+    </div>
+  </div>
+
+  <p class="note" style="margin-top: 14px">示意图：方案的写入 / 存储 / 读出链路。样式只改变最后一跳的绘制，不回流到问题本身。</p>
+</div>
+</body>
+</html>

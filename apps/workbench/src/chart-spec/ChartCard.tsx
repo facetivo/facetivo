@@ -5,13 +5,15 @@ import { useSpace } from '../state/space'
 import { useI18n } from '@console/i18n'
 import { Modal } from '@console/components/ui'
 import { ApiError, api } from '@console/lib/api'
-import type { DatasetAnswer, QueryFilter } from '@console/types'
-import { figure, label } from './format'
+import type { DatasetAnswer, PanelCompareAnswer, QueryFilter } from '@console/types'
+import { change, figure, formatFor, label, pointsText } from './format'
 import { Number as NumberView } from './Number'
-import { Table } from './Table'
+import { Cell, ChangeText, KIND_TEXT, scaleVars, Table, TOTALS_TEXT } from './Table'
 import type { ChartPanel, ChartViz } from './spec'
-import type { Drawn, DrawnSeries, Slice, TreeNode } from './option'
+import { binsOf, type Drawn, type DrawnReference, type DrawnSeries, type Slice, type TreeNode } from './option'
 import { fieldLabelsOf, pickLanguage, pickText, type Localized } from './text'
+import { lookColumn, ruleFor } from './conditional'
+import { changesAt, compareActive, comparedColumns, compareRequest, pointsScale, type Change } from './compare'
 
 // The charting library arrives with the first chart and not before. A conversation is mostly
 // text, and a table and a single number are drawn by this app rather than by a library.
@@ -37,6 +39,7 @@ export default function ChartCard({
   filters,
   onPick,
   bare = false,
+  captionless = false,
   onChrome,
 }: {
   panel: ChartPanel
@@ -55,6 +58,8 @@ export default function ChartCard({
    * header, where they belong, and a second strip under them is a line nobody needs.
    */
   bare?: boolean
+  /** The card around this one already names the figure, so a lone number carries no caption. */
+  captionless?: boolean
   /** Handed the answer's facts and controls, so a header somewhere above can show them. */
   onChrome?: (chrome: ChartChrome | null) => void
 }) {
@@ -77,8 +82,11 @@ export default function ChartCard({
       JSON.stringify({
         panel: panel.sql ? { sql: panel.sql } : { dataset: panel.dataset, question: panel.question, timezone: panel.timezone },
         filters: filters ?? [],
+        // A comparison is a second question, not a way of drawing the first: it is part of what is
+        // asked, and the only thing on `viz` that is.
+        compare: compareActive(panel.viz.compare) ? compareRequest(panel) : null,
       }),
-    [panel.sql, panel.dataset, panel.question, panel.timezone, filters],
+    [panel.sql, panel.dataset, panel.question, panel.timezone, filters, panel.viz.compare],
   )
   // An answer that was put away, when the fence named one. This is the whole point of storing it: the
   // card draws bytes instead of asking the dataset, so a reply that is scrolled past a hundred times
@@ -97,16 +105,43 @@ export default function ChartCard({
   // written about a settled one.
   const inline = panel.data
   const askLive = !inline && !panel.objectId
+  const comparing = askLive && compareActive(panel.viz.compare)
   const live = useQuery({
     queryKey: ['chart', asked],
-    queryFn: () =>
-      panel.sql
-        ? api.askStatement(panel.sql, homeKey)
-        : api.askPanel(
-            { dataset: panel.dataset, question: panel.question, timezone: panel.timezone },
-            filters && filters.length > 0 ? filters : undefined,
+    queryFn: async (): Promise<{ answer: DatasetAnswer; compare: PanelCompareAnswer | null }> => {
+      const narrowed = filters && filters.length > 0 ? filters : undefined
+      const plain = async () =>
+        panel.sql
+          ? await api.askStatement(panel.sql, homeKey)
+          : await api.askPanel(
+              { dataset: panel.dataset, question: panel.question, timezone: panel.timezone },
+              narrowed,
+              homeKey,
+            )
+      if (comparing) {
+        // Both ways of asking go through the same door when compared: the server answers the period
+        // on the board and the period before it, and lines the rows up.
+        try {
+          const compared = await api.comparePanel(
+            panel.sql
+              ? { sql: panel.sql, timezone: panel.timezone }
+              : { dataset: panel.dataset, question: panel.question, timezone: panel.timezone },
+            compareRequest(panel),
+            narrowed,
             homeKey,
-          ),
+          )
+          return { answer: compared.current, compare: compared.unavailable ? null : compared }
+        } catch (error) {
+          // A server that does not know how to compare still knows how to answer: the panel shows
+          // its figures without the comparison rather than not at all.
+          if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+            return { answer: await plain(), compare: null }
+          }
+          throw error
+        }
+      }
+      return { answer: await plain(), compare: null }
+    },
     enabled: askLive && Boolean(panel.sql || panel.dataset),
     staleTime: Infinity,
     retry: false,
@@ -124,8 +159,9 @@ export default function ChartCard({
         elapsedMs: 0,
       }
     : askLive
-      ? live.data
+      ? live.data?.answer
       : stored.data
+  const compared = askLive ? (live.data?.compare ?? null) : null
   // A query that was never enabled still reports itself as pending, so the panel that carried its
   // own rows is asked about neither: it is not waiting, and nothing failed.
   const reading = inline ? false : askLive ? live.isPending : stored.isPending
@@ -255,6 +291,8 @@ export default function ChartCard({
         <Body
           panel={panel}
           answer={drawn}
+          compare={compared}
+          captionless={captionless}
           locale={locale}
           fieldLabels={fieldLabels}
           fieldLocale={fieldLocale}
@@ -287,6 +325,8 @@ function reason(error: unknown): string {
 function Body({
   panel,
   answer,
+  compare,
+  captionless,
   locale,
   fieldLabels,
   fieldLocale,
@@ -294,6 +334,8 @@ function Body({
 }: {
   panel: ChartPanel
   answer: DatasetAnswer
+  compare: PanelCompareAnswer | null
+  captionless: boolean
   locale: string
   fieldLabels: Record<string, Localized>
   fieldLocale?: string
@@ -310,26 +352,56 @@ function Body({
   // Reading the answer is the only work here worth keeping, and the answer does not change
   // while a reply is still arriving — so a token of the sentence after the fence does not redraw
   // the chart.
-  const read_ = useMemo(() => read(answer, panel.viz, headers), [answer, panel.viz, headers])
+  // The two words a tooltip names a comparison with: the canvas is outside the page's own text.
+  const words = useMemo(
+    () => ({ yoy: t('dashboards.compareYoY'), mom: t('dashboards.compareMoM') }),
+    [t],
+  )
+  const read_ = useMemo(
+    () => read(answer, panel, headers, compare, locale, words),
+    [answer, panel, headers, compare, locale, words],
+  )
 
   if (answer.rows.length === 0) {
     return <p className="wb-chart-note">{t('workbench.chartEmpty')}</p>
   }
 
+  const tableOf = () => (
+    <Table
+      answer={answer}
+      headers={headers}
+      format={panel.format}
+      locale={locale}
+      viz={panel.viz}
+      compare={compare}
+    />
+  )
+
   if (kind === 'number') {
     // Anything that is not one cell is a table wearing a number's name, and a table is what it
     // gets rather than a figure that hides the rest of the answer.
     if (answer.columns.length === 1 && answer.rows.length === 1) {
+      const comparing = compare && compareActive(panel.viz.compare) ? panel.viz.compare : undefined
       return (
-        <NumberView value={answer.rows[0][0]} caption={headers[0]} format={panel.format} locale={locale} />
+        <NumberView
+          value={answer.rows[0][0]}
+          // A card that already carries a title has said what the figure is; the column's name
+          // under it would be the same word twice.
+          caption={captionless ? undefined : headers[0]}
+          format={formatFor(answer.columns[0], panel)}
+          locale={locale}
+          changes={
+            comparing
+              ? changesAt(compare!, comparing, 0, 0, pointsScale(formatFor(answer.columns[0], panel)))
+              : undefined
+          }
+        />
       )
     }
-    return <Table answer={answer} headers={headers} format={panel.format} locale={locale} />
+    return tableOf()
   }
 
-  if (kind === 'table') {
-    return <Table answer={answer} headers={headers} format={panel.format} locale={locale} />
-  }
+  if (kind === 'table') return tableOf()
 
   // Everything else is drawn, and each kind brings its own shape: an axis, a cut, or a path.
   if (read_.needsSplit) {
@@ -361,7 +433,9 @@ function Body({
   // The box is held open while the library loads, so the sentence under the fence does not
   // jump once the picture arrives.
   // A pivot has no drawing: it is a table with one dimension across the top.
-  if (drawn.shape === 'grid') return <Pivot drawn={drawn} />
+  if (drawn.shape === 'grid') {
+    return <Pivot drawn={drawn} panel={panel} compare={compare} answer={answer} locale={locale} />
+  }
 
   return (
     <Suspense fallback={<div className="wb-chart-canvas" />}>
@@ -417,7 +491,15 @@ interface Read {
  * the spec said so), something cut into slices, and something nested by levels. Which one is a
  * question about the kind, not about the answer.
  */
-function read(answer: DatasetAnswer, viz: ChartViz, headers: string[]): Read {
+function read(
+  answer: DatasetAnswer,
+  panel: ChartPanel,
+  headers: string[],
+  compare: PanelCompareAnswer | null = null,
+  locale = 'en',
+  words: Record<Change['kind'], string> = { yoy: 'YoY', mom: 'PoP' },
+): Read {
+  const viz = panel.viz
   const x = viz.x ?? ''
   // The one number a fence names with `y` is drawn as the kind says: a line chart was drawing bars
   // because this fallback had `bar` baked into it.
@@ -429,9 +511,10 @@ function read(answer: DatasetAnswer, viz: ChartViz, headers: string[]): Read {
   const levels = viz.path ?? []
 
   const keys = [x, ...levels, ...numbers.map((one) => one.key), ...(viz.split ? [viz.split] : [])]
-  // A box, a gauge and a scatter read the answer by position rather than by an axis, so they name
-  // no axis to look for; each checks its own columns below.
-  const positional = viz.kind === 'boxplot' || viz.kind === 'gauge' || viz.kind === 'scatter'
+  // A box, a gauge, a scatter and a histogram read the answer by position rather than by an axis,
+  // so they name no axis to look for; each checks its own columns below.
+  const positional =
+    viz.kind === 'boxplot' || viz.kind === 'gauge' || viz.kind === 'scatter' || viz.kind === 'histogram'
   // A spec names its columns, and an answer that has none of those names is an answer to a
   // different question — which is a refusal, not an empty drawing.
   const missing = positional
@@ -451,6 +534,40 @@ function read(answer: DatasetAnswer, viz: ChartViz, headers: string[]): Read {
 
   // Three drawings read the answer by position rather than by the slots a line reads: a scatter
   // names two numbers, a box is five numbers after the label, a gauge is the one cell there is.
+  // A histogram reads one column's raw values and cuts its range into bins.
+  if (viz.kind === 'histogram') {
+    const key = numbers[0]?.key ?? answer.columns[0] ?? ''
+    const column = at(key)
+    if (column < 0) return { missing: key }
+    const values = answer.rows
+      .map((row) => number(row[column]))
+      .filter((one): one is number => one !== null)
+    return {
+      drawn: {
+        shape: 'histogram',
+        bins: binsOf(values, viz.bins ?? 10),
+        name: headers[column] ?? key,
+        format: formatFor(key, panel),
+        locale,
+      },
+    }
+  }
+
+  // A diverging bar reads one signed number per category and draws it either side of zero.
+  if (viz.kind === 'divergingBar') {
+    const yi = at(numbers[0].key)
+    return {
+      drawn: {
+        shape: 'diverging',
+        labels: answer.rows.map((row) => name(row[at(x)])),
+        values: answer.rows.map((row) => number(row[yi])),
+        name: headers[yi] ?? numbers[0].key,
+        format: formatFor(numbers[0].key, panel),
+        locale,
+      },
+    }
+  }
+
   if (viz.kind === 'scatter') {
     const xi = at(viz.series?.[0]?.key ?? '')
     const yi = at(viz.series?.[1]?.key ?? '')
@@ -541,20 +658,24 @@ function read(answer: DatasetAnswer, viz: ChartViz, headers: string[]): Read {
     }
     const width = columns.length * numbers.length
     const cells: (number | null)[] = new Array(rows.length * width).fill(null)
-    for (const row of answer.rows) {
+    const origin: (number | null)[] = new Array(rows.length * width).fill(null)
+    answer.rows.forEach((row, source) => {
       const riAt = rows.indexOf(label(row[ri]))
       const ciAt = columns.indexOf(label(row[si]))
       numbers.forEach((one, mi) => {
         cells[riAt * width + ciAt * numbers.length + mi] = number(row[at(one.key)])
+        origin[riAt * width + ciAt * numbers.length + mi] = source
       })
-    }
+    })
     return {
       drawn: {
         shape: 'grid',
         rows,
         columns,
         measures: numbers.map((one) => headers[at(one.key)] ?? one.key),
+        keys: numbers.map((one) => one.key),
         cells,
+        origin,
       },
     }
   }
@@ -642,18 +763,90 @@ function read(answer: DatasetAnswer, viz: ChartViz, headers: string[]): Read {
   }
 
   const labels = answer.rows.map((row) => name(row[xi]))
+  const comparing = compare && compareActive(viz.compare) ? viz.compare : undefined
   const series: DrawnSeries[] = numbers.map((one) => {
     const yi = at(one.key)
+    const values = answer.rows.map((row) => number(row[yi]))
     return {
       name: headers[yi] ?? one.key,
       type: one.type,
       axis: one.axis ?? 'left',
-      values: answer.rows.map((row) => number(row[yi])),
+      values,
+      format: formatFor(one.key, panel),
+      // How each point compares, written once here: the tooltip is where a reader asks.
+      ...(comparing && comparedColumns(answer.columns, comparing).includes(yi)
+        ? {
+            changes: answer.rows.map((_, row) =>
+              changesAt(compare!, comparing, row, yi, pointsScale(formatFor(one.key, panel))).map((change) =>
+                changeLine(change, locale, words),
+              ),
+            ),
+          }
+        : {}),
     }
   })
   return {
-    drawn: { shape: 'cartesian', labels, series, stack: viz.stack, area: viz.kind === 'area' },
+    drawn: {
+      shape: 'cartesian',
+      labels,
+      series,
+      stack: viz.stack,
+      area: viz.kind === 'area',
+      references: referencesOf(viz, series, locale),
+      locale,
+    },
   }
+}
+
+/**
+ * The lines across a plot, as numbers. An average is the average of what is drawn on its axis —
+ * the points on the page, not a figure from somewhere else.
+ */
+function referencesOf(viz: ChartViz, series: DrawnSeries[], locale: string): DrawnReference[] {
+  return (viz.reference ?? []).flatMap((one): DrawnReference[] => {
+    const axis = one.axis === 'right' ? 'right' : 'left'
+    if (one.kind === 'avg') {
+      const values = series
+        .filter((two) => two.axis === axis)
+        .flatMap((two) => two.values)
+        .filter((value): value is number => value !== null)
+      if (values.length === 0) return []
+      const value = values.reduce((total, two) => total + two, 0) / values.length
+      const format = series.find((two) => two.axis === axis)?.format
+      const written = figure(value, format, locale)
+      return [
+        {
+          value,
+          label: one.label ? `${one.label} ${written}` : written,
+          axis,
+          tone: one.tone ?? 'muted',
+          kind: 'avg',
+        },
+      ]
+    }
+    const value = Number(one.value)
+    if (one.value === undefined || one.value === '' || !Number.isFinite(value)) return []
+    const format = series.find((two) => two.axis === axis)?.format
+    const written = figure(value, format, locale)
+    return [
+      {
+        value,
+        label: one.label ? `${one.label} ${written}` : written,
+        axis,
+        tone: one.tone ?? 'danger',
+        kind: 'const',
+      },
+    ]
+  })
+}
+
+/** A change as a line of a tooltip: which comparison, which way, how much. */
+function changeLine(one: Change, locale: string, words: Record<Change['kind'], string>): string {
+  const name = words[one.kind]
+  const amount = one.points !== undefined ? one.points : one.ratio
+  if (amount === null || amount === undefined) return `${name} —`
+  const arrow = one.direction === 'up' ? '\u25B2' : one.direction === 'down' ? '\u25BC' : '\u2013'
+  return `${name} ${arrow} ${one.points !== undefined ? pointsText(amount, locale) : change(amount, locale)}`
 }
 
 /** Nested by level: the first key is the ring, the next one is what a slice of it is made of. */
@@ -680,6 +873,10 @@ function hasData(drawn: Drawn): boolean {
       return true
     case 'points':
       return drawn.points.length > 0
+    case 'histogram':
+      return drawn.bins.length > 0
+    case 'diverging':
+      return drawn.values.some((value) => value !== null)
   }
 }
 
@@ -687,53 +884,165 @@ function hasData(drawn: Drawn): boolean {
  * The grid as a table: rows down, one band of columns per number.
  *
  * One number needs no band — the header is the columns themselves. Several do, or the reader cannot
- * tell which `84,337` belongs to the revenue and which to the count.
+ * tell which `84,337` belongs to the revenue and which to the count. The cells are laid out band by
+ * band, in the order the header names them; laying them out column by column put the second
+ * number's values under the first number's band.
  */
 function Pivot({
   drawn,
+  panel,
+  compare,
+  answer,
+  locale,
 }: {
-  drawn: { rows: string[]; columns: string[]; measures: string[]; cells: (number | null)[] }
+  drawn: {
+    rows: string[]
+    columns: string[]
+    measures: string[]
+    keys: string[]
+    cells: (number | null)[]
+    origin: (number | null)[]
+  }
+  panel: ChartPanel
+  compare: PanelCompareAnswer | null
+  answer: DatasetAnswer
+  locale: string
 }) {
+  const { t } = useI18n()
   const width = drawn.columns.length
-  const many = drawn.measures.length > 1
+  const measures = drawn.measures.length
+  const many = measures > 1
+  const style = panel.viz.style ?? {}
+  const comparing = compare && compareActive(panel.viz.compare) ? panel.viz.compare : undefined
+  const blank = style.empty === 'blank' ? '' : '—'
+  const at = (ri: number, ci: number, mi: number) => (ri * width + ci) * measures + mi
+  // A rule reads one number's values across the whole grid, so a bar is measured against the
+  // largest of that number wherever it appears.
+  const looks = useMemo(
+    () =>
+      drawn.keys.map((key, mi) => {
+        const values: (number | null)[] = []
+        drawn.rows.forEach((_, ri) =>
+          drawn.columns.forEach((__, ci) => values.push(drawn.cells[at(ri, ci, mi)])),
+        )
+        return lookColumn(values, ruleFor(panel.viz.conditional, key))
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [drawn, panel.viz.conditional],
+  )
+  const scales = drawn.keys.map((key) => {
+    const rule = ruleFor(panel.viz.conditional, key)
+    return rule?.mode === 'scale' ? scaleVars(rule) : undefined
+  })
+  const totals = panel.viz.totals && !answer.truncated ? panel.viz.totals : undefined
+  const totalOf = (ci: number, mi: number) => {
+    if (!totals) return null
+    if (totals.columns && !totals.columns.includes(drawn.keys[mi])) return null
+    const values = drawn.rows
+      .map((_, ri) => drawn.cells[at(ri, ci, mi)])
+      .filter((one): one is number => one !== null)
+    if (totals.fn === 'count') return values.length
+    if (values.length === 0) return null
+    const sum = values.reduce((total, one) => total + one, 0)
+    return totals.fn === 'avg' ? sum / values.length : sum
+  }
+  const changesFor = (ri: number, ci: number, mi: number): Change[] => {
+    if (!comparing || !compare) return []
+    const source = drawn.origin[at(ri, ci, mi)]
+    const column = answer.columns.indexOf(drawn.keys[mi])
+    if (source === null || column < 0) return []
+    if (!comparing.metrics.some((one) => one.key === drawn.keys[mi])) return []
+    return changesAt(compare, comparing, source, column, pointsScale(formatFor(drawn.keys[mi], panel)))
+  }
+  const write = (value: number | null, mi: number) =>
+    value === null ? blank : figure(value, formatFor(drawn.keys[mi], panel), locale)
+
   return (
     <div className="wb-chart-scroll">
-      <table className="wb-chart-grid">
+      <table
+        className="wb-chart-grid"
+        data-density={style.density}
+        data-zebra={style.zebra ? '' : undefined}
+        data-borders={style.borders}
+        data-header={style.header}
+        data-align={style.align}
+      >
         <thead>
           {many ? (
             <tr>
               <th />
-              {drawn.measures.map((measure) => (
-                <th key={measure} colSpan={width}>
+              {drawn.measures.map((measure, mi) => (
+                <th key={drawn.keys[mi]} colSpan={width}>
                   {measure}
                 </th>
               ))}
             </tr>
           ) : null}
           <tr>
-            {many ? null : <th />}
-            {many
-              ? drawn.columns.flatMap((column) =>
-                  drawn.measures.map((measure) => (
-                    <th key={`${measure}-${column}`}>{column}</th>
-                  )),
-                )
-              : drawn.columns.map((column) => <th key={column}>{column}</th>)}
+            <th />
+            {drawn.measures.flatMap((_, mi) =>
+              drawn.columns.map((column) => <th key={`${mi}-${column}`}>{column}</th>),
+            )}
           </tr>
         </thead>
         <tbody>
           {drawn.rows.map((row, ri) => (
             <tr key={row}>
               <th scope="row">{row}</th>
-              {drawn.columns.map((column, ci) =>
-                drawn.measures.map((measure, mi) => {
-                  const value = drawn.cells[(ri * width + ci) * drawn.measures.length + mi]
-                  return <td key={`${column}-${measure}`}>{value === null ? '—' : figure(value)}</td>
+              {drawn.measures.flatMap((_, mi) =>
+                drawn.columns.map((column, ci) => {
+                  const value = drawn.cells[at(ri, ci, mi)]
+                  const changes = changesFor(ri, ci, mi)
+                  return (
+                    <Cell
+                      key={`${mi}-${column}`}
+                      look={looks[mi][ri * width + ci]}
+                      right={(style.align ?? 'auto') === 'auto'}
+                      scale={scales[mi]}
+                      t={t}
+                      text={
+                        <>
+                          {write(value, mi)}
+                          {changes.length > 0 ? (
+                            <span className="wb-cell-changes">
+                              {changes.map((one) => (
+                                <span key={one.kind} className="wb-cell-change">
+                                  <span className="wb-cell-change-kind">{t(KIND_TEXT[one.kind])}</span>
+                                  <ChangeText one={one} locale={locale} blank="—" />
+                                </span>
+                              ))}
+                            </span>
+                          ) : null}
+                        </>
+                      }
+                    />
+                  )
                 }),
               )}
             </tr>
           ))}
         </tbody>
+        {totals ? (
+          <tfoot>
+            <tr>
+              <th scope="row">{t(TOTALS_TEXT[totals.fn])}</th>
+              {drawn.measures.flatMap((_, mi) =>
+                drawn.columns.map((column, ci) => {
+                  const value = totalOf(ci, mi)
+                  return (
+                    <td key={`${mi}-${column}`}>
+                      {value === null
+                        ? ''
+                        : totals.fn === 'count'
+                          ? value.toLocaleString(locale)
+                          : write(value, mi)}
+                    </td>
+                  )
+                }),
+              )}
+            </tr>
+          </tfoot>
+        ) : null}
       </table>
     </div>
   )

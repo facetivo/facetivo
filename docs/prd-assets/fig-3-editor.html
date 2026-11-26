@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="figures.css">
+<style>
+  body { width: 1120px; height: 700px; }
+  .canvas { height: 700px; }
+  .editor { display: flex; gap: 14px; margin-top: 18px; }
+  .side { width: 200px; height: 512px; display: flex; flex-direction: column; }
+  .mid { width: 476px; height: 512px; display: flex; flex-direction: column; }
+  .canvas-box { flex: 1; border: 1px dashed #d7dae0; border-radius: 8px; background: #f0f1f3; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+  .ghosts { display: flex; gap: 10px; }
+  .canvas-hint { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 10px; color: #b3b7bf; }
+  .ghost { flex: 1; height: 64px; border: 1px dashed #c9ccd1; border-radius: 6px; background: #f7f8fa; color: var(--faint); font-size: 10px; display: flex; align-items: center; justify-content: center; }
+  .cfg { width: 352px; height: 512px; display: flex; flex-direction: column; }
+  .side-head { padding: 12px; border-bottom: 1px solid var(--stroke-soft); }
+  .src { display: flex; align-items: center; gap: 7px; }
+  .src .ico { width: 20px; height: 20px; border-radius: 4px; background: var(--accent-soft); color: var(--accent-ink); font-size: 10px; display: flex; align-items: center; justify-content: center; font-weight: 600; }
+  .src .name { font-size: 11px; font-weight: 600; }
+  .src .meta { font-size: 9px; color: var(--faint); }
+  .fields { padding: 8px; overflow: hidden; }
+  .field-item { display: flex; align-items: center; gap: 8px; padding: 6px 7px; border-radius: 5px; font-size: 11px; color: var(--text); }
+  .field-item:nth-child(2n) { background: #fafbfc; }
+  .type { width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--stroke); background: #fff; color: var(--muted); font-size: 9px; display: flex; align-items: center; justify-content: center; font-weight: 600; }
+  .type.n { color: var(--accent-ink); background: var(--accent-soft); border-color: transparent; }
+  .type.d { color: #a33c00; background: #ffe2d1; border-color: transparent; }
+  .side-foot { margin-top: auto; padding: 10px 12px; border-top: 1px solid var(--stroke-soft); font-size: 10px; color: var(--faint); }
+  .toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .kinds { display: flex; gap: 4px; }
+  .kind { width: 28px; height: 28px; border: 1px solid var(--stroke); background: #fff; border-radius: 5px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+  .kind.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); }
+  .kind svg { width: 14px; height: 14px; }
+  .preview { padding: 14px; }
+  .panel-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .panel-title .t { font-size: 12px; font-weight: 600; }
+  .panel-title .m { font-size: 9px; color: var(--faint); }
+  .tabs { padding-right: 8px; }
+  .cfg-body { padding: 12px; overflow: hidden; flex: 1; }
+  .group { margin-bottom: 14px; }
+  .group-title { font-size: 10px; font-weight: 600; color: var(--faint); letter-spacing: .04em; margin-bottom: 8px; }
+  .set { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .set .k { font-size: 11px; color: var(--muted); }
+  .cfg-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--stroke-soft); }
+  .rule { display: flex; align-items: center; gap: 6px; padding: 7px 8px; border: 1px solid var(--stroke); border-radius: 5px; margin-bottom: 6px; font-size: 10px; }
+  .rule .f { flex: 1; color: var(--text); }
+  .rule .kindname { color: var(--accent-ink); background: var(--accent-soft); padding: 2px 6px; border-radius: 3px; }
+  .rule .x { color: var(--faint); }
+  .add { font-size: 10px; color: var(--accent-ink); padding: 4px 0; }
+  .sel { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .handle { position: absolute; width: 5px; height: 5px; background: #fff; border: 1px solid var(--accent); }
+</style>
+</head>
+<body>
+<div class="canvas">
+  <div class="eyebrow">Facetivo · 面板编辑器</div>
+  <h1>不离开编辑器，把一张表调到可读</h1>
+
+  <div class="editor">
+    <div class="card side">
+      <div class="side-head">
+        <div class="src">
+          <span class="ico">DS</span>
+          <div><div class="name">shop-orders</div><div class="meta">已声明数据集 · 6 个字段</div></div>
+        </div>
+      </div>
+      <div class="fields">
+        <div class="input" style="margin: 0 0 6px"><span class="ph">搜索字段</span><span class="caret">⌄</span></div>
+        <div class="field-item"><span class="type">T</span>region</div>
+        <div class="field-item"><span class="type">T</span>channel</div>
+        <div class="field-item"><span class="type d">D</span>order_date</div>
+        <div class="field-item"><span class="type n">#</span>amount</div>
+        <div class="field-item"><span class="type n">#</span>margin</div>
+        <div class="field-item"><span class="type n">#</span>delta</div>
+      </div>
+    </div>
+
+    <div class="mid">
+      <div class="toolbar">
+        <div class="kinds">
+          <span class="kind"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 20V10M10 20V5M16 20v-7M22 20V8"/></svg></span>
+          <span class="kind"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 17l5-6 4 3 5-7 4 4"/></svg></span>
+          <span class="kind"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 16l5-6 4 3 5-6 4 3v10H3z"/></svg></span>
+          <span class="kind"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="8"/><path d="M12 4v8h8"/></svg></span>
+          <span class="kind on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M3 10h18M9 10v9M15 10v9"/></svg></span>
+        </div>
+        <span class="tag accent">预览</span>
+      </div>
+
+      <div class="canvas-box">
+      <div class="card sel preview-card" style="position: relative">
+        <div class="preview">
+          <div class="panel-title">
+            <span class="t">区域销售额</span>
+            <span class="m">4 行 · 12 ms</span>
+          </div>
+          <table class="tbl compact zebra">
+            <thead>
+              <tr><th>区域</th><th class="num">销售额</th><th class="num">毛利率</th><th class="num">同比</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>华东</td>
+                <td class="num bar-cell"><span class="bar" style="width: 78%"></span><span class="bar-val">¥1,284,568</span></td>
+                <td class="num">32.4%</td>
+                <td class="num up">▲ 8.2%</td>
+              </tr>
+              <tr>
+                <td>华南</td>
+                <td class="num bar-cell"><span class="bar" style="width: 58%"></span><span class="bar-val">¥956,721</span></td>
+                <td class="num">28.7%</td>
+                <td class="num down">▼ 1.4%</td>
+              </tr>
+              <tr>
+                <td>华北</td>
+                <td class="num bar-cell"><span class="bar" style="width: 38%"></span><span class="bar-val">¥628,410</span></td>
+                <td class="num">30.1%</td>
+                <td class="num up">▲ 3.6%</td>
+              </tr>
+              <tr>
+                <td>西南</td>
+                <td class="num bar-cell"><span class="bar" style="width: 29%"></span><span class="bar-val">¥482,117</span></td>
+                <td class="num">26.4%</td>
+                <td class="num empty">—</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="ghosts"><div class="ghost">另一个面板</div><div class="ghost">另一个面板</div></div>
+      </div>
+    </div>
+
+    <div class="card cfg">
+      <div class="tabs">
+        <span class="tab">图表</span>
+        <span class="tab">内容</span>
+        <span class="tab on">样式</span>
+      </div>
+      <div class="cfg-body">
+        <div class="group">
+          <div class="group-title">表格</div>
+          <div class="set"><span class="k">密度</span><span class="seg"><span class="on">紧凑</span><span>舒适</span></span></div>
+          <div class="set"><span class="k">斑马纹</span><span class="switch"></span></div>
+          <div class="set"><span class="k">边框</span><span class="seg"><span class="on">仅行</span><span>网格</span><span>无</span></span></div>
+          <div class="set"><span class="k">表头</span><span class="seg"><span class="on">浅底</span><span>无底</span></span></div>
+          <div class="set"><span class="k">空值</span><span class="seg"><span>留空</span><span class="on">—</span></span></div>
+          <div class="set"><span class="k">数字对齐</span><span class="seg"><span class="on">自动</span><span>左</span></span></div>
+        </div>
+
+        <div class="group">
+          <div class="group-title">条件格式</div>
+          <div class="rule">
+            <span class="f">销售额</span>
+            <span class="kindname">数据条</span>
+            <span class="tag accent" style="font-size: 9px">accent</span>
+            <span class="x">×</span>
+          </div>
+          <div class="rule">
+            <span class="f">同比</span>
+            <span class="kindname">图标集</span>
+            <span class="tag ok" style="font-size: 9px">▲ ▼</span>
+            <span class="x">×</span>
+          </div>
+          <div class="add">＋ 添加规则</div>
+        </div>
+
+      </div>
+      <div class="cfg-foot">
+        <span class="btn">放弃</span>
+        <span class="btn primary">应用</span>
+      </div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

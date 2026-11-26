@@ -29,6 +29,7 @@ import type {
   DatasetKind,
   DatasetPreview,
   DatasetAnswer,
+  PanelCompareAnswer,
   DatasetPayload,
   DatasourceGrant,
   Dialect,
@@ -566,6 +567,30 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({
         panel,
+        ...(conditions && conditions.length > 0 ? { conditions } : {}),
+        ...(groupId ? { groupId } : {}),
+      }),
+    }),
+
+  // The same panel over the board's period and the period before it. Year on year and period on
+  // period are computed by the server from the panel's own question.
+  comparePanel: (
+    panel: Record<string, unknown>,
+    compare: {
+      timeField: string
+      timeKey?: string
+      grain?: string
+      keys?: string[]
+      kinds: string[]
+    },
+    conditions?: unknown[],
+    groupId = '',
+  ) =>
+    request<PanelCompareAnswer>('/panels/compare', {
+      method: 'POST',
+      body: JSON.stringify({
+        panel,
+        compare,
         ...(conditions && conditions.length > 0 ? { conditions } : {}),
         ...(groupId ? { groupId } : {}),
       }),

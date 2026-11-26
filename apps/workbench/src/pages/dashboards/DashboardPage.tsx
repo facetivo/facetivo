@@ -11,11 +11,14 @@ import type {
   DashboardFilter,
   DashboardFilterRow,
   DashboardLink,
+  DashboardPalette,
   DashboardPanel,
+  DashboardTheme,
   DatasetShape,
   FilterOp,
 } from '@console/types'
 import ChartCard from '../../chart-spec/ChartCard'
+import { BoardPalette } from '../../chart-spec/palette'
 import { ChevronDownIcon, CloseIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { pickText } from '../../chart-spec/text'
 import { useSpace } from '../../state/space'
@@ -26,7 +29,9 @@ import { dashboardDrafts } from '../../state/dashboardDraft'
 import { DashboardGrid } from './DashboardGrid'
 import DashboardsPanel from './DashboardsPanel'
 import {
+  DEFAULT_RULES,
   GRID,
+  addressWithDefaults,
   asChartPanel,
   defaultsOf,
   filterRowsOf,
@@ -80,6 +85,7 @@ interface Draft {
   panels: DashboardPanel[]
   filterRows: DashboardFilterRow[]
   links: DashboardLink[]
+  theme?: DashboardTheme
 }
 
 function fromBoard(dashboard: Dashboard): Draft {
@@ -89,7 +95,33 @@ function fromBoard(dashboard: Dashboard): Draft {
     panels: dashboard.body.panels,
     filterRows: filterRowsOf(dashboard.body),
     links: dashboard.body.links ?? [],
+    theme: dashboard.body.theme,
   }
+}
+
+/** The body as it is written: the theme only when one was chosen, so a plain board stays plain. */
+function bodyOf(draft: Draft) {
+  return {
+    grid: GRID,
+    panels: draft.panels,
+    filterRows: draft.filterRows,
+    links: draft.links,
+    ...(draft.theme?.palette && draft.theme.palette !== 'default' ? { theme: draft.theme } : {}),
+  }
+}
+
+const PALETTES: { value: DashboardPalette; key: MessageKey }[] = [
+  { value: 'default', key: 'dashboards.paletteDefault' },
+  { value: 'warm', key: 'dashboards.paletteWarm' },
+  { value: 'cool', key: 'dashboards.paletteCool' },
+  { value: 'mono', key: 'dashboards.paletteMono' },
+]
+
+const DEFAULT_TEXT: Record<(typeof DEFAULT_RULES)[number], MessageKey> = {
+  last7d: 'dashboards.defaultLast7',
+  last30d: 'dashboards.defaultLast30',
+  mtd: 'dashboards.defaultMtd',
+  today: 'dashboards.defaultToday',
 }
 
 function newID(): string {
@@ -171,12 +203,7 @@ export function DashboardPage() {
       const result = await api.updateDashboard(id, {
         name: next.name.trim(),
         description: next.description,
-        body: {
-          grid: GRID,
-          panels: next.panels,
-          filterRows: next.filterRows,
-          links: next.links,
-        },
+        body: bodyOf(next),
         expectedVersion: version.current,
       })
       version.current = result.dashboard.version
@@ -222,7 +249,7 @@ export function DashboardPage() {
   const applyJson = (text: string) => {
     if (!draft) return
     try {
-      const body = JSON.parse(text) as { panels?: unknown; filterRows?: unknown; links?: unknown }
+      const body = JSON.parse(text) as { panels?: unknown; filterRows?: unknown; links?: unknown; theme?: unknown }
       if (!body || !Array.isArray(body.panels)) {
         setJsonProblem(t('dashboards.jsonShape'))
         return
@@ -233,6 +260,7 @@ export function DashboardPage() {
         panels: body.panels as Draft['panels'],
         filterRows: (body.filterRows as Draft['filterRows']) ?? draft.filterRows,
         links: (body.links as Draft['links']) ?? draft.links,
+        theme: (body.theme as Draft['theme']) ?? draft.theme,
       })
     } catch (error) {
       setJsonProblem(error instanceof Error ? error.message : String(error))
@@ -240,6 +268,7 @@ export function DashboardPage() {
   }
 
   const filters = draft ? filtersOf(draft.filterRows) : []
+  const palette = draft?.theme?.palette ?? 'default'
   const rows = draft?.filterRows.length ?? 1
   const panels = draft?.panels ?? []
   const links = draft?.links ?? []
@@ -266,6 +295,18 @@ export function DashboardPage() {
     for (const one of drill) merged[one.id] = [one.value]
     return merged
   }, [params, filters, drill])
+
+  // A board opened without values in its address gets its defaults written there, as values: the
+  // link somebody copies a minute later is this period, not a rule that means a different week to
+  // whoever opens it next week.
+  const defaultsPrint = JSON.stringify(filters.map((one) => [one.id, one.kind, one.default ?? null]))
+  useEffect(() => {
+    if (!draft) return
+    const next = addressWithDefaults(params, filters)
+    if (next) setParams(next, { replace: true })
+    // Only when the board or its defaults change: a reader clearing a value is not undone here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dashboard?.id, defaultsPrint, Boolean(draft)])
 
   // What a filter can offer, and what an enum filter can list, both come from the declarations the
   // panels ask through. A statement has no declaration, so a dashboard of statements offers no columns
@@ -471,7 +512,7 @@ export function DashboardPage() {
   // Opening the dialog writes the body out once, so the box is never a stale copy of the draft.
   useEffect(() => {
     if (!jsonOpen || !draft) return
-    setJson(JSON.stringify({ grid: GRID, panels: draft.panels, filterRows: draft.filterRows, links: draft.links }, null, 2))
+    setJson(JSON.stringify(bodyOf(draft), null, 2))
     setJsonProblem('')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jsonOpen])
@@ -566,6 +607,43 @@ export function DashboardPage() {
     setParams(writeFilters(kept, rest), { replace: true })
     // A filter that is gone takes its wiring with it, or a click would set nothing and say so.
     commit({ ...draft, filterRows, links: draft.links.filter((one) => one.to.filter !== id) })
+  }
+
+  // What a filter opens with, said as the default itself: a rule by its name, a value by the value.
+  const defaultText = (filter: DashboardFilter) => {
+    const rule = filter.default
+    if (!rule || (Array.isArray(rule) && rule.length === 0)) return t('dashboards.filterDefault')
+    if (typeof rule === 'string' && (DEFAULT_RULES as readonly string[]).includes(rule)) {
+      return t(DEFAULT_TEXT[rule as (typeof DEFAULT_RULES)[number]])
+    }
+    if (Array.isArray(rule)) {
+      return filter.kind === 'date' ? `${rule[0] ?? ''} – ${rule[1] ?? ''}` : rule.join(', ')
+    }
+    return rule
+  }
+  const defaultFromHeld = (filter: DashboardFilter, held: string[]): string | string[] => {
+    if (filter.kind === 'date' || filter.kind === 'enum') return held
+    return held[0] ?? ''
+  }
+  const isCurrentDefault = (filter: DashboardFilter, held: string[]) =>
+    JSON.stringify(filter.default ?? null) === JSON.stringify(defaultFromHeld(filter, held))
+  const setDefault = (filter: DashboardFilter, value: string | string[] | undefined) => {
+    if (!draft) return
+    const filterRows = draft.filterRows.map((row) => ({
+      filters: row.filters.map((one) => {
+        if (one.id !== filter.id) return one
+        const next = { ...one }
+        if (value === undefined || (Array.isArray(value) && value.length === 0) || value === '') delete next.default
+        else next.default = value
+        return next
+      }),
+    }))
+    // A rule chosen now is what the board shows now: the address takes the period it resolves to.
+    if (value !== undefined) {
+      const resolved = defaultsOf([{ ...filter, default: value }])[filter.id]
+      if (resolved) setParams(writeFilters({ ...values, [filter.id]: resolved }, filtersOf(filterRows)), { replace: true })
+    }
+    commit({ ...draft, filterRows })
   }
 
   const panelNode = (
@@ -805,6 +883,42 @@ export function DashboardPage() {
                     }))}
                   />
                 ) : null}
+                {/* What the board opens with. The trigger is the default itself once there is one;
+                    a rule is resolved on every open, a value is kept as it was chosen. */}
+                <Menu
+                  label={t('dashboards.filterDefault')}
+                  panelWidth={180}
+                  panelClassName="wb-filter-menu"
+                  trigger={
+                    <span className="wb-filter-trigger wb-filter-default" data-set={filter.default ? '' : undefined}>
+                      <span className="wb-filter-name">{defaultText(filter)}</span>
+                      <ChevronDownIcon size={11} />
+                    </span>
+                  }
+                  items={[
+                    ...(filter.kind === 'date'
+                      ? DEFAULT_RULES.map((rule) => ({
+                          label: t(DEFAULT_TEXT[rule]),
+                          checked: filter.default === rule,
+                          onSelect: () => setDefault(filter, rule),
+                        }))
+                      : []),
+                    ...(held.some((one) => one !== '')
+                      ? [
+                          {
+                            label: t('dashboards.defaultCurrent'),
+                            checked: isCurrentDefault(filter, held),
+                            onSelect: () => setDefault(filter, defaultFromHeld(filter, held)),
+                          },
+                        ]
+                      : []),
+                    {
+                      label: t('dashboards.defaultNone'),
+                      checked: !filter.default,
+                      onSelect: () => setDefault(filter, undefined),
+                    },
+                  ]}
+                />
               </div>
               <div className="wb-dashboard-filter-value-row">
                 {filter.kind === 'date' ? (
@@ -973,23 +1087,31 @@ export function DashboardPage() {
       {panels.length === 0 ? (
         <p className="wb-dashboard-empty">{t('dashboards.emptyBoardHint')}</p>
       ) : (
-        <DashboardGrid
-          panels={panels}
-          grid={dashboard.body.grid ?? GRID}
-          editable
-          onPlace={place}
-          onOpen={openPanel}
-          onRemove={drop}
-          renderPanel={(panel, report) => (
-            <ChartCard
-              panel={asChartPanel(panel)}
-              filters={panelFilters(panel, [...filters, ...drillFilters], values)}
-              onPick={(label) => pick(panel, label)}
-              onChrome={report}
-              bare
+        // The board's palette is set on the board, so every chart on it reads the same colours and
+        // nothing outside it changes.
+        <div className="wb-dashboard-board" data-palette={palette}>
+          <BoardPalette.Provider value={palette}>
+            <DashboardGrid
+              panels={panels}
+              grid={dashboard.body.grid ?? GRID}
+              editable
+              onPlace={place}
+              onOpen={openPanel}
+              onRemove={drop}
+              renderPanel={(panel, report) => (
+                <ChartCard
+                  panel={asChartPanel(panel)}
+                  filters={panelFilters(panel, [...filters, ...drillFilters], values)}
+                  onPick={(label) => pick(panel, label)}
+                  onChrome={report}
+                  // The card's header already names the panel; a lone figure under it would repeat it.
+                  captionless={Boolean(pickText(panel.title, locale, panel.defaultLocale))}
+                  bare
+                />
+              )}
             />
-          )}
-        />
+          </BoardPalette.Provider>
+        </div>
       )}
 
       {/* Somebody else saved. A page that adopted it would throw away whatever this tab is holding,
@@ -1042,7 +1164,6 @@ export function DashboardPage() {
           setJsonProblem('')
         }}
         title={t('dashboards.settings')}
-        description={t('dashboards.settingsHint')}
         footer={
           <Button variant="primary" onClick={() => setSettings(false)}>
             {t('dashboards.apply')}
@@ -1057,12 +1178,38 @@ export function DashboardPage() {
               onChange={(event) => commit({ ...draft, name: event.target.value })}
             />
           </Field>
-          <Field label={t('dashboards.description')} hint={t('dashboards.descriptionHint')}>
+          <Field label={t('dashboards.description')}>
             <Input
               value={draft.description}
               maxLength={500}
               onChange={(event) => commit({ ...draft, description: event.target.value })}
             />
+          </Field>
+          <Field label={t('dashboards.palette')}>
+            {/* Four swatches each: the colours are the choice. */}
+            <div className="wb-palettes" role="radiogroup" aria-label={t('dashboards.palette')}>
+              {PALETTES.map((one) => (
+                <button
+                  key={one.value}
+                  type="button"
+                  role="radio"
+                  className="wb-palette"
+                  data-palette={one.value}
+                  aria-checked={palette === one.value}
+                  data-on={palette === one.value ? '' : undefined}
+                  onClick={() =>
+                    commit({ ...draft, theme: one.value === 'default' ? undefined : { palette: one.value } })
+                  }
+                >
+                  <span className="wb-palette-swatches" aria-hidden="true">
+                    {[1, 2, 3, 4].map((at) => (
+                      <i key={at} style={{ background: `rgb(var(--chart-series-${at}))` }} />
+                    ))}
+                  </span>
+                  {t(one.key)}
+                </button>
+              ))}
+            </div>
           </Field>
         </div>
       </Modal>
@@ -1093,11 +1240,7 @@ export function DashboardPage() {
                   onClick={() => {
                     const blob = new Blob(
                       [
-                        JSON.stringify(
-                          { grid: GRID, panels: draft.panels, filterRows: draft.filterRows, links: draft.links },
-                          null,
-                          2,
-                        ),
+                        JSON.stringify(bodyOf(draft), null, 2),
                       ],
                       { type: 'application/json' },
                     )

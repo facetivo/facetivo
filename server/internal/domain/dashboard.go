@@ -38,7 +38,21 @@ type DashboardBody struct {
 	// Filters is the flat list dashboards were saved with before lines existed. It is read once and
 	// folded into one line, then never written.
 	Filters []DashboardFilter `json:"filters,omitempty"`
+	// Theme is how the board colours its series: a named palette, nothing else. It is a page's
+	// decision rather than a panel's, because two cards that disagree about what blue means are two
+	// pages pretending to be one. Absent is the platform's own palette.
+	Theme *DashboardTheme `json:"theme,omitempty"`
 }
+
+// DashboardTheme is the palette a board draws its series in. Light and dark are not part of it:
+// those are the reader's, and a board that overrode them would be unreadable to half its readers.
+type DashboardTheme struct {
+	Palette string `json:"palette,omitempty"`
+}
+
+// DashboardPalettes are the palettes a board may name. Each is defined once, in the workbench's
+// stylesheet, for both the light and the dark page.
+var DashboardPalettes = map[string]bool{"default": true, "warm": true, "cool": true, "mono": true}
 
 // DashboardLink is one click, wired: a value picked out of a panel sets a filter on the dashboard.
 //

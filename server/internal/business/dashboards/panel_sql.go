@@ -106,6 +106,9 @@ func whereAndHaving(panel domain.DashboardPanel, given []panelCondition,
 	decl *domain.Dataset, computed map[string]bool,
 ) ([]string, []string) {
 	var where, having []string
+	// Keyed by the column and the comparison, not by the column alone: a span is two bounds on one
+	// column (`>= from` and `< to`), and keying by the column dropped the upper bound of every date
+	// filter. The panel's own condition still wins over a board's condition of the same kind.
 	seen := map[string]bool{}
 	// The panel's own conditions come first: a board's filter narrows a panel, it does not overrule it.
 	all := make([]panelCondition, 0, len(panel.Filters)+len(given))
@@ -115,10 +118,11 @@ func whereAndHaving(panel domain.DashboardPanel, given []panelCondition,
 	all = append(all, given...)
 	for _, one := range all {
 		field := strings.TrimSpace(one.Field)
-		if field == "" || len(one.Values) == 0 || seen[field] {
+		key := field + "\x00" + one.Op
+		if field == "" || len(one.Values) == 0 || seen[key] {
 			continue
 		}
-		seen[field] = true
+		seen[key] = true
 		op := one.Op
 		// A span that moves is its own lower bound: "the last seven days" is `created_at >= now-7d`,
 		// and the dialect writes the right-hand side as an interval from now.
