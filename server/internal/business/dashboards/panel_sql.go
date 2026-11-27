@@ -106,9 +106,6 @@ func whereAndHaving(panel domain.DashboardPanel, given []panelCondition,
 	decl *domain.Dataset, computed map[string]bool,
 ) ([]string, []string) {
 	var where, having []string
-	// Keyed by the column and the comparison, not by the column alone: a span is two bounds on one
-	// column (`>= from` and `< to`), and keying by the column dropped the upper bound of every date
-	// filter. The panel's own condition still wins over a board's condition of the same kind.
 	seen := map[string]bool{}
 	// The panel's own conditions come first: a board's filter narrows a panel, it does not overrule it.
 	all := make([]panelCondition, 0, len(panel.Filters)+len(given))
