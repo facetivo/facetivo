@@ -93,6 +93,7 @@ export function DashboardGrid({
     <div
       ref={gridRef}
       className="wb-dashboard-grid"
+      data-editable={editable || undefined}
       data-dragging={drag ? drag.mode : undefined}
       style={{
         gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))`,
@@ -123,7 +124,8 @@ export function DashboardGrid({
             >
               {/* The name is text, not a button: the whole strip is the handle a card is dragged
                   by, and a button inside it turns every drag into a click on release. */}
-              <span className="wb-dashboard-card-title">{title}</span>
+              <span className="wb-dashboard-card-title" title={title}>{title}</span>
+              {editable ? <span className="wb-dashboard-card-placement" aria-hidden="true">{shown.w} × {shown.h}</span> : null}
               {/* What the answer cost and what can be done with it, on the header's own line and
                   only while the card is looked at. A dashboard of six cards with six control strips is
                   a wall of chrome; the numbers are there when a finger is on one. */}

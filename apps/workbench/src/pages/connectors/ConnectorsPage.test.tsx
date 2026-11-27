@@ -185,6 +185,7 @@ it('local Headers validation and API field errors preserve drafts and identify t
   const user = userEvent.setup()
   mount()
   await nameField()
+  await user.click(screen.getByText('Headers (optional)', { selector: 'summary > span' }))
   const headers = screen.getByRole('textbox', { name: 'Headers (optional)' })
   await user.type(headers, 'invalid JSON')
   await user.click(screen.getByRole('button', { name: 'Save' }))
@@ -199,6 +200,29 @@ it('local Headers validation and API field errors preserve drafts and identify t
   expect(await screen.findByText('Name rejected')).toBeVisible()
   expect(screen.getByRole('textbox', { name: 'Connector name' })).toHaveAttribute('aria-invalid', 'true')
   expect(screen.getByRole('textbox', { name: 'Connector name' })).toHaveValue('Original')
+})
+
+it('preserves access drafts when collapsed and keeps the core connection fields visible', async () => {
+  const user = userEvent.setup()
+  const bot: Connector = { ...connector, kind: 'wecom', im: {
+    botId: 'bot', agentId: 'selected', allowedUsers: ['user'], allowedChats: [], mentionName: '', secretHint: '',
+  } }
+  vi.mocked(api.listConnectors).mockResolvedValue({ items: [bot, other] })
+  mount()
+  await nameField()
+  expect(screen.getByLabelText('WeCom Bot ID')).toBeVisible()
+  const access = screen.getByText('Allowed WeCom user IDs', { selector: 'summary > span' })
+  expect(access.closest('details')).not.toHaveAttribute('open')
+  await user.click(access)
+  const users = screen.getByRole('textbox', { name: 'Allowed WeCom user IDs' })
+  await user.clear(users)
+  await user.type(users, 'new-user')
+  await user.click(access)
+  expect(users).not.toBeVisible()
+  await user.click(access)
+  expect(screen.getByRole('textbox', { name: 'Allowed WeCom user IDs' })).toHaveValue('new-user')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(api.updateConnector).toHaveBeenCalledWith('c1', expect.objectContaining({ im: expect.objectContaining({ allowedUsers: ['new-user'] }) })))
 })
 
 it('Agent options use server-side search and pagination without losing selected entries across pages', async () => {

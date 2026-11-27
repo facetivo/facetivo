@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useToast } from '@console/state/toast'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -8,12 +8,12 @@ import { useAuth } from '@console/state/auth'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
 import { Button } from '@console/components/ui'
-import { NotePenIcon, PlusIcon } from '@console/components/icons'
+import { CodeIcon, NotePenIcon, PlusIcon } from '@console/components/icons'
 import DocumentsPanel from '../../components/documents/DocumentsPanel'
 import DocumentEditor from '../../components/documents/DocumentEditor'
 import { nextPage, useLoaded } from '../../paging'
 import { spaceHref, spaceKeyOf, useSpace } from '../../state/space'
-import { useHeadSlot, usePaneOpen, WorkPane } from '../shell/Pane'
+import { ResourceLanding, useHeadSlot, usePaneOpen, WorkPane } from '../shell/Pane'
 
 const PAGE_SIZE = 20
 
@@ -21,7 +21,7 @@ const PAGE_SIZE = 20
 // title row it shares with the page — so the section owns its queries, its navigations and its two
 // surfaces; the shell only lends the sidebar and the measurements.
 export function DocsPage() {
-  const { t, errorText } = useI18n()
+  const { t, relative, errorText } = useI18n()
   const { push } = useToast()
   const [creating, setCreating] = useState(false)
   const creatingNow = useRef(false)
@@ -58,6 +58,7 @@ export function DocsPage() {
   }, [actual, id, navigate, space.key, space.groups, user?.id])
 
   const items = useLoaded(documentsQuery.data)
+  const recent = useMemo(() => [...items].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)).slice(0, 8), [items])
   const containsActive = (root: string) => {
     const seen = new Set<string>()
     let current = id
@@ -127,6 +128,7 @@ export function DocsPage() {
 
   return (
     <WorkPane
+      className="wb-doc-workspace"
       label={t('docs.title')}
       listHref={space.href('/doc')}
       open={open}
@@ -163,21 +165,26 @@ export function DocsPage() {
       {id ? (
         <DocumentEditor key={id} id={id} headSlot={head.node} onSaved={() => undefined} />
       ) : (
-        <div className="ag-empty-main">
-          <span className="ag-empty-glyph">
-            <NotePenIcon size={26} />
-          </span>
-          <h1 className="ag-empty-title">{t('docs.landingTitle')}</h1>
-          <p className="ag-empty-text">{t('docs.landingText')}</p>
-          <Button
-            variant="primary"
-            loading={creating}
-            icon={<PlusIcon size={14} />}
-            onClick={() => void createDocument(null, 'markdown')}
-          >
+        <ResourceLanding title={t('docs.recentLoaded')} action={
+          <Button variant="primary" loading={creating} icon={<PlusIcon size={14} />} onClick={() => void createDocument(null, 'markdown')}>
             {t('docs.new')}
           </Button>
-        </div>
+        }>
+          {documentsQuery.isPending ? <p role="status">{t('docs.loading')}</p> : null}
+          {documentsQuery.isError ? <p role="alert">{errorText(documentsQuery.error)} <Button onClick={() => void documentsQuery.refetch()}>{t('docs.reload')}</Button></p> : null}
+          {!documentsQuery.isPending && !documentsQuery.isError && !recent.length ? <p>{t('docs.empty')}</p> : null}
+          <ul className="wb-document-recent">
+            {recent.map((node) => <li key={node.id}>
+              <button type="button" onClick={() => openDocument(node.id)}>
+                {node.format === 'html' ? <CodeIcon size={16} /> : <NotePenIcon size={16} />}
+                <span className="wb-document-recent-title">{node.title || t('docs.untitled')}</span>
+                <span className="wb-document-recent-slug">#{node.slug}</span>
+                <time dateTime={node.updatedAt}>{relative(node.updatedAt)}</time>
+              </button>
+            </li>)}
+          </ul>
+          {documentsQuery.hasNextPage ? <Button variant="secondary" loading={documentsQuery.isFetchingNextPage} onClick={() => void documentsQuery.fetchNextPage()}>{t('common.loadMore')}</Button> : null}
+        </ResourceLanding>
       )}
     </WorkPane>
   )

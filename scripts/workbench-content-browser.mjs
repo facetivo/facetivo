@@ -1,0 +1,562 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { access, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { chromium, request } from '@playwright/test'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const previewUrl = new URL(process.env.WORKBENCH_PREVIEW || 'http://127.0.0.1:5174')
+assert.equal(previewUrl.hostname, '127.0.0.1', 'Only a local preview on 127.0.0.1 is allowed')
+const preview = previewUrl.origin
+const api = `${preview}/api`
+const username = process.env.WORKBENCH_SMOKE_USER
+const password = process.env.WORKBENCH_SMOKE_PASSWORD
+const home = process.env.WORKBENCH_SMOKE_HOME
+assert.ok(username, 'WORKBENCH_SMOKE_USER is required')
+assert.ok(password, 'WORKBENCH_SMOKE_PASSWORD is required')
+assert.ok(home, 'WORKBENCH_SMOKE_HOME is required')
+const prefix = username.replace(/-owner$/, '')
+const results = [], runtime = [], responses = [], prohibited = [], screenshots = [], measurements = []
+await access(path.join(root, 'scripts'))
+await access(path.join(root, '.workbuddy'))
+const browser = await chromium.launch({ executablePath: process.env.WORKBENCH_CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true })
+const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'en-US', colorScheme: 'light', permissions: ['clipboard-read', 'clipboard-write'] })
+await context.addInitScript(() => {
+  localStorage.setItem('facetivo.locale', 'en')
+  if (!localStorage.getItem('facetivo.theme')) localStorage.setItem('facetivo.theme', 'light')
+  for (const key of ['docs', 'agents', 'presets']) localStorage.setItem(`wb.pane.${key}`, '1')
+})
+await context.route('**/*', async route => {
+  const req = route.request(), url = new URL(req.url())
+  if (url.hostname !== '127.0.0.1' && !['data:', 'blob:'].includes(url.protocol)) {
+    prohibited.push({ kind: 'external', url: url.origin + url.pathname })
+    await route.abort('blockedbyclient')
+    return
+  }
+  if (req.method() === 'POST' && /\/(turns|chat|complete|completions|generate)(\/|$)/.test(url.pathname)) {
+    prohibited.push({ kind: 'AI', url: url.pathname })
+    await route.abort('blockedbyclient')
+    return
+  }
+  await route.continue()
+})
+const page = await context.newPage()
+page.setDefaultTimeout(10000)
+page.on('pageerror', error => runtime.push({ type: 'pageerror', message: error.message, stack: error.stack }))
+page.on('console', message => {
+  if (message.type() === 'error') runtime.push({ type: 'console', message: message.text(), ...message.location() })
+})
+page.on('response', response => {
+  if (response.url().includes('/api/')) responses.push({ url: response.url(), status: response.status(), method: response.request().method(), route: page.url().replace(preview, '') })
+})
+page.on('dialog', dialog => dialog.accept())
+
+function check(name, valid, detail) {
+  results.push({ name, passed: Boolean(valid), ...(detail === undefined ? {} : { detail }) })
+  console.log(`${valid ? 'PASS' : 'FAIL'} ${name}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`)
+}
+async function test(name, action) {
+  try { await action() } catch (error) {
+    check(name, false, error.message.replace(/\u001b\[[0-9;]*m/g, '').split('\n').slice(0, 6).join(' '))
+    console.log('Diagnostics ' + JSON.stringify(await page.locator('.wb-main-head, [role="dialog"], .field-error').evaluateAll(nodes => nodes.map(node => ({ cls: node.className, text: node.textContent?.slice(0, 400), hidden: node.hidden }))).catch(() => [])))
+  }
+}
+async function get(endpoint, query = {}) {
+  const response = await context.request.get(`${api}${endpoint}?${new URLSearchParams(query)}`, { maxRedirects: 0 })
+  assert.equal(response.status(), 200, `GET ${endpoint} returned status ${response.status()}`)
+  return response.json()
+}
+async function patch(endpoint, data, method = 'PATCH') {
+  const response = await context.request.fetch(api + endpoint, { method, data, maxRedirects: 0 })
+  assert.equal(response.status(), 200, `${method} ${endpoint} returned status ${response.status()} ${response.status() === 200 ? '' : await response.text()}`)
+  return response.json()
+}
+async function go(route) {
+  await page.goto(preview + `/s/${home}` + route, { waitUntil: 'domcontentloaded' })
+  await page.locator('.wb-global-head').waitFor()
+}
+async function ready(selector) { await page.locator(selector).first().waitFor({ state: 'visible' }) }
+async function shot(name) {
+  const target = path.join(root, '.workbuddy', `content-after-${name}.png`)
+  await page.screenshot({ path: target, fullPage: true })
+  screenshots.push(target)
+  console.log(`Screenshot ${target}`)
+}
+async function geometry(label, rows) {
+  const value = await page.evaluate(({ label, rows }) => {
+    const box = node => {
+      if (!node) return null
+      const r = node.getBoundingClientRect(), s = getComputedStyle(node)
+      return { x: r.x, y: r.y, width: r.width, height: r.height, padding: s.padding, fontSize: s.fontSize, lineHeight: s.lineHeight, display: s.display }
+    }
+    const rect = selector => box(document.querySelector(selector))
+    const nodes = [...document.querySelectorAll(rows || '.wb-pane .wb-row')]
+    const visible = nodes.filter(node => {
+      const r = node.getBoundingClientRect()
+      const scroller = node.closest('.wb-dataset-inspector-scroll, .wb-dataset-directory-scroll, .wb-pane-scroll, .wb-tree, .access-list')
+      const clip = scroller?.getBoundingClientRect()
+      return !node.closest('[inert], [hidden]') && r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= innerWidth + 1 && r.top >= (clip?.top ?? 0) - 1 && r.bottom <= Math.min(clip?.bottom ?? innerHeight, innerHeight) + 1
+    })
+    return { label, viewport: innerWidth, pageWidth: document.documentElement.scrollWidth, header: rect('.wb-main-head'), pane: rect('.wb-pane'), directory: rect('.wb-dataset-directory'), inspector: rect('.wb-dataset-inspector'), landing: rect('.wb-resource-landing-head'), firstRow: box(nodes[0]), fieldRow: rect('.wb-dataset-fields-table tbody tr'), dashboardActions: rect('.wb-dashboard-actions'), loadedRows: nodes.length, readableRows: visible.length, accountCount: document.querySelectorAll('.wb-global-head [aria-label="Account menu"]').length, dialogs: document.querySelectorAll('[role="dialog"]').length }
+  }, { label, rows })
+  measurements.push(value)
+  check(`${label} has no page-level horizontal overflow`, value.pageWidth <= value.viewport + 1, value)
+  const wrappingHeader = value.viewport < 768 && /^(docs|dashboards) /.test(label)
+  check(`${label} content header stays within its responsive height budget`, value.header && (wrappingHeader ? value.header.height >= 48 && value.header.height <= 100 : Math.abs(value.header.height - 48) < 0.1), value.header)
+  check(`${label} keeps a single global account entry`, value.accountCount === 1)
+  if (value.dashboardActions && value.header) {
+    const actions = value.dashboardActions, head = value.header
+    check(`${label} header actions stay within the header and clear of the body`, actions.y >= head.y && actions.y + actions.height <= head.y + head.height + 1 && actions.x >= head.x && actions.x + actions.width <= head.x + head.width + 1, { head, actions })
+  }
+  return value
+}
+async function filterDatasets(value) {
+  const response = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname === '/api/datasets' && url.searchParams.get('q') === value && response.status() === 200
+  })
+  await page.locator('.wb-dataset-directory input').first().fill(value)
+  const answer = await (await response).json()
+  await page.waitForFunction(count => document.querySelectorAll('.wb-dataset-entry').length === count, answer.items.length)
+  return answer.items
+}
+async function changeTheme(theme) {
+  await page.getByRole('button', { name: 'Account menu', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Account preferences' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Appearance', { exact: true }).selectOption(theme)
+  await dialog.getByRole('button', { name: 'Close', exact: true }).first().click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await page.locator('html').getAttribute('data-theme'), theme)
+}
+async function resizePane(title, draft) {
+  const handle = page.locator('.wb-pane-resize')
+  await handle.waitFor()
+  const initial = Number(await handle.getAttribute('aria-valuenow'))
+  await handle.focus()
+  await page.keyboard.press('ArrowRight')
+  await page.waitForFunction(value => Number(document.querySelector('.wb-pane-resize')?.getAttribute('aria-valuenow')) === value, initial + 16)
+  check('Keyboard resizing preserves the draft and directory handle focus', await title.inputValue() === draft && await handle.evaluate(node => node === document.activeElement))
+  const before = await handle.boundingBox()
+  await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(before.x + before.width / 2 + 48, before.y + before.height / 2, { steps: 8 })
+  await page.mouse.up()
+  await page.waitForFunction(value => Number(document.querySelector('.wb-pane-resize')?.getAttribute('aria-valuenow')) > value, initial + 16)
+  const changed = Number(await handle.getAttribute('aria-valuenow'))
+  check('Dragging changes the directory width and preserves the draft', changed >= initial + 48 && await title.inputValue() === draft, { initial, changed })
+  await handle.focus(); await page.keyboard.press('Home')
+  await page.waitForFunction(() => document.querySelector('.wb-pane-resize')?.getAttribute('aria-valuenow') === '220')
+  check('Home sets the minimum directory width without losing the draft', await title.inputValue() === draft)
+  await page.keyboard.press('End')
+  await page.waitForFunction(() => document.querySelector('.wb-pane-resize')?.getAttribute('aria-valuenow') === document.querySelector('.wb-pane-resize')?.getAttribute('aria-valuemax'))
+  check('End sets the maximum directory width without losing the draft', await title.inputValue() === draft)
+  await page.keyboard.press('Home')
+  for (let index = 0; index < 4; index++) await page.keyboard.press('ArrowRight')
+}
+
+let fixture
+async function prepare() {
+  await page.goto(`${preview}/login?returnTo=${encodeURIComponent(`/s/${home}/datasets`)}`)
+  await page.locator('#identifier').fill(username)
+  await page.locator('#password').fill(password)
+  const logged = page.waitForResponse(response => response.url().endsWith('/auth/login') && response.request().method() === 'POST')
+  await page.locator('button[type=submit]').click()
+  assert.equal((await logged).status(), 200, 'Browser login failed')
+  await page.waitForURL(`**/s/${home}/datasets`)
+  check('Local fixture account logs in through the browser', true)
+  assert.match(username, /^[a-z0-9-]+$/)
+  const databaseOwner = execFileSync('docker', ['exec', 'facetivo-db-1', 'psql', '-U', 'facetivo', '-d', 'facetivo_opt_1125', '-X', '-v', 'ON_ERROR_STOP=1', '-Atc', `SELECT id FROM users WHERE username='${username}' AND deleted_at IS NULL`], { encoding: 'utf8' }).trim()
+  assert.equal((await get('/auth/me')).user.id, databaseOwner, 'The API account must belong to the isolated verification database; stop all writes on mismatch')
+  check('API account matches the isolated verification database before writes', true)
+  const [docs, presets, dashboards, agents] = await Promise.all([
+    get('/documents', { group: home, pageSize: '100' }),
+    get('/presets', { home, q: prefix, pageSize: '100' }),
+    get('/dashboards', { group: home, q: prefix, pageSize: '100' }),
+    get('/agents', { home, q: prefix, pageSize: '100' }),
+  ])
+  const document = docs.items.find(one => one.title.includes('Document A'))
+  const preset = presets.items.find(one => one.key === `${prefix}-same`)
+  const dashboard = dashboards.items.find(one => one.name === `${prefix} Dashboard A`)
+  const agent = agents.items.find(one => one.access === 'owner')
+  assert.ok(document && preset && dashboard && agent, 'Required acceptance fixtures are missing')
+  assert.ok(document.title.startsWith(prefix) && document.groupId === home, 'The document must belong to the verification space')
+  const sections = ['Workspace', 'Directory', 'Field definitions', 'Measures', 'Reading', 'Editing', 'Review checklist', 'Next steps']
+  const body = `# ${document.title}\n\n` + sections.map((title, index) => `## ${index + 1}. ${title}\n\nThis verification document contains real saved Markdown. The content area should keep headings, paragraphs and lists readable beside its resource directory.\n\n- Review the loaded resource list.\n- Preserve unsaved edits while changing local views.\n- Use keyboard controls without sending any AI request.\n`).join('\n')
+  await patch(`/documents/${document.id}`, { body, expectedVersion: document.version })
+  check('Verification document saves eight Markdown sections through the API', true, { id: document.id, sections: sections.length })
+  let datasets = await get('/datasets', { home, q: `${prefix}-content-rich`, pageSize: '100' })
+  if (!datasets.items.length) {
+    assert.ok(process.env.WORKBENCH_ADMIN_PASSWORD, 'WORKBENCH_ADMIN_PASSWORD is required to create the rich dataset using the local admin fixture')
+    const admin = await request.newContext()
+    try {
+      const auth = await admin.post(`${api}/auth/login`, { data: { identifier: process.env.WORKBENCH_ADMIN_USER || 'admin', password: process.env.WORKBENCH_ADMIN_PASSWORD }, maxRedirects: 0 })
+      assert.equal(auth.status(), 200, 'Local admin login failed')
+      const names = ['record_id', 'region', 'category', 'status', 'revenue', 'quantity', 'cost', 'period']
+      const columns = names.map((name, position) => ({ name, nativeType: position >= 4 && position <= 6 ? 'DOUBLE' : 'TEXT', dataType: position >= 4 && position <= 6 ? 'number' : 'text', expression: '', temporal: false, filterable: true, dimension: true, aggregatable: position >= 4 && position <= 6, format: {}, labels: { en: name.replaceAll('_', ' '), zh: `验证字段 ${position + 1}` }, description: { en: `Verification field ${name}: a saved semantic definition used to review inline disclosure and readable column density.`, zh: `字段 ${name} 的真实验证描述。` }, tags: ['verification'], position }))
+      const measures = [{ name: 'total_revenue', expression: 'SUM(revenue)', description: { en: 'Sum of recorded revenue in the local verification table.' }, labels: { en: 'Total revenue' }, tags: ['verification'], position: 0 }, { name: 'total_quantity', expression: 'SUM(quantity)', description: { en: 'Sum of local verification quantities.' }, labels: { en: 'Total quantity' }, tags: ['verification'], position: 1 }]
+      const created = await admin.post(`${api}/datasets`, { data: { slug: `${prefix}-content-rich`, name: `${prefix}-content-rich Dataset`, kind: 'table', dataSourceId: '', groupId: home, description: 'Local browser verification dataset; eight saved fields and two saved measures.', defaultLocale: 'en', enabled: true, restricted: false, columns, measures, rows: Array.from({ length: 8 }, (_, at) => [`R${at + 1}`, ['North', 'East', 'West', 'South'][at % 4], at % 2 ? 'Services' : 'Products', at % 2 ? 'Open' : 'Reviewed', (at + 1) * 125, at + 2, (at + 1) * 60, `2026-${String(at + 1).padStart(2, '0')}`]) }, maxRedirects: 0 })
+      assert.equal(created.status(), 201, `Verification dataset creation failed: status ${created.status()} ${await created.text()}`)
+      check('Rich dataset is created only in the verification database', true)
+    } finally { await admin.dispose() }
+    datasets = await get('/datasets', { home, q: `${prefix}-content-rich`, pageSize: '100' })
+  }
+  const dataset = datasets.items[0]
+  assert.ok(dataset && dataset.groupId === home, 'The rich dataset must belong to the verification space')
+  const rich = await get(`/datasets/${dataset.id}`, { group: home })
+  assert.equal(rich.dataset.columns.length, 8)
+  assert.equal(rich.dataset.measures.length, 2)
+  check('API confirms eight fields and two measures without mocking the UI', true, { id: dataset.id })
+  const fullAgent = (await get(`/agents/${agent.id}`)).agent
+  assert.ok(fullAgent.groupId === home && (fullAgent.name.en || '').startsWith(prefix), 'Agent writes must be limited to the verification space')
+  const configuredAgent = (await patch(`/agents/${agent.id}`, {
+    ...Object.fromEntries(['name', 'description', 'defaultLocale', 'systemPrompt', 'icon', 'providerId', 'modelId', 'contextWindow', 'reasoningEffort', 'tools', 'asks', 'visibility'].map(key => [key, fullAgent[key]])),
+    starters: { en: ['Review the loaded dataset field definitions.', 'Prepare a document review checklist.'], zh: ['检查数据集字段定义。'] },
+    expectedVersion: fullAgent.version,
+  })).agent
+  check('Verification Agent saves starters without running a conversation', configuredAgent.starters.en.length === 2)
+  const storedBoard = (await get(`/dashboards/${dashboard.id}`)).dashboard
+  assert.ok(storedBoard.groupId === home && storedBoard.name.startsWith(prefix), 'Dashboard writes must be limited to the verification space')
+  const amount = { kind: 'call', fn: 'sum', args: [{ kind: 'column', name: 'revenue' }] }
+  const question = { select: [{ key: 'region', expr: { kind: 'column', name: 'region' } }, { key: 'sum_revenue', expr: amount }], group: [1] }
+  const panels = [
+    { id: 'contentbar', x: 0, y: 0, w: 6, h: 8, title: 'Recorded revenue by region', dataset: dataset.slug, question, filters: [{ field: 'region', op: 'contains', values: ['o'] }], viz: { kind: 'bar', x: 'region', y: 'sum_revenue' } },
+    { id: 'contenttable', x: 6, y: 0, w: 6, h: 8, title: 'Regional verification rows', dataset: dataset.slug, question, viz: { kind: 'table' } },
+    { id: 'contentnumber', x: 0, y: 8, w: 6, h: 5, title: 'Recorded revenue total', dataset: dataset.slug, question: { select: [{ key: 'sum_revenue', expr: amount }] }, viz: { kind: 'number' } },
+  ]
+  const localResponse = await context.request.post(`${api}/datasets/ask`, { data: { groupId: home, sql: `SELECT region, SUM(revenue) AS sum_revenue FROM "${dataset.slug}" GROUP BY region` }, maxRedirects: 0 })
+  const localAnswer = await localResponse.json()
+  check('Local table SQL returns four real groups without external access', localResponse.status() === 200 && localAnswer.rows?.length === 4, { status: localResponse.status(), rowCount: localAnswer.rows?.length, error: localAnswer.error })
+  const queryResponse = await context.request.post(`${api}/panels/ask`, { data: { groupId: home, panel: { dataset: dataset.slug, question } }, maxRedirects: 0 })
+  const answer = await queryResponse.json()
+  check('Local table dataset panel query executes successfully', queryResponse.status() === 200 && answer.rows?.length === 4,
+    { status: queryResponse.status(), ...(answer.error ? { error: answer.error, source: 'server/internal/business/dashboards/panel_sql.go:34' } : { rowCount: answer.rows.length }) })
+  const configuredBoard = (await patch(`/dashboards/${dashboard.id}`, {
+    name: storedBoard.name, description: 'Local saved verification dashboard: real table, bar and total cards.',
+    body: { grid: { columns: 12, rowHeight: 32, gap: 12 }, panels, filterRows: [{ filters: [{ id: 'contentregion', slot: { field: 'region' }, kind: 'text', op: 'contains', name: 'Region' }] }], links: [] }, expectedVersion: storedBoard.version,
+  }, 'PUT')).dashboard
+  check('Verification Dashboard saves three cards and filter conditions', configuredBoard.body.panels.length === 3)
+  fixture = { document, preset, dashboard: configuredBoard, agent: configuredAgent, dataset: rich.dataset }
+  console.log('Verification resources ' + JSON.stringify({ document: document.id, preset: preset.id, dashboard: dashboard.id, agent: agent.id, dataset: dataset.id }))
+}
+
+try {
+  await prepare()
+  await test('Global navigation and resource semantics are preserved', async () => {
+    check('Sidebar does not add an account entry', await page.locator('#wb-navigation [aria-label="Account menu"]').count() === 0)
+    check('Top navigation does not add a Platform entry', await page.locator('.wb-global-head a, .wb-global-head button').filter({ hasText: /\\bPlatform\\b/ }).count() === 0)
+    const routes = await page.locator('#wb-navigation a').evaluateAll(nodes => nodes.map(node => node.getAttribute('href')))
+    check('Primary resources keep their original routes within the same space', ['/doc', '/dashboard', '/datasets', '/agents', '/presets'].every(route => routes.includes(`/s/${home}${route}`)), routes)
+  })
+  await test('Desktop dataset directory and inline inspector', async () => {
+    await go('/datasets')
+    const listed = await filterDatasets(prefix)
+    check('Directory row count matches the API response', await page.locator('.wb-dataset-entry').count() === listed.length, { count: listed.length })
+    await geometry('datasets 1440 light', '.wb-dataset-entry')
+    await shot('datasets')
+    await page.locator('.wb-dataset-entry').filter({ hasText: fixture.dataset.name }).click()
+    await ready('.wb-dataset-fields-table')
+    check('Selecting a dataset opens an inline inspector rather than a modal', await page.locator('.wb-dataset-inspector').isVisible() && await page.getByRole('dialog').count() === 0 && await page.locator('.wb-dataset-directory').isVisible())
+    check('All eight saved fields are readable', await page.locator('.wb-dataset-field-name').count() === 8)
+    await shot('datasets-inspection-desktop')
+    await page.locator('.wb-dataset-field-toolbar input').fill('revenue')
+    await page.waitForFunction(() => document.querySelectorAll('.wb-dataset-field-name').length === 1)
+    check('Field search filters saved definitions', (await page.locator('.wb-dataset-field-name').innerText()).includes('revenue'))
+    await page.locator('.wb-dataset-field-name').click()
+    await ready('.wb-dataset-field-detail')
+    check('Expanded field shows its saved description', (await page.locator('.wb-dataset-field-detail').innerText()).includes('Verification field revenue'))
+    await page.locator('.wb-dataset-fields-table .wb-dataset-copy').click()
+    await page.waitForFunction(() => document.querySelector('.wb-dataset-fields-table .wb-dataset-copy')?.getAttribute('aria-label') === 'Copied')
+    check('Copying a field writes to the clipboard', await page.evaluate(() => navigator.clipboard.readText()) === 'revenue')
+    await page.locator('.wb-dataset-field-toolbar input').fill('')
+    await page.locator('.wb-dataset-inspector [role="tab"]').nth(1).click()
+    check('Measures tab shows both saved measures', await page.locator('.wb-dataset-field-name').count() === 2)
+    await page.locator('.wb-dataset-inspector [role="tab"]').nth(2).click()
+    await ready('.wb-dataset-about')
+    check('About tab shows the actual source and description', (await page.locator('.wb-dataset-about').innerText()).includes(fixture.dataset.description))
+    await page.locator('.wb-dataset-about summary').last().click()
+    check('Query constraints support progressive disclosure', await page.locator('.wb-dataset-about details').last().getAttribute('open') !== null)
+    await page.locator('.wb-dataset-identity .wb-dataset-copy').click()
+    check('Copying a dataset reference writes to the clipboard', await page.evaluate(() => navigator.clipboard.readText()) === fixture.dataset.slug)
+    const previous = page.locator('.wb-dataset-inspector-actions button').nth(0), next = page.locator('.wb-dataset-inspector-actions button').nth(1)
+    const oldUrl = page.url()
+    const direction = await next.isEnabled() ? next : previous
+    assert.ok(await direction.isEnabled(), 'Previous/next navigation requires multiple loaded datasets')
+    await direction.click()
+    await page.waitForURL(url => url.href !== oldUrl)
+    check('Previous/next navigation changes the route and preserves search', page.url() !== oldUrl && await page.locator('.wb-dataset-directory input').first().inputValue() === prefix)
+    await page.locator('.wb-dataset-inspector-actions button').nth(2).click()
+    await page.locator('.wb-dataset-inspector').waitFor({ state: 'hidden' })
+    check('Closing details preserves directory search', await page.locator('.wb-dataset-directory input').first().inputValue() === prefix)
+    const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/datasets' && response.status() === 200)
+    await page.locator('.wb-main-head').getByRole('button', { name: 'Retry', exact: true }).click()
+    await refreshed
+    check('Manual refresh requests the API', true)
+  })
+
+  await test('Document reading and editing workspace', async () => {
+    await go(`/doc/${fixture.document.id}`)
+    await ready('.wb-doc-reading-text h2')
+    check('Read mode renders all eight saved Markdown sections', await page.locator('.wb-doc-reading-text h2').count() === 8)
+    await geometry('docs 1440 light', '.doc-tree .wb-row')
+    await shot('docs')
+    await page.locator('.wb-document-views').getByRole('button', { name: 'Source', exact: true }).click()
+    check('Read Source shows the saved Markdown', (await page.locator('.wb-document-read-source').innerText()).includes('## 8. Next steps'))
+    await page.locator('.wb-document-views').getByRole('button', { name: 'Read', exact: true }).click()
+    await page.locator('.wb-doc-mode').click()
+    await ready('.monaco-editor')
+    await shot('docs-edit-before-desktop')
+    const title = page.locator('.wb-doc-title'), original = await title.inputValue(), draft = `${original} content verification draft`
+    await title.fill(draft)
+    const requestsBefore = responses.filter(one => new URL(one.url).pathname === '/api/documents').length
+    await page.locator('.wb-pane-search input').fill('content-no-match')
+    check('Searching loaded documents locally preserves the editing draft', await title.inputValue() === draft && await page.locator('.monaco-editor').isVisible())
+    await page.locator('.wb-search-clear').click()
+    check('Clearing local search preserves edits without refetching documents', await title.inputValue() === draft && responses.filter(one => new URL(one.url).pathname === '/api/documents').length === requestsBefore)
+    await resizePane(title, draft)
+    for (const layout of ['Source', 'Split', 'Preview']) {
+      await page.locator('.wb-document-views').getByRole('button', { name: layout, exact: true }).click()
+      check(`Document ${layout} preserves the draft and switches the layout`, await title.inputValue() === draft && await page.locator('.wb-document-views').getByRole('button', { name: layout, exact: true }).getAttribute('aria-pressed') === 'true')
+    }
+    check('Editing preview renders all eight Markdown sections', await page.locator('.wb-doc-preview h2').count() === 8)
+    await shot('docs-edit-after-desktop')
+    await page.locator('.wb-document-views').getByRole('button', { name: 'Split', exact: true }).click()
+    await title.fill(original)
+    await page.locator('.wb-doc-quit').click()
+    await ready('.wb-doc-mode')
+    check('Exiting edit mode returns to the rendered document', await page.locator('.wb-doc-reading-text').isVisible())
+    const published = page.waitForResponse(response => response.url().includes(`/api/documents/${fixture.document.id}`) && response.request().method() === 'PATCH')
+    await page.locator('.wb-doc-save').click()
+    assert.equal((await published).status(), 200)
+    check('Publishing the verification document draft returns it to the saved state', true)
+  })
+
+  await test('Preset Markdown, unsaved changes, and saving', async () => {
+    await go(`/presets/${encodeURIComponent(fixture.preset.key)}`)
+    await ready('#preset-body')
+    await shot('preset-edit-before-desktop')
+    const title = page.locator('#preset-title'), original = await title.inputValue()
+    const body = `${fixture.preset.body}\n\n## Content verification\n\n- Preserve a **real Markdown** draft.\n- Review the rendered preview before saving.\n`
+    await page.locator('#preset-body').fill(body)
+    await title.fill(`${original} content verification`)
+    check('Unsaved preset body changes enable Save', await page.locator('.preset-actions').getByRole('button', { name: 'Save', exact: true }).isEnabled())
+    await page.locator('#preset-preview-tab').focus(); await page.keyboard.press('Enter')
+    await ready('#preset-preview-panel h2')
+    check('Preset Preview renders Markdown and hides the edit panel', await page.locator('#preset-preview-panel strong').innerText() === 'real Markdown' && await page.locator('#preset-edit-panel').isHidden())
+    await page.locator('.wb-pane-search input').fill(`${prefix}-absent`)
+    await page.waitForResponse(response => response.url().includes('/api/presets?') && new URL(response.url()).searchParams.get('q') === `${prefix}-absent`)
+    check('Search with no results preserves unsaved changes and the preview', await title.inputValue() === `${original} content verification` && await page.locator('#preset-preview-panel h2').isVisible())
+    await page.locator('.wb-search-clear').click()
+    await shot('preset-edit-after-desktop')
+    const saved = page.waitForResponse(response => response.url().includes(`/api/presets/${fixture.preset.id}`) && response.request().method() === 'PATCH')
+    await page.locator('.preset-actions').getByRole('button', { name: 'Save', exact: true }).click()
+    assert.equal((await saved).status(), 200)
+    const persisted = await get(`/presets/${fixture.preset.id}`)
+    check('Saving the preset persists changes in the verification database', persisted.preset.body === body && persisted.preset.title === `${original} content verification`)
+    await patch(`/presets/${fixture.preset.id}`, { key: fixture.preset.key, kind: fixture.preset.kind, title: original, body: fixture.preset.body, expectedVersion: persisted.preset.version })
+    await go(`/presets/${encodeURIComponent(fixture.preset.key)}`)
+    await ready('#preset-body')
+    await shot('preset')
+  })
+
+  await test('Agent core fields, progressive disclosure, and content language', async () => {
+    await go(`/agents/${fixture.agent.id}`)
+    await ready('#ag-name')
+    check('Agent identity, model, and instructions remain visible', await page.locator('#ag-identity').isVisible() && await page.locator('#ag-model').isVisible() && await page.locator('#ag-instructions').isVisible())
+    const folded = await page.locator('#ag-tools, #ag-starters, #ag-sharing, #ag-advanced').evaluateAll(nodes => nodes.map(node => ({ id: node.id, tag: node.tagName, open: node.open })))
+    check('Agent advanced fields are collapsed by default', folded.length === 4 && folded.every(one => one.tag === 'DETAILS' && !one.open), folded)
+    await shot('agents')
+    for (const id of ['tools', 'starters', 'sharing', 'advanced']) {
+      await page.locator(`.ag-toc a[href="#ag-${id}"]`).click()
+      check(`Agent TOC ${id} expands the details section`, await page.locator(`#ag-${id}`).getAttribute('open') !== null)
+      await page.locator(`#ag-${id} > summary`).click()
+    }
+    await page.locator('.ag-scroll').evaluate(node => { node.scrollTop = 0 })
+    await page.locator('.ag-lang-tabs [role="tab"]').nth(1).click()
+    check('Content language switches independently of the interface language', await page.locator('.ag-lang-tabs [role="tab"]').nth(1).getAttribute('aria-selected') === 'true' && await page.locator('html').getAttribute('lang') !== 'zh')
+    await page.locator('.ag-lang-tabs [role="tab"]').first().click()
+    await geometry('agents 1440 light', '.access-row, .wb-row')
+  })
+
+  await test('New Chat composer and saved Agent starters', async () => {
+    await go('')
+    await ready('.wb-composer')
+    await page.getByRole('button', { name: 'More actions', exact: true }).waitFor()
+    check('New Chat has one conversation heading and no generic starters', await page.getByRole('heading', { name: 'New conversation', exact: true }).count() === 1 && await page.locator('.wb-starter').count() === 0)
+    const box = await page.locator('.wb-composer').boundingBox(), viewport = await page.locator('.wb-aui-viewport').boundingBox()
+    check('New conversation keeps the centered chat entry instead of a top-aligned form', box.y > viewport.y + viewport.height * 0.25 && box.y + box.height / 2 < viewport.y + viewport.height * 0.75, { composer: box, viewport })
+    check('New conversation heading belongs to the centered entry', await page.locator('.wb-landing-title').innerText() === 'New conversation')
+    const writing = await page.locator('.wb-rich-input').boundingBox(), toolbar = await page.locator('.wb-composer-bar').boundingBox()
+    check('New conversation gives the writing area more height than the toolbar', writing.height >= 112 && writing.height > toolbar.height, { writing, toolbar })
+    await page.getByRole('button', { name: /^Agent:/ }).click()
+    const agentName = fixture.agent.name.en || fixture.agent.name[fixture.agent.defaultLocale]
+    await page.getByRole('dialog', { name: 'Agent', exact: true }).locator('.wb-popover-row').filter({ hasText: agentName }).click()
+    const starters = fixture.agent.starters.en || fixture.agent.starters[fixture.agent.defaultLocale] || []
+    assert.ok(starters.length, 'The verification Agent must have configured starters')
+    await ready('.wb-starter')
+    check('All starters come from the saved Agent configuration', JSON.stringify(await page.locator('.wb-starter').allTextContents()) === JSON.stringify(starters))
+    await page.locator('.wb-starter').first().click()
+    const input = page.locator('.wb-composer [contenteditable="true"]')
+    await page.waitForFunction(text => document.querySelector('.wb-composer [contenteditable="true"]')?.textContent === text, starters[0])
+    await input.press('End'); await input.press('Space'); await input.pressSequentially('review draft')
+    check('Selecting a starter fills an editable draft without sending it', (await input.innerText()).includes('review draft') && prohibited.length === 0)
+    check('Pictures remain inline content without a separate attachment button', await page.locator('.wb-composer-attach, .wb-composer-attachments, input[type=file]').count() === 0)
+    await geometry('chat 1440 light')
+    await shot('chat')
+  })
+
+  await test('Dashboard overview, view/edit modes, configuration, and cards', async () => {
+    await go('/dashboard')
+    await ready('.wb-dashboard-overview-row')
+    const listed = await get('/dashboards', { group: home, pageSize: '20' })
+    check('Dashboard overview uses the loaded API rows', await page.locator('.wb-dashboard-overview-row').count() === listed.items.length)
+    await geometry('dashboards index 1440 light', '.access-row')
+    await shot('dashboards-index')
+    await page.locator('.wb-dashboard-overview-row').filter({ hasText: fixture.dashboard.name }).click()
+    await ready('.wb-dashboard-flow')
+    await ready('.wb-dashboard-card')
+    check('Initial Dashboard View hides editing and deletion controls', await page.locator('.wb-dashboard-name').count() === 0 && await page.locator('.wb-dashboard-card-head [aria-label="Edit panel"]').count() === 0)
+    check('Dashboard chart content is rendered', await page.locator('.wb-dashboard-card canvas').count() > 0, await page.locator('.wb-dashboard-card-body').allTextContents())
+    await shot('dashboards')
+    await page.locator('.wb-dashboard-actions').getByRole('button', { name: 'Edit', exact: true }).click()
+    await ready('.wb-dashboard-name')
+    check('Dashboard Edit shows card editing and removal controls', await page.locator('.wb-dashboard-card-head [aria-label="Edit panel"]').count() > 0 && await page.locator('.wb-dashboard-card-head [aria-label="Remove panel"]').count() > 0)
+    await page.locator('.wb-dashboard-layout-tools button').click()
+    check('Filter configuration expands on demand', await page.locator('.wb-dashboard-flow').getAttribute('data-filter-config') === 'true' && await page.locator('#wb-dashboard-filter-controls .wb-dashboard-filter-add').count() > 0)
+    await shot('dashboards-edit-desktop')
+    await page.locator('.wb-dashboard-layout-tools button').click()
+    await page.locator('.wb-dashboard-actions').getByRole('button', { name: 'Done', exact: true }).click()
+    check('Returning to Dashboard View hides configuration and card editing', await page.locator('.wb-dashboard-name').count() === 0 && await page.locator('.wb-dashboard-card-head [aria-label="Edit panel"]').count() === 0)
+  })
+
+  for (const width of [1440, 1024, 390]) {
+    await test(`Explore ${width} configuration and three mobile tabs`, async () => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 })
+      await go(`/dashboard/${fixture.dashboard.id}/explore/contentbar`)
+      await ready('.wb-explore-title')
+      if (await page.getByRole('dialog').count()) {
+        await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click()
+        await page.getByRole('dialog').waitFor({ state: 'hidden' })
+      }
+      const compact = await page.locator('.wb-explore-mobile-tabs').isVisible()
+      if (compact) await page.locator('#wb-explore-mobile-fields').click()
+      await ready('.wb-explore-source')
+      check(`${width} Explore source shows the saved dataset`, (await page.locator('.wb-explore-source').innerText()).includes(fixture.dataset.name))
+      await page.locator('.wb-explore-source').click()
+      await ready('[role="dialog"]')
+      check(`${width} Explore Source opens the configuration dialog`, await page.getByRole('dialog').getByRole('combobox').count() === 1)
+      await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).first().click()
+      if (compact) await page.locator('#wb-explore-mobile-preview').click()
+      await ready('.wb-explore-condition-summary')
+      await page.locator('.wb-explore-condition-summary').first().click()
+      await ready('.wb-explore-condition-box')
+      check(`${width} Explore Condition loads the saved condition`, await page.locator('.wb-explore-condition-box select').first().inputValue() === 'region')
+      await page.locator('.wb-explore-condition-box').getByRole('button', { name: 'Done', exact: true }).click()
+      if (compact) {
+        const tabs = page.locator('.wb-explore-mobile-tabs [role="tab"]')
+        check('Mobile Explore keeps three accessible tabs', await tabs.count() === 3)
+        for (const id of ['fields', 'preview', 'config']) {
+          await page.locator(`#wb-explore-mobile-${id}`).click()
+          const visibility = await page.locator('.wb-explore-body > aside, .wb-explore-body > section').evaluateAll(nodes => nodes.map(node => ({ id: node.id, visible: node.getBoundingClientRect().width > 0 && !node.hidden, inert: node.inert })))
+          check(`Mobile Explore ${id} isolates the selected panel`, visibility.filter(one => one.visible).length === 1 && visibility.find(one => one.id === `wb-explore-${id}`)?.visible, visibility)
+        }
+        await tabs.first().focus(); await page.keyboard.press('End')
+        check('Mobile Explore End key selects the configuration tab', await tabs.last().getAttribute('aria-selected') === 'true')
+      }
+      for (const tab of ['visual', 'data', 'content']) {
+        await page.locator(`#wb-explore-tab-${tab}`).click()
+        await ready('#wb-explore-config-panel')
+        check(`${width} Explore ${tab} tab is selected and readable`, await page.locator(`#wb-explore-tab-${tab}`).getAttribute('aria-selected') === 'true' && await page.locator('#wb-explore-config-panel').innerText() !== '')
+      }
+      await geometry(`explore ${width} light`, '.wb-explore-field')
+      await shot(`explore-${width}-light`)
+    })
+  }
+
+  await test('New Connector form uses only the default personal configuration', async () => {
+    await page.setViewportSize({ width: 1440, height: 1000 })
+    await go('/connectors/new')
+    await ready('.connector-channel-grid')
+    check('New Connector form does not bind an external channel by default', await page.locator('.connector-channel-grid').isVisible() && await page.locator('input[type="password"]').count() === 0)
+    await page.locator('.connector-channel-grid button').first().click()
+    await page.locator('.connector-type-grid button').first().click()
+    await ready('#connector-bot-id')
+    check('Connector defaults to personal use with group settings hidden', await page.locator('.connector-group-toggle').getAttribute('aria-expanded') === 'false' && await page.locator('#connector-group-fields').isHidden())
+    check('New Connector form leaves credentials blank without saving or connecting externally', await page.locator('#connector-secret').inputValue() === '' && await page.locator('#connector-bot-id').inputValue() === '')
+    await geometry('connector new 1440 light', '.wb-row')
+    await shot('connectors-new')
+  })
+
+  for (const theme of ['light', 'dark']) {
+    await page.setViewportSize({ width: 1440, height: 1000 })
+    await go('/datasets'); await ready('.wb-dataset-directory input')
+    await changeTheme(theme)
+    for (const width of [1440, 1024, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 })
+      for (const [name, route, selector, rows] of [
+        ['datasets', '/datasets', '.wb-dataset-entry', '.wb-dataset-entry'],
+        ['docs', `/doc/${fixture.document.id}`, '.wb-doc-reading-text h2', '.doc-tree .wb-row'],
+        ['agents', `/agents/${fixture.agent.id}`, '#ag-name', '.access-row, .wb-row'],
+        ['preset', `/presets/${encodeURIComponent(fixture.preset.key)}`, '#preset-body', '.wb-row'],
+        ['chat', '', '.wb-composer', '.wb-row'],
+        ['dashboards', `/dashboard/${fixture.dashboard.id}`, '.wb-dashboard-card', '.access-row'],
+        ['explore', `/dashboard/${fixture.dashboard.id}/explore/contentbar`, '.wb-explore-title', '.wb-explore-field'],
+      ]) {
+        await test(`${name} ${width} ${theme} layout`, async () => {
+          await go(route); await ready(selector)
+          await geometry(`${name} ${width} ${theme}`, rows)
+          if (name === 'chat') {
+            const viewport = await page.locator('.wb-aui-viewport').boundingBox(), entry = await page.locator('.wb-chat-home-composer').boundingBox()
+            check(`${width} ${theme} new chat entry stays vertically centered`, entry.y > viewport.y + viewport.height * 0.25 && entry.y + entry.height / 2 < viewport.y + viewport.height * 0.75, { entry, viewport })
+            const writing = await page.locator('.wb-rich-input').boundingBox(), toolbar = await page.locator('.wb-composer-bar').boundingBox()
+            check(`${width} ${theme} writing area remains larger than the toolbar`, writing.height >= 112 && writing.height > toolbar.height, { writing, toolbar })
+          }
+          await shot(`${name}-${width}-${theme}`)
+          if (name === 'datasets') {
+            await filterDatasets(prefix)
+            await page.locator('.wb-dataset-entry').filter({ hasText: fixture.dataset.name }).click()
+            await ready('.wb-dataset-fields-table')
+            check(`${width} ${theme} dataset details have no modal overlay`, await page.getByRole('dialog').count() === 0)
+            await geometry(`datasets inspection ${width} ${theme}`, '.wb-dataset-field-name')
+            await shot(`datasets-inspection-${width}-${theme}`)
+            await page.locator('.wb-dataset-inspector-actions button').nth(2).click()
+            await ready('.wb-dataset-directory input')
+            check(`${width} ${theme} single-column back navigation preserves directory search`, await page.locator('.wb-dataset-directory input').first().inputValue() === prefix)
+          }
+        })
+      }
+    }
+  }
+
+  await test('ResourceLanding uses compact lists of loaded resources', async () => {
+    await page.setViewportSize({ width: 1440, height: 1000 })
+    for (const route of ['/doc', '/presets', '/agents', '/dashboard']) {
+      await go(route); await ready('.wb-resource-landing, .configuration-overview')
+      const box = await page.locator('.wb-resource-landing-head, .configuration-overview-head').boundingBox()
+      check(`${route} landing is not an oversized empty state`, box.height < 150 && await page.locator('.ag-empty-main').count() === 0, box)
+      await shot(`landing-${route.slice(1)}`)
+    }
+  })
+} catch (error) {
+  check('Acceptance setup or workflow', false, error.message)
+} finally {
+  const errors = runtime.map(error => {
+    const response = responses.find(one => one.url === error.url && one.status >= 400)
+    if (error.type === 'console' && /401/.test(error.message) && error.url?.includes('/auth/me')) return { ...error, explained: 'The auth/me request has no session before login; a 401 response is expected.' }
+    if (error.type === 'console' && /403/.test(error.message) && /\/api\/datasources(\?|$)/.test(error.url || '')) return { ...error, explained: 'The verification space owner lacks datasource administration permission; the source-options request at DatasetsPage.tsx:37 is rejected by the backend. The dataset directory and details use independently authorized APIs.', response }
+    if (error.type === 'console' && /422/.test(error.message) && /\/api\/panels\/ask$/.test(error.url || '')) return { ...error, response, issue: 'Unresolved: table datasets have no SourceEngine, so server/internal/business/dashboards/panel_sql.go:34 returns 422; apps/workbench/src/chart-spec/ChartCard.tsx:113 is the actual call site.' }
+    return { ...error, response }
+  })
+  const unexplained = errors.filter(one => !one.explained)
+  check('No unresolved pageerrors or console errors', unexplained.length === 0, { count: unexplained.length, examples: unexplained.slice(0, 2) })
+  check('No AI or external requests', prohibited.length === 0, prohibited)
+  check('No API server errors', responses.every(one => one.status < 500), responses.filter(one => one.status >= 500))
+  console.log('Browser error summary ' + JSON.stringify({ count: errors.length, examples: errors.slice(0, 3), completeRecord: '.workbuddy/content-browser-results.json' }))
+  console.log('Failed response summary ' + JSON.stringify({ count: responses.filter(one => one.status >= 400).length, examples: responses.filter(one => one.status >= 400).slice(0, 3) }))
+  const passed = results.filter(one => one.passed).length
+  console.log(`SUMMARY ${passed}/${results.length} passed; ${results.length - passed} failed; ${runtime.filter(one => one.type === 'pageerror').length} pageerrors; ${unexplained.filter(one => one.type === 'console').length} unexplained console errors`)
+  await writeFile(path.join(root, '.workbuddy', 'content-browser-results.json'), JSON.stringify({ results, measurements, errors, responses: responses.filter(one => one.status >= 400), prohibited, screenshots }, null, 2))
+  process.exitCode = passed === results.length ? 0 : 1
+  await browser.close()
+}

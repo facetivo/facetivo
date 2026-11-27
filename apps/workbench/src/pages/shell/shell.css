@@ -1,3 +1,27 @@
+body:has(.wb-app-frame) {
+  --wb-action-background: var(--text-primary);
+  --wb-action-hover: var(--text-secondary);
+  --wb-action-text: var(--surface-primary);
+  --focus-ring-color: rgb(var(--link));
+  --focus-control: var(--link);
+  font-family: var(--font-sans);
+}
+
+body:has(.wb-app-frame) .btn-primary {
+  color: rgb(var(--wb-action-text));
+  background: rgb(var(--wb-action-background));
+  border-color: rgb(var(--wb-action-background));
+}
+
+body:has(.wb-app-frame) .btn-primary:hover:not(:disabled) {
+  background: rgb(var(--wb-action-hover));
+  border-color: rgb(var(--wb-action-hover));
+}
+
+body:has(.wb-app-frame) ::selection {
+  background: rgb(var(--link) / 0.2);
+}
+
 .wb-app-frame {
   display: flex;
   flex-direction: column;
@@ -41,15 +65,13 @@
 .wb-global-links > a {
   display: flex;
   align-items: center;
-  border-bottom: 2px solid transparent;
   color: rgb(var(--text-secondary));
   text-decoration: none;
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
 }
 
-.wb-global-links > a[aria-current='page'] {
-  border-color: rgb(var(--link));
-  color: rgb(var(--text-primary));
+.wb-global-links > a:hover {
+  color: rgb(var(--link));
 }
 
 .wb-global-account {
@@ -68,7 +90,7 @@
 
 .wb-people-link {
   color: rgb(var(--text-secondary));
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   text-decoration: none;
   padding: 0.375rem 0.5rem;
   border-radius: 0.5rem;
@@ -76,11 +98,12 @@
 
 .wb-people-link:hover,
 .wb-people-link[aria-current='page'] {
-  color: rgb(var(--text-primary));
+  color: rgb(var(--link));
   background: rgb(var(--surface-hover));
 }
 
 .wb-app-frame > .wb-shell {
+  position: relative;
   flex: 1;
   min-height: 0;
   height: auto;
@@ -101,6 +124,11 @@
 
 .wb-rail-item {
   text-decoration: none;
+}
+
+.wb-app-frame .wb-rail-item-on {
+  color: rgb(var(--link));
+  background: rgb(var(--link) / 0.08);
 }
 
 .wb-main[data-expanded] .wb-step-aside,
@@ -141,8 +169,35 @@
     display: none;
   }
 
-  .wb-app-frame .wb-rail-drawer {
-    top: calc(3.25rem + env(safe-area-inset-top));
+  .wb-mobile-navigation {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 1rem;
+    overflow: auto;
+    background: rgb(var(--surface-primary));
+  }
+
+  .wb-mobile-navigation[hidden] {
+    display: none;
+  }
+
+  .wb-mobile-navigation-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 2.5rem;
+    color: rgb(var(--text-primary));
+    font-size: 1rem;
+    font-weight: 500;
+  }
+
+  .wb-mobile-navigation .wb-rail-item {
+    min-height: 2.75rem;
+    font-size: 0.9375rem;
   }
 
   .wb-app-frame .wb-main-head {

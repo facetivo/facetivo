@@ -102,6 +102,7 @@ it('shared Agent capabilities are read-only and unknown ownership displays the a
   const { name } = await openEditor()
   expect(name).toHaveAttribute('readonly')
   expect(screen.getByRole('textbox', { name: 'agents.instructions' })).toHaveAttribute('readonly')
+  fireEvent.click(screen.getByText('agents.tools', { selector: 'summary > span' }))
   expect(screen.getByRole('switch', { name: 'agents.toolsAll' })).toBeDisabled()
   expect(screen.getByRole('switch', { name: 'agents.asks' })).toBeDisabled()
   expect(screen.queryByRole('button', { name: 'agents.save' })).not.toBeInTheDocument()
@@ -109,9 +110,41 @@ it('shared Agent capabilities are read-only and unknown ownership displays the a
   expect(screen.queryByText('Wrong URL home')).not.toBeInTheDocument()
 })
 
+it('keeps core configuration visible and preserves starter drafts and unsaved state when collapsed', async () => {
+  const { onDirtyChange } = await openEditor()
+  expect(screen.getByRole('textbox', { name: 'agents.instructions' })).toHaveValue('Original instructions')
+  expect(screen.getByRole('combobox', { name: 'agents.provider' })).toBeVisible()
+  expect(screen.getByRole('switch', { name: 'agents.asks' })).toBeVisible()
+  const summary = screen.getByText('agents.starters', { selector: 'summary > span' })
+  expect(summary.closest('details')).not.toHaveAttribute('open')
+  fireEvent.click(summary)
+  expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+  fireEvent.click(screen.getByRole('button', { name: 'agents.addStarter' }))
+  const starter = screen.getByRole('textbox', { name: 'agents.starters English 1' })
+  fireEvent.change(starter, { target: { value: '  Keep this starter  ' } })
+  fireEvent.click(summary)
+  expect(starter).not.toBeVisible()
+  expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+  fireEvent.click(summary)
+  expect(screen.getByRole('textbox', { name: 'agents.starters English 1' })).toHaveValue('  Keep this starter  ')
+})
+
+it('opens and scrolls to the section selected in navigation without marking the form dirty', async () => {
+  const { onDirtyChange } = await openEditor()
+  const scroll = vi.fn()
+  const target = screen.getByText('agents.tools', { selector: 'summary > span' }).closest('details')!
+  target.scrollIntoView = scroll
+  fireEvent.click(screen.getByRole('link', { name: 'agents.tools' }))
+  expect(target).toHaveAttribute('open')
+  expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+  expect(screen.getByRole('switch', { name: 'agents.toolsAll' })).toBeVisible()
+  expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+})
+
 it('failed deletion keeps the confirmation dialog open with visible errors and retries', async () => {
   const remove = vi.spyOn(api, 'deleteAgent').mockRejectedValue(new Error('delete failed'))
   await openEditor()
+  fireEvent.click(screen.getByText('agents.advanced', { selector: 'summary > span' }))
   fireEvent.click(screen.getByRole('button', { name: 'agents.delete' }))
   fireEvent.click(screen.getAllByRole('button', { name: 'agents.delete' }).at(-1)!)
   await screen.findByText('delete failed')

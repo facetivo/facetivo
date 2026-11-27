@@ -4,7 +4,7 @@ import { api } from '@console/lib/api'
 import type { GroupMemberRole, User } from '@console/types'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
-import { Button, IconButton, Spinner, Modal } from '@console/components/ui'
+import { Button, Field, IconButton, Input, Spinner, Modal } from '@console/components/ui'
 import { PlusIcon, TrashIcon } from '@console/components/icons'
 import LoadMore from '../../components/LoadMore'
 import { nextPage, useLoaded } from '../../paging'
@@ -106,20 +106,15 @@ function GroupPanel() {
   }
 
   return (
-    <section className="wb-settings-section">
+    <section className="wb-settings-section wb-space-profile">
       <div className="wb-settings-head">
         <h2 className="wb-settings-title">{t('spaces.settingsGroup')}</h2>
         <p className="wb-settings-hint">{t('spaces.settingsGroupHint')}</p>
       </div>
-      <label className="wb-field">
-        <span className="wb-field-label">{t('groups.name')}</span>
-        <input className="wb-search-input" disabled={readonly || saving} value={name} onChange={(event) => setName(event.target.value)} />
-      </label>
-      <label className="wb-field">
-        <span className="wb-field-label">{t('spaces.description')}</span>
-        <input className="wb-search-input" disabled={readonly || saving} value={description}
-          onChange={(event) => setDescription(event.target.value)} />
-      </label>
+      <div className="wb-space-profile-fields">
+        <Field label={t('groups.name')}><Input disabled={readonly || saving} value={name} onChange={(event) => setName(event.target.value)} /></Field>
+        <Field label={t('spaces.description')}><Input disabled={readonly || saving} value={description} onChange={(event) => setDescription(event.target.value)} /></Field>
+      </div>
       <label className="wb-field">
         <span className="wb-field-label">{t('spaces.notes')}</span>
         <textarea className="textarea" disabled={readonly || saving} rows={5} value={instructions}

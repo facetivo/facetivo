@@ -7,6 +7,7 @@ import { Button, Spinner } from '@console/components/ui'
 import { KeyIcon, PlusIcon } from '@console/components/icons'
 import PresetsPanel from '../../components/presets/PresetsPanel'
 import PresetEditor from '../../components/presets/PresetEditor'
+import '../configuration.css'
 import { nextPage, useLoaded } from '../../paging'
 import { useSpace } from '../../state/space'
 import { useHeadSlot, usePaneOpen, useUnsavedNavigation, UnsavedDialog, WorkPane } from '../shell/Pane'
@@ -64,6 +65,7 @@ export function PresetsPage() {
   return (
     <>
       <WorkPane
+        className="configuration-page"
         label={t('presets.title')}
         listHref={listHref}
         detailSelected={Boolean(routedKey || creating)}
@@ -85,8 +87,7 @@ export function PresetsPage() {
             searching={query !== ''}
             activeKey={routedKey ?? null}
             onSelect={(one) => {
-              if (!creating && one.key === routedKey) return
-              navigate(space.href(`/presets/${encodeURIComponent(one.key)}`))
+              navigate(space.href(`/presets/${encodeURIComponent(one.key)}`), { replace: !creating && one.key === routedKey })
             }}
             onNew={openNewPreset}
           />
@@ -111,16 +112,26 @@ export function PresetsPage() {
             {detail.isPending ? <Spinner /> : <><p>{t('common.loadFailed')}</p><Button onClick={() => void detail.refetch()}>{t('common.retry')}</Button><Button onClick={showList}>{t('presets.title')}</Button></>}
           </div>
         ) : (
-          <div className="ag-empty-main">
-            <span className="ag-empty-glyph">
-              <KeyIcon size={26} />
-            </span>
-            <h1 className="ag-empty-title">{t('presets.landingTitle')}</h1>
-            <p className="ag-empty-text">{t('presets.landingText')}</p>
-            <Button variant="primary" icon={<PlusIcon size={14} />} onClick={openNewPreset}>
-              {t('presets.new')}
-            </Button>
-          </div>
+          <section className="configuration-overview" aria-labelledby="presets-overview-title">
+            <header className="configuration-overview-head">
+              <KeyIcon size={22} />
+              <div><h2 id="presets-overview-title">{t('presets.landingTitle')}</h2>
+                <p>{t('presets.landingText')}</p></div>
+              <Button variant="primary" size="sm" icon={<PlusIcon size={14} />} onClick={openNewPreset}>{t('presets.new')}</Button>
+            </header>
+            <div className="configuration-overview-meta"><span>{t('presets.title')}</span><span>{total}</span></div>
+            {presetsQuery.isPending ? <Spinner /> : items.length ? (
+              <div className="configuration-overview-rows">
+                {items.slice(0, 6).map((preset) => <button type="button" key={preset.id}
+                  className="configuration-overview-row" onClick={() => navigate(space.href(`/presets/${encodeURIComponent(preset.key)}`))}>
+                  <KeyIcon size={15} />
+                  <span className="configuration-row-name">{preset.title}</span>
+                  <span className="configuration-row-meta">/{preset.key}</span>
+                  <span className="configuration-inline-meta">{t(`presets.kind.${preset.kind}`)}</span>
+                </button>)}
+              </div>
+            ) : !presetsQuery.isError ? <p className="configuration-overview-empty">{query ? t('presets.emptyFiltered') : t('presets.emptyTitle')}</p> : null}
+          </section>
         )}
       </WorkPane>
       <UnsavedDialog navigation={navigation} />

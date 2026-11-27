@@ -1,0 +1,303 @@
+.wb-doc-workspace.wb-document-list {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.wb-doc-workspace .wb-document-loaded {
+  margin: 0 0.75rem 0.5rem;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.wb-doc-workspace .wb-document-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.wb-doc-workspace .wb-document-recent button {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.625rem;
+  border: 0;
+  border-radius: var(--theme-control-radius);
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-doc-workspace .wb-document-recent button:hover {
+  background: rgb(var(--surface-secondary));
+}
+
+.wb-doc-workspace .wb-document-recent-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: rgb(var(--text-primary));
+  font-size: 0.875rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-doc-workspace .wb-document-recent-slug {
+  max-width: 12rem;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-doc-workspace .wb-document-recent time {
+  flex: none;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.75rem;
+}
+
+.wb-doc-workspace.wb-main:has(.wb-document-editor.wb-document-pagehead) > .wb-main-head {
+  height: auto;
+  min-height: var(--wb-page-head-height, 2.75rem);
+  align-items: start;
+}
+
+.wb-document-editor.wb-document-pagehead {
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.wb-doc-workspace .wb-document-editor.wb-document-pagehead {
+  height: auto;
+  padding-block: 0.3125rem;
+}
+
+.wb-document-editor .wb-document-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+
+.wb-document-editor .wb-document-identity :is(.wb-doc-title, .wb-doc-read-title) {
+  flex: 1;
+  min-width: 4rem;
+}
+
+.wb-document-editor .wb-doc-name {
+  max-width: 10rem;
+  overflow: hidden;
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-document-editor .wb-doc-state {
+  flex: 0 1 auto;
+  max-width: 12rem;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-document-editor .wb-document-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.wb-document-editor .wb-document-actions > button {
+  min-height: 1.875rem;
+  font-size: 0.8125rem;
+}
+
+.wb-document-editor .wb-document-views {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.125rem;
+  padding: 0.125rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+}
+
+.wb-document-editor .wb-document-views button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  min-height: 1.625rem;
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  border-radius: var(--theme-control-radius);
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font-size: 0.75rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wb-document-editor .wb-document-views button[aria-pressed='true'] {
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-primary));
+}
+
+.wb-document-editor .wb-document-properties {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 1rem;
+  margin: 0;
+  padding: 0.5rem 1.25rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.wb-document-editor .wb-document-properties > div {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.wb-document-editor .wb-document-properties dt {
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-document-editor .wb-document-properties dd {
+  min-width: 0;
+  margin: 0;
+  color: rgb(var(--text-secondary));
+  overflow-wrap: anywhere;
+}
+
+.wb-document-editor .wb-document-properties button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--link));
+  font-size: inherit;
+  cursor: pointer;
+}
+
+.wb-document-editor .wb-doc-notice:empty {
+  display: none;
+}
+
+.wb-document-editor .wb-doc-reading {
+  padding: 1.5rem 1.75rem 3rem;
+}
+
+.wb-document-editor .wb-doc-reading-text {
+  max-width: 54rem;
+  margin: 0;
+}
+
+.wb-document-editor .wb-doc-reading[data-format='html'] .wb-doc-reading-text {
+  max-width: none;
+}
+
+.wb-document-editor .wb-doc-reading .wb-markdown {
+  font-size: 1rem;
+  line-height: 1.8;
+}
+
+.wb-document-editor .wb-document-read-source {
+  margin: 0;
+  color: rgb(var(--text-primary));
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wb-document-editor .wb-document-source {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.wb-document-editor .wb-document-source[hidden] {
+  display: none;
+}
+
+.wb-document-editor .wb-document-source > .wb-doc-editor {
+  flex: 1;
+}
+
+.wb-document-editor .wb-doc-preview {
+  padding: 1.25rem 1.5rem 2rem;
+}
+
+.wb-document-editor .wb-doc-preview-wrap[data-solo] {
+  pointer-events: none;
+}
+
+.wb-document-editor .wb-doc-zoom {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+@container (max-width: 720px) {
+  .wb-document-editor .wb-document-identity {
+    flex-basis: 100%;
+  }
+
+  .wb-document-editor .wb-document-actions {
+    flex-basis: 100%;
+  }
+
+  .wb-document-editor .wb-doc-state {
+    max-width: 8rem;
+  }
+
+  .wb-document-editor .wb-doc-reading {
+    padding: 1.25rem 1rem 2rem;
+  }
+
+  .wb-document-editor .wb-document-properties {
+    padding-inline: 1rem;
+  }
+
+  .wb-doc-workspace .wb-document-recent-slug {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .wb-document-editor .wb-doc-name {
+    max-width: 5rem;
+  }
+
+  .wb-document-editor .wb-doc-state {
+    max-width: 6rem;
+  }
+
+  .wb-document-editor .wb-doc-preview {
+    padding: 1rem;
+  }
+}

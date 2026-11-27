@@ -1,3 +1,4 @@
+import './chat-content.css'
 import { newID } from '@console/lib/id'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -439,7 +440,8 @@ function ConversationPage({ scope, activeId, store, state }: {
 
   const optimistic = state.optimistic
   const projected = useMemo(() => projectConversation({ snapshot, optimistic }), [snapshot, optimistic])
-  const starters = localizedList(active?.starters, active?.agentDefaultLocale ?? 'en', locale)
+  const starters = localizedList(active?.starters ?? pickedAgent?.starters,
+    active?.agentDefaultLocale ?? pickedAgent?.defaultLocale ?? 'en', locale)
   const suggestions = projected.length ? [] : starters.map((prompt) => ({ prompt }))
   const runtime = useExternalStoreRuntime({
     messages: projected, convertMessage: convertProjectedMessage,
@@ -465,7 +467,7 @@ function ConversationPage({ scope, activeId, store, state }: {
     onDraft={setDraft} inputRef={composerRef} richRef={richRef} draft={draft} pending={pending} busy={state.busy} uploading={uploading}
     inFlight={inFlight} running={Boolean(running)} stopping={stopping}
     cancelRequested={Boolean(turn?.cancelRequestedAt)}
-    commands={commandItems} onCommand={(line) => void pickCommand(line)}
+    commands={commandItems} availablePresets={presets.available} onCommand={(line) => void pickCommand(line)}
     installed={presets.installed} onDropPreset={(key) => void dropPreset(key)}
     staged={staged} onUnstage={(preset) => setStaged((previous) => previous.filter((one) => one !== preset))}
     onOpenMemory={(scope) => { setScratchScope(scope); setScratchOpen(true) }}
@@ -473,6 +475,7 @@ function ConversationPage({ scope, activeId, store, state }: {
     agents={activeId ? undefined : agentChoices.data?.items} agent={pickedAgent}
     onPickAgent={(next) => setPickedAgent(next)}
     context={snapshot?.context} choices={choices} current={current} fallbackLabel={active?.modelId}
+    modelsLoading={providers.isPending}
     contextWindow={active?.contextWindow ?? draftContext} effort={active?.reasoningEffort ?? draftEffort}
     pickerDisabled={state.busy || inFlight || Boolean(state.submission) || Boolean(activeId && !snapshot)}
     onPickModel={(choice, context, effort) => void applyChoice(choice, context, effort)}
@@ -546,7 +549,7 @@ function ConversationPage({ scope, activeId, store, state }: {
         setHistoryOpen(open)
         if (historyRoute && !open) navigate(space.href())
       }}
-      head={historyRoute ? <h1 className="wb-page-title">{t('workbench.history')}</h1> : <header className="wb-header">
+      head={historyRoute ? <h1 className="wb-page-title">{t('workbench.history')}</h1> : <header className="wb-header wb-chat-header">
         {active ? <input className="wb-title" value={titleDraft} aria-label={t('workbench.renameTitle')} spellCheck={false}
           onFocus={() => { cancelledTitle.current = false }}
           onChange={(event) => setTitleDraft(event.target.value)} onBlur={commitTitle} onKeyDown={(event) => {
@@ -585,11 +588,12 @@ function ConversationPage({ scope, activeId, store, state }: {
         }}>
           {conversations.isPending ? <div className="wb-blank"><Spinner /></div>
             : conversations.isError && !conversations.data ? <div role="alert">{errorText(conversations.error)}<button type="button" onClick={() => void conversations.refetch()}>{t('workbench.loadRetry')}</button></div>
-            : threads.length ? threads.map((item) => <div key={item.id} className={`wb-row${item.id === activeId ? ' wb-row-on' : ''}`}>
-              <button type="button" className="wb-row-main" onClick={() => navigate(space.href(`/c/${item.id}`))}>
-                <span className="wb-row-text"><span className="wb-row-title"><span className="wb-row-name">{item.title}</span></span></span>
+            : threads.length ? threads.map((item) => <div key={item.id} className={`wb-row wb-chat-history-row${item.id === activeId ? ' wb-row-on' : ''}`}>
+              <button type="button" className="wb-row-main" aria-current={item.id === activeId ? 'page' : undefined}
+                title={item.title} onClick={() => navigate(space.href(`/c/${item.id}`))}>
+                <span className="wb-row-name">{item.title}</span>
               </button>
-              <span className="wb-row-aside">{relative(item.updatedAt)}</span>
+              <time className="wb-row-aside" dateTime={item.updatedAt}>{relative(item.updatedAt)}</time>
               <button type="button" className="wb-row-action" aria-label={`${t('common.delete')} ${item.title}`} disabled={remove.isPending} onClick={() => { remove.reset(); setDeleteTarget(item) }}><TrashIcon size={13} /></button>
             </div>) : <p className="wb-pane-empty">{t('workbench.emptyDescription')}</p>}
           {conversations.isError && conversations.data ? <div role="alert">{errorText(conversations.error)}
@@ -603,7 +607,7 @@ function ConversationPage({ scope, activeId, store, state }: {
           {conversations.isFetchingNextPage ? <Spinner /> : null}
         </div>
       </>}>
-      <ThreadPrimitive.Root className="wb-conversation wb-aui-thread aui-thread" data-stream-paused={state.connection !== 'connected' || undefined} style={artifactOnly ? { display: 'none' } : undefined}>
+      <ThreadPrimitive.Root className="wb-conversation wb-content-chat wb-aui-thread aui-thread" data-new={!activeId || undefined} data-stream-paused={state.connection !== 'connected' || undefined} style={artifactOnly ? { display: 'none' } : undefined}>
         {connectionLabel ? <div className="wb-connection-state aui-connection" data-state={state.connection} role="status">
           {connectionLabel}{state.error ? <span>{errorText(state.error)}</span> : null}
           <button type="button" onClick={store.reconnect}>{t('workbench.reconnect')}</button>
@@ -620,7 +624,7 @@ function ConversationPage({ scope, activeId, store, state }: {
           <div className={activeId ? 'wb-thread' : 'wb-landing'}>
             {activeId && !snapshot ? <div className="wb-blank">{state.error ? <div role="alert">{errorText(state.error)}
               <button type="button" onClick={store.reconnect}>{t('workbench.loadRetry')}</button></div> : <Spinner />}</div> : <>
-              {!activeId ? <h1 className="wb-landing-title">{t('workbench.new')}</h1> : null}
+              {!activeId ? <><h1 className="wb-landing-title">{t('workbench.new')}</h1><div className="wb-composer-band wb-chat-home-composer">{composer}</div></> : null}
               {projected.length ? <ConversationThread messages={projected} tools={snapshot?.tools ?? []} pendingCallId={pending?.id} paused={state.connection !== 'connected'}
                 onShare={(messageId) => {
                   // The row's share icon ticks the half it belongs to — an answer's icon picks the
@@ -643,7 +647,7 @@ function ConversationPage({ scope, activeId, store, state }: {
                   runtime.thread.composer.setQuote({ messageId: message.id, text: message.content })
                   composerRef.current?.focus()
                 }} />
-                : activeId && !starters.length ? <p className="wb-hint">{t('workbench.placeholder')}</p> : null}
+                : null}
               {!inFlight && !state.busy && !state.submission && suggestions.length ? <div className="wb-starters">
                 <ThreadPrimitive.Suggestions>{() => <SuggestionPrimitive.Trigger send={false} clearComposer className="wb-starter"
                   onClick={() => composerRef.current?.focus()}><SuggestionPrimitive.Title /></SuggestionPrimitive.Trigger>}</ThreadPrimitive.Suggestions>
@@ -658,7 +662,6 @@ function ConversationPage({ scope, activeId, store, state }: {
               {turn && ['failed', 'cancelled', 'interrupted'].includes(turn.status) ? <p className="wb-turn-state aui-turn-status" data-state={turn.status} role="status">
                 {turn.status === 'cancelled' ? t('workbench.executionCancelled') : turn.status === 'interrupted' ? t('workbench.executionInterrupted') : turn.errorMessage || t('workbench.executionFailed')}
               </p> : null}
-              {!activeId ? <div className="wb-composer-band">{composer}</div> : null}
             </>}
           </div>
           <ThreadPrimitive.ScrollToBottom className="wb-scroll-to-bottom" aria-label={t('workbench.scrollToBottom')} title={t('workbench.scrollToBottom')}>

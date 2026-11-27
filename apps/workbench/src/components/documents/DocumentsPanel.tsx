@@ -8,6 +8,7 @@ import {
   EyeIcon,
   NotePenIcon,
   PlusIcon,
+  SearchIcon,
   TrashIcon,
   UsersIcon,
 } from '@console/components/icons'
@@ -15,7 +16,7 @@ import { Button, Menu, Modal } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import type { DocumentFormat, DocumentNode } from '@console/types'
 import LoadMore from '../LoadMore'
-import { PanelBar } from '../../pages/shell/Pane'
+import { PanelBar, PanelSearch } from '../../pages/shell/Pane'
 
 interface Props {
   /** The top-level pages of this home that have arrived, each with everything filed under it. */
@@ -88,6 +89,8 @@ export default function DocumentsPanel({
 }: Props) {
   const { t, errorText } = useI18n()
   const [closed, setClosed] = useState<Set<string>>(new Set())
+  const [search, setSearch] = useState('')
+  const query = search.trim().toLocaleLowerCase()
   // The node being dragged is in a ref as well as in state: the state paints the row, but the drop
   // handler runs in the same burst as the start of the gesture and cannot wait for a render.
   const dragged = useRef<DocumentNode | null>(null)
@@ -140,6 +143,26 @@ export default function DocumentsPanel({
     }
     return map
   }, [items])
+
+  const visible = useMemo(() => {
+    if (!query) return null
+    const matches = items.filter((node) => `${node.title}\n${node.slug}`.toLocaleLowerCase().includes(query))
+    const included = new Set<string>()
+    const includeChildren = (node: DocumentNode) => {
+      if (included.has(node.id)) return
+      included.add(node.id)
+      for (const child of children.get(node.id) ?? []) includeChildren(child)
+    }
+    for (const match of matches) includeChildren(match)
+    for (const match of matches) {
+      let parent = match.parentId ? byID.get(match.parentId) : undefined
+      while (parent && !included.has(parent.id)) {
+        included.add(parent.id)
+        parent = parent.parentId ? byID.get(parent.parentId) : undefined
+      }
+    }
+    return included
+  }, [byID, children, items, query])
 
   const toggle = (id: string) =>
     setClosed((current) => {
@@ -258,10 +281,10 @@ export default function DocumentsPanel({
   }
 
   const draw = (parentId: string | null, depth: number): React.ReactNode => {
-    const nodes = children.get(siblingsOf(parentId)) ?? []
+    const nodes = (children.get(siblingsOf(parentId)) ?? []).filter((node) => !visible || visible.has(node.id))
     return nodes.map((node) => {
-      const kids = children.get(siblingsOf(node.id)) ?? []
-      const shut = closed.has(node.id)
+      const kids = (children.get(siblingsOf(node.id)) ?? []).filter((child) => !visible || visible.has(child.id))
+      const shut = !query && closed.has(node.id)
       const mark = drop?.id === node.id && !forbidden(node) ? drop.zone : null
       return (
         <div key={node.id}>
@@ -272,7 +295,7 @@ export default function DocumentsPanel({
             style={{ paddingLeft: depth * 13 }}
             role="group"
             aria-label={node.title || t('docs.untitled')}
-            draggable
+            draggable={!query}
             onDragStart={(event) => {
               event.dataTransfer.effectAllowed = 'move'
               event.dataTransfer.setData('text/plain', node.id)
@@ -317,6 +340,7 @@ export default function DocumentsPanel({
             <button
               type="button"
               className="wb-row-main"
+              aria-current={node.id === activeId ? 'page' : undefined}
               onClick={() => onSelect(node.id)}
               onMouseEnter={(event) => {
                 const label = event.currentTarget.querySelector('.wb-row-name')
@@ -384,7 +408,7 @@ export default function DocumentsPanel({
   }
 
   return (
-    <>
+    <div className="wb-doc-workspace wb-document-list">
       <PanelBar
         label={t('docs.title')}
         count={total}
@@ -397,6 +421,8 @@ export default function DocumentsPanel({
           />
         }
       />
+      <PanelSearch value={search} onChange={setSearch} placeholder={t('docs.searchLoaded')} icon={<SearchIcon size={14} />} />
+      <p className="wb-document-loaded" role="status">{t('docs.loadedBranches', { n: children.get('')?.length ?? 0 })}</p>
       {peek
         ? createPortal(
             <div
@@ -416,6 +442,7 @@ export default function DocumentsPanel({
         {!loading && !error && items.length === 0 ? (
           <p className="wb-pane-empty">{t('docs.empty')}</p>
         ) : null}
+        {!loading && !error && items.length > 0 && visible?.size === 0 ? <p className="wb-pane-empty">{t('common.nothingMatches')}</p> : null}
         {!loading ? (
           <div className="doc-tree">
             {draw(null, 0)}
@@ -530,6 +557,6 @@ export default function DocumentsPanel({
         ) : null}
         {deleteError ? <p role="alert">{deleteError}</p> : null}
       </Modal>
-    </>
+    </div>
   )
 }

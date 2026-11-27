@@ -4,10 +4,12 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { localizedText } from '@console/lib/text'
-import { Button, Modal } from '@console/components/ui'
+import { Button, Modal, Spinner } from '@console/components/ui'
 import { PlusIcon, RobotIcon } from '@console/components/icons'
 import AgentsPanel from '../../components/agents/AgentsPanel'
 import AgentEditor from '../../components/agents/AgentEditor'
+import AgentGlyph from '../../components/agents/AgentGlyph'
+import '../configuration.css'
 import { nextPage, useLoaded } from '../../paging'
 import { spaceHref, spaceKeyOf, useSpace } from '../../state/space'
 import { useHeadSlot, usePaneOpen, useUnsavedNavigation, WorkPane } from '../shell/Pane'
@@ -57,6 +59,7 @@ export function AgentsPage() {
   return (
     <>
       <WorkPane
+        className="configuration-page configuration-agents"
         label={t('agents.title')}
         listHref={listHref}
         onShowList={showList}
@@ -79,7 +82,7 @@ export function AgentsPage() {
             searching={query !== ''}
             activeId={agentId ?? null}
             creating={creating}
-            onSelect={(id) => { if (id !== agentId) navigate(space.href(`/agents/${id}`)) }}
+            onSelect={(id) => navigate(space.href(`/agents/${id}`), { replace: id === agentId })}
             onNew={openNewAgent}
           />
         }
@@ -106,14 +109,25 @@ export function AgentsPage() {
             onBack={showList}
           />
         ) : (
-          <div className="ag-empty-main">
-            <span className="ag-empty-glyph"><RobotIcon size={26} /></span>
-            <h1 className="ag-empty-title">{t('agents.landingTitle')}</h1>
-            <p className="ag-empty-text">{t('agents.landingDescription')}</p>
-            <Button variant="primary" icon={<PlusIcon size={14} />} onClick={openNewAgent}>
-              {t('agents.new')}
-            </Button>
-          </div>
+          <section className="configuration-overview" aria-labelledby="agents-overview-title">
+            <header className="configuration-overview-head">
+              <RobotIcon size={22} />
+              <div><h2 id="agents-overview-title">{t('agents.landingTitle')}</h2>
+                <p>{t('agents.landingDescription')}</p></div>
+              <Button variant="primary" size="sm" icon={<PlusIcon size={14} />} onClick={openNewAgent}>{t('agents.new')}</Button>
+            </header>
+            <div className="configuration-overview-meta"><span>{homeName}</span><span>{total} {t('agents.title')}</span></div>
+            {agentsQuery.isPending ? <Spinner /> : agents.length ? (
+              <div className="configuration-overview-rows">
+                {agents.slice(0, 6).map((agent) => <button type="button" key={agent.id}
+                  className="configuration-overview-row" onClick={() => navigate(space.href(`/agents/${agent.id}`))}>
+                  <AgentGlyph icon={agent.icon} size={16} />
+                  <span className="configuration-row-name">{localizedText(agent.name, agent.defaultLocale, locale)}</span>
+                  <span className="configuration-row-meta">{agent.modelId}</span>
+                </button>)}
+              </div>
+            ) : !agentsQuery.isError ? <p className="configuration-overview-empty">{query ? t('agents.emptyFiltered') : t('agents.emptyTitle')}</p> : null}
+          </section>
         )}
       </WorkPane>
       <Modal

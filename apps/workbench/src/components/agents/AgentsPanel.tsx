@@ -78,7 +78,7 @@ export default function AgentsPanel({
         icon={<SearchIcon size={14} />}
       />
 
-      <div className="wb-pane-scroll">
+      <div className="wb-pane-scroll configuration-list">
         {error ? <p role="alert" className="wb-pane-empty">{error} <Button onClick={onRetry}>{t('docs.reload')}</Button></p> : null}
         {loading ? (
           <div className="wb-blank">
@@ -100,12 +100,6 @@ export default function AgentsPanel({
                     : ''
               const name = localizedText(item.name, item.defaultLocale, locale)
               const description = localizedText(item.description, item.defaultLocale, locale)
-              const meta =
-                item.access === 'shared'
-                  ? t('agents.sharedBy', { name: item.ownerName || item.ownerId })
-                  : item.access === 'platform'
-                    ? t('agents.platformAgent')
-                    : description || item.modelId
               return (
                 <button
                   key={item.id}
@@ -113,6 +107,7 @@ export default function AgentsPanel({
                   className={`wb-row${active ? ' wb-row-on' : ''}`}
                   onClick={() => onSelect(item.id)}
                   aria-current={active ? 'page' : undefined}
+                  title={[name, description, item.modelId].filter(Boolean).join(' · ')}
                 >
                   <span className="wb-row-icon">
                     <AgentGlyph icon={item.icon} size={16} />
@@ -124,7 +119,6 @@ export default function AgentsPanel({
                         <span className={`wb-row-tag wb-row-tag-${item.access}`}>{tag}</span>
                       ) : null}
                     </span>
-                    <span className="wb-row-meta">{meta}</span>
                   </span>
                 </button>
               )

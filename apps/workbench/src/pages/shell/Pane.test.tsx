@@ -1,0 +1,121 @@
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { StrictMode } from 'react'
+import { MemoryRouter } from 'react-router-dom'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { I18nProvider } from '@console/i18n'
+import { PanelResize, PanelSearch, ResourceLanding, useContainerWidth, usePanelResize, WorkPane } from './Pane'
+
+const display = vi.hoisted(() => ({ phone: false }))
+vi.mock('./Shell', () => ({ useShell: () => ({ phone: display.phone }) }))
+beforeEach(() => {
+  localStorage.clear()
+  display.phone = false
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+})
+const wrap = (node: React.ReactNode) => <QueryClientProvider client={new QueryClient()}><I18nProvider><MemoryRouter initialEntries={['/s/me/doc/id']}>{node}</MemoryRouter></I18nProvider></QueryClientProvider>
+const pane = () => <WorkPane label="Documents" listHref="/s/me/doc" detailSelected open onOpenChange={vi.fn()} panel={<span>Document list</span>} head={<h1>Page title</h1>}><p>Editor content</p></WorkPane>
+
+it('reconnects container measurement after StrictMode effect replay', () => {
+  const active = new Set<(entries: { contentRect: { width: number } }[]) => void>()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: (entries: { contentRect: { width: number } }[]) => void) {}
+    observe() { active.add(this.callback) }
+    disconnect() { active.delete(this.callback) }
+  })
+  function Container() {
+    const { ref, width } = useContainerWidth<HTMLDivElement>()
+    return <div ref={ref}>{width}</div>
+  }
+  const view = render(<StrictMode><Container /></StrictMode>)
+  expect(active.size).toBe(1)
+  act(() => active.forEach(callback => callback([{ contentRect: { width: 600 } }])))
+  expect(screen.getByText('600')).toBeVisible()
+  view.unmount()
+  expect(active.size).toBe(0)
+})
+
+it('allows keyboard adjustment of the page-owned list width without replacing the editor', () => {
+  render(wrap(pane()))
+  const handle = screen.getByRole('separator', { name: 'Documents' })
+  expect(handle).toHaveAttribute('aria-valuenow', '280')
+  fireEvent.keyDown(handle, { key: 'ArrowRight' })
+  expect(handle).toHaveAttribute('aria-valuenow', '296')
+  expect(document.querySelector('main')?.style.getPropertyValue('--pane-width')).toBe('296px')
+  expect(screen.getByText('Editor content')).toBeVisible()
+  fireEvent.keyDown(handle, { key: 'Home' })
+  expect(handle).toHaveAttribute('aria-valuenow', '220')
+})
+
+it('keeps the list width preference while hiding desktop resize controls on phones', () => {
+  display.phone = true
+  render(wrap(pane()))
+  expect(screen.queryByRole('separator')).toBeNull()
+  expect(screen.getByText('Editor content')).toBeVisible()
+  expect(screen.getByText('Document list').closest('aside')).toHaveAttribute('inert')
+})
+
+it('keeps the current editor mounted while visiting its list on narrow screens', () => {
+  display.phone = true
+  render(wrap(<WorkPane label="Documents" listHref="/s/me/doc" detailSelected open onOpenChange={vi.fn()} panel={<p>Document list</p>} head={<h1>Page title</h1>}><input aria-label="Draft" defaultValue="Unsaved draft" /></WorkPane>))
+  const editor = screen.getByRole('textbox', { name: 'Draft' })
+  fireEvent.click(screen.getByRole('button', { name: 'Back to Documents' }))
+  expect(editor.closest('.wb-view')).toHaveAttribute('inert')
+  expect(screen.getByRole('heading', { name: 'Documents' })).toBeVisible()
+  expect(editor).toHaveValue('Unsaved draft')
+  fireEvent.click(screen.getByRole('button', { name: 'Back to content' }))
+  expect(screen.getByRole('textbox', { name: 'Draft' })).toBe(editor)
+  expect(editor.closest('.wb-view')).not.toHaveAttribute('inert')
+})
+
+it('provides an explicit clear action and consumes Escape only when search text exists', () => {
+  const changed = vi.fn()
+  const view = render(wrap(<PanelSearch value="draft" onChange={changed} placeholder="Find documents" icon={<span />} />))
+  fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' })
+  expect(changed).toHaveBeenLastCalledWith('')
+  screen.getByRole('button', { name: 'Clear' }).focus()
+  fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+  expect(changed).toHaveBeenCalledTimes(2)
+  expect(screen.getByRole('textbox')).toHaveFocus()
+  view.rerender(wrap(<PanelSearch value="" onChange={changed} placeholder="Find documents" icon={<span />} />))
+  expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
+})
+
+it('retains the preferred panel width when the content budget temporarily narrows', () => {
+  function SizedPane({ available }: { available: number }) {
+    const resize = usePanelResize({ storageKey: 'width-test', availableWidth: available, initialWidth: 320 })
+    return <PanelResize resize={resize} label="Directory" />
+  }
+  const view = render(wrap(<SizedPane available={1200} />))
+  const handle = screen.getByRole('separator')
+  fireEvent.keyDown(handle, { key: 'ArrowRight' })
+  expect(handle).toHaveAttribute('aria-valuenow', '336')
+  view.rerender(wrap(<SizedPane available={780} />))
+  expect(handle).toHaveAttribute('aria-valuenow', '292')
+  expect(localStorage.getItem('width-test')).toBe('336')
+  view.rerender(wrap(<SizedPane available={1200} />))
+  expect(handle).toHaveAttribute('aria-valuenow', '336')
+  fireEvent.doubleClick(handle)
+  expect(handle).toHaveAttribute('aria-valuenow', '320')
+})
+
+it('uses the same keyboard separator contract for a right-hand panel', () => {
+  function RightPane() {
+    const resize = usePanelResize({ storageKey: 'right-test', availableWidth: 1200, side: 'right' })
+    return <PanelResize resize={resize} label="Properties" />
+  }
+  render(wrap(<RightPane />))
+  const handle = screen.getByRole('separator')
+  fireEvent.keyDown(handle, { key: 'ArrowLeft' })
+  expect(handle).toHaveAttribute('aria-valuenow', '296')
+  fireEvent.keyDown(handle, { key: 'ArrowRight' })
+  expect(handle).toHaveAttribute('aria-valuenow', '280')
+})
+
+it('presents a compact actionable resource introduction without another page header', () => {
+  render(wrap(<ResourceLanding title="Recent documents" description="In this space" action={<button>Create</button>}><button>Existing document</button></ResourceLanding>))
+  expect(screen.getByRole('heading', { name: 'Recent documents', level: 2 })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Existing document' })).toBeVisible()
+  expect(document.querySelector('.wb-main-head')).toBeNull()
+})

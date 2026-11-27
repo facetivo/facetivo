@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { useBeforeUnload, useNavigate, useParams } from 'react-router-dom'
 import { useQueries, useQuery } from '@tanstack/react-query'
@@ -9,13 +10,16 @@ import type { MessageKey } from '@console/i18n/locales'
 import type { PanelUnit } from '../../chart-spec/spec'
 import { useSpace } from '../../state/space'
 import { dashboardDrafts } from '../../state/dashboardDraft'
-import { PageHead, useUnsavedNavigation } from '../shell/Pane'
+import { PageHead, useUnsavedNavigation, usePaneOpen, useContainerWidth, usePanelResize, PanelResize, PANEL_HANDLE_WIDTH } from '../shell/Pane'
 import { useShell } from '../shell/Shell'
 import { Button, Combobox, Field, Input, Modal, Select, Spinner } from '@console/components/ui'
 import {
   CheckIcon,
   ChevronDownIcon,
   NotePenIcon,
+  MaximizeIcon,
+  PanelLeftIcon,
+  PanelRightIcon,
   PencilIcon,
   RefreshIcon,
   SchemaIcon,
@@ -25,6 +29,7 @@ import ChartCard, { validateAnswer } from '../../chart-spec/ChartCard'
 import { KindIcon } from '../../chart-spec/kinds'
 import { pickText } from '../../chart-spec/text'
 import SqlEditor from './SqlEditor'
+import './dashboard-content.css'
 import { filterRowsOf, filtersOf,
   asChartPanel,
   parseDashboardBody,
@@ -298,6 +303,29 @@ export function ExplorePage() {
   const [sourceDraft, setSourceDraft] = useState<{ dataset: string } | null>(null)
   const { phone } = useShell()
   const [mobileTab, setMobileTab] = useState<'fields' | 'preview' | 'config'>('preview')
+  const { ref: mainRef, width: containerWidth } = useContainerWidth<HTMLElement>()
+  const [fieldsOpen, setFieldsOpen] = usePaneOpen('explore.fields', true)
+  const [configOpen, setConfigOpen] = usePaneOpen('explore.config', true)
+  const [focused, setFocused] = useState(false)
+  const compact = phone || containerWidth < 1100
+  const singlePane = compact && !focused
+  const fieldsVisible = !focused && (compact ? mobileTab === 'fields' : fieldsOpen)
+  const configVisible = !focused && (compact ? mobileTab === 'config' : configOpen)
+  const previewVisible = focused || !compact || mobileTab === 'preview'
+  const [configWidth, setConfigWidth] = useState(280)
+  const fieldsResize = usePanelResize({
+    storageKey: 'wb.pane.width:explore.fields', initialWidth: 220, minWidth: 180, maxWidth: 340,
+    availableWidth: containerWidth - (!compact && configVisible ? configWidth + PANEL_HANDLE_WIDTH : 0),
+    contentMinWidth: 420,
+  })
+  const configResize = usePanelResize({
+    storageKey: 'wb.pane.width:explore.config', initialWidth: 280, minWidth: 240, maxWidth: 400,
+    availableWidth: containerWidth - (!compact && fieldsVisible ? fieldsResize.width + PANEL_HANDLE_WIDTH : 0),
+    contentMinWidth: 420, side: 'right',
+  })
+  useEffect(() => {
+    if (!focused && !compact && configVisible) setConfigWidth(configResize.width)
+  }, [focused, compact, configVisible, configResize.width])
   const [refreshKey, setRefreshKey] = useState(0)
   const openedAddress = useRef('')
   const baseline = useRef('')
@@ -464,7 +492,7 @@ export function ExplorePage() {
   const [menu, setMenu] = useState<
     { kind: 'measure'; at: number } | { kind: 'dimension'; where: 'rows' | 'columns'; at: number } | null
   >(null)
-  const [tab, setTab] = useState<'feature' | 'content'>('feature')
+  const [tab, setTab] = useState<'visual' | 'data' | 'content'>('visual')
 
   // How a field gets into a slot, in order of how deliberate it is: the plus opens the list a slot
   // can hold, the drag puts it exactly where it is dropped, and a click on the left is the shortcut
@@ -1099,14 +1127,30 @@ export function ExplorePage() {
   )
 
   return (
-    <main className="wb-main wb-explore">
+    <main ref={mainRef} className="wb-main wb-explore wb-explore-content" data-focus={focused || undefined}
+      data-resizing={fieldsResize.resizing || configResize.resizing || undefined}
+      style={{ '--explore-fields-width': `${fieldsResize.width}px`, '--explore-config-width': `${configResize.width}px` } as CSSProperties}>
       <PageHead toggle={<button type="button" className="wb-dashboard-back" aria-label={t('dashboards.back')}
         onClick={() => navigate(space.href(`/dashboard/${id}`))}>←</button>}
         action={<div className="wb-dashboard-actions wb-explore-actions">
+          {!compact ? <>
+            <button type="button" className="wb-pane-switch" aria-label={t('dashboards.mobileFields')} title={t('dashboards.mobileFields')}
+              aria-expanded={fieldsVisible} aria-controls="wb-explore-fields" disabled={focused} onClick={() => setFieldsOpen(!fieldsOpen)}>
+              <PanelLeftIcon size={17} />
+            </button>
+            <button type="button" className="wb-pane-switch" aria-label={t('dashboards.mobileConfig')} title={t('dashboards.mobileConfig')}
+              aria-expanded={configVisible} aria-controls="wb-explore-config" disabled={focused} onClick={() => setConfigOpen(!configOpen)}>
+              <PanelRightIcon size={17} />
+            </button>
+          </> : null}
+          <button type="button" className="wb-pane-switch" aria-label={t(focused ? 'dashboards.exitFocusCanvas' : 'dashboards.focusCanvas')}
+            title={t(focused ? 'dashboards.exitFocusCanvas' : 'dashboards.focusCanvas')} aria-pressed={focused} aria-controls="wb-explore-preview"
+            onClick={() => setFocused(!focused)}><MaximizeIcon size={17} /></button>
           <Button size="sm" onClick={() => navigate(space.href(`/dashboard/${id}`))}>{t('common.cancel')}</Button>
           <Button size="sm" variant="primary" disabled={!ready} onClick={apply}>{t('dashboards.savePanel')}</Button>
         </div>}>
-        <span className="wb-explore-title">{editing ? t('dashboards.exploreEdit') : t('dashboards.exploreNew')}</span>
+        <div className="wb-dashboard-heading"><h1 className="wb-explore-title">{editing ? t('dashboards.exploreEdit') : t('dashboards.exploreNew')}</h1>
+          {dirty ? <span className="wb-dashboard-dirty" role="status">{t('dashboards.unsaved')}</span> : null}</div>
       </PageHead>
       {problem ? <p className="field-error" role="alert">{problem}</p> : null}
       <Modal open={navigation.blocker.state === 'blocked'} onClose={navigation.cancel}
@@ -1115,13 +1159,25 @@ export function ExplorePage() {
           <Button onClick={navigation.cancel}>{t('dashboards.keepEditing')}</Button>
           <Button variant="primary" onClick={navigation.discard}>{t('dashboards.leaveDraft')}</Button>
         </>}><span /></Modal>
-      {phone ? <div className="wb-explore-mobile-tabs" role="tablist">
-        {(['fields', 'preview', 'config'] as const).map((value) => <button key={value} type="button" role="tab"
+      {singlePane ? <div className="wb-explore-mobile-tabs" role="tablist" aria-label={t('dashboards.exploreEdit')}
+        onKeyDown={(event) => {
+          const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+          const at = tabs.indexOf(event.target as HTMLButtonElement)
+          const next = event.key === 'ArrowRight' ? (at + 1) % tabs.length : event.key === 'ArrowLeft' ? (at - 1 + tabs.length) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1
+          if (next < 0) return
+          event.preventDefault()
+          tabs[next].focus()
+          tabs[next].click()
+        }}>
+        {(['fields', 'preview', 'config'] as const).map((value) => <button key={value} id={`wb-explore-mobile-${value}`} type="button" role="tab"
+          tabIndex={mobileTab === value ? 0 : -1}
           aria-selected={mobileTab === value} aria-controls={`wb-explore-${value}`} data-on={mobileTab === value ? '' : undefined}
           onClick={() => setMobileTab(value)}>{t(value === 'fields' ? 'dashboards.mobileFields' : value === 'preview' ? 'dashboards.mobilePreview' : 'dashboards.mobileConfig')}</button>)}
       </div> : null}
-      <div className="wb-explore-body" data-mobile-tab={phone ? mobileTab : undefined}>
-        <aside id="wb-explore-fields" className="wb-explore-fields" hidden={phone && mobileTab !== 'fields'} inert={phone && mobileTab !== 'fields'}>
+      <div className="wb-explore-body" data-mobile-tab={singlePane ? mobileTab : undefined}>
+        <aside id="wb-explore-fields" className="wb-explore-fields" role={singlePane ? 'tabpanel' : undefined}
+          aria-label={singlePane ? undefined : t('dashboards.mobileFields')} aria-labelledby={singlePane ? 'wb-explore-mobile-fields' : undefined}
+          hidden={!fieldsVisible} inert={!fieldsVisible}>
           {/* The source is the head of this column, not a row in the middle: the fields below it are
               the ones it declares, and where they come from is what a reader asks first. It replaces
               the plain title that used to sit here, so the column does not get taller. */}
@@ -1303,7 +1359,11 @@ export function ExplorePage() {
           )}
         </aside>
 
-        <section id="wb-explore-preview" className="wb-explore-canvas" hidden={phone && mobileTab !== 'preview'} inert={phone && mobileTab !== 'preview'}>
+        {!compact && fieldsVisible ? <PanelResize resize={fieldsResize} label={t('dashboards.mobileFields')} /> : null}
+
+        <section id="wb-explore-preview" className="wb-explore-canvas" role={singlePane ? 'tabpanel' : undefined}
+          aria-label={singlePane ? undefined : t('dashboards.mobilePreview')} aria-labelledby={singlePane ? 'wb-explore-mobile-preview' : undefined}
+          hidden={!previewVisible} inert={!previewVisible}>
           <div className="wb-explore-slots">
             {/* Only the slots this kind reads: a pie has no second dimension, a number has no
                 axis, and a field put there would never reach the picture. */}
@@ -1313,7 +1373,7 @@ export function ExplorePage() {
               className="wb-explore-slot"
               role="group"
               hidden={!slots?.measures}
-              data-drop={dragging?.kind === 'measure' ? '' : undefined}
+              data-drop={dragging ? '' : undefined}
               onDragOver={(event) => {
                 // A column may be dropped here to be counted, so the browser has to be told this is a
                 // target: without preventDefault on dragover there is no drop at all, and the drag
@@ -1603,35 +1663,30 @@ export function ExplorePage() {
           </div>
         </section>
 
-        <aside id="wb-explore-config" className="wb-explore-config" hidden={phone && mobileTab !== 'config'} inert={phone && mobileTab !== 'config'}>
-          {/* Two kinds of setting, so two tabs rather than one long scroll: what the picture is,
-              and what it is called and wired to. */}
-          <div className="wb-explore-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'feature'}
-              data-on={tab === 'feature' ? '' : undefined}
-              aria-label={t('dashboards.tabFeature')}
-              title={t('dashboards.tabFeature')}
-              onClick={() => setTab('feature')}
-            >
-              <SchemaIcon size={14} />
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'content'}
-              data-on={tab === 'content' ? '' : undefined}
-              aria-label={t('dashboards.tabContent')}
-              title={t('dashboards.tabContent')}
-              onClick={() => setTab('content')}
-            >
-              <NotePenIcon size={14} />
-            </button>
+        {!compact && configVisible ? <PanelResize resize={configResize} label={t('dashboards.mobileConfig')} /> : null}
+
+        <aside id="wb-explore-config" className="wb-explore-config" role={singlePane ? 'tabpanel' : undefined}
+          aria-label={singlePane ? undefined : t('dashboards.mobileConfig')} aria-labelledby={singlePane ? 'wb-explore-mobile-config' : undefined}
+          hidden={!configVisible} inert={!configVisible}>
+          <div className="wb-explore-tabs" role="tablist" aria-label={t('dashboards.mobileConfig')}
+            onKeyDown={(event) => {
+              const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+              const at = tabs.indexOf(event.target as HTMLButtonElement)
+              const next = event.key === 'ArrowRight' ? (at + 1) % tabs.length : event.key === 'ArrowLeft' ? (at - 1 + tabs.length) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1
+              if (next < 0) return
+              event.preventDefault()
+              tabs[next].focus()
+              tabs[next].click()
+            }}>
+            {(['visual', 'data', 'content'] as const).map((value) => <button key={value} id={`wb-explore-tab-${value}`} type="button" role="tab"
+              tabIndex={tab === value ? 0 : -1} aria-selected={tab === value} data-on={tab === value ? '' : undefined}
+              aria-controls="wb-explore-config-panel" onClick={() => setTab(value)}>
+              {t(value === 'visual' ? 'dashboards.chart' : value === 'data' ? 'dashboards.source' : 'dashboards.tabContent')}
+            </button>)}
           </div>
 
-          {tab === 'feature' ? (
+          <div id="wb-explore-config-panel" role="tabpanel" aria-labelledby={`wb-explore-tab-${tab}`}>
+          {tab === 'visual' ? (
             <>
               <div className="wb-explore-kinds">
                 {kinds.map(([value, text, need]) => (
@@ -1650,41 +1705,6 @@ export function ExplorePage() {
                   </button>
                 ))}
               </div>
-
-              {/* A grouped answer has an order, and the useful one is usually a number's rather
-                  than the axis's: "the biggest regions first" is a question about the answer. */}
-              {form.mode === 'dataset' && form.rows.length > 0 ? (
-                <Field label={t('dashboards.order')}>
-                  <div className="wb-explore-pair">
-                    <Select
-                      value={form.order?.by ?? ''}
-                      onChange={(event) =>
-                        patch({
-                          order: { by: event.target.value, desc: form.order?.desc ?? false },
-                        })
-                      }
-                    >
-                      <option value="">{t('dashboards.orderByAxis')}</option>
-                      {form.measures.filter(Boolean).map((spec) => (
-                        <option key={spec} value={spec}>
-                          {t('dashboards.orderByMeasure', { name: spec })}
-                        </option>
-                      ))}
-                    </Select>
-                    <Select
-                      value={form.order?.desc ? 'desc' : 'asc'}
-                      onChange={(event) =>
-                        patch({
-                          order: { by: form.order?.by ?? '', desc: event.target.value === 'desc' },
-                        })
-                      }
-                    >
-                      <option value="asc">{t('dashboards.orderAsc')}</option>
-                      <option value="desc">{t('dashboards.orderDesc')}</option>
-                    </Select>
-                  </div>
-                </Field>
-              ) : null}
 
               {form.kind === 'bar' ? (
                 <Field label={t('dashboards.stack')} hint={t('dashboards.stackHint')}>
@@ -1735,6 +1755,8 @@ export function ExplorePage() {
                 </Field>
               ) : null}
 
+              <details className="wb-explore-advanced">
+                <summary>{t('dashboards.more')}</summary>
               {form.format?.unit === 'bytes' ? (
                 <Field label={t('dashboards.formatBytesMode')} hint={t('dashboards.formatBytesModeHint')}>
                   <Select
@@ -1762,7 +1784,36 @@ export function ExplorePage() {
                   }
                 />
               </Field>
+              </details>
 
+            </>
+          ) : tab === 'data' ? (
+            <>
+              <Field label={t('dashboards.source')}>
+                <Button size="sm" onClick={openSource}>{form.mode === 'sql' ? t('dashboards.sourceSQL') : (datasets.find((one) => one.slug === form.dataset)?.name ?? form.dataset) || t('dashboards.sourceNone')}</Button>
+              </Field>
+              {form.mode === 'sql' ? <p className="field-hint">{t('dashboards.sqlFiltersUnavailable')}</p> : null}
+              {form.mode === 'dataset' && form.rows.length > 0 ? <Field label={t('dashboards.order')}>
+                <div className="wb-explore-pair">
+                  <Select aria-label={t('dashboards.order')} value={form.order?.by ?? ''} onChange={(event) => patch({ order: { by: event.target.value, desc: form.order?.desc ?? false } })}>
+                    <option value="">{t('dashboards.orderByAxis')}</option>
+                    {form.measures.filter(Boolean).map((spec) => <option key={spec} value={spec}>{t('dashboards.orderByMeasure', { name: spec })}</option>)}
+                  </Select>
+                  <Select aria-label={t('dashboards.orderAsc')} value={form.order?.desc ? 'desc' : 'asc'} onChange={(event) => patch({ order: { by: form.order?.by ?? '', desc: event.target.value === 'desc' } })}>
+                    <option value="asc">{t('dashboards.orderAsc')}</option>
+                    <option value="desc">{t('dashboards.orderDesc')}</option>
+                  </Select>
+                </div>
+              </Field> : null}
+              <details className="wb-explore-advanced">
+                <summary>{t('dashboards.more')}</summary>
+                <Field label={t('dashboards.timezone')} hint={t('dashboards.timezoneHint')}>
+                  <Select value={form.timezone} onChange={(event) => patch({ timezone: event.target.value })}>
+                    <option value="">{t('dashboards.timezoneColumn')}</option>
+                    {['UTC', 'Asia/Shanghai', 'Asia/Singapore', 'Asia/Tokyo', 'Europe/London', 'America/New_York', 'America/Los_Angeles'].map((zone) => <option key={zone} value={zone}>{zone}</option>)}
+                  </Select>
+                </Field>
+              </details>
             </>
           ) : (
             <>
@@ -1773,19 +1824,6 @@ export function ExplorePage() {
                   placeholder={t('dashboards.panelTitlePlaceholder')}
                   onChange={(event) => patch({ title: event.target.value })}
                 />
-              </Field>
-
-              <Field label={t('dashboards.timezone')} hint={t('dashboards.timezoneHint')}>
-                <Select value={form.timezone} onChange={(event) => patch({ timezone: event.target.value })}>
-                  <option value="">{t('dashboards.timezoneColumn')}</option>
-                  <option value="UTC">UTC</option>
-                  <option value="Asia/Shanghai">Asia/Shanghai</option>
-                  <option value="Asia/Singapore">Asia/Singapore</option>
-                  <option value="Asia/Tokyo">Asia/Tokyo</option>
-                  <option value="Europe/London">Europe/London</option>
-                  <option value="America/New_York">America/New_York</option>
-                  <option value="America/Los_Angeles">America/Los_Angeles</option>
-                </Select>
               </Field>
 
               <Field label={t('dashboards.link')} hint={t(form.mode === 'sql' ? 'dashboards.sqlFiltersUnavailable' : 'dashboards.linkHint')}>
@@ -1801,6 +1839,7 @@ export function ExplorePage() {
 
             </>
           )}
+          </div>
         </aside>
 
       </div>
@@ -1808,15 +1847,9 @@ export function ExplorePage() {
       <Modal
         open={sourceMode !== null}
         onClose={closeSource}
-        size="xl"
-        title={t('dashboards.source')}
-        description={
-          sourceMode === 'choose'
-            ? t('dashboards.sourceChooseHint')
-            : sourceMode === 'sql'
-              ? t('dashboards.sourceSQLHint')
-              : t('dashboards.sourceHint')
-        }
+        size={sourceMode === 'sql' ? 'xl' : 'md'}
+        title={t(sourceMode === 'sql' ? 'dashboards.statement' : sourceMode === 'dataset' ? 'dashboards.dataset' : 'dashboards.source')}
+        description={sourceMode === 'dataset' ? t('dashboards.sourceHint') : undefined}
         footer={
           sourceMode === 'choose' ? (
             <Button onClick={closeSource}>{t('dashboards.cancel')}</Button>
@@ -1825,7 +1858,7 @@ export function ExplorePage() {
               <Button onClick={() => setSourceMode('choose')}>{t('dashboards.sourceBack')}</Button>
               <Button
                 variant="primary"
-                disabled={sourceMode === 'sql' && draftSQL.trim() === ''}
+                disabled={sourceMode === 'sql' ? draftSQL.trim() === '' : !sourceDraft?.dataset}
                 onClick={applySource}
               >
                 {t('dashboards.apply')}
@@ -1836,7 +1869,7 @@ export function ExplorePage() {
       >
         {sourceMode === 'choose' ? (
           /* Two ways to ask, said as two ways rather than as a default and an escape from it. */
-          <div className="wb-source-choose">
+          <div className="wb-source-choose wb-explore-source-choose">
             <button
               type="button"
               className="wb-source-choice"
@@ -1857,8 +1890,7 @@ export function ExplorePage() {
             </button>
           </div>
         ) : sourceMode === 'sql' ? (
-          <div className="dialog-stack">
-            <Field label={t('dashboards.statement')} hint={t('dashboards.statementHint')}>
+          <div className="dialog-stack wb-explore-source-dialog">
               <SqlEditor
                 value={draftSQL}
                 onChange={setDraftSQL}
@@ -1867,14 +1899,19 @@ export function ExplorePage() {
                 tables={datasets.map((one) => one.slug)}
                 columns={(shapeQuery.data?.dataset.columns ?? []).map((one) => one.name)}
               />
-            </Field>
+            <details className="wb-explore-advanced"><summary>{t('dashboards.more')}</summary>
+              <p className="field-hint">{t('dashboards.statementHint')}</p>
+              <p className="field-hint">{t('dashboards.sourceSQLHint')}</p>
+            </details>
           </div>
         ) : (
-        <div className="dialog-stack">
+        <div className="dialog-stack wb-explore-source-dialog">
           {/* One table. Anything that needs a second one is a statement, where the join is written
               out and the answer's columns are named — a panel that asked for a chain would be a
               second way of writing the same thing, with its own rules. */}
-          <Field label={t('dashboards.dataset')}>
+          {datasetsQuery.isPending ? <Spinner /> : null}
+          {datasetsQuery.isError ? <div><p className="field-error" role="alert">{datasetsQuery.error.message}</p>
+            <Button size="sm" onClick={() => void datasetsQuery.refetch()}>{t('common.retry')}</Button></div> : null}
             <Combobox
               aria-label={t('dashboards.dataset')}
               value={sourceDraft?.dataset ?? ''}
@@ -1886,7 +1923,6 @@ export function ExplorePage() {
                 keywords: one.slug,
               }))}
             />
-          </Field>
         </div>
         )}
       </Modal>

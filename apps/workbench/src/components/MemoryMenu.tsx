@@ -1,129 +1,78 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { PlusIcon } from '@console/components/icons'
+import { ChevronLeftIcon, ChevronRightIcon, PlusIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
+import type { Preset } from '@console/types'
+import { usePickerPopover } from '../pages/chat/ChatControls'
+import type { StagedPreset } from './ChatComposer'
 
 interface MemoryMenuProps {
   onOpen: (scope: 'memory' | 'note') => void
-  /** Notes belong to a thread, so that row is not offered without one. */
   hasConversation: boolean
+  installed?: Preset[]
+  staged?: StagedPreset[]
+  availablePresets?: Preset[]
+  onCommand?: (line: string) => void
+  onDropPreset?: (key: string) => void
+  onUnstage?: (preset: StagedPreset) => void
+  busy?: boolean
 }
 
-// The composer's left corner: one button, an expanding list, and the two things the assistant
-// keeps. The list is not "add" — nothing here is attached to the turn; every row opens what it
-// has already written down.
-export default function MemoryMenu({ onOpen, hasConversation }: MemoryMenuProps) {
+export default function MemoryMenu({ onOpen, hasConversation, installed = [], staged = [], availablePresets = [], onCommand, onDropPreset, onUnstage,
+  busy = false }: MemoryMenuProps) {
   const { t } = useI18n()
-  const [anchor, setAnchor] = useState<{ left: number; bottom: number } | null>(null)
-  const triggerRef = useRef<HTMLButtonElement>(null)
-  const panelRef = useRef<HTMLDivElement>(null)
-  const panelId = useId()
-  const open = anchor !== null
-
+  const { open, setOpen, trigger, panel, panelId, anchor, close, onKeyDown } = usePickerPopover()
+  const [view, setView] = useState<'main' | 'presets'>('main')
+  const [search, setSearch] = useState('')
+  const previousView = useRef(view)
   useEffect(() => {
-    if (!open) return
-    panelRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); setAnchor(null); triggerRef.current?.focus() }
-      if (event.key === 'Tab') setAnchor(null)
-    }
-    const place = () => {
-      const rect = triggerRef.current?.getBoundingClientRect()
-      if (rect) setAnchor({ left: Math.max(8, Math.min(rect.left, window.innerWidth - 256)), bottom: window.innerHeight - rect.top + 6 })
-    }
-    window.addEventListener('resize', place)
-    window.addEventListener('scroll', place, true)
-    const onPointer = (event: MouseEvent) => {
-      const target = event.target as Node
-      if (triggerRef.current?.contains(target) || panelRef.current?.contains(target)) return
-      setAnchor(null)
-    }
-    document.addEventListener('keydown', onKey)
-    document.addEventListener('mousedown', onPointer)
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      document.removeEventListener('mousedown', onPointer)
-      window.removeEventListener('resize', place)
-      window.removeEventListener('scroll', place, true)
-    }
-  }, [open])
+    if (previousView.current === view) return
+    previousView.current = view
+    const control = panel.current?.querySelector<HTMLElement>('button[aria-pressed="true"]:not(:disabled)')
+      ?? panel.current?.querySelector<HTMLElement>('input, button:not(:disabled)')
+    control?.focus()
+  }, [view, panel])
+  const toggle = () => { setView('main'); setSearch(''); setOpen(!open) }
+  const pickMemory = (scope: 'memory' | 'note') => { close(); onOpen(scope) }
+  const section = view === 'presets' ? t('presets.title') : t('workbench.moreActions')
+  const pendingKeys = new Set(staged.map((one) => one.key))
+  const available = availablePresets.filter((one) => one.enabled && !installed.some((active) => active.key === one.key) && !pendingKeys.has(one.key)
+    && `${one.title} ${one.key}`.toLowerCase().includes(search.trim().toLowerCase()))
 
-  const toggle = () => {
-    if (anchor) {
-      setAnchor(null)
-      return
-    }
-    const rect = triggerRef.current?.getBoundingClientRect()
-    if (!rect) return
-    setAnchor({ left: Math.max(8, rect.left), bottom: window.innerHeight - rect.top + 6 })
-  }
-
-  const pick = (scope: 'memory' | 'note') => {
-    setAnchor(null)
-    triggerRef.current?.focus()
-    onOpen(scope)
-  }
-
-  return (
-    <>
-      <button
-        ref={triggerRef}
-        type="button"
-        className="wb-add"
-        aria-label={t('workbench.memory')}
-        aria-haspopup="menu"
-        aria-expanded={anchor !== null}
-        aria-controls={anchor ? panelId : undefined}
-        onKeyDown={(event) => { if (!anchor && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); toggle() } }}
-        title={t('workbench.memoryShortcut')}
-        onClick={toggle}
-      >
-        <PlusIcon size={16} />
-      </button>
-
-      {anchor
-        ? createPortal(
-            <div
-              ref={panelRef}
-              className="wb-add-panel"
-              role="menu"
-              id={panelId}
-              onKeyDown={(event) => {
-                const buttons = [...(panelRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])]
-                const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
-                const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
-                  : event.key === 'ArrowDown' ? (index + 1) % buttons.length
-                  : event.key === 'ArrowUp' ? (index - 1 + buttons.length) % buttons.length : null
-                if (next !== null) { event.preventDefault(); buttons[next]?.focus() }
-              }}
-              style={{ left: anchor.left, bottom: anchor.bottom }}
-            >
-              <div className="wb-add-group">{t('workbench.keptGroup')}</div>
-              {/* The thread in hand first: inside a conversation, what this conversation
-                  needed to keep is the question, and memory across threads is the wider
-                  drawer behind it. */}
-              <button
-                type="button"
-                role="menuitem"
-                className="wb-add-row"
-                disabled={!hasConversation}
-                onClick={() => pick('note')}
-              >
-                <span className="wb-add-row-text">
-                  <span className="wb-add-row-title">{t('workbench.note')}</span>
-                  <span className="wb-add-row-meta">{t('workbench.noteKept')}</span>
-                </span>
-              </button>
-              <button type="button" role="menuitem" className="wb-add-row" onClick={() => pick('memory')}>
-                <span className="wb-add-row-text">
-                  <span className="wb-add-row-title">{t('workbench.memory')}</span>
-                  <span className="wb-add-row-meta">{t('workbench.memoryKept')}</span>
-                </span>
-              </button>
-            </div>,
-            document.body,
-          )
-        : null}
-    </>
-  )
+  return <>
+    <button ref={trigger} type="button" className="wb-add" aria-label={t('workbench.moreActions')} title={t('workbench.moreActions')}
+      aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={toggle}
+      onKeyDown={(event) => { if (!open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); toggle() } }}>
+      <PlusIcon size={18} />
+      {staged.length ? <span className="wb-composer-pending-dot" aria-label={t('workbench.presetPending')} /> : null}
+    </button>
+    {open && anchor ? createPortal(<>
+      <button type="button" className="wb-popover-scrim" aria-label={t('common.close')} onClick={close} />
+      <div ref={panel} id={panelId} className="wb-popover wb-content-chat wb-composer-menu" style={anchor} role="dialog" aria-modal="true" aria-label={section}
+        onKeyDown={onKeyDown}>
+        {view === 'main' ? <div className="wb-popover-group">
+          {onCommand ? <button type="button" className="wb-popover-row" onClick={() => setView('presets')}>
+            <span>{t('presets.title')}</span><span className="wb-popover-row-meta">{installed.length}{staged.length ? ` + ${staged.length}` : ''}</span><ChevronRightIcon size={14} />
+          </button> : null}
+          <button type="button" className="wb-popover-row" disabled={!hasConversation} onClick={() => pickMemory('note')}>{t('workbench.note')}</button>
+          <button type="button" className="wb-popover-row" onClick={() => pickMemory('memory')}>{t('workbench.memory')}</button>
+        </div> : <>
+          <header className="wb-composer-menu-head"><button type="button" className="wb-popover-row" aria-label={t('common.back')} onClick={() => setView('main')}><ChevronLeftIcon size={16} /></button><span>{section}</span></header>
+          {view === 'presets' ? <div className="wb-composer-preset-menu">
+            {installed.length ? <div className="wb-popover-group"><div className="wb-popover-group-label">{t('workbench.presetInstalled')}</div>
+              {installed.map((one) => <div className="wb-composer-preset-row" key={one.id}><span title={one.key}>{one.title}</span><button type="button" disabled={busy} onClick={() => onDropPreset?.(one.key)} aria-label={`${t('workbench.presetDropHint')} ${one.title}`}>{t('workbench.presetDropHint')}</button></div>)}
+            </div> : null}
+            {staged.length ? <div className="wb-popover-group"><div className="wb-popover-group-label">{t('workbench.presetPending')}</div>
+              {staged.map((one) => <div className="wb-composer-preset-row" key={one.key}><span title={one.key}>{one.title}<small>{t(one.action === 'install' ? 'workbench.presetPendingInstall' : 'workbench.presetPendingDrop')}</small></span>
+                <button type="button" disabled={busy} onClick={() => onUnstage?.(one)} aria-label={`${t('common.cancel')} ${one.title}`}>{t('common.cancel')}</button></div>)}
+            </div> : null}
+            <input aria-label={t('presets.search')} placeholder={t('presets.search')} value={search} onChange={(event) => setSearch(event.target.value)} />
+            <div className="wb-popover-group">{available.map((one) => <button type="button" key={one.id} className="wb-popover-row" disabled={busy} onClick={() => onCommand?.(`/${one.key}`)}>
+              <span className="wb-popover-row-text"><span>{one.title}</span><span className="wb-popover-row-meta">/{one.key}</span></span><span>{t('workbench.presetInstall')}</span>
+            </button>)}{!available.length && !installed.length && !staged.length ? <p className="wb-composer-menu-empty">{t(search ? 'presets.emptyFiltered' : 'presets.emptyTitle')}</p> : null}</div>
+          </div> : null}
+        </>}
+      </div>
+    </>, document.body) : null}
+  </>
 }

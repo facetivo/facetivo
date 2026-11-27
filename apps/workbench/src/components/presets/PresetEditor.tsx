@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, Input, Select, Modal } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { api } from '@console/lib/api'
 import type { Preset, PresetKind, PresetPayload } from '@console/types'
+import '../../pages/configuration.css'
+
+const Markdown = lazy(() => import('../Markdown'))
 
 /**
  * One preset, edited in the place the list points at.
@@ -37,6 +40,7 @@ export default function PresetEditor({
   const [kind, setKind] = useState<PresetKind>(preset?.kind ?? 'guideline')
   const [title, setTitle] = useState(preset?.title ?? '')
   const [body, setBody] = useState(preset?.body ?? '')
+  const [preview, setPreview] = useState(false)
   const [baseline, setBaseline] = useState({ key, kind, title, body })
   const [error, setError] = useState('')
   const [confirming, setConfirming] = useState(false)
@@ -97,8 +101,8 @@ export default function PresetEditor({
 
   const head = (
       <header className="wb-doc-head">
-        <span className="wb-doc-kind">{t('presets.title')}</span>
         <h1 className="wb-doc-read-title">{title.trim() || t('presets.new')}</h1>
+        {dirty ? <span className="configuration-dirty">{t('agents.unsaved')}</span> : null}
         <div className="preset-actions">
           {preset ? (
             <Button
@@ -128,12 +132,15 @@ export default function PresetEditor({
   return (
     <>
       {headSlot ? createPortal(head, headSlot) : null}
-      <div className="wb-doc-editor wb-preset-editor">
+      <div className="wb-doc-editor wb-preset-editor configuration-preset">
         {headSlot ? null : head}
 
       <div className="preset-form">
-        <div className="form-row">
-          <Field label={t('presets.key')} htmlFor="preset-key" hint={t('presets.keyHint')}
+        <Field label={t('presets.name')} htmlFor="preset-title">
+          <Input id="preset-title" value={title} onChange={(event) => setTitle(event.target.value)} />
+        </Field>
+        <div className="form-row preset-meta-row">
+          <Field label={t('presets.key')} htmlFor="preset-key"
             error={undefined}>
             <Input id="preset-key" value={key} spellCheck={false} autoCapitalize="none"
               onChange={(event) => setKey(event.target.value)} />
@@ -147,15 +154,31 @@ export default function PresetEditor({
           </Field>
         </div>
 
-        <Field label={t('presets.name')} htmlFor="preset-title">
-          <Input id="preset-title" value={title}
-            onChange={(event) => setTitle(event.target.value)} />
-        </Field>
-
-        <Field label={t('presets.body')} htmlFor="preset-body">
-          <textarea id="preset-body" className="text-area mono" rows={18} value={body}
-            spellCheck={false} onChange={(event) => setBody(event.target.value)} />
-        </Field>
+        <section className="preset-body-section" aria-label={t('presets.body')}>
+          <div className="preset-body-toolbar">
+            <span>{t('presets.body')}</span>
+            <div className="configuration-tabs" role="tablist" aria-label={t('presets.body')}
+              onKeyDown={(event) => {
+                if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+                event.preventDefault()
+                const next = event.key === 'Home' ? false : event.key === 'End' ? true : !preview
+                setPreview(next)
+                document.getElementById(next ? 'preset-preview-tab' : 'preset-edit-tab')?.focus()
+              }}>
+              <button type="button" role="tab" id="preset-edit-tab" aria-selected={!preview} tabIndex={preview ? -1 : 0}
+                aria-controls="preset-edit-panel" onClick={() => setPreview(false)}>{t('common.edit')}</button>
+              <button type="button" role="tab" id="preset-preview-tab" aria-selected={preview} tabIndex={preview ? 0 : -1}
+                aria-controls="preset-preview-panel" onClick={() => setPreview(true)}>{t('docs.viewPreview')}</button>
+            </div>
+          </div>
+          <div id="preset-edit-panel" role="tabpanel" aria-labelledby="preset-edit-tab" hidden={preview}>
+            <textarea id="preset-body" aria-label={t('presets.body')} className="text-area mono" rows={18} value={body}
+              spellCheck={false} onChange={(event) => setBody(event.target.value)} />
+          </div>
+          <div id="preset-preview-panel" className="preset-preview" role="tabpanel" aria-labelledby="preset-preview-tab" hidden={!preview}>
+            {preview ? <Suspense fallback={<p role="status">{t('workbench.resourcesWait')}</p>}><Markdown text={body} /></Suspense> : null}
+          </div>
+        </section>
 
         {error ? <p className="field-error">{error}</p> : null}
       </div>

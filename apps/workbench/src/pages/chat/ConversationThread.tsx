@@ -108,6 +108,7 @@ function GroupMessage() {
     paused: context.paused, onShowQuestion: context.onShowQuestion, onOpenPage: context.onOpenPage }}>
     <MessagePrimitive.Root asChild>
       <article data-role={entry.role} data-kind={kind} data-state={entry.status?.type} data-compact={compact || undefined}
+        aria-busy={entry.optimistic || entry.status?.type === 'running' || undefined}
         className={`wb-msg wb-aui-message aui-message ${entry.summary !== undefined ? 'wb-msg-summary'
         : entry.role === 'user' ? 'wb-msg-user' : 'wb-msg-agent'}`}>
         {entry.summary !== undefined ? <CompactionSeam content={entry.summary} /> : <>
@@ -122,6 +123,9 @@ function GroupMessage() {
                 </div>
               : <MessagePrimitive.Parts components={context.components} unstable_showEmptyOnNonTextEnd={false} />}
           </div>
+          {entry.role === 'user' && entry.optimistic ? <span className="wb-chat-message-state" role="status">{t('workbench.submitting')}</span> : null}
+          {entry.source?.status === 'partial' && !entry.actionable && kind === 'answer'
+            ? <span className="wb-chat-message-state" role="status">{t('workbench.stopped')}</span> : null}
           {entry.actionable && entry.source ? <MessageActions
             message={entry.source} latest={entry.id === context.latest}
             onRate={(rating) => context.onRate(entry.source!.id, rating)}
@@ -182,8 +186,17 @@ export function ConversationThread({ messages, tools, pendingCallId, paused = fa
       if (last && unit !== null && last.unit === unit) last.ids.push(entry.id)
       else runs.push({ key: `${unit ?? 'plain'}:${entry.id}`, unit, ids: [entry.id] })
     }
-    return runs
-  }, [messages])
+    return runs.map((group) => {
+      const segments: { key: string; evidence: boolean; ids: string[] }[] = []
+      for (const id of group.ids) {
+        const evidence = byId.get(id)?.kind === 'tool'
+        const last = segments[segments.length - 1]
+        if (evidence && last?.evidence) last.ids.push(id)
+        else segments.push({ key: id, evidence, ids: [id] })
+      }
+      return { ...group, segments }
+    })
+  }, [messages, byId])
 
   const components = useMemo(() => {
     const names = new Set(tools.map((tool) => tool.name))
@@ -224,7 +237,7 @@ export function ConversationThread({ messages, tools, pendingCallId, paused = fa
             // Picking a half must not take the message's own controls away, so a click that lands on
             // one of them is theirs: the group only answers clicks on the message itself.
             const target = event.target as HTMLElement
-            if (target.closest('button, a, input, .wb-msg-actions, .wb-user-actions')) return
+            if (target.closest('button, a, input, select, textarea, summary, label, [role="separator"], .wb-msg-actions, .wb-user-actions')) return
             selection!.toggle(group.unit!)
           } : undefined}>
           {picking ? <span className="wb-group-pick">
@@ -232,8 +245,9 @@ export function ConversationThread({ messages, tools, pendingCallId, paused = fa
               aria-label={t(group.unit!.startsWith('q:') ? 'shared.question' : 'shared.answer')}
               onChange={() => selection!.toggle(group.unit!)} />
           </span> : null}
-          {group.ids.map((id) => <ThreadPrimitive.Unstable_MessageById key={id} messageId={id}
-            components={messageComponents} />)}
+          {group.segments.map((segment) => segment.evidence ? <div key={segment.key} className="wb-chat-evidence" role="group" aria-label={t('workbench.tool')}>
+            {segment.ids.map((id) => <ThreadPrimitive.Unstable_MessageById key={id} messageId={id} components={messageComponents} />)}
+          </div> : <ThreadPrimitive.Unstable_MessageById key={segment.key} messageId={segment.key} components={messageComponents} />)}
         </section>
       })}
     </div>

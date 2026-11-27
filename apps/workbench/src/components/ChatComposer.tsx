@@ -16,22 +16,19 @@ export interface StagedPreset {
   title: string
 }
 
-// The composer is the one control the page keeps mounted through every state — parked question,
-// running turn, empty draft — so it owns its own editing state and only reports the text and the
-// actions upward.
 export default function ChatComposer({
   onDraft, inputRef, pending, busy, inFlight, running, stopping, cancelRequested,
-  commands, onCommand, installed, onDropPreset, staged, onUnstage, onOpenMemory,
+  commands, availablePresets, onCommand, installed, onDropPreset, staged, onUnstage, onOpenMemory,
   context, choices, current, fallbackLabel, contextWindow, effort, pickerDisabled, onPickModel, onSubmit,
   agents, agent, onPickAgent,
-  hasConversation, onAddImages, richRef, draft, uploading = false,
+  hasConversation, onAddImages, richRef, draft, uploading = false, modelsLoading = false,
 }: {
   onDraft: (value: string) => void
   inputRef: RefObject<HTMLDivElement | null>
-  /** The editor's imperative side: putting a picture where the cursor is. */
   richRef: RefObject<RichComposerHandle | null>
   draft: string
   uploading?: boolean
+  modelsLoading?: boolean
   pending: PendingQuestion | null
   busy: boolean
   inFlight: boolean
@@ -39,6 +36,7 @@ export default function ChatComposer({
   stopping: boolean
   cancelRequested: boolean
   commands: Preset[]
+  availablePresets: Preset[]
   onCommand: (line: string) => void
   installed: Preset[]
   onDropPreset: (key: string) => void
@@ -53,7 +51,6 @@ export default function ChatComposer({
   effort: ReasoningEffort
   pickerDisabled: boolean
   onPickModel: (choice: ModelChoice, contextWindow: number, effort: ReasoningEffort) => void
-  /** Which agent a new thread starts from. Absent once a thread exists: its agent is copied in. */
   agents?: Agent[]
   agent?: Agent | null
   onPickAgent?: (agent: Agent | null) => void
@@ -63,7 +60,6 @@ export default function ChatComposer({
 }) {
   const { t } = useI18n()
   const boxRef = useRef<HTMLFormElement>(null)
-  // Read off the badge that was clicked: the editor is uncontrolled, and its badges carry the id.
   const [shown, setShown] = useState<string | null>(null)
   const [height, setHeight] = useState<number | null>(null)
   const [matchIndex, setMatchIndex] = useState(0)
@@ -71,15 +67,21 @@ export default function ChatComposer({
   const signature = commands.map((one) => one.key).join()
   const dragEnd = useRef<(() => void) | null>(null)
   useEffect(() => () => dragEnd.current?.(), [])
-
   useEffect(() => setMatchIndex(0), [signature])
+
+  const changeHeight = (next: number) => {
+    const box = boxRef.current
+    const input = box?.querySelector<HTMLElement>('.wb-rich-input')
+    const minimum = Math.max(96, box && input ? (parseFloat(getComputedStyle(input).minHeight) || 0) + box.offsetHeight - input.offsetHeight : 96)
+    setHeight(Math.max(minimum, Math.min(window.innerHeight * 0.6, next)))
+  }
 
   const resize = (event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault()
     dragEnd.current?.()
     const start = event.clientY
     const from = boxRef.current?.offsetHeight ?? 96
-    const move = (next: PointerEvent) => setHeight(Math.min(window.innerHeight * 0.6, Math.max(96, from + start - next.clientY)))
+    const move = (next: PointerEvent) => changeHeight(from + start - next.clientY)
     const end = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); dragEnd.current = null }
     dragEnd.current = end
     window.addEventListener('pointermove', move)
@@ -88,12 +90,19 @@ export default function ChatComposer({
   const choose = () => `/${commands[matchIndex]?.key ?? commands[0].key}`
 
   return <>
-    <div className="wb-composer-handle" role="separator" aria-orientation="horizontal" aria-label={t('workbench.resizeComposer')} onPointerDown={resize} />
+    <div className="wb-composer-handle" role="separator" aria-orientation="horizontal" aria-label={t('workbench.resizeComposer')}
+      tabIndex={0} onPointerDown={resize} onKeyDown={(event) => {
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+        event.preventDefault()
+        changeHeight((boxRef.current?.offsetHeight ?? 96) + (event.key === 'ArrowUp' ? 24 : -24))
+      }} />
     <ComposerPrimitive.Root className="wb-composer wb-aui-composer aui-composer" ref={boxRef} style={height ? { height } : undefined}>
-      <ComposerPrimitive.Quote className="wb-composer-quote">
-        <ComposerPrimitive.QuoteText className="wb-composer-quote-text" />
-        <ComposerPrimitive.QuoteDismiss className="wb-msg-action" aria-label={t('workbench.removeQuote')} title={t('workbench.removeQuote')}><CloseIcon size={14} /></ComposerPrimitive.QuoteDismiss>
-      </ComposerPrimitive.Quote>
+      <div className="wb-composer-references">
+        <ComposerPrimitive.Quote className="wb-composer-quote">
+          <ComposerPrimitive.QuoteText className="wb-composer-quote-text" />
+          <ComposerPrimitive.QuoteDismiss className="wb-msg-action" aria-label={t('workbench.removeQuote')} title={t('workbench.removeQuote')}><CloseIcon size={14} /></ComposerPrimitive.QuoteDismiss>
+        </ComposerPrimitive.Quote>
+      </div>
       <RichComposer handle={richRef} element={inputRef} value={draft} onChange={onDraft}
         onPictureClick={setShown}
         placeholder={pending ? t('workbench.answerInComposer') : t('workbench.placeholder')}
@@ -114,31 +123,29 @@ export default function ChatComposer({
           }
           return false
         }} />
-      {uploading ? <span className="wb-hint" role="status">{t('workbench.uploadingPictures')}</span> : null}
       {shown ? <ImageLightbox id={shown} onClose={() => setShown(null)} /> : null}
       <PresetCommands open={active} items={commands} index={Math.min(matchIndex, Math.max(0, commands.length - 1))}
         anchor={inputRef} onPick={(preset: Preset) => onCommand(`/${preset.key}`)} />
       <div className="wb-composer-bar">
-        <div className="wb-composer-context">
-          <MemoryMenu hasConversation={hasConversation} onOpen={onOpenMemory} />
-          {installed.map((preset) => <button type="button" key={preset.id} className="wb-hint wb-preset-chip"
-            disabled={busy || inFlight} title={t('workbench.presetDropHint')} onClick={() => onDropPreset(preset.key)}>{preset.title}</button>)}
-          {staged.map((preset) => <button type="button" key={preset.key} className="wb-hint wb-preset-chip" data-pending="true"
-            data-drop={preset.action === 'drop' || undefined} disabled={busy} onClick={() => onUnstage(preset)}>{preset.title}</button>)}
+        <MemoryMenu hasConversation={hasConversation} onOpen={onOpenMemory}
+          installed={installed} staged={staged} availablePresets={availablePresets}
+          onCommand={onCommand} onDropPreset={onDropPreset} onUnstage={onUnstage} busy={busy || inFlight || Boolean(pending)} />
+        <div className="wb-composer-pickers">
+          {agents?.length ? <AgentPicker agents={agents} current={agent ?? null} disabled={pickerDisabled} onPick={(next) => onPickAgent?.(next)} /> : null}
+          {agent ? null : <ModelPicker choices={choices} current={current} fallbackLabel={fallbackLabel}
+            contextWindow={contextWindow} effort={effort} disabled={pickerDisabled} onPick={onPickModel} />}
         </div>
         <div className="wb-composer-actions">
           <ContextRing context={context} />
-          {agents?.length ? <AgentPicker agents={agents} current={agent ?? null}
-            disabled={pickerDisabled} onPick={(next) => onPickAgent?.(next)} /> : null}
-          {/* An agent brings its own model, so the picker would be a choice that does nothing. */}
-          {agent ? null : <ModelPicker choices={choices} current={current} fallbackLabel={fallbackLabel}
-            contextWindow={contextWindow} effort={effort}
-            disabled={pickerDisabled}
-            onPick={onPickModel} />}
-          {running ? <ComposerPrimitive.Cancel className="wb-send wb-send-stop" disabled={stopping || cancelRequested} aria-label={t('workbench.stop')}><StopIcon size={16} /></ComposerPrimitive.Cancel>
-            : <ComposerPrimitive.Send className="wb-send" disabled={(!current && !agent) || busy || uploading} aria-label={t('workbench.send')}><SendIcon size={16} /></ComposerPrimitive.Send>}
+          {running ? <ComposerPrimitive.Cancel className="wb-send wb-send-stop" disabled={stopping || cancelRequested}
+            aria-label={t('workbench.stop')} title={t('workbench.stop')}><StopIcon size={16} /></ComposerPrimitive.Cancel>
+            : <ComposerPrimitive.Send className="wb-send" disabled={(!current && !agent) || busy || uploading}
+              aria-label={t('workbench.send')} title={t('workbench.send')}><SendIcon size={16} /></ComposerPrimitive.Send>}
         </div>
       </div>
+      {uploading || (!modelsLoading && !choices.length && !agent && !fallbackLabel) || stopping || cancelRequested ? <p className="wb-composer-info" role="status">
+        {uploading ? t('workbench.uploadingPictures') : stopping || cancelRequested ? t('workbench.questionCancelling') : t('workbench.noModels')}
+      </p> : null}
     </ComposerPrimitive.Root>
   </>
 }

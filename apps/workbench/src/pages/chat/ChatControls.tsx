@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
@@ -10,6 +10,70 @@ export interface ModelChoice {
   model: ProviderModel
 }
 
+export function usePickerPopover() {
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const panelId = useId()
+  const [anchor, setAnchor] = useState<CSSProperties | null>(null)
+  const close = useCallback(() => { setOpen(false); trigger.current?.focus() }, [])
+  const positioned = open && anchor !== null
+  useEffect(() => {
+    if (!open) return
+    const place = () => {
+      const rect = trigger.current?.getBoundingClientRect()
+      if (!rect) return
+      const viewport = window.visualViewport
+      const left = viewport?.offsetLeft ?? 0
+      const top = viewport?.offsetTop ?? 0
+      const right = left + (viewport?.width ?? window.innerWidth)
+      const bottom = top + (viewport?.height ?? window.innerHeight)
+      const fontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+      const width = Math.max(0, Math.min(20 * fontSize, right - left - 16))
+      const above = rect.top - top > bottom - rect.bottom
+      const edge = above ? Math.min(bottom - 8, Math.max(top + 8, rect.top - 6))
+        : Math.max(top + 8, Math.min(bottom - 8, rect.bottom + 6))
+      setAnchor({ width, left: Math.max(left + 8, Math.min(rect.left, right - width - 8)),
+        ...(above ? { bottom: window.innerHeight - edge } : { top: edge }),
+        maxHeight: Math.max(0, Math.min(24 * fontSize, above ? edge - top - 8 : bottom - edge - 8)) })
+    }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); close() } }
+    place()
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('keydown', escape)
+    window.visualViewport?.addEventListener('resize', place)
+    window.visualViewport?.addEventListener('scroll', place)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('keydown', escape)
+      window.visualViewport?.removeEventListener('resize', place)
+      window.visualViewport?.removeEventListener('scroll', place)
+    }
+  }, [open, close])
+  useEffect(() => {
+    if (!positioned) return
+    const control = panel.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]:not(:disabled)')
+      ?? panel.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')
+    control?.focus()
+  }, [positioned])
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), input:not(:disabled)')]
+    const index = controls.indexOf(document.activeElement as HTMLElement)
+    if (event.key === 'Tab' && controls.length) {
+      if (event.shiftKey && index === 0 || !event.shiftKey && index === controls.length - 1) {
+        event.preventDefault()
+        controls[event.shiftKey ? controls.length - 1 : 0]?.focus()
+      }
+    } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && event.target instanceof HTMLButtonElement) {
+      event.preventDefault()
+      controls[(index + (event.key === 'ArrowDown' ? 1 : -1) + controls.length) % controls.length]?.focus()
+    }
+  }
+  return { open, setOpen, trigger, panel, panelId, anchor, close, onKeyDown }
+}
+
 // Which agent a new thread starts from, or none. Only the first message has to say: the choice is
 // copied into the conversation at creation, so a later edit to the agent never changes this thread.
 export function AgentPicker({ agents, current, disabled, onPick }: {
@@ -19,55 +83,34 @@ export function AgentPicker({ agents, current, disabled, onPick }: {
   onPick: (agent: Agent | null) => void
 }) {
   const { t, locale } = useI18n()
-  const [open, setOpen] = useState(false)
-  const trigger = useRef<HTMLButtonElement>(null)
-  const [anchor, setAnchor] = useState<{ bottom: number; right: number } | null>(null)
-  useEffect(() => {
-    if (!open) return
-    const place = () => {
-      const rect = trigger.current?.getBoundingClientRect()
-      if (rect) setAnchor({ bottom: window.innerHeight - rect.top + 6, right: Math.max(8, window.innerWidth - rect.right) })
-    }
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
-    place()
-    window.addEventListener('resize', place)
-    window.addEventListener('scroll', place, true)
-    window.addEventListener('keydown', close)
-    return () => {
-      window.removeEventListener('resize', place)
-      window.removeEventListener('scroll', place, true)
-      window.removeEventListener('keydown', close)
-    }
-  }, [open])
+  const { open, setOpen, trigger, panel, panelId, anchor, close, onKeyDown } = usePickerPopover()
   if (!agents.length) return null
   const label = current ? localized(current.name, current.defaultLocale, locale) : t('workbench.defaultAgent')
+  const options = <div className="wb-popover-group">
+    <button type="button" className="wb-popover-row" disabled={disabled} aria-pressed={!current} onClick={() => { onPick(null); close() }}>
+      <span className="wb-popover-row-text"><span className="wb-popover-row-title">{t('workbench.defaultAgent')}</span>
+        <span className="wb-popover-row-meta">{t('workbench.defaultAgentHint')}</span></span>
+      {current ? null : <CheckIcon size={14} />}
+    </button>
+    {agents.map((agent) => <button type="button" key={agent.id} className="wb-popover-row" disabled={disabled} aria-pressed={current?.id === agent.id}
+      onClick={() => { onPick(agent); close() }}>
+      <span className="wb-popover-row-text"><span className="wb-popover-row-title">{localized(agent.name, agent.defaultLocale, locale)}</span>
+        <span className="wb-popover-row-meta">{localized(agent.description, agent.defaultLocale, locale)}</span></span>
+      {current?.id === agent.id ? <CheckIcon size={14} /> : null}
+    </button>)}
+  </div>
   return <div className="wb-picker">
     <button type="button" ref={trigger} className="wb-picker-trigger" disabled={disabled}
+      aria-label={`${t('workbench.agent')}: ${label}`} aria-controls={open ? panelId : undefined}
       aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
       <span className="wb-picker-label">{label}</span>
       <ChevronDownIcon size={14} />
     </button>
     {open && anchor ? createPortal(<>
-      <button type="button" className="wb-popover-scrim" aria-label={t('common.close')} onClick={() => setOpen(false)} />
-      <div className="wb-popover" style={anchor} role="dialog" aria-label={t('workbench.agent')}>
-        <div className="wb-popover-group">
-          <button type="button" className="wb-popover-row" disabled={disabled}
-            onClick={() => { onPick(null); setOpen(false) }}>
-            <span className="wb-popover-row-text">
-              <span className="wb-popover-row-title">{t('workbench.defaultAgent')}</span>
-              <span className="wb-popover-row-meta">{t('workbench.defaultAgentHint')}</span>
-            </span>
-            {current ? null : <CheckIcon size={14} />}
-          </button>
-          {agents.map((agent) => <button type="button" key={agent.id} className="wb-popover-row" disabled={disabled}
-            onClick={() => { onPick(agent); setOpen(false) }}>
-            <span className="wb-popover-row-text">
-              <span className="wb-popover-row-title">{localized(agent.name, agent.defaultLocale, locale)}</span>
-              <span className="wb-popover-row-meta">{localized(agent.description, agent.defaultLocale, locale)}</span>
-            </span>
-            {current?.id === agent.id ? <CheckIcon size={14} /> : null}
-          </button>)}
-        </div>
+      <button type="button" className="wb-popover-scrim" aria-label={t('common.close')} onClick={close} />
+      <div ref={panel} id={panelId} className="wb-popover wb-content-chat" style={anchor} role="dialog" aria-modal="true"
+        aria-label={t('workbench.agent')} onKeyDown={onKeyDown}>
+        {options}
       </div>
     </>, document.body) : null}
   </div>
@@ -87,66 +130,48 @@ export function ModelPicker({ choices, current, fallbackLabel, contextWindow, ef
   onPick: (choice: ModelChoice, contextWindow: number, effort: ReasoningEffort) => void
 }) {
   const { t } = useI18n()
-  const [open, setOpen] = useState(false)
-  const trigger = useRef<HTMLButtonElement>(null)
-  const [anchor, setAnchor] = useState<{ bottom: number; right: number } | null>(null)
-  useEffect(() => {
-    if (!open) return
-    const place = () => {
-      const rect = trigger.current?.getBoundingClientRect()
-      if (rect) setAnchor({ bottom: window.innerHeight - rect.top + 6, right: Math.max(8, window.innerWidth - rect.right) })
-    }
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
-    place()
-    window.addEventListener('resize', place)
-    window.addEventListener('scroll', place, true)
-    window.addEventListener('keydown', close)
-    return () => {
-      window.removeEventListener('resize', place)
-      window.removeEventListener('scroll', place, true)
-      window.removeEventListener('keydown', close)
-    }
-  }, [open])
+  const { open, setOpen, trigger, panel, panelId, anchor, close, onKeyDown } = usePickerPopover()
   const groups = new Map<string, ModelChoice[]>()
   for (const choice of choices) groups.set(choice.providerId, [...(groups.get(choice.providerId) ?? []), choice])
   const model = current?.model
+  const options = <>
+    {[...groups].map(([id, items]) => <div className="wb-popover-group" key={id}>
+      <div className="wb-popover-group-label">{items[0].providerName}</div>
+      {items.map((choice) => <button type="button" key={choice.model.id} className="wb-popover-row"
+        aria-pressed={current?.providerId === id && current.model.id === choice.model.id} disabled={disabled}
+        onClick={() => { onPick(choice, choice.model.contextWindows.at(-1)?.value ?? 0, choice.model.reasoningEfforts[0] ?? ''); close() }}>
+        <span className="wb-popover-row-text"><span className="wb-popover-row-title">{choice.model.displayName || choice.model.id}</span>
+          <span className="wb-popover-row-meta">{choice.model.contextWindows.at(-1)?.label}</span></span>
+        {current?.providerId === id && current.model.id === choice.model.id ? <CheckIcon size={14} /> : null}
+      </button>)}
+    </div>)}
+    {model && current ? <div className="wb-popover-fields">
+      {model.contextWindows.length ? <label className="wb-popover-field">
+        <span>{t('workbench.context')}</span>
+        <select value={contextWindow} disabled={disabled} onChange={(event) => onPick(current, Number(event.target.value), effort)}>
+          {model.contextWindows.map((option) => <option key={option.value} value={option.value}>{option.label || option.value}</option>)}
+        </select>
+      </label> : null}
+      {model.reasoningEfforts.length ? <label className="wb-popover-field">
+        <span>{t('workbench.effort')}</span>
+        <select value={effort} disabled={disabled} onChange={(event) => onPick(current, contextWindow, event.target.value as ReasoningEffort)}>
+          {model.reasoningEfforts.map((value) => <option key={value} value={value}>{value}</option>)}
+        </select>
+      </label> : null}
+    </div> : null}
+  </>
   return <div className="wb-picker">
     <button type="button" ref={trigger} className="wb-picker-trigger" disabled={disabled || !choices.length}
-      aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
+      aria-label={`${t('workbench.model')}: ${model?.displayName || model?.id || fallbackLabel || t('workbench.noModels')}`}
+      aria-controls={open ? panelId : undefined} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
       <span className="wb-picker-label">{model?.displayName || model?.id || fallbackLabel || t('workbench.noModels')}</span>
       <ChevronDownIcon size={14} />
     </button>
     {open && anchor ? createPortal(<>
-      <button type="button" className="wb-popover-scrim" aria-label={t('common.close')} onClick={() => setOpen(false)} />
-      <div className="wb-popover" style={anchor} role="dialog" aria-label={t('workbench.model')}>
-        {[...groups].map(([id, items]) => <div className="wb-popover-group" key={id}>
-          <div className="wb-popover-group-label">{items[0].providerName}</div>
-          {items.map((choice) => <button type="button" key={choice.model.id} className="wb-popover-row"
-            disabled={disabled} onClick={() => {
-              onPick(choice, choice.model.contextWindows.at(-1)?.value ?? 0, choice.model.reasoningEfforts[0] ?? '')
-              setOpen(false)
-            }}>
-            <span className="wb-popover-row-text">
-              <span className="wb-popover-row-title">{choice.model.displayName || choice.model.id}</span>
-              <span className="wb-popover-row-meta">{choice.model.contextWindows.at(-1)?.label}</span>
-            </span>
-            {current?.providerId === id && current.model.id === choice.model.id ? <CheckIcon size={14} /> : null}
-          </button>)}
-        </div>)}
-        {model && current ? <div className="wb-popover-fields">
-          {model.contextWindows.length ? <label className="wb-popover-field">
-            <span>{t('workbench.context')}</span>
-            <select value={contextWindow} disabled={disabled} onChange={(event) => onPick(current, Number(event.target.value), effort)}>
-              {model.contextWindows.map((option) => <option key={option.value} value={option.value}>{option.label || option.value}</option>)}
-            </select>
-          </label> : null}
-          {model.reasoningEfforts.length ? <label className="wb-popover-field">
-            <span>{t('workbench.effort')}</span>
-            <select value={effort} disabled={disabled} onChange={(event) => onPick(current, contextWindow, event.target.value as ReasoningEffort)}>
-              {model.reasoningEfforts.map((value) => <option key={value} value={value}>{value}</option>)}
-            </select>
-          </label> : null}
-        </div> : null}
+      <button type="button" className="wb-popover-scrim" aria-label={t('common.close')} onClick={close} />
+      <div ref={panel} id={panelId} className="wb-popover wb-content-chat" style={anchor} role="dialog" aria-modal="true"
+        aria-label={t('workbench.model')} onKeyDown={onKeyDown}>
+        {options}
       </div>
     </>, document.body) : null}
   </div>
@@ -214,6 +239,7 @@ export function QuestionPanel({ question, busy, onAnswer, onSkip, scope, phase =
   const { t } = useI18n()
   const id = useId()
   const input = useRef<HTMLTextAreaElement>(null)
+  const reopen = useRef<HTMLButtonElement>(null)
   const [hidden, setHidden] = useState(false)
   const draftKey = questionDraftKey(scope ?? '', question)
   const [draft, setDraft] = useState<{ key: string; selected: string[]; own: string } | null>(null)
@@ -241,11 +267,12 @@ export function QuestionPanel({ question, busy, onAnswer, onSkip, scope, phase =
   useEffect(() => { setHidden(false) }, [draftKey, reveal])
 
   useEffect(() => {
-    if (!hidden && canEdit) input.current?.focus({ preventScroll: true })
+    if (hidden) reopen.current?.focus({ preventScroll: true })
+    else if (canEdit) input.current?.focus({ preventScroll: true })
   }, [hidden, canEdit, draftKey])
 
   if (hidden) return <div className="wb-option-band" data-collapsed="true" data-state={phase}>
-    <button type="button" className="wb-option-reopen" aria-expanded={false} aria-controls={`${id}-form`}
+    <button ref={reopen} type="button" className="wb-option-reopen" aria-expanded={false} aria-controls={`${id}-form`}
       onClick={() => setHidden(false)}>
       <ChevronUpIcon size={15} />{t('workbench.expandQuestion')}
       <span className="wb-option-status" role="status" aria-live="polite" aria-atomic="true">{status}</span>

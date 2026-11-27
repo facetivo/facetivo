@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '@console/lib/api'
@@ -11,7 +12,8 @@ import { Button, Field, Input, Modal, Select } from '@console/components/ui'
 import { CheckIcon, ChevronDownIcon, ConnectorIcon, PlusIcon, SendIcon, WeComIcon, WebhookIcon, WorkbenchIcon } from '@console/components/icons'
 import type { Connector, ConnectorInput, IMConnectorSettings } from '@console/types'
 import { useSpace } from '../../state/space'
-import { PanelBar, UnsavedDialog, usePaneOpen, useUnsavedNavigation, WorkPane } from '../shell/Pane'
+import { PanelBar, UnsavedDialog, useHeadSlot, usePaneOpen, useUnsavedNavigation, WorkPane } from '../shell/Pane'
+import '../configuration.css'
 
 type ConnectorKind = ConnectorInput['kind']
 type ChannelId = 'wecom' | 'custom_webhook'
@@ -82,37 +84,49 @@ export function ConnectorsPage() {
   const navigate = useNavigate()
   const space = useSpace()
   const [open, setOpen] = usePaneOpen('connectors')
+  const head = useHeadSlot()
   const connectors = useQuery({ queryKey: ['connectors', 'list'], queryFn: api.listConnectors, refetchInterval: 10000 })
   const select = (id: string) => {
     if (id !== connectorId) navigate(space.href(`/connectors/${encodeURIComponent(id)}`))
   }
 
-  return <WorkPane label={t('connector.title')} listHref={space.href('/connectors')} open={open} onOpenChange={setOpen}
-    head={<h1 className="wb-page-title">{t('connector.title')}</h1>}
+  return <WorkPane className="configuration-page configuration-connectors" label={t('connector.title')} listHref={space.href('/connectors')} open={open} onOpenChange={setOpen}
+    headSlot={head} head={connectorId ? null : <h1 className="wb-page-title">{t('connector.title')}</h1>}
     panel={<>
       <PanelBar label={t('connector.title')} count={connectors.data?.items.length}
         action={<button className="wb-pane-btn" type="button" aria-label={t('connector.new')} onClick={() => select('new')}><PlusIcon size={16} /></button>} />
-      <div className="wb-pane-scroll">
+      <div className="wb-pane-scroll configuration-list">
         <QueryFeedback pending={connectors.isPending} error={connectors.error} onRetry={() => void connectors.refetch()} />
-        {(connectors.data?.items ?? []).map((c) => <button key={c.id} type="button" className={`wb-row${c.id === connectorId ? ' wb-row-on' : ''}`} onClick={() => select(c.id)}>
+        {(connectors.data?.items ?? []).map((c) => <button key={c.id} type="button" className={`wb-row${c.id === connectorId ? ' wb-row-on' : ''}`} onClick={() => select(c.id)}
+          aria-current={c.id === connectorId ? 'page' : undefined} title={`${c.name} · ${t(`connector.status.${c.status}`)}`}>
           <span className="wb-row-icon"><ConnectorIcon size={16} /></span>
-          <span className="wb-row-text"><span className="wb-row-title"><span className="wb-row-name">{c.name}</span></span>
-            <span className="wb-row-meta">{t(c.kind === 'wecom' ? 'connector.kind.bot' : c.kind === 'custom_webhook' ? 'connector.kind.customWebhook' : 'connector.kind.webhook')} · {t(`connector.status.${c.status}`)}</span></span>
+          <span className="wb-row-text"><span className="wb-row-title"><span className="wb-row-name">{c.name}</span>
+            <span className={`configuration-status-dot configuration-status-${c.status}`} aria-label={t(`connector.status.${c.status}`)} /></span></span>
         </button>)}
         {connectors.isSuccess && !connectors.data.items.length && <p className="wb-pane-empty">{t('connector.empty')}</p>}
       </div>
     </>}>
     <div className="automation-main">
-      {connectorId ? <ConnectorEditor key={`${space.key}:${connectorId}`} connectorId={connectorId} /> :
-        <div className="ag-empty-main"><span className="ag-empty-glyph"><ConnectorIcon size={26} /></span>
-          <h1 className="ag-empty-title">{t('connector.landing')}</h1>
-          <Button variant="primary" icon={<PlusIcon size={14} />} onClick={() => select('new')}>{t('connector.new')}</Button>
-        </div>}
+      {connectorId ? <ConnectorEditor key={`${space.key}:${connectorId}`} connectorId={connectorId} headSlot={head.node} /> :
+        <section className="configuration-overview" aria-labelledby="connectors-overview-title">
+          <header className="configuration-overview-head"><ConnectorIcon size={22} />
+            <div><h2 id="connectors-overview-title">{t('connector.landing')}</h2></div>
+            <Button variant="primary" size="sm" icon={<PlusIcon size={14} />} onClick={() => select('new')}>{t('connector.new')}</Button>
+          </header>
+          <div className="configuration-overview-rows">
+            {(connectors.data?.items ?? []).slice(0, 6).map((c) => <button type="button" key={c.id} className="configuration-overview-row" onClick={() => select(c.id)}>
+              <ConnectorIcon size={16} /><span className="configuration-row-name">{c.name}</span>
+              <span className="configuration-row-meta">{t(connectionTypes.find((kind) => kind.kind === c.kind)?.title ?? 'connector.kind')}</span>
+              <span className="configuration-inline-meta">{t(`connector.status.${c.status}`)}</span>
+            </button>)}
+          </div>
+          {connectors.isSuccess && !connectors.data.items.length ? <p className="configuration-overview-empty">{t('connector.empty')}</p> : null}
+        </section>}
     </div>
   </WorkPane>
 }
 
-function ConnectorEditor({ connectorId }: { connectorId: string }) {
+function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headSlot?: HTMLElement | null }) {
   const { t, locale, errorText, fieldText } = useI18n()
   const navigate = useNavigate()
   const space = useSpace()
@@ -149,6 +163,8 @@ function ConnectorEditor({ connectorId }: { connectorId: string }) {
     return () => { mounted.current = false }
   }, [])
   const [groupExpanded, setGroupExpanded] = useState(false)
+  const [accessExpanded, setAccessExpanded] = useState(connectorId === 'new')
+  const [headersExpanded, setHeadersExpanded] = useState(false)
   const [error, setError] = useState('')
   const [fields, setFields] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
@@ -164,6 +180,7 @@ function ConnectorEditor({ connectorId }: { connectorId: string }) {
     setEditor(next)
     setBaseline(JSON.stringify(next))
     setGroupExpanded(!!current.im && (!!current.im.mentionName || current.im.allowedChats.length > 0))
+    setAccessExpanded(!!current.im && !current.im.allowedUsers.length)
   }, [current])
   const { draft, channelId, selectedKind, usersText, headersText } = editor
   const patch = <K extends keyof ConnectorInput>(key: K, value: ConnectorInput[K]) =>
@@ -265,7 +282,9 @@ function ConnectorEditor({ connectorId }: { connectorId: string }) {
         const nextFields = fieldText(err)
         setFields(nextFields)
         setError(errorText(err))
+        if (nextFields.allowedUsers || nextFields.mentionName || nextFields.allowedChats) setAccessExpanded(true)
         if (nextFields.mentionName || nextFields.allowedChats) setGroupExpanded(true)
+        if (nextFields.headers) setHeadersExpanded(true)
       }
     } finally {
       savingRef.current = false
@@ -296,18 +315,23 @@ function ConnectorEditor({ connectorId }: { connectorId: string }) {
     }
   }
 
+  const head = <header className="configuration-connector-head">
+    <ConnectorIcon size={18} />
+    <h1 className="configuration-editor-title">{draft.name.trim() || current?.name || t(editingId ? 'connector.title' : 'connector.new')}</h1>
+    {current ? <span className="configuration-inline-meta">{t(connectionTypes.find((option) => option.kind === current.kind)?.title ?? 'connector.title')}</span> : null}
+    {dirty ? <span className="configuration-dirty">{t('agents.unsaved')}</span> : null}
+    <Button type="submit" form="connector-settings" variant="primary" size="sm" loading={saving} disabled={deleting || !visibleKind}>{t('common.save')}</Button>
+  </header>
+
   return <>
+    {headSlot ? createPortal(head, headSlot) : head}
     <QueryFeedback pending={!!editingId && detail.isPending} error={detail.error} onRetry={() => void detail.refetch()} />
     {(!editingId || current) && <div className="automation-content connector-content">
-        <div className="automation-heading"><span className="automation-heading-icon"><ConnectorIcon size={22} /></span>
-          <div className="connector-heading-title"><h1>{current ? current.name : t('connector.new')}</h1>
-            {current && <span className="connector-kind-note">{t(connectionTypes.find((option) => option.kind === current.kind)?.title ?? 'connector.title')}</span>}
-          </div></div>
         {current && <div className={`automation-connection automation-connection-${current.status}`} role="status">
           <strong>{t(`connector.status.${current.status}`)}</strong>
           {current.lastError && <span>{current.lastError}</span>}
         </div>}
-        <form className="automation-form" onSubmit={save}>
+        <form id="connector-settings" className="automation-form" onSubmit={save}>
           {!current && <section className="connector-section" aria-labelledby="connector-channel-heading">
             <h2 id="connector-channel-heading" className="connector-section-title">{t('connector.channel')}</h2>
             <div className="connector-channel-grid" role="group" aria-label={t('connector.channel')}>
@@ -338,17 +362,21 @@ function ConnectorEditor({ connectorId }: { connectorId: string }) {
               })}
             </div>
           </section>}
-          {visibleKind && <section className="connector-section connector-config" aria-label={t('connector.configuration')}>
+          {visibleKind && <section id="connector-configuration" className="connector-section connector-config" aria-labelledby="connector-config-heading">
+            <h2 id="connector-config-heading" className="connector-section-title">{t('connector.configuration')}</h2>
             <Field label={t('connector.name')} htmlFor="connector-name" error={fields.name}>
               <Input id="connector-name" required maxLength={120} value={draft.name}
                 onChange={(e) => patch('name', e.target.value)} placeholder={t('connector.namePlaceholder')} />
             </Field>
           {draft.kind === 'wecom' ? <>
+            <div className="connector-core-row">
             <Field label={t('connector.botId')} htmlFor="connector-bot-id" error={fields.botId}>
               <Input id="connector-bot-id" required value={draft.im.botId} onChange={(e) => patchIM('botId', e.target.value)} autoComplete="off" /></Field>
             <Field label={t('connector.secret')} htmlFor="connector-secret" error={fields.secret} hint={current ? t('connector.secretKeep') : undefined}>
               <Input id="connector-secret" type="password" required={!current} value={draft.secret} onChange={(e) => patch('secret', e.target.value)} autoComplete="new-password" /></Field>
+            </div>
             <a className="automation-link" href="https://developer.work.weixin.qq.com/document/path/101463" target="_blank" rel="noopener noreferrer">{t('connector.wecomDocs')}</a>
+            <div className="connector-core-row">
             <Field label={t('agents.searchLabel')} htmlFor="connector-agent-search">
               <Input id="connector-agent-search" value={agentSearch} onChange={(event) => setAgentSearch(event.target.value)} placeholder={t('agents.search')} />
             </Field>
@@ -362,6 +390,7 @@ function ConnectorEditor({ connectorId }: { connectorId: string }) {
                 {agentItems.map((agent) => <option key={agent.id} value={agent.id}>{localizedText(agent.name, agent.defaultLocale, locale)}</option>)}
               </Select>
             </Field>
+            </div>
             <QueryFeedback pending={agents.isPending} error={agents.error} onRetry={() => void agents.refetch()} />
             {needsSelectedAgent && <QueryFeedback pending={selectedAgent.isFetching} error={selectedAgent.error} onRetry={() => void selectedAgent.refetch()} />}
             {(agentPage > 1 || agents.data && agents.data.total > agents.data.pageSize) && <div className="automation-actions">
@@ -375,8 +404,17 @@ function ConnectorEditor({ connectorId }: { connectorId: string }) {
               press('connector.createAgent')
               navigate(space.href('/agents/new'))
             }}>{t('connector.createAgent')}</a>}
+            <details className="configuration-disclosure connector-access" open={accessExpanded}
+              onToggle={(event) => setAccessExpanded(event.currentTarget.open)}>
+              <summary className="configuration-summary"><span>{t('connector.allow')}</span>
+                <span className="configuration-inline-meta">{usersText.split(/[\s,，]+/).filter(Boolean).length}</span><ChevronDownIcon size={14} />
+              </summary>
             <Field label={t('connector.allow')} htmlFor="connector-allowed" error={fields.allowedUsers} hint={t('connector.allowHint')}>
-              <textarea id="connector-allowed" className="input automation-textarea" required rows={2}
+              <textarea id="connector-allowed" className="input automation-textarea" required rows={2} onInvalid={(event) => {
+                const section = event.currentTarget.closest('details')
+                if (section) section.open = true
+                setAccessExpanded(true)
+              }}
                 aria-invalid={!!fields.allowedUsers} value={usersText}
                 onChange={(e) => setEditor((previous) => ({ ...previous, usersText: e.target.value }))}
                 placeholder="zhangsan\nlisi" />
@@ -406,6 +444,7 @@ function ConnectorEditor({ connectorId }: { connectorId: string }) {
                 </Field>}
               </div>
             </div>
+            </details>
           </> : draft.kind === 'wecom_webhook' ? <>
             <Field label={t('connector.webhookUrl')} htmlFor="connector-webhook-url" error={fields.webhookUrl} hint={current ? t('connector.webhookKeep') : undefined}>
               <Input id="connector-webhook-url" type="password" required={!current} value={draft.webhookUrl} onChange={(e) => patch('webhookUrl', e.target.value)}
@@ -415,19 +454,23 @@ function ConnectorEditor({ connectorId }: { connectorId: string }) {
             <Field label={t('connector.customUrl')} htmlFor="connector-custom-url" error={fields.webhookUrl} hint={current ? t('connector.customUrlKeep') : t('connector.customUrlHint')}>
               <Input id="connector-custom-url" type="password" required={!current} maxLength={2048} value={draft.webhookUrl}
                 onChange={(e) => patch('webhookUrl', e.target.value)} autoComplete="new-password" placeholder="https://hooks.example.com/facetivo" /></Field>
+            <details className="configuration-disclosure connector-headers" open={headersExpanded}
+              onToggle={(event) => setHeadersExpanded(event.currentTarget.open)}>
+              <summary className="configuration-summary"><span>{t('connector.customHeaders')}</span><ChevronDownIcon size={14} /></summary>
             <Field label={t('connector.customHeaders')} htmlFor="connector-custom-headers" error={fields.headers} hint={current ? t('connector.customHeadersKeep') : undefined}>
               <textarea id="connector-custom-headers" className="input automation-textarea" rows={2} spellCheck={false}
                 aria-invalid={!!fields.headers} value={headersText}
                 onChange={(e) => setEditor((previous) => ({ ...previous, headersText: e.target.value }))}
                 placeholder='{"Authorization":"Bearer …"}' />
             </Field>
+            </details>
           </>}
           <label className="automation-check">
             <input type="checkbox" checked={draft.enabled} onChange={(e) => patch('enabled', e.target.checked)} />
             {t(draft.kind === 'wecom' ? 'connector.enabled' : 'connector.webhookEnabled')}
           </label>
           {error && <p className="automation-error" role="alert">{error}</p>}
-            <div className="automation-actions"><Button type="submit" variant="primary" loading={saving} disabled={deleting}>{t('common.save')}</Button>
+            <div className="automation-actions connector-danger-actions">
               {current && <Button type="button" variant="danger" disabled={saving || deleting} onClick={() => {
                 setDeleteTarget(current)
                 setDeleteError('')

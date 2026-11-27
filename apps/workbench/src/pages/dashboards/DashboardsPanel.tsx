@@ -109,7 +109,7 @@ export default function DashboardsPanel({
               the same depth. */}
           <span className="wb-fold-mark is-empty" />
           <DashboardIcon size={14} className="wb-row-icon" />
-          {one.name}
+          <span className="wb-leaf-name" title={one.name}>{one.name}</span>
         </span>
       </button>
     </div>

@@ -10,6 +10,7 @@ import { ToastProvider } from '@console/state/toast'
 import { applyTheme, storedThemeChoice, ThemeProvider } from '@console/state/theme'
 import '@console/styles.css'
 import './app.css'
+import './content.css'
 
 // Before the first paint, not in an effect: an effect would show one frame of the wrong theme.
 applyTheme(storedThemeChoice())

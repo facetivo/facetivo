@@ -40,6 +40,7 @@ import type {
 import AgentGlyph, { AGENT_ICONS } from './AgentGlyph'
 import ShareAgentDialog from './ShareAgentDialog'
 import ToolGlyph from '../ToolGlyph'
+import '../../pages/configuration.css'
 
 const MAX_STARTERS = 4
 const MAX_PROMPT = 32000
@@ -519,7 +520,9 @@ export default function AgentEditor({
   })
 
   const jump = (section: string) => {
-    document.getElementById(`ag-${section}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    const target = document.getElementById(`ag-${section}`)
+    if (target instanceof HTMLDetailsElement) target.open = true
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
   if (editingId && agentQuery.isPending) {
@@ -561,12 +564,12 @@ export default function AgentEditor({
 
   const sections = [
     { id: 'identity', label: t('agents.identity') },
-    { id: 'starters', label: t('agents.starters') },
     { id: 'model', label: t('agents.model') },
     { id: 'instructions', label: t('agents.instructions') },
     { id: 'tools', label: t('agents.tools') },
+    { id: 'starters', label: t('agents.starters') },
     ...(editingId && !readOnly ? [{ id: 'sharing', label: t('agents.share') }] : []),
-    { id: 'advanced', label: t('agents.advanced') },
+    ...(editingId && !readOnly ? [{ id: 'advanced', label: t('agents.advanced') }] : []),
   ]
 
   const canSave =
@@ -582,16 +585,7 @@ export default function AgentEditor({
           <AgentGlyph icon={form.icon} size={18} />
         </span>
         <div className="ag-header-text">
-          <input
-            className="ag-name-input"
-            value={headerName}
-            placeholder={t('agents.namePlaceholder')}
-            aria-label={t('agents.name')}
-            maxLength={80}
-            spellCheck={false}
-            readOnly={readOnly}
-            onChange={(event) => setName(event.target.value)}
-          />
+          <h1 className="configuration-editor-title">{headerName.trim() || localizedText(form.name, form.defaultLocale, locale) || t('agents.new')}</h1>
           <p className={`ag-header-meta${errors.name ? ' ag-header-error' : ''}`}>
             {errors.name || meta}
           </p>
@@ -601,7 +595,7 @@ export default function AgentEditor({
         {conflict && !readOnly ? <Button size="sm" variant="secondary" disabled={save.isPending || remove.isPending} onClick={() => setReloadOpen(true)}>{t('docs.reload')}</Button> : null}
         <div className="ag-header-actions">
           <Button
-            variant="ghost"
+            variant={readOnly ? 'primary' : 'secondary'}
             size="sm"
             disabled={!editingId || !agent || dirty || start.isPending || save.isPending || remove.isPending}
             title={dirty || creating ? t('agents.startChatHint') : undefined}
@@ -634,18 +628,27 @@ export default function AgentEditor({
       <nav className="ag-toc" aria-label={t('agents.sections')}>
         <div className="ag-toc-inner">
           {sections.map((section) => (
-            <button
+            <a
               key={section.id}
-              type="button"
+              href={`#ag-${section.id}`}
               className="ag-toc-item"
-              onClick={() => jump(section.id)}
+              onClick={(event) => { event.preventDefault(); jump(section.id) }}
             >
               {section.label}
-            </button>
+            </a>
           ))}
         </div>
       </nav>
 
+      <div className="ag-scroll">
+        <div className="ag-column">
+          {agentQuery.isError ? <p role="alert">{errorText(agentQuery.error)} <Button onClick={() => void agentQuery.refetch()}>{t('docs.reload')}</Button></p> : null}
+          {conflict ? <p role="alert">{t('docs.conflict')}</p> : null}
+          <section id="ag-identity" className="ag-section">
+            <header className="ag-section-head">
+              <h2 className="ag-section-title">{t('agents.identity')}</h2>
+              {editingId ? <span className="configuration-inline-meta">{actualHomeName}</span> : null}
+            </header>
       <div className="ag-contentbar">
         <div className="ag-contentbar-inner">
           <span className="ag-contentbar-label">{t('agents.contentLanguage')}</span>
@@ -701,26 +704,14 @@ export default function AgentEditor({
               ))}
             </Select>
           </label>
-          <p className="ag-contentbar-hint">{t('agents.contentFallbackHint')}</p>
         </div>
       </div>
 
-      <div className="ag-scroll">
-        <div className="ag-column">
-          {agentQuery.isError ? <p role="alert">{errorText(agentQuery.error)} <Button onClick={() => void agentQuery.refetch()}>{t('docs.reload')}</Button></p> : null}
-          {conflict ? <p role="alert">{t('docs.conflict')}</p> : null}
-          <section id="ag-identity" className="ag-section">
-            <header className="ag-section-head">
-              <h2 className="ag-section-title">{t('agents.identity')}</h2>
-              <p className="ag-section-hint">{t('agents.descriptionPlaceholder')}</p>
-            </header>
-
-            {editingId ? (
-              <Field label={t('agents.home')}>
-                <p className="ag-home-static">{actualHomeName}</p>
-              </Field>
-            ) : null}
-
+            <Field label={t('agents.name')} htmlFor="ag-name" error={errors.name}>
+              <Input id="ag-name" value={headerName} placeholder={t('agents.namePlaceholder')}
+                maxLength={80} spellCheck={false} readOnly={readOnly}
+                onChange={(event) => setName(event.target.value)} />
+            </Field>
             <Field label={t('agents.icon')}>
               <div className="ag-icon-row" role="radiogroup" aria-label={t('agents.icon')}>
                 {AGENT_ICONS.map((icon) => (
@@ -756,52 +747,9 @@ export default function AgentEditor({
             </Field>
           </section>
 
-          <section id="ag-starters" className="ag-section">
-            <header className="ag-section-head">
-              <h2 className="ag-section-title">{t('agents.starters')}</h2>
-              <p className="ag-section-hint">{t('agents.startersHint')}</p>
-            </header>
-            <div className="ag-starter-list">
-              {starterSet.map((starter, index) => (
-                <div className="ag-starter" key={index}>
-                  <Input
-                    value={starter}
-                    placeholder={t('agents.starterPlaceholder')}
-                    maxLength={200}
-                    disabled={readOnly}
-                    aria-label={`${t('agents.starters')} ${catalogs[contentLocale].name} ${
-                      index + 1
-                    }`}
-                    onChange={(event) => setStarter(index, event.target.value)}
-                  />
-                  {!readOnly ? (
-                    <IconButton
-                      label={t('agents.removeStarter')}
-                      onClick={() => removeStarter(index)}
-                    >
-                      <CloseIcon size={14} />
-                    </IconButton>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-            {!readOnly && starterSet.length < MAX_STARTERS ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                icon={<PlusIcon size={13} />}
-                onClick={addStarter}
-              >
-                {t('agents.addStarter')}
-              </Button>
-            ) : null}
-            {errors.starters ? <p className="field-error">{errors.starters}</p> : null}
-          </section>
-
           <section id="ag-model" className="ag-section">
             <header className="ag-section-head">
               <h2 className="ag-section-title">{t('agents.model')}</h2>
-              <p className="ag-section-hint">{t('agents.modelHint')}</p>
             </header>
 
             {providerChoices.length === 0 ? (
@@ -893,17 +841,21 @@ export default function AgentEditor({
                 </div>
               </>
             )}
+            <div className="ag-switch-row configuration-runtime">
+              <span className="ag-switch-title" title={t('agents.asksHint')}>{t('agents.asks')}</span>
+              <Toggle checked={form.asks} onChange={(checked) => patch({ asks: checked })}
+                label={t('agents.asks')} disabled={readOnly} />
+            </div>
           </section>
 
           <section id="ag-instructions" className="ag-section">
             <header className="ag-section-head">
               <h2 className="ag-section-title">{t('agents.instructions')}</h2>
-              <p className="ag-section-hint">{t('agents.instructionsHint')}</p>
             </header>
             <textarea
               className="input ag-textarea"
               value={form.systemPrompt}
-              rows={12}
+              rows={6}
               maxLength={MAX_PROMPT}
               readOnly={readOnly}
               placeholder={t('agents.instructionsPlaceholder')}
@@ -915,11 +867,12 @@ export default function AgentEditor({
             </p>
           </section>
 
-          <section id="ag-tools" className="ag-section">
-            <header className="ag-section-head">
-              <h2 className="ag-section-title">{t('agents.tools')}</h2>
-              <p className="ag-section-hint">{t('agents.toolsHint')}</p>
-            </header>
+          <details id="ag-tools" className="ag-section configuration-disclosure">
+            <summary className="configuration-summary">
+              <span>{t('agents.tools')}</span>
+              <span className="configuration-inline-meta">{form.toolsAll ? t('agents.toolsAll') : `${form.tools.length} / ${allToolNames.length}`}</span>
+              <ChevronDownIcon size={14} />
+            </summary>
 
             <div className="ag-switch-row">
               <div className="ag-switch-text">
@@ -1032,14 +985,42 @@ export default function AgentEditor({
                 })
               )
             ) : null}
-          </section>
+          </details>
+
+          <details id="ag-starters" className="ag-section configuration-disclosure">
+            <summary className="configuration-summary">
+              <span>{t('agents.starters')}</span>
+              <span className="configuration-inline-meta">{starterSet.length} / {MAX_STARTERS}</span>
+              <ChevronDownIcon size={14} />
+            </summary>
+            <div className="ag-starter-list">
+              {starterSet.map((starter, index) => (
+                <div className="ag-starter" key={index}>
+                  <Input value={starter} placeholder={t('agents.starterPlaceholder')}
+                    maxLength={200} disabled={readOnly}
+                    aria-label={`${t('agents.starters')} ${catalogs[contentLocale].name} ${index + 1}`}
+                    onChange={(event) => setStarter(index, event.target.value)} />
+                  {!readOnly ? <IconButton label={t('agents.removeStarter')} onClick={() => removeStarter(index)}>
+                    <CloseIcon size={14} />
+                  </IconButton> : null}
+                </div>
+              ))}
+            </div>
+            {!readOnly && starterSet.length < MAX_STARTERS ? (
+              <Button variant="ghost" size="sm" icon={<PlusIcon size={13} />} onClick={addStarter}>
+                {t('agents.addStarter')}
+              </Button>
+            ) : null}
+            {errors.starters ? <p className="field-error">{errors.starters}</p> : null}
+          </details>
 
           {editingId && agent && !readOnly ? (
-            <section id="ag-sharing" className="ag-section">
-              <header className="ag-section-head">
-                <h2 className="ag-section-title">{t('agents.share')}</h2>
-                <p className="ag-section-hint">{t('agents.shareHint')}</p>
-              </header>
+            <details id="ag-sharing" className="ag-section configuration-disclosure">
+              <summary className="configuration-summary">
+                <span>{t('agents.share')}</span>
+                <span className="configuration-inline-meta">{t(form.visibility === 'platform' ? 'agents.visibilityPlatform' : 'agents.visibilityPrivate')}</span>
+                <ChevronDownIcon size={14} />
+              </summary>
               <div className="ag-grid">
                 <Field label={t('agents.visibility')} htmlFor="ag-visibility">
                   <Select
@@ -1068,25 +1049,13 @@ export default function AgentEditor({
                   {t('agents.manageSharing')}
                 </Button>
               </div>
-            </section>
+            </details>
           ) : null}
 
-          <section id="ag-advanced" className="ag-section">
-            <header className="ag-section-head">
-              <h2 className="ag-section-title">{t('agents.advanced')}</h2>
-            </header>
-            <div className="ag-switch-row">
-              <div className="ag-switch-text">
-                <p className="ag-switch-title">{t('agents.asks')}</p>
-                <p className="ag-switch-hint">{t('agents.asksHint')}</p>
-              </div>
-              <Toggle
-                checked={form.asks}
-                onChange={(checked) => patch({ asks: checked })}
-                label={t('agents.asks')}
-                disabled={readOnly}
-              />
-            </div>
+          {editingId && agent && !readOnly ? <details id="ag-advanced" className="ag-section configuration-disclosure">
+            <summary className="configuration-summary">
+              <span>{t('agents.advanced')}</span><ChevronDownIcon size={14} />
+            </summary>
 
             {editingId && agent && !readOnly ? (
               <div className="ag-danger">
@@ -1105,7 +1074,7 @@ export default function AgentEditor({
                 </Button>
               </div>
             ) : null}
-          </section>
+          </details> : null}
         </div>
       </div>
 

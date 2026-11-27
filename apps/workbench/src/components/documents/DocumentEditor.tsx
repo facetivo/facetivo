@@ -25,6 +25,7 @@ import { RunDocumentDialog, type RunScope } from './RunDocumentDialog'
 import { decideRun } from './runDecision'
 import { inspectMarkup, needsFrame } from './inspectMarkup'
 import type { AskFailure } from './ScriptedDocument'
+import './document-workspace.css'
 
 // The editor is a dependency the size of a small application, and it is only needed on this page.
 const SourceEditor = lazy(() => import('./SourceEditor'))
@@ -160,6 +161,10 @@ export default function DocumentEditor({
   // The preview beside the source is the page; widening it is a way of reading that page, not a
   // third room. Which is why the control for it sits in the preview's own corner.
   const [widePreview, setWidePreview] = useState(false)
+  const [sourceOnly, setSourceOnly] = useState(false)
+  const [readSource, setReadSource] = useState(false)
+  const sourcePane = useRef<HTMLDivElement>(null)
+  const sourceFocus = useRef<HTMLElement | null>(null)
   const panes = useRef<HTMLDivElement>(null)
   const watch = useRef<ResizeObserver | null>(null)
   const dragging = useRef(false)
@@ -168,7 +173,7 @@ export default function DocumentEditor({
   // that has been dragged wider gets the split back on its own.
   const [roomForTwo, setRoomForTwo] = useState(true)
   // Two panes need two readable columns; widening the preview is the reader saying "one will do".
-  const twoUp = roomForTwo && !widePreview
+  const twoUp = roomForTwo && !widePreview && !sourceOnly
 
   // What the editor last took from the server. Polling hands back the same page over and over, and
   // an effect keyed on the object would reset what somebody is typing every three seconds.
@@ -503,6 +508,26 @@ export default function DocumentEditor({
 
   const chooseMode = (next: DocMode) => setMode(next)
 
+  const chooseLayout = (next: 'source' | 'split' | 'preview') => {
+    setWidePreview(next === 'preview')
+    setSourceOnly(next === 'source')
+  }
+
+  const togglePreview = () => {
+    if (!widePreview) {
+      const focused = document.activeElement
+      if (focused instanceof HTMLElement && sourcePane.current?.contains(focused)) sourceFocus.current = focused
+    }
+    setWidePreview((wide) => !wide)
+  }
+
+  useEffect(() => {
+    if (!widePreview && sourceFocus.current?.isConnected) {
+      sourceFocus.current.focus({ preventScroll: true })
+      sourceFocus.current = null
+    }
+  }, [widePreview])
+
   const leaveEditing = useCallback(async () => {
     if (barrier.current || state === 'conflict') return
     window.clearTimeout(draftTimer.current)
@@ -653,10 +678,10 @@ export default function DocumentEditor({
         : t('docs.stylesNotice')
       : null
 
-  if (page.isPending) return <main className="wb-doc" ref={attachRoot} aria-busy="true"><p role="status">{t('docs.loading')}</p></main>
+  if (page.isPending) return <main className="wb-doc wb-document-editor" ref={attachRoot} aria-busy="true"><p role="status">{t('docs.loading')}</p></main>
   if (!page.data) {
     return (
-      <main className="wb-doc" ref={attachRoot}>
+      <main className="wb-doc wb-document-editor" ref={attachRoot}>
         <p className="wb-doc-missing" role="alert">{errorText(page.error)}</p>
         <Button onClick={() => void page.refetch()}>{t('docs.reload')}</Button>
       </main>
@@ -704,7 +729,8 @@ export default function DocumentEditor({
   )
 
   const head = (
-      <header className="wb-doc-head" data-mode={mode}>
+      <header className="wb-doc-head wb-document-editor wb-document-pagehead" data-mode={reading ? 'read' : 'edit'}>
+        <div className="wb-document-identity">
           {/* What the page is, first: a page read as markup is a different kind of page, and the
             icon that says which is the one the tree uses — at the size of the title it belongs to,
             not at the size of the timestamp beside it. */}
@@ -742,6 +768,8 @@ export default function DocumentEditor({
               onKeyDown={(event) => {
                 if (event.key === 'Enter') return void commitName()
                 if (event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
                   setRenaming(false)
                   setNameProblem('')
                 }
@@ -762,56 +790,33 @@ export default function DocumentEditor({
               #{nameProblem ? nameProblem : published.slug}
             </button>
           )
-        ) : null}
-        <span className="wb-doc-state" data-state={state} title={dateTime(lastSavedAt)}>
-          {state === 'conflict'
+        ) : published ? <span className="wb-doc-name">#{published.slug}</span> : null}
+        <span className="wb-doc-state" data-state={state} title={state === 'failed' ? problem || t('docs.failed') : lastSavedAt ? dateTime(lastSavedAt) : undefined} role="status">
+          {state === 'saving'
+            ? t('docs.saving')
+            : state === 'conflict'
             ? t('docs.conflict')
             : state === 'failed'
               ? (problem || t('docs.failed'))
-              : lastSavedAt
-                ? t(stampKey, { when: relative(lastSavedAt) })
-                : ''}
+              : unsaved
+                ? t('docs.unsaved')
+                : lastSavedAt
+                  ? t(stampKey, { when: relative(lastSavedAt) })
+                  : showingDraft ? t('docs.draft') : ''}
         </span>
+        </div>
   
-        {/* Who may read it, as one eye: open is anybody here, closed is the people it belongs to.
-            Its owner decides — and decides it here, in the room the page is published in: the page
-            being shown is the page being opened up or closed off, while an editor holds a draft
-            nobody else can see yet. A page in a group has no such question to answer: the group is
-            who reads it. For a reader it is only worth showing when the answer is "anybody". */}
-        {published && published.groupId === null ? (
-          mine && reading ? (
-            <button
-              type="button"
-              className="wb-doc-share"
-              data-public={published.visibility === 'public'}
-              aria-pressed={published.visibility === 'public'}
-              aria-label={t('docs.visibility')}
-              title={
-                published.visibility === 'public'
-                  ? t('docs.visibilityPublicHint')
-                  : t('docs.visibilityPrivateHint')
-              }
-              onClick={() =>
-                void setVisibility(published.visibility === 'public' ? 'private' : 'public')
-              }
-            >
-              {published.visibility === 'public' ? (
-                <EyeIcon size={15} />
-              ) : (
-                <EyeOffIcon size={15} />
-              )}
-            </button>
-          ) : published.visibility === 'public' && !mine ? (
-            <span
-              className="wb-doc-share"
-              data-public
-              title={t('docs.visibilityPublicHint')}
-            >
-              <EyeIcon size={15} />
-            </span>
-          ) : null
-        ) : null}
-  
+        <div className="wb-document-actions">
+          <div className="wb-document-views" role="group" aria-label={t('docs.views')}>
+            {reading ? <>
+              <button type="button" aria-pressed={!readSource} onClick={() => setReadSource(false)}><EyeIcon size={13} />{t('docs.viewRead')}</button>
+              <button type="button" aria-pressed={readSource} onClick={() => setReadSource(true)}><CodeIcon size={13} />{t('docs.viewSource')}</button>
+            </> : <>
+              <button type="button" aria-pressed={!twoUp && !widePreview} onClick={() => chooseLayout('source')}>{t('docs.viewSource')}</button>
+              {roomForTwo ? <button type="button" aria-pressed={twoUp} onClick={() => chooseLayout('split')}>{t('docs.viewSplit')}</button> : null}
+              <button type="button" aria-pressed={widePreview} onClick={() => chooseLayout('preview')}>{t('docs.viewPreview')}</button>
+            </>}
+          </div>
         {state === 'conflict' ? (
           <button type="button" className="btn btn-ghost" onClick={() => setAskingReload(true)}>
             {t('docs.reload')}
@@ -878,14 +883,31 @@ export default function DocumentEditor({
             {state === 'saving' ? t('docs.saving') : t('docs.publish')}
           </button>
         )}
+        </div>
       </header>
   )
 
   return (
     <>
       {headSlot ? createPortal(head, headSlot) : null}
-      <main className="wb-doc" data-variant={variant} ref={attachRoot}>
+      <main className="wb-doc wb-document-editor" data-variant={variant} ref={attachRoot}>
         {headSlot ? null : head}
+        <dl className="wb-document-properties" aria-label={t('docs.properties')}>
+          <div><dt>{t('docs.format')}</dt><dd>{format === 'html' ? t('docs.formatHtml') : t('docs.formatMarkdown')}</dd></div>
+          <div><dt>{t('docs.visibility')}</dt><dd>
+            {published?.groupId ? (space?.groups.find((group) => group.id === published.groupId)?.name || t('docs.scopeSpace')) : published ? (
+              mine && reading ? <button type="button" className="wb-doc-share" data-public={published.visibility === 'public'}
+                aria-pressed={published.visibility === 'public'} aria-label={t('docs.visibility')}
+                title={published.visibility === 'public' ? t('docs.visibilityPublicHint') : t('docs.visibilityPrivateHint')}
+                onClick={() => void setVisibility(published.visibility === 'public' ? 'private' : 'public')}>
+                {published.visibility === 'public' ? <EyeIcon size={13} /> : <EyeOffIcon size={13} />}
+                {published.visibility === 'public' ? t('docs.public') : t('docs.private')}
+              </button> : <span>{published.visibility === 'public' ? t('docs.public') : t('docs.private')}</span>
+            ) : null}
+          </dd></div>
+          <div><dt>{t('docs.scopeDocument')}</dt><dd>{writable ? t('docs.permissionEdit') : t('docs.permissionRead')}</dd></div>
+          {wantsFrame ? <div><dt>{t('docs.trustSettings')}</dt><dd><button type="button" aria-label={t('docs.trustSettings')} onClick={() => setTrustOpen(true)}>{t('common.edit')}</button></dd></div> : null}
+        </dl>
 
       {/* The pane's notice band: everything the application has to say about this page, above the
           page and outside its scroller. A row here does not move with the text, does not sit inside
@@ -899,14 +921,8 @@ export default function DocumentEditor({
             and a band announcing their absence read as a fault rather than as a state. */}
         {/* A page running because its writer is trusted says so, and says how to stop: a standing
             answer somebody gave weeks ago should not be invisible from the page it applies to. */}
-        {published?.groupId ? (
-          <p className="ag-home-static">{space?.groups.find((group) => group.id === published.groupId)?.name || published.groupId}</p>
-        ) : published && (
-          <p className="ag-home-static">{published.ownerId === account ? t('spaces.personal') : published.ownerId}</p>
-        )}
         {page.isError ? <p role="alert">{errorText(page.error)} <Button onClick={() => void page.refetch()}>{t('docs.reload')}</Button></p> : null}
         {state === 'failed' ? <Button onClick={() => void writeDraft()}>{t('common.saveChanges')}</Button> : null}
-        {wantsFrame ? <Button variant="ghost" onClick={() => setTrustOpen(true)}>{t('docs.trustSettings')}</Button> : null}
         {decision.reason === 'writer' ? (
           <p className="wb-doc-offer" data-trust="writer">
             <span>{t('docs.trustedWriterRunning')}</span>
@@ -982,7 +998,7 @@ export default function DocumentEditor({
           data-format={format}
           data-self-titled={speaksForItself || undefined}
         >
-          <div className="wb-doc-reading-text">{content}</div>
+          {readSource ? <pre className="wb-document-read-source" tabIndex={0} aria-label={t('docs.viewSource')}><code>{shown}</code></pre> : <div className="wb-doc-reading-text">{content}</div>}
         </div>
       ) : (
         <div
@@ -991,7 +1007,7 @@ export default function DocumentEditor({
           data-solo={!twoUp && !widePreview ? true : undefined}
           style={{ gridTemplateColumns: twoUp ? `${split}fr 5px ${100 - split}fr` : '1fr' }}
         >
-          {widePreview ? null : (
+          <div className="wb-document-source" hidden={widePreview} ref={sourcePane} onFocusCapture={(event) => { sourceFocus.current = event.target }}>
             <Suspense fallback={<div className="wb-doc-editor" />}>
               {barrier.current === 'reload' ? <p role="status">{t('docs.loading')}</p> : <SourceEditor
                 value={text.current}
@@ -1001,7 +1017,7 @@ export default function DocumentEditor({
                 format={format}
               />}
             </Suspense>
-          )}
+          </div>
           {twoUp ? (
             <div
               className="wb-doc-split"
@@ -1011,6 +1027,14 @@ export default function DocumentEditor({
               aria-valuenow={split}
               aria-valuemin={20}
               aria-valuemax={80}
+              tabIndex={0}
+              onKeyDown={(event) => {
+                if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+                event.preventDefault()
+                const next = Math.min(80, Math.max(20, split + (event.key === 'ArrowLeft' ? -5 : 5)))
+                setSplit(next)
+                try { localStorage.setItem(SPLIT_KEY, String(next)) } catch {}
+              }}
               onPointerDown={startSplit}
               onPointerMove={moveSplit}
               onPointerUp={endSplit}
@@ -1022,16 +1046,16 @@ export default function DocumentEditor({
               and the same control opens the preview over it — a corner is the only place a control
               for a region can live without becoming part of the toolbar. */}
           <div className="wb-doc-preview-wrap" data-solo={!twoUp && !widePreview || undefined}>
-            <button
+            {variant === 'page' ? <button
               type="button"
               className="wb-doc-zoom"
-              onClick={() => setWidePreview((wide) => !wide)}
+              onClick={togglePreview}
               aria-pressed={widePreview}
               aria-label={widePreview ? t('docs.previewRestore') : t('docs.previewFull')}
               title={widePreview ? t('docs.previewRestore') : t('docs.previewFull')}
             >
               {widePreview ? <MinimizeIcon size={13} /> : <MaximizeIcon size={13} />}
-            </button>
+            </button> : null}
             {twoUp || widePreview ? <div className="wb-doc-preview">{content}</div> : null}
           </div>
         </div>

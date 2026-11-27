@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import type { ReactNode, Ref } from 'react'
+import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode, Ref, RefObject } from 'react'
 import { useBeforeUnload, useBlocker, useLocation, useNavigate } from 'react-router-dom'
 import type { NavigateOptions } from 'react-router-dom'
-import { PanelLeftIcon } from '@console/components/icons'
+import { CloseIcon, PanelLeftIcon } from '@console/components/icons'
 import { Button, Modal } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useShell } from './Shell'
@@ -63,16 +63,106 @@ export function useUnsavedNavigation(dirty: boolean) {
   }
 }
 
-export function PageHead({ toggle, slotRef, action, children }: {
+export const PANEL_HANDLE_WIDTH = 8
+
+export function useContainerWidth<T extends HTMLElement>(): { ref: RefObject<T | null>; width: number } {
+  const ref = useRef<T>(null)
+  const [width, setWidth] = useState(() => window.innerWidth)
+  const observed = useRef<{ element: T; observer: ResizeObserver } | null>(null)
+  useEffect(() => {
+    const element = ref.current
+    if (observed.current?.element === element) return
+    observed.current?.observer.disconnect()
+    observed.current = null
+    if (!element) return
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
+    observer.observe(element)
+    observed.current = { element, observer }
+  })
+  useEffect(() => () => {
+    observed.current?.observer.disconnect()
+    observed.current = null
+  }, [])
+  return { ref, width }
+}
+
+export function usePanelResize({ storageKey, availableWidth, initialWidth = 280, minWidth = 220, maxWidth = 440, contentMinWidth = 480, side = 'left' }: {
+  storageKey: string
+  availableWidth: number
+  initialWidth?: number
+  minWidth?: number
+  maxWidth?: number
+  contentMinWidth?: number
+  side?: 'left' | 'right'
+}) {
+  const read = () => {
+    try {
+      const stored = Number(localStorage.getItem(storageKey))
+      if (stored >= minWidth && stored <= maxWidth) return stored
+    } catch { /* Storage may be unavailable. */ }
+    return initialWidth
+  }
+  const [preferences, setPreferences] = useState<Record<string, number>>(() => ({ [storageKey]: read() }))
+  const preferred = preferences[storageKey] ?? read()
+  const maximum = Math.max(minWidth, Math.min(maxWidth, availableWidth - contentMinWidth - PANEL_HANDLE_WIDTH))
+  const width = Math.max(minWidth, Math.min(preferred, maximum))
+  const [resizing, setResizing] = useState(false)
+  const stopRef = useRef<(() => void) | null>(null)
+  useEffect(() => {
+    try { localStorage.setItem(storageKey, String(preferred)) } catch { /* Keep the in-memory preference. */ }
+  }, [storageKey, preferred])
+  useEffect(() => () => stopRef.current?.(), [])
+  const change = (next: number) => setPreferences((current) => ({ ...current, [storageKey]: Math.max(minWidth, Math.min(maximum, next)) }))
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    stopRef.current?.()
+    const start = event.clientX
+    const pointerId = event.pointerId
+    setResizing(true)
+    const move = (next: globalThis.PointerEvent) => {
+      if (next.pointerId === pointerId) change(width + (next.clientX - start) * (side === 'right' ? -1 : 1))
+    }
+    const stop = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', stop)
+      window.removeEventListener('pointercancel', stop)
+      window.removeEventListener('blur', stop)
+      stopRef.current = null
+      setResizing(false)
+    }
+    stopRef.current = stop
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', stop)
+    window.addEventListener('pointercancel', stop)
+    window.addEventListener('blur', stop)
+  }
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = event.key === 'ArrowLeft' ? -16 : event.key === 'ArrowRight' ? 16 : 0
+    if (!step && event.key !== 'Home' && event.key !== 'End') return
+    event.preventDefault()
+    change(event.key === 'Home' ? minWidth : event.key === 'End' ? maximum : width + step * (side === 'right' ? -1 : 1))
+  }
+  return { width, minWidth, maxWidth: maximum, resizing, onPointerDown, onKeyDown, onDoubleClick: () => change(initialWidth) }
+}
+
+export function PanelResize({ resize, label }: { resize: ReturnType<typeof usePanelResize>; label: string }) {
+  return <div className="wb-pane-resize" role="separator" tabIndex={0} aria-label={label} title={label}
+    aria-orientation="vertical" aria-valuemin={resize.minWidth} aria-valuemax={resize.maxWidth} aria-valuenow={Math.round(resize.width)}
+    data-resizing={resize.resizing || undefined} onPointerDown={resize.onPointerDown} onKeyDown={resize.onKeyDown} onDoubleClick={resize.onDoubleClick} />
+}
+
+export function PageHead({ toggle, slotRef, slotHidden = false, action, children }: {
   toggle?: ReactNode
   slotRef?: Ref<HTMLDivElement>
+  slotHidden?: boolean
   action?: ReactNode
   children?: ReactNode
 }) {
   return (
     <div className="wb-main-head">
       {toggle}
-      <div className="wb-main-slot" ref={slotRef}>{children}</div>
+      <div className="wb-main-slot" ref={slotRef} hidden={slotHidden} inert={slotHidden} style={slotHidden ? { display: 'none' } : undefined}>{children}</div>
       {action}
     </div>
   )
@@ -109,47 +199,52 @@ export function WorkPane({
   open, onOpenChange, panel, head, headSlot, action, children, auxiliary, expanded = false,
 }: WorkPaneProps) {
   const { phone } = useShell()
-  const { pathname } = useLocation()
+  const { t } = useI18n()
+  const location = useLocation()
+  const { pathname } = location
   const navigate = useNavigate()
   const panelId = useId()
-  const mainRef = useRef<HTMLElement>(null)
+  const { ref: mainRef, width } = useContainerWidth<HTMLElement>()
   const panelRef = useRef<HTMLElement>(null)
   const detailRef = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(() => typeof window === 'undefined' ? 1200 : window.innerWidth)
-  useEffect(() => {
-    if (!mainRef.current) return
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
-    observer.observe(mainRef.current)
-    return () => observer.disconnect()
-  }, [])
+  const switchRef = useRef<HTMLButtonElement>(null)
   const compact = phone || width < 720
   const detailSelected = selected ?? pathname.replace(/\/+$/, '') !== listHref.replace(/\/+$/, '')
-  const visible = paneVisibility(compact, detailSelected, open)
+  const listSelected = compact && detailSelected && location.state?.workPaneList === listHref
+  const visible = paneVisibility(compact, detailSelected && !listSelected, open)
+  const panelResize = usePanelResize({ storageKey: `wb.pane.width:${listHref.replace(/^\/s\/[^/]+/, '')}`, availableWidth: width })
 
   useEffect(() => {
     if (!compact) return
-    const target = detailSelected ? detailRef.current : panelRef.current
+    const target = visible.detail ? detailRef.current : panelRef.current
     target?.focus({ preventScroll: true })
-  }, [compact, pathname, detailSelected])
+  }, [compact, pathname, visible.detail])
 
   const revealList = () => {
     if (!compact) onOpenChange(!open)
+    else if (detailSelected && !auxiliary) navigate(pathname + location.search + location.hash, {
+      state: { ...location.state, workPaneList: listSelected ? undefined : listHref },
+    })
     else if (onShowList) onShowList()
     else navigate(listHref)
   }
+  const switchLabel = compact ? t(listSelected ? 'workbench.layout.backToContent' : 'workbench.layout.backToList', { name: label }) : t(open ? 'workbench.layout.hideList' : 'workbench.layout.showList', { name: label })
 
   return (
-    <main ref={mainRef} className={`wb-main${className ? ` ${className}` : ''}`} data-pane={visible.list ? 'open' : 'closed'} data-compact={compact || undefined} data-expanded={expanded || undefined} data-list-view={compact && !detailSelected || undefined}>
+    <main ref={mainRef} className={`wb-main${className ? ` ${className}` : ''}`} data-pane={visible.list ? 'open' : 'closed'} data-compact={compact || undefined} data-expanded={expanded || undefined} data-resizing={panelResize.resizing || undefined} data-list-view={compact && !visible.detail || undefined}
+      style={{ '--pane-width': `${panelResize.width}px` } as CSSProperties}>
       <PageHead
-        action={action}
+        action={listSelected ? undefined : action}
         slotRef={headSlot?.ref}
-        toggle={visible.switch ? (
-          <button type="button" className="wb-pane-switch" aria-label={label} title={label}
-            aria-expanded={compact ? undefined : open} aria-controls={compact ? undefined : panelId}
+        slotHidden={listSelected}
+        toggle={visible.switch || listSelected ? (<>
+          <button ref={switchRef} type="button" className="wb-pane-switch" aria-label={switchLabel} title={switchLabel}
+            aria-expanded={compact ? undefined : open} aria-controls={panelId}
             onClick={revealList}>
             <PanelLeftIcon size={17} />
           </button>
-        ) : null}
+          {listSelected ? <h1 className="wb-page-title">{label}</h1> : null}
+        </>) : null}
       >
         {head}
       </PageHead>
@@ -157,11 +252,29 @@ export function WorkPane({
         <aside id={panelId} ref={panelRef} tabIndex={-1} className={`wb-pane${expanded || compact && !visible.list ? ' wb-step-aside' : ''}`} aria-label={label} inert={expanded || !visible.list}>
           <div className="wb-pane-inner">{panel}</div>
         </aside>
+        {!compact && visible.list && !expanded ? <PanelResize resize={panelResize} label={label} /> : null}
         <div ref={detailRef} tabIndex={-1} className={`wb-view${expanded || compact && !visible.detail ? ' wb-step-aside' : ''}`} inert={expanded || !visible.detail}>{children}</div>
         {auxiliary}
       </div>
     </main>
   )
+}
+
+export function ResourceLanding({ icon, title, description, action, children }: {
+  icon?: ReactNode
+  title: string
+  description?: string
+  action?: ReactNode
+  children?: ReactNode
+}) {
+  return <section className="wb-resource-landing">
+    <header className="wb-resource-landing-head">
+      {icon ? <span className="wb-resource-landing-icon" aria-hidden="true">{icon}</span> : null}
+      <div><h2>{title}</h2>{description ? <p>{description}</p> : null}</div>
+      {action ? <div className="wb-resource-landing-action">{action}</div> : null}
+    </header>
+    {children ? <div className="wb-resource-landing-body">{children}</div> : null}
+  </section>
 }
 
 export function UnsavedDialog({ navigation }: { navigation: ReturnType<typeof useUnsavedNavigation> }) {
@@ -192,11 +305,15 @@ export function PanelSearch({ value, onChange, placeholder, icon }: {
   placeholder: string
   icon: ReactNode
 }) {
+  const { t } = useI18n()
+  const inputRef = useRef<HTMLInputElement>(null)
   return (
-    <label className="wb-pane-search">
+    <div className="wb-pane-search">
       {icon}
-      <input value={value} placeholder={placeholder} aria-label={placeholder}
+      <input ref={inputRef} value={value} placeholder={placeholder} aria-label={placeholder}
+        onKeyDown={(event) => { if (event.key === 'Escape' && value) { event.stopPropagation(); onChange('') } }}
         onChange={(event) => onChange(event.target.value)} />
-    </label>
+      {value ? <button className="wb-search-clear" type="button" aria-label={t('common.clear')} onClick={() => { onChange(''); inputRef.current?.focus() }}><CloseIcon size={12} /></button> : null}
+    </div>
   )
 }

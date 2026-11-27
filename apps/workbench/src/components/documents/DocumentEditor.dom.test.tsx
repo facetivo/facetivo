@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
@@ -38,10 +39,10 @@ function deferred<T>() {
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no })
   return { promise, resolve, reject }
 }
-async function openEditor() {
+async function openEditor(panel?: ReactNode, variant: 'page' | 'panel' = 'page') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } })
   const router = createMemoryRouter([
-    { path: '/doc', element: <DocumentEditor id="doc" onSaved={() => {}} /> },
+    { path: '/doc', element: <>{panel}<DocumentEditor id="doc" variant={variant} onSaved={() => {}} /></> },
     { path: '/away', element: <p>Away</p> },
   ], { initialEntries: ['/doc'] })
   const view = render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
@@ -54,10 +55,25 @@ async function openEditor() {
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} })
   vi.spyOn(api, 'getDocument').mockResolvedValue({ document: published, draft: null })
   vi.spyOn(api, 'documentTrusts').mockResolvedValue({ items: [] })
 })
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+it('leaves panel expansion to the artifact frame and retains source and preview switching', async () => {
+  const { editor } = await openEditor(undefined, 'panel')
+  expect(screen.queryByRole('button', { name: 'docs.previewFull' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'docs.previewRestore' })).toBeNull()
+  fireEvent.change(editor, { target: { value: 'Keep panel draft' } })
+  fireEvent.click(screen.getByRole('button', { name: 'docs.viewPreview' }))
+  expect(editor.closest('.wb-document-source')).toHaveAttribute('hidden')
+  expect(screen.queryByRole('button', { name: 'docs.previewRestore' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'docs.viewSource' }))
+  expect(screen.getByRole('textbox', { name: 'docs.bodyLabel' })).toBe(editor)
+  expect(editor).toHaveValue('Keep panel draft')
+  expect(editor.closest('.wb-document-source')).not.toHaveAttribute('hidden')
+})
 
 it('serializes draft writes, waits for in-flight writes before publishing, skips old queues and preserves edits made during publication', async () => {
   const first = deferred<{ draft: DocumentDraft }>()
@@ -233,7 +249,7 @@ it('the current document explicitly shows document, writer and space trust and s
   await screen.findByText('Running')
   fireEvent.click(screen.getByRole('button', { name: 'docs.trustSettings' }))
   for (const label of ['docs.scopeDocument', 'docs.scopeWriter', 'docs.scopeSpace']) {
-    const row = screen.getByText(label).closest('p')!
+    const row = within(screen.getByRole('dialog')).getByText(label).closest('p')!
     fireEvent.click(within(row).getByRole('button', { name: 'docs.trustedWriterStop' }))
     await waitFor(() => expect(within(row).getByRole('button', { name: 'docs.trustedWriterStop' })).toBeDisabled())
   }
@@ -241,4 +257,104 @@ it('the current document explicitly shows document, writer and space trust and s
     ['document', 'doc', false], ['user', 'account-a', false], ['group', 'group', false],
   ])
   await screen.findByText('Static')
+})
+
+it('filters only loaded branches, retains ancestors and matching descendants, and restores folder state on clear', () => {
+  const nodes = [
+    { ...published, id: 'root', title: 'Guide', slug: 'guide' },
+    { ...published, id: 'child', parentId: 'root', title: 'Details', slug: 'needle' },
+    { ...published, id: 'leaf', parentId: 'child', title: 'Examples', slug: 'examples' },
+    { ...published, id: 'other', title: 'Unrelated', slug: 'unrelated' },
+  ]
+  const select = vi.fn()
+  const load = vi.fn()
+  render(<DocumentsPanel items={nodes} total={20} loading={false} fetching={false} hasMore
+    groups={[]} activeId="child" viewerId="account-a" onLoadMore={load} onSelect={select}
+    onNew={() => {}} onMove={() => {}} onMoveHome={async () => {}} onDelete={async () => {}} />)
+  fireEvent.click(screen.getAllByRole('button', { name: 'docs.collapse' })[0])
+  expect(screen.queryByRole('button', { name: 'Details' })).not.toBeInTheDocument()
+  const search = screen.getByRole('textbox', { name: 'docs.searchLoaded' })
+  fireEvent.change(search, { target: { value: 'needle' } })
+  expect(screen.getByRole('button', { name: 'Guide' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Details' })).toHaveAttribute('aria-current', 'page')
+  expect(screen.getByRole('button', { name: 'Examples' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Unrelated' })).not.toBeInTheDocument()
+  expect(screen.getByText('docs.loadedBranches')).toBeInTheDocument()
+  expect(select).not.toHaveBeenCalled()
+  fireEvent.change(search, { target: { value: 'not-loaded' } })
+  expect(screen.getByText('common.nothingMatches')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'common.clear' }))
+  expect(search).toHaveValue('')
+  expect(screen.queryByRole('button', { name: 'Details' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Unrelated' })).toBeInTheDocument()
+})
+
+it('searching or clearing the loaded tree never replaces an active dirty body or draft title', async () => {
+  const save = vi.spyOn(api, 'saveDraft').mockImplementation(async (_id, sent) => ({ draft: { ...draftOf(sent.body), title: sent.title } }))
+  const update = vi.spyOn(api, 'updateDocument').mockResolvedValue({ document: { ...published, title: 'Draft title', body: 'Draft body', version: 2 } })
+  const select = vi.fn()
+  const { editor } = await openEditor(<DocumentsPanel items={[published]} total={1} loading={false} fetching={false} hasMore={false}
+    groups={[]} activeId="doc" viewerId="account-a" onLoadMore={() => {}} onSelect={select}
+    onNew={() => {}} onMove={() => {}} onMoveHome={async () => {}} onDelete={async () => {}} />)
+  fireEvent.change(editor, { target: { value: 'Draft body' } })
+  const title = screen.getByRole('textbox', { name: 'docs.titleLabel' })
+  fireEvent.change(title, { target: { value: 'Draft title' } })
+  const search = screen.getByRole('textbox', { name: 'docs.searchLoaded' })
+  fireEvent.change(search, { target: { value: 'missing' } })
+  fireEvent.keyDown(search, { key: 'Escape' })
+  expect(search).toHaveValue('')
+  expect(screen.getByRole('textbox', { name: 'docs.bodyLabel' })).toBe(editor)
+  expect(editor).toHaveValue('Draft body')
+  expect(title).toHaveValue('Draft title')
+  expect(screen.getByText('docs.unsaved')).toBeInTheDocument()
+  expect(save).not.toHaveBeenCalled()
+  expect(select).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'docs.publish' }))
+  await waitFor(() => expect(update).toHaveBeenCalledWith('doc', { title: 'Draft title', body: 'Draft body', expectedVersion: 1 }))
+})
+
+it('source, split and preview controls preserve the source instance, dirty text, split preference and restored focus', async () => {
+  localStorage.setItem('facetivo.docSplit', '63')
+  vi.spyOn(api, 'saveDraft').mockImplementation(async (_id, sent) => ({ draft: draftOf(sent.body) }))
+  const { editor } = await openEditor()
+  fireEvent.change(editor, { target: { value: 'Keep source state' } })
+  const split = screen.getByRole('separator', { name: 'docs.split' })
+  expect(split).toHaveAttribute('aria-valuenow', '63')
+  fireEvent.keyDown(split, { key: 'ArrowRight' })
+  expect(split).toHaveAttribute('aria-valuenow', '68')
+  expect(localStorage.getItem('facetivo.docSplit')).toBe('68')
+  editor.focus()
+  fireEvent.click(screen.getByRole('button', { name: 'docs.previewFull' }))
+  expect(screen.queryByRole('textbox', { name: 'docs.bodyLabel' })).not.toBeInTheDocument()
+  expect(editor.isConnected).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'docs.previewRestore' }))
+  expect(screen.getByRole('textbox', { name: 'docs.bodyLabel' })).toBe(editor)
+  expect(editor).toHaveFocus()
+  expect(editor).toHaveValue('Keep source state')
+  fireEvent.click(screen.getByRole('button', { name: 'docs.viewSource' }))
+  expect(screen.queryByRole('separator')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'docs.viewSplit' }))
+  expect(screen.getByRole('separator')).toHaveAttribute('aria-valuenow', '68')
+  fireEvent.click(screen.getByRole('button', { name: 'docs.viewPreview' }))
+  expect(screen.getByRole('button', { name: 'docs.viewPreview' })).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(screen.getByRole('button', { name: 'docs.viewSource' }))
+  expect(screen.getByRole('textbox', { name: 'docs.bodyLabel' })).toBe(editor)
+  expect(editor).toHaveValue('Keep source state')
+  expect(screen.getByText('docs.unsaved')).toBeInTheDocument()
+})
+
+it('reading source is read-only and keeps one contextual title in the page head', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
+  const router = createMemoryRouter([{ path: '/doc', element: <DocumentEditor id="doc" onSaved={() => {}} /> }], { initialEntries: ['/doc'] })
+  render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+  await screen.findByRole('heading', { name: 'Published', level: 1 })
+  expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+  expect(screen.getByText('#published')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'docs.viewSource' }))
+  expect(screen.getByRole('button', { name: 'docs.viewSource' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByText('published body').closest('pre')).not.toBeNull()
+  expect(screen.queryByRole('textbox', { name: /^docs\.bodyLabel/ })).not.toBeInTheDocument()
+  expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: 'docs.viewRead' }))
+  expect(screen.getByText('published body').closest('pre')).toBeNull()
 })

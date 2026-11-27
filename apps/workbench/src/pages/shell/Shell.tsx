@@ -5,7 +5,7 @@ import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
 import {
   DashboardIcon, ChevronLeftIcon, ChevronRightIcon, KeyIcon, NotePenIcon,
-  SchemaIcon, PlusIcon, RobotIcon, SettingsIcon, WorkbenchIcon, MenuIcon, UsersIcon, CloseIcon,
+  SchemaIcon, PlusIcon, RobotIcon, SettingsIcon, WorkbenchIcon, UsersIcon, MenuIcon, CloseIcon,
 } from '@console/components/icons'
 import { installPageTracking, pageChanged } from '@console/lib/analytics'
 import { rememberedSpace, spaceHref, useSpace } from '../../state/space'
@@ -87,15 +87,14 @@ export function Shell() {
   const shellRef = useRef<HTMLDivElement>(null)
   const navRef = useRef<HTMLElement>(null)
   const menuRef = useRef<HTMLButtonElement>(null)
-  const pageRef = useRef<HTMLDivElement>(null)
+  const [navigationOpen, setNavigationOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth < 1180 && window.innerWidth >= 768)
   const [artifactsExpanded, setArtifactsExpanded] = useState(false)
   const [phone, setPhone] = useState(() => window.innerWidth < 768)
-  const [drawerOpen, setDrawerOpen] = useState(false)
   const [{ shellWidth, railWidth }, setSize] = useState({ shellWidth: window.innerWidth, railWidth: 0 })
   const rest = location.pathname.slice(space.href().length)
   const section = sectionFor(rest)
-  const folded = phone ? false : sidebarCollapsed
+  const folded = !phone && sidebarCollapsed
   const visibleSections = sections.filter((one) => one.section !== 'settings' || !space.personal)
 
   useEffect(() => installPageTracking(), [])
@@ -121,42 +120,52 @@ export function Shell() {
     }
   }, [])
   useEffect(() => {
-    setDrawerOpen(false)
     setArtifactsExpanded(false)
+    setNavigationOpen(false)
   }, [location.pathname])
   useEffect(() => {
-    if (!drawerOpen || !phone) return
+    if (!phone) setNavigationOpen(false)
+  }, [phone])
+  useEffect(() => {
+    if (!phone || !navigationOpen) return
+    const nav = navRef.current
     const trigger = menuRef.current
-    const first = navRef.current?.querySelector<HTMLElement>('button, a[href]')
-    first?.focus()
+    nav?.querySelector<HTMLElement>('button:not(:disabled), a[href]')?.focus()
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); setDrawerOpen(false) }
+      if (event.defaultPrevented) return
+      const target = document.activeElement
+      if (!(target instanceof HTMLElement) || !nav?.contains(target)) return
+      if (event.key === 'Escape') { event.preventDefault(); setNavigationOpen(false) }
       if (event.key !== 'Tab') return
-      const nodes = [...navRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href]') ?? []]
-      const start = nodes[0], end = nodes.at(-1)
-      if (event.shiftKey && document.activeElement === start) { event.preventDefault(); end?.focus() }
-      else if (!event.shiftKey && document.activeElement === end) { event.preventDefault(); start?.focus() }
+      const nodes = [...nav.querySelectorAll<HTMLElement>('button:not(:disabled), a[href]')]
+      const first = nodes[0], last = nodes.at(-1)
+      if (event.shiftKey && target === first) { event.preventDefault(); last?.focus() }
+      else if (!event.shiftKey && target === last) { event.preventDefault(); first?.focus() }
     }
     document.addEventListener('keydown', onKey)
-    return () => { document.removeEventListener('keydown', onKey); trigger?.focus() }
-  }, [drawerOpen, phone])
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      trigger?.focus()
+    }
+  }, [phone, navigationOpen])
 
   const value = useMemo<ShellValue>(() => ({
-    sidebarCollapsed: folded, phone, railHidden: phone, drawerOpen,
+    sidebarCollapsed: folded, phone, railHidden: phone, drawerOpen: phone && navigationOpen,
     toggleSidebar: () => setSidebarCollapsed((current) => !current),
-    showRail: () => setSidebarCollapsed(false), openDrawer: () => setDrawerOpen(true), closeDrawer: () => setDrawerOpen(false),
+    showRail: () => phone ? setNavigationOpen(true) : setSidebarCollapsed(false),
+    openDrawer: () => phone ? setNavigationOpen(true) : setSidebarCollapsed(false), closeDrawer: () => setNavigationOpen(false),
     shellRef, navRef, shellWidth, railWidth,
     artifactsExpanded: section === 'chat' && artifactsExpanded, setArtifactsExpanded,
-  }), [folded, phone, drawerOpen, shellWidth, railWidth, section, artifactsExpanded])
+  }), [folded, phone, navigationOpen, shellWidth, railWidth, section, artifactsExpanded])
 
   return <ShellContext.Provider value={value}>
     <div className="wb-app-frame">
       <header className="wb-global-head">
-        {phone ? <button ref={menuRef} className="wb-pane-switch" type="button" aria-label={t('nav.openSidebar')}
-          aria-expanded={drawerOpen} aria-controls="wb-navigation" onClick={() => setDrawerOpen(!drawerOpen)}><MenuIcon size={18} /></button> : null}
+        {phone ? <button ref={menuRef} type="button" className="wb-pane-switch" aria-label={t('workbench.layout.navigation')} aria-expanded={navigationOpen} aria-controls="wb-navigation"
+          onClick={() => setNavigationOpen(!navigationOpen)}><MenuIcon size={18} /></button> : null}
         <Link className="wb-brand" to={spaceHref(rememberedSpace(user?.id))}>facetivo</Link>
         <nav className="wb-global-links" aria-label={t('nav.primary')}>
-          <Link to={spaceHref(rememberedSpace(user?.id))} aria-current="page">{t('nav.workbench')}</Link>
+          <Link to={spaceHref(rememberedSpace(user?.id))}>{t('nav.workbench')}</Link>
         </nav>
         <div className="wb-global-account">
           {!space.personal ? <Link className="wb-people-link" to={space.href('/members')} aria-label={t('spaces.people')}
@@ -165,21 +174,21 @@ export function Shell() {
         </div>
       </header>
       <div className={`wb-shell${section === 'chat' && artifactsExpanded ? ' wb-artifacts-expanded' : ''}`} ref={shellRef}>
-        {phone && drawerOpen ? <div className="wb-rail-scrim" role="presentation" onClick={() => setDrawerOpen(false)} /> : null}
-        <aside id="wb-navigation" className={`wb-rail${folded ? ' wb-rail-collapsed' : ''}${phone ? ' wb-rail-drawer' : ''}${phone && drawerOpen ? ' wb-rail-drawer-open' : ''}`}
-          ref={navRef} inert={phone && !drawerOpen} aria-label={t('nav.resources')}>
+        <aside id="wb-navigation" className={phone ? 'wb-mobile-navigation' : `wb-rail${folded ? ' wb-rail-collapsed' : ''}`}
+          ref={navRef} aria-label={t('nav.resources')} role={phone ? 'dialog' : undefined} aria-modal={phone && navigationOpen ? true : undefined}
+          hidden={phone && !navigationOpen} inert={phone && !navigationOpen}>
+          {phone ? <div className="wb-mobile-navigation-head"><span>{t('nav.resources')}</span><button type="button" className="wb-pane-switch" aria-label={t('common.close')} onClick={() => setNavigationOpen(false)}><CloseIcon size={18} /></button></div> : null}
           <div className="wb-rail-head">
             <SpaceSwitcher keep={spaceSectionPath(section, space.personal)} collapsed={folded} />
-            {phone ? <button className="wb-pane-switch" type="button" aria-label={t('common.close')} onClick={() => setDrawerOpen(false)}><CloseIcon size={16} /></button> : null}
           </div>
           <div className="wb-rail-divider" />
           <button type="button" className="wb-rail-item" aria-label={t('workbench.new')}
-            title={folded ? t('workbench.new') : undefined} onClick={() => { setDrawerOpen(false); navigate(space.href()) }}>
+            title={folded ? t('workbench.new') : undefined} onClick={() => { setNavigationOpen(false); navigate(space.href()) }}>
             <PlusIcon size={18} />{folded ? null : <span className="wb-rail-label">{t('workbench.new')}</span>}
           </button><div className="wb-rail-divider" />
           <nav className="wb-rail-links">{visibleSections.map((item) => <Link key={item.path} to={space.href(item.path)}
             className={`wb-rail-item${section === item.section ? ' wb-rail-item-on' : ''}`} aria-current={section === item.section ? 'page' : undefined}
-            title={folded ? t(item.label) : undefined} onClick={() => setDrawerOpen(false)}>
+            aria-label={t(item.label)} title={folded ? t(item.label) : undefined} onClick={() => setNavigationOpen(false)}>
             {item.icon}{folded ? null : <span className="wb-rail-label">{t(item.label)}</span>}
           </Link>)}</nav>
           {!phone ? <div className="wb-rail-bottom"><button type="button" className="wb-rail-btn wb-rail-toggle"
@@ -187,7 +196,7 @@ export function Shell() {
             {folded ? <ChevronRightIcon size={18} /> : <ChevronLeftIcon size={18} />}
           </button></div> : null}
         </aside>
-        <div className="wb-page-host" ref={pageRef} inert={phone && drawerOpen}><Outlet /></div>
+        <div className="wb-page-host" inert={phone && navigationOpen}><Outlet /></div>
       </div>
     </div>
   </ShellContext.Provider>

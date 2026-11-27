@@ -21,7 +21,8 @@ import { pickText } from '../../chart-spec/text'
 import { press } from '@console/lib/analytics'
 import { useSpace } from '../../state/space'
 import { nextPage, useLoaded } from '../../paging'
-import { PageHead, WorkPane } from '../shell/Pane'
+import { PageHead, ResourceLanding, WorkPane } from '../shell/Pane'
+import './dashboard-content.css'
 import { JsonEditor } from '../../components/JsonEditor'
 import { dashboardDrafts } from '../../state/dashboardDraft'
 import { DashboardGrid } from './DashboardGrid'
@@ -135,6 +136,9 @@ export function DashboardPage() {
   const dashboard = dashboardQuery.data?.dashboard
 
   const [draft, setDraft] = useState<Draft | null>(null)
+  const [editingLayout, setEditingLayout] = useState(false)
+  const [filterConfigOpen, setFilterConfigOpen] = useState(false)
+  const configuringFilters = editingLayout && filterConfigOpen
   const [conflict, setConflict] = useState(false)
   /** Something in the draft is not on the dashboard yet. */
   const [dirty, setDirty] = useState(false)
@@ -166,6 +170,8 @@ export function DashboardPage() {
 
   useEffect(() => {
     setDraft(null)
+    setEditingLayout(false)
+    setFilterConfigOpen(false)
     setDirty(false)
     setConflict(false)
     setRemote(null)
@@ -189,6 +195,7 @@ export function DashboardPage() {
       version.current = planned?.baseVersion ?? dashboard.version
       setDraft(fromBoard(planned ? { ...dashboard, name: planned.name, description: planned.description, body: planned.body } : dashboard))
       setDirty(planned !== null)
+      setEditingLayout(planned !== null)
       setRemote(planned && planned.baseVersion !== dashboard.version ? dashboard.version : null)
       return
     }
@@ -546,6 +553,8 @@ export function DashboardPage() {
   }, [jsonOpen])
   const [confirming, setConfirming] = useState(false)
   const [paneOpen, setPaneOpen] = useState(true)
+  const [creatingDashboard, setCreatingDashboard] = useState(false)
+  const [createProblem, setCreateProblem] = useState('')
   const listQuery = useInfiniteQuery({
     queryKey: ['dashboards', space.homeKey],
     queryFn: ({ pageParam }) => api.listDashboards({ group: space.homeKey, page: pageParam, pageSize: PAGE_SIZE }),
@@ -667,16 +676,37 @@ export function DashboardPage() {
         listHref={space.href('/dashboard')}
         open={paneOpen}
         onOpenChange={setPaneOpen}
-        className="wb-dashboard"
+        className="wb-dashboard wb-dashboard-content wb-dashboard-index"
         head={<h1 className="wb-page-title">{t('dashboards.title')}</h1>}
         panel={panelNode}
       >
-        {/* Nothing chosen is two different situations: none to choose, or one of several. */}
-        {boardTotal === 0 ? (
-          <EmptyState title={t('dashboards.emptyTitle')} description={t('dashboards.emptyHint')} />
-        ) : (
-          <EmptyState title={t('dashboards.pickOne')} description={t('dashboards.pickOneHint')} />
-        )}
+        <ResourceLanding title={t('dashboards.title')} description={t('dashboards.newHint')}
+          action={<Button size="sm" variant="primary" loading={creatingDashboard} disabled={creatingDashboard} onClick={async () => {
+            setCreateProblem('')
+            setCreatingDashboard(true)
+            try { await createDashboard(null) }
+            catch (error) { setCreateProblem(error instanceof Error ? error.message : String(error)) }
+            finally { setCreatingDashboard(false) }
+          }}>{t('dashboards.new')}</Button>}>
+          {createProblem ? <p className="field-error" role="alert">{createProblem}</p> : null}
+          {listQuery.isPending ? <div className="panel-loading"><Spinner /></div> : listQuery.isError ? (
+            <div><p className="field-error" role="alert">{listQuery.error.message}</p>
+              <Button size="sm" onClick={() => void listQuery.refetch()}>{t('common.retry')}</Button></div>
+          ) : boards.length === 0 ? (
+            <EmptyState title={t('dashboards.emptyTitle')} description={t('dashboards.emptyHint')} />
+          ) : (
+            <div className="wb-dashboard-overview" role="list">
+              {boards.map((one) => <div key={one.id} role="listitem">
+                <button type="button" className="wb-dashboard-overview-row" title={one.description || one.name} onClick={() => navigate(space.href(`/dashboard/${one.id}`))}>
+                  <span className="wb-dashboard-overview-name"><strong>{one.name}</strong></span>
+                  <span className="wb-dashboard-overview-count">{t('dashboards.panelCount', { count: one.panelCount })}</span>
+                  <time dateTime={one.updatedAt} title={one.updatedAt}>{new Date(one.updatedAt).toLocaleDateString(locale)}</time>
+                </button>
+              </div>)}
+              {listQuery.hasNextPage ? <Button size="sm" loading={listQuery.isFetchingNextPage} onClick={() => void listQuery.fetchNextPage()}>{t('common.loadMore')}</Button> : null}
+            </div>
+          )}
+        </ResourceLanding>
       </WorkPane>
     )
   }
@@ -710,53 +740,37 @@ export function DashboardPage() {
       listHref={space.href('/dashboard')}
       open={paneOpen}
       onOpenChange={setPaneOpen}
-      className="wb-dashboard"
+      className="wb-dashboard wb-dashboard-content"
       panel={panelNode}
       head={
-        <input
-          className="wb-dashboard-name"
-          value={draft.name}
-          aria-label={t('dashboards.name')}
-          maxLength={120}
-          onChange={(event) => commit({ ...draft, name: event.target.value })}
-        />
+        <div className="wb-dashboard-heading">
+          {editingLayout ? <input
+            className="wb-dashboard-name"
+            value={draft.name}
+            aria-label={t('dashboards.name')}
+            maxLength={120}
+            onChange={(event) => commit({ ...draft, name: event.target.value })}
+          /> : <h1 className="wb-page-title" title={draft.name}>{draft.name}</h1>}
+          {dirty ? <span className="wb-dashboard-dirty" role="status">{t('dashboards.unsaved')}</span> : null}
+        </div>
       }
       action={
         <div className="wb-dashboard-actions">
-          <div className="wb-dashboard-group">
-            {/* A filter is added in the bar it lands in — the `+` at the end of a line — not from
-                here. One action, one door. */}
-            <Button size="sm" variant={dirty ? 'secondary' : 'primary'} disabled={panels.length >= 60} onClick={openAdd}>
-              {t('dashboards.addPanel')}
-            </Button>
-          </div>
-          <div className="wb-dashboard-group">
-            <Button size="sm" variant="ghost" disabled={!dirty || saving} onClick={discard}>
-              {t('dashboards.discard')}
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={!dirty || saving || !draft.name.trim()}
-              onClick={() => draft && void write(draft)}
-            >
-              {t('dashboards.save')}
-            </Button>
-          </div>
-          {/* Only the two states a reader has to know about: a save in flight, and one that was
-              refused. "Saved" is not news, and saying it puts a word between the buttons that looks
-              like a third one. */}
-          {conflict || saving ? (
-            <span className="wb-dashboard-status">
-              {conflict ? (
-                <button type="button" className="wb-dashboard-reload" onClick={() => { if (dirty) setReloadOpen(true); else void reload() }}>
-                  {t('dashboards.conflict')}
-                </button>
-              ) : (
-                t('dashboards.saving')
-              )}
-            </span>
-          ) : null}
+          <Button size="sm" variant="secondary" disabled={panels.length >= 60} onClick={openAdd}>
+            <PlusIcon size={13} /> {t('dashboards.addPanel')}
+          </Button>
+          <Button size="sm" variant={dirty || editingLayout ? 'ghost' : 'primary'} aria-pressed={editingLayout}
+            onClick={() => { setEditingLayout((current) => !current); setOpenPicker(''); setMoving('') }}>
+            {t(editingLayout ? 'dashboards.done' : 'common.edit')}
+          </Button>
+          {dirty ? <Button
+            size="sm"
+            variant="primary"
+            disabled={saving || !draft.name.trim()}
+            onClick={() => void write(draft)}
+          >
+            {t('dashboards.save')}
+          </Button> : null}
           {/* What a row of dots means everywhere else: the rest of the things this page can do,
               not one of them. */}
           <Menu
@@ -767,6 +781,7 @@ export function DashboardPage() {
             }
             items={[
               { label: t('dashboards.menuSettings'), onSelect: () => setSettings(true) },
+              ...(dirty ? [{ label: t('dashboards.discard'), disabled: saving, onSelect: discard }] : []),
               { label: t('dashboards.menuJson'), onSelect: () => setJsonOpen(true) },
               { label: t('dashboards.menuDelete'), tone: 'danger', onSelect: () => setConfirming(true) },
             ]}
@@ -775,10 +790,28 @@ export function DashboardPage() {
         }
       >
 
+      <div className="wb-dashboard-flow" data-editing={editingLayout || undefined} data-filter-config={configuringFilters || undefined}>
+      {conflict || saving ? <div className="wb-dashboard-inline-status" role="status">
+        {conflict ? <button type="button" className="wb-dashboard-reload" onClick={() => { if (dirty) setReloadOpen(true); else void reload() }}>{t('dashboards.conflict')}</button> : t('dashboards.saving')}
+      </div> : null}
+      {remote !== null ? <div className="wb-dashboard-inline-status" role="status">
+        <span>{t('dashboards.remoteTitle')} · {t(dirty ? 'dashboards.remoteWithEdits' : 'dashboards.remoteClean')}</span>
+        <Button size="sm" onClick={() => { if (dirty) setReloadOpen(true); else void reload() }}>{t('dashboards.refresh')}</Button>
+        <Button size="sm" variant="ghost" onClick={() => setRemote(null)}>{t('dashboards.later')}</Button>
+      </div> : null}
       {saveProblem ? <p className="field-error" role="alert">{saveProblem}</p> : null}
+      {draft.description ? <p className="wb-dashboard-description">{draft.description}</p> : null}
       {panels.some((panel) => panel.sql) ? <p className="field-hint">{t('dashboards.sqlFiltersUnavailable')}</p> : null}
-      <div className="wb-dashboard-filters">
+      {editingLayout ? <div className="wb-dashboard-layout-tools">
+        <span>{t('dashboards.panelCount', { count: panels.length })}</span>
+        <Button size="sm" variant="ghost" aria-expanded={filterConfigOpen} aria-controls="wb-dashboard-filter-controls"
+          onClick={() => { setFilterConfigOpen((current) => !current); setOpenPicker(''); setMoving('') }}>
+          {t('dashboards.mobileConfig')} <ChevronDownIcon size={12} />
+        </Button>
+      </div> : null}
+      {filters.length > 0 || configuringFilters ? <div id="wb-dashboard-filter-controls" className="wb-dashboard-filters" aria-label={t('dashboards.mobileConfig')}>
         {(draft?.filterRows ?? []).map((filterRow, row) => (
+          !configuringFilters && filterRow.filters.length === 0 ? null :
           <div
             className="wb-dashboard-filter-row"
             role="group"
@@ -817,12 +850,15 @@ export function DashboardPage() {
                 role="group"
                 key={filter.id}
                 data-kind={filter.kind}
-                draggable
+                draggable={configuringFilters}
                 onDragStart={() => setMoving(filter.id)}
                 onDragEnd={() => setMoving('')}
               >
               <div className="wb-dashboard-filter-top">
-                {columns.length > 0 ? (
+                {!configuringFilters ? <span className="wb-dashboard-filter-label" title={filter.slot.field}>
+                  {pickText(filter.name, locale) ?? pickText(named?.labels, locale) ?? filter.slot.field}
+                  {op ? <span className="wb-dashboard-filter-comparison">{t(op.key)}</span> : null}
+                </span> : columns.length > 0 ? (
                   <Menu
                     label={t('dashboards.filterColumn')}
                     panelWidth={200}
@@ -860,7 +896,7 @@ export function DashboardPage() {
                     }
                   />
                 )}
-                {ops.length > 1 && op ? (
+                {configuringFilters && ops.length > 1 && op ? (
                   <Menu
                     label={t('dashboards.filterOp')}
                     panelWidth={168}
@@ -980,7 +1016,7 @@ export function DashboardPage() {
                     onChange={(event) => putValue(filter.id, [event.target.value])}
                   />
                 )}
-                <button
+                {configuringFilters ? <button
                   type="button"
                   className="wb-dashboard-filter-drop"
                   aria-label={t('dashboards.removeFilter')}
@@ -988,28 +1024,29 @@ export function DashboardPage() {
                   onClick={() => dropFilter(filter.id)}
                 >
                   <CloseIcon size={13} />
-                </button>
+                </button> : null}
               </div>
             </div>
               )
             })}
-            <button
+            {configuringFilters ? <button
               type="button"
+              disabled={filters.length >= 12}
               className="wb-dashboard-filter-add"
               aria-label={t('dashboards.addFilter')}
               title={t('dashboards.addFilter')}
               onClick={() => addFilterInline(row)}
             >
               <PlusIcon size={13} />
-            </button>
+            </button> : null}
             {/* A line with conditions on it offers only "add": deleting the line is what an empty
                 line offers, so no row ever shows two ways to delete something side by side. */}
-            {row === rows - 1 ? (
-              <button type="button" className="wb-dashboard-filter-newrow" onClick={addFilterRow}>
+            {configuringFilters && row === rows - 1 ? (
+              <button type="button" className="wb-dashboard-filter-newrow" disabled={rows >= 8} onClick={addFilterRow}>
                 + {t('dashboards.addFilterRow')}
               </button>
             ) : null}
-            {rows > 1 && filterRow.filters.length === 0 ? (
+            {configuringFilters && rows > 1 && filterRow.filters.length === 0 ? (
               <button
                 type="button"
                 className="wb-dashboard-filter-row-drop"
@@ -1022,7 +1059,7 @@ export function DashboardPage() {
             ) : null}
           </div>
         ))}
-      </div>
+      </div> : null}
 
       {drill.length > 0 ? (
         <div className="wb-dashboard-drill">
@@ -1049,7 +1086,7 @@ export function DashboardPage() {
         <DashboardGrid
           panels={panels}
           grid={draft.grid}
-          editable
+          editable={editingLayout}
           onPlace={place}
           onOpen={openPanel}
           onRemove={drop}
@@ -1065,24 +1102,6 @@ export function DashboardPage() {
         />
       )}
 
-      {/* Somebody else saved. A page that adopted it would throw away whatever this tab is holding,
-          so it says so and waits. */}
-      {remote !== null ? (
-        <div className="wb-notice" role="status">
-          <p className="wb-notice-title">{t('dashboards.remoteTitle')}</p>
-          <p className="wb-notice-body">
-            {dirty ? t('dashboards.remoteWithEdits') : t('dashboards.remoteClean')}
-          </p>
-          <div className="wb-notice-actions">
-            <Button size="sm" variant="primary" onClick={() => void reload()}>
-              {t('dashboards.refresh')}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setRemote(null)}>
-              {t('dashboards.later')}
-            </Button>
-          </div>
-        </div>
-      ) : null}
 
       {/* A removal is a save that already happened: the only honest offer is to write it back. */}
       {dropped ? (
@@ -1093,6 +1112,8 @@ export function DashboardPage() {
           </Button>
         </div>
       ) : null}
+
+      </div>
 
       <Modal open={reloadOpen} busy={reloading} onClose={() => { if (!reloading) setReloadOpen(false) }} title={t('dashboards.discardConfirm')} size="sm"
         footer={<><Button disabled={reloading} onClick={() => setReloadOpen(false)}>{t('dashboards.keepEditing')}</Button><Button variant="danger" loading={reloading} onClick={() => void reload()}>{t('common.retry')}</Button></>}>

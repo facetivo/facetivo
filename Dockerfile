@@ -15,6 +15,7 @@ COPY apps/workbench/package.json apps/workbench/
 COPY packages/console/package.json packages/console/
 RUN npm ci
 
+COPY tsconfig.node.json ./
 COPY apps apps
 COPY packages packages
 RUN npm run build
