@@ -7201,8 +7201,9 @@ body {
 .wb-dashboard {
   overflow-y: auto;
   /* A board is a page of framed panels, not one flat sheet: the canvas behind them is what makes
-     each card an object with an edge. The panels themselves keep their own surface. */
-  background: rgb(var(--surface-secondary));
+     each card an object with an edge. The canvas is a step darker than a card, so the margin is
+     visible even on a light screen. */
+  background: rgb(var(--surface-tertiary));
 }
 
 .wb-dashboard-back {
@@ -7333,7 +7334,7 @@ body {
      them is the dashboard somebody came to look at. */
   gap: 0.25rem;
   /* The bar sits on the board's canvas and lines up with the cards below it. */
-  padding: 0.75rem 1rem;
+  padding: 0.75rem 1.5rem;
   border-bottom: 1px solid rgb(var(--border-light));
 }
 
@@ -7650,7 +7651,9 @@ body {
 .wb-dashboard-grid {
   display: grid;
   align-content: start;
-  padding: 0.75rem 1rem 1.5rem;
+  /* The board sits inside the canvas with a margin all round: panels never run into the edge of
+     the page, and the first row is not glued to the filter bar. */
+  padding: 1.25rem 1.5rem 2rem;
 }
 
 /* A panel is a framed object on the board's canvas: a surface, a hairline, and just enough shadow
@@ -8206,7 +8209,7 @@ body {
   min-height: 0;
   /* The preview is a board in miniature: the same canvas and the same framed panel, so what is
      dressed here is what the dashboard will show. */
-  background: rgb(var(--surface-secondary));
+  background: rgb(var(--surface-tertiary));
   padding: 1rem 1.25rem 1.25rem;
   overflow: auto;
 }
