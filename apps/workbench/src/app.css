@@ -7750,9 +7750,6 @@ body {
   display: flex;
   flex: 1;
   min-height: 0;
-  /* The panel is the frame; the table or the drawing sits inside it with a margin of its own, so
-     no row header or axis ever runs into the card's own border. */
-  padding: 0.75rem;
 }
 
 /* In a reply the chart is a card; on a dashboard the panel is the card, so the inner one is reduced to
@@ -8345,7 +8342,9 @@ body {
 
 .wb-chart-grid th,
 .wb-chart-grid td {
-  padding: 0.3125rem 0.5rem;
+  /* A table is full-bleed against its card, like a DataWind panel: the header band runs edge to
+     edge, and the first and last columns keep their text off the border with their own padding. */
+  padding: 0.3125rem 0.75rem;
   border-bottom: 1px solid rgb(var(--border-light));
   text-align: right;
   font-weight: 400;
