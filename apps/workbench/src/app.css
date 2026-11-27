@@ -10641,3 +10641,11 @@ body {
   padding-left: 0.75rem;
   border-bottom: 0;
 }
+
+
+/* The export trigger is a word, not the usual square menu glyph. */
+.wb-dashboard-actions .menu-trigger.wb-dashboard-export {
+  width: auto;
+  padding: 0 0.625rem;
+  font-size: 0.8125rem;
+}

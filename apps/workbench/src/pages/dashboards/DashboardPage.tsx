@@ -286,7 +286,16 @@ export function DashboardPage() {
       while (document.querySelector('[data-reading]') && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 120))
       }
+      // A chart is loaded on demand: the answer can be here while its canvas is still arriving.
+      const drawDeadline = Date.now() + 5_000
+      while (
+        Date.now() < drawDeadline &&
+        [...document.querySelectorAll('.wb-chart-canvas')].some((host) => !host.querySelector('canvas'))
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 80))
+      }
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      await new Promise((resolve) => setTimeout(resolve, 250))
       const board = await captureBoard(element)
       if (!board) throw new Error('The board could not be drawn.')
       const title = draft?.name.trim() || 'dashboard'
@@ -888,6 +897,7 @@ export function DashboardPage() {
           </Button> : null}
           <Menu
             label={t('dashboards.export')}
+            triggerClassName="wb-dashboard-export"
             trigger={<Button size="sm" variant="ghost">{t('dashboards.export')}</Button>}
             items={[
               { label: t('dashboards.exportImage'), disabled: exporting !== '', onSelect: () => void exportBoard('png') },
