@@ -7276,16 +7276,16 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1rem;
-  height: 1rem;
-  border: 1px solid rgb(var(--border-light));
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 1px solid rgb(var(--border-medium));
   border-radius: 9999px;
   background: rgb(var(--surface-popover));
-  color: rgb(var(--text-tertiary));
-  opacity: 0;
-  pointer-events: none;
+  color: rgb(var(--text-secondary));
+  opacity: 1;
+  pointer-events: auto;
   cursor: pointer;
-  transition: opacity 120ms ease;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
 }
 
 .wb-dashboard-filter:hover .wb-dashboard-filter-drop,

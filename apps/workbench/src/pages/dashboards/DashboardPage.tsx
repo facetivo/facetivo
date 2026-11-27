@@ -19,7 +19,7 @@ import type {
 } from '@console/types'
 import ChartCard from '../../chart-spec/ChartCard'
 import { BoardPalette } from '../../chart-spec/palette'
-import { ChevronDownIcon, CloseIcon, PlusIcon, TrashIcon } from '@console/components/icons'
+import { ChevronDownIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { pickText } from '../../chart-spec/text'
 import { press } from '@console/lib/analytics'
 import { useSpace } from '../../state/space'
@@ -170,8 +170,8 @@ export function DashboardPage() {
 
   const [draft, setDraft] = useState<Draft | null>(null)
   const [editingLayout, setEditingLayout] = useState(false)
-  const [filterConfigOpen, setFilterConfigOpen] = useState(false)
-  const configuringFilters = editingLayout && filterConfigOpen
+  // Editing a board is what makes its filters editable: one mode, no second switch inside it.
+  const configuringFilters = editingLayout
   const [conflict, setConflict] = useState(false)
   /** Something in the draft is not on the dashboard yet. */
   const [dirty, setDirty] = useState(false)
@@ -206,7 +206,6 @@ export function DashboardPage() {
   useEffect(() => {
     setDraft(null)
     setEditingLayout(false)
-    setFilterConfigOpen(false)
     setDirty(false)
     setConflict(false)
     setRemote(null)
@@ -660,25 +659,32 @@ export function DashboardPage() {
   // Adding a filter puts a row on the dashboard; the row is where its column, operator and value are
   // chosen. It starts on the first column the dashboard can actually filter, so the row is usable the
   // moment it appears — and a dashboard of statements, which declares nothing, starts on an empty one.
-  const addFilterInline = (row: number) => {
-    if (!draft || filters.length >= 12) return
+  const makeFilter = (): DashboardFilter => {
     // A column that can be filtered and shown: a key is filterable but its values are not a list
     // anybody may read, so a filter starting on one would have nothing to offer.
     const column = [...shapes.values()]
       .flatMap((shape) => shape.columns)
       .find((one) => one.filter && one.show)
-    const filter: DashboardFilter = {
+    return {
       id: newID(),
       slot: { field: column?.name ?? '' },
       kind: column ? kindOf(column.type) : 'text',
       op: OPS[column ? kindOf(column.type) : 'text'][0].value,
       ...(column ? { name: pickText(column.labels, locale) ?? column.name } : {}),
     }
+  }
+
+  // One entry for a global filter: it lands on the last line and is editable where it appears.
+  const addFilterEntry = () => {
+    if (!draft || filters.length >= 12) return
+    const rows = draft.filterRows.length > 0 ? draft.filterRows : [{ filters: [] }]
+    const at = rows.length - 1
+    if (rows[at].filters.length >= 12) return
+    const filter = makeFilter()
+    press('dashboard.filter.add')
     commit({
       ...draft,
-      filterRows: draft.filterRows.map((one, at) =>
-        at === row ? { filters: [...one.filters, filter] } : one,
-      ),
+      filterRows: rows.map((one, index) => (index === at ? { filters: [...one.filters, filter] } : one)),
     })
   }
 
@@ -880,9 +886,12 @@ export function DashboardPage() {
       }
       action={
         <div className="wb-dashboard-actions">
-          <Button size="sm" variant="secondary" disabled={panels.length >= 60} onClick={openAdd}>
+          {editingLayout ? <Button size="sm" variant="secondary" disabled={panels.length >= 60} onClick={openAdd}>
             <PlusIcon size={13} /> {t('dashboards.addPanel')}
-          </Button>
+          </Button> : null}
+          {editingLayout ? <Button size="sm" variant="secondary" disabled={filters.length >= 12} onClick={addFilterEntry}>
+            <PlusIcon size={13} /> {t('dashboards.addFilter')}
+          </Button> : null}
           <Button size="sm" variant={dirty || editingLayout ? 'ghost' : 'primary'} aria-pressed={editingLayout}
             onClick={() => { setEditingLayout((current) => !current); setOpenPicker(''); setMoving('') }}>
             {t(editingLayout ? 'dashboards.done' : 'common.edit')}
@@ -941,10 +950,6 @@ export function DashboardPage() {
       {panels.some((panel) => panel.sql) ? <p className="field-hint">{t('dashboards.sqlFiltersUnavailable')}</p> : null}
       {editingLayout ? <div className="wb-dashboard-layout-tools">
         <span>{t('dashboards.panelCount', { count: panels.length })}</span>
-        <Button size="sm" variant="ghost" aria-expanded={filterConfigOpen} aria-controls="wb-dashboard-filter-controls"
-          onClick={() => { setFilterConfigOpen((current) => !current); setOpenPicker(''); setMoving('') }}>
-          {t('dashboards.mobileConfig')} <ChevronDownIcon size={12} />
-        </Button>
       </div> : null}
       {filters.length > 0 || configuringFilters ? <div id="wb-dashboard-filter-controls" className="wb-dashboard-filters" aria-label={t('dashboards.mobileConfig')}>
         {(draft?.filterRows ?? []).map((filterRow, row) => (
@@ -1196,22 +1201,12 @@ export function DashboardPage() {
                   title={t('dashboards.removeFilter')}
                   onClick={() => dropFilter(filter.id)}
                 >
-                  <CloseIcon size={13} />
+                  <TrashIcon size={12} />
                 </button> : null}
               </div>
             </div>
               )
             })}
-            {configuringFilters ? <button
-              type="button"
-              disabled={filters.length >= 12}
-              className="wb-dashboard-filter-add"
-              aria-label={t('dashboards.addFilter')}
-              title={t('dashboards.addFilter')}
-              onClick={() => addFilterInline(row)}
-            >
-              <PlusIcon size={13} />
-            </button> : null}
             {/* A line with conditions on it offers only "add": deleting the line is what an empty
                 line offers, so no row ever shows two ways to delete something side by side. */}
             {configuringFilters && row === rows - 1 ? (
