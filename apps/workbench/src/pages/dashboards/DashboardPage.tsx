@@ -643,7 +643,7 @@ export function DashboardPage() {
             weight: panel.viz.textStyle?.weight ?? 'normal',
             align: panel.viz.textStyle?.align ?? 'left',
           }
-        : { title: t('dashboards.textDefaultTitle'), text: '', fill: '', color: '', size: 16, weight: 'normal', align: 'left' },
+        : { title: '', text: '', fill: '', color: '', size: 16, weight: 'normal', align: 'left' },
     )
     const size = panel?.viz.textStyle?.size ?? 16
     setTextSizeText(String(size))
@@ -666,7 +666,7 @@ export function DashboardPage() {
     }
     const built: DashboardPanel = {
       ...base,
-      title: textForm.title.trim() || t('dashboards.textDefaultTitle'),
+      title: textForm.title.trim(),
       viz: {
         ...(textEditing === 'new' ? {} : textEditing.viz),
         kind: 'text',

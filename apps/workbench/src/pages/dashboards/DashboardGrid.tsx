@@ -104,7 +104,11 @@ export function DashboardGrid({
     >
       {panels.map((panel) => {
         const shown = preview && preview.id === panel.id ? preview : panel
-        const title = pickText(panel.title, locale, panel.defaultLocale) ?? t('dashboards.untitledPanel')
+        // A text panel may have no title at all: its body is the title, and an empty header is
+        // better than the platform's word for a panel nobody named.
+        const title =
+          pickText(panel.title, locale, panel.defaultLocale) ??
+          (panel.viz.kind === 'text' ? '' : t('dashboards.untitledPanel'))
         const chromeOf = chrome[panel.id]
         const header = shown.viz.header
         const headStyle = header
