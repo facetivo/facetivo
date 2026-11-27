@@ -5,6 +5,7 @@ import type { MessageKey } from '@console/i18n'
 import type { DatasetAnswer, PanelCompareAnswer, PanelTone } from '@console/types'
 import type { ChartViz, PanelFormat } from './spec'
 import { change, figure, formatFor, pointsText } from './format'
+import { headerInk } from './header'
 import { lookColumn, ruleFor, type CellLook } from './conditional'
 import { changesAt, compareActive, comparedColumns, pointsScale, type Change } from './compare'
 import { columnSums, numericColumns, shareOf, totalsOf } from './totals'
@@ -209,6 +210,15 @@ export function Table({
           data-zebra={style.zebra ? '' : undefined}
           data-borders={style.borders}
           data-header={style.header}
+          data-head-fill={style.headerFill ? '' : undefined}
+          style={
+            style.headerFill
+              ? ({
+                  '--wb-table-head': style.headerFill,
+                  '--wb-table-head-ink': headerInk({ fill: style.headerFill }),
+                } as CSSProperties)
+              : undefined
+          }
         >
           <thead>
             <tr>

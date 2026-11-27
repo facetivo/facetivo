@@ -1269,6 +1269,8 @@ export interface PanelTableStyle {
   zebra?: boolean
   borders?: 'rows' | 'grid' | 'none'
   header?: 'muted' | 'plain'
+  /** A fill of the author's own behind the header row; absent is the muted or plain style. */
+  headerFill?: string
   empty?: 'blank' | 'dash'
   align?: 'auto' | 'left'
 }

@@ -165,12 +165,15 @@ function PresetSwatches({
   value,
   onChange,
   t,
+  custom = false,
 }: {
   label: string
   colors: readonly string[]
   value?: string
   onChange: (next: string | undefined) => void
   t: T
+  /** Offer a colour of the author's own after the presets. */
+  custom?: boolean
 }) {
   return (
     <span className="wb-tones" role="radiogroup" aria-label={label}>
@@ -188,6 +191,16 @@ function PresetSwatches({
           onClick={() => onChange(color || undefined)}
         />
       ))}
+      {custom ? (
+        <label className="wb-tone wb-tone-custom" title={t('dashboards.toneCustom')}>
+          <input
+            type="color"
+            aria-label={t('dashboards.toneCustom')}
+            value={value ?? '#f3f4f6'}
+            onChange={(event) => onChange(event.target.value)}
+          />
+        </label>
+      ) : null}
     </span>
   )
 }
@@ -929,6 +942,16 @@ export function StyleSection({
                   { value: 'muted', text: t('dashboards.headerMuted') },
                   { value: 'plain', text: t('dashboards.headerPlain') },
                 ]}
+              />
+            </Row>
+            <Row name={t('dashboards.tableHeaderFill')}>
+              <PresetSwatches
+                label={t('dashboards.tableHeaderFill')}
+                colors={HEADER_FILLS}
+                value={style.headerFill}
+                onChange={(fill) => setStyle({ headerFill: fill })}
+                t={t}
+                custom
               />
             </Row>
             <Row name={t('dashboards.emptyCells')}>

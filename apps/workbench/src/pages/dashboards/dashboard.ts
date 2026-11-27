@@ -413,8 +413,9 @@ export function asChartPanel(panel: DashboardPanel): ChartPanel {
       ? { sql: panel.sql }
       : { dataset: panel.dataset ?? '', question: panel.question ?? {} }),
     viz: panel.viz,
-    // The dashboard's own header already says what the panel is called: a second title inside the card
-    // would be the same words twice, two lines apart.
+    // A card drawn outside a dashboard header — the editor preview — still carries the name; a
+    // dashboard card is `bare` and never draws it, so the header's word is not repeated.
+    ...(typeof panel.title === 'string' && panel.title ? { title: panel.title } : {}),
     labels: panel.labels,
     // How the panel writes its numbers down travels with it: it is the panel's own decision, not
     // something the card can infer from the answer.

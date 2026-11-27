@@ -884,7 +884,12 @@ export function ExplorePage() {
             ? { sql: form.sql.trim() }
             : { dataset: form.dataset, question }),
           viz: figure(form),
-          title: form.title,
+          // A stored title may be written once per language; the preview shows the reader's one
+          // until the author types a replacement.
+          title:
+            form.title.trim() ||
+            (typeof form.storedTitle === 'string' ? form.storedTitle : pickText(form.storedTitle, locale)) ||
+            '',
           filters: applied,
           ...(form.timezone ? { timezone: form.timezone } : {}),
           ...(form.format ? { format: form.format } : {}),

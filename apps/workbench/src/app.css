@@ -10611,10 +10611,25 @@ body {
 .wb-dashboard-card-body[data-kind='table'] .wb-chart-scroll,
 .wb-dashboard-card-body[data-kind='pivot'] .wb-chart-scroll {
   overflow: auto;
-  border-radius: 0.5rem;
+  border-radius: var(--theme-control-radius);
+  /* The container hugs the table, so its rounded clip lands on the table's own last border rather
+     than on empty space below it. */
+  flex: 0 1 auto;
+  /* A scroll container's own radius does not always clip a table's last border: the clip path is
+     what makes all four corners agree with the card. */
+  clip-path: inset(0 round var(--theme-control-radius));
 }
 
 .wb-dashboard-card-body[data-kind='table'] .wb-chart-stack,
 .wb-dashboard-card-body[data-kind='pivot'] .wb-chart-stack {
   min-width: 0;
+}
+
+
+/* A table's header keeps its own fill when the author set one; the ink follows the fill so a dark
+   header stays readable. */
+.wb-chart-table[data-head-fill] thead th,
+.wb-chart-grid[data-head-fill] thead th {
+  background: var(--wb-table-head);
+  color: var(--wb-table-head-ink);
 }

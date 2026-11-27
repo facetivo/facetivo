@@ -1820,6 +1820,7 @@ export const en = {
   'dashboards.formatNegativeMinus': 'Minus',
   'dashboards.formatNegativeParens': 'Parentheses',
   'dashboards.sectionHeader': 'Title',
+  'dashboards.tableHeaderFill': 'Header fill',
   'dashboards.headerFill': 'Fill',
   'dashboards.headerInk': 'Text',
   'dashboards.headerDefault': 'Default',

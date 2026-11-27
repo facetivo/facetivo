@@ -1236,6 +1236,15 @@ function Pivot({
         data-borders={style.borders}
         data-header={style.header}
         data-align={style.align}
+        data-head-fill={style.headerFill ? '' : undefined}
+        style={
+          style.headerFill
+            ? ({
+                '--wb-table-head': style.headerFill,
+                '--wb-table-head-ink': headerInk({ fill: style.headerFill }),
+              } as CSSProperties)
+            : undefined
+        }
       >
         <thead>
           {many ? (

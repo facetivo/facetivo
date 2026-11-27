@@ -1788,6 +1788,7 @@ export const zh: Record<MessageKey, string> = {
   'dashboards.formatNegativeMinus': '负号',
   'dashboards.formatNegativeParens': '括号',
   'dashboards.sectionHeader': '标题',
+  'dashboards.tableHeaderFill': '表头填充',
   'dashboards.headerFill': '填充',
   'dashboards.headerInk': '文字',
   'dashboards.headerDefault': '默认',
