@@ -10633,3 +10633,11 @@ body {
   background: var(--wb-table-head);
   color: var(--wb-table-head-ink);
 }
+
+/* The card's name starts on the table's own left edge, and the head is not a separate band: its
+   rule was the line between the name and the answer. */
+.wb-dashboard-card-head,
+.wb-dashboard-content .wb-dashboard-card-head {
+  padding-left: 0.75rem;
+  border-bottom: 0;
+}
