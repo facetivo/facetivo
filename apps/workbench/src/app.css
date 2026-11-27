@@ -10599,3 +10599,22 @@ body {
   font-size: 0.75rem;
   pointer-events: none;
 }
+
+
+/* A table is an object inside the card, not the card's own edge: the body keeps a margin around it
+   and the grid draws its own frame, so the card's border and the table's border are two things. */
+.wb-dashboard-card-body[data-kind='table'],
+.wb-dashboard-card-body[data-kind='pivot'] {
+  padding: 0.75rem;
+}
+
+.wb-dashboard-card-body[data-kind='table'] .wb-chart-scroll,
+.wb-dashboard-card-body[data-kind='pivot'] .wb-chart-scroll {
+  overflow: auto;
+  border-radius: 0.5rem;
+}
+
+.wb-dashboard-card-body[data-kind='table'] .wb-chart-stack,
+.wb-dashboard-card-body[data-kind='pivot'] .wb-chart-stack {
+  min-width: 0;
+}

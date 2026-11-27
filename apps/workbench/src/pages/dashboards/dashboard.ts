@@ -903,7 +903,7 @@ export function emptyForm(dataset = '', mode: PanelMode = 'dataset'): PanelForm 
     timezone: '',
     // A new table starts striped: rows are easier to follow across, and a panel saved before this
     // keeps the plain rows it was drawn with.
-    display: { style: { zebra: true } },
+    display: { style: { zebra: true, borders: 'grid' } },
   }
 }
 

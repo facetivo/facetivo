@@ -228,7 +228,7 @@ export function DashboardGrid({
                 ) : null}
               </span>
             </header>
-            <div className="wb-dashboard-card-body">
+            <div className="wb-dashboard-card-body" data-kind={shown.viz.kind}>
               {renderPanel(panel, (next) =>
                 setChrome((current) =>
                   current[panel.id] === next ? current : { ...current, [panel.id]: next },
