@@ -1,6 +1,6 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useI18n } from '@console/i18n'
-import { CloseIcon, DownloadIcon, PencilIcon, RefreshIcon } from '@console/components/icons'
+import { CloseIcon, CopyIcon, DownloadIcon, PencilIcon, RefreshIcon } from '@console/components/icons'
 import type { DashboardPanel } from '@console/types'
 import type { ChartChrome } from '../../chart-spec/ChartCard'
 import { pickText } from '../../chart-spec/text'
@@ -31,6 +31,7 @@ export function DashboardGrid({
   onPlace,
   onOpen,
   onRemove,
+  onDuplicate,
   renderPanel,
 }: {
   panels: DashboardPanel[]
@@ -39,6 +40,7 @@ export function DashboardGrid({
   onPlace: (panel: DashboardPanel) => void
   onOpen: (panel: DashboardPanel) => void
   onRemove: (panel: DashboardPanel) => void
+  onDuplicate: (panel: DashboardPanel) => void
   /**
    * The body, and a way for it to hand back what it knows: how many rows, how long it took, and
    * what to do about it. Those belong in the header, which is this component's row.
@@ -206,6 +208,17 @@ export function DashboardGrid({
                     onClick={chromeOf.refresh}
                   >
                     <RefreshIcon size={13} />
+                  </button>
+                ) : null}
+                {editable ? (
+                  <button
+                    type="button"
+                    className="wb-dashboard-card-act"
+                    aria-label={t('dashboards.duplicatePanel')}
+                    title={t('dashboards.duplicatePanel')}
+                    onClick={() => onDuplicate(panel)}
+                  >
+                    <CopyIcon size={13} />
                   </button>
                 ) : null}
                 {editable ? (

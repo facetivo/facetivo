@@ -84,6 +84,18 @@ const OPS: Record<DashboardFilter['kind'], { value: FilterOp; key: MessageKey }[
 
 /** How many dashboards the column holds before its bottom asks for the next page. */
 const PAGE_SIZE = 20
+const PANEL_CLIPBOARD = 'facetivo.panel.clipboard'
+
+function readPanelClipboard(): DashboardPanel | null {
+  try {
+    if (typeof localStorage === 'undefined') return null
+    const raw = localStorage.getItem(PANEL_CLIPBOARD)
+    const value = raw ? (JSON.parse(raw) as unknown) : null
+    return value && typeof value === 'object' ? (value as DashboardPanel) : null
+  } catch {
+    return null
+  }
+}
 
 /** Common text sizes, offered beside the free input. */
 const TEXT_SIZES = [12, 14, 16, 18, 20, 24, 32, 40, 48]
@@ -314,6 +326,46 @@ export function DashboardPage() {
     } finally {
       setExporting('')
     }
+  }
+
+  // Copying a panel makes a duplicate here and leaves the definition in this browser, so another
+  // board can paste it without a dataset being asked again.
+  const copyPanel = (panel: DashboardPanel) => {
+    if (!draft || draft.panels.length >= 60) return
+    const source = JSON.parse(JSON.stringify(panel)) as DashboardPanel
+    setPanelClipboard(source)
+    try {
+      localStorage.setItem(PANEL_CLIPBOARD, JSON.stringify(source))
+    } catch {
+      /* The in-memory clipboard still works when storage is unavailable. */
+    }
+    press('panel.copy')
+    const suffix = t('dashboards.panelCopySuffix')
+    const title =
+      panel.title === undefined
+        ? undefined
+        : typeof panel.title === 'string'
+          ? `${panel.title} ${suffix}`
+          : Object.fromEntries(Object.entries(panel.title).map(([language, text]) => [language, `${text} ${suffix}`]))
+    const duplicate: DashboardPanel = {
+      ...source,
+      id: newID(),
+      y: nextRow(draft.panels),
+      ...(title ? { title } : {}),
+    }
+    commit({ ...draft, panels: [...draft.panels, duplicate] })
+  }
+
+  const pastePanel = () => {
+    const source = panelClipboard ?? readPanelClipboard()
+    if (!draft || !source || draft.panels.length >= 60) return
+    press('panel.paste')
+    const next: DashboardPanel = {
+      ...(JSON.parse(JSON.stringify(source)) as DashboardPanel),
+      id: newID(),
+      y: nextRow(draft.panels),
+    }
+    commit({ ...draft, panels: [...draft.panels, next] })
   }
 
   // An edit is an edit, not a request. The draft lives in this tab until somebody presses Save, so a
@@ -698,6 +750,7 @@ export function DashboardPage() {
     align: 'left' as 'left' | 'center' | 'right',
   })
   const [textSizeText, setTextSizeText] = useState('16')
+  const [panelClipboard, setPanelClipboard] = useState<DashboardPanel | null>(readPanelClipboard)
   // The body as text, for editing somewhere else and pasting back. Held here rather than derived so
   // that a half-typed document survives re-renders.
   const [jsonOpen, setJsonOpen] = useState(false)
@@ -992,6 +1045,7 @@ export function DashboardPage() {
               items={[
                 { label: t('dashboards.addDataPanel'), onSelect: openAdd },
                 { label: t('dashboards.addTextPanel'), onSelect: () => openText() },
+                ...(panelClipboard ? [{ label: t('dashboards.pastePanel'), onSelect: pastePanel }] : []),
               ]}
             />
           ) : null}
@@ -1384,6 +1438,7 @@ export function DashboardPage() {
               onPlace={place}
               onOpen={openPanel}
               onRemove={drop}
+              onDuplicate={copyPanel}
               renderPanel={(panel, report) => (
                 <ChartCard
                   panel={asChartPanel(panel)}

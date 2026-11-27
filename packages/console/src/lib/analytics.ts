@@ -20,7 +20,7 @@ export type UiTarget =
   | 'dataset.preview' | 'dataset.relation.add' | 'dataset.relation.remove'
   | 'dashboard.create' | 'dashboard.delete'
   | 'dashboard.filter.add' | 'dashboard.filter.remove'
-  | 'panel.create' | 'panel.update' | 'panel.edit' | 'panel.remove'
+  | 'panel.create' | 'panel.update' | 'panel.edit' | 'panel.remove' | 'panel.copy' | 'panel.paste'
   | 'document.create' | 'document.delete'
   | 'agent.create' | 'agent.update' | 'agent.run'
   | 'connector.create' | 'connector.delete' | 'connector.createAgent'
