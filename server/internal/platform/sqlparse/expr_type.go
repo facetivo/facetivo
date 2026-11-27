@@ -5,8 +5,10 @@ package sqlparse
 type Expr struct {
 	Kind  string
 	Name  string
+	Field string
 	From  string
 	Grain string
+	Zone  string
 	Type  string
 	Value string
 	Fn    string

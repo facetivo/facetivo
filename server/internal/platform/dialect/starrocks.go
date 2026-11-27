@@ -6,7 +6,7 @@ import "strings"
 // bucket, which MySQL has not, and `from_unixtime` for an instant, which it has. A flag on MySQL
 // could not say that, which is why they are a dialect of their own.
 func starRocksDialect(name string) Dialect {
-	return Dialect{
+	written := Dialect{
 		Name: name,
 		// `date_trunc` is the standard round and both engines have it; an instant is read with
 		// `from_unixtime`, which is the vocabulary they share with MySQL rather than Postgres'.
@@ -18,6 +18,18 @@ func starRocksDialect(name string) Dialect {
 		Quote: quoteBacktick,
 		Call:  starRocksCall,
 	}
+	if name == "starrocks" {
+		written.Field = func(base, field string) (string, bool) {
+			return "(" + base + ")." + written.Quote(field), true
+		}
+		written.Index = func(base, selector, kind string) (string, bool) {
+			if kind != "array" && kind != "map" {
+				return "", false
+			}
+			return "element_at(" + base + ", " + selector + ")", true
+		}
+	}
+	return written
 }
 
 // starRocksCall translates platform percentile, bitmap/HLL and array membership functions.
@@ -27,7 +39,13 @@ func starRocksCall(name string, args, types []string) (string, bool) {
 		if len(args) != 2 {
 			return "", false
 		}
-		return "approx_percentile(" + args[0] + ", " + args[1] + ")", true
+		// `percentile_approx` is this family's name for it: `approx_percentile` belongs to Spark and
+		// Trino, and asking for it here matches no signature for any first argument at all — which
+		// reads like a type error and is not one.
+		//
+		// The share goes as written — `percentile_approx(cost_time, 0.99)` is the documented call —
+		// and it is a constant, which the compiler has already insisted on.
+		return "percentile_approx(" + args[0] + ", " + args[1] + ")", true
 	case "bitmap_union", "bitmap_count", "hll_union", "hll_cardinality":
 		if len(args) != 1 {
 			return "", false

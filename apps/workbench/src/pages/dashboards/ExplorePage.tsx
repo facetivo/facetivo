@@ -1,30 +1,40 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useBeforeUnload, useNavigate, useParams } from 'react-router-dom'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
+import { press } from '@console/lib/analytics'
 import type { MessageKey } from '@console/i18n/locales'
 import { SLOTS, type PanelUnit } from '../../chart-spec/spec'
 import { useSpace } from '../../state/space'
 import { dashboardDrafts } from '../../state/dashboardDraft'
+import { PageHead, useUnsavedNavigation, usePaneOpen, useContainerWidth, usePanelResize, PanelResize, PANEL_HANDLE_WIDTH } from '../shell/Pane'
+import { useShell } from '../shell/Shell'
 import { Button, Combobox, Field, Input, Modal, Select, Spinner } from '@console/components/ui'
 import {
   CheckIcon,
   ChevronDownIcon,
   NotePenIcon,
+  MaximizeIcon,
+  PanelLeftIcon,
+  PanelRightIcon,
   PencilIcon,
   RefreshIcon,
   SchemaIcon,
 } from '@console/components/icons'
 import type { DashboardPanel, DatasetAnswer, DatasetShape, PanelFilter } from '@console/types'
-import ChartCard from '../../chart-spec/ChartCard'
+import ChartCard, { validateAnswer } from '../../chart-spec/ChartCard'
 import { KindIcon } from '../../chart-spec/kinds'
 import { fieldLabelsOf, pickText } from '../../chart-spec/text'
 import SqlEditor from './SqlEditor'
-import {filterRowsOf, filtersOf, GRID,
+import './dashboard-content.css'
+import {filterRowsOf, filtersOf,
   answerKeys,
   asChartPanel,
+  parseDashboardBody,
+  parseDashboard,
   buildQuestion,
   defaultsOf,
   displaySlots,
@@ -165,6 +175,7 @@ function ConditionBox({
     )
   ) : (
     <Input
+      type={field?.type === 'number' ? 'number' : 'text'}
       value={one.values[0] ?? ''}
       placeholder={t('dashboards.conditionValue')}
       list={choices.length > 0 ? `wb-cond-${at}` : undefined}
@@ -185,8 +196,8 @@ function ConditionBox({
             const next = event.target.value
             // A moment is asked about as a span: arriving at a time column with `=` still chosen
             // leaves one date box asking for a single instant nobody wants.
-            const time = columns.find((two) => two.name === next)?.time
-            onChange({ field: next, values: [], ...(time ? { op: 'range' as const } : {}) })
+            const nextField = columns.find((two) => two.name === next)
+            onChange({ field: next, values: [], op: opsFor(nextField)[0] })
           }}
         >
           {columns
@@ -276,74 +287,138 @@ export function ExplorePage() {
   const space = useSpace()
   const navigate = useNavigate()
 
-  const dashboardQuery = useQuery({ queryKey: ['dashboard', id], queryFn: () => api.dashboard(id) })
+  const dashboardQuery = useQuery({ queryKey: ['dashboard', homeKey, id], queryFn: async () => {
+    const result = await api.dashboard(id)
+    if ((result.dashboard.groupId ?? '') !== homeKey) throw new Error(t('dashboards.notFound'))
+    return { dashboard: parseDashboard(result.dashboard) }
+  } })
   const dashboard = dashboardQuery.data?.dashboard
   // A panel is applied to a plan, not to the store, and the plan outlives this page. Reading the
   // stored body instead made a panel added a minute ago look like a panel that does not exist — so
   // editing it started over and asked for its dataset again.
-  const body = dashboard ? (dashboardDrafts.get(dashboard.id) ?? dashboard.body) : null
+  const boardDraft = dashboard ? dashboardDrafts.get(homeKey, dashboard.id) : null
+  const body = boardDraft?.body ?? dashboard?.body ?? null
   const editing = body?.panels.find((one) => one.id === panelId)
 
   const [form, setForm] = useState<PanelForm | null>(null)
   const [link, setLink] = useState('')
   const [needle, setNeedle] = useState('')
   const [problem, setProblem] = useState('')
+  const [sourceMode, setSourceMode] = useState<'choose' | 'dataset' | 'sql' | null>(null)
+  const [draftSQL, setDraftSQL] = useState('')
+  const [sourceDraft, setSourceDraft] = useState<{ dataset: string } | null>(null)
+  const { phone } = useShell()
+  const [mobileTab, setMobileTab] = useState<'fields' | 'preview' | 'config'>('preview')
+  const { ref: mainRef, width: containerWidth } = useContainerWidth<HTMLElement>()
+  const [fieldsOpen, setFieldsOpen] = usePaneOpen('explore.fields', true)
+  const [configOpen, setConfigOpen] = usePaneOpen('explore.config', true)
+  const [focused, setFocused] = useState(false)
+  const compact = phone || containerWidth < 1100
+  const singlePane = compact && !focused
+  const fieldsVisible = !focused && (compact ? mobileTab === 'fields' : fieldsOpen)
+  const configVisible = !focused && (compact ? mobileTab === 'config' : configOpen)
+  const previewVisible = focused || !compact || mobileTab === 'preview'
+  const [configWidth, setConfigWidth] = useState(280)
+  const fieldsResize = usePanelResize({
+    storageKey: 'wb.pane.width:explore.fields', initialWidth: 220, minWidth: 180, maxWidth: 340,
+    availableWidth: containerWidth - (!compact && configVisible ? configWidth + PANEL_HANDLE_WIDTH : 0),
+    contentMinWidth: 420,
+  })
+  const configResize = usePanelResize({
+    storageKey: 'wb.pane.width:explore.config', initialWidth: 280, minWidth: 240, maxWidth: 400,
+    availableWidth: containerWidth - (!compact && fieldsVisible ? fieldsResize.width + PANEL_HANDLE_WIDTH : 0),
+    contentMinWidth: 420, side: 'right',
+  })
+  useEffect(() => {
+    if (!focused && !compact && configVisible) setConfigWidth(configResize.width)
+  }, [focused, compact, configVisible, configResize.width])
+  const [refreshKey, setRefreshKey] = useState(0)
+  const openedAddress = useRef('')
+  const baseline = useRef('')
+  const openedVersion = useRef(0)
+  const formPrint = JSON.stringify({ form, link })
+  const sourceDirty = form !== null && ((sourceMode === 'sql' && draftSQL !== form.sql) ||
+    (sourceMode === 'dataset' && (sourceDraft?.dataset ?? '') !== form.dataset))
+  const dirty = form !== null && baseline.current !== '' && (formPrint !== baseline.current || sourceDirty)
+  const navigation = useUnsavedNavigation(dirty)
+  useBeforeUnload((event) => {
+    if (!boardDraft) return
+    event.preventDefault()
+    event.returnValue = ''
+  })
+
+  useEffect(() => {
+    if (!form || openedAddress.current !== `${homeKey}:${id}:${panelId ?? 'new'}`) return
+    if (dirty) dashboardDrafts.setPanel(homeKey, id, panelId ?? 'new', { form, link, baseVersion: openedVersion.current,
+      ...(sourceMode ? { source: { mode: sourceMode, sql: draftSQL, dataset: sourceDraft?.dataset ?? '' } } : {}) })
+    else dashboardDrafts.clearPanel(homeKey, id, panelId ?? 'new')
+  }, [form, link, homeKey, id, panelId, dirty, sourceMode, draftSQL, sourceDraft])
 
   // Which step of the source dialog is open. The choice comes first and is a choice rather than a
   // default: a panel asks either through a declared dataset — where the columns, their names and what
   // they may be used for are already written down — or through a statement it writes itself, which is
   // checked like any other but has nothing declared behind it. Starting in one of them would be the
   // platform deciding that for whoever is asking.
-  const [sourceMode, setSourceMode] = useState<'choose' | 'dataset' | 'sql' | null>(null)
-  const [draftSQL, setDraftSQL] = useState('')
 
   // Opened once per address: a refetch after a save must not throw away what is being typed.
   useEffect(() => {
-    if (!dashboard || !body) return
-    if (editing) {
-      const opened = readPanelForm(editing)
-      setForm(opened)
-      // Its saved conditions are what the preview asks with until somebody changes and applies one.
-      setApplied(opened.filters)
-      // A saved panel opens with its conditions folded to their one line.
-      setEditingCondition(null)
-      setLink(body.links.find((one) => one.from.panel === editing.id)?.to.filter ?? '')
-      return
-    }
-    // A new panel begins by asking which way it asks: a dataset declares what it means, and a
-    // statement does not, so neither is a sensible thing to assume on somebody's behalf.
-    setForm((current) => current ?? emptyForm(''))
-    // The dialog edits a draft, so opening it without one leaves every control inert.
-    setSourceDraft({ dataset: '' })
-    setSourceMode('choose')
-  }, [dashboard, editing])
+    if (!dashboard || !body || panelId && !editing) return
+    const address = `${homeKey}:${id}:${panelId ?? 'new'}`
+    if (openedAddress.current === address) return
+    openedAddress.current = address
+    const original = editing ? readPanelForm(editing) : emptyForm('')
+    const originalLink = editing ? body.links?.find((one) => one.from.panel === editing.id)?.to.filter ?? '' : ''
+    baseline.current = JSON.stringify({ form: original, link: originalLink })
+    const restored = dashboardDrafts.getPanel(homeKey, id, panelId ?? 'new')
+    openedVersion.current = restored?.baseVersion ?? boardDraft?.baseVersion ?? dashboard.version
+    const opened = restored?.form ?? original
+    setForm(opened)
+    setApplied(opened.filters)
+    setEditingCondition(null)
+    setLink(restored?.link ?? originalLink)
+    setSourceDraft({ dataset: restored?.source?.dataset ?? opened.dataset })
+    setDraftSQL(restored?.source?.sql ?? opened.sql)
+    setSourceMode(restored?.source?.mode ?? (!editing && !restored ? 'choose' : null))
+    setProblem('')
+  }, [dashboard, body, editing, homeKey, id, panelId, boardDraft?.baseVersion])
 
   const datasetsQuery = useQuery({
-    queryKey: ['datasets'],
-    queryFn: () => api.listDatasets({ pageSize: 100 }),
+    queryKey: ['datasets', homeKey],
+    queryFn: async () => {
+      const first = await api.listDatasets({ home: homeKey, pageSize: 100 })
+      const items = [...first.items]
+      for (let page = 2; items.length < first.total; page++) {
+        const next = await api.listDatasets({ home: homeKey, pageSize: 100, page })
+        if (!next.items.length) break
+        items.push(...next.items)
+      }
+      return { ...first, items }
+    },
     staleTime: 60_000,
   })
-  const datasets = datasetsQuery.data?.items ?? []
+  const datasets = (datasetsQuery.data?.items ?? []).filter((one) => one.canQuery !== false)
 
-  const [sourceDraft, setSourceDraft] = useState<{ dataset: string } | null>(null)
 
   // The columns a panel can name come from one of two places, and nothing else on this page has to
   // know which: a declared dataset answers with what it says about itself, and a statement answers
   // with the columns it returned. The second is a reading of the answer, not a declaration — it is
   // enough to offer a field, and it is never what authorization is decided on.
   const shapeQuery = useQuery({
-    queryKey: ['dataset-shape', form?.dataset ?? ''],
-    queryFn: () => api.datasetShape(form!.dataset),
+    queryKey: ['dataset-shape', homeKey, form?.dataset ?? ''],
+    queryFn: () => api.datasetShape(form!.dataset, { group: homeKey }),
     enabled: form?.mode === 'dataset' && Boolean(form?.dataset),
     staleTime: Infinity,
   })
   const statement = form?.mode === 'sql' ? form.sql.trim() : ''
   const answerQuery = useQuery({
-    queryKey: ['chart', JSON.stringify({ sql: statement })],
-    queryFn: () => api.askStatement(statement, homeKey),
+    queryKey: ['chart', homeKey, JSON.stringify({ panel: { sql: statement }, filters: [] })],
+    queryFn: async () => validateAnswer(await api.askStatement(statement, homeKey)),
     enabled: statement !== '',
     staleTime: Infinity,
     retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnMount: false,
+    refetchOnReconnect: false,
   })
   const shape: DatasetShape | undefined =
     form?.mode === 'sql' ? shapeOfAnswer(answerQuery.data) : shapeQuery.data?.dataset
@@ -439,8 +514,8 @@ export function ExplorePage() {
     queries: (form?.filters ?? []).map((one) => {
       const field = shape?.columns.find((two) => two.name === one.field)
       return {
-        queryKey: ['dataset-values', form?.dataset ?? '', one.field],
-        queryFn: () => api.listColumnValues(form!.dataset, one.field),
+        queryKey: ['dataset-values', homeKey, form?.dataset ?? '', one.field],
+        queryFn: () => api.listColumnValues(form!.dataset, one.field, homeKey),
         // A moment or a number has too many values to be worth listing, and a statement has no
         // declared column to list them from.
         enabled:
@@ -628,13 +703,15 @@ export function ExplorePage() {
     // A declared measure is already a fold under a name: `impressions` is not a column to count, it is
     // `sum(impressions)` written down, and wrapping it again asks for a column nobody has.
     const declared = (shape?.measures ?? []).some((one) => one.name === spec)
-    const folded = declared || spec.includes(':') ? spec : `count:${spec}`
+    const folded = form.mode === 'sql' ? spec : form.kind === 'scatter' ? `col:${measureBase(spec)}` : declared || spec.includes(':') ? spec : `count:${spec}`
     if (form.measures.includes(folded)) return
     pickMeasure(folded)
   }
 
   const pickMeasure = (name: string) => {
     if (!form) return
+    if (form.mode === 'sql') name = measureBase(name)
+    else if (form.kind === 'scatter') name = `col:${measureBase(name)}`
     // A scatter plots columns, so the column is what goes in — `sum:amount` would be one point.
       if (form.measures.includes(name)) {
       const rest = form.measures.filter((one) => one !== name)
@@ -681,7 +758,11 @@ export function ExplorePage() {
         rows: [],
         columns: [],
         measures: [''],
+        filters: [],
+        rightAxis: [],
       })
+      setApplied([])
+      setLink('')
       closeSource()
       return
     }
@@ -692,7 +773,7 @@ export function ExplorePage() {
       sql: '',
       dataset: sourceDraft.dataset,
       // Another dataset means the columns named so far are not there any more.
-      ...(changed ? { rows: [], columns: [], measures: [''] } : {}),
+      ...(changed ? { rows: [], columns: [], measures: [''], filters: [], rightAxis: [] } : {}),
     })
     closeSource()
   }
@@ -790,17 +871,6 @@ export function ExplorePage() {
   // The preview is the panel itself, drawn by the same card a dashboard draws. It is rebuilt only
   // when what it asks has changed: a new object per render makes the card re-ask for the same answer,
   // which on a warehouse is a query nobody typed.
-  const previewPrint = JSON.stringify({
-    sql: form?.mode === 'sql' ? form.sql : '',
-    dataset: form?.dataset ?? '',
-    question,
-    viz: form ? figure(form) : null,
-    title: form?.title ?? '',
-    applied,
-    format: form?.format ?? null,
-    labels: form?.labels ?? null,
-    timezone: form?.timezone ?? '',
-  })
   const preview: DashboardPanel | null = useMemo(
     () =>
       form && ready
@@ -816,13 +886,14 @@ export function ExplorePage() {
           viz: figure(form),
           title: form.title,
           filters: applied,
+          ...(form.timezone ? { timezone: form.timezone } : {}),
           ...(form.format ? { format: form.format } : {}),
           ...(form.labels ? { labels: form.labels } : {}),
           ...(form.defaultLocale ? { defaultLocale: form.defaultLocale } : {}),
           ...(form.timezone ? { timezone: form.timezone } : {}),
         }
       : null,
-    [previewPrint, ready],
+    [form, ready, question, applied],
   )
 
   // The narrowing the preview asks with, in the same shape the card expects, built once per panel
@@ -838,11 +909,12 @@ export function ExplorePage() {
   // Nothing is awaited here: applying a panel is a write to memory and a route change, so there is no
   // moment in between for the button to say it is working on it.
   const apply = () => {
-    if (!dashboard || !body || !form) return
+    if (!dashboard || !body || !form || !ready) return
     setProblem('')
     try {
       // The panel's own id, not the dashboard's: the two are both called `id` in this page's scope,
       // and using the wrong one saved a panel onto a dashboard that does not exist.
+      press(editing ? 'panel.update' : 'panel.create')
       const panelID = editing?.id ?? newID()
       // A title written per language stays as it was unless the box was edited: the box shows one
       // language, and saving that one string would throw the others away.
@@ -878,10 +950,10 @@ export function ExplorePage() {
       const panels = editing
         ? body.panels.map((one) => (one.id === editing.id ? built : one))
         : [...body.panels, built]
-      const links = body.links
+      const links = (body.links ?? [])
         .filter((one) => one.from.panel !== panelID)
         .concat(
-          link && form.rows.length + form.columns.length > 0
+          link && form.mode === 'dataset' && form.rows.length + form.columns.length > 0
             ? [
                 {
                   from: { panel: panelID, field: [...form.rows, ...form.columns][0] },
@@ -892,13 +964,17 @@ export function ExplorePage() {
         )
       // A panel is applied to the dashboard, not saved to it: the reader goes back and looks at the
       // whole thing before deciding, and until then nothing in the database has changed.
-      dashboardDrafts.set(id, {
-        grid: GRID,
+      const updatedBody = parseDashboardBody({
+        ...body,
         panels,
         filterRows: filterRowsOf(body),
         links,
-        // The board's own palette rides along with the plan, or applying a panel would reset it.
-        ...(body.theme ? { theme: body.theme } : {}),
+      })
+      dashboardDrafts.set(space.homeKey, id, {
+        name: boardDraft?.name ?? dashboard.name,
+        description: boardDraft?.description ?? dashboard.description,
+        body: updatedBody,
+        baseVersion: dashboard.version,
       })
       navigate(space.href(`/dashboard/${id}`))
     } catch (error) {
@@ -906,14 +982,20 @@ export function ExplorePage() {
     }
   }
 
-  if (dashboardQuery.isPending || !dashboard || !form) {
-    return (
-      <main className="wb-main">
-        <div className="panel-loading">
-          <Spinner />
-        </div>
-      </main>
-    )
+  if (dashboardQuery.isError || dashboard && panelId && !editing) {
+    return <main className="wb-main">
+      <PageHead><h1 className="wb-page-title">{t('dashboards.exploreEdit')}</h1></PageHead>
+      <div className="content"><p className="field-error">{dashboardQuery.error instanceof Error ? dashboardQuery.error.message : t('dashboards.notFound')}</p>
+        <Button onClick={() => void dashboardQuery.refetch()}>{t('common.retry')}</Button>
+        <Button variant="ghost" onClick={() => navigate(space.href(`/dashboard/${id}`))}>{t('dashboards.back')}</Button>
+      </div>
+    </main>
+  }
+  if (dashboardQuery.isPending || !dashboard || !form || openedAddress.current !== `${homeKey}:${id}:${panelId ?? 'new'}`) {
+    return <main className="wb-main">
+      <PageHead><h1 className="wb-page-title">{t('dashboards.exploreNew')}</h1></PageHead>
+      <div className="panel-loading"><Spinner /></div>
+    </main>
   }
 
   // What each drawing is called. The shape is the label; whether a kind fits this source is said by
@@ -1008,6 +1090,7 @@ export function ExplorePage() {
   const axisSlot = (where: 'rows' | 'columns') => (
     <div
       className="wb-explore-slot"
+      role="group"
       data-drop={dragging?.kind === 'dimension' ? '' : undefined}
       onDragOver={(event) => {
         if (dragging?.kind !== 'dimension') return
@@ -1034,6 +1117,7 @@ export function ExplorePage() {
           return (
             <span
               className="wb-explore-chip wb-explore-chip-pick"
+              role="group"
               key={name}
               draggable
               data-dragging={dragChip?.where === where && dragChip.at === at ? '' : undefined}
@@ -1147,32 +1231,57 @@ export function ExplorePage() {
   )
 
   return (
-    <main className="wb-main wb-explore">
-      <header className="wb-explore-head">
-        <button
-          type="button"
-          className="wb-dashboard-back"
-          aria-label={t('dashboards.back')}
-          onClick={() => navigate(space.href(`/dashboard/${id}`))}
-        >
-          ←
-        </button>
-        <span className="wb-explore-title">
-          {editing ? t('dashboards.exploreEdit') : t('dashboards.exploreNew')}
-        </span>
-        <span className="wb-explore-hint">{problem}</span>
-        <div className="wb-dashboard-actions wb-explore-actions">
-          <Button size="sm" onClick={() => navigate(space.href(`/dashboard/${id}`))}>
-            {t('common.cancel')}
-          </Button>
-          <Button size="sm" variant="primary" disabled={!ready} onClick={apply}>
-            {t('dashboards.savePanel')}
-          </Button>
-        </div>
-      </header>
-
-      <div className="wb-explore-body">
-        <aside className="wb-explore-fields">
+    <main ref={mainRef} className="wb-main wb-explore wb-explore-content" data-focus={focused || undefined}
+      data-resizing={fieldsResize.resizing || configResize.resizing || undefined}
+      style={{ '--explore-fields-width': `${fieldsResize.width}px`, '--explore-config-width': `${configResize.width}px` } as CSSProperties}>
+      <PageHead toggle={<button type="button" className="wb-dashboard-back" aria-label={t('dashboards.back')}
+        onClick={() => navigate(space.href(`/dashboard/${id}`))}>←</button>}
+        action={<div className="wb-dashboard-actions wb-explore-actions">
+          {!compact ? <>
+            <button type="button" className="wb-pane-switch" aria-label={t('dashboards.mobileFields')} title={t('dashboards.mobileFields')}
+              aria-expanded={fieldsVisible} aria-controls="wb-explore-fields" disabled={focused} onClick={() => setFieldsOpen(!fieldsOpen)}>
+              <PanelLeftIcon size={17} />
+            </button>
+            <button type="button" className="wb-pane-switch" aria-label={t('dashboards.mobileConfig')} title={t('dashboards.mobileConfig')}
+              aria-expanded={configVisible} aria-controls="wb-explore-config" disabled={focused} onClick={() => setConfigOpen(!configOpen)}>
+              <PanelRightIcon size={17} />
+            </button>
+          </> : null}
+          <button type="button" className="wb-pane-switch" aria-label={t(focused ? 'dashboards.exitFocusCanvas' : 'dashboards.focusCanvas')}
+            title={t(focused ? 'dashboards.exitFocusCanvas' : 'dashboards.focusCanvas')} aria-pressed={focused} aria-controls="wb-explore-preview"
+            onClick={() => setFocused(!focused)}><MaximizeIcon size={17} /></button>
+          <Button size="sm" onClick={() => navigate(space.href(`/dashboard/${id}`))}>{t('common.cancel')}</Button>
+          <Button size="sm" variant="primary" disabled={!ready} onClick={apply}>{t('dashboards.savePanel')}</Button>
+        </div>}>
+        <div className="wb-dashboard-heading"><h1 className="wb-explore-title">{editing ? t('dashboards.exploreEdit') : t('dashboards.exploreNew')}</h1>
+          {dirty ? <span className="wb-dashboard-dirty" role="status">{t('dashboards.unsaved')}</span> : null}</div>
+      </PageHead>
+      {problem ? <p className="field-error" role="alert">{problem}</p> : null}
+      <Modal open={navigation.blocker.state === 'blocked'} onClose={navigation.cancel}
+        title={t('dashboards.unsavedTitle')} description={t('dashboards.unsavedHint')}
+        footer={<>
+          <Button onClick={navigation.cancel}>{t('dashboards.keepEditing')}</Button>
+          <Button variant="primary" onClick={navigation.discard}>{t('dashboards.leaveDraft')}</Button>
+        </>}><span /></Modal>
+      {singlePane ? <div className="wb-explore-mobile-tabs" role="tablist" aria-label={t('dashboards.exploreEdit')}
+        onKeyDown={(event) => {
+          const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+          const at = tabs.indexOf(event.target as HTMLButtonElement)
+          const next = event.key === 'ArrowRight' ? (at + 1) % tabs.length : event.key === 'ArrowLeft' ? (at - 1 + tabs.length) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1
+          if (next < 0) return
+          event.preventDefault()
+          tabs[next].focus()
+          tabs[next].click()
+        }}>
+        {(['fields', 'preview', 'config'] as const).map((value) => <button key={value} id={`wb-explore-mobile-${value}`} type="button" role="tab"
+          tabIndex={mobileTab === value ? 0 : -1}
+          aria-selected={mobileTab === value} aria-controls={`wb-explore-${value}`} data-on={mobileTab === value ? '' : undefined}
+          onClick={() => setMobileTab(value)}>{t(value === 'fields' ? 'dashboards.mobileFields' : value === 'preview' ? 'dashboards.mobilePreview' : 'dashboards.mobileConfig')}</button>)}
+      </div> : null}
+      <div className="wb-explore-body" data-mobile-tab={singlePane ? mobileTab : undefined}>
+        <aside id="wb-explore-fields" className="wb-explore-fields" role={singlePane ? 'tabpanel' : undefined}
+          aria-label={singlePane ? undefined : t('dashboards.mobileFields')} aria-labelledby={singlePane ? 'wb-explore-mobile-fields' : undefined}
+          hidden={!fieldsVisible} inert={!fieldsVisible}>
           {/* The source is the head of this column, not a row in the middle: the fields below it are
               the ones it declares, and where they come from is what a reader asks first. It replaces
               the plain title that used to sit here, so the column does not get taller. */}
@@ -1195,6 +1304,14 @@ export function ExplorePage() {
             </span>
             <PencilIcon size={12} />
           </button>
+          {datasetsQuery.isError || shapeQuery.isError || answerQuery.isError ? <div className="content">
+            <p className="field-error">{(datasetsQuery.error ?? shapeQuery.error ?? answerQuery.error)?.message}</p>
+            <Button size="sm" onClick={() => {
+              if (datasetsQuery.isError) void datasetsQuery.refetch()
+              if (shapeQuery.isError) void shapeQuery.refetch()
+              if (answerQuery.isError) void answerQuery.refetch()
+            }}>{t('common.retry')}</Button>
+          </div> : null}
           <div className="wb-explore-search">
             <Input
               value={needle}
@@ -1346,7 +1463,11 @@ export function ExplorePage() {
           )}
         </aside>
 
-        <section className="wb-explore-canvas">
+        {!compact && fieldsVisible ? <PanelResize resize={fieldsResize} label={t('dashboards.mobileFields')} /> : null}
+
+        <section id="wb-explore-preview" className="wb-explore-canvas" role={singlePane ? 'tabpanel' : undefined}
+          aria-label={singlePane ? undefined : t('dashboards.mobilePreview')} aria-labelledby={singlePane ? 'wb-explore-mobile-preview' : undefined}
+          hidden={!previewVisible} inert={!previewVisible}>
           <div className="wb-explore-slots">
             {/* Only the slots this kind reads: a pie has no second dimension, a number has no
                 axis, and a field put there would never reach the picture. */}
@@ -1354,8 +1475,9 @@ export function ExplorePage() {
             {slots?.columns ? axisSlot('columns') : null}
             <div
               className="wb-explore-slot"
+              role="group"
               hidden={!slots?.measures}
-              data-drop={dragging?.kind === 'measure' ? '' : undefined}
+              data-drop={dragging ? '' : undefined}
               onDragOver={(event) => {
                 // A column may be dropped here to be counted, so the browser has to be told this is a
                 // target: without preventDefault on dragover there is no drop at all, and the drag
@@ -1378,6 +1500,7 @@ export function ExplorePage() {
                 {form.measures.filter(Boolean).map((name, at) => (
                   <span
                     className="wb-explore-chip wb-explore-chip-pick"
+                    role="group"
                     key={name}
                     draggable
                     data-dragging={dragChip?.where === 'measures' && dragChip.at === at ? '' : undefined}
@@ -1527,6 +1650,7 @@ export function ExplorePage() {
             {form.mode === 'dataset' ? (
             <div
               className="wb-explore-slot wb-explore-slot-rows"
+              role="group"
               ref={conditionSlot}
               data-drop={dragging?.kind === 'dimension' ? '' : undefined}
               onDragOver={(event) => {
@@ -1621,14 +1745,16 @@ export function ExplorePage() {
                 variant="ghost"
                 aria-label={t('dashboards.refreshPreview')}
                 title={t('dashboards.refreshPreview')}
-                disabled={JSON.stringify(applied) === JSON.stringify(form.filters)}
-                onClick={() => setApplied(form.filters)}
+                onClick={() => {
+                  setApplied(form.filters)
+                  setRefreshKey((key) => key + 1)
+                }}
               >
                 <RefreshIcon size={14} />
               </Button>
             </div>
             {preview ? (
-              <ChartCard panel={asChartPanel(preview)} filters={previewFilters} />
+              <ChartCard panel={asChartPanel(preview)} filters={previewFilters} refreshKey={refreshKey} />
             ) : (
               <p className="wb-explore-placeholder">
                 {form.mode === 'sql' && statement === ''
@@ -1798,6 +1924,8 @@ export function ExplorePage() {
                 </Field>
               ) : null}
 
+              <details className="wb-explore-advanced">
+                <summary>{t('dashboards.more')}</summary>
               {form.format?.unit === 'bytes' ? (
                 <Field label={t('dashboards.formatBytesMode')}>
                   <Select
@@ -1825,6 +1953,7 @@ export function ExplorePage() {
                   }
                 />
               </Field>
+              </details>
             </>
           ) : shownTab === 'content' ? (
             <>
@@ -1905,15 +2034,9 @@ export function ExplorePage() {
       <Modal
         open={sourceMode !== null}
         onClose={closeSource}
-        size="xl"
-        title={t('dashboards.source')}
-        description={
-          sourceMode === 'choose'
-            ? t('dashboards.sourceChooseHint')
-            : sourceMode === 'sql'
-              ? t('dashboards.sourceSQLHint')
-              : t('dashboards.sourceHint')
-        }
+        size={sourceMode === 'sql' ? 'xl' : 'md'}
+        title={t(sourceMode === 'sql' ? 'dashboards.statement' : sourceMode === 'dataset' ? 'dashboards.dataset' : 'dashboards.source')}
+        description={sourceMode === 'dataset' ? t('dashboards.sourceHint') : undefined}
         footer={
           sourceMode === 'choose' ? (
             <Button onClick={closeSource}>{t('dashboards.cancel')}</Button>
@@ -1922,7 +2045,7 @@ export function ExplorePage() {
               <Button onClick={() => setSourceMode('choose')}>{t('dashboards.sourceBack')}</Button>
               <Button
                 variant="primary"
-                disabled={sourceMode === 'sql' && draftSQL.trim() === ''}
+                disabled={sourceMode === 'sql' ? draftSQL.trim() === '' : !sourceDraft?.dataset}
                 onClick={applySource}
               >
                 {t('dashboards.apply')}
@@ -1933,7 +2056,7 @@ export function ExplorePage() {
       >
         {sourceMode === 'choose' ? (
           /* Two ways to ask, said as two ways rather than as a default and an escape from it. */
-          <div className="wb-source-choose">
+          <div className="wb-source-choose wb-explore-source-choose">
             <button
               type="button"
               className="wb-source-choice"
@@ -1954,8 +2077,7 @@ export function ExplorePage() {
             </button>
           </div>
         ) : sourceMode === 'sql' ? (
-          <div className="dialog-stack">
-            <Field label={t('dashboards.statement')} hint={t('dashboards.statementHint')}>
+          <div className="dialog-stack wb-explore-source-dialog">
               <SqlEditor
                 value={draftSQL}
                 onChange={setDraftSQL}
@@ -1964,14 +2086,19 @@ export function ExplorePage() {
                 tables={datasets.map((one) => one.slug)}
                 columns={(shapeQuery.data?.dataset.columns ?? []).map((one) => one.name)}
               />
-            </Field>
+            <details className="wb-explore-advanced"><summary>{t('dashboards.more')}</summary>
+              <p className="field-hint">{t('dashboards.statementHint')}</p>
+              <p className="field-hint">{t('dashboards.sourceSQLHint')}</p>
+            </details>
           </div>
         ) : (
-        <div className="dialog-stack">
+        <div className="dialog-stack wb-explore-source-dialog">
           {/* One table. Anything that needs a second one is a statement, where the join is written
               out and the answer's columns are named — a panel that asked for a chain would be a
               second way of writing the same thing, with its own rules. */}
-          <Field label={t('dashboards.dataset')}>
+          {datasetsQuery.isPending ? <Spinner /> : null}
+          {datasetsQuery.isError ? <div><p className="field-error" role="alert">{datasetsQuery.error.message}</p>
+            <Button size="sm" onClick={() => void datasetsQuery.refetch()}>{t('common.retry')}</Button></div> : null}
             <Combobox
               aria-label={t('dashboards.dataset')}
               value={sourceDraft?.dataset ?? ''}
@@ -1983,7 +2110,6 @@ export function ExplorePage() {
                 keywords: one.slug,
               }))}
             />
-          </Field>
         </div>
         )}
       </Modal>

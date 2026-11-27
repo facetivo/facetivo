@@ -88,6 +88,11 @@ func (h *Handler) ConversationEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
+	// A frame before anything happens, so that a proxy in front has something to forward. An empty
+	// body after the headers is a body no buffering layer will pass on until it fills or times out —
+	// which is how a stream that is working looks dead for two minutes.
+	_, _ = fmt.Fprint(w, ": keep-alive\n\n")
+	flusher.Flush()
 	controller := http.NewResponseController(w)
 	send := func(events []domain.StoredEvent) bool {
 		for _, e := range events {

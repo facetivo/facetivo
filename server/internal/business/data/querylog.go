@@ -34,7 +34,8 @@ func (r *Repo) StartQuery(ctx context.Context, query domain.Query) (*domain.Quer
 		INSERT INTO queries (id, datasource_id, datasource_slug, dataset_id, dataset_slug, actor_id,
 			conversation_id, source, statement, status, created_at)
 		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6, $7, $8, $9, $10, $11)`,
-		id, query.DataSourceID, query.DataSourceSlug, query.DatasetID, query.DatasetSlug,
+		// A question about a table dataset alone has no connection to name: the rows came from here.
+		id, nullable(query.DataSourceID), query.DataSourceSlug, query.DatasetID, query.DatasetSlug,
 		nullable(query.ActorID), nullable(query.ConversationID),
 		query.Source, query.Statement, string(domain.QueryRunning), created)
 	if err != nil {
@@ -68,7 +69,7 @@ func (r *Repo) FinishQuery(ctx context.Context, id string, status domain.QuerySt
 // connection the run would then be refused. Not cached and not paged — a caller that asks what it
 // can reach is asking a question with a short answer.
 func (r *Repo) ReachableDataSources(ctx context.Context,
-	actorID string) ([]domain.DataSourceSummary, error) {
+	actorID string, groups []string) ([]domain.DataSourceSummary, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT d.slug, d.name, d.engine, d.database_name
 		FROM datasources d
@@ -78,10 +79,9 @@ func (r *Repo) ReachableDataSources(ctx context.Context,
 				SELECT 1 FROM datasource_grants g
 				WHERE g.datasource_id = d.id
 				  AND ((g.principal_type = 'user' AND g.principal_id = $1)
-				    OR (g.principal_type = 'group' AND g.principal_id IN (
-				          SELECT m.group_id FROM group_members m WHERE m.user_id = $1))))
+				    OR (g.principal_type = 'group' AND g.principal_id = ANY($2::uuid[]))))
 		)
-		ORDER BY d.slug`, actorID)
+		ORDER BY d.slug`, actorID, platformdb.UUIDArray(groups))
 	if err != nil {
 		return nil, fmt.Errorf("list reachable data sources: %w", err)
 	}

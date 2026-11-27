@@ -22,9 +22,13 @@ type Group struct {
 	Description string `json:"description"`
 	// Everyone is whether any account holder may see this group and what it holds, besides its
 	// members. It adds no members: a grant made to the group is still a grant to the people in it.
-	Everyone    bool      `json:"everyone"`
-	MemberCount int       `json:"memberCount"`
-	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
-	Version     int64     `json:"version"`
+	Everyone bool `json:"everyone"`
+	// Instructions is what this space works by, addressed to whoever answers in it: definitions,
+	// conventions, who the readers are. It is a section of the prompt, not a replacement for one —
+	// the platform's own rules and the agent's behaviour still sit around it.
+	Instructions string    `json:"instructions"`
+	MemberCount  int       `json:"memberCount"`
+	CreatedAt    time.Time `json:"createdAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+	Version      int64     `json:"version"`
 }

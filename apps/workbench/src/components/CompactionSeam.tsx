@@ -69,6 +69,8 @@ export default function CompactionSeam({ content, running }: Props) {
   return (
     <div
       className="wb-summary"
+      role="group"
+      aria-label={t('workbench.compacted')}
       data-open={open || undefined}
       tabIndex={0}
       onMouseEnter={enter}

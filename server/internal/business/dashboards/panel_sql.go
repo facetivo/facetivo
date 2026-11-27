@@ -118,11 +118,11 @@ func whereAndHaving(panel domain.DashboardPanel, given []panelCondition,
 	all = append(all, given...)
 	for _, one := range all {
 		field := strings.TrimSpace(one.Field)
-		key := field + "\x00" + one.Op
-		if field == "" || len(one.Values) == 0 || seen[key] {
+		identity, _ := json.Marshal(one)
+		if field == "" || len(one.Values) == 0 || seen[string(identity)] {
 			continue
 		}
-		seen[key] = true
+		seen[string(identity)] = true
 		op := one.Op
 		// A span that moves is its own lower bound: "the last seven days" is `created_at >= now-7d`,
 		// and the dialect writes the right-hand side as an interval from now.

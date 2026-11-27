@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { api } from '@console/lib/api'
 
 /** One picture, whole, over a dimmed conversation. A click anywhere, or Escape, puts it away. */
-export default function ImageLightbox({ id, onClose }: { id: string; onClose: () => void }) {
+export default function ImageLightbox({ id, src, onClose }: { id: string; src?: string; onClose: () => void }) {
   useEffect(() => {
     const key = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
     document.addEventListener('keydown', key)
@@ -11,8 +11,15 @@ export default function ImageLightbox({ id, onClose }: { id: string; onClose: ()
   }, [onClose])
 
   return createPortal(
-    <div className="wb-lightbox" role="dialog" aria-modal="true" onClick={onClose}>
-      <img src={api.storedObjectUrl(id)} alt="" onClick={(event) => event.stopPropagation()} />
+    <div className="wb-lightbox" role="dialog" aria-modal="true"
+      onClick={(event) => { if (event.target === event.currentTarget) onClose() }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation()
+          onClose()
+        }
+      }}>
+      <img src={src ?? api.storedObjectUrl(id)} alt="" />
     </div>,
     document.body,
   )

@@ -41,6 +41,7 @@ export function DataSourceDialog({
   const [host, setHost] = useState('')
   const [port, setPort] = useState('')
   const [database, setDatabase] = useState('')
+  const [catalog, setCatalog] = useState('')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [clearPassword, setClearPassword] = useState(false)
@@ -68,6 +69,7 @@ export function DataSourceDialog({
     setHost(source?.host ?? '')
     setPort(source ? String(source.port) : '')
     setDatabase(source?.database ?? '')
+    setCatalog(source?.catalog ?? '')
     setUsername(source?.username ?? '')
     setPassword('')
     setClearPassword(false)
@@ -104,6 +106,7 @@ export function DataSourceDialog({
         host: host.trim(),
         port: Number(port) || 0,
         database: database.trim(),
+        catalog: catalog.trim(),
         username: username.trim(),
         password: password.trim() || undefined,
         dataSourceId: source?.id,
@@ -191,6 +194,7 @@ export function DataSourceDialog({
         if (host.trim() !== source.host) payload.host = host.trim()
         if ((Number(port) || 0) !== source.port) payload.port = Number(port) || 0
         if (database.trim() !== source.database) payload.database = database.trim()
+        if (catalog.trim() !== source.catalog) payload.catalog = catalog.trim()
         if (username.trim() !== source.username) payload.username = username.trim()
         if (enabled !== source.enabled) payload.enabled = enabled
         if (restricted !== source.restricted) payload.restricted = restricted
@@ -216,6 +220,7 @@ export function DataSourceDialog({
           host: host.trim(),
           port: Number(port) || 0,
           database: database.trim(),
+          catalog: catalog.trim(),
           username: username.trim(),
           password: password.trim(),
           enabled,
@@ -355,6 +360,22 @@ export function DataSourceDialog({
               spellCheck={false}
             />
           </Field>
+          {selected?.supportsCatalog ? <Field
+            label={t('datasource.catalog')}
+            htmlFor="source-catalog"
+            hint={t('datasource.catalogHint')}
+            error={fields.catalog}
+          >
+            <Input
+              id="source-catalog"
+              value={catalog}
+              invalid={Boolean(fields.catalog)}
+              placeholder="catalog_name"
+              onChange={(event) => setCatalog(event.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </Field> : null}
           <Field
             label={t('datasource.database')}
             htmlFor="source-database"

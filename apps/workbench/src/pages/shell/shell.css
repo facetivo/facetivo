@@ -1,0 +1,220 @@
+body:has(.wb-app-frame) {
+  --wb-action-background: var(--text-primary);
+  --wb-action-hover: var(--text-secondary);
+  --wb-action-text: var(--surface-primary);
+  --focus-ring-color: rgb(var(--link));
+  --focus-control: var(--link);
+  font-family: var(--font-sans);
+}
+
+body:has(.wb-app-frame) .btn-primary {
+  color: rgb(var(--wb-action-text));
+  background: rgb(var(--wb-action-background));
+  border-color: rgb(var(--wb-action-background));
+}
+
+body:has(.wb-app-frame) .btn-primary:hover:not(:disabled) {
+  background: rgb(var(--wb-action-hover));
+  border-color: rgb(var(--wb-action-hover));
+}
+
+body:has(.wb-app-frame) ::selection {
+  background: rgb(var(--link) / 0.2);
+}
+
+.wb-app-frame {
+  display: flex;
+  flex-direction: column;
+  height: var(--wb-viewport-height, 100dvh);
+  overflow: hidden;
+  background: rgb(var(--surface-primary));
+}
+
+.wb-global-head {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-height: 3.25rem;
+  gap: 1.5rem;
+  padding: env(safe-area-inset-top) 1rem 0;
+  border-bottom: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-primary));
+}
+
+.wb-brand {
+  color: rgb(var(--text-primary));
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  text-decoration: none;
+}
+
+.wb-global-links,
+.wb-global-account,
+.wb-account-trigger,
+.wb-people-link {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.wb-global-links {
+  align-self: stretch;
+}
+
+.wb-global-links > a {
+  display: flex;
+  align-items: center;
+  color: rgb(var(--text-secondary));
+  text-decoration: none;
+  font-size: 0.875rem;
+}
+
+.wb-global-links > a:hover {
+  color: rgb(var(--link));
+}
+
+.wb-global-account {
+  margin-left: auto;
+}
+
+.wb-global-account > .menu-trigger {
+  padding: 0.375rem;
+  border-radius: 0.5rem;
+}
+
+.wb-account-trigger {
+  min-height: 1.75rem;
+  color: rgb(var(--text-primary));
+}
+
+.wb-people-link {
+  color: rgb(var(--text-secondary));
+  font-size: 0.875rem;
+  text-decoration: none;
+  padding: 0.375rem 0.5rem;
+  border-radius: 0.5rem;
+}
+
+.wb-people-link:hover,
+.wb-people-link[aria-current='page'] {
+  color: rgb(var(--link));
+  background: rgb(var(--surface-hover));
+}
+
+.wb-app-frame > .wb-shell {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+
+.wb-page-host {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.wb-page-host > .wb-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.wb-rail-item {
+  text-decoration: none;
+}
+
+.wb-app-frame .wb-rail-item-on {
+  color: rgb(var(--link));
+  background: rgb(var(--link) / 0.08);
+}
+
+.wb-main[data-expanded] .wb-step-aside,
+.wb-main[data-compact] .wb-step-aside {
+  display: none;
+}
+
+.wb-main[data-compact] .wb-pane,
+.wb-main[data-compact][data-pane='closed'] .wb-pane,
+.wb-main[data-compact] .wb-pane-inner {
+  width: 100%;
+}
+
+.wb-main[data-compact] .wb-pane {
+  flex: 1;
+  border-right: 0;
+  transition: none;
+}
+
+.wb-doc-preview-wrap[data-solo] {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.wb-doc-preview-wrap[data-solo] > .wb-doc-zoom {
+  pointer-events: auto;
+}
+
+@media (max-width: 767px) {
+  .wb-global-head {
+    gap: 0.625rem;
+    padding-right: max(0.75rem, env(safe-area-inset-right));
+    padding-left: max(0.5rem, env(safe-area-inset-left));
+  }
+
+  .wb-people-link span {
+    display: none;
+  }
+
+  .wb-mobile-navigation {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 1rem;
+    overflow: auto;
+    background: rgb(var(--surface-primary));
+  }
+
+  .wb-mobile-navigation[hidden] {
+    display: none;
+  }
+
+  .wb-mobile-navigation-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 2.5rem;
+    color: rgb(var(--text-primary));
+    font-size: 1rem;
+    font-weight: 500;
+  }
+
+  .wb-mobile-navigation .wb-rail-item {
+    min-height: 2.75rem;
+    font-size: 0.9375rem;
+  }
+
+  .wb-app-frame .wb-main-head {
+    padding-top: 0;
+  }
+
+  .wb-app-frame .wb-main-head:not(:has(> .wb-band-tools)) {
+    height: var(--header-height);
+  }
+
+  .wb-app-frame .wb-main-head:has(> .wb-band-tools) {
+    min-height: var(--header-height);
+    height: auto;
+  }
+
+  .wb-app-frame .wb-main-head:has(> .wb-band-tools) > .wb-main-slot {
+    height: 2.5rem;
+    flex-basis: 100%;
+  }
+}

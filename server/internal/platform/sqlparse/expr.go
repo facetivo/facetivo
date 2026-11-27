@@ -269,7 +269,35 @@ func (p *parser) unary() (Expr, error) {
 	if p.eat("+") {
 		return p.unary()
 	}
-	return p.primary()
+	return p.postfix()
+}
+
+func (p *parser) postfix() (Expr, error) {
+	base, err := p.primary()
+	if err != nil {
+		return Expr{}, err
+	}
+	for {
+		switch {
+		case p.eat("."):
+			field, err := p.name("a field after `.`")
+			if err != nil {
+				return Expr{}, err
+			}
+			base = Expr{Kind: domain.ExprField, Field: field.ident(), Args: []Expr{base}}
+		case p.eat("["):
+			selector, err := p.expr()
+			if err != nil {
+				return Expr{}, err
+			}
+			if err := p.want("]", "the index selector"); err != nil {
+				return Expr{}, err
+			}
+			base = Expr{Kind: domain.ExprIndex, Args: []Expr{base, selector}}
+		default:
+			return base, nil
+		}
+	}
 }
 
 func (p *parser) primary() (Expr, error) {
@@ -335,25 +363,9 @@ func (p *parser) primary() (Expr, error) {
 		if p.isPunct("(") {
 			return p.call(t)
 		}
-		return p.columnRef(t)
+		return Expr{Kind: domain.ExprColumn, Name: t.ident()}, nil
 	}
 	return Expr{}, p.fail("expected a value, found %s", p.found())
-}
-
-// columnRef reads a name, and the relation a qualified one belongs to.
-func (p *parser) columnRef(first token) (Expr, error) {
-	if !p.isPunct(".") {
-		return Expr{Kind: domain.ExprColumn, Name: first.ident()}, nil
-	}
-	p.at++
-	second, err := p.name("a column after `.`")
-	if err != nil {
-		return Expr{}, err
-	}
-	if p.isPunct(".") {
-		return Expr{}, p.fail("a name of three parts is not read here: name the relation and use its alias")
-	}
-	return Expr{Kind: domain.ExprColumn, Name: second.ident(), From: first.ident()}, nil
 }
 
 // call reads a function and its arguments. `count(*)` is a call with no argument, which is how the

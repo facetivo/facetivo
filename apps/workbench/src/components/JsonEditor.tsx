@@ -1,15 +1,8 @@
 import { useEffect, useRef } from 'react'
-import * as monaco from 'monaco-editor/editor/editor.api'
+import { monaco, observeEditorTheme, syncEditorTheme } from './editor'
 // The JSON language is a service, not a grammar: it brings the tokeniser, the folding rules and the
 // squiggle that says a comma is out of place.
 import 'monaco-editor/language/json/monaco.contribution'
-import editorWorker from 'monaco-editor/editor/editor.worker?worker'
-
-// The editor lays out and tokenises in a worker. Setting this twice (the SQL editor sets it too) is
-// harmless: it is the same worker, and whichever module loads first wins by writing the same thing.
-;(self as unknown as { MonacoEnvironment: monaco.Environment }).MonacoEnvironment = {
-  getWorker: () => new editorWorker(),
-}
 
 /**
  * A JSON document with a line number, folding, and a complaint when it does not parse.
@@ -31,14 +24,18 @@ export function JsonEditor({
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   // The callback changes identity every render; the editor is created once, so it reads the current
   // one through a ref rather than keeping the first.
+  const ours = useRef(false)
+  const initialValue = useRef(value)
   const listener = useRef(onChange)
   listener.current = onChange
 
   useEffect(() => {
     if (!host.current) return
+    const stopTheme = observeEditorTheme()
+    const model = monaco.editor.createModel(initialValue.current, 'json')
     const instance = monaco.editor.create(host.current, {
-      value,
-      language: 'json',
+      model,
+      theme: syncEditorTheme(),
       automaticLayout: true,
       minimap: { enabled: false },
       lineNumbers: 'on',
@@ -52,15 +49,16 @@ export function JsonEditor({
     })
     editor.current = instance
     const subscription = instance.onDidChangeModelContent(() => {
-      listener.current(instance.getValue())
+      if (!ours.current) listener.current(instance.getValue())
     })
     return () => {
       subscription.dispose()
       instance.dispose()
+      model.dispose()
+      stopTheme()
       editor.current = null
     }
     // Created once: a new value is written through the effect below, not by rebuilding the editor.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // A value from outside (a file, a reset) replaces the text. `setValue` fires the change listener,
@@ -69,7 +67,8 @@ export function JsonEditor({
     const instance = editor.current
     if (!instance) return
     if (instance.getValue() === value) return
-    instance.setValue(value)
+    ours.current = true
+    try { instance.setValue(value) } finally { ours.current = false }
   }, [value])
 
   return <div className="wb-json-editor" ref={host} style={{ height }} />

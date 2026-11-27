@@ -1,6 +1,7 @@
 {
   "name": "facetivo",
   "private": true,
+  "type": "module",
   "version": "0.1.0",
   "description": "Facetivo platform — Go API, admin console and workbench",
   "workspaces": [
@@ -10,7 +11,36 @@
   "scripts": {
     "dev": "npm --prefix apps/admin run dev",
     "dev:workbench": "npm --prefix apps/workbench run dev",
-    "build": "npm --prefix apps/admin run build && npm --prefix apps/workbench run build",
-    "typecheck": "npm --prefix apps/admin run typecheck && npm --prefix apps/workbench run typecheck"
+    "build": "npm run typecheck:node && npm --prefix apps/admin run build && npm --prefix apps/workbench run build",
+    "typecheck": "npm --prefix apps/admin run typecheck && npm --prefix apps/workbench run typecheck && npm --prefix packages/console run typecheck && npm run typecheck:node",
+    "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:browser": "node scripts/workbench-browser.mjs",
+    "lint": "npm run lint:code && npm run lint:styles",
+    "lint:code": "node scripts/lint-code.mjs",
+    "lint:styles": "node scripts/lint-styles.mjs",
+    "format:check": "node scripts/format-check.mjs",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run build"
+  },
+  "overrides": {
+    "dompurify": "^3.5.0",
+    "katex": "^0.19.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.13",
+    "@types/node": "^22.20.7",
+    "eslint": "^9.39.5",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "jsdom": "^31.0.1",
+    "postcss": "^8.5.33",
+    "postcss-selector-parser": "^7.2.1",
+    "postcss-value-parser": "^4.2.0",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.1"
   }
 }

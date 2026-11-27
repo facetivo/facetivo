@@ -61,6 +61,7 @@ func visibleToDashboards(actor, groups string) string {
 type DashboardListParams struct {
 	UserID        string
 	VisibleGroups []string
+	GroupID       *string
 	Page          int
 	PageSize      int
 }
@@ -77,10 +78,11 @@ type DashboardListResult struct {
 // counts is a bug waiting for the first drag. The order ends in the id so two dashboards sharing a
 // name cannot land on two pages at once.
 func (r *Repo) ListDashboards(ctx context.Context, p DashboardListParams) (DashboardListResult, error) {
+	where := visibleToDashboards("$1", "$2") + homeClause("d", "$3")
 	var total int
 	if err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM dashboards d WHERE `+visibleToDashboards("$1", "$2"),
-		p.UserID, platformdb.UUIDArray(p.VisibleGroups)).Scan(&total); err != nil {
+		`SELECT COUNT(*) FROM dashboards d WHERE `+where,
+		p.UserID, platformdb.UUIDArray(p.VisibleGroups), p.GroupID).Scan(&total); err != nil {
 		return DashboardListResult{}, fmt.Errorf("count dashboards: %w", err)
 	}
 
@@ -90,9 +92,9 @@ func (r *Repo) ListDashboards(ctx context.Context, p DashboardListParams) (Dashb
 			jsonb_array_length(coalesce(d.body -> 'panels', '[]'::jsonb)),
 			d.version, d.created_by, d.updated_at
 		FROM dashboards d
-		WHERE `+visibleToDashboards("$1", "$2")+`
+		WHERE `+where+`
 		ORDER BY d.group_id NULLS FIRST, lower(d.name), d.id
-		LIMIT $3 OFFSET $4`, p.UserID, platformdb.UUIDArray(p.VisibleGroups),
+		LIMIT $4 OFFSET $5`, p.UserID, platformdb.UUIDArray(p.VisibleGroups), p.GroupID,
 		pageSize, (page-1)*pageSize)
 	if err != nil {
 		return DashboardListResult{}, fmt.Errorf("list dashboards: %w", err)
@@ -209,24 +211,33 @@ func scanDashboard(row scanner) (*domain.Dashboard, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scan dashboard: %w", err)
 	}
-	item.Body = decodeDashboardBody(body)
+	item.Body, err = decodeDashboardBody(body)
+	if err != nil {
+		return nil, err
+	}
 	item.CreatedAt = item.CreatedAt.UTC()
 	item.UpdatedAt = item.UpdatedAt.UTC()
 	return &item, nil
 }
 
-// A body that cannot be read is an empty dashboard rather than an error: the page still has a name, a
-// slug and a version, and an empty grid is something somebody can fix by dragging a panel onto it.
-func decodeDashboardBody(raw []byte) domain.DashboardBody {
+// Corrupt bodies must return an error, not a partially decoded result treated as a savable blank dashboard.
+func decodeDashboardBody(raw []byte) (domain.DashboardBody, error) {
 	var body domain.DashboardBody
 	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &body)
+		if err := json.Unmarshal(raw, &body); err != nil {
+			return domain.DashboardBody{}, fmt.Errorf("decode dashboard body: %w", err)
+		}
 	}
 	body.Normalize()
-	return body
+	return body, nil
 }
 
 // nullIfEmpty writes "" as NULL: a personal dashboard has no group, and "" is not a group.
+// An omitted space returns all visible items; an empty string returns only personal items. Visibility conditions always apply.
+func homeClause(alias, parameter string) string {
+	return " AND (" + parameter + "::text IS NULL OR COALESCE(" + alias + ".group_id::text, '') = " + parameter + "::text)"
+}
+
 func nullIfEmpty(id string) any {
 	if id == "" {
 		return nil
@@ -265,19 +276,20 @@ type FolderListResult struct {
 }
 
 // ListFolders is every folder the reader may see, in the order they arranged them.
-func (r *Repo) ListFolders(ctx context.Context, userID string) (FolderListResult, error) {
+func (r *Repo) ListFolders(ctx context.Context, userID string, home *string) (FolderListResult, error) {
+	where := visibleToFolders + homeClause("f", "$2")
 	var total int
 	if err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM dashboard_folders f WHERE `+visibleToFolders, userID).Scan(&total); err != nil {
+		`SELECT COUNT(*) FROM dashboard_folders f WHERE `+where, userID, home).Scan(&total); err != nil {
 		return FolderListResult{}, fmt.Errorf("count folders: %w", err)
 	}
 
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT `+folderColumns+`
 		FROM dashboard_folders f
-		WHERE `+visibleToFolders+`
+		WHERE `+where+`
 		ORDER BY f.position, lower(f.name), f.id
-		LIMIT `+strconv.Itoa(folderCeiling), userID)
+		LIMIT `+strconv.Itoa(folderCeiling), userID, home)
 	if err != nil {
 		return FolderListResult{}, fmt.Errorf("list folders: %w", err)
 	}

@@ -29,7 +29,7 @@ func queryEntryCases() []queryEntryCase {
 			return err
 		}},
 		{"tables", domain.PermDataSourcesUpdate, func(s *SourceService, _ *DatasetService, actor *domain.User) error {
-			_, err := s.Tables(ctx, actor, "warehouse")
+			_, err := s.Tables(ctx, actor, "warehouse", "")
 			return err
 		}},
 		{"table-columns", domain.PermDataSourcesUpdate, func(s *SourceService, _ *DatasetService, actor *domain.User) error {

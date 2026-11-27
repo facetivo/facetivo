@@ -44,7 +44,6 @@ type Service struct {
 // Membership is the group question a page asks: is this person in the home that owns it, and which
 // groups may they see at all. The second is asked once per list; the page then decides the rest.
 type Membership interface {
-	IsMember(ctx context.Context, groupID, userID string) (bool, error)
 	CanSee(ctx context.Context, groupID, userID string) (bool, error)
 	IsManager(ctx context.Context, groupID, userID string) (bool, error)
 	VisibleTo(ctx context.Context, actor *domain.User) ([]string, error)
@@ -562,11 +561,13 @@ func (s *Service) Move(ctx context.Context, actor *domain.User, id string,
 		if chosen == "" {
 			home = nil
 		} else {
-			member, err := s.members.IsMember(ctx, chosen, actor.ID)
+			// A space open to everyone is a space anybody may write into: it says so, and its
+			// grants reach the same people.
+			seen, err := s.members.CanSee(ctx, chosen, actor.ID)
 			if err != nil {
 				return nil, err
 			}
-			if !member {
+			if !seen {
 				return nil, httpx.ValidationError(map[string]string{
 					"groupId": "that group is not yours to publish into",
 				})
@@ -783,11 +784,11 @@ func (s *Service) writable(ctx context.Context, actor *domain.User, doc *domain.
 	if doc.GroupID == nil {
 		return httpx.ErrNotFound
 	}
-	member, err := s.members.IsMember(ctx, *doc.GroupID, actor.ID)
+	seen, err := s.members.CanSee(ctx, *doc.GroupID, actor.ID)
 	if err != nil {
 		return err
 	}
-	if !member {
+	if !seen {
 		return httpx.ErrNotFound
 	}
 	return nil

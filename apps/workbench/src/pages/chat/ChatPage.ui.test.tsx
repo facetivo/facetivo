@@ -1,0 +1,418 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { api } from '@console/lib/api'
+import * as images from '@console/lib/images'
+import type { Agent, Conversation, ConversationSnapshot, ConversationTurn, Provider } from '@console/types'
+import { makeOptimistic, type ConversationState } from './conversationStore'
+
+const fixture = vi.hoisted(() => ({
+  states: new Map<string | null, ConversationState>(),
+  dispatch: vi.fn(), push: vi.fn(), collapse: vi.fn(), reconnect: vi.fn(),
+}))
+vi.mock('@console/i18n', () => ({ useI18n: () => ({
+  t: (key: string, params?: Record<string, unknown>) => `${key}${params ? ` ${Object.values(params).join(' ')}` : ''}`,
+  errorText: (error: Error) => error.message, relative: () => 'just now', locale: 'en',
+}) }))
+vi.mock('@console/state/auth', () => ({ useAuth: () => ({ user: { id: 'u' } }) }))
+vi.mock('@console/state/toast', () => ({ useToast: () => ({ push: fixture.push }) }))
+vi.mock('../../state/space', async (original) => ({ ...await original<object>(),
+  useSpace: () => ({ key: 'me', personal: true, href: (path = '') => `/s/me${path}` }),
+}))
+vi.mock('../shell/Shell', () => ({ useShell: () => ({
+  phone: false, shellWidth: 1400, railWidth: 240, artifactsExpanded: false, setArtifactsExpanded: fixture.collapse,
+}) }))
+vi.mock('./conversationStore', async (original) => {
+  const actual = await original<typeof import('./conversationStore')>()
+  const store = (id: string | null) => ({ acquire: () => true, release: () => {}, dispatch: fixture.dispatch,
+    reconnect: fixture.reconnect, follow: () => {}, getState: () => fixture.states.get(id)! })
+  return { ...actual, useConversationStore: (_scope: string, id: string | null) => ({ store: store(id), state: fixture.states.get(id)! }),
+    getConversationStore: (_scope: string, id: string) => store(id) }
+})
+vi.mock('../../components/ScratchpadDialog', () => ({ default: () => null }))
+vi.mock('../../components/artifacts/ArtifactBody', () => ({ default: () => null }))
+import { ChatPage } from './ChatPage'
+
+const conversation: Conversation = {
+  id: 'c1', title: 'A saved conversation', providerId: 'p', modelId: 'model', version: 1,
+  contextWindow: 0, reasoningEffort: '', tools: null, asks: true, systemPrompt: '', createdBy: 'u',
+  createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+}
+const provider: Provider = {
+  id: 'p', slug: 'p', name: 'Provider', kind: 'openai', enabled: true, reasoning: '', cache: false,
+  baseUrl: '', version: 1, credentialHint: '', hasCredential: true, createdAt: '', updatedAt: '',
+  models: [{ id: 'model', displayName: 'Model', enabled: true, vision: true, tools: true, maxOutputTokens: 1024, contextWindows: [], reasoningEfforts: [] }],
+}
+const agent: Agent = {
+  id: 'agent', ownerId: 'u', name: { en: 'Configured analyst' }, description: { en: 'Uses configured analysis tools' },
+  defaultLocale: 'en', starters: { en: ['Review the supplied data', 'Explain the existing query'] },
+  providerId: 'p', modelId: 'model', contextWindow: 0, reasoningEffort: '',
+  systemPrompt: '', icon: '', tools: null, asks: true, visibility: 'private', access: 'owner', version: 1,
+  createdAt: '', updatedAt: '',
+}
+const runningTurn: ConversationTurn = {
+  id: 'turn', conversationId: 'c1', userMessageId: 'q', clientMessageId: 'q', status: 'running',
+  stepIndex: 1, version: 1, createdAt: conversation.createdAt, updatedAt: conversation.updatedAt,
+}
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  Element.prototype.scrollTo = vi.fn()
+  Element.prototype.scrollIntoView = vi.fn()
+  fixture.states.clear()
+  fixture.states.set(null, { snapshot: null, optimistic: null, connection: 'connected', error: null, requestError: null,
+    busy: false, submission: null, interaction: null })
+  fixture.states.set('c1', { ...fixture.states.get(null)!, snapshot: {
+    conversation, items: [], tools: [], turn: null, pending: null, cursor: 0,
+    context: { window: 0, used: 0, system: 0, tools: 0, conversation: 0, measured: false },
+  } as ConversationSnapshot })
+  vi.spyOn(api, 'listConversations').mockResolvedValue({ items: [conversation], nextCursor: '' })
+  vi.spyOn(api, 'listProviders').mockResolvedValue({ items: [provider], total: 1, page: 1, pageSize: 100 })
+  vi.spyOn(api, 'listAgents').mockResolvedValue({ items: [agent], total: 1, page: 1, pageSize: 50 })
+  vi.spyOn(api, 'listPresets').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 100 })
+  vi.spyOn(api, 'conversationPresets').mockResolvedValue({ installed: [], assembly: {} })
+})
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+function setup(path = '/s/me') {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><Routes>
+    <Route path="/s/me" element={<ChatPage />} /><Route path="/s/me/c/:conversationId" element={<ChatPage />} />
+  </Routes></MemoryRouter></QueryClientProvider>)
+}
+
+it('new home renders one heading, a real composer and only the selected agent configured starters', async () => {
+  const user = userEvent.setup()
+  sessionStorage.setItem('facetivo.chat.draft:u:me:new', 'Keep this draft')
+  const create = vi.spyOn(api, 'createConversation').mockResolvedValue({ conversation })
+  vi.spyOn(api, 'conversationSnapshot').mockResolvedValue(fixture.states.get('c1')!.snapshot!)
+  const submit = vi.spyOn(api, 'submitConversationTurn').mockResolvedValue({ turn: runningTurn,
+    message: makeOptimistic('c1', 'submitted', 'Review the supplied data') })
+  setup()
+  const editor = screen.getByRole('textbox', { name: 'workbench.placeholder' })
+  expect(screen.getAllByRole('heading', { name: 'workbench.new' })).toHaveLength(1)
+  expect(screen.getByRole('heading', { name: 'workbench.new' })).toHaveClass('wb-landing-title')
+  const landing = document.querySelector('.wb-landing')!
+  expect(landing.firstElementChild).toBe(screen.getByRole('heading', { name: 'workbench.new' }))
+  expect(landing.children[1]).toHaveClass('wb-chat-home-composer')
+  expect(document.querySelector('.wb-chat-home-composer')?.contains(editor)).toBe(true)
+  expect(document.querySelector('.wb-landing > .wb-hint')).toBeNull()
+  expect(screen.queryByText('Review the supplied data')).toBeNull()
+  await user.click(await screen.findByRole('button', { name: 'workbench.agent: workbench.defaultAgent' }))
+  const agentDialog = screen.getByRole('dialog', { name: 'workbench.agent' })
+  await user.click(within(agentDialog).getByRole('button', { name: /Configured analyst/ }))
+  expect(screen.getByRole('textbox', { name: 'workbench.placeholder' })).toBe(editor)
+  expect(editor).toHaveTextContent('Keep this draft')
+  const starters = document.querySelector('.wb-starters')!
+  expect(within(starters as HTMLElement).getAllByRole('button').map((button) => button.textContent)).toEqual(agent.starters.en)
+  await user.click(screen.getByRole('button', { name: 'Review the supplied data' }))
+  await waitFor(() => expect(editor).toHaveTextContent('Review the supplied data'))
+  expect(editor).toHaveFocus()
+  expect(screen.getByRole('button', { name: 'workbench.send' })).toBeEnabled()
+  expect(document.querySelector('.wb-composer-agent-model')).toBeNull()
+  expect(document.querySelector('.wb-composer-bar')?.textContent).not.toContain('Model')
+  await user.click(screen.getByRole('button', { name: 'workbench.send' }))
+  await waitFor(() => expect(submit).toHaveBeenCalledWith('c1', expect.objectContaining({ content: 'Review the supplied data' })))
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: 'agent', providerId: 'p', modelId: 'model' }))
+  await waitFor(() => expect(screen.getByRole('textbox', { name: 'workbench.renameTitle' })).toHaveValue(conversation.title))
+  expect(document.querySelector('.wb-landing')).toBeNull()
+  expect(document.querySelector('.wb-conversation > .wb-composer-band')?.contains(screen.getByRole('textbox', { name: 'workbench.placeholder' }))).toBe(true)
+})
+
+it('resizing preserves the writing minimum and leaves room for the toolbar', async () => {
+  setup()
+  await waitFor(() => expect(screen.getByRole('button', { name: 'workbench.send' })).toBeDisabled())
+  const editor = screen.getByRole('textbox', { name: 'workbench.placeholder' })
+  const composer = editor.closest('.wb-composer') as HTMLElement
+  editor.style.minHeight = '112px'
+  Object.defineProperty(composer, 'offsetHeight', { configurable: true, get: () => parseFloat(composer.style.height) || 240 })
+  Object.defineProperty(editor, 'offsetHeight', { configurable: true, get: () => composer.offsetHeight - 128 })
+  const handle = screen.getByRole('separator', { name: 'workbench.resizeComposer' })
+  fireEvent.keyDown(handle, { key: 'ArrowDown' })
+  expect(composer.style.height).toBe('240px')
+  fireEvent.keyDown(handle, { key: 'ArrowUp' })
+  expect(composer.style.height).toBe('264px')
+  fireEvent.keyDown(handle, { key: 'ArrowDown' })
+  fireEvent.keyDown(handle, { key: 'ArrowDown' })
+  expect(composer.style.height).toBe('240px')
+  expect(screen.getByRole('textbox', { name: 'workbench.placeholder' })).toBe(editor)
+})
+
+it('no enabled provider is a compact inline status without replacing or disabling the draft editor', async () => {
+  vi.spyOn(api, 'listProviders').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 100 })
+  sessionStorage.setItem('facetivo.chat.draft:u:me:new', 'Draft without a provider')
+  setup()
+  const info = await screen.findByRole('status')
+  expect(info.closest('.wb-composer')).not.toBeNull()
+  expect(info).toHaveAttribute('role', 'status')
+  expect(screen.getByRole('textbox', { name: 'workbench.placeholder' })).toHaveTextContent('Draft without a provider')
+  expect(screen.getByRole('button', { name: 'workbench.send' })).toBeDisabled()
+  expect(screen.getAllByRole('heading', { name: 'workbench.new' })).toHaveLength(1)
+})
+
+it('history keeps title, time and a keyboard-focusable delete action in the same row', async () => {
+  const user = userEvent.setup()
+  const remove = vi.spyOn(api, 'deleteConversation').mockResolvedValue(undefined)
+  setup()
+  await user.click(screen.getByRole('button', { name: /workbench.layout.* workbench.history/ }))
+  const title = await screen.findByRole('button', { name: conversation.title })
+  const row = title.closest('.wb-chat-history-row')!
+  expect(row.children).toHaveLength(3)
+  expect(row.querySelector('time')).toHaveAttribute('dateTime', conversation.updatedAt)
+  const action = within(row as HTMLElement).getByRole('button', { name: `common.delete ${conversation.title}` })
+  title.focus()
+  await user.tab()
+  expect(action).toHaveFocus()
+  await user.keyboard('{Enter}')
+  expect(remove).not.toHaveBeenCalled()
+  const modal = screen.getByRole('dialog', { name: 'workbench.deleteTitle' })
+  await user.click(within(modal).getByRole('button', { name: 'common.cancel' }))
+  expect(remove).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['workbench.agent: workbench.defaultAgent', 'workbench.agent'],
+  ['workbench.model: Model', 'workbench.model'],
+])('keeps %s inside a narrow viewport even when its trigger is near the left edge', async (triggerName, dialogName) => {
+  vi.stubGlobal('innerWidth', 320)
+  vi.stubGlobal('innerHeight', 844)
+  vi.stubGlobal('visualViewport', null)
+  const user = userEvent.setup()
+  setup()
+  const trigger = await screen.findByRole('button', { name: triggerName })
+  vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(new DOMRect(24, 560, 32, 32))
+  await user.click(trigger)
+  const dialog = screen.getByRole('dialog', { name: dialogName })
+  expect(dialog.style.width).toBe('304px')
+  expect(dialog.style.left).toBe('8px')
+  expect(dialog.style.right).toBe('')
+  expect(dialog.style.bottom).toBe('290px')
+  expect(dialog.style.maxHeight).toBe('384px')
+  await user.keyboard('{Escape}')
+  expect(trigger).toHaveFocus()
+})
+
+it('repositions an open agent picker inside the visual viewport when the keyboard changes it', async () => {
+  vi.stubGlobal('innerWidth', 390)
+  vi.stubGlobal('innerHeight', 844)
+  const viewport = Object.assign(new EventTarget(), { offsetLeft: 0, offsetTop: 0, width: 390, height: 844 })
+  vi.stubGlobal('visualViewport', viewport)
+  const user = userEvent.setup()
+  setup()
+  const trigger = await screen.findByRole('button', { name: 'workbench.agent: workbench.defaultAgent' })
+  vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 560, 32, 32))
+  await user.click(trigger)
+  const dialog = screen.getByRole('dialog', { name: 'workbench.agent' })
+  const selected = within(dialog).getByRole('button', { name: /workbench.defaultAgent/ })
+  expect(selected).toHaveFocus()
+  Object.assign(viewport, { offsetLeft: 20, offsetTop: 100, width: 280, height: 300 })
+  act(() => viewport.dispatchEvent(new Event('resize')))
+  expect(dialog.style.width).toBe('264px')
+  expect(dialog.style.left).toBe('28px')
+  expect(dialog.style.bottom).toBe('452px')
+  expect(dialog.style.maxHeight).toBe('284px')
+  expect(selected).toHaveFocus()
+  await user.keyboard('{Escape}')
+  expect(trigger).toHaveFocus()
+})
+
+it('keeps model and agent names in the toolbar without visible kind prefixes or duplicated plus-menu entries', async () => {
+  const user = userEvent.setup()
+  setup()
+  const agent = await screen.findByRole('button', { name: 'workbench.agent: workbench.defaultAgent' })
+  const model = await screen.findByRole('button', { name: 'workbench.model: Model' })
+  const toolbar = document.querySelector('.wb-composer-bar')!
+  expect(toolbar).toContainElement(agent)
+  expect(toolbar).toContainElement(model)
+  expect(agent).toHaveTextContent('workbench.defaultAgent')
+  expect(model.textContent).toBe('Model')
+  expect(toolbar.querySelector('.wb-picker-kind')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'workbench.moreActions' }))
+  const menu = screen.getByRole('dialog', { name: 'workbench.moreActions' })
+  expect(within(menu).queryByRole('button', { name: /workbench.agent|workbench.model/ })).toBeNull()
+  expect(within(menu).getByRole('button', { name: /presets.title/ })).toBeVisible()
+})
+
+it('left aligns a popover to its trigger when there is enough room to its right', async () => {
+  vi.stubGlobal('innerWidth', 1440)
+  vi.stubGlobal('visualViewport', null)
+  const user = userEvent.setup()
+  setup()
+  const trigger = await screen.findByRole('button', { name: 'workbench.model: Model' })
+  vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(new DOMRect(400, 560, 120, 32))
+  await user.click(trigger)
+  expect(screen.getByRole('dialog', { name: 'workbench.model' }).style.left).toBe('400px')
+})
+
+it('model picker has a visible label, keeps keyboard focus inside its dialog and restores the trigger on Escape', async () => {
+  const user = userEvent.setup()
+  setup()
+  const trigger = await screen.findByRole('button', { name: 'workbench.model: Model' })
+  await user.click(trigger)
+  const option = within(screen.getByRole('dialog', { name: 'workbench.model' })).getByRole('button', { name: 'Model' })
+  expect(option).toHaveFocus()
+  await user.tab()
+  expect(option).toHaveFocus()
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog', { name: 'workbench.model' })).toBeNull()
+  expect(trigger).toHaveFocus()
+})
+
+it('ordinary and ask-user drafts stay independent while the question is collapsed and reopened', async () => {
+  const user = userEvent.setup()
+  const state = fixture.states.get('c1')!
+  const pending = { id: 'ask', turnId: 'turn', version: 1, question: 'Choose the data to use', options: [], multiple: false }
+  state.snapshot = { ...state.snapshot!, pending,
+    turn: { ...runningTurn, status: 'waiting' }, tools: [{ id: 'ask', name: 'ask_user', turnId: 'turn', status: 'awaiting_input',
+      arguments: '{}', conversationId: 'c1', version: 1, createdAt: conversation.createdAt }],
+  }
+  sessionStorage.setItem('facetivo.chat.draft:u:me:c1', 'Ordinary message draft')
+  setup('/s/me/c/c1')
+  const ordinaryEditor = document.querySelector('.wb-rich-input')!
+  expect(ordinaryEditor).toHaveTextContent('Ordinary message draft')
+  const answer = screen.getByRole('textbox', { name: 'workbench.questionAnswerLabel' })
+  fireEvent.change(answer, { target: { value: 'Only the supplied data' } })
+  await user.click(screen.getByRole('button', { name: 'workbench.collapseQuestion' }))
+  expect(screen.queryByRole('textbox', { name: 'workbench.questionAnswerLabel' })).toBeNull()
+  expect(document.querySelector('.wb-rich-input')).toBe(ordinaryEditor)
+  const reopen = within(document.querySelector('.wb-option-band') as HTMLElement).getByRole('button', { name: /workbench.expandQuestion/ })
+  expect(reopen).toHaveFocus()
+  await user.click(reopen)
+  expect(screen.getByRole('textbox', { name: 'workbench.questionAnswerLabel' })).toHaveValue('Only the supplied data')
+  expect(sessionStorage.getItem('facetivo.chat.draft:u:me:c1')).toBe('Ordinary message draft')
+  expect(JSON.parse(sessionStorage.getItem('facetivo.chat.question:u:me:turn:ask:1')!)).toMatchObject({ own: 'Only the supplied data' })
+})
+
+it('tool evidence is grouped without duplicating message actions and stays interactive during share selection', async () => {
+  const user = userEvent.setup()
+  const state = fixture.states.get('c1')!
+  const question = { ...makeOptimistic('c1', 'q', 'Use this input'), turnId: 'turn', seq: 1, status: 'complete' as const, createdAt: conversation.createdAt }
+  const answer = { ...question, id: 'answer', role: 'assistant' as const, seq: 4, content: 'The supplied input is ready.', reasoning: 'Check the supplied input.' }
+  const tools = ['first', 'second'].map((id, index) => ({
+    id, name: `${id}_tool`, turnId: 'turn', status: 'ok' as const, arguments: '{"input":"supplied"}', result: '{"ok":true}',
+    conversationId: 'c1', version: 1, createdAt: `2026-01-01T00:00:0${index + 1}Z`,
+  }))
+  state.snapshot = { ...state.snapshot!, items: [question, { ...answer, createdAt: '2026-01-01T00:00:03Z' }], tools }
+  setup('/s/me/c/c1')
+  expect(screen.getAllByRole('button', { name: 'workbench.copyInput' })).toHaveLength(1)
+  expect(screen.getAllByRole('button', { name: 'workbench.copyMessage' })).toHaveLength(1)
+  expect(document.querySelectorAll('.wb-chat-evidence')).toHaveLength(1)
+  expect(document.querySelector('.wb-chat-evidence')?.querySelectorAll('.wb-call')).toHaveLength(2)
+  const tool = screen.getByRole('button', { name: /first tool/ })
+  tool.focus()
+  await user.keyboard('{Enter}')
+  expect(tool).toHaveAttribute('aria-expanded', 'true')
+  const reasoning = screen.getByRole('button', { name: 'workbench.reasoning' })
+  await user.click(reasoning)
+  expect(reasoning).toHaveAttribute('aria-expanded', 'true')
+  await user.click(screen.getByRole('button', { name: 'shared.action' }))
+  const checkboxes = screen.getAllByRole('checkbox')
+  expect(checkboxes).toHaveLength(2)
+  const selected = checkboxes.map((box) => (box as HTMLInputElement).checked)
+  expect(screen.getByRole('button', { name: /first tool/ })).toBe(tool)
+  expect(tool).toHaveAttribute('aria-expanded', 'true')
+  await user.click(document.querySelector('.wb-chat-evidence summary') as HTMLElement)
+  expect(checkboxes.map((box) => (box as HTMLInputElement).checked)).toEqual(selected)
+})
+
+it('running turns expose a stop action and explicit status while preserving the next message draft', async () => {
+  const user = userEvent.setup()
+  const state = fixture.states.get('c1')!
+  state.snapshot = { ...state.snapshot!, turn: runningTurn }
+  sessionStorage.setItem('facetivo.chat.draft:u:me:c1', 'Next message draft')
+  const cancel = vi.spyOn(api, 'cancelTurn').mockResolvedValue({ turn: { ...runningTurn, status: 'cancelled' } })
+  setup('/s/me/c/c1')
+  expect(screen.getByRole('status')).toHaveTextContent('workbench.working')
+  expect(screen.queryByRole('button', { name: 'workbench.send' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'workbench.stop' }))
+  await waitFor(() => expect(cancel).toHaveBeenCalledExactlyOnceWith('turn'))
+  expect(screen.getByRole('textbox', { name: 'workbench.placeholder' })).toHaveTextContent('Next message draft')
+  expect(sessionStorage.getItem('facetivo.chat.draft:u:me:c1')).toBe('Next message draft')
+})
+
+it('keeps images in the message and installed preset management behind the plus menu', async () => {
+  const user = userEvent.setup()
+  const preset = { id: 'preset', ownerId: 'u', key: 'review', title: 'Review preset', kind: 'guideline' as const,
+    body: '', enabled: true, version: 1, createdAt: '', updatedAt: '' }
+  vi.spyOn(api, 'conversationPresets').mockResolvedValue({ installed: [preset], assembly: {} })
+  const drop = vi.spyOn(api, 'dropPreset').mockResolvedValue({ assembly: {} })
+  sessionStorage.setItem('facetivo.chat.draft:u:me:c1', 'Preserve text [[img:picture-id]]')
+  setup('/s/me/c/c1')
+  const editor = screen.getByRole('textbox', { name: 'workbench.placeholder' })
+  expect(editor.querySelector('[data-img="picture-id"]')).not.toBeNull()
+  expect(document.querySelector('.wb-composer-attachments, .wb-composer-attach, .wb-preset-chip')).toBeNull()
+  expect(document.querySelector('input[type="file"]')).toBeNull()
+  const toolbar = document.querySelector('.wb-composer-bar')!
+  expect(within(toolbar as HTMLElement).getAllByRole('button')).toHaveLength(3)
+  expect(screen.queryByText('Review preset')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'workbench.moreActions' }))
+  await user.click(await screen.findByRole('button', { name: /presets.title/ }))
+  const menu = screen.getByRole('dialog', { name: 'presets.title' })
+  expect(within(menu).getByText('Review preset')).toBeVisible()
+  await user.click(within(menu).getByRole('button', { name: 'workbench.presetDropHint Review preset' }))
+  await waitFor(() => expect(drop).toHaveBeenCalledExactlyOnceWith('c1', 'review'))
+  expect(editor.querySelector('[data-img="picture-id"]')).not.toBeNull()
+  expect(screen.getByRole('textbox', { name: 'workbench.placeholder' })).toBe(editor)
+  await user.keyboard('{Escape}')
+  editor.querySelector('[data-img="picture-id"]')!.remove()
+  fireEvent.input(editor)
+  expect(sessionStorage.getItem('facetivo.chat.draft:u:me:c1')).toBe('Preserve text ')
+})
+
+it('pastes a picture at the caret as message content without creating an attachment row', async () => {
+  const picture = new File(['picture'], 'picture.png', { type: 'image/png' })
+  vi.spyOn(images, 'shrinkPicture').mockResolvedValue(picture)
+  const upload = vi.spyOn(api, 'uploadObject').mockResolvedValue({ object: { id: 'uploaded-picture', ownerId: 'u', kind: 'blob', contentType: 'image/png', size: 7, createdAt: '' } })
+  sessionStorage.setItem('facetivo.chat.draft:u:me:new', 'Before after')
+  setup()
+  await screen.findByRole('button', { name: 'workbench.model: Model' })
+  const editor = screen.getByRole('textbox', { name: 'workbench.placeholder' })
+  editor.focus()
+  const range = document.createRange()
+  range.setStart(editor.firstChild!, 7)
+  range.collapse(true)
+  window.getSelection()!.removeAllRanges()
+  window.getSelection()!.addRange(range)
+  fireEvent.paste(editor, { clipboardData: { files: [picture], getData: () => '' } })
+  await waitFor(() => expect(editor.querySelector('[data-img="uploaded-picture"]')).not.toBeNull())
+  expect(upload).toHaveBeenCalledExactlyOnceWith(picture, { prefix: 'chat/' })
+  expect(sessionStorage.getItem('facetivo.chat.draft:u:me:new')).toBe('Before [[img:uploaded-picture]]after')
+  expect(document.querySelector('.wb-composer-attachments, input[type="file"]')).toBeNull()
+})
+
+it('stages presets from the plus menu without overwriting or sending the current message', async () => {
+  const user = userEvent.setup()
+  const preset = { id: 'preset', ownerId: 'u', key: 'review', title: 'Review preset', kind: 'guideline' as const,
+    body: '', enabled: true, version: 1, createdAt: '', updatedAt: '' }
+  vi.spyOn(api, 'listPresets').mockResolvedValue({ items: [preset], total: 1, page: 1, pageSize: 100 })
+  vi.spyOn(api, 'namedPreset').mockResolvedValue({ preset })
+  const install = vi.spyOn(api, 'installPreset').mockResolvedValue({ assembly: {}, preset })
+  vi.spyOn(api, 'createConversation').mockResolvedValue({ conversation })
+  vi.spyOn(api, 'conversationSnapshot').mockResolvedValue(fixture.states.get('c1')!.snapshot!)
+  const submit = vi.spyOn(api, 'submitConversationTurn').mockResolvedValue({ turn: runningTurn, message: makeOptimistic('c1', 'submitted', 'Keep this message') })
+  sessionStorage.setItem('facetivo.chat.draft:u:me:new', 'Keep this message')
+  setup()
+  const editor = screen.getByRole('textbox', { name: 'workbench.placeholder' })
+  await user.click(screen.getByRole('button', { name: 'workbench.moreActions' }))
+  await user.click(await screen.findByRole('button', { name: /presets.title/ }))
+  const menu = screen.getByRole('dialog', { name: 'presets.title' })
+  await user.click(await within(menu).findByRole('button', { name: /Review preset.*workbench.presetInstall/ }))
+  await within(menu).findByText('workbench.presetPendingInstall')
+  expect(install).not.toHaveBeenCalled()
+  expect(submit).not.toHaveBeenCalled()
+  expect(editor).toHaveTextContent('Keep this message')
+  expect(document.querySelector('.wb-composer-pending-dot')).not.toBeNull()
+  await user.click(within(menu).getByRole('button', { name: 'common.cancel Review preset' }))
+  await waitFor(() => expect(within(menu).queryByText('workbench.presetPendingInstall')).toBeNull())
+  expect(document.querySelector('.wb-composer-pending-dot')).toBeNull()
+  expect(editor).toHaveTextContent('Keep this message')
+  await user.click(within(menu).getByRole('button', { name: /Review preset.*workbench.presetInstall/ }))
+  await within(menu).findByText('workbench.presetPendingInstall')
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('button', { name: 'workbench.send' }))
+  await waitFor(() => expect(install).toHaveBeenCalledExactlyOnceWith('c1', 'review'))
+  await waitFor(() => expect(submit).toHaveBeenCalledWith('c1', expect.objectContaining({ content: 'Keep this message' })))
+  expect(install.mock.invocationCallOrder[0]).toBeLessThan(submit.mock.invocationCallOrder[0])
+})

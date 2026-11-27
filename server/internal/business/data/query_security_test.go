@@ -205,7 +205,9 @@ func TestSecurityBitmapLineage(t *testing.T) {
 	}
 }
 
-func TestSecurityBitmapCountRequiresAuthorization(t *testing.T) {
+// A count of a set is a count: it says how many people, never which, and so it asks no column for
+// permission. What still needs one is showing the set, or reading a value out of it.
+func TestSecurityBitmapCountIsJustACount(t *testing.T) {
 	t.Run("declared_measure", func(t *testing.T) {
 		sql := securityAnswer(t, securityFixture(), datasource.StarRocks,
 			over("security_bits", measure("approved_people"), "n"), true, "")
@@ -214,13 +216,16 @@ func TestSecurityBitmapCountRequiresAuthorization(t *testing.T) {
 		}
 	})
 	t.Run("raw_count", func(t *testing.T) {
-		securityAnswer(t, securityFixture(), datasource.StarRocks,
-			over("security_bits", call("bitmap_count", column("allowed")), "n"), false, "select[0]")
+		sql := securityAnswer(t, securityFixture(), datasource.StarRocks,
+			over("security_bits", call("bitmap_count", column("allowed")), "n"), true, "")
+		if !strings.Contains(sql, "bitmap_count(allowed)") {
+			t.Errorf("sql = %s", sql)
+		}
 	})
 	t.Run("union_count", func(t *testing.T) {
 		securityAnswer(t, securityFixture(), datasource.StarRocks,
 			over("security_bits", call("bitmap_count", call("bitmap_union", column("allowed"))), "n"),
-			false, "select[0]")
+			true, "")
 	})
 	for depth := 1; depth <= 3; depth++ {
 		t.Run(fmt.Sprintf("aliased_count/depth_%d", depth), func(t *testing.T) {
@@ -229,7 +234,7 @@ func TestSecurityBitmapCountRequiresAuthorization(t *testing.T) {
 			securityAnswer(t, securityFixture(), datasource.StarRocks, domain.Question{
 				From:   source,
 				Select: selectOne(call("bitmap_count", on("s", fmt.Sprintf("bitmap%d", depth-1))), "n"),
-			}, false, "select[0]")
+			}, true, "")
 		})
 	}
 }
@@ -473,27 +478,27 @@ func TestSecurityBitmapPermissionsExhaustive(t *testing.T) {
 	}
 }
 
-func TestSecuritySetCountClausePermissions(t *testing.T) {
-	// Counting a set inside ON makes the condition a statistical one, which needs the column to be
-	// filterable like any other condition; whether the two datasets may be joined is the pair's
-	// decision, and the column has nothing to say about it.
+func TestSecuritySetCountIsUnconditional(t *testing.T) {
+	// Counting is not aggregating. A count says how many, never which, so no column is disclosed by
+	// being counted — and a bitmap is a set of people rather than a value of one: `bitmap_count` is a
+	// count of that set, allowed wherever `count` is, whatever the column declares, however deep the
+	// source sits. Whether two datasets may be joined stays the pair's decision.
 	for mask := 0; mask < 8; mask++ {
 		for depth := 0; depth <= 3; depth++ {
 			source, value := securityProjectionSource("security_grid", "bitmap", depth)
 			counter := call("bitmap_count", value)
 			cases := []struct {
-				name, path string
-				allowed    bool
-				question   domain.Question
+				name     string
+				question domain.Question
 			}{
-				{"select", "select[0]", mask&4 != 0, domain.Question{From: source, Select: selectOne(counter, "n")}},
-				{"order", "order[0]", mask&4 != 0, domain.Question{From: source, Select: selectOne(literal(datasource.TypeNumber, "1"), "one"), Order: []domain.Sort{{Expr: counter}}}},
-				{"where", "where[0]", mask&2 != 0, domain.Question{From: source, Select: selectOne(call("count"), "n"), Where: []domain.Expr{binary(domain.OpGt, counter, literal(datasource.TypeNumber, "0"))}}},
-				{"on", "joins", mask&2 != 0, domain.Question{From: source, Select: selectOne(call("count"), "n"), Joins: []domain.Join{{As: "c", Source: domain.Source{Dataset: "cohorts"}, On: binary(domain.OpEq, counter, on("c", "uid"))}}}},
+				{"select", domain.Question{From: source, Select: selectOne(counter, "n")}},
+				{"order", domain.Question{From: source, Select: selectOne(literal(datasource.TypeNumber, "1"), "one"), Order: []domain.Sort{{Expr: counter}}}},
+				{"where", domain.Question{From: source, Select: selectOne(call("count"), "n"), Where: []domain.Expr{binary(domain.OpGt, counter, literal(datasource.TypeNumber, "0"))}}},
+				{"on", domain.Question{From: source, Select: selectOne(call("count"), "n"), Joins: []domain.Join{{As: "c", Source: domain.Source{Dataset: "cohorts"}, On: binary(domain.OpEq, counter, on("c", "uid"))}}}},
 			}
 			for _, one := range cases {
 				t.Run(fmt.Sprintf("mask_%02d/depth_%d/%s", mask, depth, one.name), func(t *testing.T) {
-					securityAnswer(t, securityPermissionFixture(mask), datasource.StarRocks, one.question, one.allowed, one.path)
+					securityAnswer(t, securityPermissionFixture(mask), datasource.StarRocks, one.question, true, "")
 				})
 			}
 		}
@@ -787,6 +792,8 @@ func TestSecurityCacheUsesBoundIdentityAndNormalizedIR(t *testing.T) {
 	}
 }
 
+// An estimate is a count too: how many, never which. The column travels through a derived question
+// unchanged, and counting it asks nothing of what it declares.
 func TestSecurityHLLLineageAndCardinality(t *testing.T) {
 	for mask := 0; mask < 8; mask++ {
 		for depth := 1; depth <= 3; depth++ {
@@ -801,8 +808,8 @@ func TestSecurityHLLLineageAndCardinality(t *testing.T) {
 					source := securityBitmapSource("security_grid", expr, depth)
 					source.As = "s"
 					counter := call("hll_cardinality", on("s", fmt.Sprintf("bitmap%d", depth-1)))
-					securityAnswer(t, datasets, datasource.StarRocks, domain.Question{From: source, Select: selectOne(counter, "n")}, mask&4 != 0, "select[0]")
-					securityAnswer(t, datasets, datasource.StarRocks, domain.Question{From: source, Select: selectOne(call("count"), "n"), Where: []domain.Expr{binary(domain.OpGt, counter, literal(datasource.TypeNumber, "0"))}}, mask&2 != 0, "where[0]")
+					securityAnswer(t, datasets, datasource.StarRocks, domain.Question{From: source, Select: selectOne(counter, "n")}, true, "")
+					securityAnswer(t, datasets, datasource.StarRocks, domain.Question{From: source, Select: selectOne(call("count"), "n"), Where: []domain.Expr{binary(domain.OpGt, counter, literal(datasource.TypeNumber, "0"))}}, true, "")
 				})
 			}
 		}

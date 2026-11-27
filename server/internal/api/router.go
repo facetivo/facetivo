@@ -97,6 +97,7 @@ func (a *API) Router() http.Handler {
 	}
 
 	if a.cfg.HasRole(config.RoleAdmin) || a.cfg.HasRole(config.RoleWorkbench) {
+		a.mountWorkbench(mux)
 		if a.connectors != nil {
 			mux.Handle("GET /api/connectors", a.requireAuth(a.listConnectors))
 			mux.Handle("GET /api/connectors/{connectorID}/destinations", a.requireAuth(a.listConnectorDestinations))
@@ -123,7 +124,6 @@ func (a *API) Router() http.Handler {
 func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/overview", a.requireAuth(a.handleOverview))
 
-	mux.Handle("GET /api/users", a.requireAuth(a.handleListUsers))
 	mux.Handle("POST /api/users", a.requireAuth(a.handleCreateUser))
 	mux.Handle("GET /api/users/{userID}", a.requireAuth(a.handleGetUser))
 	mux.Handle("PATCH /api/users/{userID}", a.requireAuth(a.handleUpdateUser))
@@ -145,7 +145,6 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/settings/title-model", a.requireAuth(a.titles.GetTitleModel))
 	mux.Handle("PUT /api/settings/title-model", a.requireAuth(a.titles.SetTitleModel))
 
-	mux.Handle("GET /api/providers", a.requireAuth(a.providers.ListProviders))
 	mux.Handle("POST /api/providers", a.requireAuth(a.providers.CreateProvider))
 	mux.Handle("GET /api/providers/{providerID}", a.requireAuth(a.providers.GetProvider))
 	mux.Handle("PATCH /api/providers/{providerID}", a.requireAuth(a.providers.UpdateProvider))
@@ -153,6 +152,47 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("POST /api/providers/{providerID}/models", a.requireAuth(a.providers.DiscoverProviderModels))
 	mux.Handle("POST /api/providers/{providerID}/test", a.requireAuth(a.providers.TestProvider))
 	mux.Handle("POST /api/providers/discover", a.requireAuth(a.providers.DiscoverDraft))
+
+	// The datasource catalog shares only the list; connection configuration, diagnostics and authorization remain in the management plane.
+	mux.Handle("POST /api/datasources", a.requireAuth(a.dataHandler.CreateDataSource))
+	mux.Handle("GET /api/datasources/dialects", a.requireAuth(a.dataHandler.ListDialects))
+	mux.Handle("POST /api/datasources/test", a.requireAuth(a.dataHandler.TestDataSourceDraft))
+	mux.Handle("GET /api/datasources/{slug}/schemas", a.requireAuth(a.dataHandler.ListDataSourceSchemas))
+	mux.Handle("GET /api/datasources/{slug}/tables", a.requireAuth(a.dataHandler.ListDataSourceTables))
+	mux.Handle("GET /api/datasources/{dataSourceID}", a.requireAuth(a.dataHandler.GetDataSource))
+	mux.Handle("PATCH /api/datasources/{dataSourceID}", a.requireAuth(a.dataHandler.UpdateDataSource))
+	mux.Handle("DELETE /api/datasources/{dataSourceID}", a.requireAuth(a.dataHandler.DeleteDataSource))
+	mux.Handle("POST /api/datasources/{dataSourceID}/test", a.requireAuth(a.dataHandler.TestDataSource))
+	mux.Handle("POST /api/datasources/{dataSourceID}/query", a.requireAuth(a.dataHandler.DebugSQL))
+	mux.Handle("GET /api/datasources/{dataSourceID}/grants", a.requireAuth(a.dataHandler.ListDataSourceGrants))
+	mux.Handle("PUT /api/datasources/{dataSourceID}/grants", a.requireAuth(a.dataHandler.SetDataSourceGrants))
+
+	mux.Handle("GET /api/audit/entities", a.requireAuth(a.dataHandler.AuditEntities))
+	mux.Handle("GET /api/audit/queries", a.requireAuth(a.dataHandler.AuditQueries))
+	mux.Handle("GET /api/audit/verify", a.requireAuth(a.dataHandler.VerifyAudit))
+	mux.Handle("GET /api/analytics/insights", a.requireAuth(a.dataHandler.Insights))
+	mux.Handle("GET /api/analytics/people", a.requireAuth(a.dataHandler.People))
+	mux.Handle("GET /api/analytics/person/{actorID}", a.requireAuth(a.dataHandler.PersonDetail))
+	mux.Handle("GET /api/analytics/sessions", a.requireAuth(a.dataHandler.Sessions))
+	mux.Handle("GET /api/analytics/sessions/{sessionID}", a.requireAuth(a.dataHandler.SessionSequence))
+
+	mux.Handle("POST /api/datasets", a.requireAuth(a.dataHandler.CreateDataset))
+	mux.Handle("POST /api/datasets/suggest", a.requireAuth(a.dataHandler.SuggestDataset))
+	mux.Handle("POST /api/datasets/preview", a.requireAuth(a.dataHandler.PreviewDataset))
+	mux.Handle("PATCH /api/datasets/{datasetID}", a.requireAuth(a.dataHandler.UpdateDataset))
+	mux.Handle("DELETE /api/datasets/{datasetID}", a.requireAuth(a.dataHandler.DeleteDataset))
+	mux.Handle("GET /api/datasets/{datasetID}/grants", a.requireAuth(a.dataHandler.ListDatasetGrants))
+	mux.Handle("PUT /api/datasets/{datasetID}/grants", a.requireAuth(a.dataHandler.SetDatasetGrants))
+	mux.Handle("PUT /api/datasets/{datasetID}/relations", a.requireAuth(a.dataHandler.SetDatasetRelation))
+	mux.Handle("DELETE /api/datasets/{datasetID}/relations", a.requireAuth(a.dataHandler.RemoveDatasetRelation))
+}
+
+// mountWorkbench shares workbench resources; writes still depend on ownership, membership and business authorization.
+// Admin deployments also need these resources, but workbench deployments do not mount the management plane.
+func (a *API) mountWorkbench(mux *http.ServeMux) {
+	// Member invitations and model selection need catalog reads, not platform management writes.
+	mux.Handle("GET /api/users", a.requireAuth(a.handleListUsers))
+	mux.Handle("GET /api/providers", a.requireAuth(a.providers.ListProviders))
 
 	// One person's notes, not a shared workspace: the owner is the caller, never a parameter.
 	mux.Handle("GET /api/memories", a.requireAuth(a.memories.ListMemories))
@@ -164,6 +204,8 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	// one conversation's context. No platform permission — who may write is answered by membership.
 	mux.Handle("GET /api/presets", a.requireAuth(a.handleListPresets))
 	mux.Handle("GET /api/presets/spaces", a.requireAuth(a.handlePresetSpaces))
+	mux.Handle("GET /api/presets/by-key/{key}", a.requireAuth(a.handleNamedPreset))
+	mux.Handle("GET /api/presets/{presetID}", a.requireAuth(a.handleGetPreset))
 	mux.Handle("POST /api/presets", a.requireAuth(a.handleCreatePreset))
 	mux.Handle("PATCH /api/presets/{presetID}", a.requireAuth(a.handleUpdatePreset))
 	mux.Handle("DELETE /api/presets/{presetID}", a.requireAuth(a.handleDeletePreset))
@@ -174,6 +216,15 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("DELETE /api/conversations/{conversationID}/presets/{key}",
 		a.requireAuth(a.conversationHTTP.DropPreset))
 
+	mux.Handle("POST /api/conversations/{conversationID}/shares",
+		a.requireAuth(a.conversationHTTP.CreateShare))
+	mux.Handle("GET /api/conversations/{conversationID}/shares",
+		a.requireAuth(a.conversationHTTP.ListShares))
+	mux.Handle("DELETE /api/shares/{token}", a.requireAuth(a.conversationHTTP.RevokeShare))
+	// A share is read by whoever holds the link, which is why this one route sits outside the door:
+	// the token is the authorization, and it can be revoked.
+	mux.HandleFunc("GET /api/shared/{token}", a.conversationHTTP.SharedConversation)
+	mux.HandleFunc("GET /api/shared/{token}/objects/{objectID}", a.conversationHTTP.SharedObject)
 	mux.Handle("GET /api/conversations/{conversationID}/notes", a.requireAuth(a.notes.ListNotes))
 	mux.Handle("POST /api/conversations/{conversationID}/notes", a.requireAuth(a.notes.CreateNote))
 	mux.Handle("DELETE /api/conversations/{conversationID}/notes/{noteID}", a.requireAuth(a.notes.DeleteNote))
@@ -190,47 +241,26 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/objects/{objectID}/body", a.requireAuth(a.objects.GetObjectBody))
 	mux.Handle("DELETE /api/objects/{objectID}", a.requireAuth(a.objects.DeleteObject))
 
-	// A database this platform can reach but does not own. The connection is opened server-side
-	// and never in the browser, which is why testing one is an endpoint of its own.
+	// The data catalog depends on this list, which returns a public projection without passwords.
 	mux.Handle("GET /api/datasources", a.requireAuth(a.dataHandler.ListDataSources))
-	mux.Handle("POST /api/datasources", a.requireAuth(a.dataHandler.CreateDataSource))
-	mux.Handle("GET /api/datasources/dialects", a.requireAuth(a.dataHandler.ListDialects))
-	mux.Handle("POST /api/datasources/test", a.requireAuth(a.dataHandler.TestDataSourceDraft))
-	mux.Handle("GET /api/datasources/{slug}/tables", a.requireAuth(a.dataHandler.ListDataSourceTables))
-	mux.Handle("GET /api/datasources/{dataSourceID}", a.requireAuth(a.dataHandler.GetDataSource))
-	mux.Handle("PATCH /api/datasources/{dataSourceID}", a.requireAuth(a.dataHandler.UpdateDataSource))
-	mux.Handle("DELETE /api/datasources/{dataSourceID}", a.requireAuth(a.dataHandler.DeleteDataSource))
-	mux.Handle("POST /api/datasources/{dataSourceID}/test", a.requireAuth(a.dataHandler.TestDataSource))
-	mux.Handle("POST /api/datasources/{dataSourceID}/query", a.requireAuth(a.dataHandler.DebugSQL))
-	mux.Handle("GET /api/datasources/{dataSourceID}/grants", a.requireAuth(a.dataHandler.ListDataSourceGrants))
-	mux.Handle("PUT /api/datasources/{dataSourceID}/grants", a.requireAuth(a.dataHandler.SetDataSourceGrants))
 
-	// What a table means, rather than where it is: the semantic layer a question is asked through.
-	mux.Handle("GET /api/audit/entities", a.requireAuth(a.dataHandler.AuditEntities))
-	mux.Handle("GET /api/audit/queries", a.requireAuth(a.dataHandler.AuditQueries))
-	mux.Handle("GET /api/audit/verify", a.requireAuth(a.dataHandler.VerifyAudit))
+	// The workbench writes its own usage events; operational analytics reads are available only in the management plane.
+	mux.Handle("POST /api/analytics/session", a.requireAuth(a.dataHandler.StartSession))
+	mux.Handle("POST /api/events", a.requireAuth(a.dataHandler.RecordEvents))
 	mux.Handle("GET /api/datasets", a.requireAuth(a.dataHandler.ListDatasets))
 	// The zone names a column may declare, read from the same database the statements resolve
 	// against. A form offers them; nothing is stored here.
 	mux.Handle("GET /api/timezones", a.requireAuth(a.dataHandler.ListTimeZones))
-	mux.Handle("POST /api/datasets", a.requireAuth(a.dataHandler.CreateDataset))
-	mux.Handle("POST /api/datasets/suggest", a.requireAuth(a.dataHandler.SuggestDataset))
-	mux.Handle("POST /api/datasets/preview", a.requireAuth(a.dataHandler.PreviewDataset))
 	// One door, one shape: a statement over the datasets it names. Whoever wants an answer writes the
 	// statement; this side resolves, checks and runs it.
 	mux.Handle("POST /api/datasets/ask", a.requireAuth(a.dataHandler.AskDataset))
 	// A drawing reads this: a panel names a dataset by slug, and the names over its columns come
 	// from here rather than from the answer, which only carries the keys.
 	mux.Handle("GET /api/datasets/{slug}/shape", a.requireAuth(a.dataHandler.DatasetShape))
+	mux.Handle("GET /api/datasets/{slug}/reference", a.requireAuth(a.dataHandler.DatasetReference))
 	mux.Handle("GET /api/datasets/{datasetID}", a.requireAuth(a.dataHandler.GetDataset))
-	mux.Handle("PATCH /api/datasets/{datasetID}", a.requireAuth(a.dataHandler.UpdateDataset))
-	mux.Handle("DELETE /api/datasets/{datasetID}", a.requireAuth(a.dataHandler.DeleteDataset))
-	mux.Handle("GET /api/datasets/{datasetID}/grants", a.requireAuth(a.dataHandler.ListDatasetGrants))
-	mux.Handle("PUT /api/datasets/{datasetID}/grants", a.requireAuth(a.dataHandler.SetDatasetGrants))
 	// A join is decided for the pair, so the relation is stored once and read from either side.
 	mux.Handle("GET /api/datasets/{datasetID}/relations", a.requireAuth(a.dataHandler.ListDatasetRelations))
-	mux.Handle("PUT /api/datasets/{datasetID}/relations", a.requireAuth(a.dataHandler.SetDatasetRelation))
-	mux.Handle("DELETE /api/datasets/{datasetID}/relations", a.requireAuth(a.dataHandler.RemoveDatasetRelation))
 
 	// A dashboard is a page of answers: no platform permission, because who may write one is answered by
 	// membership, and each panel still asks its own dataset for permission when it is drawn.
@@ -300,10 +330,12 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/groups", a.requireAuth(a.handleListGroups))
 	mux.Handle("POST /api/groups", a.requireAuth(a.handleCreateGroup))
 	mux.Handle("GET /api/groups/{groupID}", a.requireAuth(a.handleGetGroup))
+	mux.Handle("GET /api/groups/{groupID}/access", a.requireAuth(a.handleGroupAccess))
 	mux.Handle("PATCH /api/groups/{groupID}", a.requireAuth(a.handleUpdateGroup))
 	mux.Handle("DELETE /api/groups/{groupID}", a.requireAuth(a.handleDeleteGroup))
 	mux.Handle("GET /api/groups/{groupID}/members", a.requireAuth(a.handleListGroupMembers))
 	mux.Handle("POST /api/groups/{groupID}/members", a.requireAuth(a.handleAddGroupMember))
+	mux.Handle("PATCH /api/groups/{groupID}/members/{userID}", a.requireAuth(a.handleSetGroupMemberRole))
 	mux.Handle("DELETE /api/groups/{groupID}/members/{userID}", a.requireAuth(a.handleRemoveGroupMember))
 }
 

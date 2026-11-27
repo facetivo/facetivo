@@ -3,13 +3,68 @@ package objects
 import (
 	"context"
 	"errors"
+	"mime"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
+
+func TestDownloadDisposition(t *testing.T) {
+	if got, err := downloadDisposition(nil); got != "" || err != nil {
+		t.Fatalf("preview disposition = %q, %v", got, err)
+	}
+	for _, filename := range []string{
+		"report.csv", "Quarterly report.json", "季度报表.json", `report "final".txt`,
+		"report+notes&summary.txt", strings.Repeat("a", 251) + ".txt",
+	} {
+		t.Run(filename, func(t *testing.T) {
+			got, err := downloadDisposition(url.Values{"download": {filename}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			kind, params, err := mime.ParseMediaType(got)
+			if err != nil || kind != "attachment" || params["filename"] != filename {
+				t.Fatalf("disposition = %q, parsed %q, %v, %v", got, kind, params, err)
+			}
+			if filename == "季度报表.json" && !strings.Contains(got, "filename*=utf-8''") {
+				t.Fatalf("non-ASCII filename was not encoded: %q", got)
+			}
+		})
+	}
+	if got, err := downloadDisposition(url.Values{"download": {" report.csv "}}); err != nil || got != "attachment; filename=report.csv" {
+		t.Fatalf("trimmed disposition = %q, %v", got, err)
+	}
+}
+
+func TestInvalidDownloadFilenames(t *testing.T) {
+	for _, values := range [][]string{
+		nil, {""}, {" "}, {"."}, {".."}, {"../report.csv"}, {`C:\report.csv`},
+		{"report\r\nX-Injected: yes"}, {"report.csv\n"}, {"report\x00.csv"},
+		{"report\t.csv"}, {"report\x7f.csv"}, {string([]byte{0xff})},
+		{strings.Repeat("a", 256)}, {"one.csv", "two.csv"},
+	} {
+		got, err := downloadDisposition(url.Values{"download": values})
+		var refused *httpx.Error
+		if got != "" || !errors.As(err, &refused) || refused.Status != http.StatusBadRequest {
+			t.Errorf("download %q = %q, %v", values, got, err)
+		}
+	}
+}
+
+func TestInvalidDownloadIsNotCached(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/api/objects/missing/body?download="+url.QueryEscape("../report.csv"), nil)
+	w := httptest.NewRecorder()
+	NewHandler(nil).GetObjectBody(w, r)
+	if w.Code != http.StatusBadRequest || w.Header().Get("Content-Disposition") != "" ||
+		w.Header().Get("Cache-Control") != "" {
+		t.Fatalf("invalid download = %d, %v, %s", w.Code, w.Header(), w.Body.String())
+	}
+}
 
 // A prefix is whatever the caller writes. Nothing about its shape is refused — no case, no number of
 // slashes, no slash on the end — because the only two things that happen to it are that a generated
@@ -65,12 +120,19 @@ func TestPuttingIntoASpaceNeedsMembership(t *testing.T) {
 
 type stubGroups struct {
 	members map[string]bool
-	calls   int
+	// open is a space open to everyone: readable without joining it.
+	open  map[string]bool
+	calls int
 }
 
 func (s *stubGroups) IsMember(_ context.Context, groupID, _ string) (bool, error) {
 	s.calls++
 	return s.members[groupID], nil
+}
+
+func (s *stubGroups) CanSee(_ context.Context, groupID, _ string) (bool, error) {
+	s.calls++
+	return s.members[groupID] || s.open[groupID], nil
 }
 
 // A pair is a name and a value, not a spelling of either: a page asks whether this is one of its own
@@ -112,5 +174,29 @@ func TestMetaOnTheWireIsKeyValue(t *testing.T) {
 	}
 	if _, err := parseMeta([]string{"revenue"}); err == nil {
 		t.Error("a pair with no separator was accepted")
+	}
+}
+
+// A space open to everyone is read without a membership row: that is what "everyone" means, and a
+// grant that reaches the space should reach the people in it.
+func TestReadingFromAnOpenSpaceNeedsNoMembership(t *testing.T) {
+	groups := &stubGroups{members: map[string]bool{}, open: map[string]bool{"team-a": true}}
+	service := New(nil, groups)
+	actor := &domain.User{ID: "u-1"}
+
+	seen, err := service.readable(context.Background(), actor, &domain.Object{GroupID: "team-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !seen {
+		t.Fatal("an object in a space open to everyone was not readable")
+	}
+	// A closed space still asks the membership question.
+	seen, err = service.readable(context.Background(), actor, &domain.Object{GroupID: "team-b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen {
+		t.Fatal("an object in a closed space was readable without membership")
 	}
 }

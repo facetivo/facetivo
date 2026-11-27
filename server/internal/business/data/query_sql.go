@@ -39,11 +39,13 @@ func (s *DatasetService) requireQueryGroup(ctx context.Context, actor *domain.Us
 	if groupID == "" {
 		return nil
 	}
-	member, err := s.groups.IsMember(ctx, groupID, actor.ID)
+	// Asking is reading: a space open to everyone is a space anybody may ask in, without a membership
+	// row to join first.
+	seen, err := s.groups.CanSee(ctx, groupID, actor.ID)
 	if err != nil {
 		return err
 	}
-	if !member {
+	if !seen {
 		return httpx.NewError(http.StatusForbidden, "forbidden", "A dataset query in a group requires membership of that group.")
 	}
 	return nil

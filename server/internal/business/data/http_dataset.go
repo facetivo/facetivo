@@ -17,9 +17,15 @@ type datasetListResponse struct {
 
 func (h *Handler) ListDatasets(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
+	var home *string
+	if query.Has("home") {
+		value := query.Get("home")
+		home = &value
+	}
 	result, err := h.datasets.List(r.Context(), httpx.Actor(r.Context()), DatasetListParams{
 		Query:        query.Get("q"),
 		DataSourceID: query.Get("dataSourceId"),
+		Home:         home,
 		Page:         httpx.IntQuery(query.Get("page"), 1),
 		PageSize:     httpx.IntQuery(query.Get("pageSize"), 20),
 	})
@@ -27,13 +33,14 @@ func (h *Handler) ListDatasets(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, datasetListResponse{
-		Items: result.Items, Total: result.Total, Page: result.Page, PageSize: result.PageSize,
-	})
+	httpx.JSON(w, http.StatusOK, datasetListResponse(result))
 }
 
 func (h *Handler) GetDataset(w http.ResponseWriter, r *http.Request) {
-	item, err := h.datasets.Get(r.Context(), r.PathValue("datasetID"))
+	query := r.URL.Query()
+	management := query.Get("management") == "1" || query.Get("management") == "true"
+	item, err := h.datasets.Read(r.Context(), httpx.Actor(r.Context()), r.PathValue("datasetID"),
+		strings.TrimSpace(query.Get("group")), management)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -47,12 +54,25 @@ func (h *Handler) GetDataset(w http.ResponseWriter, r *http.Request) {
 // Addressed by slug, because a chart fence has one: a panel names its dataset the way a question
 // does, and the uuid is the editor's address for the row rather than a name anybody writes down.
 func (h *Handler) DatasetShape(w http.ResponseWriter, r *http.Request) {
-	shape, err := h.datasets.Shape(r.Context(), httpx.Actor(r.Context()), r.PathValue("slug"), "")
+	shape, err := h.datasets.Shape(r.Context(), httpx.Actor(r.Context()), r.PathValue("slug"), strings.TrimSpace(r.URL.Query().Get("group")))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"dataset": shape})
+}
+
+// DatasetReference is what a dataset points at: for a table, its own definition; for a statement, the
+// tables it reads. Read-only, and it grants nothing: it answers why one statement over the same table
+// reads less than another.
+func (h *Handler) DatasetReference(w http.ResponseWriter, r *http.Request) {
+	result, err := h.datasets.Reference(r.Context(), httpx.Actor(r.Context()), r.PathValue("slug"),
+		strings.TrimSpace(r.URL.Query().Get("group")), r.URL.Query().Get("table"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"reference": result})
 }
 
 func (h *Handler) CreateDataset(w http.ResponseWriter, r *http.Request) {

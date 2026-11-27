@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ActionBarMorePrimitive, ActionBarPrimitive, useAuiState } from '@assistant-ui/react'
 import {
@@ -6,6 +6,7 @@ import {
   CopyIcon,
   DatabaseIcon,
   MoreIcon,
+  ShareIcon,
   ThumbDownIcon,
   ThumbUpIcon,
 } from '@console/components/icons'
@@ -116,12 +117,12 @@ function UsagePill({ message }: { message: ChatMessage }) {
     }
   }
 
-  const close = () => {
+  const close = useCallback(() => {
     cancel(openTimer)
     cancel(closeTimer)
     pinned.current = false
     setAnchor(null)
-  }
+  }, [])
 
   const toggle = () => {
     cancel(openTimer)
@@ -192,7 +193,7 @@ function UsagePill({ message }: { message: ChatMessage }) {
       window.removeEventListener('keydown', onKeyDown)
       document.removeEventListener('pointerdown', onPointerDown)
     }
-  }, [anchor])
+  }, [anchor, close])
 
   // A reply that scrolls out of view while its panel is open leaves the panel behind.
   useEffect(
@@ -228,6 +229,7 @@ function UsagePill({ message }: { message: ChatMessage }) {
             <div
               ref={panelRef}
               className="wb-usage-anchor"
+              role="presentation"
               data-below={anchor.below || undefined}
               style={{ left: anchor.left, top: anchor.top }}
               onMouseEnter={() => cancel(closeTimer)}
@@ -252,11 +254,14 @@ export default function MessageActions({
   message,
   onRate,
   onQuote,
+  onShare,
   latest,
 }: {
   message: ChatMessage
   onRate: (rating: number) => void
   onQuote?: () => void
+  /** Sharing starts here, on the message, rather than from a bar of its own. */
+  onShare?: (anchor: HTMLElement) => void
   /** The newest reply keeps its row on screen; the ones above it are hover-only. */
   latest?: boolean
 }) {
@@ -311,6 +316,15 @@ export default function MessageActions({
         >
           <ThumbDownIcon size={14} />
         </button>
+        {onShare ? <button
+          type="button"
+          className="wb-msg-action"
+          title={t('shared.action')}
+          aria-label={t('shared.action')}
+          onClick={(event) => onShare(event.currentTarget)}
+        >
+          <ShareIcon size={14} />
+        </button> : null}
         <ActionBarMorePrimitive.Root>
           <ActionBarMorePrimitive.Trigger asChild>
             <button

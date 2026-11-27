@@ -123,9 +123,8 @@ export function DatasetsPage() {
           <div className="access-list">
             {datasets.map((dataset) => (
               <div
-                className="access-row"
+                className="access-row access-row-clickable"
                 key={dataset.id}
-                onClick={() => can('data:datasets:update') && setEditTarget(dataset)}
               >
                 <button
                   type="button"
@@ -163,7 +162,7 @@ export function DatasetsPage() {
                   label={`${t('datasets.export')} ${dataset.name}`}
                   onClick={(event) => {
                     event.stopPropagation()
-                    void api.dataset(dataset.id).then(({ dataset: full }) =>
+                    void api.dataset(dataset.id, { management: '1' }).then(({ dataset: full }) =>
                       download(datasetFileOf(full)),
                     )
                   }}

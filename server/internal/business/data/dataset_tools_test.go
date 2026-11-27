@@ -16,14 +16,18 @@ import (
 	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
+	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 )
 
 // The dataset tools are the semantic layer's only door from a conversation, so three things have to
-// hold: the right three are offered, none of them is offered before its arguments have been read,
+// hold: the right ones are offered, none of them is offered before its arguments have been read,
 // and what the ask tool's schema says a question may contain is the same vocabulary the resolver
 // accepts. The last one is the one that would rot silently.
+//
+// `dataset_reference` sits beside `dataset_describe`: one says what may be asked, the other what
+// the rows are stored as, and neither grants anything.
 
 func datasetTools(t *testing.T) []tooling.Tool {
 	t.Helper()
@@ -31,11 +35,11 @@ func datasetTools(t *testing.T) []tooling.Tool {
 }
 
 func TestDatasetToolsAreTheThreeSteps(t *testing.T) {
-	names := make([]string, 0, 3)
+	names := make([]string, 0, 4)
 	for _, tool := range datasetTools(t) {
 		names = append(names, tool.Name())
 	}
-	if got := strings.Join(names, ","); got != "dataset_list,dataset_describe,dataset_ask" {
+	if got := strings.Join(names, ","); got != "dataset_list,dataset_describe,dataset_reference,dataset_ask" {
 		t.Errorf("tools = %s", got)
 	}
 }
@@ -161,28 +165,6 @@ func TestAColumnIsDescribedWithItsDisplayName(t *testing.T) {
 	if got := shape.Measures[0].Labels["en"]; got != "Revenue" {
 		t.Errorf("measure labels = %v", shape.Measures[0].Labels)
 	}
-}
-
-// enumAt walks a schema by keys and returns the choices a field offers.
-func enumAt(t *testing.T, schema map[string]any, path ...string) []string {
-	t.Helper()
-	var node any = schema
-	for _, step := range path {
-		object, ok := node.(map[string]any)
-		if !ok {
-			t.Fatalf("%s: %q is not an object", strings.Join(path, "."), step)
-		}
-		node, ok = object[step]
-		if !ok {
-			t.Fatalf("%s: no %q", strings.Join(path, "."), step)
-		}
-	}
-	field, ok := node.(map[string]any)
-	if !ok {
-		return nil
-	}
-	values, _ := field["enum"].([]string)
-	return values
 }
 
 // The schema is derived from the type, so the only thing to check is that the derivation reaches the
@@ -502,6 +484,9 @@ type datasetGroupConnector struct {
 	personalGrants map[string]bool
 	groupGrants    map[string]bool
 	reads          map[string]int
+	permissions    map[string]bool
+	catalogParams  *DatasetListParams
+	queries        []string
 }
 
 func newDatasetGroupService(t *testing.T) (*DatasetService, *datasetGroupConnector) {
@@ -557,6 +542,7 @@ func (*datasetGroupConn) BeginTx(_ context.Context, options driver.TxOptions) (d
 
 func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	state := c.state
+	state.queries = append(state.queries, query)
 	arg := func(index int) string {
 		if index >= len(args) {
 			return ""
@@ -565,6 +551,57 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 		return value
 	}
 	switch {
+	case strings.Contains(query, "FROM role_permissions WHERE role_key = $1"):
+		rows := &datasetGroupRows{count: 2}
+		for permission, granted := range state.permissions {
+			rows.values = append(rows.values, []driver.Value{permission, granted})
+		}
+		return rows, nil
+	case strings.Contains(query, "SELECT g.dataset_id::text"):
+		rows := &datasetGroupRows{count: 3}
+		for _, item := range state.items {
+			if !strings.Contains(arg(0), item.ID) {
+				continue
+			}
+			direct := state.personalGrants[item.ID+":"+arg(1)]
+			viaGroup := false
+			for key, granted := range state.groupGrants {
+				id, group, found := strings.Cut(key, ":")
+				if found && id == item.ID && strings.Contains(arg(2), group) && granted {
+					viaGroup = true
+				}
+			}
+			rows.values = append(rows.values, []driver.Value{item.ID, direct, viaGroup})
+		}
+		return rows, nil
+	case strings.Contains(query, "JOIN groups g ON g.id = d.group_id"):
+		rows := &datasetGroupRows{count: 2}
+		for _, item := range state.items {
+			if item.GroupID != nil && strings.Contains(arg(0), item.ID) {
+				rows.values = append(rows.values, []driver.Value{item.ID, "Origin " + *item.GroupID})
+			}
+		}
+		return rows, nil
+	case strings.Contains(query, "SELECT COUNT(1) FROM datasets d") || strings.Contains(query, "LIMIT") && strings.Contains(query, "FROM datasets d LEFT JOIN datasources s"):
+		if state.catalogParams == nil {
+			return nil, errors.New("catalog query requires expected parameters")
+		}
+		clause, _ := datasetListWhere(*state.catalogParams)
+		clause = platformdb.Parametrize(clause)
+		if !strings.Contains(query, clause) {
+			return nil, fmt.Errorf("catalog filters must precede counting and pagination: %s", query)
+		}
+		if strings.HasPrefix(query, "SELECT COUNT(1)") {
+			return datasetGroupRow(int64(21)), nil
+		}
+		if !strings.Contains(query, "'[]'::jsonb AS content") || strings.Contains(query, "d.content") {
+			return nil, errors.New("catalog listing must not select table content")
+		}
+		if args[len(args)-2].Value != int64(20) || args[len(args)-1].Value != int64(20) {
+			return nil, fmt.Errorf("second catalog page must bind limit 20 and offset 20: %v", args)
+		}
+		item := state.items["orders"]
+		return datasetCatalogRecord(item, false), nil
 	case strings.Contains(query, "FROM group_members WHERE group_id = $1 AND user_id = $2"):
 		key := arg(0) + ":" + arg(1)
 		state.reads["member:"+key]++
@@ -587,34 +624,36 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 			return datasetGroupRow(item.ID), nil
 		}
 		return &datasetGroupRows{count: 1}, nil
-	case strings.Contains(query, "FROM datasets d JOIN datasources s") && strings.Contains(query, "WHERE d.id = $1"):
+	case strings.Contains(query, "FROM datasets d LEFT JOIN datasources s") && strings.Contains(query, "WHERE d.id = $1"):
 		state.reads["dataset:"+arg(0)]++
 		for _, item := range state.items {
 			if item.ID == arg(0) {
-				groupID := ""
-				if item.GroupID != nil {
-					groupID = *item.GroupID
-				}
-				return datasetGroupRow(item.ID, item.Slug, item.Name, item.DataSourceID, string(item.Kind), item.Schema, item.Table,
-					item.CreatedBy, groupID, item.Statement, item.Description, item.DefaultLocale,
-					item.Enabled, item.Restricted, item.OpenToJoin, item.Version, nil, nil, nil, time.Time{}, time.Time{},
-					"warehouse", "Warehouse", item.SourceEngine, int64(len(item.Columns)), int64(len(item.Measures))), nil
+				return datasetCatalogRecord(item, strings.Contains(query, "d.content")), nil
 			}
 		}
-		return &datasetGroupRows{count: 26}, nil
+		return &datasetGroupRows{count: 28}, nil
 	case strings.Contains(query, "FROM group_members m WHERE m.user_id = $1"):
-		// Nobody is in a group in these cases; the visible set is empty and the filters fall back
-		// to the reader's own rows.
-		return &datasetGroupRows{count: 1}, nil
+		rows := &datasetGroupRows{count: 1}
+		for key, member := range state.members {
+			group, user, found := strings.Cut(key, ":")
+			if found && user == arg(0) && member {
+				rows.values = append(rows.values, []driver.Value{group})
+			}
+		}
+		return rows, nil
 	case strings.Contains(query, "FROM dataset_columns WHERE dataset_id = $1"):
-		rows := &datasetGroupRows{count: 14}
+		rows := &datasetGroupRows{count: 15}
 		for _, item := range state.items {
 			if item.ID == arg(0) {
 				for _, column := range item.Columns {
+					schema, err := columnSchemaOf(column)
+					if err != nil {
+						return nil, err
+					}
 					rows.values = append(rows.values, []driver.Value{column.Name, column.NativeType, column.DataType, column.Expression,
 						column.Temporal, column.Filterable, column.Dimension, column.Aggregatable,
 						column.AllowMapKeys,
-						[]byte(`{}`), []byte(`{}`), []byte(`{}`), []byte(`[]`), int64(column.Position)})
+						[]byte(`{}`), []byte(`{}`), []byte(`{}`), []byte(`[]`), int64(column.Position), schema})
 				}
 			}
 		}
@@ -633,7 +672,7 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 		if arg(0) != "warehouse-id" {
 			return nil, fmt.Errorf("datasource ID mismatch: %v", args)
 		}
-		return datasetGroupRow("warehouse-id", "warehouse", "Warehouse", "postgresql", "", int64(5432), "", "",
+		return datasetGroupRow("warehouse-id", "warehouse", "Warehouse", "postgresql", "", int64(5432), "", "", "",
 			false, "", []byte(`{}`), true, false, int64(1), time.Time{}, time.Time{}), nil
 	case strings.Contains(query, "SELECT answer, computed_at FROM dataset_answers"):
 		state.reads["cache"]++
@@ -641,6 +680,21 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 	default:
 		return nil, fmt.Errorf("unexpected group test query: %s, args: %v", query, args)
 	}
+}
+
+func datasetCatalogRecord(item *domain.Dataset, content bool) *datasetGroupRows {
+	groupID := ""
+	if item.GroupID != nil {
+		groupID = *item.GroupID
+	}
+	rows := []byte("[]")
+	if content {
+		rows = rowsOf(item.Rows)
+	}
+	return datasetGroupRow(item.ID, item.Slug, item.Name, item.DataSourceID, string(item.Kind), item.Schema, item.Table,
+		item.CreatedBy, groupID, item.Statement, item.Description, item.DefaultLocale,
+		item.Enabled, item.Restricted, item.OpenToJoin, item.Version, nil, nil, nil, time.Time{}, time.Time{},
+		"warehouse", "Warehouse", item.SourceEngine, item.SourceCatalog, int64(len(item.Columns)), int64(len(item.Measures)), rows)
 }
 
 type datasetGroupRows struct {
@@ -702,5 +756,54 @@ func TestTheDatasetGuidanceNamesSamplingAndMaps(t *testing.T) {
 		if !strings.Contains(datasetInstructions, needle) {
 			t.Errorf("the dataset guidance never mentions %q", needle)
 		}
+	}
+}
+
+func TestDatasetColumnSchemaDescribeIsRecursiveAndPrivate(t *testing.T) {
+	column := datasetNestedFixture()
+	column.Expression = "secret_expression"
+	shape := shapeOf(&domain.Dataset{
+		Slug: "orders", Name: "foobarbaz", DefaultLocale: "en",
+		Schema: "secret_schema", Table: "secret_table", Statement: "secret_statement",
+		DataSourceID: "secret_source", Columns: []domain.DatasetColumn{column},
+	})
+	encoded, err := json.Marshal(shape)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"secret_", "nativeType", "expression", `"join":`, `"binding":`, `"path":`} {
+		if strings.Contains(string(encoded), secret) {
+			t.Fatalf("description leaked physical declarations or additional addressing: %s", encoded)
+		}
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(encoded, &raw); err != nil {
+		t.Fatal(err)
+	}
+	var inspect func(map[string]any)
+	inspect = func(node map[string]any) {
+		for _, flag := range []string{"show", "filter", "aggregate", "time", "keys"} {
+			if _, ok := node[flag].(bool); !ok {
+				t.Fatalf("node lacks usage flag %s: %v", flag, node)
+			}
+		}
+		if fields, ok := node["fields"].([]any); ok {
+			for _, field := range fields {
+				inspect(field.(map[string]any))
+			}
+		}
+		for _, role := range []string{"element", "key", "value"} {
+			if child, ok := node[role].(map[string]any); ok {
+				if child["name"] != "" {
+					t.Fatalf("anonymous node has a name: %v", child)
+				}
+				inspect(child)
+			}
+		}
+	}
+	inspect(raw["columns"].([]any)[0].(map[string]any))
+	m := shape.Columns[0].Fields[1].Element
+	if !m.Keys || m.Value.Fields[0].Description != " Item name " || !m.Value.Fields[1].Time || m.Value.Fields[1].Show {
+		t.Fatalf("recursive description changed semantics: %+v", m)
 	}
 }

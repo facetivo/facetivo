@@ -1,14 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api } from '@console/lib/api'
+import { ApiError, api } from '@console/lib/api'
 import type { Preset } from '@console/types'
 
 // `/key` installs, `/-key` takes back. Anything else — including a `/` that starts a sentence — is a
 // message, so the pattern is anchored rather than a prefix test: a slash command is the whole line.
-const INSTALL = /^\/([a-z0-9][a-z0-9_-]{0,59})$/
-const DROP = /^\/-([a-z0-9][a-z0-9_-]{0,59})$/
+const INSTALL = /^\/([a-z0-9][a-z0-9._-]{0,59})$/
+const DROP = /^\/-([a-z0-9][a-z0-9._-]{0,59})$/
 
-/** How many keys a typed line is resolved against: the whole library, at the largest page there is. */
-const PRESET_LOOKUP = 200
+// Page size for command suggestions; exact command resolution uses the current home's by-key endpoint.
+const PRESET_LOOKUP = 100
 
 export interface CommandResult {
   ok: boolean
@@ -25,19 +25,25 @@ export interface CommandResult {
 // The command is answered here rather than in the page because the page has no opinion about
 // presets — it asks this hook whether the line it was handed was a command, and a null answer means
 // "send it".
-export function usePresets(conversationID: string | null) {
+export function usePresets(conversationID: string | null, home: string, scope: string) {
   const queryClient = useQueryClient()
 
-  // Every key the reader may install, across every space: a line is `/colours` wherever it was
-  // written, and the server decides which home wins. One page, read rather than scrolled — the
-  // lookup is a key, not a browse.
   const available = useQuery({
-    queryKey: ['presets', 'installed-from'],
-    queryFn: () => api.listPresets({ pageSize: PRESET_LOOKUP }),
+    queryKey: ['presets', 'installed-from', home, scope],
+    queryFn: async () => {
+      const first = await api.listPresets({ home, pageSize: PRESET_LOOKUP })
+      const items = [...first.items]
+      for (let page = 2; items.length < first.total; page++) {
+        const next = await api.listPresets({ home, pageSize: PRESET_LOOKUP, page })
+        if (!next.items.length) break
+        items.push(...next.items)
+      }
+      return { ...first, items }
+    },
     staleTime: 30_000,
   })
 
-  const assemblyKey = ['presets', 'installed', conversationID]
+  const assemblyKey = ['presets', 'installed', conversationID, scope]
   const installed = useQuery({
     queryKey: assemblyKey,
     queryFn: () => api.conversationPresets(conversationID as string),
@@ -64,8 +70,12 @@ export function usePresets(conversationID: string | null) {
     if (!taking && !giving) return null
 
     const key = (taking ?? giving)![1]
-    const preset: Preset | undefined = available.data?.items.find((one) => one.key === key)
+    let preset: Preset | undefined = taking ? installed.data?.installed.find((one) => one.key === key) : undefined
     if (!preset) {
+      try { preset = (await api.namedPreset(key, home)).preset }
+      catch (error) { if (!(error instanceof ApiError && error.status === 404)) throw error }
+    }
+    if (!preset || (!taking && !preset.enabled)) {
       return { ok: false, key, title: key, message: 'unknown', action: taking ? 'drop' : 'install' }
     }
     // A line is a line: nothing happens until the message it is part of is sent. Typing a command is

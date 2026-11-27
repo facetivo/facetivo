@@ -73,23 +73,9 @@ func (r *ToolRegistry) add(from string, tool Tool) {
 	r.names = append(r.names, tool.Name())
 }
 
-// For is this registry narrowed to the tools one agent allows, which is the registry a run holds
-// when the conversation it is running was started from an agent.
-//
-// Nil means the agent did not narrow anything, so every domain tool is offered. An empty list means
-// it narrowed them to nothing, which is a real answer for an agent that is only a way of talking.
-// The harness's own two are not part of that list, because they are not capabilities an author
-// chooses between — `tool_schema` is how the deferred catalogue works at all, and `ask_user` exists
-// only when the run may ask a person. `asks` is therefore a parameter rather than something the
-// caller could forget: removing the tool from one place and leaving it in the other is a prompt
-// teaching a model to call what it will be refused.
-//
-// A name no longer in the registry is dropped rather than refused. A domain removed from a
-// deployment must not make every agent that mentioned it unusable; the call is impossible either
-// way, and the agent is still a valid set of instructions.
-// AlwaysVisible answers the same registry with every allowed tool already readable. It is what a
-// model that cannot follow progressive disclosure gets instead, and it costs the schemas this
-// design otherwise spends steps to avoid — a trade a small model wins by not wasting turns.
+// AlwaysVisible answers the same registry with every allowed tool already readable: what a model
+// that cannot follow progressive disclosure gets instead. It costs the schemas this design
+// otherwise spends steps to avoid, a trade a small model wins by not wasting turns.
 func (r *ToolRegistry) AlwaysVisible() *ToolRegistry {
 	for _, name := range r.names {
 		r.always[name] = true
@@ -97,6 +83,14 @@ func (r *ToolRegistry) AlwaysVisible() *ToolRegistry {
 	return r
 }
 
+// For is this registry narrowed to the tools one agent allows: the registry a run holds when its
+// conversation was started from an agent. Nil offers every domain tool; an empty list offers none,
+// which is a real answer for an agent that is only a way of talking. The harness's own two are never
+// part of that list — `tool_schema` is how the deferred catalogue works, `ask_user` exists when the
+// run may ask a person — so `asks` is a parameter: removing one in one place and leaving it in the
+// other teaches a model to call what will be refused. A name no longer in the registry is dropped
+// rather than refused; a domain removed from a deployment must not make every agent that mentioned
+// it unusable.
 func (r *ToolRegistry) For(names []string, asks bool) *ToolRegistry {
 	all := names == nil
 	wanted := make(map[string]bool, len(names))

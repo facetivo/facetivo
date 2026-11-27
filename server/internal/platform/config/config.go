@@ -201,7 +201,6 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// IsStandalone reports which door this process has.
 func (c Config) IsStandalone() bool { return c.AuthMode == AuthModeStandalone }
 
 // SafeDatabaseURL drops the password so the DSN can be logged.

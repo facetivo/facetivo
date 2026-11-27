@@ -32,9 +32,7 @@ func (h *Handler) ListProviders(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, providerListResponse{
-		Items: result.Items, Total: result.Total, Page: result.Page, PageSize: result.PageSize,
-	})
+	httpx.JSON(w, http.StatusOK, providerListResponse(result))
 }
 
 func (h *Handler) GetProvider(w http.ResponseWriter, r *http.Request) {

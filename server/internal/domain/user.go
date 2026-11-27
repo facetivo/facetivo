@@ -125,6 +125,13 @@ const (
 	PermDataSourcesTest   = "data:datasources:test"
 	PermDataSourcesQuery  = "data:datasources:query"
 
+	// Behaviour is its own axis: how the product is used, not what it is made of. A person who runs
+	// the product for its users may read this without being able to change a dataset.
+	PermAnalyticsRead   = "analytics:read"
+	PermAnalyticsPeople = "analytics:people"
+	// The detail behind a person's numbers: when each visit happened, and what order it went in.
+	PermAnalyticsSessions = "analytics:sessions"
+
 	PermDatasetsCreate = "data:datasets:create"
 	PermDatasetsUpdate = "data:datasets:update"
 	PermDatasetsDelete = "data:datasets:delete"

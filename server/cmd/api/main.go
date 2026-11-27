@@ -48,6 +48,10 @@ import (
 // table" over the last weeks; older than that it is volume, not evidence.
 const queryLogRetentionDays = 30
 
+// Ninety days of page events: long enough to read a quarter against itself, short enough that the
+// stream is not the biggest table in the database. Anything older is a count per day, not a visit.
+const eventRetentionDays = 90
+
 // How long an object survives the call that produced it. Long enough that tidying a conversation is
 // not losing what was put away out of it yesterday; past that, nothing points at it and nothing will.
 const objectGraceDays = 7
@@ -194,7 +198,7 @@ func main() {
 	}
 	objectsService := objects.New(objectsRepo, groupsService)
 	// Bytes a call puts away, and bytes a turn carries in: the same store, read from both ends.
-	threads.WithPutter(objectsService).WithPictures(objectsService)
+	threads.WithPutter(objectsService).WithPictures(objectsService).WithObjects(objectsService)
 	toolset := conversations.NewToolRegistry(conversations.HarnessTools(),
 		memories.MemoryTools(memory), notes.NoteTools(notesService),
 		data.DatasetTools(datasets),
@@ -271,6 +275,13 @@ func main() {
 					logger.Warn("could not prune the query log", "error", err)
 				} else if pruned > 0 {
 					logger.Info("pruned the query log", "rows", pruned, "days", queryLogRetentionDays)
+				}
+				// Ninety days of page events. What outlives them is the daily rollup, which is a
+				// count per route rather than a record per visit.
+				if pruned, err := dataRepo.PruneEvents(ctx, time.Now().UTC().AddDate(0, 0, -eventRetentionDays)); err != nil {
+					logger.Warn("could not prune events", "error", err)
+				} else if pruned > 0 {
+					logger.Info("pruned events", "rows", pruned, "days", eventRetentionDays)
 				}
 			}
 		}

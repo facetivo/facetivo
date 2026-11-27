@@ -66,7 +66,6 @@ type Service struct {
 // GroupSpaces is the one question a dashboard asks about a space: is this person in it. A dashboard lives in
 // somebody's own list or in a group's, and which one is decided once, when it is created.
 type GroupSpaces interface {
-	IsMember(ctx context.Context, groupID, userID string) (bool, error)
 	CanSee(ctx context.Context, groupID, userID string) (bool, error)
 	IsManager(ctx context.Context, groupID, userID string) (bool, error)
 	VisibleTo(ctx context.Context, actor *domain.User) ([]string, error)
@@ -77,13 +76,17 @@ func New(repo *Repo, spaces GroupSpaces, declarations *datamodule.DatasetService
 }
 
 func (s *Service) List(ctx context.Context, actor *domain.User, page,
-	pageSize int) (DashboardListResult, error) {
+	pageSize int, homes ...*string) (DashboardListResult, error) {
+	var home *string
+	if len(homes) > 0 {
+		home = homes[0]
+	}
 	visible, err := s.spaces.VisibleTo(ctx, actor)
 	if err != nil {
 		return DashboardListResult{}, err
 	}
 	return s.repo.ListDashboards(ctx, DashboardListParams{
-		UserID: actor.ID, VisibleGroups: visible, Page: page, PageSize: pageSize,
+		UserID: actor.ID, VisibleGroups: visible, GroupID: home, Page: page, PageSize: pageSize,
 	})
 }
 
@@ -282,9 +285,7 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 	}
 	flat := make([]domain.DashboardFilter, 0, dashboardFiltersLimit)
 	for at, row := range body.FilterRows {
-		for _, one := range row.Filters {
-			flat = append(flat, one)
-		}
+		flat = append(flat, row.Filters...)
 		if len(row.Filters) > dashboardFiltersLimit {
 			fields[fmt.Sprintf("body.filterRows[%d]", at)] = fmt.Sprintf(
 				"A line holds at most %d conditions.", dashboardFiltersLimit)
@@ -308,10 +309,15 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 		if strings.TrimSpace(filter.Slot.Field) == "" {
 			fields[path+".slot"] = "A filter names the column it narrows."
 		}
-		// `number` is what the bar offers for a column compared by size; refusing it here made a board
-		// with such a filter impossible to save after the page had already let somebody add one.
 		if filter.Kind != "date" && filter.Kind != "text" && filter.Kind != "enum" && filter.Kind != "number" {
 			fields[path+".kind"] = "A filter collects an `enum`, a `text`, a `number` or a `date`."
+		}
+		if filter.Kind == "number" {
+			switch filter.Op {
+			case "", "eq", "ne", "gt", "gte", "lt", "lte", "in", "not_in":
+			default:
+				fields[path+".op"] = "A number compares with eq, ne, gt, gte, lt, lte, in or not_in."
+			}
 		}
 		switch filter.Op {
 		// `range` is what a date filter calls its two ends; the condition itself is written as two
@@ -377,14 +383,15 @@ func homeOf(ctx context.Context, spaces GroupSpaces, actor *domain.User,
 	if groupID == nil || strings.TrimSpace(*groupID) == "" {
 		return "", nil
 	}
-	seen, err := spaces.CanSee(ctx, *groupID, actor.ID)
+	home := strings.TrimSpace(*groupID)
+	seen, err := spaces.CanSee(ctx, home, actor.ID)
 	if err != nil {
 		return "", err
 	}
 	if !seen {
 		return "", httpx.ErrNotFound
 	}
-	return *groupID, nil
+	return home, nil
 }
 
 // FolderInput is a folder as a caller describes it: a name, where it goes, and which space it is in.
@@ -396,8 +403,8 @@ type FolderInput struct {
 
 // Folders is every folder the reader may see, and how many there are. The tree is not built here: the
 // page has the dashboards too, and a tree built in two places is a tree that disagrees with itself.
-func (s *Service) Folders(ctx context.Context, actor *domain.User) (FolderListResult, error) {
-	return s.repo.ListFolders(ctx, actor.ID)
+func (s *Service) Folders(ctx context.Context, actor *domain.User, home *string) (FolderListResult, error) {
+	return s.repo.ListFolders(ctx, actor.ID, home)
 }
 
 func (s *Service) CreateFolder(ctx context.Context, actor *domain.User,
@@ -461,12 +468,20 @@ func (s *Service) Move(ctx context.Context, actor *domain.User, id string,
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.repo.GetDashboard(ctx, id, actor.ID, visible); err != nil {
+	current, err := s.repo.GetDashboard(ctx, id, actor.ID, visible)
+	if err != nil {
 		return nil, err
 	}
-	if folderID != nil && *folderID != "" {
-		if _, err := s.repo.FolderFor(ctx, *folderID, actor.ID); err != nil {
+	folderID = trimID(folderID)
+	if folderID != nil {
+		folder, err := s.repo.FolderFor(ctx, *folderID, actor.ID)
+		if err != nil {
 			return nil, err
+		}
+		if !sameHome(current.GroupID, folder.GroupID) {
+			return nil, httpx.ValidationError(map[string]string{
+				"folderId": "A dashboard cannot go into a folder from another space.",
+			})
 		}
 	}
 	if err := s.repo.MoveDashboard(ctx, id, trimID(folderID)); err != nil {
@@ -475,11 +490,26 @@ func (s *Service) Move(ctx context.Context, actor *domain.User, id string,
 	return s.repo.GetDashboard(ctx, id, actor.ID, visible)
 }
 
+func sameHome(a, b *string) bool {
+	left, right := "", ""
+	if a != nil {
+		left = strings.TrimSpace(*a)
+	}
+	if b != nil {
+		right = strings.TrimSpace(*b)
+	}
+	return left == right
+}
+
 func trimID(id *string) *string {
-	if id == nil || *id == "" {
+	if id == nil {
 		return nil
 	}
-	return id
+	clean := strings.TrimSpace(*id)
+	if clean == "" {
+		return nil
+	}
+	return &clean
 }
 
 func cleanName(raw, field string, limit int) (string, map[string]string) {

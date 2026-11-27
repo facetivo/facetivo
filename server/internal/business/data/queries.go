@@ -29,13 +29,17 @@ const (
 	queryRows = 200000
 	// shapeRows bounds a look at the shape of a database: one row per table, or one row per column.
 	// Past it the answer would be partial, so the three readers below refuse rather than truncate.
-	shapeRows    = 20000
-	queryTimeout = 5 * time.Minute
+	shapeRows = 20000
+	// definitionRows bounds a catalogue look at one table: its columns and its indexes, not its data.
+	definitionRows = 2000
+	queryTimeout   = 5 * time.Minute
 	// Where a statement came from. `agent` for a tool call, `user` for the workbench, and
 	// `schema` for a look at the shape rather than at the data — one of these is not a question
 	// about rows, and a history that mixes them is harder to read.
 	sourceSchema = "schema"
-	sourceUser   = "user"
+	// sourceDefinition is a look at how a table is stored rather than at what it holds.
+	sourceDefinition = "definition"
+	sourceUser       = "user"
 )
 
 // Query runs and records raw SQL; connect checks management capabilities and grants first.
@@ -122,6 +126,9 @@ func (s *SourceService) queryChecked(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return nil, err
 	}
+	if plan.local {
+		return s.localQuery(ctx, actor, plan)
+	}
 	opened, db, err := s.open(ctx, actor, plan.source.Slug)
 	if err != nil {
 		return nil, err
@@ -133,6 +140,53 @@ func (s *SourceService) queryChecked(ctx context.Context, actor *domain.User,
 		MaxRows: queryRows,
 		Timeout: timeoutOf(plan.dataset),
 	})
+}
+
+// localQuery answers a question about rows the platform keeps.
+//
+// There is no engine here at all: the rows are already in memory, so the question is run over them
+// the way a dataframe would be — filter, group, project, order. Nothing is opened, nothing is sent,
+// and the answer never leaves this process.
+func (s *SourceService) localQuery(ctx context.Context, actor *domain.User,
+	plan *askedQuestion) (*domain.QueryResult, error) {
+	record := domain.Query{
+		ActorID:   actor.ID,
+		Source:    sourceDataset,
+		Statement: fmt.Sprintf("read in process: %d rows of %s", len(plan.dataset.Rows), plan.dataset.Slug),
+	}
+	record.DatasetID, record.DatasetSlug = plan.dataset.ID, plan.dataset.Slug
+	recorded, err := s.repo.StartQuery(ctx, record)
+	if err != nil {
+		return nil, err
+	}
+
+	start := time.Now()
+	columns, rows, runErr := frameOf(plan.dataset).answer(plan.question)
+	elapsed := time.Since(start)
+
+	status, failure := domain.QueryOK, ""
+	if runErr != nil {
+		status, failure = domain.QueryFailed, runErr.Error()
+	}
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.repo.FinishQuery(finishCtx, recorded.ID, status, failure, len(rows), false, elapsed); err != nil {
+		httpx.Logger(ctx).Warn("could not finish the query record", "query_id", recorded.ID, "error", err)
+	}
+	if runErr != nil {
+		// Nothing was sent anywhere, so nothing was refused by an engine: this is the platform saying
+		// what it does not read.
+		return nil, httpx.NewError(422, "local_query_refused", runErr.Error())
+	}
+	return &domain.QueryResult{
+		QueryID:    recorded.ID,
+		ComputedAt: start.UTC(),
+		Cached:     false,
+		Columns:    columns,
+		Rows:       rows,
+		RowCount:   len(rows),
+		ElapsedMS:  elapsed.Milliseconds(),
+	}, nil
 }
 
 // timeoutOf is the dataset's own wall clock, or the platform's when it did not set one.
@@ -154,9 +208,9 @@ func (s *SourceService) Schema(ctx context.Context, actor *domain.User, conversa
 	if err != nil {
 		return nil, err
 	}
-	statement, err := datasource.SchemaStatement(datasource.Engine(item.Engine), item.Database, table)
+	statement, err := namespaceOf(item).Columns(datasource.Engine(item.Engine), table)
 	if err != nil {
-		return nil, err
+		return nil, incomplete(err)
 	}
 	result, err := s.execute(ctx, actor, conversationID, sourceSchema, item, db, statement,
 		datasource.Limits{MaxRows: shapeRows, Timeout: queryTimeout})
@@ -172,6 +226,22 @@ func (s *SourceService) Schema(ctx context.Context, actor *domain.User, conversa
 	return result, nil
 }
 
+// TableDefinition reads how the source stores one table: its keys, its partitions, how it is
+// distributed, what it indexes. Nothing here is a permission — it answers "how does this read
+// cheaply", which is a different question from "what may I ask of it".
+func (s *SourceService) TableDefinition(ctx context.Context, actor *domain.User, slug, table string) (*domain.QueryResult, error) {
+	item, db, err := s.connect(ctx, actor, slug)
+	if err != nil {
+		return nil, err
+	}
+	statement, err := datasource.DefinitionStatement(datasource.Engine(item.Engine), item.Database, table)
+	if err != nil {
+		return nil, err
+	}
+	return s.execute(ctx, actor, "", sourceDefinition, item, db, statement,
+		datasource.Limits{MaxRows: definitionRows, Timeout: queryTimeout})
+}
+
 // TableColumns lists the columns of one table, for a dataset being described. It is the same
 // dialect statement `datasource_schema` runs, read for names and types rather than for a model.
 func (s *SourceService) TableColumns(ctx context.Context, actor *domain.User, slug,
@@ -180,9 +250,9 @@ func (s *SourceService) TableColumns(ctx context.Context, actor *domain.User, sl
 	if err != nil {
 		return nil, err
 	}
-	statement, err := datasource.SchemaStatement(datasource.Engine(item.Engine), item.Database, table)
+	statement, err := namespaceOf(item).Columns(datasource.Engine(item.Engine), table)
 	if err != nil {
-		return nil, err
+		return nil, incomplete(err)
 	}
 	result, err := s.execute(ctx, actor, "", sourceSchema, item, db, statement,
 		datasource.Limits{MaxRows: shapeRows, Timeout: queryTimeout})
@@ -193,16 +263,26 @@ func (s *SourceService) TableColumns(ctx context.Context, actor *domain.User, sl
 		return nil, httpx.NewError(http.StatusUnprocessableEntity, "shape_too_large",
 			table+" has more than "+strconv.Itoa(shapeRows)+" columns; point the dataset at a narrower one.")
 	}
-	columns := make([]datasource.Column, 0, len(result.Rows))
-	for _, row := range result.Rows {
+	return tableColumnsOf(datasource.Engine(item.Engine), result.Rows)
+}
+
+// Nested structure must come from source metadata, not guesses based on classification strings.
+func tableColumnsOf(engine datasource.Engine, rows [][]any) ([]datasource.Column, error) {
+	columns := make([]datasource.Column, 0, len(rows))
+	for _, row := range rows {
 		if len(row) < 2 {
 			continue
 		}
 		native := text(row[1])
+		shape, err := datasource.ParseType(engine, native)
+		if err != nil {
+			return nil, fmt.Errorf("column %q: %w", text(row[0]), err)
+		}
 		columns = append(columns, datasource.Column{
 			Name:     text(row[0]),
 			Type:     native,
-			DataType: datasource.TypeOf(datasource.Engine(item.Engine), native),
+			DataType: datasource.TypeOf(engine, native),
+			Shape:    &shape,
 		})
 	}
 	return columns, nil
@@ -212,14 +292,20 @@ func (s *SourceService) TableColumns(ctx context.Context, actor *domain.User, sl
 // inside them. The same dialect statement as Schema with no table named, read as names rather than
 // as a result a model sees.
 func (s *SourceService) Tables(ctx context.Context, actor *domain.User,
-	slug string) ([]datasource.Table, error) {
+	slug, schema string) ([]datasource.Table, error) {
 	item, db, err := s.connect(ctx, actor, slug)
 	if err != nil {
 		return nil, err
 	}
-	statement, err := datasource.SchemaStatement(datasource.Engine(item.Engine), item.Database, "")
+	// The schema in the request wins over the connection's own, and none at all means the
+	// connection's: a form picks a schema first, and then asks for what is inside it.
+	where := namespaceOf(item)
+	if picked := strings.TrimSpace(schema); picked != "" {
+		where.Database = picked
+	}
+	statement, err := where.Tables(datasource.Engine(item.Engine))
 	if err != nil {
-		return nil, err
+		return nil, incomplete(err)
 	}
 	result, err := s.execute(ctx, actor, "", sourceSchema, item, db, statement,
 		datasource.Limits{MaxRows: shapeRows, Timeout: queryTimeout})
@@ -230,18 +316,32 @@ func (s *SourceService) Tables(ctx context.Context, actor *domain.User,
 		return nil, httpx.NewError(http.StatusUnprocessableEntity, "shape_too_large",
 			"this connection has more than "+strconv.Itoa(shapeRows)+" tables; give the dataset a schema of its own.")
 	}
-	tables := make([]datasource.Table, 0, len(result.Rows))
-	for _, row := range result.Rows {
-		if len(row) < 2 {
-			continue
-		}
-		table := datasource.Table{Schema: text(row[0]), Name: text(row[1])}
-		if len(row) > 2 {
-			table.Type = text(row[2])
-		}
-		tables = append(tables, table)
+	return where.ReadTables(result.Rows), nil
+}
+
+// Schemas is the first half of the catalogue a dataset form offers: which databases this connection
+// can read. The tables are asked for afterwards, inside one of them.
+func (s *SourceService) Schemas(ctx context.Context, actor *domain.User,
+	slug string) ([]datasource.Table, error) {
+	item, db, err := s.connect(ctx, actor, slug)
+	if err != nil {
+		return nil, err
 	}
-	return tables, nil
+	where := namespaceOf(item)
+	statement, err := where.Schemas(datasource.Engine(item.Engine))
+	if err != nil {
+		return nil, incomplete(err)
+	}
+	result, err := s.execute(ctx, actor, "", sourceSchema, item, db, statement,
+		datasource.Limits{MaxRows: shapeRows, Timeout: queryTimeout})
+	if err != nil {
+		return nil, err
+	}
+	if result.Truncated {
+		return nil, httpx.NewError(http.StatusUnprocessableEntity, "shape_too_large",
+			"this connection has more than "+strconv.Itoa(shapeRows)+" schemas; give the dataset a schema of its own.")
+	}
+	return where.ReadSchemas(result.Rows), nil
 }
 
 // StatementColumns asks a statement what it returns, without reading it: a virtual dataset has no
@@ -253,6 +353,18 @@ func (s *SourceService) StatementColumns(ctx context.Context, actor *domain.User
 		return nil, err
 	}
 	return datasource.Describe(ctx, datasource.Engine(item.Engine), db, statement, queryTimeout)
+}
+
+// namespaceOf is where a connection reads. Every question about a catalogue goes through it, so the
+// one place that knows a catalog has three parts is the namespace rather than each caller.
+func namespaceOf(item *domain.DataSource) datasource.Namespace {
+	return datasource.NewNamespace(item.Catalog, item.Database)
+}
+
+// incomplete is a form that has not said where to look: the sentence names the field, and 422 says
+// it is the caller's to fix rather than a fault on this side.
+func incomplete(err error) error {
+	return httpx.NewError(http.StatusUnprocessableEntity, "datasource_incomplete", err.Error())
 }
 
 // text reads a value the driver handed back as a string, without inventing one for a NULL.
@@ -477,13 +589,21 @@ func (s *SourceService) executeFor(ctx context.Context, actor *domain.User, conv
 // connection the call would then be refused is worse than no list.
 func (s *SourceService) Reachable(ctx context.Context,
 	actor *domain.User) ([]domain.DataSourceSummary, error) {
-	return s.repo.ReachableDataSources(ctx, actor.ID)
+	groups, err := s.groups.VisibleTo(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.ReachableDataSources(ctx, actor.ID, groups)
 }
 
 // available is the list a wrong slug gets back. A model that guessed a name is one sentence away
 // from the right one, and making it read a schema to find out is a round trip it did not need.
 func (s *SourceService) available(ctx context.Context, userID string) string {
-	items, err := s.repo.ReachableDataSources(ctx, userID)
+	groups, err := s.groups.GroupsOf(ctx, userID)
+	if err != nil {
+		return "none are configured"
+	}
+	items, err := s.repo.ReachableDataSources(ctx, userID, groups)
 	if err != nil || len(items) == 0 {
 		return "none are configured"
 	}

@@ -1,18 +1,13 @@
-// Package sqlparse reads a SELECT statement into the expression tree the rest of the platform
-// already speaks.
+// Package sqlparse reads a SELECT statement into the expression tree the rest of the platform speaks.
 //
-// It is not a SQL parser. It is a reader for one shape of statement — a row set read from physical
-// tables — and it refuses everything else by name, because the tree it produces cannot hold a
-// window function, a set operation or a second statement. A reader that accepted those and dropped
-// them would answer a different question than the one that was written, which is the one failure
-// mode this whole layer exists to prevent.
+// Not a SQL parser: a reader for one shape of statement — rows read from physical tables — and it
+// refuses the rest by name, because a window function, a set operation or a second statement has no
+// node in that tree. Accepting one and dropping it would answer a different question than the one
+// written.
 //
-// What is shared with a question is the expression tree: predicates, calls, literals and columns
-// are `Expr`, so a condition read from text and a condition built by a tool are the same
-// nodes and go through the same checks afterwards. What differs is the envelope — a question is an
-// *answer* (aggregates, groups, a window over the answer), while a dataset's definition is a *row
-// set* (projections, tables, a join). They are two grammars over one tree, not one grammar with a
-// flag.
+// The tree is shared with questions — predicates, calls, literals and columns are `Expr` — but the
+// envelope differs: a question is an answer (aggregates, groups, a window over it), a dataset is a
+// row set (projections, tables, a join).
 package sqlparse
 
 import (

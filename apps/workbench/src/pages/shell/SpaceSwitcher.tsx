@@ -3,12 +3,12 @@ import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
+import { press } from '@console/lib/analytics'
 import { Button, Menu, Modal } from '@console/components/ui'
 import type { MenuItem } from '@console/components/ui'
 import { ChevronDownIcon, GroupsIcon, PlusIcon, UserIcon } from '@console/components/icons'
 import { PERSONAL_SPACE, useSpace } from '../../state/space'
-import { useDocumentTrust } from '../../state/documentTrust'
-import { useAuth } from '@console/state/auth'
+import { sectionFor, spaceSectionPath } from './Shell'
 
 /**
  * Which space you are in, and the way to another one. It sits above the sections because it is
@@ -19,7 +19,7 @@ import { useAuth } from '@console/state/auth'
  * except for the one section a personal space does not have.
  */
 export function SpaceSwitcher({ keep, collapsed }: { keep: string; collapsed: boolean }) {
-  const { t } = useI18n()
+  const { t, errorText } = useI18n()
   const space = useSpace()
   const navigate = useNavigate()
   const client = useQueryClient()
@@ -28,22 +28,19 @@ export function SpaceSwitcher({ keep, collapsed }: { keep: string; collapsed: bo
   const [description, setDescription] = useState('')
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState('')
-  const { user } = useAuth()
+
   // A setting about this place, stored by the server: the same answer on every device. A personal
   // space has no group to name, so what it vouches for is this person's own pages — the same row
   // that "always trust my own pages" writes from a page.
-  const documentTrust = useDocumentTrust(user?.id)
-  const trustedHere = space.personal
-    ? documentTrust.trustsSelf()
-    : documentTrust.trustsSpace(space.key)
 
   const go = (key: string) => {
     if (space.is(key)) return
-    const section = key === PERSONAL_SPACE && keep === '/members' ? '' : keep
+    const section = spaceSectionPath(sectionFor(keep), key === PERSONAL_SPACE)
     navigate(`/s/${key}${section}`)
   }
 
   const create = () => {
+    press('space.create')
     setSaving(true)
     setFailure('')
     void api
@@ -55,7 +52,7 @@ export function SpaceSwitcher({ keep, collapsed }: { keep: string; collapsed: bo
         void client.invalidateQueries({ queryKey: ['groups'] })
         navigate(`/s/${group.id}`)
       })
-      .catch(() => setFailure(t('groups.nameTaken')))
+      .catch((error) => setFailure(errorText(error)))
       .finally(() => setSaving(false))
   }
 
@@ -72,19 +69,8 @@ export function SpaceSwitcher({ keep, collapsed }: { keep: string; collapsed: bo
       checked: group.id === space.key,
       onSelect: () => go(group.id),
     })),
-    {
-      // No icon: a check drawn beside the label is indistinguishable from the check that says the
-      // answer is on, and this item is a toggle whose state has to be readable at a glance.
-      label: t('spaces.documentScripts'),
-      // A page that runs as written is a page whose scripts execute. Trusting a space is the
-      // standing answer to that question for every page in it.
-      checked: trustedHere,
-      disabled: documentTrust.pending,
-      onSelect: () =>
-        space.personal
-          ? documentTrust.setTrust('user', user?.id ?? '', !trustedHere)
-          : documentTrust.setTrust('group', space.key, !trustedHere),
-    },
+    ...(space.hasMoreGroups ? [{ label: t('common.loadMore'), onSelect: space.loadMoreGroups }] : []),
+    ...(space.groupsError ? [{ label: t('common.retry'), onSelect: space.retryGroups }] : []),
     {
       label: t('spaces.new'),
       icon: <PlusIcon size={15} />,
@@ -136,7 +122,8 @@ export function SpaceSwitcher({ keep, collapsed }: { keep: string; collapsed: bo
       />
       <Modal
         open={creating}
-        onClose={() => setCreating(false)}
+        busy={saving}
+        onClose={() => { if (!saving) setCreating(false) }}
         title={t('spaces.newTitle')}
         footer={
           <>

@@ -1,3 +1,5 @@
+// @vitest-environment node
+import { expect, it } from 'vitest'
 import type { ChatMessage, ConversationSnapshot, ConversationTurn, ConversationTool } from '@console/types'
 import { api, ApiError } from '@console/lib/api'
 import { fromThreadMessageLike } from '@assistant-ui/core'
@@ -81,6 +83,7 @@ export function runConversationTests(): number {
     check(answerBlock({ question, turn, connection: 'connected' }) === 'outdated', 'A running turn accepted an answer')
     check(answerBlock({ question, turn: { ...waiting, cancelRequestedAt: turn.createdAt }, connection: 'connected' }) === 'cancelling', 'A cancelling turn accepted an answer')
     check(answerBlock({ question, turn: waiting, connection: 'reconnecting' }) === 'offline', 'A disconnected view accepted an answer')
+  check(answerBlock({ question, turn: waiting, connection: 'loading' }) === null, 'A question waited for a stream it did not need')
     check(answerBlock({ question, turn: waiting, connection: 'connected', busy: true }) === 'busy', 'A busy view accepted an answer')
     check(answerBlock({ question, turn: waiting, connection: 'connected', stopping: true }) === 'cancelling', 'A stop in flight accepted an answer')
     check(answerBlock({ question: { ...question, version: 0 }, turn: waiting, connection: 'connected' }) === 'outdated', 'A legacy question accepted an answer')
@@ -547,3 +550,11 @@ async function runConversationApiTests(): Promise<number> {
     return count
   } finally { globalThis.fetch = previousFetch }
 }
+
+it('runs all 37 conversation state and projection contracts', () => {
+  expect(runConversationTests()).toBe(37)
+})
+
+it('runs all 18 connection and real API contracts', async () => {
+  expect(await runConversationConnectionTests()).toBe(18)
+})

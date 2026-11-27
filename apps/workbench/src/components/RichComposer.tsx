@@ -4,6 +4,17 @@ import { inlineTags, PICTURE_TAG, tagHues, tagLabel } from '@console/lib/inlineT
 // `[[img:<id>]]` is how a picture is written down. The editor shows a badge; the two functions below
 // translate between the badge and the tag.
 
+const badge = (id: string, hue: number, url?: string) => {
+  const node = document.createElement('span')
+  node.className = 'wb-rich-pic'
+  node.contentEditable = 'false'
+  node.dataset.img = id
+  node.textContent = tagLabel(id)
+  node.style.setProperty('--pic-hue', String(hue))
+  if (url) node.dataset.url = url
+  return node
+}
+
 export interface RichComposerHandle {
   /** Puts a picture where the cursor is. The badge is a node the caret cannot enter or break. */
   insertPicture: (id: string, url: string) => void
@@ -45,18 +56,10 @@ export default function RichComposer({
   placeholder: string
 }) {
   const box = useRef<HTMLDivElement>(null)
-  const written = useRef(value)
-
-  const badge = (id: string, hue: number, url?: string) => {
-    const node = document.createElement('span')
-    node.className = 'wb-rich-pic'
-    node.contentEditable = 'false'
-    node.dataset.img = id
-    node.textContent = tagLabel(id)
-    node.style.setProperty('--pic-hue', String(hue))
-    if (url) node.dataset.url = url
-    return node
-  }
+  const written = useRef<string | null>(null)
+  const composing = useRef(false)
+  const compositionEnd = useRef(0)
+  const external = useRef<string | undefined>(undefined)
 
   // The text as it will be stored: badges back to their references, line breaks back to `\n`.
   const serialize = (root: Node): string => {
@@ -101,6 +104,7 @@ export default function RichComposer({
   // come back through here.
   useEffect(() => {
     if (!box.current || value === written.current) return
+    if (composing.current) { external.current = value; return }
     written.current = value
     box.current.replaceChildren(render(value))
   }, [value])
@@ -130,8 +134,8 @@ export default function RichComposer({
         selection?.removeAllRanges()
         selection?.addRange(range)
       }
-      onChange(serialize(element))
       written.current = serialize(element)
+      onChange(written.current)
     },
     focus: () => box.current?.focus(),
     caretAtEnd: () => {
@@ -156,7 +160,21 @@ export default function RichComposer({
       aria-label={placeholder}
       data-placeholder={placeholder}
       suppressContentEditableWarning
+      onCompositionStart={() => { composing.current = true }}
+      onCompositionEnd={() => {
+        composing.current = false
+        compositionEnd.current = Date.now()
+        const root = box.current!
+        if (external.current !== undefined) {
+          root.replaceChildren(render(external.current))
+          external.current = undefined
+        }
+        const text = serialize(root)
+        written.current = text
+        onChange(text)
+      }}
       onInput={() => {
+        if (composing.current) return
         const text = serialize(box.current!)
         written.current = text
         onChange(text)
@@ -176,7 +194,7 @@ export default function RichComposer({
       onClick={(event) => {
         const badge = (event.target as HTMLElement).closest<HTMLElement>('.wb-rich-pic')
         const id = badge?.dataset.img
-        if (id) onPictureClick?.(id)
+        if (id && !id.startsWith('upload:')) onPictureClick?.(id)
       }}
       onDrop={(event) => {
         const files = [...(event.dataTransfer?.files ?? [])].filter((file) => file.type.startsWith('image/'))
@@ -186,6 +204,8 @@ export default function RichComposer({
       }}
       onDragOver={(event) => { if (event.dataTransfer?.types.includes('Files')) event.preventDefault() }}
       onKeyDown={(event) => {
+        if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229 ||
+          (event.key === 'Enter' && Date.now() - compositionEnd.current < 50)) return
         if (onKeyDown?.(event)) return
         if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
         event.preventDefault()

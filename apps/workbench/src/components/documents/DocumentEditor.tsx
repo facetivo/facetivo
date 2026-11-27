@@ -3,7 +3,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { createPortal } from 'react-dom'
-import type { Document, DocumentFormat, DocumentVisibility } from '@console/types'
+import type { Document, DocumentDraft, DocumentFormat, DocumentVisibility } from '@console/types'
+import { useUnsavedNavigation } from '../../pages/shell/Pane'
+import { useSpaceOrNull } from '../../state/space'
 import {
   CodeIcon,
   EyeIcon,
@@ -17,12 +19,13 @@ import { useTheme } from '@console/state/theme'
 import { useAuth } from '@console/state/auth'
 import { Button, Modal } from '@console/components/ui'
 import { copyText } from '../../clipboard'
-import { allow, allowedBy, declineBody, declinedBody } from './runConsent'
+import { allow, allowedBy, declineBody, declinedBody, revokeAllowed } from './runConsent'
 import { useDocumentTrust } from '../../state/documentTrust'
 import { RunDocumentDialog, type RunScope } from './RunDocumentDialog'
 import { decideRun } from './runDecision'
 import { inspectMarkup, needsFrame } from './inspectMarkup'
 import type { AskFailure } from './ScriptedDocument'
+import './document-workspace.css'
 
 // The editor is a dependency the size of a small application, and it is only needed on this page.
 const SourceEditor = lazy(() => import('./SourceEditor'))
@@ -75,7 +78,8 @@ export default function DocumentEditor({
   // surfaces fit is measured, because a panel can be dragged and maximized.
   variant?: 'page' | 'panel'
 }) {
-  const { t, relative, dateTime } = useI18n()
+  const { t, relative, dateTime, errorText } = useI18n()
+  const space = useSpaceOrNull()
   const { choice } = useTheme()
   const { user } = useAuth()
   const client = useQueryClient()
@@ -104,6 +108,8 @@ export default function DocumentEditor({
   const text = useRef('')
   const [preview, setPreview] = useState('')
   const [version, setVersion] = useState(0)
+  const baseVersion = useRef(0)
+  const recoveryKey = `facetivo.docDraft.${encodeURIComponent(user?.id ?? '')}.${encodeURIComponent(id)}`
   const [state, setState] = useState<SaveState>('clean')
   const [problem, setProblem] = useState('')
   // A draft is a real row on the server, written while somebody types and deleted when they
@@ -122,6 +128,16 @@ export default function DocumentEditor({
   // paragraph has to be written on the way out or it is gone.
   const latest = useRef({ title: '', body: '' })
   const dirty = useRef(false)
+  const [unsaved, setUnsaved] = useState(false)
+  const navigation = useUnsavedNavigation(unsaved || state === 'saving')
+  const writes = useRef<Promise<unknown>>(Promise.resolve())
+  const writeEpoch = useRef(0)
+  const barrier = useRef<'publish' | 'reload' | null>(null)
+  const conflicted = useRef(false)
+  conflicted.current = state === 'conflict'
+  const pendingWrites = useRef(0)
+  const [askingReload, setAskingReload] = useState(false)
+  const [trustOpen, setTrustOpen] = useState(false)
   const previewTimer = useRef(0)
   // How much of the page the editor gets. A document is read as much as it is written, and a chart
   // in a half-width preview is a chart nobody can read — so the split is the reader's to set, and
@@ -141,10 +157,14 @@ export default function DocumentEditor({
   // The question is asked in a dialog, and a dialog that reopened on every render would be worse
   // than the row it replaced: this is the reader asking for it again after saying no.
   const [askAgain, setAskAgain] = useState(false)
-  const reading = mode === 'read'
+  const reading = mode === 'read' || page.data?.document.canEdit === false
   // The preview beside the source is the page; widening it is a way of reading that page, not a
   // third room. Which is why the control for it sits in the preview's own corner.
   const [widePreview, setWidePreview] = useState(false)
+  const [sourceOnly, setSourceOnly] = useState(false)
+  const [readSource, setReadSource] = useState(false)
+  const sourcePane = useRef<HTMLDivElement>(null)
+  const sourceFocus = useRef<HTMLElement | null>(null)
   const panes = useRef<HTMLDivElement>(null)
   const watch = useRef<ResizeObserver | null>(null)
   const dragging = useRef(false)
@@ -153,7 +173,7 @@ export default function DocumentEditor({
   // that has been dragged wider gets the split back on its own.
   const [roomForTwo, setRoomForTwo] = useState(true)
   // Two panes need two readable columns; widening the preview is the reader saying "one will do".
-  const twoUp = roomForTwo && !widePreview
+  const twoUp = roomForTwo && !widePreview && !sourceOnly
 
   // What the editor last took from the server. Polling hands back the same page over and over, and
   // an effect keyed on the object would reset what somebody is typing every three seconds.
@@ -181,6 +201,7 @@ export default function DocumentEditor({
   useEffect(() => {
     const loaded = page.data?.document
     if (!loaded) return
+    if (barrier.current || pendingWrites.current > 0) return
     const draftSeq = page.data?.draft?.seq ?? 0
     const seen = applied.current
     // Nothing moved. Versions and seqs only go up, so an answer that is older than what is on
@@ -188,13 +209,17 @@ export default function DocumentEditor({
     if (seen && seen.id === loaded.id && loaded.version === seen.version && draftSeq === seen.draftSeq) {
       return
     }
-    if (seen && seen.id === loaded.id && loaded.version < seen.version) return
+    if (seen && seen.id === loaded.id && (
+      loaded.version < seen.version ||
+      (loaded.version === seen.version && draftSeq > 0 && draftSeq < seen.draftSeq)
+    )) return
 
     // Somebody is typing this page and it changed underneath them. Their text is not thrown away
     // and the newer text is not hidden either: it is a conflict, which has a way out in each
     // direction. (The server arbitrates the writes; this is about what the pane shows.)
     if (seen && seen.id === loaded.id && dirty.current) {
-      applied.current = { id: loaded.id, version: loaded.version, draftSeq }
+      window.clearTimeout(draftTimer.current)
+      writeEpoch.current += 1
       setState('conflict')
       return
     }
@@ -215,53 +240,103 @@ export default function DocumentEditor({
     setDraftAt(unfinished?.updatedAt ?? '')
     latest.current = { title: shown.title, body: shown.body }
     dirty.current = false
-  }, [page.data])
-
-  const writeDraft = useCallback(async () => {
-    const sent = { ...latest.current }
-    try {
-      const { draft } = await api.saveDraft(id, sent)
-      // Only clean if nothing was typed while the write was in flight; otherwise the next timer
-      // still has work and leaving the page still has something to flush.
-      if (latest.current.title === sent.title && latest.current.body === sent.body) {
-        dirty.current = false
+    setUnsaved(false)
+    baseVersion.current = loaded.version
+    if (!seen) {
+      try {
+        const raw = sessionStorage.getItem(recoveryKey)
+        const recovered = raw ? JSON.parse(raw) : null
+        if (recovered && typeof recovered.title === 'string' && typeof recovered.body === 'string' && typeof recovered.version === 'number') {
+          if (recovered.title === shown.title && recovered.body === shown.body) {
+            sessionStorage.removeItem(recoveryKey)
+          } else {
+            latest.current = { title: recovered.title, body: recovered.body }
+            text.current = recovered.body
+            setTitle(recovered.title)
+            setPreview(recovered.body)
+            dirty.current = true
+            setUnsaved(true)
+            setHasDraft(true)
+            setMode('edit')
+            setState(recovered.version === loaded.version ? 'failed' : 'conflict')
+          }
+        }
+      } catch {
+        // Keep server content when the local recovery copy cannot be read.
       }
-      setDraftAt(draft.updatedAt)
-      setHasDraft(true)
-      // What was just written is what the reader wrote, so its stored digest is allowed: without
-      // this the page they are looking at would stop, three seconds after they typed, because the
-      // round trip turned their own edit into "this page has changed".
-      if (draft.bodySha256) allow(id, draft.bodySha256)
-    } catch (error) {
-      setState('failed')
-      setProblem(error instanceof Error ? error.message : String(error))
     }
-  }, [id])
+  }, [page.data, recoveryKey])
+
+  const markDirty = useCallback((value: boolean) => {
+    dirty.current = value
+    setUnsaved(value)
+    try {
+      if (value) sessionStorage.setItem(recoveryKey, JSON.stringify({ ...latest.current, version: baseVersion.current }))
+      else sessionStorage.removeItem(recoveryKey)
+    } catch {
+      // When storage is unavailable, the leave guard warns about unsaved changes.
+    }
+  }, [recoveryKey])
+
+  const writeDraft = useCallback((): Promise<boolean> => {
+    const epoch = writeEpoch.current
+    const write = writes.current.then(async () => {
+      if (epoch !== writeEpoch.current || barrier.current || conflicted.current || !dirty.current) return !dirty.current
+      const sent = { ...latest.current }
+      pendingWrites.current += 1
+      try {
+        const { draft: saved } = await api.saveDraft(id, sent)
+        if (latest.current.title === sent.title && latest.current.body === sent.body) markDirty(false)
+        setDraftAt(saved.updatedAt)
+        setHasDraft(true)
+        await client.cancelQueries({ queryKey: ['document', id] })
+        const cached = client.getQueryData<{ document: Document; draft: DocumentDraft | null }>(['document', id])
+        const changedElsewhere = saved.baseVersion !== baseVersion.current || Boolean(cached && cached.document.version !== baseVersion.current)
+        if (cached) {
+          applied.current = { id, version: baseVersion.current, draftSeq: saved.seq }
+          client.setQueryData(['document', id], { ...cached, draft: saved })
+        }
+        if (saved.bodySha256) allow(user?.id ?? '', id, saved.bodySha256)
+        if (changedElsewhere && !barrier.current) {
+          markDirty(true)
+          setState('conflict')
+        } else if (!barrier.current) {
+          setState('clean')
+          setProblem('')
+        }
+        return true
+      } catch (error) {
+        markDirty(true)
+        setState('failed')
+        setProblem(errorText(error))
+        return false
+      } finally {
+        pendingWrites.current -= 1
+      }
+    })
+    writes.current = write
+    return write
+  }, [client, errorText, id, markDirty, user?.id])
 
   const queueDraft = useCallback(() => {
-    dirty.current = true
+    markDirty(true)
     window.clearTimeout(draftTimer.current)
-    draftTimer.current = window.setTimeout(() => void writeDraft(), DRAFT_MS)
-  }, [writeDraft])
+    if (!barrier.current && !conflicted.current) draftTimer.current = window.setTimeout(() => void writeDraft(), DRAFT_MS)
+  }, [markDirty, writeDraft])
 
-  // Leaving the page is not a reason to lose the last sentence: the pending write is sent on the
-  // way out, without waiting for an answer nobody is left to read.
-  useEffect(
-    () => () => {
-      window.clearTimeout(draftTimer.current)
-      window.clearTimeout(previewTimer.current)
-      if (!dirty.current) return
-      dirty.current = false
-      void api.saveDraft(id, latest.current).catch(() => {})
-    },
-    [id],
-  )
+  useEffect(() => () => {
+    window.clearTimeout(draftTimer.current)
+    window.clearTimeout(previewTimer.current)
+    void writes.current.then(async () => {
+      if (dirty.current) await api.saveDraft(id, { ...latest.current })
+    }).catch(() => {})
+  }, [id])
 
   // Renaming is its own request: it is not the text, so it neither publishes a draft nor waits for
   // one. A clash comes back as the field's own problem rather than as a failed save, because the
   // person is still holding the box that caused it.
   const commitName = async () => {
-    if (!published || !renaming) return
+    if (!published || !renaming || barrier.current) return
     const chosen = nameDraft.trim().toLowerCase()
     setRenaming(false)
     if (chosen === '' || chosen === published.slug) return
@@ -270,7 +345,11 @@ export default function DocumentEditor({
         slug: chosen,
         expectedVersion: published.version,
       })
-      client.setQueryData(['document', id], { document: saved, draft: null })
+      const held = client.getQueryData<{ document: Document; draft: DocumentDraft | null }>(['document', id])
+      applied.current = { id, version: saved.version, draftSeq: held?.draft?.seq ?? 0 }
+      baseVersion.current = saved.version
+      setVersion(saved.version)
+      client.setQueryData(['document', id], { document: saved, draft: held?.draft ?? null })
       setNameProblem('')
       void client.invalidateQueries({ queryKey: ['documents'] })
     } catch (error) {
@@ -280,44 +359,55 @@ export default function DocumentEditor({
     }
   }
 
-  // Publishing is the only thing that changes the page: it writes the body and drops the draft in
-  // the same request, so a page cannot be published and still look unpublished to its own author.
   const publish = useCallback(async () => {
-    if (!hasDraft) return
-    // A write that is still on its way would land after the publish and put the draft back.
+    if (!hasDraft || barrier.current || state === 'conflict') return
+    barrier.current = 'publish'
+    writeEpoch.current += 1
     window.clearTimeout(draftTimer.current)
-    dirty.current = false
-    const { title: nextTitle, body } = latest.current
+    const sent = { ...latest.current }
     setState('saving')
-    try {
-      const { document: saved } = await api.updateDocument(id, {
-        title: nextTitle,
-        body,
-        expectedVersion: version,
-      })
-      setVersion(saved.version)
-      latest.current = { title: saved.title, body: saved.body }
-      client.setQueryData(['document', id], { document: saved, draft: null })
-      // The tree shows titles, so a rename is the list's business too.
-      void client.invalidateQueries({ queryKey: ['documents'] })
-      setState('clean')
-      setHasDraft(false)
-      setDraftAt('')
-      onSaved(saved)
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
-        setState('conflict')
-        return
+    const operation = writes.current.then(async () => {
+      try {
+        const { document: saved } = await api.updateDocument(id, { ...sent, expectedVersion: version })
+        await client.cancelQueries({ queryKey: ['document', id] })
+        baseVersion.current = saved.version
+        setVersion(saved.version)
+        const unchanged = latest.current.title === sent.title && latest.current.body === sent.body
+        if (unchanged) {
+          latest.current = { title: saved.title, body: saved.body }
+          text.current = saved.body
+          setTitle(saved.title)
+          setPreview(saved.body)
+        }
+        markDirty(!unchanged)
+        applied.current = { id, version: saved.version, draftSeq: 0 }
+        client.setQueryData(['document', id], { document: saved, draft: null })
+        void client.invalidateQueries({ queryKey: ['documents'] })
+        setState('clean')
+        setProblem('')
+        setHasDraft(!unchanged)
+        setDraftAt('')
+        onSaved(saved)
+        return true
+      } catch (error) {
+        markDirty(true)
+        setHasDraft(true)
+        setState(error instanceof ApiError && error.status === 409 ? 'conflict' : 'failed')
+        setProblem(errorText(error))
+        return false
+      } finally {
+        barrier.current = null
       }
-      setState('failed')
-      setProblem(error instanceof Error ? error.message : String(error))
-    }
-  }, [client, hasDraft, onSaved, id, version])
+    })
+    writes.current = operation
+    if (await operation && dirty.current) queueDraft()
+  }, [client, errorText, hasDraft, onSaved, id, version, state, markDirty, queueDraft])
 
   // The keyboard is where the hand already is: nobody writing a page reaches for a mouse to save
   // one. It works in both rooms, because a draft can outlive the switch.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.target instanceof Element && event.target.closest('[role="dialog"]')) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
         event.preventDefault()
         void publish()
@@ -328,6 +418,7 @@ export default function DocumentEditor({
   }, [publish])
 
   const onBody = (next: string) => {
+    if (barrier.current === 'reload') return
     text.current = next
     latest.current.body = next
     setHasDraft(true)
@@ -343,24 +434,54 @@ export default function DocumentEditor({
     queueDraft()
   }
 
-  // Throwing the draft away is the other half of having one: publishing is a decision, and so is
-  // deciding the paragraph was not worth keeping. The dialog that asks is the only copy of what was
-  // just typed, so the answer is taken in a place that says what it costs.
-  const discard = async () => {
-    window.clearTimeout(draftTimer.current)
-    dirty.current = false
-    setAskingDiscard(false)
-    await api.discardDraft(id)
-    const fresh = await api.getDocument(id)
-    client.setQueryData(['document', id], fresh)
-    setTitle(fresh.document.title)
-    setPreview(fresh.document.body)
-    text.current = fresh.document.body
-    latest.current = { title: fresh.document.title, body: fresh.document.body }
-    setHasDraft(false)
-    setDraftAt('')
+  const applyServer = (fresh: { document: Document; draft: DocumentDraft | null }, useDraft: boolean) => {
+    const held = useDraft ? fresh.draft : null
+    const shown = held ?? fresh.document
+    window.clearTimeout(previewTimer.current)
+    applied.current = { id, version: fresh.document.version, draftSeq: fresh.draft?.seq ?? 0 }
+    latest.current = { title: shown.title, body: shown.body }
+    text.current = shown.body
+    setTitle(shown.title)
+    setPreview(shown.body)
+    baseVersion.current = fresh.document.version
+    setVersion(fresh.document.version)
+    setFormat(fresh.document.format)
+    setHasDraft(Boolean(held))
+    setDraftAt(held?.updatedAt ?? '')
+    markDirty(false)
     setState('clean')
+    setProblem('')
+    client.setQueryData(['document', id], fresh)
   }
+
+  const reload = async (useDraft: boolean) => {
+    if (barrier.current) return
+    barrier.current = 'reload'
+    writeEpoch.current += 1
+    window.clearTimeout(draftTimer.current)
+    setState('saving')
+    const operation = writes.current.then(async () => {
+      try {
+        if (!useDraft) await api.discardDraft(id)
+        const fresh = await api.getDocument(id)
+        applyServer(fresh, useDraft)
+        setAskingDiscard(false)
+        setAskingReload(false)
+        return true
+      } catch (error) {
+        markDirty(true)
+        setState('failed')
+        setProblem(errorText(error))
+        return false
+      } finally {
+        barrier.current = null
+      }
+    })
+    writes.current = operation
+    await operation
+  }
+
+  const discard = () => reload(false)
 
   const startSplit = (event: React.PointerEvent<HTMLDivElement>) => {
     event.currentTarget.setPointerCapture(event.pointerId)
@@ -387,29 +508,44 @@ export default function DocumentEditor({
 
   const chooseMode = (next: DocMode) => setMode(next)
 
-  const reload = async () => {
-    const fresh = await api.getDocument(id)
-    client.setQueryData(['document', id], fresh)
-    setState('clean')
+  const chooseLayout = (next: 'source' | 'split' | 'preview') => {
+    setWidePreview(next === 'preview')
+    setSourceOnly(next === 'source')
   }
 
-  // Giving up the edit is not throwing it away: what was typed is kept as the draft, and the page
-  // goes back to being what was published. It is the only way to the reading room, because a page
-  // somebody is halfway through is not a page to read.
-  const leaveEditing = async () => {
-    if (dirty.current) {
-      window.clearTimeout(draftTimer.current)
-      dirty.current = false
-      await api.saveDraft(id, latest.current).catch(() => {})
+  const togglePreview = () => {
+    if (!widePreview) {
+      const focused = document.activeElement
+      if (focused instanceof HTMLElement && sourcePane.current?.contains(focused)) sourceFocus.current = focused
     }
-    chooseMode('read')
+    setWidePreview((wide) => !wide)
+  }
+
+  useEffect(() => {
+    if (!widePreview && sourceFocus.current?.isConnected) {
+      sourceFocus.current.focus({ preventScroll: true })
+      sourceFocus.current = null
+    }
+  }, [widePreview])
+
+  const leaveEditing = useCallback(async () => {
+    if (barrier.current || state === 'conflict') return
+    window.clearTimeout(draftTimer.current)
+    if (!await writeDraft() || dirty.current) return
+    setMode('read')
+  }, [state, writeDraft])
+
+  const saveAndLeave = async () => {
+    if (barrier.current || state === 'conflict') return
+    window.clearTimeout(draftTimer.current)
+    if (await writeDraft() && !dirty.current) navigation.discard()
   }
 
   // Escape leaves editing, in the direction a way out should point: out. What it leaves behind is
   // the draft, which is what Exit editing does with the same gesture.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || event.defaultPrevented || event.target instanceof Element && event.target.closest('[role="dialog"]')) return
       if (mode === 'edit') void leaveEditing()
     }
     window.addEventListener('keydown', onKey)
@@ -435,13 +571,15 @@ export default function DocumentEditor({
   // Flipping it is one field of the same row, saved the same way: against the version this pane
   // read, so a page somebody else has edited in the meantime is a conflict rather than an overwrite.
   const setVisibility = async (next: DocumentVisibility) => {
-    if (!published) return
+    if (!published || barrier.current) return
     try {
       const { document: saved } = await api.updateDocument(id, {
         visibility: next,
         expectedVersion: published.version,
       })
+      baseVersion.current = saved.version
       setVersion(saved.version)
+      applied.current = { id, version: saved.version, draftSeq: page.data?.draft?.seq ?? 0 }
       client.setQueryData(['document', id], {
         document: saved,
         draft: page.data?.draft ?? null,
@@ -473,7 +611,8 @@ export default function DocumentEditor({
   // that scrolls with the text it is about is a row that ends up mixed into it.
   const needs = useMemo(() => (format === 'html' ? inspectMarkup(shown) : null), [format, shown])
   const wantsFrame = needs !== null && needsFrame(needs)
-  const allowed = allowedBy(id)
+  const account = user?.id ?? ''
+  const allowed = allowedBy(account, id)
   const digest = stored?.bodySha256 ?? ''
   // A space that was trusted runs its pages without asking — that is the preference, and it is
   // read every render so turning it off in the space menu takes effect on the next one.
@@ -489,26 +628,41 @@ export default function DocumentEditor({
     trustedSpace: documentTrust.trustsSpace(published?.groupId),
     allowed,
     digest,
-    declined: declinedBody(id),
+    declined: declinedBody(account, id),
     askAgain,
   })
   const running = decision.running
   const askOpen = decision.ask
   // Three answers, each remembered where it belongs: this body (a session), this space (a
   // preference), or this page for now (a decline, which the row above can reopen).
-  const answerRun = (choice: 'once' | 'always' | 'never', scope: RunScope = 'document') => {
-    if (choice === 'always') {
-      // The scope is the reader's choice; the digest behind "this page" is the server's.
-      if (scope === 'document') documentTrust.setTrust('document', id, true)
-      else if (scope === 'writer' && writer !== '') documentTrust.setTrust('user', writer, true)
-      else if (scope === 'space' && published?.groupId)
-        documentTrust.setTrust('group', published.groupId, true)
-      else if (scope === 'space' && user?.id) documentTrust.setTrust('user', user.id, true)
+  const answerRun = async (choice: 'once' | 'always' | 'never', scope: RunScope = 'document') => {
+    try {
+      if (choice === 'always') {
+        if (scope === 'document') await documentTrust.setTrustAsync('document', id, true)
+        else if (scope === 'writer' && writer) await documentTrust.setTrustAsync('user', writer, true)
+        else if (scope === 'space' && published?.groupId)
+          await documentTrust.setTrustAsync('group', published.groupId, true)
+        else if (scope === 'space' && writer)
+          await documentTrust.setTrustAsync('user', writer, true)
+      }
+      if (choice !== 'never' && digest) allow(account, id, digest)
+      if (choice === 'never' && digest) declineBody(account, id, digest)
+      setAskAgain(false)
+      bump((count) => count + 1)
+    } catch {
+      bump((count) => count + 1)
     }
-    if (choice === 'once' && digest !== '') allow(id, digest)
-    if (choice === 'never' && digest !== '') declineBody(id, digest)
-    setAskAgain(false)
-    bump((count) => count + 1)
+  }
+  const revokeTrust = async (type: 'document' | 'user' | 'group', principal: string) => {
+    try {
+      await documentTrust.setTrustAsync(type, principal, false)
+      revokeAllowed(account, id)
+      if (digest) declineBody(account, id, digest)
+      setAskAgain(false)
+      bump((count) => count + 1)
+    } catch {
+      bump((count) => count + 1)
+    }
   }
   // A body of this page was allowed, but not this one: the row says so rather than pretending to be
   // the first time.
@@ -524,11 +678,12 @@ export default function DocumentEditor({
         : t('docs.stylesNotice')
       : null
 
-  if (page.isPending) return <main className="wb-doc" ref={attachRoot} />
-  if (page.isError) {
+  if (page.isPending) return <main className="wb-doc wb-document-editor" ref={attachRoot} aria-busy="true"><p role="status">{t('docs.loading')}</p></main>
+  if (!page.data) {
     return (
-      <main className="wb-doc" ref={attachRoot}>
-        <p className="wb-doc-missing">{t('docs.missing')}</p>
+      <main className="wb-doc wb-document-editor" ref={attachRoot}>
+        <p className="wb-doc-missing" role="alert">{errorText(page.error)}</p>
+        <Button onClick={() => void page.refetch()}>{t('docs.reload')}</Button>
       </main>
     )
   }
@@ -554,7 +709,7 @@ export default function DocumentEditor({
   const titled = shown.split('\n').find((line) => line.trim() !== '')
   const heading = titled ? /^#\s+(.*)$/.exec(titled.trim()) : null
   const speaksForItself =
-    format === 'markdown' && heading !== null && heading[1].trim() === title.trim()
+    format === 'markdown' && heading !== null && heading[1].trim() === (reading ? (unpublished ? draft?.title : published?.title) ?? '' : title).trim()
 
   // A markdown page and an HTML page are the same column of text read two ways, so there is one
   // rendering and two rooms to put it in.
@@ -574,7 +729,8 @@ export default function DocumentEditor({
   )
 
   const head = (
-      <header className="wb-doc-head" data-mode={mode}>
+      <header className="wb-doc-head wb-document-editor wb-document-pagehead" data-mode={reading ? 'read' : 'edit'}>
+        <div className="wb-document-identity">
           {/* What the page is, first: a page read as markup is a different kind of page, and the
             icon that says which is the one the tree uses — at the size of the title it belongs to,
             not at the size of the timestamp beside it. */}
@@ -586,11 +742,12 @@ export default function DocumentEditor({
         </span>
   
         {reading ? (
-          <h1 className="wb-doc-read-title">{title || t('docs.untitled')}</h1>
+          <h1 className="wb-doc-read-title">{(unpublished ? draft?.title : published?.title) || t('docs.untitled')}</h1>
         ) : (
           <input
             className="wb-doc-title"
             value={title}
+            disabled={barrier.current === 'reload'}
             placeholder={t('docs.untitled')}
             aria-label={t('docs.titleLabel')}
             spellCheck={false}
@@ -611,6 +768,8 @@ export default function DocumentEditor({
               onKeyDown={(event) => {
                 if (event.key === 'Enter') return void commitName()
                 if (event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
                   setRenaming(false)
                   setNameProblem('')
                 }
@@ -631,58 +790,35 @@ export default function DocumentEditor({
               #{nameProblem ? nameProblem : published.slug}
             </button>
           )
-        ) : null}
-        <span className="wb-doc-state" data-state={state} title={dateTime(lastSavedAt)}>
-          {state === 'conflict'
+        ) : published ? <span className="wb-doc-name">#{published.slug}</span> : null}
+        <span className="wb-doc-state" data-state={state} title={state === 'failed' ? problem || t('docs.failed') : lastSavedAt ? dateTime(lastSavedAt) : undefined} role="status">
+          {state === 'saving'
+            ? t('docs.saving')
+            : state === 'conflict'
             ? t('docs.conflict')
             : state === 'failed'
               ? (problem || t('docs.failed'))
-              : lastSavedAt
-                ? t(stampKey, { when: relative(lastSavedAt) })
-                : ''}
+              : unsaved
+                ? t('docs.unsaved')
+                : lastSavedAt
+                  ? t(stampKey, { when: relative(lastSavedAt) })
+                  : showingDraft ? t('docs.draft') : ''}
         </span>
+        </div>
   
-        {/* Who may read it, as one eye: open is anybody here, closed is the people it belongs to.
-            Its owner decides — and decides it here, in the room the page is published in: the page
-            being shown is the page being opened up or closed off, while an editor holds a draft
-            nobody else can see yet. A page in a group has no such question to answer: the group is
-            who reads it. For a reader it is only worth showing when the answer is "anybody". */}
-        {published && published.groupId === null ? (
-          mine && reading ? (
-            <button
-              type="button"
-              className="wb-doc-share"
-              data-public={published.visibility === 'public'}
-              aria-pressed={published.visibility === 'public'}
-              aria-label={t('docs.visibility')}
-              title={
-                published.visibility === 'public'
-                  ? t('docs.visibilityPublicHint')
-                  : t('docs.visibilityPrivateHint')
-              }
-              onClick={() =>
-                void setVisibility(published.visibility === 'public' ? 'private' : 'public')
-              }
-            >
-              {published.visibility === 'public' ? (
-                <EyeIcon size={15} />
-              ) : (
-                <EyeOffIcon size={15} />
-              )}
-            </button>
-          ) : published.visibility === 'public' && !mine ? (
-            <span
-              className="wb-doc-share"
-              data-public
-              title={t('docs.visibilityPublicHint')}
-            >
-              <EyeIcon size={15} />
-            </span>
-          ) : null
-        ) : null}
-  
+        <div className="wb-document-actions">
+          <div className="wb-document-views" role="group" aria-label={t('docs.views')}>
+            {reading ? <>
+              <button type="button" aria-pressed={!readSource} onClick={() => setReadSource(false)}><EyeIcon size={13} />{t('docs.viewRead')}</button>
+              <button type="button" aria-pressed={readSource} onClick={() => setReadSource(true)}><CodeIcon size={13} />{t('docs.viewSource')}</button>
+            </> : <>
+              <button type="button" aria-pressed={!twoUp && !widePreview} onClick={() => chooseLayout('source')}>{t('docs.viewSource')}</button>
+              {roomForTwo ? <button type="button" aria-pressed={twoUp} onClick={() => chooseLayout('split')}>{t('docs.viewSplit')}</button> : null}
+              <button type="button" aria-pressed={widePreview} onClick={() => chooseLayout('preview')}>{t('docs.viewPreview')}</button>
+            </>}
+          </div>
         {state === 'conflict' ? (
-          <button type="button" className="btn btn-ghost" onClick={() => void reload()}>
+          <button type="button" className="btn btn-ghost" onClick={() => setAskingReload(true)}>
             {t('docs.reload')}
           </button>
         ) : null}
@@ -741,20 +877,37 @@ export default function DocumentEditor({
             type="button"
             className="wb-doc-save"
             onClick={() => void publish()}
-            disabled={!hasDraft || state === 'saving'}
+            disabled={!hasDraft || state === 'saving' || state === 'conflict'}
             title={hasDraft ? t('docs.publishHint') : t('docs.publishNothing')}
           >
             {state === 'saving' ? t('docs.saving') : t('docs.publish')}
           </button>
         )}
+        </div>
       </header>
   )
 
   return (
     <>
       {headSlot ? createPortal(head, headSlot) : null}
-      <main className="wb-doc" data-variant={variant} ref={attachRoot}>
+      <main className="wb-doc wb-document-editor" data-variant={variant} ref={attachRoot}>
         {headSlot ? null : head}
+        <dl className="wb-document-properties" aria-label={t('docs.properties')}>
+          <div><dt>{t('docs.format')}</dt><dd>{format === 'html' ? t('docs.formatHtml') : t('docs.formatMarkdown')}</dd></div>
+          <div><dt>{t('docs.visibility')}</dt><dd>
+            {published?.groupId ? (space?.groups.find((group) => group.id === published.groupId)?.name || t('docs.scopeSpace')) : published ? (
+              mine && reading ? <button type="button" className="wb-doc-share" data-public={published.visibility === 'public'}
+                aria-pressed={published.visibility === 'public'} aria-label={t('docs.visibility')}
+                title={published.visibility === 'public' ? t('docs.visibilityPublicHint') : t('docs.visibilityPrivateHint')}
+                onClick={() => void setVisibility(published.visibility === 'public' ? 'private' : 'public')}>
+                {published.visibility === 'public' ? <EyeIcon size={13} /> : <EyeOffIcon size={13} />}
+                {published.visibility === 'public' ? t('docs.public') : t('docs.private')}
+              </button> : <span>{published.visibility === 'public' ? t('docs.public') : t('docs.private')}</span>
+            ) : null}
+          </dd></div>
+          <div><dt>{t('docs.scopeDocument')}</dt><dd>{writable ? t('docs.permissionEdit') : t('docs.permissionRead')}</dd></div>
+          {wantsFrame ? <div><dt>{t('docs.trustSettings')}</dt><dd><button type="button" aria-label={t('docs.trustSettings')} onClick={() => setTrustOpen(true)}>{t('common.edit')}</button></dd></div> : null}
+        </dl>
 
       {/* The pane's notice band: everything the application has to say about this page, above the
           page and outside its scroller. A row here does not move with the text, does not sit inside
@@ -768,13 +921,12 @@ export default function DocumentEditor({
             and a band announcing their absence read as a fault rather than as a state. */}
         {/* A page running because its writer is trusted says so, and says how to stop: a standing
             answer somebody gave weeks ago should not be invisible from the page it applies to. */}
+        {page.isError ? <p role="alert">{errorText(page.error)} <Button onClick={() => void page.refetch()}>{t('docs.reload')}</Button></p> : null}
+        {state === 'failed' ? <Button onClick={() => void writeDraft()}>{t('common.saveChanges')}</Button> : null}
         {decision.reason === 'writer' ? (
           <p className="wb-doc-offer" data-trust="writer">
             <span>{t('docs.trustedWriterRunning')}</span>
-            <button
-              type="button"
-              onClick={() => documentTrust.setTrust('user', writer, false)}
-            >
+            <button type="button" disabled={documentTrust.pending} onClick={() => void revokeTrust('user', writer)}>
               {t('docs.trustedWriterStop')}
             </button>
           </p>
@@ -846,7 +998,7 @@ export default function DocumentEditor({
           data-format={format}
           data-self-titled={speaksForItself || undefined}
         >
-          <div className="wb-doc-reading-text">{content}</div>
+          {readSource ? <pre className="wb-document-read-source" tabIndex={0} aria-label={t('docs.viewSource')}><code>{shown}</code></pre> : <div className="wb-doc-reading-text">{content}</div>}
         </div>
       ) : (
         <div
@@ -855,17 +1007,17 @@ export default function DocumentEditor({
           data-solo={!twoUp && !widePreview ? true : undefined}
           style={{ gridTemplateColumns: twoUp ? `${split}fr 5px ${100 - split}fr` : '1fr' }}
         >
-          {widePreview ? null : (
+          <div className="wb-document-source" hidden={widePreview} ref={sourcePane} onFocusCapture={(event) => { sourceFocus.current = event.target }}>
             <Suspense fallback={<div className="wb-doc-editor" />}>
-              <SourceEditor
+              {barrier.current === 'reload' ? <p role="status">{t('docs.loading')}</p> : <SourceEditor
                 value={text.current}
                 onChange={onBody}
                 theme={choice}
                 label={format === 'html' ? t('docs.bodyLabelHtml') : t('docs.bodyLabel')}
                 format={format}
-              />
+              />}
             </Suspense>
-          )}
+          </div>
           {twoUp ? (
             <div
               className="wb-doc-split"
@@ -875,6 +1027,14 @@ export default function DocumentEditor({
               aria-valuenow={split}
               aria-valuemin={20}
               aria-valuemax={80}
+              tabIndex={0}
+              onKeyDown={(event) => {
+                if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+                event.preventDefault()
+                const next = Math.min(80, Math.max(20, split + (event.key === 'ArrowLeft' ? -5 : 5)))
+                setSplit(next)
+                try { localStorage.setItem(SPLIT_KEY, String(next)) } catch {}
+              }}
               onPointerDown={startSplit}
               onPointerMove={moveSplit}
               onPointerUp={endSplit}
@@ -885,37 +1045,27 @@ export default function DocumentEditor({
               the window it gets. In a column too narrow for two panes the source is the whole box,
               and the same control opens the preview over it — a corner is the only place a control
               for a region can live without becoming part of the toolbar. */}
-          {twoUp || widePreview ? (
-            <div className="wb-doc-preview-wrap">
-              <button
-                type="button"
-                className="wb-doc-zoom"
-                onClick={() => setWidePreview((wide) => !wide)}
-                aria-pressed={widePreview}
-                aria-label={widePreview ? t('docs.previewRestore') : t('docs.previewFull')}
-                title={widePreview ? t('docs.previewRestore') : t('docs.previewFull')}
-              >
-                {widePreview ? <MinimizeIcon size={13} /> : <MaximizeIcon size={13} />}
-              </button>
-              <div className="wb-doc-preview">{content}</div>
-            </div>
-          ) : (
-            <button
+          <div className="wb-doc-preview-wrap" data-solo={!twoUp && !widePreview || undefined}>
+            {variant === 'page' ? <button
               type="button"
               className="wb-doc-zoom"
-              data-solo
-              onClick={() => setWidePreview(true)}
-              aria-label={t('docs.previewFull')}
-              title={t('docs.previewFull')}
+              onClick={togglePreview}
+              aria-pressed={widePreview}
+              aria-label={widePreview ? t('docs.previewRestore') : t('docs.previewFull')}
+              title={widePreview ? t('docs.previewRestore') : t('docs.previewFull')}
             >
-              <MaximizeIcon size={13} />
-            </button>
-          )}
+              {widePreview ? <MinimizeIcon size={13} /> : <MaximizeIcon size={13} />}
+            </button> : null}
+            {twoUp || widePreview ? <div className="wb-doc-preview">{content}</div> : null}
+          </div>
         </div>
       )}
 
       <RunDocumentDialog
         open={askOpen}
+        key={`${account}:${id}:${digest}`}
+        pending={documentTrust.pending}
+        error={documentTrust.error ? errorText(documentTrust.error) : undefined}
         scripts={needs !== null && (needs.script || needs.handler)}
         changed={changed}
         onRunOnce={() => answerRun('once')}
@@ -924,22 +1074,63 @@ export default function DocumentEditor({
       />
 
       <Modal
+        open={trustOpen}
+        onClose={() => { if (!documentTrust.pending) setTrustOpen(false) }}
+        size="sm"
+        title={t('docs.trustSettings')}
+      >
+        {documentTrust.error ? <p role="alert">{errorText(documentTrust.error)} <Button onClick={() => void documentTrust.retry()}>{t('docs.reload')}</Button></p> : null}
+        {documentTrust.loading ? <p role="status">{t('docs.loading')}</p> : (
+          ([
+            { type: 'document' as const, id, label: t('docs.scopeDocument') },
+            { type: 'user' as const, id: writer, label: t('docs.scopeWriter') },
+            { type: published?.groupId ? 'group' as const : 'user' as const, id: published?.groupId || writer, label: t('docs.scopeSpace') },
+          ]).map((scope) => <p key={scope.label}>
+            <span>{scope.label}</span>{' '}
+            <Button variant="secondary" disabled={!documentTrust.hasTrust(scope.type, scope.id) || documentTrust.pending} onClick={() => void revokeTrust(scope.type, scope.id)}>{t('docs.trustedWriterStop')}</Button>
+          </p>)
+        )}
+      </Modal>
+      <Modal
+        open={askingReload}
+        onClose={() => { if (!barrier.current) setAskingReload(false) }}
+        size="sm"
+        title={t('docs.conflict')}
+        description={t('docs.reloadDescription')}
+        footer={<>
+          <Button variant="secondary" disabled={state === 'saving'} onClick={() => setAskingReload(false)}>{t('common.cancel')}</Button>
+          <Button disabled={state === 'saving'} onClick={() => void reload(true)}>{t('docs.useServerDraft')}</Button>
+          <Button variant="danger" disabled={state === 'saving'} onClick={() => void reload(false)}>{t('docs.usePublished')}</Button>
+        </>}
+      >{problem ? <p role="alert">{problem}</p> : null}</Modal>
+      <Modal
+        open={navigation.blocker.state === 'blocked'}
+        onClose={navigation.cancel}
+        title={t('docs.unsavedTitle')}
+        description={t('docs.unsavedDescription')}
+        footer={<>
+          <Button variant="secondary" onClick={navigation.cancel}>{t('common.cancel')}</Button>
+          <Button disabled={state === 'saving' || state === 'conflict'} onClick={() => void saveAndLeave()}>{t('common.saveChanges')}</Button>
+        </>}
+      >{problem ? <p role="alert">{problem}</p> : null}</Modal>
+      <Modal
         open={askingDiscard}
-        onClose={() => setAskingDiscard(false)}
+        onClose={() => { if (!barrier.current) setAskingDiscard(false) }}
         size="sm"
         title={t('docs.discardTitle')}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setAskingDiscard(false)}>
+            <Button variant="secondary" disabled={state === 'saving'} onClick={() => setAskingDiscard(false)}>
               {t('common.cancel')}
             </Button>
-            <Button variant="danger" onClick={() => void discard()}>
+            <Button variant="danger" loading={state === 'saving'} onClick={() => void discard()}>
               {t('docs.confirmDiscard')}
             </Button>
           </>
         }
       >
         <p className="doc-delete-text">{t('docs.discardBody')}</p>
+        {problem ? <p role="alert">{problem}</p> : null}
       </Modal>
 
     </main>

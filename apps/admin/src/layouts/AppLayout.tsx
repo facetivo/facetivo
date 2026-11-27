@@ -13,6 +13,7 @@ import {
   LogOutIcon,
   MoonIcon,
   OverviewIcon,
+  PulseIcon,
   ProviderIcon,
   BrandMark,
   DatabaseIcon,
@@ -33,12 +34,19 @@ interface NavEntry {
   to: string
   key: MessageKey
   icon: ReactNode
+  /** The capability the page behind it needs: an entry nobody may open is an entry nobody needs. */
+  needs?: string
 }
 
 const navigation: { label: MessageKey | null; items: NavEntry[] }[] = [
   {
     label: null,
-    items: [{ to: '/overview', key: 'nav.overview', icon: <OverviewIcon size={16} /> }],
+    items: [
+      { to: '/overview', key: 'nav.overview', icon: <OverviewIcon size={16} /> },
+      // How the product is used is its own axis, so its own grant: whoever runs the product for its
+      // users reads this without being able to change a dataset.
+      { to: '/insights', key: 'nav.insights', icon: <PulseIcon size={16} />, needs: 'analytics:read' },
+    ],
   },
   {
     label: 'nav.platform',
@@ -69,12 +77,13 @@ const navItems = navigation.flatMap((group) => group.items)
 const STORAGE_KEY = 'facetivo.sidebar-collapsed'
 
 export function AppLayout() {
-  const { user, logout, config } = useAuth()
+  const { user, logout, config, can } = useAuth()
   const { theme, toggle } = useTheme()
   const { t, locale, setLocale } = useI18n()
   const location = useLocation()
   const navigate = useNavigate()
   const health = useQuery({ queryKey: ['health'], queryFn: api.health, staleTime: 60_000 })
+
 
   const [collapsed, setCollapsed] = useState(() => {
     const stored = localStorage.getItem(STORAGE_KEY)
@@ -106,6 +115,10 @@ export function AppLayout() {
 
   if (!user) return null
 
+  const groups = navigation.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => !item.needs || can(item.needs)),
+  }))
   const active = navItems.find((item) => location.pathname.startsWith(item.to))
   const title = t(active?.key ?? 'nav.overview')
   const nextLocale = locales[(locales.indexOf(locale) + 1) % locales.length]
@@ -131,7 +144,7 @@ export function AppLayout() {
         </div>
 
         <nav className="nav" aria-label={t('nav.overview')}>
-          {navigation.map((group) => (
+          {groups.map((group) => (
             <div className="nav-group" key={group.label ?? 'root'}>
               {group.label ? <span className="nav-group-label">{t(group.label)}</span> : null}
               {group.items.map((item) => {
@@ -163,7 +176,14 @@ export function AppLayout() {
         </button>
       </aside>
 
-      {mobileNavOpen ? <div className="sidebar-scrim" onClick={() => setMobileNavOpen(false)} /> : null}
+      {mobileNavOpen ? (
+        <button
+          type="button"
+          className="sidebar-scrim"
+          aria-label={t('app.toggleNav')}
+          onClick={() => setMobileNavOpen(false)}
+        />
+      ) : null}
 
       <div className="main">
         <header className="topbar">

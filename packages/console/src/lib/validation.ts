@@ -5,8 +5,13 @@
 // Server: internal/business/data/datasets.go (datasetNamePattern, datasetSlugPattern,
 // maxDatasetLabelRunes, maxDatasetDescriptionRunes) and checkTimeFormat.
 
-/** A name the engine will accept back inside an expression. */
-const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/
+import type { DatasetColumn } from '../types'
+
+/**
+ * A name the engine will accept back inside an expression, and the same rule the server applies:
+ * letters of any script, digits after the first, `_`, space and `-`.
+ */
+const NAME = /^[\p{L}_][\p{L}\p{N}_ -]{0,62}$/u
 
 /** A slug, which usually arrives from a table name. */
 const SLUG = /^[a-z0-9][a-z0-9._-]{1,38}[a-z0-9]$/
@@ -43,7 +48,18 @@ export function timeProblem(column: {
   temporal?: boolean
   dataType?: string
   format?: Record<string, unknown>
-}): Problem {
+  fields?: DatasetColumn[]
+  element?: DatasetColumn
+  key?: DatasetColumn
+  value?: DatasetColumn
+}, recursive = false): Problem {
+  if (recursive) {
+    for (const child of [...column.fields ?? [], column.element, column.key, column.value]) {
+      if (!child) continue
+      const problem = timeProblem(child, true)
+      if (problem) return problem
+    }
+  }
   if (!column.temporal) return ''
   if (column.dataType && MOMENT_TYPES.includes(column.dataType)) return ''
   const format = column.format ?? {}

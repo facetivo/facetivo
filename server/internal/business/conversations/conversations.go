@@ -13,6 +13,7 @@ import (
 
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 
+	"github.com/facetivo/facetivo/server/internal/business/objects"
 	"github.com/facetivo/facetivo/server/internal/business/presets"
 
 	"github.com/facetivo/facetivo/server/internal/business/titles"
@@ -44,6 +45,9 @@ type Service struct {
 	users *accounts.UserService
 	// spaces answers whether this person may open a thread in a group.
 	spaces Spaces
+	// objects is what a share needs from the object store: the pictures it points at, and a place to
+	// put copies of them. Optional: a build without it publishes text only.
+	objects Objects
 	// agents answers what a thread started from an agent inherits, and who may use that agent.
 	agents Agents
 	// putter stores a tool's answer when the call asked for it. Optional: a build without one answers
@@ -88,17 +92,34 @@ func New(repo *Repo, providers *providers.Service,
 	return &Service{repo: repo, providers: providers, tools: tools, users: users}
 }
 
-// Spaces is the group question a thread asks before it is created in one.
+// Spaces is the group question a thread asks before it is created in one, and the section of the
+// prompt a space contributes to the threads answered inside it.
 type Spaces interface {
-	IsMember(ctx context.Context, groupID, userID string) (bool, error)
 	CanSee(ctx context.Context, groupID, userID string) (bool, error)
+	InstructionsOf(ctx context.Context, groupID string) (string, error)
 }
 
-// Agents is what a thread started from an agent needs: the agent itself, and whether this person
-// may use it.
+// Objects is the part of the object store a share uses: one picture it may read, the bytes of it,
+// a copy written under the link's own prefix, and a read that trusts that prefix.
+type Objects interface {
+	Get(ctx context.Context, actor *domain.User, id string) (*domain.Object, error)
+	Body(ctx context.Context, item *domain.Object) ([]byte, error)
+	Put(ctx context.Context, actor *domain.User, in objects.PutInput) (*domain.Object, error)
+	BodyForPrefix(ctx context.Context, prefix, id string) (*domain.Object, []byte, error)
+	// List and Delete are how a revoked link takes its copies with it.
+	List(ctx context.Context, actor *domain.User, prefix string,
+		meta map[string]string, before time.Time, limit int) (objects.Page, error)
+	Delete(ctx context.Context, actor *domain.User, id string) error
+}
+
+// Agents is what a thread started from an agent needs: the agent, read as this person may read it.
+//
+// One method, because there is one question — may this reader reach this agent at all — and it is
+// already answered where the list and the agent page ask it. A second answer here is how an agent
+// becomes one somebody can open but not start: `AgentAccess` alone says "was this granted to you",
+// which is narrower than the list's "can you see the space it lives in".
 type Agents interface {
-	GetAgent(ctx context.Context, id string) (*domain.Agent, error)
-	AgentAccess(ctx context.Context, agentID, userID string) (domain.AgentAccess, error)
+	Get(ctx context.Context, actor *domain.User, id string) (*domain.Agent, error)
 }
 
 // WithSpaces and WithAgents are how the composition root answers those two questions.
@@ -128,6 +149,14 @@ func (s *Service) GetConversation(ctx context.Context, id string) (*domain.Conve
 // the preset tools, and those install into a thread, so one of the two has to be built first.
 func (s *Service) WithTools(tools *ToolRegistry) *Service {
 	s.tools = tools
+	return s
+}
+
+// WithObjects is how the composition root says this build has an object store. Without it a share
+// publishes the text and leaves the pictures where they were, which is what a deployment without
+// object storage can offer.
+func (s *Service) WithObjects(objects Objects) *Service {
+	s.objects = objects
 	return s
 }
 
@@ -295,27 +324,10 @@ func (s *Service) Create(ctx context.Context, actor *domain.User, in CreateConve
 // agentFor is the ownership check a thread from an agent makes: an agent is somebody's, and a
 // person cannot start a thread from one they cannot see. It will read a grant as well when agents
 // are shared; today the only owner is the author.
-func (s *Service) agentFor(ctx context.Context, actor *domain.User,
-	id string) (*domain.Agent, error) {
-	// A thread may be started from an agent somebody else wrote: a grant, or the platform, is
-	// permission to use it. The run is still authorized as the person starting it, never as the
-	// author; `docs/agent.md` has the difference between "may reach for it" and "may do it".
-	access, err := s.agents.AgentAccess(ctx, id, actor.ID)
-	if err != nil {
-		return nil, err
-	}
-	if access == "" {
-		return nil, httpx.ErrNotFound
-	}
-	agent, err := s.agents.GetAgent(ctx, id)
-	if errors.Is(err, platformdb.ErrNotFound) {
-		return nil, httpx.ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	agent.Access = access
-	return agent, nil
+func (s *Service) agentFor(ctx context.Context, actor *domain.User, id string) (*domain.Agent, error) {
+	// Nothing is decided here: the rule is the one the list, the agent page and this all share, so
+	// that an agent offered by a space can be started from that space.
+	return s.agents.Get(ctx, actor, id)
 }
 
 func (s *Service) Update(ctx context.Context, actor *domain.User, id string, in UpdateConversationInput) (*domain.Conversation, error) {
@@ -574,8 +586,7 @@ func (s *Service) newRuntime(ctx context.Context, conversation *domain.Conversat
 // runSteps drives the model calls of one turn. It is shared by the paths that start a turn
 // and the ones that resume a parked one: from here on they are the same thing.
 func (s *Service) runSteps(ctx context.Context, conversation *domain.Conversation,
-	client provider.Client, options provider.ChatOptions, rt ToolRuntime,
-	assistant *domain.Message) (*domain.Message, error) {
+	client provider.Client, options provider.ChatOptions, rt ToolRuntime) (*domain.Message, error) {
 	id := conversation.ID
 	var last *domain.Message
 
@@ -601,9 +612,6 @@ func (s *Service) runSteps(ctx context.Context, conversation *domain.Conversatio
 			return last, httpx.ErrForbidden
 		}
 		rt.Actor = actor
-		if step > 0 {
-			assistant = nil
-		}
 
 		// Before every step, not only the first: a run grows between steps, and a step with
 		// three tool results can be the one that no longer fits. What gets summarised is still
@@ -1075,32 +1083,6 @@ func (s *Service) finishTool(ctx context.Context, conversationID, callID,
 	return s.repo.FinishToolCall(ctx, callID, content, status, code)
 }
 
-func (s *Service) appendToolResult(ctx context.Context, conversationID, callID,
-	content string) error {
-	_, err := s.repo.AppendToolMessage(ctx, domain.Message{
-		ConversationID: conversationID,
-		Role:           domain.RoleToolResult,
-		Content:        content,
-		ToolCallID:     callID,
-	})
-	return err
-}
-
-// discard removes a turn's reply when it never produced text: no assistant row is
-// left behind, and the user's message keeps the question they asked.
-// discard drops a reply nobody wrote anything into. It gets a context of its own: the caller
-// is usually reacting to a dead request, which is exactly when the request's context is gone.
-func (s *Service) discard(ctx context.Context, assistant *domain.Message) {
-	// A reply that never began has no row: an upstream that failed before its first token leaves
-	// nothing to delete, and the caller cannot know that in advance.
-	if assistant == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	_ = s.repo.DeleteStreamingMessage(ctx, assistant.ID, assistant.Version)
-}
-
 // toolFailure is what a failed call hands back, in the shape the model can act on.
 //
 // The sentence alone answers "what is wrong" and loses "where": a question refused in three places
@@ -1162,27 +1144,54 @@ func maxOutputFor(item *domain.Provider, modelID string) int {
 	return 0
 }
 
-// withInstalled is the agent's instructions with whatever this conversation has installed appended.
+// withInstalled is the system message: sections, appended in the order that decides which one wins.
 //
-// A preset that fails to read contributes nothing rather than failing the turn: a prompt is not the
-// place to discover that somebody tidied up their space.
+//  1. the space — how this team works, said once for the space
+//  2. the agent — who is answering, and how
+//  3. the installed presets — what this thread is doing
+//
+// They are appended, not alternatives: an empty section contributes nothing and the rest still
+// stands. A later section is the more specific one and is expected to refine what came before, but
+// it cannot revoke anything the platform grants — the tool contract is not in this text at all.
+//
+// A section that fails to read contributes nothing rather than failing the turn: a prompt is not
+// the place to discover that somebody tidied up their space.
 func (s *Service) withInstalled(ctx context.Context,
 	conversation *domain.Conversation) string {
-	if s.presets == nil {
-		return conversation.SystemPrompt
+	space := ""
+	if conversation.GroupID != "" && s.spaces != nil {
+		if text, err := s.spaces.InstructionsOf(ctx, conversation.GroupID); err == nil {
+			space = text
+		}
 	}
-	assembly, err := s.repo.ConversationAssembly(ctx, conversation.ID)
-	if err != nil {
-		return conversation.SystemPrompt
+	installed := ""
+	if s.presets != nil {
+		if assembly, err := s.repo.ConversationAssembly(ctx, conversation.ID); err == nil {
+			if text, err := s.presets.Installed(ctx, assembly); err == nil {
+				installed = text
+			}
+		}
 	}
-	installed, err := s.presets.Installed(ctx, assembly)
-	if err != nil || strings.TrimSpace(installed) == "" {
-		return conversation.SystemPrompt
+	return assembleInstructions(space, conversation.SystemPrompt, installed)
+}
+
+// assembleInstructions is the order itself, in one place: the space, then the agent, then what this
+// thread installed. It takes the three texts rather than the services so that the order can be read
+// — and tested — without a database.
+func assembleInstructions(space, agent, installed string) string {
+	return joinSections([]string{space, agent, installed})
+}
+
+// joinSections is the whole assembly rule: drop what is empty, keep the order, separate with a blank
+// line. One function so that the order is stated once rather than remembered at each call.
+func joinSections(sections []string) string {
+	kept := make([]string, 0, len(sections))
+	for _, section := range sections {
+		if trimmed := strings.TrimSpace(section); trimmed != "" {
+			kept = append(kept, trimmed)
+		}
 	}
-	if strings.TrimSpace(conversation.SystemPrompt) == "" {
-		return installed
-	}
-	return strings.TrimSpace(conversation.SystemPrompt) + "\n\n" + installed
+	return strings.Join(kept, "\n\n")
 }
 
 // requestMessages is one stored conversation as a request carries it. Shared with compaction,
@@ -1319,7 +1328,11 @@ func (s *Service) Assembly(ctx context.Context, conversationID string) (domain.A
 // why this is safe for a model to call on a hunch: the worst it can do is name something twice.
 func (s *Service) Install(ctx context.Context, actor *domain.User, conversationID,
 	key string) (domain.Assembly, *domain.Preset, error) {
-	preset, err := s.presets.ByKey(ctx, actor, key)
+	conversation, err := s.Get(ctx, actor, conversationID)
+	if err != nil {
+		return domain.Assembly{}, nil, err
+	}
+	preset, err := s.presets.Named(ctx, actor, key, conversation.GroupID)
 	if err != nil {
 		return domain.Assembly{}, nil, err
 	}
@@ -1354,7 +1367,11 @@ func (s *Service) Install(ctx context.Context, actor *domain.User, conversationI
 // and it is gone.
 func (s *Service) Drop(ctx context.Context, actor *domain.User, conversationID,
 	key string) (domain.Assembly, error) {
-	preset, err := s.presets.ByKey(ctx, actor, key)
+	conversation, err := s.Get(ctx, actor, conversationID)
+	if err != nil {
+		return domain.Assembly{}, err
+	}
+	preset, err := s.presets.Named(ctx, actor, key, conversation.GroupID)
 	if errors.Is(err, httpx.ErrNotFound) {
 		return s.repo.ConversationAssembly(ctx, conversationID)
 	}

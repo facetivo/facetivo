@@ -1,0 +1,170 @@
+import { useState } from 'react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { EmptyState, Modal, Spinner } from '@console/components/ui'
+import { useI18n } from '@console/i18n'
+import { useAuth } from '@console/state/auth'
+import { useNavigate } from 'react-router-dom'
+import { api } from '@console/lib/api'
+import { SessionTrail } from '../components/SessionTrail'
+
+/** Seconds, because a page is read for seconds. */
+function seconds(milliseconds: number | null | undefined): string {
+  if (milliseconds === null || milliseconds === undefined) return '—'
+  if (milliseconds < 1000) return `${milliseconds}ms`
+  return `${(milliseconds / 1000).toFixed(1)}s`
+}
+
+/**
+ * One person: their numbers first, their visits second. Two readings of the same events, granted
+ * separately — without the heavier one the page still says how much, and why it stops there.
+ */
+export function PersonPage({ actorId, name }: { actorId: string; name: string }) {
+  const { t, dateTime } = useI18n()
+  const { can } = useAuth()
+  const navigate = useNavigate()
+  const [session, setSession] = useState('')
+  const from = new Date(Date.now() - 30 * 24 * 3600_000).toISOString()
+
+  const maySeeSessions = can('analytics:sessions')
+  const detail = useQuery({
+    queryKey: ['personDetail', actorId],
+    queryFn: () => api.personDetail(actorId, { from }),
+    enabled: Boolean(actorId),
+    placeholderData: keepPreviousData,
+  })
+  const visits = useQuery({
+    queryKey: ['personSessions', actorId],
+    queryFn: () => api.sessions({ actor: actorId, from }),
+    enabled: Boolean(actorId) && maySeeSessions,
+  })
+
+  if (!can('analytics:people')) {
+    return <EmptyState title={t('insights.peopleDenied')} description={t('insights.peopleDeniedHint')} />
+  }
+
+  const facts = detail.data
+  const entities = facts?.entities ?? []
+  const rows = visits.data?.items ?? []
+
+  return (
+    <div className="section">
+      <button type="button" className="insight-back" onClick={() => navigate('/insights')}>
+        ← {t('insights.backToOverview')}
+      </button>
+      <div className="insight-bar">
+        <div className="insight-stat">
+          <span className="insight-stat-label">{t('insights.who')}</span>
+          <span className="insight-stat-value">{facts?.name || name || actorId.slice(0, 8)}</span>
+        </div>
+        <div className="insight-stat">
+          <span className="insight-stat-label">{t('insights.visitsCount')}</span>
+          <span className="insight-stat-value">{facts?.sessions ?? 0}</span>
+          <span className="insight-stat-note">{t('insights.last30')}</span>
+        </div>
+        <div className="insight-stat">
+          <span className="insight-stat-label">{t('insights.read')}</span>
+          <span className="insight-stat-value">{seconds(facts?.readMs)}</span>
+        </div>
+        <div className="insight-stat">
+          <span className="insight-stat-label">{t('insights.views')}</span>
+          <span className="insight-stat-value">{facts?.views ?? 0}</span>
+        </div>
+      </div>
+
+      {detail.isPending ? (
+        <div className="panel-loading">
+          <Spinner />
+        </div>
+      ) : entities.length === 0 ? (
+        <EmptyState title={t('insights.noEntities')} description={t('insights.noEntitiesHint')} />
+      ) : (
+        <>
+          <table className="data-table">
+            <colgroup>
+              <col />
+              <col style={{ width: '7rem' }} />
+              <col style={{ width: '7rem' }} />
+              <col style={{ width: '7rem' }} />
+              <col style={{ width: '7rem' }} />
+            </colgroup>
+            <thead>
+              <tr>
+                <th>{t('insights.entity')}</th>
+                <th className="num">{t('insights.views')}</th>
+                <th className="num">{t('insights.visitsCount')}</th>
+                <th className="num">{t('insights.median')}</th>
+                <th className="num">{t('insights.p90')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {entities.map((one) => (
+                <tr key={one.entity}>
+                  <td>{one.entity}</td>
+                  <td className="num">{one.views}</td>
+                  <td className="num">{one.visits}</td>
+                  <td className="num">{seconds(one.dwellP50Ms)}</td>
+                  <td className="num">{seconds(one.dwellP90Ms)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+
+      {!maySeeSessions ? (
+        <p className="insight-empty">{t('insights.sessionsDenied')}</p>
+      ) : visits.isPending ? (
+        <div className="panel-loading">
+          <Spinner />
+        </div>
+      ) : rows.length === 0 ? (
+        <EmptyState title={t('insights.noVisits')} description={t('insights.noVisitsHint')} />
+      ) : (
+        <table className="data-table">
+          <colgroup>
+            <col style={{ width: '7rem' }} />
+            <col style={{ width: '6rem' }} />
+            <col style={{ width: '6rem' }} />
+            <col style={{ width: '7rem' }} />
+            <col />
+          </colgroup>
+          <thead>
+            <tr>
+              <th>{t('insights.session')}</th>
+              <th className="num">{t('insights.events')}</th>
+              <th className="num">{t('insights.views')}</th>
+              <th className="num">{t('insights.read')}</th>
+              <th className="num">{t('insights.started')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((one) => (
+              <tr
+                key={one.sessionId}
+                className="row-link"
+                tabIndex={0}
+                onClick={() => setSession(one.sessionId)}
+                onKeyDown={(event) => { if (event.key === 'Enter') setSession(one.sessionId) }}
+              >
+                <td className="mono">{one.sessionId.slice(0, 8)}</td>
+                <td className="num">{one.events}</td>
+                <td className="num">{one.views}</td>
+                <td className="num">{seconds(one.visibleMs)}</td>
+                <td className="num">{dateTime(one.startedAt)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <Modal
+        open={Boolean(session)}
+        onClose={() => setSession('')}
+        title={`${t('insights.sequence')} · ${session.slice(0, 8)}`}
+        size="xl"
+      >
+        {session ? <SessionTrail sessionId={session} /> : null}
+      </Modal>
+    </div>
+  )
+}

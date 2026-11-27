@@ -15,6 +15,7 @@ import { ContentLanguageTabs } from './ContentLanguageTabs'
  */
 export function MeasureTable({
   measures,
+  disabled = false,
   expanded,
   contentLocale,
   defaultLocale,
@@ -25,6 +26,7 @@ export function MeasureTable({
   onRemove,
 }: {
   measures: DatasetMeasure[]
+  disabled?: boolean
   expanded: number | null
   contentLocale: Locale
   defaultLocale: Locale
@@ -77,7 +79,7 @@ export function MeasureTable({
                     >
                       <ChevronRightIcon size={13} />
                     </button>
-                    <input
+                    <input disabled={disabled}
                       className={cn('cell-input', nameIssue && 'cell-input-invalid')}
                       autoFocus={!measure.name && index === measures.length - 1}
                       value={measure.name}
@@ -90,7 +92,7 @@ export function MeasureTable({
                   {nameIssue ? <p className="cell-error">{t(nameIssue)}</p> : null}
                 </td>
                 <td>
-                  <input
+                  <input disabled={disabled}
                     className={cn('cell-input mono', expressionIssue && 'cell-input-invalid')}
                     value={measure.expression}
                     placeholder="SUM(amount)"
@@ -101,7 +103,7 @@ export function MeasureTable({
                   {expressionIssue ? <p className="cell-error">{t(expressionIssue)}</p> : null}
                 </td>
                 <td className="col-action">
-                  <IconButton label={t('datasets.remove')} onClick={() => onRemove(index)}>
+                  <IconButton label={t('datasets.remove')} onClick={() => onRemove(index)} disabled={disabled}>
                     <TrashIcon size={13} />
                   </IconButton>
                 </td>
@@ -112,7 +114,7 @@ export function MeasureTable({
                   <td colSpan={3}>
                     <div className="row-detail-grid">
                       <Field label={t('datasets.tags')} htmlFor={`measure-tags-${index}`}>
-                        <Input
+                        <Input disabled={disabled}
                           id={`measure-tags-${index}`}
                           value={(measure.tags ?? []).join(', ')}
                           placeholder="revenue, core"
@@ -148,7 +150,7 @@ export function MeasureTable({
                         label={t('datasets.displayName')}
                         htmlFor={`measure-label-${contentLocale}-${index}`}
                       >
-                        <Input
+                        <Input disabled={disabled}
                           id={`measure-label-${contentLocale}-${index}`}
                           value={measure.labels?.[contentLocale] ?? ''}
                           placeholder={measure.name}
@@ -166,7 +168,7 @@ export function MeasureTable({
                           label={t('datasets.measureDescription')}
                           htmlFor={`measure-description-${contentLocale}-${index}`}
                         >
-                          <textarea
+                          <textarea disabled={disabled}
                             id={`measure-description-${contentLocale}-${index}`}
                             className="text-area"
                             rows={2}
@@ -191,7 +193,7 @@ export function MeasureTable({
 
             <tr>
               <td colSpan={3} className="table-add-cell">
-                <button type="button" className="table-add" onClick={onAdd}>
+                <button type="button" className="table-add" onClick={onAdd} disabled={disabled}>
                   <PlusIcon size={13} />
                   {t('datasets.addMeasure')}
                 </button>

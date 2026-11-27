@@ -51,7 +51,7 @@ export default function ShareAgentDialog({ agent, open, onClose }: Props) {
     setLoaded(false)
     setSearch('')
     setQuery('')
-  }, [open])
+  }, [open, agent.id])
 
   useEffect(() => {
     if (!open || loaded || !grantsQuery.data) return
@@ -112,7 +112,7 @@ export default function ShareAgentDialog({ agent, open, onClose }: Props) {
             variant="primary"
             loading={save.isPending}
             disabled={!loaded || grantsQuery.isError}
-            onClick={() => save.mutate()}
+            onClick={() => { if (!save.isPending) save.mutate() }}
           >
             {t('agents.shareSave')}
           </Button>
@@ -120,10 +120,11 @@ export default function ShareAgentDialog({ agent, open, onClose }: Props) {
       }
     >
       <div className="ag-share-dialog">
+        {save.error ? <p role="alert">{errorText(save.error)}</p> : null}
         <div className="ag-share-current">
           <p className="ag-share-label">{t('agents.grants')}</p>
           {grantsQuery.isError ? (
-            <p className="field-error">{t('agents.shareFailed')}</p>
+            <p className="field-error" role="alert">{errorText(grantsQuery.error)} <Button onClick={() => void grantsQuery.refetch()}>{t('docs.reload')}</Button></p>
           ) : !loaded ? (
             <div className="ag-share-loading">
               <Spinner />
@@ -144,6 +145,7 @@ export default function ShareAgentDialog({ agent, open, onClose }: Props) {
                   </span>
                   <IconButton
                     label={t('agents.shareRemove')}
+                    disabled={save.isPending}
                     onClick={() => remove(grant)}
                   >
                     <CloseIcon size={13} />
@@ -157,19 +159,19 @@ export default function ShareAgentDialog({ agent, open, onClose }: Props) {
         <div className="ag-share-search">
           <Input
             value={search}
-            disabled={!loaded}
+            disabled={!loaded || save.isPending}
             placeholder={t('agents.shareSearch')}
             aria-label={t('agents.shareSearch')}
             onChange={(event) => setSearch(event.target.value)}
           />
         </div>
 
-        {targetsQuery.isPending ? (
+        {!loaded ? null : targetsQuery.isPending ? (
           <div className="ag-share-loading">
             <Spinner />
           </div>
         ) : targetsQuery.isError ? (
-          <p className="field-error">{t('agents.shareSearchFailed')}</p>
+          <p className="field-error" role="alert">{errorText(targetsQuery.error)} <Button onClick={() => void targetsQuery.refetch()}>{t('docs.reload')}</Button></p>
         ) : users.length === 0 && groups.length === 0 ? (
           <p className="ag-note">{t('agents.shareNoResults')}</p>
         ) : (
@@ -182,6 +184,7 @@ export default function ShareAgentDialog({ agent, open, onClose }: Props) {
                     key={user.id}
                     type="button"
                     className="ag-share-result"
+                    disabled={save.isPending}
                     onClick={() =>
                       add({
                         principalType: 'user',
@@ -209,6 +212,7 @@ export default function ShareAgentDialog({ agent, open, onClose }: Props) {
                     key={group.id}
                     type="button"
                     className="ag-share-result"
+                    disabled={save.isPending}
                     onClick={() =>
                       add({
                         principalType: 'group',

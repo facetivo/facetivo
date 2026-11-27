@@ -78,7 +78,11 @@ export function answerBlock({ question, turn, connection, busy = false, stopping
   if (!question) return null
   if (!isVersionedQuestion(question) || turn?.id !== question.turnId || turn.status !== 'waiting') return 'outdated'
   if (stopping || turn.cancelRequestedAt) return 'cancelling'
-  if (connection !== 'connected') return 'offline'
+  // A stream that has not opened yet is not a stream that failed. What is on screen came from the
+  // snapshot, which is the state as of its cursor; an answer written from it is checked against that
+  // version by the server, and a stale one is refused rather than applied. Waiting for a connection
+  // nobody needs would put a question behind a stream that is only there to report changes.
+  if (connection === 'reconnecting' || connection === 'disconnected') return 'offline'
   return busy ? 'busy' : null
 }
 

@@ -61,7 +61,6 @@ func New(repo *Repo, providers *providers.Service, tools *tooling.ToolRegistry,
 // Spaces is what an agent asks groups: membership, the principals a grant names, and the group
 // picker a sharing dialog draws. Sharing an agent to a place is a question only groups can answer.
 type Spaces interface {
-	IsMember(ctx context.Context, groupID, userID string) (bool, error)
 	CanSee(ctx context.Context, groupID, userID string) (bool, error)
 	VisibleTo(ctx context.Context, actor *domain.User) ([]string, error)
 	PrincipalsExist(ctx context.Context, users, groups []string) (bool, error)
@@ -168,7 +167,7 @@ func (s *Service) Create(ctx context.Context, actor *domain.User, in AgentInput)
 	}
 	// A home is a group whose members may use the agent, so it has to be one the author is in.
 	if home := strings.TrimSpace(in.GroupID); home != "" {
-		inGroup, err := s.groups.IsMember(ctx, home, actor.ID)
+		inGroup, err := s.groups.CanSee(ctx, home, actor.ID)
 		if err != nil {
 			return nil, err
 		}

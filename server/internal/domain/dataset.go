@@ -13,6 +13,9 @@ type DatasetKind string
 const (
 	DatasetPhysical DatasetKind = "physical"
 	DatasetVirtual  DatasetKind = "virtual"
+	// DatasetTable is rows the platform keeps and a form edits: an enumeration or a mapping, inlined
+	// into the statement a question sends rather than materialised anywhere.
+	DatasetTable DatasetKind = "table"
 )
 
 // Dataset is one table, or one query, described well enough to be asked about.
@@ -33,19 +36,28 @@ type Dataset struct {
 	// GrantedToMe and GrantedToGroup say how this dataset reached the reader — granted to them as
 	// themselves, granted to a group they are in. Visibility, not ownership: the catalogue reads them
 	// as "mine" and "my group's", and a dataset can be both.
-	GrantedToMe    bool `json:"grantedToMe,omitempty"`
-	GrantedToGroup bool `json:"grantedToGroup,omitempty"`
+	GrantedToMe    bool               `json:"grantedToMe,omitempty"`
+	GrantedToGroup bool               `json:"grantedToGroup,omitempty"`
+	CanQuery       bool               `json:"canQuery"`
+	Provenance     *DatasetProvenance `json:"provenance,omitempty"`
 	// SourceEngine is the physical engine behind the connection, carried because a question is
 	// written in that engine's dialect: which functions exist, and what a percentile costs, are its
 	// answers rather than the platform's.
-	SourceEngine string      `json:"sourceEngine"`
-	Kind         DatasetKind `json:"kind"`
+	SourceEngine string `json:"sourceEngine"`
+	// SourceCatalog is the external catalog the source reads through, on the engines that have one.
+	// It is carried here because a table's name has three parts there, and the question is written
+	// from the dataset alone.
+	SourceCatalog string      `json:"sourceCatalog"`
+	Kind          DatasetKind `json:"kind"`
 	// Schema and Table are the physical source; Statement is the virtual one. Which pair is
 	// filled is decided by Kind, and the row's CHECK constraint says the same thing.
-	Schema      string `json:"schema"`
-	Table       string `json:"table"`
-	Statement   string `json:"statement"`
-	Description string `json:"description"`
+	Schema    string `json:"schema"`
+	Table     string `json:"table"`
+	Statement string `json:"statement"`
+	// Rows is the content of a table dataset, row-major and aligned to Columns. Empty for the other
+	// kinds, whose rows live in the engine.
+	Rows        [][]any `json:"rows,omitempty"`
+	Description string  `json:"description"`
 	// DefaultLocale is the language the columns' labels are written in by default, and therefore
 	// what a reader whose own language has no label falls back to. It is the same idea as an
 	// agent's default locale: a real language, visible and editable, rather than a '*' bucket.
@@ -89,6 +101,11 @@ type Dataset struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
+type DatasetProvenance struct {
+	GroupName string `json:"groupName,omitempty"`
+	Owned     bool   `json:"owned"`
+}
+
 // DatasetColumn is one column's meaning.
 //
 // The flags are the semantic layer, and each answers a different question about a column:
@@ -115,9 +132,14 @@ type DatasetColumn struct {
 	// answer different questions: the native name says how a value is stored, this says what may be
 	// done with it. A test for "is this a time" over native names is a guess that is wrong the
 	// moment a fourth engine is added.
-	DataType   string `json:"dataType"`
-	Expression string `json:"expression"`
-	Temporal   bool   `json:"temporal"`
+	DataType string `json:"dataType"`
+	// Keep Fields local to STRUCT so nested identifiers are not mistaken for root paths.
+	Fields     []DatasetColumn `json:"fields,omitempty"`
+	Element    *DatasetColumn  `json:"element,omitempty"`
+	Key        *DatasetColumn  `json:"key,omitempty"`
+	Value      *DatasetColumn  `json:"value,omitempty"`
+	Expression string          `json:"expression"`
+	Temporal   bool            `json:"temporal"`
 	// Filterable is whether a condition may be written on this column. It follows Dimension: a
 	// column a question may print has already shown every value it holds, and a predicate on it
 	// reveals less than that.

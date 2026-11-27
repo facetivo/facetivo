@@ -1,0 +1,431 @@
+.wb-chat-pane .wb-content-chat {
+  container-type: inline-size;
+}
+
+.wb-chat-pane .wb-chat-header {
+  gap: var(--wb-content-gap, 0.75rem);
+}
+
+.wb-chat-pane .wb-chat-history-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto var(--wb-control-height, 2rem);
+  min-height: var(--wb-list-row-height, 2.75rem);
+  gap: 0.375rem;
+  padding: 0.25rem 0.5rem 0.25rem 0.75rem;
+  align-items: center;
+}
+
+.wb-chat-pane .wb-chat-history-row .wb-row-main {
+  min-width: 0;
+  align-self: stretch;
+  padding: 0;
+}
+
+.wb-chat-pane .wb-chat-history-row .wb-row-name {
+  display: block;
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-chat-pane .wb-chat-history-row .wb-row-aside {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wb-chat-pane .wb-chat-history-row .wb-row-action {
+  width: var(--wb-control-height, 2rem);
+  height: var(--wb-control-height, 2rem);
+  margin: 0;
+  opacity: 1;
+  pointer-events: auto;
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-content-chat .wb-thread,
+.wb-content-chat .wb-landing {
+  width: 100%;
+  max-width: calc(var(--thread-max-width) + var(--wb-gutter-wide) * 2);
+  margin: 0 auto;
+  padding: var(--wb-content-gap, 1.25rem) var(--wb-gutter-wide);
+}
+
+.wb-content-chat .wb-landing {
+  min-height: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: var(--theme-space-normal);
+}
+
+.wb-content-chat .wb-landing .wb-chat-home-composer {
+  padding: 0;
+}
+
+.wb-content-chat .wb-groups {
+  gap: calc(var(--wb-content-gap, 0.75rem) * 2);
+}
+
+.wb-content-chat .wb-group {
+  min-width: 0;
+  gap: var(--wb-content-gap, 0.75rem);
+}
+
+.wb-content-chat .wb-aui-message[data-compact] {
+  margin-top: 0;
+}
+
+.wb-content-chat .wb-msg-user .wb-turn,
+.wb-content-chat .wb-msg-agent .wb-turn {
+  width: 100%;
+  max-width: 100%;
+}
+
+.wb-content-chat .wb-msg-user .wb-bubble {
+  max-width: 100%;
+  border-radius: 0.875rem;
+}
+
+.wb-content-chat .wb-msg-actions {
+  min-height: 1.75rem;
+  margin-top: 0.25rem;
+  gap: 0.375rem;
+  opacity: 0.5;
+  pointer-events: auto;
+}
+
+.wb-content-chat .wb-msg:is(:hover, :focus-within) .wb-msg-actions,
+.wb-content-chat .wb-msg-actions:has([data-active]),
+.wb-content-chat .wb-msg-actions[data-latest] {
+  opacity: 1;
+}
+
+.wb-content-chat .wb-chat-message-state {
+  margin-top: 0.25rem;
+  color: rgb(var(--text-secondary));
+  font-size: var(--conversation-meta-size);
+}
+
+.wb-content-chat .wb-chat-evidence {
+  min-width: 0;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.625rem;
+  background: rgb(var(--surface-primary-alt));
+}
+
+.wb-content-chat .wb-chat-evidence > .wb-msg + .wb-msg {
+  border-top: 1px solid rgb(var(--border-light));
+}
+
+.wb-content-chat .wb-chat-evidence .wb-call-head {
+  min-height: var(--wb-control-height, 2rem);
+  gap: 0.375rem;
+  padding: 0.375rem 0.625rem;
+  border-radius: 0.5rem;
+  font-size: var(--conversation-meta-size);
+}
+
+.wb-content-chat .wb-chat-evidence .wb-call-panel,
+.wb-content-chat .wb-chat-evidence .wb-call-error,
+.wb-content-chat .wb-chat-evidence .wb-call-response {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+}
+
+.wb-content-chat .wb-chat-evidence .wb-call-open {
+  margin: 0.25rem 0.625rem 0.5rem;
+}
+
+.wb-content-chat .wb-call-state {
+  flex: none;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.wb-content-chat .wb-call-chip {
+  min-width: 0;
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-content-chat .wb-reasoning {
+  margin-bottom: 0;
+}
+
+.wb-content-chat .wb-reasoning-head {
+  min-height: var(--wb-control-height, 2rem);
+}
+
+.wb-content-chat .wb-composer-band {
+  flex: none;
+  padding-left: var(--wb-gutter-wide);
+  padding-right: var(--wb-gutter-wide);
+}
+
+.wb-content-chat .wb-composer:focus-within {
+  border-color: rgb(var(--border-heavy));
+}
+
+.wb-content-chat .wb-composer-handle {
+  height: 0.625rem;
+  margin-bottom: -0.25rem;
+}
+
+.wb-content-chat .wb-rich-input {
+  max-height: min(30vh, 14rem);
+}
+
+.wb-content-chat[data-new] .wb-rich-input {
+  min-height: 7rem;
+}
+
+.wb-content-chat .wb-composer-references {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 10rem;
+  overflow-y: auto;
+}
+
+.wb-content-chat .wb-composer-references:empty {
+  display: none;
+}
+
+.wb-content-chat .wb-composer-pending-dot {
+  position: absolute;
+  top: 0.125rem;
+  right: 0.125rem;
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 50%;
+  background: rgb(var(--link));
+}
+
+.wb-composer-menu .wb-popover-group {
+  overflow: visible;
+  flex: none;
+}
+
+.wb-composer-menu-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+}
+
+.wb-composer-menu .wb-popover-row {
+  min-height: 2.5rem;
+}
+
+.wb-composer-menu .wb-popover-row-text {
+  overflow-wrap: anywhere;
+}
+
+.wb-composer-preset-menu > input {
+  width: calc(100% - 1rem);
+  margin: 0.5rem;
+  padding: 0.5rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.375rem;
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-primary));
+  font: inherit;
+}
+
+.wb-composer-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem;
+}
+
+.wb-composer-preset-row > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.wb-composer-preset-row small {
+  display: block;
+  color: rgb(var(--text-secondary));
+  font-size: 0.75rem;
+}
+
+.wb-composer-preset-row button {
+  flex: none;
+  border: 0;
+  padding: 0.375rem;
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  cursor: pointer;
+}
+
+.wb-composer-preset-row button:disabled {
+  color: rgb(var(--text-disabled));
+  cursor: not-allowed;
+}
+
+.wb-composer-menu-empty {
+  margin: 0;
+  padding: 0.5rem;
+  color: rgb(var(--text-secondary));
+}
+
+.wb-content-chat .wb-composer-bar {
+  min-width: 0;
+  flex-wrap: nowrap;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid rgb(var(--border-light));
+}
+
+.wb-content-chat .wb-composer-actions {
+  flex: none;
+  margin-left: auto;
+}
+
+.wb-composer-pickers {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 0.375rem;
+}
+
+.wb-composer-pickers > .wb-picker {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 15rem;
+}
+
+.wb-composer-pickers .wb-picker-trigger {
+  min-width: 0;
+}
+
+.wb-composer-pickers .wb-picker-trigger > svg {
+  flex: none;
+}
+
+.wb-content-chat .wb-add {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: var(--wb-control-height, 2rem);
+  height: var(--wb-control-height, 2rem);
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  padding: 0 0.5rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.5rem;
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--conversation-meta-size);
+  cursor: pointer;
+}
+
+.wb-content-chat .wb-picker-trigger {
+  height: var(--wb-control-height, 2rem);
+  max-width: 15rem;
+  gap: 0.375rem;
+  border-color: rgb(var(--border-light));
+  font-size: var(--conversation-meta-size);
+}
+
+.wb-content-chat .wb-send {
+  width: var(--wb-control-height, 2rem);
+  min-width: var(--wb-control-height, 2rem);
+  height: var(--wb-control-height, 2rem);
+  padding: 0;
+  border-radius: 0.5rem;
+  font: inherit;
+  font-size: var(--conversation-meta-size);
+  font-weight: 500;
+}
+
+.wb-content-chat .wb-send-stop {
+  padding: 0 0.5rem;
+}
+
+.wb-content-chat .wb-composer-info {
+  margin: 0;
+  color: rgb(var(--text-secondary));
+  font-size: var(--conversation-meta-size);
+  line-height: 1.5;
+}
+
+.wb-content-chat .wb-starters {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin: 0;
+}
+
+.wb-chat-pane .wb-content-chat .wb-starters .wb-starter {
+  width: 100%;
+  min-height: var(--wb-control-height, 2rem);
+  padding: 0.625rem 0.75rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.5rem;
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--conversation-detail-size);
+  text-align: left;
+}
+
+.wb-content-chat.wb-popover,
+.wb-content-chat.wb-add-panel {
+  max-width: calc(100vw - 1rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.wb-chat-pane .wb-chat-history-row button:focus-visible,
+.wb-content-chat :is(.wb-msg-action, .wb-reuse-input, .wb-call-head, .wb-call-open, .wb-call-label, .wb-reasoning-head, .wb-composer-handle, .wb-composer-attach, .wb-add, .wb-picker-trigger, .wb-preset-chip, .wb-composer-reference button, .wb-send, .wb-starter, .wb-popover-row, .wb-add-row):focus-visible {
+  outline: 2px solid rgb(var(--focus-control));
+  outline-offset: -2px;
+}
+
+@container (max-width: 639px) {
+  .wb-content-chat .wb-thread,
+  .wb-content-chat .wb-landing,
+  .wb-content-chat .wb-composer-band {
+    padding-left: var(--wb-gutter);
+    padding-right: var(--wb-gutter);
+  }
+
+  .wb-content-chat .wb-chat-home-composer {
+    padding: 0;
+  }
+
+  .wb-content-chat .wb-group[data-selecting] {
+    padding-left: 1.5rem;
+  }
+
+  .wb-content-chat .wb-group-pick {
+    left: 0;
+  }
+
+  .wb-content-chat .wb-group[data-picked]::before {
+    left: 1.25rem;
+  }
+
+  .wb-content-chat .wb-call-chip {
+    max-width: 5rem;
+  }
+}
+
+@media (hover: none) {
+  .wb-content-chat .wb-msg-actions {
+    opacity: 1;
+  }
+}

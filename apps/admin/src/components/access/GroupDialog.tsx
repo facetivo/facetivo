@@ -26,6 +26,7 @@ export function GroupDialog({
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [everyone, setEveryone] = useState(false)
+  const [instructions, setInstructions] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -42,6 +43,7 @@ export function GroupDialog({
     setName(group?.name ?? '')
     setDescription(group?.description ?? '')
     setEveryone(group?.everyone ?? false)
+    setInstructions(group?.instructions ?? '')
     setError('')
     setAddSearch('')
     setDebounced('')
@@ -77,7 +79,8 @@ export function GroupDialog({
   const detailsDirty =
     name.trim() !== (group?.name ?? '') ||
     description.trim() !== (group?.description ?? '') ||
-    everyone !== (group?.everyone ?? false)
+    everyone !== (group?.everyone ?? false) ||
+    instructions.trim() !== (group?.instructions ?? '')
   const membersDirty = pendingAdds.length > 0 || pendingRemoves.size > 0
   const canSave = name.trim().length > 0 && (!group || detailsDirty || membersDirty)
 
@@ -103,6 +106,7 @@ export function GroupDialog({
           if (name.trim() !== group.name) payload.name = name.trim()
           if (description.trim() !== group.description) payload.description = description.trim()
           if (everyone !== group.everyone) payload.everyone = everyone
+          if (instructions.trim() !== group.instructions) payload.instructions = instructions.trim()
           await api.updateGroup(group.id, payload)
         }
         await Promise.all([
@@ -172,6 +176,19 @@ export function GroupDialog({
                 placeholder={t('access.groupDescPlaceholder')}
                 onChange={(event) => setDescription(event.target.value)}
                 autoComplete="off"
+              />
+            </Field>
+            {/* The space's section of the prompt: what this team works by, said once for the space
+                rather than in every thread answered in it. */}
+            <Field label={t('access.instructions')} htmlFor="access-group-instructions"
+              hint={t('access.instructionsHint')}>
+              <textarea
+                id="access-group-instructions"
+                className="textarea"
+                rows={5}
+                value={instructions}
+                placeholder={t('access.instructionsPlaceholder')}
+                onChange={(event) => setInstructions(event.target.value)}
               />
             </Field>
             <Field label={t('access.everyone')} hint={t('access.everyoneHint')}>

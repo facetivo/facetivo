@@ -88,6 +88,8 @@ export interface Group {
   createdBy?: string
   /** Whether any account holder may see this group, besides its members. It adds no members. */
   everyone: boolean
+  /** What this space works by, said once for the space: a section of every thread's prompt. */
+  instructions: string
   memberCount: number
   createdAt: string
   updatedAt: string
@@ -108,10 +110,44 @@ export interface CreateGroupPayload {
   everyone?: boolean
 }
 
+/** One message as a share publishes it: what it said, and the calls behind it when included. */
+export interface SharedMessage {
+  position: number
+  role: string
+  content: string
+  tools?: Array<{ name: string; arguments?: string; result?: string; status: string; errorCode?: string }>
+}
+
+export interface SharedConversation {
+  token: string
+  title: string
+  createdAt: string
+  /** The link stops working then, whatever else happens. */
+  expiresAt: string
+  items: SharedMessage[]
+}
+
+export interface ConversationShareSummary {
+  token: string
+  title: string
+  items: number
+  includeTools: boolean
+  createdAt: string
+  expiresAt: string
+}
+
+/** What a member may do in the space. Managers run it; members work in it. */
+export type GroupMemberRole = 'manager' | 'member'
+
+export interface GroupMember extends User {
+  role: GroupMemberRole
+}
+
 export interface UpdateGroupPayload {
   name?: string
   description?: string
   everyone?: boolean
+  instructions?: string
   expectedVersion: number
 }
 
@@ -330,6 +366,8 @@ export interface DataSource {
   host: string
   port: number
   database: string
+  /** The external catalog on the engines that have one; empty everywhere else. */
+  catalog: string
   username: string
   params: Record<string, string>
   enabled: boolean
@@ -365,6 +403,8 @@ export interface Dialect {
   // True where the database name is the connection rather than a default: the form has to fill it
   // in. The server says which engines those are, so this is read rather than decided here.
   requiresDatabase: boolean
+  /** True where tables can live outside the engine, under a named catalog. */
+  supportsCatalog: boolean
 }
 
 export interface DataSourceProbe {
@@ -382,6 +422,7 @@ export interface CreateDataSourcePayload {
   host: string
   port: number
   database: string
+  catalog?: string
   username: string
   password: string
   params?: Record<string, string>
@@ -396,6 +437,7 @@ export interface UpdateDataSourcePayload {
   host?: string
   port?: number
   database?: string
+  catalog?: string
   username?: string
   password?: string
   params?: Record<string, string>
@@ -409,6 +451,7 @@ export interface TestDataSourcePayload {
   host: string
   port: number
   database: string
+  catalog?: string
   username: string
   password?: string
   params?: Record<string, string>
@@ -784,18 +827,29 @@ export interface CreateConversationPayload {
 }
 
 /** A dataset is what a table means: typed columns, and the measures computed from them. */
-export type DatasetKind = 'physical' | 'virtual'
+export type DatasetKind = 'physical' | 'virtual' | 'table'
+
+export type DataType =
+  | 'text' | 'number' | 'boolean' | 'date' | 'time' | 'datetime' | 'instant'
+  | 'struct' | 'array' | 'map' | 'json' | 'bitmap' | 'hll' | 'percentile' | 'other'
+  | `map<${string}>`
+  | (string & {})
 
 export interface DatasetColumn {
+  /** Local source name; element/key/value may be unnamed because their node defines the role. */
   name: string
+  fields?: DatasetColumn[]
+  element?: DatasetColumn
+  key?: DatasetColumn
+  value?: DatasetColumn
   /** The engine's own word for the type: `timestamptz`, `DECIMAL(18,2)`, `Nullable(Int32)`. */
   nativeType: string
   /**
    * The platform's classification of that word — text, number, boolean, date, time, datetime,
-   * instant, array, json, bitmap, hll, percentile, other. Every rule reads this rather than the native
+   * instant, struct, array, map, json, bitmap, hll, percentile, other. Every rule reads this rather than the native
    * name, so nothing has to guess `date|time` out of a string.
    */
-  dataType: string
+  dataType: DataType
   /** A value derived from the other columns; empty for a plain one. */
   expression: string
   temporal: boolean
@@ -837,6 +891,88 @@ export interface DatasetMeasure {
   position: number
 }
 
+/** One kind of thing over a window. The kind, not the instance: ids belong to a session. */
+export interface EntityUsage {
+  entity: string
+  /** Every open. */
+  views: number
+  /** One per visit: a tab's run. */
+  visits: number
+  /** One per account — the same three numbers differ by what they count. */
+  people: number
+  /** Null when no visit left a duration: a page opened and closed is not zero seconds. */
+  dwellP50Ms: number | null
+  dwellP90Ms: number | null
+  dwellAvgMs: number | null
+}
+
+export interface ConversationFacts {
+  conversations: number
+  withQueries: number
+  queries: number
+  failed: number
+  sqlPerConversation: number
+  p90SqlPerConversation: number
+}
+
+export interface DatasetFailure {
+  dataset: string
+  failed: number
+  total: number
+}
+
+/** One visit that touched a kind of thing — the drill-down's row. */
+export interface SessionUsage {
+  sessionId: string
+  events: number
+  views: number
+  /** The kinds of thing the visit went through, on one line. */
+  touched: string
+  startedAt: string
+  endedAt: string
+  visibleMs: number | null
+}
+
+/** One step of a visit, in order. */
+export interface SessionStep {
+  occurredAt: string
+  name: string
+  entity: string
+  entityId: string
+  props: Record<string, unknown>
+}
+
+/** One affordance over the window: how often it was used, and by how many people. */
+export interface ActionUsage {
+  target: string
+  count: number
+  people: number
+}
+
+/** One affordance over the window: how often it was used, and by how many people. */
+export interface ActionUsage {
+  target: string
+  count: number
+  people: number
+}
+
+/** One person's own numbers: how much, and on which kinds of thing. */
+export interface PersonDetail {
+  actorId: string
+  name: string
+  sessions: number
+  views: number
+  readMs: number
+  entities: EntityUsage[]
+}
+
+export interface Insights {
+  entities: EntityUsage[]
+  actions: ActionUsage[]
+  conversations: ConversationFacts
+  failures: DatasetFailure[]
+}
+
 /** One decision about a pair: the two datasets that may be joined. Stored once per pair, in id
  *  order, so a join written from either side reads the same record. */
 export interface DatasetRelation {
@@ -852,11 +988,15 @@ export interface Dataset {
   slug: string
   name: string
   dataSourceId: string
+  /** The rows of a table dataset, row-major and aligned to `columns`; empty for the other kinds. */
+  rows?: unknown[][]
   /** The group it is filed in; empty means it is its maker's own and offered everywhere they work. */
   groupId?: string
   /** How it reached the reader: granted to them as themselves, or to a group they are in. */
   grantedToMe?: boolean
   grantedToGroup?: boolean
+  canQuery?: boolean
+  provenance?: { groupName: string; owned: boolean }
   kind: DatasetKind
   schema: string
   table: string
@@ -948,6 +1088,8 @@ export interface DatasetPayload {
   schema?: string
   table?: string
   statement?: string
+  /** The rows of a table dataset; the other kinds keep theirs in the engine. */
+  rows?: unknown[][]
   description?: string
   /** The language the display names are written in; left out means the platform's default. */
   defaultLocale?: string

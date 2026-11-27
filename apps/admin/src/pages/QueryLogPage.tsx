@@ -93,6 +93,8 @@ function HeaderFilter({ active, label, children }: { active: boolean; label: str
             <div
               ref={panel}
               className="audit-filter-panel"
+              role="group"
+              aria-label={label}
               style={{ left: at.left, top: at.top }}
               onMouseEnter={() => window.clearTimeout(closing.current)}
               onMouseLeave={hide}

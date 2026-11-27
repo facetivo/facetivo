@@ -79,7 +79,7 @@ function metadata(source: ChatMessage): ThreadMessageLike['metadata'] {
   }
 }
 
-export function projectConversation(state: ConversationState): ProjectedMessage[] {
+export function projectConversation(state: Pick<ConversationState, 'snapshot' | 'optimistic'>): ProjectedMessage[] {
   const snapshot = state.snapshot
   if (!snapshot) return state.optimistic ? [projectUser(state.optimistic, true)] : []
   const rows = [...snapshot.items].sort((a, b) => a.seq - b.seq)

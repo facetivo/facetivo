@@ -1,6 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { api } from '../lib/api'
+import { useQueryClient } from '@tanstack/react-query'
+import { api, resetReaderCache } from '../lib/api'
 import type { AuthConfig, User } from '../types'
 
 interface AuthContextValue {
@@ -22,20 +23,32 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
-export function AuthProvider({ children }: { children: ReactNode }) {
+export function AuthProvider({ children, onIdentityChange }: { children: ReactNode; onIdentityChange?: (id: string) => void }) {
   const [user, setUser] = useState<User | null>(null)
   const [config, setConfig] = useState<AuthConfig | null>(null)
   const [configFailed, setConfigFailed] = useState(false)
   const [ready, setReady] = useState(false)
+  const client = useQueryClient()
+  const identity = useRef<string | null>(null)
+  const adopt = useCallback((next: User | null) => {
+    if (identity.current !== (next?.id ?? null)) {
+      void client.cancelQueries()
+      client.clear()
+      resetReaderCache()
+      identity.current = next?.id ?? null
+      onIdentityChange?.(next?.id ?? '')
+    }
+    setUser(next)
+  }, [client, onIdentityChange])
 
   const refresh = useCallback(async () => {
     try {
       const session = await api.me()
-      setUser(session.user)
+      adopt(session.user)
     } catch {
-      setUser(null)
+      adopt(null)
     }
-  }, [])
+  }, [adopt])
 
   useEffect(() => {
     let active = true
@@ -50,10 +63,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     api
       .me()
       .then((session) => {
-        if (active) setUser(session.user)
+        if (active) adopt(session.user)
       })
       .catch(() => {
-        if (active) setUser(null)
+        if (active) adopt(null)
       })
       .finally(() => {
         if (active) setReady(true)
@@ -61,14 +74,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false
     }
-  }, [])
+  }, [adopt])
 
   // The standalone door: the API sets the session cookie on the way out, so
   // nothing is kept on this side and nothing is readable by a script here.
   const login = useCallback(async (identifier: string, password: string) => {
     const session = await api.login(identifier, password)
-    setUser(session.user)
-  }, [])
+    adopt(session.user)
+  }, [adopt])
 
   const logout = useCallback(async () => {
     // A standalone process owns the session it set, so it is the one that clears
@@ -76,18 +89,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // clearing it here would be a lie: going to the door is the only thing that
     // ends that session.
     if (config?.mode === 'standalone') {
-      try {
-        await api.logout()
-      } finally {
-        setUser(null)
-      }
+      await api.logout()
+      adopt(null)
       return
     }
-    setUser(null)
+    adopt(null)
     if (config?.logoutUrl) window.location.assign(config.logoutUrl)
-  }, [config])
+  }, [config, adopt])
 
-  const applyUser = useCallback((next: User) => setUser(next), [])
+  const applyUser = useCallback((next: User) => adopt(next), [adopt])
 
   // The console enables an action only when the API says the account has it.
   // Nothing infers permission from a role key or a rank.

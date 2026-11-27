@@ -129,9 +129,8 @@ export function DataSourcesPage() {
           <div className="access-list">
             {sources.map((source) => (
               <div
-                className="access-row"
+                className="access-row access-row-clickable"
                 key={source.id}
-                onClick={() => can('data:datasources:update') && setEditTarget(source)}
               >
                 <button
                   type="button"

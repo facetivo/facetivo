@@ -194,6 +194,14 @@ export const MoreIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const UploadIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M12 15.5V4" />
+    <path d="M8 7.5l4-3.5 4 3.5" />
+    <path d="M4.5 14.5v3.2A1.8 1.8 0 0 0 6.3 19.5h11.4a1.8 1.8 0 0 0 1.8-1.8v-3.2" />
+  </Svg>
+)
+
 export const CloseIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="M6 6l12 12M18 6L6 18" />
@@ -294,6 +302,14 @@ export const StopIcon = (props: IconProps) => (
 export const PlayIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="M8 5.5v13l10.5-6.5z" />
+  </Svg>
+)
+
+export const DownloadIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M12 3v11" />
+    <path d="m7.5 10 4.5 4.5L16.5 10" />
+    <path d="M4 17.5v1A2.5 2.5 0 0 0 6.5 21h11A2.5 2.5 0 0 0 20 18.5v-1" />
   </Svg>
 )
 
@@ -403,6 +419,23 @@ export const ToolIcon = (props: IconProps) => (
   </Svg>
 )
 
+// A share: the envelope leaving its box, which is what happens to the text.
+export const ShareIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M12 3v12" />
+    <path d="M8 7l4-4 4 4" />
+    <path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" />
+  </Svg>
+)
+
+export const SettingsIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="12" cy="12" r="3" />
+    <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 9 19.4l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H5a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 6.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H11a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+  </Svg>
+)
+
+
 export const MinimizeIcon = (props: IconProps) => (
   <Svg {...props}>
     <polyline points="4 14 10 14 10 20" />
@@ -480,5 +513,13 @@ export const ClockIcon = (props: IconProps) => (
 export const FunnelIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="M4 5h16l-6 7v6l-4 2v-8z" />
+  </Svg>
+)
+
+// A reading that goes up and down: behaviour, rather than the platform's own state.
+export const PulseIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M3 13.5h3.2l2.3-6 3.4 10 2.4-6.5H21" />
+    <path d="M3 20h18" />
   </Svg>
 )

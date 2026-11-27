@@ -22,9 +22,9 @@ type addMemberRequest struct {
 
 func (a *API) handleListGroups(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	// `mine=1` is the workbench's list: the places this account works, not every place the
-	// deployment has. The console asks without it, because an administrator is looking at groups
-	// they are not in.
+	// `mine=1` is the workbench's list: the places this account may enter — its memberships and the
+	// ones open to everyone — not every place the deployment has. The console asks without it,
+	// because an administrator is looking at groups they are not in.
 	mine := ""
 	if query.Get("mine") == "1" {
 		mine = actorFrom(r.Context()).ID
@@ -51,6 +51,15 @@ func (a *API) handleGetGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"group": group})
+}
+
+func (a *API) handleGroupAccess(w http.ResponseWriter, r *http.Request) {
+	access, err := a.groups.Access(r.Context(), actorFrom(r.Context()), r.PathValue("groupID"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, access)
 }
 
 func (a *API) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
@@ -98,9 +107,26 @@ func (a *API) handleListGroupMembers(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, userListResponse{
+	httpx.JSON(w, http.StatusOK, groups.MemberListResult{
 		Items: result.Items, Total: result.Total, Page: result.Page, PageSize: result.PageSize,
 	})
+}
+
+// handleSetGroupMemberRole is the space promoting one of its own to manager, or taking it back.
+func (a *API) handleSetGroupMemberRole(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Role string `json:"role"`
+	}
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	if err := a.groups.SetMemberRole(r.Context(), actorFrom(r.Context()),
+		r.PathValue("groupID"), r.PathValue("userID"), body.Role); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.NoContent(w)
 }
 
 func (a *API) handleAddGroupMember(w http.ResponseWriter, r *http.Request) {

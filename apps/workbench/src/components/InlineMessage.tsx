@@ -7,7 +7,7 @@ import { inlineTags, PICTURE_TAG, tagHues, tagLabel } from '@console/lib/inlineT
  * carrying a short name for the picture — four screenshots are still a conversation somebody can
  * read. The bytes are fetched when a badge is opened, and not before.
  */
-export default function InlineMessage({ content }: { content: string }) {
+export default function InlineMessage({ content, objectUrl }: { content: string; objectUrl?: (id: string) => string }) {
   const pieces: Array<{ text?: string; id?: string; hue?: number }> = []
   let cursor = 0
   for (const found of inlineTags(content)) {
@@ -28,13 +28,13 @@ export default function InlineMessage({ content }: { content: string }) {
   return (
     <p className="wb-msg-text">
       {pieces.map((piece, at) => piece.id
-        ? <Picture key={`p${at}`} id={piece.id} hue={piece.hue ?? 212} />
+        ? <Picture key={`p${at}`} id={piece.id} hue={piece.hue ?? 212} objectUrl={objectUrl} />
         : piece.text ?? null)}
     </p>
   )
 }
 
-function Picture({ id, hue }: { id: string; hue: number }) {
+function Picture({ id, hue, objectUrl }: { id: string; hue: number; objectUrl?: (id: string) => string }) {
   // The bytes are asked for when somebody opens it, not when the conversation is drawn.
   const [open, setOpen] = useState(false)
   const label = tagLabel(id)
@@ -43,7 +43,7 @@ function Picture({ id, hue }: { id: string; hue: number }) {
       <button type="button" className="wb-msg-pic-badge" title={label} aria-label={`Picture ${label}`}
         style={{ '--pic-hue': hue } as React.CSSProperties}
         onClick={() => setOpen(true)}>{label}</button>
-      {open ? <ImageLightbox id={id} onClose={() => setOpen(false)} /> : null}
+      {open ? <ImageLightbox id={id} src={objectUrl?.(id)} onClose={() => setOpen(false)} /> : null}
     </span>
   )
 }

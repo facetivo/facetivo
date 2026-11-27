@@ -260,9 +260,8 @@ export function ProvidersPage() {
           <div className="access-list">
             {providers.map((provider) => (
               <div
-                className="access-row"
+                className="access-row access-row-clickable"
                 key={provider.id}
-                onClick={() => can('ai:providers:update') && setEditTarget(provider)}
               >
                 <button
                   type="button"

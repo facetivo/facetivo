@@ -1,0 +1,156 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { Shell, safeReturnTo, sectionFor, spaceSectionPath, useShell } from './Shell'
+import { SpaceProvider } from '../../state/space'
+import { I18nProvider } from '@console/i18n'
+import { ToastProvider } from '@console/state/toast'
+import { api } from '@console/lib/api'
+import type { Group } from '@console/types'
+
+vi.mock('@console/state/auth', () => ({ useAuth: () => ({ user: { id: 'reader', name: 'Reader', username: 'reader' } }) }))
+vi.mock('@console/lib/analytics', () => ({ installPageTracking: () => () => {}, pageChanged: vi.fn() }))
+
+const group: Group = {
+  id: 'team', name: 'Design team', description: '', everyone: false, instructions: '',
+  memberCount: 2, createdAt: '', updatedAt: '', version: 1,
+}
+
+beforeEach(() => {
+  class Observer { observe() {} unobserve() {} disconnect() {} }
+  vi.stubGlobal('ResizeObserver', Observer)
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+  vi.spyOn(api, 'listGroups').mockResolvedValue({ items: [group], total: 1, page: 1, pageSize: 100 })
+  vi.spyOn(api, 'groupAccess').mockResolvedValue({ group, canEnter: true, canEdit: true, canManage: true })
+})
+
+function Page() {
+  const shell = useShell()
+  return <main className="wb-main">
+    <button type="button" onClick={() => shell.setArtifactsExpanded(true)}>Expand artifact</button>
+    <button type="button" onClick={shell.openDrawer}>Legacy open navigation</button>
+    <button type="button" onClick={shell.closeDrawer}>Legacy close navigation</button>
+    <span data-testid="shell-state" data-phone={shell.phone} data-rail-width={shell.railWidth}
+      data-content-width={shell.shellWidth - shell.railWidth} data-rail-hidden={shell.railHidden} data-drawer-open={shell.drawerOpen}>Page content</span>
+  </main>
+}
+
+function mount(path = '/s/me') {
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <I18nProvider><ToastProvider><MemoryRouter initialEntries={[path]}><Routes>
+      <Route path="/s/:space" element={<SpaceProvider><Shell /></SpaceProvider>}>
+        <Route index element={<Page />} /><Route path="doc" element={<Page />} />
+        <Route path="members" element={<Page />} />
+      </Route>
+    </Routes></MemoryRouter></ToastProvider></I18nProvider>
+  </QueryClientProvider>)
+}
+
+it('keeps the single account entry at the top right and desktop resources in their space rail', async () => {
+  mount()
+  await waitFor(() => expect(screen.getByText('Page content')).toBeVisible())
+  const accounts = screen.getAllByRole('button', { name: 'Account menu' })
+  expect(accounts).toHaveLength(1)
+  expect(document.querySelector('.wb-global-head')).toContainElement(accounts[0])
+  expect(document.querySelector('.wb-rail')).not.toContainElement(accounts[0])
+  expect(screen.queryByRole('link', { name: 'Platform' })).not.toBeInTheDocument()
+  expect(document.querySelector('a[href^="/platform"]')).toBeNull()
+  const resources = screen.getByRole('complementary', { name: 'Resources' })
+  expect(resources).toContainElement(screen.getByRole('button', { name: 'Personal' }))
+  expect(within(resources).getByRole('link', { name: 'Documents' })).toHaveAttribute('href', '/s/me/doc')
+  expect(document.querySelector('.wb-global-links a')).not.toHaveAttribute('aria-current')
+})
+
+it('gives phones the full content width and opens navigation only from the global header', async () => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 375 })
+  mount('/s/me/doc')
+  await waitFor(() => expect(screen.getByText('Page content')).toBeVisible())
+  expect(document.querySelector('.wb-rail')).toBeNull()
+  expect(screen.queryByRole('dialog', { name: 'Resources' })).toBeNull()
+  expect(document.querySelector('.wb-page-host')).not.toHaveAttribute('inert')
+  expect(screen.getByTestId('shell-state')).toHaveAttribute('data-rail-width', '0')
+  expect(screen.getByTestId('shell-state')).toHaveAttribute('data-rail-hidden', 'true')
+  const trigger = screen.getByRole('button', { name: 'Navigation' })
+  expect(document.querySelector('.wb-global-head')).toContainElement(trigger)
+  fireEvent.click(trigger)
+  const resources = screen.getByRole('dialog', { name: 'Resources' })
+  expect(resources).toHaveAttribute('aria-modal', 'true')
+  expect(resources).toHaveClass('wb-mobile-navigation')
+  expect(document.querySelector('.wb-page-host')).toHaveAttribute('inert')
+  expect(within(resources).getByRole('link', { name: 'Documents' })).toHaveAttribute('aria-current', 'page')
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(screen.queryByRole('dialog', { name: 'Resources' })).toBeNull()
+  expect(trigger).toHaveFocus()
+  expect(document.querySelector('.wb-page-host')).not.toHaveAttribute('inert')
+  expect(screen.getAllByRole('button', { name: 'Account menu' })).toHaveLength(1)
+})
+
+it('switches spaces through full-width mobile navigation without changing the resource type', async () => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 375 })
+  mount('/s/me/doc')
+  fireEvent.click(await screen.findByRole('button', { name: 'Navigation' }))
+  const personal = await screen.findByRole('button', { name: 'Personal' })
+  fireEvent.click(personal)
+  expect(screen.getByRole('menuitemradio', { name: 'Personal' })).toHaveAttribute('aria-checked', 'true')
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Design team' }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Resources' })).toBeNull())
+  fireEvent.click(await screen.findByRole('button', { name: 'Navigation' }))
+  const team = await screen.findByRole('button', { name: 'Design team' })
+  const documents = screen.getByRole('link', { name: 'Documents' })
+  expect(documents).toHaveAttribute('href', '/s/team/doc')
+  expect(documents).toHaveAttribute('aria-current', 'page')
+  expect(screen.getByRole('link', { name: 'People' })).toHaveAttribute('href', '/s/team/members')
+  expect(document.querySelector('.wb-global-account')).toContainElement(screen.getByRole('link', { name: 'People' }))
+  fireEvent.click(team)
+  expect(screen.getByRole('menuitemradio', { name: 'Design team' })).toHaveAttribute('aria-checked', 'true')
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Personal' }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Resources' })).toBeNull())
+  fireEvent.click(await screen.findByRole('button', { name: 'Navigation' }))
+  expect(screen.getByRole('link', { name: 'Documents' })).toHaveAttribute('href', '/s/me/doc')
+  expect(screen.getByRole('link', { name: 'Documents' })).toHaveAttribute('aria-current', 'page')
+  expect(screen.queryByRole('link', { name: 'People' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Navigation' }))
+  expect(document.querySelector('.wb-page-host')).not.toHaveAttribute('inert')
+})
+
+it('removes the desktop rail from the content budget when entering a phone viewport', async () => {
+  mount()
+  await waitFor(() => expect(screen.getByText('Page content')).toBeVisible())
+  const shell = document.querySelector<HTMLElement>('.wb-shell')!
+  Object.defineProperty(shell, 'clientWidth', { configurable: true, value: 375 })
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 375 })
+  fireEvent(window, new Event('resize'))
+  expect(screen.getByTestId('shell-state')).toHaveAttribute('data-rail-width', '0')
+  expect(screen.getByTestId('shell-state')).toHaveAttribute('data-content-width', '375')
+  expect(screen.queryByRole('complementary', { name: 'Resources' })).toBeNull()
+  expect(document.querySelector('.wb-page-host')).not.toHaveAttribute('inert')
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+  fireEvent(window, new Event('resize'))
+  expect(screen.getByTestId('shell-state')).toHaveAttribute('data-phone', 'false')
+  expect(screen.getByRole('complementary', { name: 'Resources' })).not.toHaveClass('wb-rail-collapsed')
+})
+
+it('clears artifact expansion when leaving conversation resources', async () => {
+  mount()
+  fireEvent.click(screen.getByRole('button', { name: 'Expand artifact' }))
+  expect(document.querySelector('.wb-shell')).toHaveClass('wb-artifacts-expanded')
+  fireEvent.click(screen.getByRole('link', { name: 'Documents' }))
+  await waitFor(() => expect(document.querySelector('.wb-shell')).not.toHaveClass('wb-artifacts-expanded'))
+  expect(screen.getByText('Page content')).toBeVisible()
+})
+
+it('keeps personal resources available when the space directory fails', async () => {
+  vi.mocked(api.listGroups).mockRejectedValue(new Error('Offline'))
+  mount()
+  await waitFor(() => expect(screen.getByText('Page content')).toBeVisible())
+})
+
+it('resolves space-compatible resource routes and rejects unsafe login return paths', () => {
+  expect(sectionFor('/doc/')).toBe('docs')
+  expect(spaceSectionPath('connectors', false)).toBe('')
+  expect(spaceSectionPath('members', true)).toBe('')
+  expect(safeReturnTo('?returnTo=%2F%2Fevil.example', '/s/me')).toBe('/s/me')
+  expect(safeReturnTo('?returnTo=%2Fs%2Fteam%2Fdoc%2Fid', '/s/me')).toBe('/s/team/doc/id')
+  expect(safeReturnTo('?returnTo=%2Fplatform%2Fdatasets', '/s/me')).toBe('/s/me')
+})

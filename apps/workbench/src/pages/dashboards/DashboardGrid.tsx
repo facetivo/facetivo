@@ -66,7 +66,7 @@ export function DashboardGrid({
       pointerX: event.clientX,
       pointerY: event.clientY,
       origin: panel,
-      columnWidth: (rect.width - grid.gap * (grid.columns - 1)) / grid.columns,
+      columnWidth: (rect.width + grid.gap) / grid.columns,
       rowStep: grid.rowHeight + grid.gap,
     })
   }
@@ -94,6 +94,7 @@ export function DashboardGrid({
     <div
       ref={gridRef}
       className="wb-dashboard-grid"
+      data-editable={editable || undefined}
       data-dragging={drag ? drag.mode : undefined}
       style={{
         gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))`,
@@ -130,17 +131,19 @@ export function DashboardGrid({
             >
               {/* The name is text, not a button: the whole strip is the handle a card is dragged
                   by, and a button inside it turns every drag into a click on release. */}
-              <span className="wb-dashboard-card-title">{title}</span>
+              <span className="wb-dashboard-card-title" title={title}>{title}</span>
+              {editable ? <span className="wb-dashboard-card-placement" aria-hidden="true">{shown.w} × {shown.h}</span> : null}
               {/* What the answer cost and what can be done with it, on the header's own line and
                   only while the card is looked at. A dashboard of six cards with six control strips is
-                  a wall of chrome; the numbers are there when a finger is on one. They are held
-                  together so that, while hidden, they stand aside and leave the line to the name. */}
+                  a wall of chrome; the numbers are there when a finger is on one. */}
               <span className="wb-dashboard-card-tools">
-                {chromeOf ? (
-                  <span className="wb-dashboard-card-meta">
-                    {t('workbench.chartRowCount', { count: chromeOf.rowCount })}
-                    {chromeOf.elapsedMs === undefined ? null : ` · ${chromeOf.elapsedMs} ms`}
-                  </span>
+                {/* A duration is said only where work was done: a live ask was timed; a stored
+                    answer was not, and saying "0 ms" would time something nobody waited for. */}
+                {chromeOf?.elapsedMs !== undefined ? (
+                  <span className="wb-dashboard-card-meta">{`${chromeOf.elapsedMs} ms`}</span>
+                ) : null}
+                {chromeOf?.refreshing ? (
+                  <span className="wb-dashboard-card-meta">{t('workbench.chartReading')}</span>
                 ) : null}
                 {chromeOf?.hasSql ? (
                   <button
@@ -152,7 +155,7 @@ export function DashboardGrid({
                     {t('workbench.chartSql')}
                   </button>
                 ) : null}
-                {chromeOf ? (
+                {chromeOf?.canRefresh ? (
                   <button
                     type="button"
                     className="wb-dashboard-card-act"

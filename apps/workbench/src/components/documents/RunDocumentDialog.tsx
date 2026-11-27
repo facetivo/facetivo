@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useI18n } from '@console/i18n'
 import { Button, Modal } from '@console/components/ui'
 
@@ -14,6 +14,8 @@ export function RunDocumentDialog({
   open,
   scripts,
   changed,
+  pending = false,
+  error,
   onRunOnce,
   onRunAlways,
   onDecline,
@@ -23,12 +25,15 @@ export function RunDocumentDialog({
   scripts: boolean
   /** A previous body of this document was allowed, and this is not that body. */
   changed: boolean
+  pending?: boolean
+  error?: string
   onRunOnce: () => void
   onRunAlways: (scope: RunScope) => void
   onDecline: () => void
 }) {
   const { t } = useI18n()
   const [choosing, setChoosing] = useState(false)
+  useEffect(() => { if (!open) setChoosing(false) }, [open])
 
   const body = changed
     ? t('docs.runChanged')
@@ -37,6 +42,7 @@ export function RunDocumentDialog({
       : t('docs.stylesNotice')
 
   const close = () => {
+    if (pending) return
     setChoosing(false)
     onDecline()
   }
@@ -50,28 +56,28 @@ export function RunDocumentDialog({
       footer={
         choosing ? (
           <>
-            <Button variant="ghost" onClick={() => setChoosing(false)}>
+            <Button disabled={pending} variant="ghost" onClick={() => setChoosing(false)}>
               {t('docs.runBack')}
             </Button>
-            <Button variant="primary" onClick={() => onRunAlways('document')}>
+            <Button disabled={pending} variant="primary" onClick={() => onRunAlways('document')}>
               {t('docs.scopeDocument')}
             </Button>
-            <Button variant="secondary" onClick={() => onRunAlways('writer')}>
+            <Button disabled={pending} variant="secondary" onClick={() => onRunAlways('writer')}>
               {t('docs.scopeWriter')}
             </Button>
-            <Button variant="secondary" onClick={() => onRunAlways('space')}>
+            <Button disabled={pending} variant="secondary" onClick={() => onRunAlways('space')}>
               {t('docs.scopeSpace')}
             </Button>
           </>
         ) : (
           <>
-            <Button variant="ghost" onClick={close}>
+            <Button disabled={pending} variant="ghost" onClick={close}>
               {t('docs.runDecline')}
             </Button>
-            <Button variant="secondary" onClick={() => setChoosing(true)}>
+            <Button disabled={pending} variant="secondary" onClick={() => setChoosing(true)}>
               {t('docs.runAlways')}
             </Button>
-            <Button variant="primary" onClick={onRunOnce}>
+            <Button disabled={pending} variant="primary" onClick={onRunOnce}>
               {t('docs.runOnce')}
             </Button>
           </>
@@ -79,6 +85,7 @@ export function RunDocumentDialog({
       }
     >
       <p className="doc-delete-text">{body}</p>
+      {error ? <p role="alert">{error}</p> : null}
     </Modal>
   )
 }

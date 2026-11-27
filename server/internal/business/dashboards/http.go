@@ -96,17 +96,24 @@ type dashboardListResponse struct {
 	PageSize int                       `json:"pageSize"`
 }
 
+func listHome(r *http.Request) *string {
+	query := r.URL.Query()
+	if !query.Has("group") {
+		return nil
+	}
+	home := strings.TrimSpace(query.Get("group"))
+	return &home
+}
+
 func (h *Handler) ListDashboards(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	result, err := h.service.List(r.Context(), httpx.Actor(r.Context()),
-		httpx.IntQuery(query.Get("page"), 1), httpx.IntQuery(query.Get("pageSize"), 20))
+		httpx.IntQuery(query.Get("page"), 1), httpx.IntQuery(query.Get("pageSize"), 20), listHome(r))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, dashboardListResponse{
-		Items: result.Items, Total: result.Total, Page: result.Page, PageSize: result.PageSize,
-	})
+	httpx.JSON(w, http.StatusOK, dashboardListResponse(result))
 }
 
 // handleCreateDashboard writes one dashboard. Its id is the address, so a name can be changed
@@ -162,7 +169,7 @@ func (h *Handler) DeleteDashboard(w http.ResponseWriter, r *http.Request) {
 // list together: one tree, not one per endpoint. `total` is what the tree would hold if it were not
 // cut at the ceiling, so a tree that hit it can say so.
 func (h *Handler) ListFolders(w http.ResponseWriter, r *http.Request) {
-	result, err := h.service.Folders(r.Context(), httpx.Actor(r.Context()))
+	result, err := h.service.Folders(r.Context(), httpx.Actor(r.Context()), listHome(r))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

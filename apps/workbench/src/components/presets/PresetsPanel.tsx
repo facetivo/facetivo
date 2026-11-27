@@ -68,7 +68,7 @@ export default function PresetsPanel({
         icon={<SearchIcon size={14} />}
       />
 
-      <div className="wb-pane-scroll">
+      <div className="wb-pane-scroll configuration-list">
         {loading ? (
           <div className="wb-blank">
             <Spinner />
@@ -88,6 +88,7 @@ export default function PresetsPanel({
                   className={`wb-row${active ? ' wb-row-on' : ''}`}
                   onClick={() => onSelect(preset)}
                   aria-current={active ? 'page' : undefined}
+                  title={`${preset.title} · /${preset.key} · ${t(`presets.kind.${preset.kind}`)}`}
                 >
                   <span className="wb-row-icon">
                     <KeyIcon size={15} />
@@ -95,9 +96,7 @@ export default function PresetsPanel({
                   <span className="wb-row-text">
                     <span className="wb-row-title">
                       <span className="wb-row-name">{preset.title}</span>
-                    </span>
-                    <span className="wb-row-meta">
-                      /{preset.key} · {t(`presets.kind.${preset.kind}`)}
+                      <span className="configuration-row-meta">/{preset.key}</span>
                     </span>
                   </span>
                 </button>

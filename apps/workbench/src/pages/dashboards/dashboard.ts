@@ -5,6 +5,8 @@
 // and a panel is a question — so all three can be written down and tested as such.
 
 import type {
+  Dashboard,
+  DashboardBody,
   DashboardFilter,
   DashboardFilterRow,
   DashboardPanel,
@@ -18,7 +20,7 @@ import type {
   PanelTotals,
   QueryFilter,
 } from '@console/types'
-import { SLOTS } from '../../chart-spec/spec'
+import { SLOTS, parseChartSpec } from '../../chart-spec/spec'
 import type { ChartKind, ChartPanel, PanelFormat } from '../../chart-spec/spec'
 import type { Localized } from '../../chart-spec/text'
 
@@ -26,6 +28,170 @@ import type { Localized } from '../../chart-spec/text'
 export type FilterValues = Record<string, string[]>
 
 export const GRID = { columns: 12, rowHeight: 32, gap: 12 }
+
+const object = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+const strings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((one) => typeof one === 'string')
+const integer = (value: unknown, min: number, max: number): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
+const optionalString = (value: unknown) => value === undefined || typeof value === 'string'
+const OPERATORS = ['eq', 'ne', 'in', 'not_in', 'gt', 'gte', 'lt', 'lte', 'contains', 'not_contains', 'like', 'not_like', 'range', 'last']
+
+function validFormat(value: unknown): boolean {
+  if (value === undefined) return true
+  if (!object(value)) return false
+  return (value.unit === undefined || ['none', 'short', 'currency', 'percent', 'bytes', 'duration', 'scientific'].includes(String(value.unit))) &&
+    (value.decimals === undefined || integer(value.decimals, 0, 6)) &&
+    (value.currency === undefined || typeof value.currency === 'string' && /^[A-Z]{3}$/.test(value.currency)) &&
+    (value.bytesMode === undefined || value.bytesMode === 'binary' || value.bytesMode === 'decimal')
+}
+
+function validMetadata(value: Record<string, unknown>): boolean {
+  if (!validFormat(value.format) || !optionalString(value.timezone)) return false
+  if (typeof value.timezone === 'string' && value.timezone) {
+    try { new Intl.DateTimeFormat('en', { timeZone: value.timezone }) } catch { return false }
+  }
+  // Text, locale maps and formats reuse chart fence parsing rules; viz is checked separately against the dashboard's internal shape.
+  return parseChartSpec(JSON.stringify({ sql: 'SELECT 1', viz: { type: 'table' },
+    title: value.title, labels: value.labels, format: value.format, defaultLocale: value.defaultLocale })).ok
+}
+
+function validExpr(value: unknown, depth = 0): boolean {
+  if (!object(value) || depth > 24) return false
+  if (value.kind === 'column') return typeof value.name === 'string' && value.name.trim() !== '' &&
+    optionalString(value.from) && optionalString(value.grain) && optionalString(value.zone)
+  if (value.kind === 'literal') return typeof value.type === 'string' && typeof value.value === 'string'
+  if (value.kind === 'call') return typeof value.fn === 'string' && value.fn !== '' &&
+    Array.isArray(value.args) && value.args.every((one) => validExpr(one, depth + 1))
+  return false
+}
+
+function validQuestion(value: unknown): boolean {
+  if (!object(value) || !Array.isArray(value.select) || value.select.length === 0) return false
+  const keys = new Set<string>()
+  for (const one of value.select) {
+    if (!object(one) || typeof one.key !== 'string' || !one.key || keys.has(one.key) || !validExpr(one.expr)) return false
+    keys.add(one.key)
+  }
+  if (value.group !== undefined && (!Array.isArray(value.group) || !value.group.every((one) => integer(one, 1, keys.size)))) return false
+  if (value.order !== undefined && (!Array.isArray(value.order) || !value.order.every((one) => object(one) && validExpr(one.expr) && (one.desc === undefined || typeof one.desc === 'boolean')))) return false
+  if (value.limit !== undefined && !integer(value.limit, 1, 1_000_000)) return false
+  // The current panel compiler supports only a single dataset; unknown SQL ASTs must not enter the renderer as editable questions.
+  return value.joins === undefined && value.from === undefined && value.where === undefined && value.having === undefined
+}
+
+function validViz(raw: unknown): boolean {
+  if (!object(raw)) return false
+  const value: Record<string, unknown> = { ...raw, kind: raw.kind ?? raw.type }
+  if (typeof value.kind !== 'string' || !Object.hasOwn(SLOTS, value.kind)) return false
+  for (const key of ['x', 'y', 'split']) {
+    if (value[key] !== undefined && (typeof value[key] !== 'string' || !value[key].trim())) return false
+  }
+  if (value.path !== undefined && (!strings(value.path) || !value.path.every(Boolean) || new Set(value.path).size !== value.path.length)) return false
+  if (value.stack !== undefined && !['grouped', 'stacked', 'percent'].includes(String(value.stack))) return false
+  if (value.series !== undefined && (!Array.isArray(value.series) || value.series.length === 0 || !value.series.every((one) =>
+    object(one) && typeof one.key === 'string' && one.key !== '' && (one.type === 'bar' || one.type === 'line') &&
+    (one.axis === undefined || one.axis === 'left' || one.axis === 'right')))) return false
+  // A histogram bins one column and names no axis; a figure and a box name none either.
+  if (value.kind === 'table' || value.kind === 'number' || value.kind === 'gauge' || value.kind === 'boxplot' || value.kind === 'histogram') return true
+  if (value.kind === 'scatter') return Boolean(value.x && value.y && value.x !== value.y) ||
+    Array.isArray(value.series) && value.series.length >= 2
+  if (!value.x || (!value.y && !value.series)) return false
+  if (['pivot', 'heatmap', 'sankey'].includes(value.kind) && !value.split) return false
+  if (value.split === value.x) return false
+  if (['pie', 'sunburst', 'funnel', 'waterfall', 'heatmap', 'sankey'].includes(value.kind) && Array.isArray(value.series) && value.series.length !== 1) return false
+  return true
+}
+
+function validPanelFilter(value: unknown): boolean {
+  return object(value) && typeof value.field === 'string' && value.field.trim() !== '' &&
+    typeof value.op === 'string' && OPERATORS.includes(value.op) && value.op !== 'like' && value.op !== 'not_like' && strings(value.values)
+}
+
+function validFilter(value: unknown): value is DashboardFilter {
+  if (!object(value) || typeof value.id !== 'string' || !/^[a-z0-9]{4,16}$/.test(value.id) ||
+    !object(value.slot) || typeof value.slot.field !== 'string' || !value.slot.field.trim() ||
+    !['date', 'text', 'enum', 'number'].includes(String(value.kind))) return false
+  if (value.op !== undefined && (typeof value.op !== 'string' || !['eq', 'ne', 'in', 'not_in', 'gt', 'gte', 'lt', 'lte', 'contains', 'range'].includes(value.op))) return false
+  if (value.kind === 'number' && value.op !== undefined && !['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'not_in'].includes(String(value.op))) return false
+  if (value.default !== undefined && typeof value.default !== 'string' && !strings(value.default)) return false
+  if (value.muted !== undefined && !strings(value.muted)) return false
+  // A filter's name is written once per language when the author gave it more than one; either
+  // shape is a name. Passing the object into a chart title is what rejected half the boards.
+  if (value.name !== undefined && value.name !== null && typeof value.name !== 'string' &&
+    !(object(value.name) && Object.values(value.name).every((one) => typeof one === 'string'))) return false
+  return parseChartSpec(JSON.stringify({ sql: 'SELECT 1', title: typeof value.name === 'string' ? value.name : undefined })).ok
+}
+
+/** All external JSON entry points validate the complete shape before entering drafts or React rendering. */
+type ExternalDashboardBody = Omit<DashboardBody, 'grid' | 'links'> & Partial<Pick<DashboardBody, 'grid' | 'links'>>
+
+export function isDashboardBody(value: unknown): value is ExternalDashboardBody {
+  if (!object(value) || !Array.isArray(value.panels) || value.panels.length > 60) return false
+  const grid = value.grid
+  if (grid !== undefined && (!object(grid) || !integer(grid.columns, 1, 12) || !integer(grid.rowHeight, 16, 120) || !integer(grid.gap, 0, 48))) return false
+  const columns = object(grid) && typeof grid.columns === 'number' ? grid.columns : GRID.columns
+  const panelIds = new Set<string>()
+  for (const one of value.panels) {
+    if (!object(one) || typeof one.id !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(one.id) || panelIds.has(one.id) ||
+      !integer(one.x, 0, columns - 1) || !integer(one.y, 0, 400) || !integer(one.w, 1, columns) ||
+      !integer(one.h, 1, 40) || one.x + one.w > columns || !validViz(one.viz) || !validMetadata(one)) return false
+    const sql = typeof one.sql === 'string' && one.sql.trim() !== ''
+    if (one.sql !== undefined && typeof one.sql !== 'string') return false
+    if (sql ? (String(one.sql).length > 16 * 1024 || one.dataset !== undefined || one.question !== undefined)
+      : typeof one.dataset !== 'string' || !one.dataset.trim() || !validQuestion(one.question)) return false
+    if (one.filters !== undefined && (!Array.isArray(one.filters) || !one.filters.every(validPanelFilter))) return false
+    panelIds.add(one.id)
+  }
+  if (value.filters !== undefined && (!Array.isArray(value.filters) || !value.filters.every(validFilter))) return false
+  if (value.filterRows !== undefined && (!Array.isArray(value.filterRows) || value.filterRows.length > 8 || !value.filterRows.every((one) =>
+    object(one) && Array.isArray(one.filters) && one.filters.every(validFilter)))) return false
+  const filters = Array.isArray(value.filterRows) && value.filterRows.length > 0
+    ? value.filterRows.flatMap((one) => object(one) && Array.isArray(one.filters) ? one.filters : [])
+    : Array.isArray(value.filters) ? value.filters : []
+  if (filters.length > 12) return false
+  const filterIds = new Set<string>()
+  for (const one of filters) {
+    if (!validFilter(one) || filterIds.has(one.id) || one.muted?.some((id) => !panelIds.has(id))) return false
+    filterIds.add(one.id)
+  }
+  if (value.links !== undefined && (!Array.isArray(value.links) || !value.links.every((one) =>
+    object(one) && object(one.from) && object(one.to) && typeof one.from.panel === 'string' && panelIds.has(one.from.panel) &&
+    typeof one.from.field === 'string' && one.from.field.trim() !== '' && typeof one.to.filter === 'string' && filterIds.has(one.to.filter)))) return false
+  return JSON.stringify(value).length <= 256 * 1024
+}
+
+export function parseDashboardBody(value: unknown): DashboardBody {
+  if (!isDashboardBody(value)) throw new Error('Invalid dashboard body. Check panels, filters, links and grid settings.')
+  return { ...value, grid: value.grid ?? GRID, panels: value.panels.map((panel) => {
+    const viz = panel.viz as ChartPanel['viz'] & { type?: ChartKind }
+    return { ...panel, viz: { ...viz, kind: viz.kind ?? viz.type! } }
+  }), filterRows: filterRowsOf(value).map((row) => ({ filters: row.filters.map((filter) =>
+    filter.name === null ? { ...filter, name: undefined } : filter) })), links: value.links ?? [] }
+}
+
+export function parseDashboard(value: unknown): Dashboard {
+  if (!object(value) || typeof value.id !== 'string' || typeof value.name !== 'string' || typeof value.description !== 'string' ||
+    !integer(value.version, 1, Number.MAX_SAFE_INTEGER) ||
+    (value.groupId !== undefined && value.groupId !== null && typeof value.groupId !== 'string') ||
+    !isDashboardBody(value.body)) throw new Error('Invalid dashboard response.')
+  for (const key of ['createdBy', 'createdAt', 'updatedAt']) {
+    if (typeof value[key] !== 'string') throw new Error(`Invalid dashboard response: ${key}.`)
+  }
+  return { ...value, body: parseDashboardBody(value.body) } as Dashboard
+}
+
+export function isPanelForm(value: unknown): value is PanelForm {
+  return object(value) && (value.mode === 'dataset' || value.mode === 'sql') && typeof value.sql === 'string' &&
+    typeof value.dataset === 'string' && strings(value.rows) && strings(value.columns) && strings(value.measures) &&
+    strings(value.rightAxis) && typeof value.kind === 'string' && Object.hasOwn(SLOTS, value.kind) &&
+    typeof value.title === 'string' && typeof value.timezone === 'string' && Array.isArray(value.filters) &&
+    value.filters.every(validPanelFilter) && validFormat(value.format) &&
+    (value.stack === undefined || ['grouped', 'stacked', 'percent'].includes(String(value.stack))) &&
+    (value.order === undefined || object(value.order) && typeof value.order.by === 'string' && typeof value.order.desc === 'boolean') &&
+    (value.limit === undefined || integer(value.limit, 1, 1_000_000))
+}
 
 export function filterKey(id: string): string {
   return `f.${id}`
@@ -182,7 +348,8 @@ export function panelFilters(
   filters: DashboardFilter[],
   values: FilterValues,
 ): QueryFilter[] {
-  // What the panel insists on comes first: a dashboard filter narrows a panel, it does not overrule it.
+  // The SQL endpoint does not accept external conditions; ignored conditions must not appear effective.
+  if (panel.sql) return []
   const out: QueryFilter[] = []
   for (const one of panel.filters ?? []) {
     // A span that moves is one comparison: `now-7d` is the lower bound of "the last seven days",
@@ -217,9 +384,19 @@ export function panelFilters(
     }
     const kept = held.filter((one) => one !== '')
     if (kept.length === 0) continue
+    if (filter.kind === 'number') {
+      if (!kept.every((one) => Number.isFinite(Number(one)))) continue
+      const op = filter.op ?? 'eq'
+      out.push({ field, op, values: op === 'in' || op === 'not_in' ? kept : [kept[0]] })
+      continue
+    }
     if (filter.kind === 'text') {
-      const op = filter.op === 'eq' || filter.op === 'ne' ? filter.op : 'contains'
-      out.push({ field, op, values: [kept[0]] })
+      const op = filter.op ?? 'contains'
+      out.push({ field, op, values: op === 'in' || op === 'not_in' ? kept : [kept[0]] })
+      continue
+    }
+    if (filter.op === 'eq' || filter.op === 'ne') {
+      out.push({ field, op: filter.op, values: [kept[0]] })
       continue
     }
     // A set of values is one condition and not n of them: `in` is what an engine can push down, and
@@ -282,7 +459,7 @@ export function overlaps(a: DashboardPanel, b: DashboardPanel): boolean {
 
 export function clampPlacement(panel: DashboardPanel, columns = GRID.columns): DashboardPanel {
   const w = Math.min(Math.max(1, Math.round(panel.w)), columns)
-  const h = Math.max(1, Math.round(panel.h))
+  const h = Math.min(40, Math.max(1, Math.round(panel.h)))
   return {
     ...panel,
     w,
@@ -611,7 +788,9 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
   // it names there are the answer's own names.
   if (panel.sql) {
     const viz = panel.viz
-    const numbers = (viz.series ?? []).map((one) => one.key).filter(Boolean)
+    const numbers = viz.kind === 'scatter'
+      ? [viz.x ?? viz.series?.[0]?.key, viz.y ?? viz.series?.[1]?.key].filter((one): one is string => Boolean(one))
+      : (viz.series ?? []).map((one) => one.key).filter(Boolean)
     return {
       mode: 'sql',
       sql: panel.sql,
@@ -626,7 +805,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
       ...carried(panel),
     }
   }
-  const question = panel.question as StoredQuestion
+  const question = (panel.question ?? {}) as StoredQuestion
   const select = question.select ?? []
   // A drawing names its axis; a table names nothing, and its rows are the selections that do not
   // aggregate. Reading only `viz.x` left a table with no rows at all, which made the editor think
@@ -679,6 +858,8 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     .map((one) => {
       const call = one.expr?.fn
       const column = one.expr?.args?.[0]?.name
+      if (call === 'percentile' && column && one.key?.startsWith('p90_')) return `percentile:${column}`
+      if (panel.viz.kind === 'scatter' && one.expr?.name) return `col:${one.expr.name}`
       return call && column ? `${call}:${column}` : (one.expr?.name ?? '')
     })
     .filter((one) => one !== '' && !axes.includes(one))
@@ -841,7 +1022,7 @@ export function buildQuestion(form: PanelForm): Record<string, unknown> {
     question.group = levels.map((_, at) => at + 1)
     // Ordered by what the axis *is*: a bucketed column is not the column, and ordering by the raw
     // one is a column the grouping does not have.
-    const head = levelsOf(form)[0]
+    const head = levels[0]
     const by = form.order?.by
     const cut = head.indexOf('@')
     const ordered: Record<string, unknown> = {
@@ -880,7 +1061,7 @@ function slotsOf(form: PanelForm): ChartPanel['viz'] {
   // A scatter names two of its numbers: the first is the x, the rest are the y.
   if (form.kind === 'scatter') {
     const numbers = form.measures.filter(Boolean).map(measureKey)
-    return { kind: 'scatter', x: numbers[0], y: numbers[1], series: [{ key: numbers[1], type: 'bar' }] }
+    return { kind: 'scatter', x: numbers[0], y: numbers[1] }
   }
   if (form.kind === 'boxplot' || form.kind === 'gauge') {
     return { kind: form.kind }

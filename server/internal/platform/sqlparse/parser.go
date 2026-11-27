@@ -36,9 +36,6 @@ type parser struct {
 	// from its own body is the loop a `recursive` clause exists for.
 	ctes     map[string]*Query
 	defining map[string]bool
-	// nodes is how much statement the engine would be handed so far: a named question read twice
-	// is written twice, and a chain of those doubles at every level.
-	nodes int
 }
 
 func (p *parser) peek() token { return p.tokens[p.at] }

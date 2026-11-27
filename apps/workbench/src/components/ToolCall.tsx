@@ -3,6 +3,7 @@ import { ArrowUpRightIcon, CheckIcon, ChevronRightIcon, CloseIcon, ClockIcon, Qu
 import { useI18n } from '@console/i18n'
 import type { ChatMessage, ConversationTool } from '@console/types'
 import ToolGlyph from './ToolGlyph'
+import { ToolRequestView, ToolResultView, hasRequestView, hasToolView } from './tools'
 
 export type ToolState = 'pending' | 'ok' | 'failed' | 'awaiting_input' | 'cancelled' | 'interrupted' | 'unknown'
 
@@ -86,7 +87,9 @@ export default function ToolCall({ message, tool, pendingCallId, paused = false,
   const call = message?.call
   const name = textOf(data.name) ?? call?.name
   const summaryValue = data.summary ?? call?.summary
-  const summary = Array.isArray(summaryValue) ? summaryValue.filter((value): value is string => typeof value === 'string').join(' · ') : textOf(summaryValue) ?? ''
+  const summaryParts = Array.isArray(summaryValue)
+    ? summaryValue.filter((value): value is string => typeof value === 'string')
+    : [textOf(summaryValue) ?? '']
   const rawResult = tool ? tool.result : message?.role === 'tool_call' ? undefined : message?.content
   const result = record(parsed(rawResult))
   const documentId = textOf(result.documentId) ?? textOf(record(data.artifact).documentId) ?? textOf(record(result.artifact).documentId)
@@ -106,6 +109,9 @@ export default function ToolCall({ message, tool, pendingCallId, paused = false,
                 : name ? name.replaceAll('_', ' ') : t('workbench.tool')
   )
   const request = data.arguments ?? call?.arguments
+  // A view already says what happened; the raw payload is evidence, kept one click away.
+  const hasView = hasToolView(name, result)
+  const hasAsk = hasRequestView(name, request)
 
   return (
     <div className="wb-call" data-open={open || undefined} data-state={state}>
@@ -113,7 +119,13 @@ export default function ToolCall({ message, tool, pendingCallId, paused = false,
         <ChevronRightIcon size={13} className="wb-call-chevron" />
         <ToolGlyph name={textOf(data.icon) ?? call?.icon} />
         <span className="wb-call-name" title={displayLabel}>{displayLabel}</span>
-        {summary ? <span className="wb-call-chip" title={summary}>{summary}</span> : null}
+        {summaryParts.map((part) =>
+          part ? (
+            <span className="wb-call-chip" key={part} title={part}>
+              {part}
+            </span>
+          ) : null,
+        )}
         <ToolStateBadge state={state} paused={paused} />
       </button>
       {state === 'failed' && error ? <p className="wb-call-error">{error}</p> : null}
@@ -124,19 +136,47 @@ export default function ToolCall({ message, tool, pendingCallId, paused = false,
         <CheckIcon size={12} aria-hidden="true" /><span>{typeof rawResult === 'string' ? rawResult : pretty(rawResult)}</span>
       </div> : null}
       {open ? (
-        <div id={panelId} className="wb-call-panel">
-          {request !== undefined ? (
-            <details className="wb-call-details">
-              <summary className="wb-call-label">{t('workbench.request')}</summary>
-              <pre className="wb-call-pre">{pretty(request)}</pre>
-            </details>
-          ) : null}
-          {rawResult !== undefined ? (
-            <details className="wb-call-details">
-              <summary className="wb-call-label">{t('workbench.result')}</summary>
-              <pre className="wb-call-pre">{pretty(rawResult)}</pre>
-            </details>
-          ) : null}
+        <div id={panelId} className="wb-call-panel" data-flat={hasView || hasAsk || undefined}>
+          {/* What was asked, and what came back: two accounts of one step, each in its own terms.
+              When both are drawn, they are labelled — otherwise a request naming a slug and a result
+              naming the same slug read as one list that repeats itself. */}
+          {hasAsk && hasView ? <>
+            <div className="tool-section" data-label={t('workbench.request')}>
+              <ToolRequestView name={name} request={request} />
+            </div>
+            <div className="tool-section" data-label={t('workbench.result')}>
+              <ToolResultView name={name} result={result} onOpenPage={onOpenPage} />
+            </div>
+          </> : <>
+            <ToolRequestView name={name} request={request} />
+            <ToolResultView name={name} result={result} onOpenPage={onOpenPage} />
+          </>}
+          {/* With a view, the payload is one folded line: the same statement and rows twice on screen
+              is two accounts of one fact, and a reader has to work out which to believe. */}
+          {hasView || hasAsk ? (
+            request !== undefined || rawResult !== undefined ? (
+              <details className="wb-call-details">
+                <summary className="wb-call-label">{t('workbench.raw')}</summary>
+                {request !== undefined ? <pre className="wb-call-pre">{pretty(request)}</pre> : null}
+                {rawResult !== undefined ? <pre className="wb-call-pre">{pretty(rawResult)}</pre> : null}
+              </details>
+            ) : null
+          ) : (
+            <>
+              {request !== undefined ? (
+                <details className="wb-call-details">
+                  <summary className="wb-call-label">{t('workbench.request')}</summary>
+                  <pre className="wb-call-pre">{pretty(request)}</pre>
+                </details>
+              ) : null}
+              {rawResult !== undefined ? (
+                <details className="wb-call-details">
+                  <summary className="wb-call-label">{t('workbench.result')}</summary>
+                  <pre className="wb-call-pre">{pretty(rawResult)}</pre>
+                </details>
+              ) : null}
+            </>
+          )}
           {openDocument ? (
             <div className="wb-call-actions">
               <button type="button" className="wb-call-open" onClick={openDocument}>

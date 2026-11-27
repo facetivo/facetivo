@@ -49,9 +49,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, agentListResponse{
-		Items: result.Items, Total: result.Total, Page: result.Page, PageSize: result.PageSize,
-	})
+	httpx.JSON(w, http.StatusOK, agentListResponse(result))
 }
 
 func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {

@@ -211,11 +211,19 @@ export function Table({
           data-header={style.header}
         >
           <thead>
-            <tr>{slots.map(head)}</tr>
+            <tr>
+              <th className="wb-chart-index" scope="col">
+                #
+              </th>
+              {slots.map(head)}
+            </tr>
           </thead>
           <tbody>
-            {visible.map((row) => (
+            {visible.map((row, rowAt) => (
               <tr key={row}>
+                <th className="wb-chart-index" scope="row">
+                  {start + rowAt + 1}
+                </th>
                 {slots.map((slot, at) => {
                   if (slot.type === 'change' && compare && comparing) {
                     const scale = pointsScale(formatFor(answer.columns[slot.column], { viz, format }))
@@ -254,6 +262,7 @@ export function Table({
           {totals && viz?.totals ? (
             <tfoot>
               <tr>
+                <th className="wb-chart-index" scope="row" />
                 {slots.map((slot, at) => {
                   if (slot.type === 'share') {
                     return (

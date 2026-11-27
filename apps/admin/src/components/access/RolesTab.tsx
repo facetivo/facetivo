@@ -86,9 +86,8 @@ export function RolesTab() {
         <div className="access-list">
           {filtered.map((role) => (
             <div
-              className="access-row"
+              className="access-row access-row-clickable"
               key={role.key}
-              onClick={() => canManage && setEditTarget(role)}
             >
               <button
                 type="button"

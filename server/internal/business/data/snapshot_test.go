@@ -55,6 +55,202 @@ func TestDatasetSnapshotComplete(t *testing.T) {
 	}
 }
 
+func TestDatasetSnapshotSchemaJSONErrorsAreNotIgnored(t *testing.T) {
+	for _, raw := range []string{
+		`{`, `null`, `[]`, `{"fields":"wrong"}`, `{"fields":[{"name":"f","dimension":"true"}]}`,
+		`{"fields":[{"name":"f","labels":{"en":4}}]}`, `{"name":"duplicate-root"}`,
+		`{"fields":[{"name":"f","binding":"secret"}]}`,
+	} {
+		t.Run(raw, func(t *testing.T) {
+			repo, state := newDatasetSnapshotStore(t, "", false)
+			state.schemaOverride = []byte(raw)
+			_, err := repo.GetDataset(context.Background(), "dataset-1")
+			if err == nil || !strings.Contains(err.Error(), "decode dataset column D schema") {
+				t.Fatalf("invalid JSON did not produce an error: %v", err)
+			}
+			if last := state.events[len(state.events)-1]; last.kind != "rollback" {
+				t.Fatalf("failed snapshot was not rolled back: %v", state.events)
+			}
+		})
+	}
+}
+
+func TestDatasetSnapshotSchemaValidationRejectsDecodedDeclarations(t *testing.T) {
+	cases := []struct {
+		name   string
+		kind   string
+		schema string
+	}{
+		{"null field", "struct", `{"fields":[null]}`},
+		{"field missing name", "struct", `{"fields":[{"dataType":"text"}]}`},
+		{"duplicate sibling names", "struct", `{"fields":[{"name":"F","dataType":"text"},{"name":"f","dataType":"number"}]}`},
+		{"invalid local name", "struct", `{"fields":[{"name":"a.b","dataType":"text"}]}`},
+		{"child field expression", "struct", `{"fields":[{"name":"f","dataType":"text","expression":"secret"}]}`},
+		{"element name", "array", `{"element":{"name":"f","dataType":"text"}}`},
+		{"element expression", "array", `{"element":{"dataType":"text","expression":"secret"}}`},
+		{"key name", "map", `{"key":{"name":"k","dataType":"text"},"value":{"dataType":"number"}}`},
+		{"value name", "map", `{"key":{"dataType":"text"},"value":{"name":"v","dataType":"number"}}`},
+		{"key expression", "map", `{"key":{"dataType":"text","expression":"secret"},"value":{"dataType":"number"}}`},
+		{"value expression", "map", `{"key":{"dataType":"text"},"value":{"dataType":"number","expression":"secret"}}`},
+		{"key permissions", "map", `{"key":{"dataType":"text","dimension":true},"value":{"dataType":"number"}}`},
+		{"key is not scalar", "map", `{"key":{"dataType":"struct"},"value":{"dataType":"number"}}`},
+		{"empty fields", "struct", `{"fields":[]}`},
+		{"missing key", "map", `{"value":{"dataType":"number"}}`},
+		{"missing value", "map", `{"key":{"dataType":"text"}}`},
+		{"scalar child schema", "text", `{"element":{"dataType":"text"}}`},
+		{"array misuses fields", "array", `{"fields":[{"name":"f","dataType":"text"}]}`},
+		{"map misuses element", "map", `{"element":{"dataType":"text"}}`},
+		{"field unknown type", "struct", `{"fields":[{"name":"f","dataType":"typo"}]}`},
+		{"field array format", "struct", `{"fields":[{"name":"f","dataType":"text","format":[]}]}`},
+		{"field invalid timezone", "struct", `{"fields":[{"name":"f","dataType":"datetime","format":{"tz":"+08:00"}}]}`},
+		{"state usage", "struct", `{"fields":[{"name":"f","dataType":"hll","dimension":true}]}`},
+		{"nested unknown array permissions", "array", `{"element":{"dataType":"array","filterable":true}}`},
+		{"nested unknown map permissions", "array", `{"element":{"dataType":"map","allowMapKeys":true}}`},
+		{"nested unknown struct permissions", "array", `{"element":{"dataType":"struct","aggregatable":true}}`},
+	}
+	for _, one := range cases {
+		t.Run(one.name, func(t *testing.T) {
+			repo, state := newDatasetSnapshotStore(t, "", false)
+			column := domain.DatasetColumn{Name: "D", DataType: one.kind, Format: []byte(`{}`)}
+			state.columnOverride, state.schemaOverride = &column, []byte(one.schema)
+			_, err := repo.GetDataset(context.Background(), "dataset-1")
+			if err == nil || !strings.Contains(err.Error(), "decode dataset column D schema") {
+				t.Fatalf("decoded invalid schema did not produce an error: %v", err)
+			}
+			if last := state.events[len(state.events)-1]; last.kind != "rollback" {
+				t.Fatalf("validation failure did not roll back the read snapshot: %v", state.events)
+			}
+		})
+	}
+}
+
+func TestDatasetSnapshotSchemaValidationPreservesAuthoredContent(t *testing.T) {
+	repo, state := newDatasetSnapshotStore(t, "", false)
+	column := datasetSnapshotFixture("dataset-1", 1).Columns[0]
+	column.NativeType, column.Expression = " STRUCT ", " untouched_expression "
+	column.Description, column.Labels = map[string]string{"zh": " Original description "}, map[string]string{"zh": " Original name "}
+	column.Fields = []domain.DatasetColumn{
+		{Name: "legacy_time", DataType: "datetime", Format: []byte(`{"tz":"UTC"}`), Position: 17},
+		{Name: "legacy_map", DataType: "map<text,number>", Format: []byte(`{"custom":true}`)},
+		{Name: "text", DataType: "text", Dimension: true, Format: []byte(`{"custom":true}`),
+			Labels: map[string]string{"zh": " Field name "}, Description: map[string]string{"en": " original description "}},
+		{Name: "opaque_array", DataType: "array", Format: []byte(`{}`)},
+		{Name: "opaque_struct", DataType: "struct", Format: []byte(`{}`)},
+		{Name: "opaque_map", DataType: "map", Format: []byte(`{}`)},
+		{Name: "map", DataType: "map", Format: []byte(`{}`), Key: &domain.DatasetColumn{DataType: "date", Format: []byte(`{}`)},
+			Value: &domain.DatasetColumn{DataType: "number", Format: []byte(`{}`)}},
+	}
+	state.columnOverride = &column
+	got, err := repo.GetDataset(context.Background(), "dataset-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Columns[0], column) {
+		t.Fatalf("read validation changed content or added permissions:\ngot: %+v\nwant: %+v", got.Columns[0], column)
+	}
+}
+
+func TestDatasetSnapshotSchemaUnknownAndLegacyContracts(t *testing.T) {
+	for _, kind := range []string{"struct", "map", "array"} {
+		for _, flag := range []string{"none", "temporal", "dimension", "filterable", "aggregatable", "AllowMapKeys"} {
+			t.Run(kind+"/"+flag, func(t *testing.T) {
+				repo, state := newDatasetSnapshotStore(t, "", false)
+				column := domain.DatasetColumn{Name: "D", DataType: kind, Format: []byte(`{}`)}
+				switch flag {
+				case "temporal":
+					column.Temporal = true
+				case "dimension":
+					column.Dimension = true
+				case "filterable":
+					column.Filterable = true
+				case "aggregatable":
+					column.Aggregatable = true
+				case "AllowMapKeys":
+					column.AllowMapKeys = true
+				}
+				state.columnOverride = &column
+				if kind == "array" {
+					state.schemaOverride = []byte(`{"element":null}`)
+				}
+				_, err := repo.GetDataset(context.Background(), "dataset-1")
+				if (err != nil) != (flag != "none") {
+					t.Fatalf("permission validation for an explicit unknown schema is incorrect: %v", err)
+				}
+			})
+		}
+	}
+	for _, kind := range []string{"array", "datetime", "map<text,number>"} {
+		t.Run("legacy/"+kind, func(t *testing.T) {
+			repo, state := newDatasetSnapshotStore(t, "", false)
+			column := datasetSnapshotFixture("dataset-1", 1).Columns[0]
+			column.DataType, column.Fields = kind, nil
+			column.Dimension, column.Filterable = true, false
+			state.columnOverride = &column
+			got, err := repo.GetDataset(context.Background(), "dataset-1")
+			if err != nil || !reflect.DeepEqual(got.Columns[0], column) {
+				t.Fatalf("legacy content with an empty schema was rejected or granted permissions: %+v, %v", got, err)
+			}
+		})
+	}
+	t.Run("explicit_root_format/null", func(t *testing.T) {
+		repo, state := newDatasetSnapshotStore(t, "", false)
+		column := datasetSnapshotFixture("dataset-1", 1).Columns[0]
+		column.Format = []byte(`null`)
+		state.columnOverride = &column
+		got, err := repo.GetDataset(context.Background(), "dataset-1")
+		if err != nil {
+			t.Fatalf("a null format was refused: %v", err)
+		}
+		if string(got.Columns[0].Format) != "{}" {
+			t.Fatalf("a null format was not read as an empty bag: %s", got.Columns[0].Format)
+		}
+	})
+	for _, raw := range []string{`[]`, `42`, `"text"`} {
+		t.Run("explicit_root_format/"+raw, func(t *testing.T) {
+			repo, state := newDatasetSnapshotStore(t, "", false)
+			column := datasetSnapshotFixture("dataset-1", 1).Columns[0]
+			column.Format = []byte(raw)
+			state.columnOverride = &column
+			if _, err := repo.GetDataset(context.Background(), "dataset-1"); err == nil {
+				t.Fatal("explicit root with nonobject format was read successfully")
+			}
+		})
+	}
+}
+
+func TestDatasetSnapshotSchemaValidationBounds(t *testing.T) {
+	for _, depth := range []int{64, 65} {
+		t.Run(fmt.Sprintf("depth%d", depth), func(t *testing.T) {
+			column := domain.DatasetColumn{DataType: "text", Format: []byte(`{}`)}
+			for i := 1; i < depth; i++ {
+				child := column
+				column = domain.DatasetColumn{DataType: "array", Element: &child, Format: []byte(`{}`)}
+			}
+			column.Name, column.Format = "D", []byte(`{}`)
+			repo, state := newDatasetSnapshotStore(t, "", false)
+			state.columnOverride = &column
+			_, err := repo.GetDataset(context.Background(), "dataset-1")
+			if (err != nil) != (depth > 64) {
+				t.Fatalf("read depth %d validation is incorrect: %v", depth, err)
+			}
+		})
+	}
+	for _, count := range []int{4096, 4097} {
+		t.Run(fmt.Sprintf("nodes%d", count), func(t *testing.T) {
+			column := domain.DatasetColumn{Name: "D", DataType: "struct", Format: []byte(`{}`), Fields: make([]domain.DatasetColumn, count-1)}
+			for i := range column.Fields {
+				column.Fields[i] = domain.DatasetColumn{Name: fmt.Sprintf("f%d", i), DataType: "text", Format: []byte(`{}`)}
+			}
+			repo, state := newDatasetSnapshotStore(t, "", false)
+			state.columnOverride = &column
+			_, err := repo.GetDataset(context.Background(), "dataset-1")
+			if (err != nil) != (count > 4096) {
+				t.Fatalf("read node count %d validation is incorrect: %v", count, err)
+			}
+		})
+	}
+}
+
 func TestDatasetSnapshotBySlugResolvedID(t *testing.T) {
 	// ID lookup precedes the snapshot; the ID may update and its slug may be rebound.
 	// Read the resolved ID's complete version without mixing in the new slug target.
@@ -134,7 +330,11 @@ func datasetSnapshotFixture(id string, version int64) *domain.Dataset {
 		CreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		UpdatedAt: time.Date(2026, 1, int(version), 0, 0, 0, 0, time.UTC),
 		Columns: []domain.DatasetColumn{{
-			Name: "D", NativeType: "text", DataType: "text", Expression: marker,
+			Name: "D", NativeType: "STRUCT<released TEXT>", DataType: "struct", Expression: marker,
+			Fields: []domain.DatasetColumn{{
+				Name: "released", NativeType: "TEXT", DataType: "text", Dimension: version == 2,
+				Format: []byte(`{}`), Labels: map[string]string{"zh": marker},
+			}},
 			Filterable: true, Dimension: version == 2,
 			Format:      []byte(fmt.Sprintf(`{"version":%d}`, version)),
 			Description: map[string]string{"zh": marker}, Labels: map[string]string{"zh": marker},
@@ -151,16 +351,18 @@ func datasetSnapshotFixture(id string, version int64) *domain.Dataset {
 // Queries use database/sql; transactions pin a version on their first read.
 // Only RepeatableRead preserves it; other reads see the current version.
 type datasetSnapshotConnector struct {
-	mu           sync.Mutex
-	version      int64
-	slugID       string
-	rebindSlug   bool
-	switchAfter  string
-	connections  int
-	transactions int
-	events       []datasetSnapshotEvent
-	publish      chan struct{}
-	committed    chan struct{}
+	mu             sync.Mutex
+	version        int64
+	slugID         string
+	rebindSlug     bool
+	switchAfter    string
+	connections    int
+	transactions   int
+	events         []datasetSnapshotEvent
+	publish        chan struct{}
+	committed      chan struct{}
+	schemaOverride []byte
+	columnOverride *domain.DatasetColumn
 }
 
 type datasetSnapshotEvent struct {
@@ -246,7 +448,7 @@ func (c *datasetSnapshotConn) QueryContext(_ context.Context, query string, args
 	switch {
 	case strings.HasPrefix(query, "SELECT id FROM datasets WHERE lower(slug) = lower($1)"):
 		kind = "slug"
-	case strings.Contains(query, "FROM datasets d JOIN datasources s ON s.id = d.datasource_id WHERE d.id = $1"):
+	case strings.Contains(query, "FROM datasets d LEFT JOIN datasources s ON s.id = d.datasource_id WHERE d.id = $1"):
 		kind = "record"
 	case strings.Contains(query, "FROM dataset_columns WHERE dataset_id = $1"):
 		kind = "columns"
@@ -283,7 +485,18 @@ func (c *datasetSnapshotConn) QueryContext(_ context.Context, query string, args
 	if c.state.rebindSlug && id == "dataset-1" && version == 2 {
 		fixture.Slug = "orders-previous"
 	}
+	if kind == "columns" && c.state.columnOverride != nil {
+		fixture.Columns = []domain.DatasetColumn{*c.state.columnOverride}
+	}
 	rows := datasetSnapshotRowsFor(kind, fixture)
+	if kind == "columns" {
+		if !strings.Contains(query, "column_schema") {
+			return nil, errors.New("column query did not read column_schema")
+		}
+		if c.state.schemaOverride != nil {
+			rows.values[len(rows.values)-1] = c.state.schemaOverride
+		}
+	}
 	if c.state.switchAfter == kind {
 		c.state.switchAfter = ""
 		// Rows.Close is the read barrier; the next SQL waits for publication to commit.
@@ -322,16 +535,20 @@ func datasetSnapshotRowsFor(kind string, d *domain.Dataset) *datasetSnapshotRows
 			d.ID, d.Slug, d.Name, d.DataSourceID, string(d.Kind), d.Schema, d.Table,
 			d.CreatedBy, "", d.Statement, d.Description, d.DefaultLocale,
 			d.Enabled, d.Restricted, d.OpenToJoin, d.Version, int64(*d.QueryTimeoutSeconds), int64(*d.AnswerTTLSeconds), int64(*d.RefreshSeconds),
-			d.CreatedAt, d.UpdatedAt, d.DataSourceSlug, d.DataSourceName, d.SourceEngine,
-			int64(d.ColumnCount), int64(d.MeasureCount),
+			d.CreatedAt, d.UpdatedAt, d.DataSourceSlug, d.DataSourceName, d.SourceEngine, d.SourceCatalog,
+			int64(d.ColumnCount), int64(d.MeasureCount), []byte("[]"),
 		}
 	case "columns":
 		column := d.Columns[0]
+		schema, err := columnSchemaOf(column)
+		if err != nil {
+			panic(err)
+		}
 		values = []driver.Value{
 			column.Name, column.NativeType, column.DataType, column.Expression, column.Temporal,
 			column.Filterable, column.Dimension, column.Aggregatable, column.AllowMapKeys,
 			[]byte(column.Format), contentOf(column.Description), contentOf(column.Labels),
-			tagsOf(column.Tags), int64(column.Position),
+			tagsOf(column.Tags), int64(column.Position), schema,
 		}
 	case "measures":
 		measure := d.Measures[0]

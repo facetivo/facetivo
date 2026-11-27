@@ -1,5 +1,7 @@
 package domain
 
+import "strings"
+
 // Question is a query tree, not SQL fragments or caller-granted permissions.
 // Compilation preserves field lineage and declarations independently of SQL aggregation.
 // FROM/JOIN accept bare datasets or derived queries with fully analyzed outputs.
@@ -34,12 +36,10 @@ type Question struct {
 // the axis or as the value. It is also the alias the SQL is written with — one name rather than a
 // name and a label that can disagree.
 //
-// Left out it is the column's own name, because that is already unique and already the name a
-// question wrote. What is not left out is a computed entry: `sum(amount)` has no name of its own,
-// and a platform that invented one (`expr_1`) would be inventing a name nothing can refer back to.
+// Use access paths as default keys; invented expression aliases would be unknown to callers.
 type Select struct {
 	Expr Expr   `json:"expr" desc:"What this entry is."`
-	Key  string `json:"key,omitempty" desc:"The name the answer carries it under, and what a group position, an order entry and a drawing refer to. Defaults to the column's own name; required for an expression that has none."`
+	Key  string `json:"key,omitempty" desc:"The name the answer carries it under, and what a group position, an order entry and a drawing refer to. Defaults to the full column access path without its source alias; required for an expression that has none."`
 	// As is what Key used to be called. Read when Key is empty and written by nothing, so a question
 	// written before keys existed — in a saved note, in a reply somebody is still reading — keeps
 	// meaning what it meant.
@@ -86,9 +86,10 @@ type Sort struct {
 // closed set.
 type Expr struct {
 	// Kind is one of the constants below.
-	Kind string `json:"kind" enum:"column,literal,call,binary,unary,case,list" desc:"Which kind of node this is. The fields below that matter follow from it."`
+	Kind string `json:"kind" enum:"column,field,index,literal,call,binary,unary,case,list" desc:"Which kind of node this is. The fields below that matter follow from it."`
 	// Name is a column or a measure of the source this expression names.
-	Name string `json:"name,omitempty" desc:"A column or a measure of the source this expression names."`
+	Name  string `json:"name,omitempty" desc:"A column or a measure of the source this expression names."`
+	Field string `json:"field,omitempty" desc:"One field of the base value. Field nodes take args=[base]; index nodes take args=[base,selector]."`
 	// From is which source the name belongs to: empty means this question's own, and anything else
 	// is the `as` of a joined answer. It is a field rather than a `a.b` string because a name is not
 	// a path, and writing one as text would be parsing again — the one thing this tree exists to
@@ -122,6 +123,8 @@ type When struct {
 // SQL depends on the dataset that declares it.
 const (
 	ExprColumn  = "column"
+	ExprField   = "field"
+	ExprIndex   = "index"
 	ExprLiteral = "literal"
 	ExprCall    = "call"
 	ExprBinary  = "binary"
@@ -175,7 +178,51 @@ func Ops() []string {
 
 // ExprKinds is every kind of expression node, for the same reason.
 func ExprKinds() []string {
-	return []string{ExprColumn, ExprLiteral, ExprCall, ExprBinary, ExprUnary, ExprCase, ExprList}
+	return []string{ExprColumn, ExprField, ExprIndex, ExprLiteral, ExprCall, ExprBinary, ExprUnary, ExprCase, ExprList}
+}
+
+func (e Expr) OutputName() string {
+	if e.Query != nil {
+		return ""
+	}
+	switch e.Kind {
+	case ExprColumn:
+		if len(e.Args) == 0 {
+			return e.Name
+		}
+	case ExprField:
+		if len(e.Args) == 1 && e.Field != "" {
+			if base := e.Args[0].OutputName(); base != "" {
+				return base + "." + e.Field
+			}
+		}
+	case ExprCall:
+		if e.Fn == "element_at" {
+			return (Expr{Kind: ExprIndex, Args: e.Args}).OutputName()
+		}
+	case ExprIndex:
+		if len(e.Args) != 2 {
+			return ""
+		}
+		base := e.Args[0].OutputName()
+		selector := e.Args[1]
+		if base == "" || selector.Kind != ExprLiteral || selector.Query != nil || len(selector.Args) != 0 {
+			return ""
+		}
+		value := selector.Value
+		switch selector.Type {
+		case "text", "date", "time", "datetime":
+			value = "'" + strings.ReplaceAll(value, "'", "''") + "'"
+		case "number", "boolean":
+			if value == "" {
+				return ""
+			}
+		default:
+			return ""
+		}
+		return base + "[" + value + "]"
+	}
+	return ""
 }
 
 // The grains a moment is read by. They round; they do not narrow and they do not format.
@@ -222,12 +269,20 @@ const (
 func (Expr) SchemaName() string { return "expr" }
 
 func (Expr) SchemaDef() map[string]any {
-	column := map[string]any{"type": "string", "description": "A column or measure of the source this node names."}
+	column := map[string]any{"type": "string", "minLength": 1, "description": "A column or measure of the source this node names."}
 	args := map[string]any{"type": "array", "items": map[string]any{"$ref": "#/$defs/expr"},
 		"description": "The operands: one column for an aggregate, two for a binary operator."}
+	accessArgs := func(n int) map[string]any {
+		return map[string]any{"type": "array", "items": map[string]any{"$ref": "#/$defs/expr"},
+			"minItems": n, "maxItems": n}
+	}
 	// Documentation grants no access; the compiler checks semantics and dialects only translate.
-	fn := map[string]any{"type": "string", "description": "Platform functions: sum, avg, min, max, count, count_distinct, percentile, substr, upper, lower, trim, length, concat, coalesce, abs, round, floor, ceil, trunc, bitmap_union, bitmap_and, bitmap_or, bitmap_andnot, bitmap_xor, bitmap_count, bitmap_contains, hll_union, hll_cardinality, array_contains, element_at, map_size, map_keys."}
-	op := map[string]any{"type": "string", "enum": Ops(), "description": "The operator, for a binary or unary node."}
+	fn := map[string]any{"type": "string", "minLength": 1, "description": "Platform functions: sum, avg, min, max, count, count_distinct, percentile, substr, upper, lower, trim, length, concat, coalesce, abs, round, floor, ceil, trunc, bitmap_union, bitmap_and, bitmap_or, bitmap_andnot, bitmap_xor, bitmap_count, bitmap_contains, hll_union, hll_cardinality, array_contains, element_at, map_size, map_keys."}
+	binaryOp := map[string]any{"type": "string", "enum": []string{
+		OpAdd, OpSub, OpMul, OpDiv, OpMod, OpEq, OpNe, OpGt, OpGte, OpLt, OpLte,
+		OpAnd, OpOr, OpIn, OpNotIn, OpLike, OpNotLike,
+	}}
+	unaryOp := map[string]any{"type": "string", "enum": []string{OpNot, OpIsNull, OpIsNotNull}}
 	grain := map[string]any{"type": "string", "enum": Grains(), "description": "Read a time column at this grain."}
 	branch := func(kind string, properties map[string]any, required ...string) map[string]any {
 		properties["kind"] = map[string]any{"const": kind}
@@ -235,18 +290,20 @@ func (Expr) SchemaDef() map[string]any {
 			"required": append(required, "kind"), "additionalProperties": false}
 	}
 	return map[string]any{"oneOf": []any{
-		branch("column", map[string]any{"name": column, "grain": grain, "from": map[string]any{"type": "string", "description": "Source alias; empty means the local primary source."}}, "name"),
+		branch("column", map[string]any{"name": column, "grain": grain, "zone": map[string]any{"type": "string"}, "from": map[string]any{"type": "string", "description": "Source alias; empty means the local primary source."}}, "name"),
+		branch("field", map[string]any{"field": map[string]any{"type": "string", "minLength": 1, "description": "One field name, never split on dots."}, "args": accessArgs(1)}, "field", "args"),
+		branch("index", map[string]any{"args": accessArgs(2)}, "args"),
 		branch("literal", map[string]any{
 			"type":  map[string]any{"type": "string", "enum": []string{"text", "number", "boolean", "date", "time", "datetime"}},
 			"value": map[string]any{"type": "string", "description": "The literal itself, written out."},
 		}, "type", "value"),
 		branch("call", map[string]any{"fn": fn, "args": args}, "fn", "args"),
-		branch("binary", map[string]any{"op": op, "args": args}, "op", "args"),
-		branch("unary", map[string]any{"op": op, "args": args}, "op", "args"),
+		branch("binary", map[string]any{"op": binaryOp, "args": accessArgs(2)}, "op", "args"),
+		branch("unary", map[string]any{"op": unaryOp, "args": accessArgs(1)}, "op", "args"),
 		branch("case", map[string]any{
 			"whens": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "object", "properties": map[string]any{"cond": map[string]any{"$ref": "#/$defs/expr"}, "then": map[string]any{"$ref": "#/$defs/expr"}}, "required": []string{"cond", "then"}, "additionalProperties": false}},
 			"else":  map[string]any{"$ref": "#/$defs/expr"},
 		}, "whens"),
-		branch("list", map[string]any{"args": args}, "args"),
+		branch("list", map[string]any{"args": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"$ref": "#/$defs/expr"}}}, "args"),
 	}}
 }

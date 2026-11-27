@@ -1,6 +1,7 @@
 package data
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -21,26 +22,31 @@ const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_
 	d.statement, d.description, d.default_locale, d.enabled, d.restricted, d.open_to_join, d.version,
 	d.query_timeout_seconds, d.answer_ttl_s, d.refresh_seconds,
 	d.created_at, d.updated_at,
-	s.slug, s.name, s.engine,
+	COALESCE(s.slug, ''), COALESCE(s.name, ''), COALESCE(s.engine, ''), COALESCE(s.catalog, ''),
 	(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
 	(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)`
 
-// ReachableDatasets is what this person may ask, as `dataset_list` hands it over.
+const datasetMetadataColumns = datasetColumns + `, '[]'::jsonb AS content`
+const datasetContentColumns = datasetColumns + `, d.content`
+
+// ReachableDatasets is what this workspace may ask, which is what `dataset_list` hands a run. A
+// personal workspace uses the person's own grants; a group workspace uses that group's, and never the
+// person's — a permission somebody holds as themselves is not a permission of the group they happen
+// to be working in.
 //
-// Filtered by the same rule a question is checked against — enabled, and either unrestricted or
-// granted to them — so the list cannot name a dataset the call it invites would then refuse.
-// Projected rather than loaded: a listing is a short answer, and the columns of one dataset are
-// `dataset_describe`'s business.
-// ReachableDatasets is what this workspace may ask. A personal workspace uses the person's own
-// grants; a group workspace uses that group's, and never the person's — a permission somebody holds
-// as themselves is not a permission of the group they happen to be working in.
+// Filtered by the rule a question is checked against — enabled, and either unrestricted or granted —
+// so the list cannot name a dataset the call it invites would then refuse. Projected rather than
+// loaded: a listing is a short answer, and one dataset's columns are `dataset_describe`'s business.
+//
+// The connection's slug is coalesced for the same reason `datasetColumns` coalesces it: a table
+// dataset has no connection, and the column is NULL rather than empty.
 func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string, visibleGroups []string) ([]domain.DatasetSummary, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT d.slug, d.name, d.description, d.kind, s.slug,
+		SELECT d.slug, d.name, d.description, d.kind, COALESCE(s.slug, ''),
 			(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
 			(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)
 		FROM datasets d
-		JOIN datasources s ON s.id = d.datasource_id
+		LEFT JOIN datasources s ON s.id = d.datasource_id
 		WHERE d.enabled
 		  AND (
 			NOT d.restricted
@@ -75,6 +81,7 @@ func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string, v
 type DatasetListParams struct {
 	Query        string
 	DataSourceID string
+	Home         *string
 	// VisibleTo is who is looking. When it is set, the list holds only what that person may ask —
 	// switched on, and either open to everybody or granted to them — because what a reader may see
 	// and what a reader may ask should be the same list. Empty lists everything, which is what a page
@@ -113,6 +120,9 @@ type DatasetWrite struct {
 	Enabled       bool
 	Restricted    bool
 	OpenToJoin    bool
+	// Rows is the content of a table dataset: what a form edits and a question inlines. Ignored for
+	// the other kinds, whose rows live in the engine.
+	Rows [][]any
 	// CreatedBy is who made it.
 	CreatedBy string
 
@@ -133,19 +143,20 @@ type DatasetWrite struct {
 // granted to a group they are in. It is visibility rather than ownership — a dataset somebody made and
 // then shared with a group reaches its makers as themselves and its teammates through the group — so
 // it is asked of the grants rather than read off the row.
-func (r *Repo) DatasetReach(ctx context.Context, ids []string, actorID string) (direct, viaGroup map[string]bool, err error) {
+func (r *Repo) DatasetReach(ctx context.Context, ids []string, actorID string,
+	groups []string) (direct, viaGroup map[string]bool, err error) {
 	direct, viaGroup = map[string]bool{}, map[string]bool{}
 	if len(ids) == 0 {
 		return direct, viaGroup, nil
 	}
+	// The groups arrive resolved: this reads grants, it does not decide who somebody is.
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT g.dataset_id::text,
 		       bool_or(g.principal_type = 'user' AND g.principal_id = $2),
-		       bool_or(g.principal_type = 'group' AND g.principal_id IN (
-		           SELECT m.group_id FROM group_members m WHERE m.user_id = $2))
+		       bool_or(g.principal_type = 'group' AND g.principal_id = ANY($3::uuid[]))
 		FROM dataset_grants g
 		WHERE g.dataset_id = ANY($1::uuid[])
-		GROUP BY g.dataset_id`, ids, actorID)
+		GROUP BY g.dataset_id`, platformdb.UUIDArray(ids), actorID, platformdb.UUIDArray(groups))
 	if err != nil {
 		return nil, nil, fmt.Errorf("dataset reach: %w", err)
 	}
@@ -166,6 +177,27 @@ func (r *Repo) DatasetReach(ctx context.Context, ids []string, actorID string) (
 	return direct, viaGroup, rows.Err()
 }
 
+func (r *Repo) DatasetGroupNames(ctx context.Context, ids []string) (map[string]string, error) {
+	names := map[string]string{}
+	if len(ids) == 0 {
+		return names, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT d.id::text, g.name FROM datasets d
+		JOIN groups g ON g.id = d.group_id WHERE d.id = ANY($1::uuid[])`, platformdb.UUIDArray(ids))
+	if err != nil {
+		return nil, fmt.Errorf("dataset origins: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		names[id] = name
+	}
+	return names, rows.Err()
+}
+
 func (r *Repo) ListDatasets(ctx context.Context, p DatasetListParams) (DatasetListResult, error) {
 	clause, args := datasetListWhere(p)
 
@@ -177,8 +209,8 @@ func (r *Repo) ListDatasets(ctx context.Context, p DatasetListParams) (DatasetLi
 
 	page, pageSize := platformdb.ClampPage(p.Page, p.PageSize)
 	rows, err := r.db.QueryContext(ctx, platformdb.Parametrize(
-		`SELECT `+datasetColumns+` FROM datasets d JOIN datasources s ON s.id = d.datasource_id `+
-			clause+` ORDER BY lower(s.name), lower(d.name) LIMIT ? OFFSET ?`),
+		`SELECT `+datasetMetadataColumns+` FROM datasets d LEFT JOIN datasources s ON s.id = d.datasource_id `+
+			clause+` ORDER BY lower(COALESCE(s.name, '')), lower(d.name), d.id LIMIT ? OFFSET ?`),
 		append(args, pageSize, (page-1)*pageSize)...)
 	if err != nil {
 		return DatasetListResult{}, fmt.Errorf("list datasets: %w", err)
@@ -224,20 +256,37 @@ func datasetListWhere(p DatasetListParams) (string, []any) {
 		args = append(args, id)
 	}
 	if visible := strings.TrimSpace(p.VisibleTo); visible != "" {
-		// What somebody may see is what they may ask: switched on, and either open to everybody or
-		// granted to them. The same predicate `Reachable` and a question use, so three lists cannot
-		// drift into three different answers.
+		grant := `((g.principal_type = 'user' AND g.principal_id = ?)
+			OR (g.principal_type = 'group' AND g.principal_id = ANY(?::uuid[])))`
+		grantArgs := []any{visible, platformdb.UUIDArray(p.VisibleGroups)}
+		if p.Home != nil {
+			if *p.Home == "" {
+				grant = `(g.principal_type = 'user' AND g.principal_id = ?)`
+				grantArgs = []any{visible}
+			} else {
+				grant = `(g.principal_type = 'group' AND g.principal_id = ?::uuid)`
+				grantArgs = []any{*p.Home}
+			}
+		}
 		where = append(where, `d.enabled AND (
-			NOT d.restricted
-			OR d.created_by = ?
-			OR d.group_id = ANY(?::uuid[])
-			OR EXISTS (
-				SELECT 1 FROM dataset_grants g
-				WHERE g.dataset_id = d.id
-				  AND ((g.principal_type = 'user' AND g.principal_id = ?)
-				    OR (g.principal_type = 'group' AND g.principal_id IN (
-				          SELECT m.group_id FROM group_members m WHERE m.user_id = ?)))))`)
-		args = append(args, visible, platformdb.UUIDArray(p.VisibleGroups), visible, visible)
+			NOT d.restricted OR d.created_by = ? OR d.group_id = ANY(?::uuid[])
+			OR EXISTS (SELECT 1 FROM dataset_grants g WHERE g.dataset_id = d.id AND `+grant+`))`)
+		args = append(args, visible, platformdb.UUIDArray(p.VisibleGroups))
+		args = append(args, grantArgs...)
+	}
+	if p.Home != nil {
+		grant := `(g.principal_type = 'user' AND g.principal_id = ?)`
+		principal := p.VisibleTo
+		context := `d.group_id IS NULL`
+		if *p.Home != "" {
+			context += ` OR d.group_id = ?::uuid`
+			args = append(args, *p.Home)
+			grant = `(g.principal_type = 'group' AND g.principal_id = ?::uuid)`
+			principal = *p.Home
+		}
+		where = append(where, `(`+context+` OR EXISTS (
+			SELECT 1 FROM dataset_grants g WHERE g.dataset_id = d.id AND `+grant+`))`)
+		args = append(args, principal)
 	}
 	if len(where) == 0 {
 		return "", args
@@ -249,6 +298,14 @@ func datasetListWhere(p DatasetListParams) (string, []any) {
 // queries rather than a join because they are two shapes, and a joined cross product would need
 // de-duplicating by hand.
 func (r *Repo) GetDataset(ctx context.Context, id string) (*domain.Dataset, error) {
+	return r.getDataset(ctx, id, datasetContentColumns)
+}
+
+func (r *Repo) GetDatasetMetadata(ctx context.Context, id string) (*domain.Dataset, error) {
+	return r.getDataset(ctx, id, datasetMetadataColumns)
+}
+
+func (r *Repo) getDataset(ctx context.Context, id, projection string) (*domain.Dataset, error) {
 	// Storage location and field permissions must come from the same committed definition.
 	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
@@ -256,7 +313,7 @@ func (r *Repo) GetDataset(ctx context.Context, id string) (*domain.Dataset, erro
 	}
 	defer tx.Rollback()
 	row := tx.QueryRowContext(ctx,
-		`SELECT `+datasetColumns+` FROM datasets d JOIN datasources s ON s.id = d.datasource_id
+		`SELECT `+projection+` FROM datasets d LEFT JOIN datasources s ON s.id = d.datasource_id
 		 WHERE d.id = $1`, id)
 	item, err := scanDataset(row)
 	if err != nil {
@@ -277,7 +334,7 @@ func (r *Repo) GetDataset(ctx context.Context, id string) (*domain.Dataset, erro
 func datasetColumnsIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.DatasetColumn, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT name, native_type, data_type, expression, is_temporal, is_filterable, is_dimension,
-			is_aggregatable, allow_map_keys, format, description, labels, tags, position
+			is_aggregatable, allow_map_keys, format, description, labels, tags, position, column_schema
 		FROM dataset_columns WHERE dataset_id = $1 ORDER BY position, name`, id)
 	if err != nil {
 		return nil, fmt.Errorf("list dataset columns: %w", err)
@@ -285,6 +342,7 @@ func datasetColumnsIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.Data
 	defer rows.Close()
 
 	columns := make([]domain.DatasetColumn, 0, 16)
+	nodes := 0
 	for rows.Next() {
 		var (
 			column      domain.DatasetColumn
@@ -292,19 +350,59 @@ func datasetColumnsIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.Data
 			description []byte
 			labels      []byte
 			tags        []byte
+			schema      []byte
 		)
 		if err := rows.Scan(&column.Name, &column.NativeType, &column.DataType,
 			&column.Expression, &column.Temporal, &column.Filterable, &column.Dimension,
 			&column.Aggregatable, &column.AllowMapKeys, &format, &description,
-			&labels, &tags, &column.Position); err != nil {
+			&labels, &tags, &column.Position, &schema); err != nil {
 			return nil, fmt.Errorf("scan dataset column: %w", err)
 		}
 		column.Format = format
-		column.Description = decodeContent(description)
-		column.Labels = decodeContent(labels)
-		column.Tags = decodeTags(tags)
-		if len(column.Format) == 0 {
+		if noFormat(column.Format) {
 			column.Format = []byte("{}")
+		}
+		if _, err := readFormat(column.Format); err != nil {
+			return nil, fmt.Errorf("decode dataset column %s format: %w", column.Name, err)
+		}
+		for _, text := range []struct {
+			name string
+			raw  []byte
+			dest any
+		}{
+			{"description", description, &column.Description},
+			{"labels", labels, &column.Labels},
+			{"tags", tags, &column.Tags},
+		} {
+			if err := json.Unmarshal(text.raw, text.dest); err != nil {
+				return nil, fmt.Errorf("decode dataset column %s %s: %w", column.Name, text.name, err)
+			}
+		}
+		if len(column.Description) == 0 {
+			column.Description = nil
+		}
+		if len(column.Labels) == 0 {
+			column.Labels = nil
+		}
+		var children datasetColumnSchema
+		if trimmed := bytes.TrimSpace(schema); len(trimmed) == 0 || trimmed[0] != '{' {
+			return nil, fmt.Errorf("decode dataset column %s schema: must be a JSON object", column.Name)
+		}
+		schemaFields, err := readFormat(schema)
+		if err != nil {
+			return nil, fmt.Errorf("decode dataset column %s schema: %w", column.Name, err)
+		}
+		decoder := json.NewDecoder(bytes.NewReader(schema))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&children); err != nil {
+			return nil, fmt.Errorf("decode dataset column %s schema: %w", column.Name, err)
+		}
+		column.Fields, column.Element, column.Key, column.Value = children.Fields, children.Element, children.Key, children.Value
+		// Empty legacy schemas keep their old flags; declared schemas must not acquire inferred permissions on read.
+		if len(schemaFields) > 0 || column.DataType == "struct" || column.DataType == "map" {
+			if _, err := normalizeDatasetColumn(column, "column", column.Name, true, 1, &nodes); err != nil {
+				return nil, fmt.Errorf("decode dataset column %s schema: %w", column.Name, err)
+			}
 		}
 		columns = append(columns, column)
 	}
@@ -351,14 +449,15 @@ func (r *Repo) CreateDataset(ctx context.Context, in DatasetWrite) (*domain.Data
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO datasets (id, slug, name, datasource_id, kind, schema_name, table_name,
 			statement, description, default_locale, enabled, restricted, open_to_join, created_by, group_id,
-			query_timeout_seconds, answer_ttl_s, refresh_seconds,
+			query_timeout_seconds, answer_ttl_s, refresh_seconds, content,
 			version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14, '')::uuid,
-			NULLIF($15, '')::uuid, $16, $17, $18, 1, $19, $19)`,
+		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14, '')::uuid,
+			NULLIF($15, '')::uuid, $16, $17, $18, $19, 1, $20, $20)`,
 		id, strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
 		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted, in.OpenToJoin,
-		in.CreatedBy, in.GroupID, in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds, now); err != nil {
+		in.CreatedBy, in.GroupID, in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds,
+		rowsOf(in.Rows), now); err != nil {
 		if platformdb.UniqueConstraint(err) == "datasets_slug_uniq" {
 			return nil, ErrDatasetSlugTaken
 		}
@@ -385,7 +484,7 @@ func (r *Repo) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 		UPDATE datasets SET
 			slug         = $1,
 			name         = $2,
-			datasource_id = $3,
+			datasource_id = NULLIF($3, '')::uuid,
 			kind         = $4,
 			schema_name  = $5,
 			table_name   = $6,
@@ -399,14 +498,15 @@ func (r *Repo) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 			answer_ttl_s     = $14,
 			refresh_seconds     = $15,
 			group_id         = NULLIF($16, '')::uuid,
+			content      = $17,
 			version      = version + 1,
-			updated_at   = $17
-		WHERE id = $18 AND version = $19`,
+			updated_at   = $18
+		WHERE id = $19 AND version = $20`,
 		strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
 		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted, in.OpenToJoin,
-		in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds, in.GroupID, time.Now().UTC(), id,
-		expectedVersion)
+		in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds, in.GroupID,
+		rowsOf(in.Rows), time.Now().UTC(), id, expectedVersion)
 	if err != nil {
 		if platformdb.UniqueConstraint(err) == "datasets_slug_uniq" {
 			return nil, ErrDatasetSlugTaken
@@ -453,10 +553,17 @@ func (r *Repo) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 // formatOf is the bag as jsonb, and an empty bag when a column has none — the column is NOT NULL,
 // so "no format" is an empty object rather than a null.
 func formatOf(column domain.DatasetColumn) []byte {
-	if len(column.Format) == 0 {
+	if noFormat(column.Format) {
 		return []byte("{}")
 	}
 	return column.Format
+}
+
+// noFormat reads absent and the literal null the same way. A value that said nothing about its
+// format comes back from JSON as `null`, and a schema that refuses that would refuse its own output.
+func noFormat(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
 }
 
 // tagsOf is the list as jsonb, and an empty list when a column carries none.
@@ -508,6 +615,20 @@ func decodeContent(raw []byte) map[string]string {
 	return text
 }
 
+// Keep root properties in SQL only to avoid competing sources of truth within a version.
+type datasetColumnSchema struct {
+	Fields  []domain.DatasetColumn `json:"fields,omitempty"`
+	Element *domain.DatasetColumn  `json:"element,omitempty"`
+	Key     *domain.DatasetColumn  `json:"key,omitempty"`
+	Value   *domain.DatasetColumn  `json:"value,omitempty"`
+}
+
+func columnSchemaOf(column domain.DatasetColumn) ([]byte, error) {
+	return json.Marshal(datasetColumnSchema{
+		Fields: column.Fields, Element: column.Element, Key: column.Key, Value: column.Value,
+	})
+}
+
 func writeDatasetChildren(ctx context.Context, tx *sql.Tx, id string, in DatasetWrite) error {
 	columns := []domain.DatasetColumn{}
 	if in.Columns != nil {
@@ -518,15 +639,22 @@ func writeDatasetChildren(ctx context.Context, tx *sql.Tx, id string, in Dataset
 		measures = *in.Measures
 	}
 	for position, column := range columns {
+		schema, err := columnSchemaOf(column)
+		if err != nil {
+			return fmt.Errorf("encode dataset column %s schema: %w", column.Name, err)
+		}
+		if _, err := readFormat(column.Format); err != nil {
+			return fmt.Errorf("encode dataset column %s format: %w", column.Name, err)
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO dataset_columns (dataset_id, name, native_type, data_type, expression,
 				is_temporal, is_filterable, is_dimension, is_aggregatable, allow_map_keys,
-				format, description, labels, tags, position)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+				format, description, labels, tags, position, column_schema)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
 			id, column.Name, column.NativeType, column.DataType, column.Expression, column.Temporal,
 			column.Filterable, column.Dimension, column.Aggregatable,
 			column.AllowMapKeys, formatOf(column), contentOf(column.Description),
-			contentOf(column.Labels), tagsOf(column.Tags), position); err != nil {
+			contentOf(column.Labels), tagsOf(column.Tags), position, schema); err != nil {
 			return fmt.Errorf("write dataset column %s: %w", column.Name, err)
 		}
 	}
@@ -562,8 +690,29 @@ func (r *Repo) DeleteDataset(ctx context.Context, id string, expectedVersion int
 	return nil
 }
 
+// rowsOf is the content column of a write. A dataset that keeps no rows of its own writes an empty
+// array rather than NULL, so a reader never has to tell the two apart.
+func rowsOf(rows [][]any) []byte {
+	if rows == nil {
+		rows = [][]any{}
+	}
+	encoded, err := json.Marshal(rows)
+	if err != nil {
+		return []byte("[]")
+	}
+	return encoded
+}
+
 // DatasetsBySlug is how a run finds a dataset by the name it was told about.
 func (r *Repo) DatasetBySlug(ctx context.Context, slug string) (*domain.Dataset, error) {
+	return r.datasetBySlug(ctx, slug, true)
+}
+
+func (r *Repo) DatasetMetadataBySlug(ctx context.Context, slug string) (*domain.Dataset, error) {
+	return r.datasetBySlug(ctx, slug, false)
+}
+
+func (r *Repo) datasetBySlug(ctx context.Context, slug string, content bool) (*domain.Dataset, error) {
 	var id string
 	err := r.db.QueryRowContext(ctx,
 		`SELECT id FROM datasets WHERE lower(slug) = lower($1)`, strings.TrimSpace(slug)).Scan(&id)
@@ -573,20 +722,27 @@ func (r *Repo) DatasetBySlug(ctx context.Context, slug string) (*domain.Dataset,
 	if err != nil {
 		return nil, fmt.Errorf("find dataset: %w", err)
 	}
-	return r.GetDataset(ctx, id)
+	if content {
+		return r.GetDataset(ctx, id)
+	}
+	return r.GetDatasetMetadata(ctx, id)
 }
 
 func scanDataset(row scanner) (*domain.Dataset, error) {
 	var item domain.Dataset
 	var timeout, ttl, refresh sql.NullInt64
 	var group string
-	err := row.Scan(&item.ID, &item.Slug, &item.Name, &item.DataSourceID, &item.Kind,
+	var content []byte
+	// A table dataset keeps its own rows, so there is no connection: the column is NULL rather than
+	// an empty id, and reading it into a string would fail on the one kind that has none.
+	var datasource sql.NullString
+	err := row.Scan(&item.ID, &item.Slug, &item.Name, &datasource, &item.Kind,
 		&item.Schema, &item.Table, &item.CreatedBy, &group,
 		&item.Statement, &item.Description, &item.DefaultLocale,
 		&item.Enabled, &item.Restricted, &item.OpenToJoin, &item.Version, &timeout, &ttl, &refresh,
 		&item.CreatedAt, &item.UpdatedAt,
-		&item.DataSourceSlug, &item.DataSourceName, &item.SourceEngine,
-		&item.ColumnCount, &item.MeasureCount)
+		&item.DataSourceSlug, &item.DataSourceName, &item.SourceEngine, &item.SourceCatalog,
+		&item.ColumnCount, &item.MeasureCount, &content)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, platformdb.ErrNotFound
 	}
@@ -595,6 +751,18 @@ func scanDataset(row scanner) (*domain.Dataset, error) {
 	}
 	if group != "" {
 		item.GroupID = &group
+	}
+	item.DataSourceID = datasource.String
+	if len(content) > 0 {
+		var rows [][]any
+		if err := json.Unmarshal(content, &rows); err != nil {
+			return nil, fmt.Errorf("decode dataset rows: %w", err)
+		}
+		// An empty array is "this dataset keeps no rows", which is what every kind but a table says:
+		// leaving the field nil avoids telling a caller the table is empty when it has none at all.
+		if len(rows) > 0 {
+			item.Rows = rows
+		}
 	}
 	if timeout.Valid {
 		ms := int(timeout.Int64)

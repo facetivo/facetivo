@@ -1,7 +1,9 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { DownloadIcon } from '@console/components/icons'
+import { downloadCsv } from '../components/tools/csv'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshIcon } from '@console/components/icons'
-import { useSpace } from '../state/space'
+import { useSpaceOrNull } from '../state/space'
 import { useI18n } from '@console/i18n'
 import { Modal } from '@console/components/ui'
 import { ApiError, api } from '@console/lib/api'
@@ -31,6 +33,7 @@ export interface ChartChrome {
   hasSql: boolean
   sqlOpen: boolean
   refreshing: boolean
+  canRefresh: boolean
   refresh: () => void
   toggleSql: () => void
 }
@@ -42,8 +45,10 @@ export default function ChartCard({
   bare = false,
   captionless = false,
   onChrome,
+  refreshKey,
 }: {
   panel: ChartPanel
+  refreshKey?: number
   /**
    * The narrowing a dashboard already decided on: its filters' values, folded onto the statement.
    *
@@ -64,7 +69,10 @@ export default function ChartCard({
   /** Handed the answer's facts and controls, so a header somewhere above can show them. */
   onChrome?: (chrome: ChartChrome | null) => void
 }) {
-  const { homeKey } = useSpace()
+  // A card can be read on a public share, where there is no space to ask a warehouse of — and no
+  // right to ask one. What such a page shows is what the fence carried with it.
+  const space = useSpaceOrNull()
+  const homeKey = space?.homeKey ?? ''
   const { t, locale } = useI18n()
   // The statement is folded away by default: a picture is read at a glance, and the SQL is what
   // somebody opens when the picture and the numbers disagree.
@@ -175,7 +183,9 @@ export default function ChartCard({
     () =>
       JSON.stringify({
         panel: panel.sql ? { sql: panel.sql } : { dataset: panel.dataset, question: panel.question, timezone: panel.timezone },
-        filters: filters ?? [],
+        // A statement carries its own narrowing; a dashboard's filters fold into a question, not
+        // into the statement. A comparison is the exception: its period is a condition.
+        filters: panel.sql && !compareActive(panel.viz.compare) ? [] : filters ?? [],
         // A comparison is a second question, not a way of drawing the first: it is part of what is
         // asked, and the only thing on `viz` that is.
         compare: compareActive(panel.viz.compare) ? compareRequest(panel) : null,
@@ -186,9 +196,9 @@ export default function ChartCard({
   // card draws bytes instead of asking the dataset, so a reply that is scrolled past a hundred times
   // is read a hundred times and queried once.
   const stored = useQuery({
-    queryKey: ['object', panel.objectId],
-    queryFn: () => api.storedObjectBody<DatasetAnswer>(panel.objectId as string),
-    enabled: Boolean(panel.objectId),
+    queryKey: ['object', homeKey, panel.objectId],
+    queryFn: async () => validateAnswer(await api.storedObjectBody<unknown>(panel.objectId as string)),
+    enabled: Boolean(panel.objectId) && space !== null,
     staleTime: Infinity,
     retry: false,
     refetchOnWindowFocus: false,
@@ -198,20 +208,22 @@ export default function ChartCard({
   // numbers are gone, and asking the warehouse again would put today's figure under a fence that was
   // written about a settled one.
   const inline = panel.data
-  const askLive = !inline && !panel.objectId
+  const askLive = !inline && !panel.objectId && space !== null && Boolean(panel.sql || panel.dataset)
   const comparing = askLive && compareActive(panel.viz.compare)
   const live = useQuery({
-    queryKey: ['chart', asked],
+    queryKey: ['chart', homeKey, asked],
     queryFn: async (): Promise<{ answer: DatasetAnswer; compare: PanelCompareAnswer | null }> => {
       const narrowed = filters && filters.length > 0 ? filters : undefined
       const plain = async () =>
-        panel.sql
-          ? await api.askStatement(panel.sql, homeKey)
-          : await api.askPanel(
-              { dataset: panel.dataset, question: panel.question, timezone: panel.timezone },
-              narrowed,
-              homeKey,
-            )
+        validateAnswer(
+          panel.sql
+            ? await api.askStatement(panel.sql, homeKey)
+            : await api.askPanel(
+                { dataset: panel.dataset, question: panel.question, timezone: panel.timezone },
+                narrowed,
+                homeKey,
+              ),
+        )
       if (comparing) {
         // Both ways of asking go through the same door when compared: the server answers the period
         // on the board and the period before it, and lines the rows up.
@@ -224,7 +236,10 @@ export default function ChartCard({
             narrowed,
             homeKey,
           )
-          return { answer: compared.current, compare: compared.unavailable ? null : compared }
+          return {
+            answer: validateAnswer(compared.current),
+            compare: compared.unavailable ? null : compared,
+          }
         } catch (error) {
           // A server that does not know how to compare still knows how to answer: the panel shows
           // its figures without the comparison rather than not at all.
@@ -240,43 +255,46 @@ export default function ChartCard({
     staleTime: Infinity,
     retry: false,
     refetchOnWindowFocus: false,
+    refetchOnMount: false,
+    refetchOnReconnect: false,
   })
+  const refetch = live.refetch
+  const refresh = useCallback(() => { if (askLive) void refetch() }, [askLive, refetch])
+  const lastRefresh = useRef(refreshKey)
+  useEffect(() => {
+    if (lastRefresh.current === refreshKey) return
+    lastRefresh.current = refreshKey
+    refresh()
+  }, [refreshKey, refresh])
+  const toggleSql = useCallback(() => setSqlOpen((open) => !open), [])
   // Rows a fence carried are an answer in the shape the rest of this file already reads: nothing was
   // timed and nothing was cut, so the two numbers nothing asked for are the two true ones — a copy
   // of what is on screen, not a claim about a warehouse.
-  const drawn = useMemo(
-    () =>
-      inline
-        ? {
-            columns: inline.columns,
-            rows: inline.rows,
-            rowCount: inline.rows.length,
-            truncated: false,
-            elapsedMs: 0,
-          }
-        : askLive
-          ? live.data?.answer
-          : stored.data,
-    [inline, askLive, live.data?.answer, stored.data],
-  )
+  const inlineAnswer = useMemo<DatasetAnswer | undefined>(() => inline && validRows(inline) ? {
+    columns: inline.columns, rows: inline.rows, rowCount: inline.rows.length, truncated: false, elapsedMs: 0,
+  } : undefined, [inline])
+  const hasStored = Boolean(panel.objectId) && space !== null
+  const unavailable = !inline && !askLive && !hasStored
+  const drawn = inline ? inlineAnswer : askLive ? live.data?.answer : hasStored ? stored.data : undefined
   const compared = askLive ? (live.data?.compare ?? null) : null
   // A query that was never enabled still reports itself as pending, so the panel that carried its
   // own rows is asked about neither: it is not waiting, and nothing failed.
-  const reading = inline ? false : askLive ? live.isPending : stored.isPending
-  const failed = inline ? false : askLive ? live.isError : stored.isError
-  const failure = inline ? null : askLive ? live.error : stored.error
+  const reading = inline ? false : askLive ? live.isPending : hasStored && stored.isPending
+  const failed = inline ? !inlineAnswer : askLive ? live.isError : hasStored && stored.isError
+  const failure = inline ? new Error('Invalid chart data.') : askLive ? live.error : stored.error
   // A stored answer is a snapshot: asking again is what "refresh" would mean, and that is a decision
   // for the conversation, not for the card. So the button is only there where asking is possible.
   const refreshing = askLive && live.isFetching && !live.isPending
+  const chromeRefreshing = askLive && live.isFetching
 
   // The answer carries keys, not names. A declaration says what each field is called in the
   // reader's language, so the dataset this panel named is asked for its shape — the same query
   // the dashboard and the panel editor already made, whose cached answer this one shares.
   const datasetSlug = panel.dataset?.trim() ?? ''
   const shapeQuery = useQuery({
-    queryKey: ['dataset-shape', datasetSlug],
-    queryFn: () => api.datasetShape(datasetSlug),
-    enabled: Boolean(datasetSlug),
+    queryKey: ['dataset-shape', homeKey, datasetSlug],
+    queryFn: () => api.datasetShape(datasetSlug, { group: homeKey }),
+    enabled: Boolean(datasetSlug) && space !== null,
     staleTime: Infinity,
     retry: false,
   })
@@ -286,24 +304,22 @@ export default function ChartCard({
   )
   const fieldLocale = shapeQuery.data?.dataset.defaultLocale
 
-  // The query result wrapper changes on every render; its refetch function does not. Depending on
-  // the wrapper would report new chrome after every parent render and start a redraw loop.
-  const refetch = live.refetch
   // Reported upwards rather than drawn here: the card's header is somebody else's row.
   const chrome = useMemo<ChartChrome | null>(
     () =>
-      drawn
+      drawn || askLive
         ? {
-            rowCount: drawn.rowCount,
-            elapsedMs: askLive ? drawn.elapsedMs : undefined,
-            hasSql: Boolean(drawn.sql ?? panel.sql),
+            rowCount: drawn?.rowCount ?? 0,
+            elapsedMs: askLive ? drawn?.elapsedMs : undefined,
+            hasSql: Boolean(drawn?.sql ?? panel.sql),
             sqlOpen,
-            refreshing,
-            refresh: () => void refetch(),
-            toggleSql: () => setSqlOpen(!sqlOpen),
+            refreshing: chromeRefreshing,
+            canRefresh: askLive,
+            refresh,
+            toggleSql,
           }
         : null,
-    [drawn, askLive, refreshing, sqlOpen, refetch, panel.sql],
+    [drawn, chromeRefreshing, sqlOpen, askLive, refresh, toggleSql, panel.sql],
   )
   // The callback is read at report time: a header that re-renders must not re-report.
   const report = useRef(onChrome)
@@ -347,17 +363,30 @@ export default function ChartCard({
               duration are how you tell a cached answer from a fresh one, not something to read
               every time the picture is looked at. A stored answer has no duration to show —
               nobody is waiting for it — so it says when it was taken instead. */}
+          {/* A duration belongs to work that was done: a live ask was timed, and that is worth saying.
+              A stored answer and rows written into the fence were neither — nobody waited — so they
+              say when the answer was taken instead of how long it took. */}
           {drawn ? (
             <span className="wb-chart-meta">
-              {t('workbench.chartRowCount', { count: drawn.rowCount })}
-              {/* A live answer was timed; a stored one says when it was taken; rows written into
-                  the fence were neither, and saying "0 ms" would be a duration for work nobody did. */}
               {askLive
-                ? ` · ${drawn.elapsedMs} ms`
+                ? `${drawn.elapsedMs} ms`
                 : drawn.computedAt
-                  ? ` · ${t('workbench.chartComputed', { when: new Date(drawn.computedAt).toLocaleString(locale) })}`
+                  ? t('workbench.chartComputed', { when: new Date(drawn.computedAt).toLocaleString(locale) })
                   : null}
             </span>
+          ) : null}
+          {/* Whatever the picture is — bar, pivot, table, a single number — the rows behind it are
+              the answer, and the answer is downloadable. */}
+          {drawn && drawn.columns.length > 0 && drawn.rows.length > 0 ? (
+            <button
+              type="button"
+              className="wb-chart-icon-button"
+              onClick={() => downloadCsv(panel.dataset ?? title ?? 'result', drawn.columns, drawn.rows)}
+              aria-label={t('workbench.chartCsvTitle')}
+              title={t('workbench.chartCsvTitle')}
+            >
+              <DownloadIcon size={12} />
+            </button>
           ) : null}
           {drawn?.sql ?? panel.sql ? (
             <button
@@ -400,6 +429,7 @@ export default function ChartCard({
       >
         <pre className="wb-chart-sql">{drawn?.sql ?? panel.sql ?? ''}</pre>
       </Modal>
+      {unavailable ? <p className="wb-chart-note">{t('workbench.chartUnavailable')}</p> : null}
       {reading ? <p className="wb-chart-note">{t('workbench.chartReading')}</p> : null}
       {failed ? <p className="wb-chart-note wb-chart-bad">{reason(failure)}</p> : null}
       {drawn ? (
@@ -439,6 +469,29 @@ export default function ChartCard({
       ) : null}
     </figure>
   )
+}
+
+function validRows(value: unknown): value is { columns: string[]; rows: unknown[][] } {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const data = value as Record<string, unknown>
+  if (!Array.isArray(data.columns) || !data.columns.every((one) => typeof one === 'string') || !Array.isArray(data.rows)) return false
+  const width = data.columns.length
+  return data.rows.every((row) => Array.isArray(row) && row.length === width && row.every((cell) =>
+    cell === null || typeof cell === 'string' || typeof cell === 'boolean' || typeof cell === 'number' && Number.isFinite(cell)))
+}
+
+export function validateAnswer(value: unknown): DatasetAnswer {
+  if (!validRows(value)) throw new Error('Invalid chart answer: columns and rows must match.')
+  const answer = value as Record<string, unknown>
+  for (const key of ['rowCount', 'elapsedMs']) {
+    if (typeof answer[key] !== 'number' || !Number.isFinite(answer[key]) || answer[key] < 0) throw new Error(`Invalid chart answer: ${key}.`)
+  }
+  if (!Number.isInteger(answer.rowCount) || typeof answer.truncated !== 'boolean') throw new Error('Invalid chart answer metadata.')
+  for (const key of ['sql', 'source', 'queryId', 'computedAt']) {
+    if (answer[key] !== undefined && typeof answer[key] !== 'string') throw new Error(`Invalid chart answer: ${key}.`)
+  }
+  if (answer.cached !== undefined && typeof answer.cached !== 'boolean') throw new Error('Invalid chart answer: cached.')
+  return value as DatasetAnswer
 }
 
 // A refused question comes back as the answer to a form: a sentence meant for a form, with the
@@ -703,9 +756,12 @@ function read(
   }
 
   if (viz.kind === 'scatter') {
-    const xi = at(viz.series?.[0]?.key ?? '')
-    const yi = at(viz.series?.[1]?.key ?? '')
-    if (xi < 0 || yi < 0) return { missing: viz.series?.[1]?.key ?? viz.series?.[0]?.key ?? '' }
+    const xKey = viz.x ?? viz.series?.[0]?.key ?? ''
+    const yKey = viz.y ?? viz.series?.[1]?.key ?? ''
+    const xi = at(xKey)
+    const yi = at(yKey)
+    if (xi < 0) return { missing: xKey }
+    if (yi < 0) return { missing: yKey }
     const points: [number, number][] = []
     for (const row of answer.rows) {
       const pointX = number(row[xi])
@@ -1114,36 +1170,38 @@ function Pivot({
         <thead>
           {many ? (
             <tr>
-              <th />
-              {drawn.measures.map((measure, mi) => (
-                <th key={drawn.keys[mi]} colSpan={width} style={{ textAlign: alignOf(mi) }}>
-                  {measure}
+              <th rowSpan={2} />
+              {drawn.columns.map((column) => (
+                <th key={column} colSpan={drawn.measures.length} style={{ textAlign: 'center' }}>
+                  {column}
                 </th>
               ))}
             </tr>
           ) : null}
           <tr>
-            <th />
-            {drawn.measures.flatMap((_, mi) =>
-              drawn.columns.map((column) => (
-                <th key={`${mi}-${column}`} style={{ textAlign: alignOf(mi) }}>
-                  {column}
-                </th>
-              )),
-            )}
+            {many ? null : <th />}
+            {many
+              ? drawn.columns.flatMap((column) =>
+                  drawn.measures.map((measure, mi) => (
+                    <th key={`${measure}-${column}`} style={{ textAlign: alignOf(mi) }}>
+                      {measure}
+                    </th>
+                  )),
+                )
+              : drawn.columns.map((column) => <th key={column}>{column}</th>)}
           </tr>
         </thead>
         <tbody>
           {drawn.rows.map((row, ri) => (
             <tr key={row}>
               <th scope="row">{row}</th>
-              {drawn.measures.flatMap((_, mi) =>
-                drawn.columns.map((column, ci) => {
+              {drawn.columns.map((column, ci) =>
+                drawn.measures.map((measure, mi) => {
                   const value = drawn.cells[at(ri, ci, mi)]
                   const changes = changesFor(ri, ci, mi)
                   return (
                     <Cell
-                      key={`${mi}-${column}`}
+                      key={`${column}-${measure}`}
                       look={looks[mi][ri * width + ci]}
                       align={alignOf(mi)}
                       scale={scales[mi]}
@@ -1165,7 +1223,7 @@ function Pivot({
                       }
                     />
                   )
-                }),
+                })
               )}
             </tr>
           ))}
@@ -1174,11 +1232,11 @@ function Pivot({
           <tfoot>
             <tr>
               <th scope="row">{t(TOTALS_TEXT[totals.fn])}</th>
-              {drawn.measures.flatMap((_, mi) =>
-                drawn.columns.map((column, ci) => {
+              {drawn.columns.map((column, ci) =>
+                drawn.measures.map((measure, mi) => {
                   const value = totalOf(ci, mi)
                   return (
-                    <td key={`${mi}-${column}`} style={{ textAlign: alignOf(mi) }}>
+                    <td key={`${column}-${measure}`} style={{ textAlign: alignOf(mi) }}>
                       {value === null
                         ? ''
                         : totals.fn === 'count'
@@ -1186,7 +1244,7 @@ function Pivot({
                           : write(value, mi)}
                     </td>
                   )
-                }),
+                })
               )}
             </tr>
           </tfoot>

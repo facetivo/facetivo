@@ -118,5 +118,5 @@ A prefix and a pair are labels, not permissions: what may be read is decided by 
 was put in, so leaving the prefix out widens a listing to everything that reader can see and grants
 nothing.
 
-Storing is not free and is not for everything: it is for what the reply is about to show. A result
-that is only read, compared or quoted in a sentence does not need one.`
+Storing is not free and is not for everything: it is for what the reply will show or offer as a file.
+A result that is only read, compared or quoted in a sentence does not need one.`

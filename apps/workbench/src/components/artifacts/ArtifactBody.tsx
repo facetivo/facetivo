@@ -1,17 +1,27 @@
+import { useEffect, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { Spinner } from '@console/components/ui'
 import DocumentEditor from '../documents/DocumentEditor'
 
-// What a tab shows once a document is chosen: the editor, or the reason there is none. Both
-// the phone route and the desktop dock render this, so the two cannot disagree.
-export default function ArtifactBody({ documentId, loading, known, error }: {
-  documentId: string
-  loading: boolean
-  known: boolean
-  error: unknown
+export default function ArtifactBody({ documentId, scope, homeKey }: {
+  documentId: string; scope: string; homeKey: string
 }) {
   const { t, errorText } = useI18n()
-  if (loading) return <Spinner />
-  if (known) return <DocumentEditor key={documentId} id={documentId} variant="panel" onSaved={() => undefined} />
-  return <p role="alert">{error ? errorText(error) : t('workbench.artifactNotFound')}</p>
+  const client = useQueryClient()
+  const page = useQuery({ queryKey: ['document', documentId, scope], queryFn: () => api.getDocument(documentId) })
+  const [ready, setReady] = useState<{ scope: string; data: typeof page.data } | null>(null)
+  useEffect(() => {
+    if (!page.data || (page.data.document.groupId ?? '') !== homeKey) return
+    // Seed the editor's shared ID-based cache with the current account's authorized response to avoid showing a previous account's draft.
+    client.setQueryData(['document', documentId], page.data)
+    setReady({ scope, data: page.data })
+  }, [client, documentId, scope, homeKey, page.data])
+  if (page.isPending) return <Spinner />
+  if (page.isError) return <div role="alert">{errorText(page.error)}
+    <button type="button" onClick={() => void page.refetch()}>{t('workbench.loadRetry')}</button></div>
+  if ((page.data.document.groupId ?? '') !== homeKey) return <p role="alert">{t('workbench.artifactNotFound')}</p>
+  if (ready?.scope !== scope || ready.data !== page.data) return <Spinner />
+  return <DocumentEditor key={`${scope}:${documentId}`} id={documentId} variant="panel" onSaved={() => void page.refetch()} />
 }

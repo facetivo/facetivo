@@ -19,6 +19,24 @@ func zonedColumn(dataType string) domain.DatasetColumn {
 // A panel in Shanghai means Shanghai midnight, and a reading written in UTC has to say so: the
 // constant — never the column, which would throw the index away — is respelled in the clock the
 // column was written in. Nothing else has a clock to be moved into.
+func TestDateBoundsAndMultipleConditionsOnOneColumnSurvive(t *testing.T) {
+	decl := &domain.Dataset{Slug: "orders", SourceEngine: string(datasource.PostgreSQL),
+		Columns: []domain.DatasetColumn{zonedColumn(datasource.TypeDateTime)}}
+	conditions := []panelCondition{
+		{Field: "ordered_on", Op: "gte", Values: []string{"2026-11-03"}},
+		{Field: "ordered_on", Op: "lt", Values: []string{"2026-11-04"}},
+	}
+	where, _ := whereAndHaving(domain.DashboardPanel{}, conditions, decl, map[string]bool{})
+	if len(where) != 2 || !strings.Contains(where[0], ">=") || !strings.Contains(where[1], " < ") {
+		t.Fatalf("both date bounds must apply: %v", where)
+	}
+	duplicate := append(conditions, conditions[0])
+	where, _ = whereAndHaving(domain.DashboardPanel{}, duplicate, decl, map[string]bool{})
+	if len(where) != 2 {
+		t.Fatalf("only exactly duplicate conditions should be removed: %v", where)
+	}
+}
+
 func TestPanelZoneMovesTheFilterConstant(t *testing.T) {
 	cases := []struct {
 		dataType string

@@ -43,6 +43,10 @@ type spec struct {
 	// server".
 	databaseIsConnection bool
 
+	// supportsCatalog says the engine reads tables outside itself under a named catalog: a StarRocks
+	// or Doris cluster names a Hive or Iceberg source as the first part of `catalog.schema.table`.
+	supportsCatalog bool
+
 	// versionQuery is how the engine identifies itself. It is dialect knowledge
 	// in its smallest form: the same question put to a MySQL and to a StarRocks
 	// endpoint, and two different answers come back.
@@ -58,8 +62,8 @@ type spec struct {
 // current_version(), Doris in the version_comment session variable.
 var registry = map[Engine]spec{
 	MySQL:      {driver: driverMySQL, defaultPort: 3306, versionQuery: `SELECT VERSION()`},
-	StarRocks:  {driver: driverMySQL, defaultPort: 9030, versionQuery: `SELECT current_version()`},
-	Doris:      {driver: driverMySQL, defaultPort: 9030, versionQuery: `SELECT @@version_comment`},
+	StarRocks:  {driver: driverMySQL, defaultPort: 9030, versionQuery: `SELECT current_version()`, supportsCatalog: true},
+	Doris:      {driver: driverMySQL, defaultPort: 9030, versionQuery: `SELECT @@version_comment`, supportsCatalog: true},
 	PostgreSQL: {driver: driverPostgreSQL, defaultPort: 5432, versionQuery: `SELECT version()`, databaseIsConnection: true},
 	ClickHouse: {driver: driverClickHouse, defaultPort: 9000, versionQuery: `SELECT version()`},
 }
@@ -90,6 +94,12 @@ func RequiresDatabase(e Engine) bool {
 	return registry[e].databaseIsConnection
 }
 
+// SupportsCatalog is whether a catalog on this engine means anything.
+func SupportsCatalog(e Engine) bool {
+	entry, ok := registry[e]
+	return ok && entry.supportsCatalog
+}
+
 // Engines lists what the platform can open, in display order.
 func Engines() []domain.Dialect {
 	items := make([]domain.Dialect, 0, len(order))
@@ -100,6 +110,7 @@ func Engines() []domain.Dialect {
 			Driver:           s.driver,
 			DefaultPort:      s.defaultPort,
 			RequiresDatabase: s.databaseIsConnection,
+			SupportsCatalog:  s.supportsCatalog,
 		})
 	}
 	return items

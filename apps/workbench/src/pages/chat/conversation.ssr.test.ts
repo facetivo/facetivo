@@ -1,3 +1,5 @@
+// @vitest-environment node
+import { expect, it, vi } from 'vitest'
 import { createElement as h } from 'react'
 import { renderToString } from 'react-dom/server'
 import {
@@ -13,6 +15,19 @@ import { PageHead, navigationChangesEditor, paneVisibility } from '../shell/Pane
 import { QuestionPanel } from './ChatControls'
 import { createMemoryRouter } from 'react-router-dom'
 import type { AssistantClient } from '@assistant-ui/react'
+
+// Shell's private Context is created only by the browser layout; SSR fixes its full desktop state while rendering the real PageHead.
+vi.mock('../shell/Shell', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../shell/Shell')>()
+  const fixture: ReturnType<typeof actual.useShell> = {
+    sidebarCollapsed: false, toggleSidebar: () => {}, phone: false,
+    railHidden: false, showRail: () => {}, drawerOpen: false,
+    openDrawer: () => { throw new Error('SSR must not open navigation') }, closeDrawer: () => {},
+    shellRef: { current: null }, navRef: { current: null }, shellWidth: 1280, railWidth: 240,
+    artifactsExpanded: false, setArtifactsExpanded: () => {},
+  }
+  return { ...actual, useShell: () => fixture }
+})
 
 const check = (condition: unknown, label: string) => { if (!condition) throw new Error(label) }
 const createdAt = '2026-10-31T00:00:00Z'
@@ -320,3 +335,7 @@ export async function runConversationSsrTests() {
   })
   return { count, samples }
 }
+
+it('runs all 24 real React SSR contracts in a Node environment without a DOM', async () => {
+  expect((await runConversationSsrTests()).count).toBe(24)
+})

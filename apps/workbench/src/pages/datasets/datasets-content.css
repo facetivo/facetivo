@@ -1,0 +1,571 @@
+.wb-datasets-workspace {
+  --dataset-directory-width: 320px;
+  container-type: inline-size;
+}
+
+.wb-dataset-total {
+  font-size: 0.75rem;
+  color: rgb(var(--text-secondary));
+  font-variant-numeric: tabular-nums;
+  padding: 0.125rem 0.4375rem;
+  background: rgb(var(--surface-secondary));
+  border-radius: 0.375rem;
+}
+
+.wb-datasets-body {
+  display: flex;
+  background: rgb(var(--surface-primary));
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+}
+
+.wb-datasets-body > [hidden] {
+  display: none;
+}
+
+.wb-dataset-directory {
+  container-type: inline-size;
+  flex: 1;
+}
+
+.wb-datasets-body[data-inspecting] > .wb-dataset-directory {
+  width: var(--dataset-directory-width);
+  flex: none;
+  background: rgb(var(--surface-primary-alt));
+}
+
+.wb-datasets-workspace[data-compact] .wb-datasets-body > .wb-dataset-directory {
+  width: 100%;
+  flex: 1;
+}
+
+.wb-dataset-directory,
+.wb-dataset-inspector {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.wb-dataset-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  flex: none;
+}
+
+.wb-dataset-search {
+  display: flex;
+  align-items: center;
+  gap: 0.4375rem;
+  min-width: 0;
+  height: var(--wb-control-height);
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.4375rem;
+  color: rgb(var(--text-tertiary));
+  background: rgb(var(--surface-primary));
+  padding: 0 0.625rem;
+}
+
+.wb-dataset-toolbar > .wb-dataset-search {
+  width: min(22rem, 100%);
+}
+
+.wb-dataset-search:focus-within {
+  border-color: rgb(var(--border-heavy));
+}
+
+.wb-dataset-search > svg {
+  flex: none;
+}
+
+.wb-dataset-search input {
+  font: inherit;
+  font-size: 0.8125rem;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  color: rgb(var(--text-primary));
+  border: 0;
+  background: transparent;
+  outline: none;
+}
+
+.wb-dataset-search > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.wb-dataset-toolbar > .select-wrap {
+  min-width: 0;
+  max-width: 15rem;
+}
+
+.wb-dataset-directory-scroll {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+  padding: 0 1rem;
+}
+
+.wb-dataset-columns,
+.wb-dataset-entry {
+  display: grid;
+  grid-template-columns: 1rem minmax(7rem, 1.6fr) minmax(4rem, 1fr) 3.5rem 4rem 0.75rem;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.wb-dataset-columns {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: rgb(var(--surface-primary));
+  color: rgb(var(--text-tertiary));
+  padding: 0.375rem 0.5rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+  font-size: 0.75rem;
+}
+
+.wb-dataset-columns > span:nth-last-child(2),
+.wb-dataset-columns > span:nth-last-child(3) {
+  text-align: right;
+}
+
+.wb-dataset-directory-group {
+  margin-bottom: 0.5rem;
+}
+
+.wb-dataset-directory-group > h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.4375rem;
+  margin: 0;
+  padding: 0.625rem 0.5rem 0.375rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: rgb(var(--text-secondary));
+}
+
+.wb-dataset-directory-group > h2 > span {
+  font-size: 0.6875rem;
+  color: rgb(var(--text-tertiary));
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-dataset-entry {
+  width: 100%;
+  min-height: 2.375rem;
+  padding: 0.375rem 0.5rem;
+  border: 0;
+  border-bottom: 1px solid rgb(var(--border-light) / 0.6);
+  background: transparent;
+  color: rgb(var(--text-primary));
+  text-align: left;
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+  border-radius: 0.25rem;
+}
+
+.wb-dataset-entry > svg {
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-dataset-entry-name,
+.wb-dataset-entry-source {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wb-dataset-entry-source {
+  color: rgb(var(--text-secondary));
+  font-size: 0.75rem;
+}
+
+.wb-dataset-entry-count {
+  text-align: right;
+  color: rgb(var(--text-secondary));
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-dataset-entry:hover {
+  background: rgb(var(--surface-primary-alt));
+}
+
+.wb-dataset-entry[data-active] {
+  background: rgb(var(--link) / 0.07);
+  box-shadow: inset 2px 0 0 rgb(var(--link));
+}
+
+.wb-dataset-directory-footer {
+  padding: 0.625rem 1.5rem;
+  border-top: 1px solid rgb(var(--border-light));
+  color: rgb(var(--text-tertiary));
+  font-size: 0.75rem;
+  background: rgb(var(--surface-primary));
+}
+
+.wb-dataset-load {
+  margin: 0.375rem auto 0.75rem;
+  display: flex;
+}
+
+.wb-dataset-notice {
+  padding: 1.25rem;
+  font-size: 0.8125rem;
+}
+
+.wb-dataset-inspector {
+  flex: 1;
+  background: rgb(var(--surface-primary));
+}
+
+.wb-dataset-inspector-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex: none;
+  padding: 0.875rem 1rem 0.625rem;
+}
+
+.wb-dataset-inspector-head > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.wb-dataset-inspector-head > div > span {
+  font-size: 0.6875rem;
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-dataset-inspector-head h2 {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: rgb(var(--text-primary));
+  margin: 0.125rem 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-dataset-inspector-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+  flex: none;
+}
+
+.wb-dataset-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0 1rem 0.75rem;
+  font-size: 0.75rem;
+  min-width: 0;
+  color: rgb(var(--text-secondary));
+}
+
+.wb-dataset-identity > code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgb(var(--text-primary));
+  font-size: 0.75rem;
+}
+
+.wb-dataset-identity > span {
+  margin-left: auto;
+  min-width: 0;
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-dataset-inspector > .tabs {
+  flex: none;
+  padding: 0 0.75rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+}
+
+.wb-dataset-access-note {
+  margin: 0;
+  padding: 0.5rem 1rem;
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-secondary));
+  font-size: 0.75rem;
+}
+
+.wb-dataset-field-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex: none;
+  padding: 0.75rem 1rem 0.5rem;
+}
+
+.wb-dataset-field-toolbar > .wb-dataset-search {
+  flex: 1;
+}
+
+.wb-dataset-field-toolbar > span {
+  color: rgb(var(--text-tertiary));
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.wb-dataset-inspector-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 0 1rem 1rem;
+}
+
+.wb-dataset-fields-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+.wb-dataset-fields-table th {
+  text-align: left;
+  color: rgb(var(--text-tertiary));
+  font-size: 0.75rem;
+  font-weight: 400;
+  padding: 0.375rem 0.25rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+}
+
+.wb-dataset-fields-table th:first-child {
+  width: 58%;
+}
+
+.wb-dataset-fields-table th:last-child {
+  width: 1.75rem;
+}
+
+.wb-dataset-fields-table td {
+  height: 2.25rem;
+  padding: 0.25rem;
+  border-bottom: 1px solid rgb(var(--border-light) / 0.6);
+  vertical-align: middle;
+}
+
+.wb-dataset-fields-table td > code {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  color: rgb(var(--text-secondary));
+}
+
+.wb-dataset-field-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.wb-dataset-field-name {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  max-width: 100%;
+  border: 0;
+  background: none;
+  color: rgb(var(--text-primary));
+  font: inherit;
+  font-size: 0.8125rem;
+  padding: 0;
+  cursor: pointer;
+}
+
+.wb-dataset-field-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-dataset-field-name > svg {
+  transform: rotate(-90deg);
+  color: rgb(var(--text-tertiary));
+  flex: none;
+}
+
+.wb-dataset-field-name[aria-expanded='true'] > svg {
+  transform: none;
+}
+
+.wb-dataset-field-roles {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: none;
+  vertical-align: middle;
+}
+
+.wb-dataset-field-role {
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: rgb(var(--text-secondary));
+  padding: 0 0.25rem;
+  background: rgb(var(--surface-secondary));
+  border-radius: 0.25rem;
+}
+
+.wb-dataset-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: rgb(var(--text-tertiary));
+  cursor: pointer;
+}
+
+.wb-dataset-copy:hover {
+  color: rgb(var(--text-primary));
+  background: rgb(var(--surface-secondary));
+}
+
+.wb-dataset-field-detail {
+  padding: 0.375rem 0.625rem 0.75rem;
+  color: rgb(var(--text-secondary));
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.wb-dataset-field-detail p,
+.wb-dataset-about p {
+  margin: 0.5rem 0;
+  line-height: 1.6;
+}
+
+.wb-dataset-field-detail pre,
+.wb-dataset-about pre {
+  margin: 0.5rem 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 0.75rem/1.6 var(--font-mono);
+  background: rgb(var(--surface-primary-alt));
+  padding: 0.625rem;
+  border-radius: 0.375rem;
+}
+
+.wb-dataset-field-detail dl,
+.wb-dataset-about dl {
+  display: grid;
+  grid-template-columns: minmax(6rem, 0.8fr) minmax(0, 1.2fr);
+  gap: 0.625rem 1rem;
+  margin: 0.875rem 0;
+}
+
+.wb-dataset-field-detail dt,
+.wb-dataset-about dt {
+  font-size: 0.75rem;
+  color: rgb(var(--text-tertiary));
+}
+
+.wb-dataset-field-detail dd,
+.wb-dataset-about dd {
+  margin: 0;
+  color: rgb(var(--text-primary));
+  overflow-wrap: anywhere;
+}
+
+.wb-dataset-about {
+  font-size: 0.8125rem;
+}
+
+.wb-dataset-about details {
+  border-top: 1px solid rgb(var(--border-light));
+  padding: 0.75rem 0;
+}
+
+.wb-dataset-about summary {
+  font-size: 0.8125rem;
+  cursor: pointer;
+  color: rgb(var(--text-primary));
+}
+
+@container (max-width: 600px) {
+  .wb-dataset-columns,
+  .wb-dataset-entry {
+    grid-template-columns: 1rem minmax(0, 1fr) 3rem 3rem 0.75rem;
+    gap: 0.375rem;
+  }
+
+  .wb-dataset-entry-source,
+  .wb-dataset-columns > span:nth-child(3) {
+    display: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .wb-dataset-toolbar {
+    padding: 0.75rem;
+    gap: 0.5rem;
+  }
+
+  .wb-dataset-toolbar > .wb-dataset-search {
+    flex: 1;
+  }
+
+  .wb-dataset-toolbar > .select-wrap {
+    max-width: 9rem;
+  }
+
+  .wb-dataset-directory-scroll {
+    padding: 0 0.5rem;
+  }
+
+  .wb-dataset-columns,
+  .wb-dataset-entry {
+    grid-template-columns: 1rem minmax(0, 1fr) 3rem 3rem 0.75rem;
+    gap: 0.375rem;
+  }
+
+  .wb-dataset-entry-source,
+  .wb-dataset-columns > span:nth-child(3) {
+    display: none;
+  }
+
+  .wb-dataset-entry {
+    min-height: 2.625rem;
+  }
+
+  .wb-dataset-inspector-head {
+    padding: 0.75rem;
+  }
+
+  .wb-dataset-inspector-actions .icon-btn {
+    width: 2rem;
+    height: 2rem;
+  }
+}

@@ -15,12 +15,12 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/authorization"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
+	"github.com/facetivo/facetivo/server/internal/platform/dialect"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
 // A column is a name the engine will accept back inside an expression, so the shape is checked
 // here rather than left to whichever dialect is on the other end.
-var datasetNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 
 // A slug usually comes from a table name, and table names carry underscores: `orders_2024` is a
 // slug. Datasource and provider slugs stay dash-only — those are typed, not derived.
@@ -59,7 +59,7 @@ func NewDatasets(repo *Repo, authz authorization.Overrides, groups groupScope,
 	sources *SourceService) *DatasetService {
 	found := &DatasetService{repo: repo, authz: authz, groups: groups, sources: sources}
 	found.reach = func(ctx context.Context, actor *domain.User, slug string) (*domain.Dataset, error) {
-		return found.loadDataset(ctx, actor, slug, "")
+		return found.loadDatasetMetadata(ctx, actor, slug, "")
 	}
 	if repo != nil {
 		found.related = func(ctx context.Context, _ *domain.User, a, b string) (bool, error) {
@@ -71,7 +71,8 @@ func NewDatasets(repo *Repo, authz authorization.Overrides, groups groupScope,
 
 // DatasetInput is the whole of a dataset as a page edits it. The children travel with it because
 // a column's meaning and the column are one decision: saving the name without the flags would be
-// saving half a sentence.
+// saving half a sentence. A table dataset's rows travel the same way: a grid sends what it holds, not
+// a diff, because the row that disappeared is as much a part of the edit as the one that was typed.
 type DatasetInput struct {
 	Slug         string             `json:"slug"`
 	Name         string             `json:"name"`
@@ -80,7 +81,9 @@ type DatasetInput struct {
 	Schema       string             `json:"schema"`
 	Table        string             `json:"table"`
 	Statement    string             `json:"statement"`
-	Description  string             `json:"description"`
+	// Rows is the content of a table dataset: what a form edits and a question inlines.
+	Rows        [][]any `json:"rows"`
+	Description string  `json:"description"`
 	// DefaultLocale is the language the columns' display names are written in; empty keeps the
 	// platform's, which is what a form that never asked about languages sends.
 	DefaultLocale string `json:"defaultLocale"`
@@ -127,17 +130,27 @@ type SuggestDatasetInput struct {
 // is the same rule a question is held to.
 func (s *DatasetService) List(ctx context.Context, actor *domain.User,
 	p DatasetListParams) (DatasetListResult, error) {
+	if actor == nil {
+		return DatasetListResult{}, httpx.ErrForbidden
+	}
 	manages, err := authorization.Allow(ctx, s.authz, actor, domain.PermDatasetsUpdate)
 	if err != nil {
 		return DatasetListResult{}, err
 	}
-	if !manages {
-		p.VisibleTo = actor.ID
-		visible, err := s.groups.VisibleTo(ctx, actor)
-		if err != nil {
+	if p.Home != nil {
+		home := strings.TrimSpace(*p.Home)
+		p.Home = &home
+		if err := s.requireQueryGroup(ctx, actor, home); err != nil {
 			return DatasetListResult{}, err
 		}
-		p.VisibleGroups = visible
+	}
+	visible, err := s.groups.VisibleTo(ctx, actor)
+	if err != nil {
+		return DatasetListResult{}, err
+	}
+	p.VisibleTo, p.VisibleGroups = "", visible
+	if !manages || p.Home != nil {
+		p.VisibleTo = actor.ID
 	}
 	result, err := s.repo.ListDatasets(ctx, p)
 	if err != nil {
@@ -147,22 +160,113 @@ func (s *DatasetService) List(ctx context.Context, actor *domain.User,
 	for _, one := range result.Items {
 		ids = append(ids, one.ID)
 	}
-	direct, viaGroup, err := s.repo.DatasetReach(ctx, ids, actor.ID)
+	groups := visible
+	home := ""
+	if p.Home != nil {
+		home = *p.Home
+		groups = nil
+		if home != "" {
+			groups = []string{home}
+		}
+	}
+	direct, viaGroup, err := s.repo.DatasetReach(ctx, ids, actor.ID, groups)
+	if err != nil {
+		return result, err
+	}
+	names, err := s.repo.DatasetGroupNames(ctx, ids)
 	if err != nil {
 		return result, err
 	}
 	for index := range result.Items {
-		result.Items[index].GrantedToMe = direct[result.Items[index].ID]
-		result.Items[index].GrantedToGroup = viaGroup[result.Items[index].ID]
+		one := &result.Items[index]
+		one.GrantedToMe, one.GrantedToGroup = direct[one.ID], viaGroup[one.ID]
+		grant := direct[one.ID]
+		if home != "" {
+			grant = viaGroup[one.ID]
+		}
+		one.CanQuery = datasetCanQuery(one, actor.ID, visible, grant)
+		one.Provenance = datasetProvenance(one, actor.ID, home, names[one.ID])
 	}
 	return result, nil
 }
 
+func datasetCanQuery(item *domain.Dataset, actorID string, visible []string, grant bool) bool {
+	if !item.Enabled {
+		return false
+	}
+	if !item.Restricted || item.CreatedBy == actorID || grant {
+		return true
+	}
+	if item.GroupID != nil {
+		for _, id := range visible {
+			if *item.GroupID == id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func datasetProvenance(item *domain.Dataset, actorID, home, groupName string) *domain.DatasetProvenance {
+	owned := home == "" && item.GroupID == nil && item.CreatedBy == actorID
+	if item.GroupID != nil {
+		owned = home != "" && *item.GroupID == home
+	}
+	return &domain.DatasetProvenance{GroupName: groupName, Owned: owned}
+}
+
 func (s *DatasetService) Get(ctx context.Context, id string) (*domain.Dataset, error) {
-	item, err := s.repo.GetDataset(ctx, id)
+	item, err := s.repo.GetDatasetMetadata(ctx, id)
+	return item, translateDataset(err)
+}
+
+func (s *DatasetService) Read(ctx context.Context, actor *domain.User, id, groupID string,
+	management bool) (*domain.Dataset, error) {
+	if err := s.requireQueryGroup(ctx, actor, groupID); err != nil {
+		return nil, err
+	}
+	manages, err := authorization.Allow(ctx, s.authz, actor, domain.PermDatasetsUpdate)
+	if err != nil {
+		return nil, err
+	}
+	if management && !manages {
+		return nil, httpx.ErrForbidden
+	}
+	var item *domain.Dataset
+	if management {
+		item, err = s.repo.GetDataset(ctx, id)
+	} else {
+		item, err = s.repo.GetDatasetMetadata(ctx, id)
+	}
 	if err != nil {
 		return nil, translateDataset(err)
 	}
+	visible, err := s.groups.VisibleTo(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	direct, viaGroup, err := s.repo.DatasetReach(ctx, []string{id}, actor.ID, visible)
+	if err != nil {
+		return nil, err
+	}
+	if !manages && !datasetCanQuery(item, actor.ID, visible, direct[id] || viaGroup[id]) {
+		return nil, httpx.ErrForbidden
+	}
+	grant := direct[id]
+	if groupID != "" {
+		_, current, err := s.repo.DatasetReach(ctx, []string{id}, actor.ID, []string{groupID})
+		if err != nil {
+			return nil, err
+		}
+		grant, viaGroup = current[id], current
+	}
+	item.GrantedToMe, item.GrantedToGroup = direct[id], viaGroup[id]
+	item.CanQuery = datasetCanQuery(item, actor.ID, visible, grant)
+	names, err := s.repo.DatasetGroupNames(ctx, []string{id})
+	if err != nil {
+		return nil, err
+	}
+	item.Provenance = datasetProvenance(item, actor.ID, groupID, names[id])
 	return item, nil
 }
 
@@ -262,6 +366,7 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 			fieldChange{"restricted", existing.Restricted, item.Restricted},
 			fieldChange{"openToJoin", existing.OpenToJoin, item.OpenToJoin},
 			fieldChange{"groupId", existing.GroupID, item.GroupID},
+			fieldChange{"rows", rowsSummary(existing.Rows), rowsSummary(item.Rows)},
 			fieldChange{"queryTimeoutSeconds", existing.QueryTimeoutSeconds, item.QueryTimeoutSeconds},
 			fieldChange{"answerTtlSeconds", existing.AnswerTTLSeconds, item.AnswerTTLSeconds},
 			fieldChange{"refreshSeconds", existing.RefreshSeconds, item.RefreshSeconds},
@@ -294,9 +399,6 @@ func (s *DatasetService) Delete(ctx context.Context, actor *domain.User, id stri
 	return nil
 }
 
-// Suggest is what a page fills the form with: the columns the source actually has, each with the
-// meaning its type suggests. The suggestion is a starting point and nothing more — the flags are
-// stored, so a numeric `status_code` can be told it is not a quantity.
 func (s *DatasetService) Suggest(ctx context.Context, actor *domain.User,
 	in SuggestDatasetInput) ([]domain.DatasetColumn, error) {
 	if actor == nil {
@@ -339,23 +441,73 @@ func (s *DatasetService) Suggest(ctx context.Context, actor *domain.User,
 		return nil, err
 	}
 
+	return suggestDatasetColumns(columns)
+}
+
+func suggestDatasetColumns(columns []datasource.Column) ([]domain.DatasetColumn, error) {
+	if len(columns) > maxDatasetColumnNodes {
+		return nil, fmt.Errorf("Column schemas may contain at most %d nodes.", maxDatasetColumnNodes)
+	}
 	suggested := make([]domain.DatasetColumn, 0, len(columns))
+	nodes := 0
 	for position, column := range columns {
-		temporal, dimension, aggregatable := meaningOf(column.DataType)
-		suggested = append(suggested, domain.DatasetColumn{
-			Name:       column.Name,
-			NativeType: column.Type,
-			DataType:   column.DataType,
-			Temporal:   temporal,
-			// A time is filtered, shown raw and aggregated without being told to; what varies at
-			// query time is only the grain.
-			Filterable:   temporal || dimension || aggregatable || isSet(column.DataType),
-			Dimension:    dimension,
-			Aggregatable: aggregatable,
-			Position:     position,
-		})
+		shape := column.Shape
+		if shape == nil {
+			shape = &datasource.TypeShape{Kind: column.DataType, NativeType: column.Type}
+		}
+		suggestion, err := suggestTypeShape(*shape, false, 1, &nodes)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", column.Name, err)
+		}
+		suggestion.Name, suggestion.NativeType, suggestion.Position = column.Name, column.Type, position
+		suggested = append(suggested, suggestion)
 	}
 	return suggested, nil
+}
+
+// Saving must preserve the user's declarations rather than reapply type-based suggestions.
+func suggestTypeShape(shape datasource.TypeShape, key bool, depth int, nodes *int) (domain.DatasetColumn, error) {
+	if depth > maxDatasetColumnDepth || *nodes >= maxDatasetColumnNodes {
+		return domain.DatasetColumn{}, fmt.Errorf("Column schema exceeds %d levels or %d nodes.", maxDatasetColumnDepth, maxDatasetColumnNodes)
+	}
+	*nodes++
+	column := domain.DatasetColumn{NativeType: shape.NativeType, DataType: shape.Kind, Format: []byte("{}")}
+	if key {
+		return column, nil
+	}
+	column.Temporal, column.Dimension, column.Aggregatable = meaningOf(shape.Kind)
+	column.Filterable = column.Temporal || column.Dimension || column.Aggregatable || isSet(shape.Kind)
+	if shape.Fields != nil {
+		if len(shape.Fields) > maxDatasetColumnNodes-*nodes {
+			return column, fmt.Errorf("Column schemas may contain at most %d nodes.", maxDatasetColumnNodes)
+		}
+		column.Fields = make([]domain.DatasetColumn, 0, len(shape.Fields))
+		for position, field := range shape.Fields {
+			child, err := suggestTypeShape(field.Type, false, depth+1, nodes)
+			if err != nil {
+				return column, err
+			}
+			child.Name, child.Position = field.Name, position
+			column.Fields = append(column.Fields, child)
+		}
+	}
+	for _, child := range []struct {
+		source *datasource.TypeShape
+		dest   **domain.DatasetColumn
+		key    bool
+	}{
+		{shape.Element, &column.Element, false}, {shape.Key, &column.Key, true}, {shape.Value, &column.Value, false},
+	} {
+		if child.source == nil {
+			continue
+		}
+		nested, err := suggestTypeShape(*child.source, child.key, depth+1, nodes)
+		if err != nil {
+			return column, err
+		}
+		*child.dest = &nested
+	}
+	return column, nil
 }
 
 // PreviewInput asks what a dataset would return, before it exists: a table, or a query.
@@ -444,7 +596,16 @@ func (s *DatasetService) Reachable(ctx context.Context,
 // dataset somebody may not ask is a description of somebody else's table.
 func (s *DatasetService) Describe(ctx context.Context, actor *domain.User,
 	slug string) (*domain.Dataset, error) {
-	return s.reach(ctx, actor, slug)
+	if err := s.requireQueryGroup(ctx, actor, ""); err != nil {
+		return nil, err
+	}
+	item, err := s.reach(ctx, actor, slug)
+	if err != nil {
+		return nil, err
+	}
+	metadata := *item
+	metadata.Rows = nil
+	return &metadata, nil
 }
 
 // Grants is who may query one dataset, on top of who may reach its connection.
@@ -525,6 +686,10 @@ func (s *DatasetService) SetGrants(ctx context.Context, actor *domain.User, id s
 // is the difference between a dataset that reflects who it belongs to and one that quietly widens
 // as people pass through.
 func (s *DatasetService) bindConnection(ctx context.Context, datasourceID, createdBy, groupID string) error {
+	// A table dataset keeps its rows here, so there is no connection to hold a grant for.
+	if strings.TrimSpace(datasourceID) == "" {
+		return nil
+	}
 	source, err := s.repo.GetDataSource(ctx, datasourceID)
 	if err != nil {
 		return translateDataset(err)
@@ -597,7 +762,9 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 	// empty and cover a whole cluster, and then every table it describes has to say which database it
 	// lives in — a statement with no qualifier on such a connection has nothing to resolve against.
 	var connection *domain.DataSource
-	if strings.TrimSpace(in.DataSourceID) == "" {
+	if in.Kind == domain.DatasetTable {
+		// Rows of its own: there is no connection to pick and nothing to resolve a table name against.
+	} else if strings.TrimSpace(in.DataSourceID) == "" {
 		fields["dataSourceId"] = "Pick the connection this dataset lives in."
 	} else if item, err := s.repo.GetDataSource(ctx, in.DataSourceID); err != nil {
 		if errors.Is(err, platformdb.ErrNotFound) {
@@ -617,6 +784,7 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 		Schema:       strings.TrimSpace(in.Schema),
 		Table:        strings.TrimSpace(in.Table),
 		Statement:    strings.TrimSpace(in.Statement),
+		Rows:         in.Rows,
 		Description:  strings.TrimSpace(in.Description),
 		Enabled:      in.Enabled == nil || *in.Enabled,
 		Restricted:   in.Restricted,
@@ -665,6 +833,17 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 			fields["statement"] = "A virtual dataset is a query: write it."
 		}
 		write.Table, write.Schema = "", ""
+	case domain.DatasetTable:
+		write.DataSourceID, write.Table, write.Schema, write.Statement = "", "", "", ""
+		// The rows are checked against what the caller declared, not against the normalised columns:
+		// names and formats are settled further down, but the count and the kinds are already known.
+		columns := []domain.DatasetColumn{}
+		if in.Columns != nil {
+			columns = *in.Columns
+		}
+		for field, message := range checkTableRows(columns, write.Rows) {
+			fields[field] = message
+		}
 	default:
 		fields["kind"] = "A dataset is either a table or a query."
 	}
@@ -676,83 +855,9 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 	if in.Columns != nil {
 		given = *in.Columns
 	}
-	seen := make(map[string]bool, len(given))
-	columns := make([]domain.DatasetColumn, 0, len(given))
-	for position, column := range given {
-		column.Name = strings.TrimSpace(column.Name)
-		column.NativeType = strings.TrimSpace(column.NativeType)
-		column.DataType = strings.TrimSpace(column.DataType)
-		switch {
-		case !datasetNamePattern.MatchString(column.Name):
-			fields["columns"] = fmt.Sprintf("%q is not a column name.", column.Name)
-			continue
-		case seen[strings.ToLower(column.Name)]:
-			fields["columns"] = fmt.Sprintf("Two columns are both called %q.", column.Name)
-			continue
-		case !datasource.KnownType(column.DataType):
-			// Every rule downstream is written against this word, so a column without a known one
-			// is a column nothing can be asked of. Closing the list here is what keeps `other` an
-			// answer rather than a resting place for a typo.
-			fields["columns"] = fmt.Sprintf(
-				"%q has no kind. One of %s.", column.Name, strings.Join(datasource.Types(), ", "))
-			continue
-		}
-		seen[strings.ToLower(column.Name)] = true
-		// Before the time format check: a map is never a time, and its flags are not the form's to
-		// set. Checking here keeps a contradictory tick from being reported as a bad time layout.
-		if message := mapFlagConflict(column); message != "" {
-			fields["columns"] = message
-			continue
-		}
-		// The type decides when it can: a `timestamp` is a time whatever a form says, and the flag
-		// is only an opinion for the types that do not carry it — a varchar of "2026-10-21" or an
-		// int of 20261021 is a date because somebody said so.
-		// The format bag is checked for the keys the platform understands and left alone otherwise:
-		// a spec it does not know is somebody's later idea, not an error.
-		format, formatErr := readFormat(column.Format)
-		switch {
-		case formatErr != nil:
-			fields["columns"] = fmt.Sprintf("%q: the format is not a JSON object.", column.Name)
-		case isMoment(column.DataType):
-			// The type is the encoding, so nothing has to be said about how the value is written —
-			// and whatever was said before is kept rather than cleared, so switching a column to a
-			// moment and back does not lose the layout somebody had entered for it.
-			column.Temporal = true
-			// A reading is the one moment that is not self-contained: it was written by some clock,
-			// and only somebody can say which one. What is left for the format to say is that name.
-			if message := checkZone(column, format); message != "" {
-				fields["columns"] = message
-			}
-		case !column.Temporal:
-			column.Format = []byte("{}")
-		default:
-			if message := checkTimeFormat(column, format); message != "" {
-				fields["columns"] = message
-			}
-		}
-		// A form that asks an aggregate state to be a value used to be silently rewritten here.
-		// Silence is the bug: somebody ticks `aggregatable`, presses save, and the tick vanishes
-		// with no word about why. Refuse the opinion instead, so the form can say what happened.
-		if message := stateFlagConflict(column); message != "" {
-			fields["columns"] = message
-			continue
-		}
-		column = flagsThatFollow(column)
-		column.Expression = strings.TrimSpace(column.Expression)
-		labels, problem := domain.NormalizeContent(column.Labels, maxDatasetLabelRunes)
-		if problem != "" {
-			fields["columns"] = fmt.Sprintf("%q: %s", column.Name, problem)
-			continue
-		}
-		column.Labels = labels
-		description, problem := domain.NormalizeContent(column.Description, maxDatasetDescriptionRunes)
-		if problem != "" {
-			fields["columns"] = fmt.Sprintf("%q: %s", column.Name, problem)
-			continue
-		}
-		column.Description = description
-		column.Position = position
-		columns = append(columns, column)
+	columns, err := normalizeDatasetColumns(given)
+	if err != nil {
+		fields["columns"] = err.Error()
 	}
 
 	givenMeasures := []domain.DatasetMeasure{}
@@ -765,7 +870,7 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 		measure.Name = strings.TrimSpace(measure.Name)
 		measure.Expression = strings.TrimSpace(measure.Expression)
 		switch {
-		case !datasetNamePattern.MatchString(measure.Name):
+		case !dialect.PlainName(measure.Name):
 			fields["measures"] = fmt.Sprintf("%q is not a measure name.", measure.Name)
 			continue
 		case seenMeasure[strings.ToLower(measure.Name)]:
@@ -803,6 +908,208 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 		write.Measures = &measures
 	}
 	return write, nil
+}
+
+const (
+	maxDatasetColumnDepth = 64
+	maxDatasetColumnNodes = 4096
+)
+
+func hasColumnSchema(column domain.DatasetColumn) bool {
+	return column.Fields != nil || column.Element != nil || column.Key != nil || column.Value != nil
+}
+
+func normalizeDatasetColumns(given []domain.DatasetColumn) ([]domain.DatasetColumn, error) {
+	if len(given) > maxDatasetColumnNodes {
+		return nil, fmt.Errorf("Column schemas may contain at most %d nodes.", maxDatasetColumnNodes)
+	}
+	columns := make([]domain.DatasetColumn, 0, len(given))
+	seen := make(map[string]bool, len(given))
+	nodes := 0
+	for position, column := range given {
+		name := strings.TrimSpace(column.Name)
+		if seen[strings.ToLower(name)] {
+			return nil, fmt.Errorf("Two columns are both called %q.", name)
+		}
+		seen[strings.ToLower(name)] = true
+		explicit := hasColumnSchema(column) || column.DataType == "struct" || column.DataType == "map"
+		normalized, err := normalizeDatasetColumn(column, "column", name, explicit, 1, &nodes)
+		if err != nil {
+			return nil, err
+		}
+		normalized.Position = position
+		columns = append(columns, normalized)
+	}
+	return columns, nil
+}
+
+// Roles constrain local names and usage; explicit types must not restore disabled permissions.
+func normalizeDatasetColumn(column domain.DatasetColumn, role, location string,
+	explicit bool, depth int, nodes *int) (domain.DatasetColumn, error) {
+	if depth > maxDatasetColumnDepth {
+		return column, fmt.Errorf("%s: Column schemas may have at most %d levels.", location, maxDatasetColumnDepth)
+	}
+	*nodes++
+	if *nodes > maxDatasetColumnNodes {
+		return column, fmt.Errorf("%s: Column schemas may contain at most %d nodes.", location, maxDatasetColumnNodes)
+	}
+	column.Name = strings.TrimSpace(column.Name)
+	column.NativeType = strings.TrimSpace(column.NativeType)
+	column.DataType = strings.TrimSpace(column.DataType)
+	column.Expression = strings.TrimSpace(column.Expression)
+	// A null round-trips through JSON as `null`, so both shapes mean "nothing was said".
+	if noFormat(column.Format) {
+		column.Format = []byte("{}")
+	}
+	if role == "column" || role == "field" {
+		if !dialect.PlainName(column.Name) {
+			return column, fmt.Errorf("%s: %q is not a column name.", location, column.Name)
+		}
+	} else if column.Name != "" {
+		return column, fmt.Errorf("%s: %s nodes must be anonymous.", location, role)
+	}
+	if role != "column" && column.Expression != "" {
+		return column, fmt.Errorf("%s: Child nodes cannot declare Expression.", location)
+	}
+	if column.DataType != "struct" && column.DataType != "map" && !datasource.KnownType(column.DataType) {
+		return column, fmt.Errorf("%s: %q has no kind. One of %s, struct, map.",
+			location, column.Name, strings.Join(datasource.Types(), ", "))
+	}
+	if role == "key" {
+		format, err := readFormat(column.Format)
+		if err != nil {
+			return column, fmt.Errorf("%s: Key format is invalid: %w", location, err)
+		}
+		if format == nil {
+			return column, fmt.Errorf("%s: Key format must be a JSON object.", location)
+		}
+		if column.Temporal || column.Dimension || column.Filterable || column.Aggregatable || column.AllowMapKeys ||
+			len(format) > 0 || len(column.Labels) > 0 || len(column.Description) > 0 ||
+			len(column.Tags) > 0 || column.Position != 0 || hasColumnSchema(column) {
+			return column, fmt.Errorf("%s: Key nodes accept only types, not usage, permission or display declarations.", location)
+		}
+		switch column.DataType {
+		case datasource.TypeText, datasource.TypeNumber, datasource.TypeBoolean,
+			datasource.TypeDate, datasource.TypeTime, datasource.TypeDateTime, datasource.TypeInstant:
+			column.Format = []byte("{}")
+			return column, nil
+		default:
+			return column, fmt.Errorf("%s: Map Key must be a scalar type.", location)
+		}
+	}
+
+	structured := hasColumnSchema(column)
+	switch column.DataType {
+	case "struct":
+		if (column.Fields != nil && len(column.Fields) == 0) || column.Element != nil || column.Key != nil || column.Value != nil {
+			return column, fmt.Errorf("%s: Struct Fields must be nonempty or entirely unknown; structs cannot declare Element, Key or Value.", location)
+		}
+	case "array":
+		if column.Fields != nil || column.Key != nil || column.Value != nil {
+			return column, fmt.Errorf("%s: Array accepts only Element.", location)
+		}
+	case "map":
+		if column.Fields != nil || column.Element != nil || (column.Key == nil) != (column.Value == nil) {
+			return column, fmt.Errorf("%s: Map Key and Value must both be declared or both be unknown.", location)
+		}
+	default:
+		if structured {
+			return column, fmt.Errorf("%s: %s cannot declare Fields, Element, Key or Value.", location, column.DataType)
+		}
+	}
+	// Missing metadata is opaque, not a license to infer children from NativeType.
+	unknown := !structured && (column.DataType == "struct" || column.DataType == "map" ||
+		(column.DataType == "array" && (explicit || role != "column")))
+	if unknown && (column.Temporal || column.Dimension || column.Filterable || column.Aggregatable || column.AllowMapKeys) {
+		return column, fmt.Errorf("%s: Unknown container schemas cannot declare temporal, dimension, filterable, aggregatable or AllowMapKeys.", location)
+	}
+	if explicit {
+		_, legacyMap := datasource.MapShapeOf(column.DataType)
+		if column.AllowMapKeys && column.DataType != "map" && !legacyMap {
+			return column, fmt.Errorf("%s: AllowMapKeys applies only to maps.", location)
+		}
+		if column.Temporal && (column.DataType == "struct" || column.DataType == "array" || column.DataType == "map" || legacyMap) {
+			return column, fmt.Errorf("%s: Containers cannot be declared temporal.", location)
+		}
+	} else if message := mapFlagConflict(column); message != "" {
+		return column, fmt.Errorf("%s: %s", location, message)
+	}
+	if message := stateFlagConflict(column); message != "" {
+		return column, fmt.Errorf("%s: %s", location, message)
+	}
+	format, err := readFormat(column.Format)
+	if err != nil {
+		return column, fmt.Errorf("%s: the format is not a JSON object: %w", location, err)
+	}
+	if explicit && format == nil {
+		return column, fmt.Errorf("%s: format must be a JSON object.", location)
+	}
+	switch {
+	case isMoment(column.DataType):
+		if !explicit {
+			column.Temporal = true
+		}
+		if message := checkZone(column, format); message != "" {
+			return column, fmt.Errorf("%s: %s", location, message)
+		}
+	case !column.Temporal:
+		column.Format = []byte("{}")
+	default:
+		if message := checkTimeFormat(column, format); message != "" {
+			return column, fmt.Errorf("%s: %s", location, message)
+		}
+	}
+	if !explicit {
+		column = flagsThatFollow(column)
+	}
+	labels, problem := domain.NormalizeContent(column.Labels, maxDatasetLabelRunes)
+	if problem != "" {
+		return column, fmt.Errorf("%s: %s", location, problem)
+	}
+	column.Labels = labels
+	description, problem := domain.NormalizeContent(column.Description, maxDatasetDescriptionRunes)
+	if problem != "" {
+		return column, fmt.Errorf("%s: %s", location, problem)
+	}
+	column.Description = description
+
+	if column.Fields != nil {
+		if len(column.Fields) > maxDatasetColumnNodes-*nodes {
+			return column, fmt.Errorf("%s: Column schemas may contain at most %d nodes.", location, maxDatasetColumnNodes)
+		}
+		children := make([]domain.DatasetColumn, 0, len(column.Fields))
+		seen := make(map[string]bool, len(column.Fields))
+		for position, child := range column.Fields {
+			name := strings.TrimSpace(child.Name)
+			if seen[strings.ToLower(name)] {
+				return column, fmt.Errorf("%s: Two STRUCT fields are both called %q.", location, name)
+			}
+			seen[strings.ToLower(name)] = true
+			normalized, err := normalizeDatasetColumn(child, "field", location+".fields."+name, true, depth+1, nodes)
+			if err != nil {
+				return column, err
+			}
+			normalized.Position = position
+			children = append(children, normalized)
+		}
+		column.Fields = children
+	}
+	for _, child := range []struct {
+		role string
+		node **domain.DatasetColumn
+	}{
+		{"element", &column.Element}, {"key", &column.Key}, {"value", &column.Value},
+	} {
+		if *child.node == nil {
+			continue
+		}
+		normalized, err := normalizeDatasetColumn(**child.node, child.role, location+"."+child.role, true, depth+1, nodes)
+		if err != nil {
+			return column, err
+		}
+		*child.node = &normalized
+	}
+	return column, nil
 }
 
 // translateDataset is the one place store errors become answers: a slug somebody already took is
@@ -1001,6 +1308,9 @@ func stateFlagConflict(column domain.DatasetColumn) string {
 // It is a function of the column alone, which is why it is here rather than inline: the rule is the
 // interesting part, and the rules in this file are tested without a database.
 func flagsThatFollow(column domain.DatasetColumn) domain.DatasetColumn {
+	if hasColumnSchema(column) || column.DataType == "struct" || column.DataType == "map" {
+		return column
+	}
 	// A map's flags describe what a lookup releases, not the whole map: the map itself is opaque and
 	// can never be shown, grouped or compared. Its value kind decides whether `element_at` yields
 	// something that may be added up, or something that may be shown as a value.
