@@ -85,6 +85,9 @@ const OPS: Record<DashboardFilter['kind'], { value: FilterOp; key: MessageKey }[
 /** How many dashboards the column holds before its bottom asks for the next page. */
 const PAGE_SIZE = 20
 
+/** Common text sizes, offered beside the free input. */
+const TEXT_SIZES = [12, 14, 16, 18, 20, 24, 32, 40, 48]
+
 /** One column a dashboard filter may start on. */
 type FilterColumn = DatasetShape['columns'][number]
 
@@ -642,6 +645,8 @@ export function DashboardPage() {
           }
         : { title: t('dashboards.textDefaultTitle'), text: '', fill: '', color: '', size: 16, weight: 'normal', align: 'left' },
     )
+    const size = panel?.viz.textStyle?.size ?? 16
+    setTextSizeText(String(size))
     setTextEditing(panel ?? 'new')
   }
 
@@ -651,10 +656,11 @@ export function DashboardPage() {
       textEditing === 'new'
         ? { id: newID(), x: 0, y: nextRow(panels), w: 6, h: 5 }
         : textEditing
+    const size = Math.min(48, Math.max(10, Math.round(Number(textSizeText) || textForm.size)))
     const textStyle = {
       ...(textForm.fill ? { fill: textForm.fill } : {}),
       ...(textForm.color ? { color: textForm.color } : {}),
-      ...(textForm.size !== 16 ? { size: textForm.size } : {}),
+      ...(size !== 16 ? { size } : {}),
       ...(textForm.weight !== 'normal' ? { weight: textForm.weight } : {}),
       ...(textForm.align !== 'left' ? { align: textForm.align } : {}),
     }
@@ -691,6 +697,7 @@ export function DashboardPage() {
     weight: 'normal' as 'normal' | 'medium' | 'bold',
     align: 'left' as 'left' | 'center' | 'right',
   })
+  const [textSizeText, setTextSizeText] = useState('16')
   // The body as text, for editing somewhere else and pasting back. Held here rather than derived so
   // that a half-typed document survives re-renders.
   const [jsonOpen, setJsonOpen] = useState(false)
@@ -1475,15 +1482,44 @@ export function DashboardPage() {
           </div>
           <div className="wb-pair">
             <Field label={t('dashboards.textSize')}>
-              <Input
-                type="number"
-                min={10}
-                max={48}
-                value={String(textForm.size)}
-                onChange={(event) =>
-                  setTextForm((current) => ({ ...current, size: Math.min(48, Math.max(10, Number(event.target.value) || 16)) }))
-                }
-              />
+              <div className="wb-text-size">
+                <Select
+                  aria-label={t('dashboards.textSize')}
+                  value={TEXT_SIZES.includes(textForm.size) ? String(textForm.size) : ''}
+                  onChange={(event) => {
+                    if (event.target.value === '') return
+                    setTextSizeText(event.target.value)
+                    setTextForm((current) => ({ ...current, size: Number(event.target.value) }))
+                  }}
+                >
+                  <option value="">{t('dashboards.textSizeCustom')}</option>
+                  {TEXT_SIZES.map((one) => (
+                    <option key={one} value={one}>
+                      {one}
+                    </option>
+                  ))}
+                </Select>
+                <Input
+                  type="text"
+                  inputMode="numeric"
+                  aria-label={`${t('dashboards.textSize')} 10–48`}
+                  value={textSizeText}
+                  onChange={(event) => {
+                    const raw = event.target.value
+                    setTextSizeText(raw)
+                    const next = Number(raw)
+                    // Typing is not clamped in the middle: "24" is 2 then 4, not 2 then 104.
+                    if (raw !== '' && Number.isFinite(next) && next >= 10 && next <= 48) {
+                      setTextForm((current) => ({ ...current, size: Math.round(next) }))
+                    }
+                  }}
+                  onBlur={() => {
+                    const next = Math.min(48, Math.max(10, Math.round(Number(textSizeText) || 16)))
+                    setTextSizeText(String(next))
+                    setTextForm((current) => ({ ...current, size: next }))
+                  }}
+                />
+              </div>
             </Field>
             <Field label={t('dashboards.textWeight')}>
               <Select

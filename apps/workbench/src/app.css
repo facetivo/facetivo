@@ -10685,3 +10685,9 @@ body {
   background: transparent;
   cursor: pointer;
 }
+
+.wb-text-size {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr);
+  gap: 0.5rem;
+}

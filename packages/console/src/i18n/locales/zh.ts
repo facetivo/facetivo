@@ -1454,6 +1454,7 @@ export const zh: Record<MessageKey, string> = {
   'dashboards.textDefault': '在这里输入文本',
   'dashboards.textFill': '填充',
   'dashboards.textColor': '文字颜色',
+  'dashboards.textSizeCustom': '自定义',
   'dashboards.textSize': '字号',
   'dashboards.textWeight': '字重',
   'dashboards.textWeightNormal': '常规',

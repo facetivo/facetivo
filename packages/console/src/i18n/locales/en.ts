@@ -1482,6 +1482,7 @@ export const en = {
   'dashboards.textDefault': 'Type here',
   'dashboards.textFill': 'Fill',
   'dashboards.textColor': 'Text colour',
+  'dashboards.textSizeCustom': 'Custom',
   'dashboards.textSize': 'Size',
   'dashboards.textWeight': 'Weight',
   'dashboards.textWeightNormal': 'Regular',
