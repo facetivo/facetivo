@@ -5034,6 +5034,7 @@ body {
    whether or not the controls are showing: they must not move anything, and must not be laid
    over a table's header or a number. */
 .wb-chart {
+  position: relative;
   /* The card is the container the number has to fit into: in a document the preview pane can be
      a third of the window, and a metric that wraps mid-number reads as two numbers. */
   container-type: inline-size;
@@ -9474,6 +9475,12 @@ body {
   box-shadow: 0 0 0 2px rgb(var(--text-primary));
 }
 
+.wb-tone-none {
+  border: 1px dashed rgb(var(--border-heavy));
+  background: transparent;
+  box-shadow: none;
+}
+
 .wb-tone-custom {
   position: relative;
   overflow: hidden;
@@ -9673,6 +9680,31 @@ body {
   line-height: 1.25rem;
 }
 
+/* A title bar with a fill of its own carries its own ink: the name, the row count and the controls
+   all read in it, rather than half of them disappearing into the colour. */
+.wb-dashboard-card-head[data-header] .wb-dashboard-card-title {
+  color: inherit;
+}
+
+.wb-dashboard-card-head[data-header] .wb-dashboard-card-meta {
+  color: inherit;
+  opacity: 0.75;
+}
+
+.wb-dashboard-card-head[data-header] .wb-dashboard-card-act {
+  color: inherit;
+}
+
+.wb-chart-tools[data-header] .wb-chart-title {
+  color: inherit;
+}
+
+.wb-chart-tools[data-header] .wb-chart-meta {
+  color: inherit;
+  opacity: 0.75;
+}
+
+
 /* A lone figure sits in the middle of its card, the way a reader's eye arrives at it. */
 .wb-dashboard-card-body .wb-chart[data-kind='number'] {
   justify-content: center;
@@ -9719,4 +9751,48 @@ body {
   .wb-dashboard-card-meta {
     display: none;
   }
+}
+
+
+/* A right-click on a drawing offers the card as a picture. The menu floats over the page at the
+   pointer, and the confirmation sits on the card it belongs to. */
+.wb-chart-menu {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  min-width: 9.5rem;
+  flex-direction: column;
+  padding: 0.25rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.5rem;
+  background: rgb(var(--surface-popover));
+  box-shadow: 0 6px 24px rgb(0 0 0 / 14%);
+}
+
+.wb-chart-menu button {
+  padding: 0.375rem 0.5rem;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: rgb(var(--text-primary));
+  font-size: 0.8125rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-chart-menu button:hover {
+  background: rgb(var(--surface-hover));
+}
+
+.wb-chart-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 0.75rem;
+  transform: translateX(-50%);
+  padding: 0.25rem 0.625rem;
+  border-radius: 999px;
+  background: rgb(var(--text-primary));
+  color: rgb(var(--surface-primary));
+  font-size: 0.75rem;
+  pointer-events: none;
 }

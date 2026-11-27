@@ -4,6 +4,7 @@ import { CloseIcon, PencilIcon, RefreshIcon } from '@console/components/icons'
 import type { DashboardPanel } from '@console/types'
 import type { ChartChrome } from '../../chart-spec/ChartCard'
 import { pickText } from '../../chart-spec/text'
+import { headerInk } from '../../chart-spec/header'
 import { GRID, clampPlacement } from './dashboard'
 
 /**
@@ -104,6 +105,10 @@ export function DashboardGrid({
         const shown = preview && preview.id === panel.id ? preview : panel
         const title = pickText(panel.title, locale, panel.defaultLocale) ?? t('dashboards.untitledPanel')
         const chromeOf = chrome[panel.id]
+        const header = shown.viz.header
+        const headStyle = header
+          ? { background: header.fill, color: headerInk(header) }
+          : undefined
         return (
           <section
             key={panel.id}
@@ -116,6 +121,8 @@ export function DashboardGrid({
           >
             <header
               className="wb-dashboard-card-head"
+              data-header={header ? '' : undefined}
+              style={headStyle}
               onPointerDown={begin(panel, 'move')}
               onPointerMove={move}
               onPointerUp={end}

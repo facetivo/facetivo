@@ -14,6 +14,7 @@ import type {
   PanelCompare,
   PanelConditional,
   PanelFieldFormat,
+  PanelHeaderStyle,
   PanelReference,
   PanelTableStyle,
   PanelTotals,
@@ -94,6 +95,10 @@ export interface ChartViz {
   bins?: number
   /** Year on year and period on period, computed from the panel's own question. */
   compare?: PanelCompare
+  /** Write each bar's number on the bar. Absent is the picture without them. */
+  showValues?: boolean
+  /** The title bar's own colours, when the author gave it any. */
+  header?: PanelHeaderStyle
 }
 
 /** One drawn key: a column of the answer, and how it is read. */
@@ -178,6 +183,14 @@ export interface PanelFormat {
   suffix?: string
   /** `ratio` multiplies by a hundred before writing `%`; `value` writes the number as it is. */
   percentScale?: 'value' | 'ratio'
+  /** Where this column sits in its cell; a column's own choice wins over the table's. */
+  align?: 'left' | 'center' | 'right'
+  /** `plus` writes a leading + on a positive number; the default leaves it bare. */
+  sign?: 'auto' | 'plus'
+  /** What a zero reads as: the digit, a dash, or nothing. */
+  zero?: 'zero' | 'dash' | 'blank'
+  /** How a negative number is written: a minus sign, or the accounting parentheses. */
+  negative?: 'minus' | 'parentheses'
 }
 
 /** Rows written into the fence itself: the answer a call already handed over. */

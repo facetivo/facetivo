@@ -1141,6 +1141,20 @@ export interface PanelFieldFormat {
   suffix?: string
   /** `ratio` reads 0.25 as 25%; `value` (the default) prints 0.25%. */
   percentScale?: 'value' | 'ratio'
+  /** Where this column sits in its cell; a column's own choice wins over the table's. */
+  align?: 'left' | 'center' | 'right'
+  /** `plus` writes a leading + on a positive number; the default leaves it bare. */
+  sign?: 'auto' | 'plus'
+  /** What a zero reads as: the digit, a dash, or nothing. */
+  zero?: 'zero' | 'dash' | 'blank'
+  /** How a negative number is written: a minus sign, or the accounting parentheses. */
+  negative?: 'minus' | 'parentheses'
+}
+
+/** A card's title bar: the fill behind it and the ink on it. Absent is the page's own surface. */
+export interface PanelHeaderStyle {
+  fill?: string
+  text?: string
 }
 
 export type ConditionalIcon = 'up' | 'down' | 'flat' | 'warn' | 'ok'
@@ -1158,7 +1172,7 @@ export interface ConditionalIconRule {
 /** A rule that makes one column's values visible at a glance. One rule per column. */
 export interface PanelConditional {
   field: string
-  mode: 'bar' | 'scale' | 'icons'
+  mode: 'bar' | 'scale' | 'icons' | 'sign'
   tone?: PanelTone
   color?: string
   /** Scale ends. Absent is the column's own smallest and largest value. */
@@ -1169,6 +1183,13 @@ export interface PanelConditional {
   fromColor?: string
   toColor?: string
   rules?: ConditionalIconRule[]
+  /** Sign mode: what a positive and a negative value are written in. */
+  positiveTone?: PanelTone
+  positiveColor?: string
+  negativeTone?: PanelTone
+  negativeColor?: string
+  /** Sign mode: a positive value also carries a leading +. */
+  plus?: boolean
 }
 
 /** A line across a cartesian chart: a fixed value, or the average of what is drawn. */
@@ -1223,6 +1244,10 @@ export interface DashboardViz {
   /** How many bins a histogram cuts its values into. */
   bins?: number
   compare?: PanelCompare
+  /** Write each bar's number on the bar. Absent is the picture without them. */
+  showValues?: boolean
+  /** The title bar's own colours, when the author gave it any. */
+  header?: PanelHeaderStyle
 }
 
 /** What the server answers for a panel compared with earlier periods. */

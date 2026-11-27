@@ -116,6 +116,15 @@ function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (one) => `&#${one.charCodeAt(0)};`)
 }
 
+/** Black or white, whichever survives the colour it is written on. */
+function inkOn(color: string): string {
+  const parts = color.match(/\d+(?:\.\d+)?/g)
+  if (!parts || parts.length < 3) return '#ffffff'
+  const [r, g, b] = parts.slice(0, 3).map(Number)
+  const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+  return luminance > 0.55 ? '#1f2937' : '#ffffff'
+}
+
 function cartesianOption(
   {
     labels,
@@ -124,6 +133,7 @@ function cartesianOption(
     area,
     references,
     locale = 'en',
+    showValues = false,
   }: {
     labels: string[]
     series: DrawnSeries[]
@@ -131,6 +141,8 @@ function cartesianOption(
     area?: boolean
     references?: DrawnReference[]
     locale?: string
+    /** Write each bar's number on the bar, with an ink that survives the bar's colour. */
+    showValues?: boolean
   },
   palette: Palette,
 ): EChartsOption {
@@ -285,7 +297,25 @@ function cartesianOption(
       name: one.name,
       type: one.type,
       yAxisIndex: one.axis === 'right' ? 1 : 0,
-      data: one.values,
+      // A label inside a bar is written on the bar's own colour, so it takes the ink that survives
+      // it; a label above the bar sits on the page and keeps the page's ink.
+      data:
+        showValues && one.type === 'bar'
+          ? one.values.map((value) => ({
+              value,
+              label: {
+                // The label sits on the bar rather than above it: a row of labels over the bars
+                // collides with the reference lines, and on a narrow card with its neighbours.
+                position:
+                  stack && stack !== 'grouped'
+                    ? ('inside' as const)
+                    : (value ?? 0) < 0
+                      ? ('insideBottom' as const)
+                      : ('insideTop' as const),
+                color: inkOn(hue(at)),
+              },
+            }))
+          : one.values,
       ...markLine(at),
       // A gap where the answer had no number, rather than a line drawn through it as if it had one.
       connectNulls: false,
@@ -307,6 +337,24 @@ function cartesianOption(
               ? { stack: 'one', ...(stack === 'percent' ? { stackStrategy: 'all' as const } : {}) }
               : {}),
             itemStyle: { color: hue(at), opacity: 0.85, borderRadius: [2, 2, 0, 0] },
+            ...(showValues
+              ? {
+                  label: {
+                    show: true,
+                    fontSize: 9,
+                    formatter: (params: { value?: unknown }) => {
+                      const value = (params as { value?: unknown }).value
+                      if (value === null || value === undefined) return ''
+                      // The bar is a dozen characters wide at most: the compact form fits inside it,
+                      // and the tooltip still has the whole number.
+                      return axisText(Number(value), one.format, locale)
+                    },
+                  },
+                  // More bars than the card is wide is the ordinary case; the label that would sit
+                  // on another is dropped rather than drawn twice.
+                  labelLayout: { hideOverlap: true },
+                }
+              : {}),
           }),
     })),
   }
@@ -340,6 +388,8 @@ export type Drawn =
       references?: DrawnReference[]
       /** The reader's language, for every number written on the canvas. */
       locale?: string
+      /** Write each bar's number on the bar. */
+      showValues?: boolean
     }
   | { shape: 'slice'; slices: Slice[] }
   | { shape: 'funnel'; slices: Slice[] }

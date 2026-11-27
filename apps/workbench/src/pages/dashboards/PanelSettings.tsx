@@ -15,12 +15,14 @@ import type {
   PanelCompare,
   PanelConditional,
   PanelFieldFormat,
+  PanelHeaderStyle,
   PanelReference,
   PanelTableStyle,
   PanelTone,
   PanelTotals,
 } from '@console/types'
 import type { ChartKind } from '../../chart-spec/spec'
+import { HEADER_FILLS, HEADER_INKS } from '../../chart-spec/header'
 import type { Localized } from '../../chart-spec/text'
 import { displaySlots, type PanelDisplay } from './dashboard'
 
@@ -152,6 +154,40 @@ function ToneChoice({
           />
         </label>
       ) : null}
+    </span>
+  )
+}
+
+/** A row of preset colours. The first swatch is "no colour of its own", which clears the choice. */
+function PresetSwatches({
+  label,
+  colors,
+  value,
+  onChange,
+  t,
+}: {
+  label: string
+  colors: readonly string[]
+  value?: string
+  onChange: (next: string | undefined) => void
+  t: T
+}) {
+  return (
+    <span className="wb-tones" role="radiogroup" aria-label={label}>
+      {colors.map((color) => (
+        <button
+          key={color || 'default'}
+          type="button"
+          role="radio"
+          className={color ? 'wb-tone' : 'wb-tone wb-tone-none'}
+          aria-checked={(value ?? '') === color}
+          aria-label={color || t('dashboards.headerDefault')}
+          title={color || t('dashboards.headerDefault')}
+          data-on={(value ?? '') === color ? '' : undefined}
+          style={color ? { background: color } : undefined}
+          onClick={() => onChange(color || undefined)}
+        />
+      ))}
     </span>
   )
 }
@@ -300,6 +336,57 @@ function FieldRow({
                 </Field>
                 <Field label={t('dashboards.suffix')}>
                   <Input value={format?.suffix ?? ''} maxLength={8} onChange={(event) => patch({ suffix: event.target.value })} />
+                </Field>
+              </div>
+              <div className="wb-pair">
+                <Field label={t('dashboards.columnAlign')}>
+                  <Select
+                    value={format?.align ?? 'auto'}
+                    onChange={(event) =>
+                      patch({ align: event.target.value === 'auto' ? undefined : (event.target.value as PanelFieldFormat['align']) })
+                    }
+                  >
+                    <option value="auto">{t('dashboards.columnAlignAuto')}</option>
+                    <option value="left">{t('dashboards.columnAlignLeft')}</option>
+                    <option value="center">{t('dashboards.columnAlignCenter')}</option>
+                    <option value="right">{t('dashboards.columnAlignRight')}</option>
+                  </Select>
+                </Field>
+                <Field label={t('dashboards.formatSign')}>
+                  <Select
+                    value={format?.sign ?? 'auto'}
+                    onChange={(event) => patch({ sign: event.target.value === 'auto' ? undefined : 'plus' })}
+                  >
+                    <option value="auto">{t('dashboards.formatSignAuto')}</option>
+                    <option value="plus">{t('dashboards.formatSignPlus')}</option>
+                  </Select>
+                </Field>
+              </div>
+              <div className="wb-pair">
+                <Field label={t('dashboards.formatZero')}>
+                  <Select
+                    value={format?.zero ?? 'zero'}
+                    onChange={(event) =>
+                      patch({ zero: event.target.value === 'zero' ? undefined : (event.target.value as PanelFieldFormat['zero']) })
+                    }
+                  >
+                    <option value="zero">{t('dashboards.formatZeroZero')}</option>
+                    <option value="dash">{t('dashboards.formatZeroDash')}</option>
+                    <option value="blank">{t('dashboards.formatZeroBlank')}</option>
+                  </Select>
+                </Field>
+                <Field label={t('dashboards.formatNegative')}>
+                  <Select
+                    value={format?.negative ?? 'minus'}
+                    onChange={(event) =>
+                      patch({
+                        negative: event.target.value === 'minus' ? undefined : (event.target.value as PanelFieldFormat['negative']),
+                      })
+                    }
+                  >
+                    <option value="minus">{t('dashboards.formatNegativeMinus')}</option>
+                    <option value="parentheses">{t('dashboards.formatNegativeParens')}</option>
+                  </Select>
                 </Field>
               </div>
             </>
@@ -542,13 +629,16 @@ function RuleEditor({
                 ? { field: rule.field, mode, rules: rule.rules ?? defaultIconRules() }
                 : mode === 'scale'
                   ? { field: rule.field, mode, from: 'danger', to: 'success' }
-                  : { field: rule.field, mode, tone: 'accent' },
+                  : mode === 'sign'
+                    ? { field: rule.field, mode, positiveTone: 'success', negativeTone: 'danger', plus: true }
+                    : { field: rule.field, mode, tone: 'accent' },
             )
           }}
         >
           <option value="bar">{t('dashboards.modeBar')}</option>
           <option value="scale">{t('dashboards.modeScale')}</option>
           <option value="icons">{t('dashboards.modeIcons')}</option>
+          <option value="sign">{t('dashboards.modeSign')}</option>
         </Select>
         <button type="button" className="wb-icon-button" aria-label={t('dashboards.remove')} title={t('dashboards.remove')} onClick={onRemove}>
           <CloseIcon size={12} />
@@ -603,6 +693,35 @@ function RuleEditor({
               />
             </Field>
           </div>
+        </>
+      ) : null}
+      {rule.mode === 'sign' ? (
+        <>
+          <Row name={t('dashboards.signPositive')}>
+            <ToneChoice
+              label={t('dashboards.signPositive')}
+              tone={rule.positiveTone ?? 'success'}
+              color={rule.positiveColor}
+              onChange={(next) => patch({ positiveTone: next.tone, positiveColor: next.color })}
+              t={t}
+            />
+          </Row>
+          <Row name={t('dashboards.signNegative')}>
+            <ToneChoice
+              label={t('dashboards.signNegative')}
+              tone={rule.negativeTone ?? 'danger'}
+              color={rule.negativeColor}
+              onChange={(next) => patch({ negativeTone: next.tone, negativeColor: next.color })}
+              t={t}
+            />
+          </Row>
+          <Row name={t('dashboards.signPlus')}>
+            <Switch
+              on={Boolean(rule.plus)}
+              onChange={(on) => patch({ plus: on || undefined })}
+              label={t('dashboards.signPlus')}
+            />
+          </Row>
         </>
       ) : null}
       {rule.mode === 'icons' ? (
@@ -729,9 +848,49 @@ export function StyleSection({
   const totals = display.totals
   const references = display.reference ?? []
   const setReferences = (next: PanelReference[]) => onChange({ ...display, reference: next })
+  const header = display.header ?? {}
+  const setHeader = (next: Partial<PanelHeaderStyle>) => {
+    const merged = { ...header, ...next }
+    onChange({ ...display, header: merged.fill || merged.text ? merged : undefined })
+  }
 
   return (
     <>
+      <Group title={t('dashboards.sectionHeader')}>
+        <div className="wb-set-stack">
+          <Row name={t('dashboards.headerFill')}>
+            <PresetSwatches
+              label={t('dashboards.headerFill')}
+              colors={HEADER_FILLS}
+              value={header.fill}
+              onChange={(fill) => setHeader({ fill })}
+              t={t}
+            />
+          </Row>
+          <Row name={t('dashboards.headerInk')}>
+            <PresetSwatches
+              label={t('dashboards.headerInk')}
+              colors={HEADER_INKS}
+              value={header.text}
+              onChange={(text) => setHeader({ text })}
+              t={t}
+            />
+          </Row>
+        </div>
+      </Group>
+
+      {slots.values ? (
+        <Group title={t('dashboards.showValues')}>
+          <Row name={t('dashboards.showValues')}>
+            <Switch
+              on={Boolean(display.showValues)}
+              onChange={(on) => onChange({ ...display, showValues: on || undefined })}
+              label={t('dashboards.showValues')}
+            />
+          </Row>
+        </Group>
+      ) : null}
+
       {slots.table ? (
         <Group title={t('dashboards.sectionTable')}>
           <div className="wb-set-stack">
@@ -789,8 +948,8 @@ export function StyleSection({
                 value={style.align ?? 'auto'}
                 onChange={(value) => setStyle({ align: value })}
                 options={[
-                  { value: 'auto', text: t('dashboards.alignAuto') },
-                  { value: 'left', text: t('dashboards.alignLeft') },
+                  { value: 'auto', text: t('dashboards.columnAlignAuto') },
+                  { value: 'left', text: t('dashboards.columnAlignLeft') },
                 ]}
               />
             </Row>

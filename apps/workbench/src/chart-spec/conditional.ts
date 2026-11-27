@@ -18,6 +18,10 @@ export interface CellLook {
   tone?: PanelTone
   /** An author's colour, already checked to be readable. */
   color?: string
+  /** The colour the value itself is written in, when the rule colours the ink rather than the cell. */
+  ink?: string
+  /** A positive value also carries a leading +. */
+  plus?: boolean
 }
 
 /** A value as a number, or nothing. A blank is a blank, not a zero. */
@@ -70,6 +74,21 @@ export function lookColumn(values: unknown[], rule: PanelConditional | undefined
     })
   }
 
+  // A sign rule writes the value in a colour by which side of zero it is on; it changes no cell's
+  // background, so a column of prices reads as prices with their signs, not as a heat map.
+  if (rule.mode === 'sign') {
+    return numbers.map((one) => {
+      if (one === null || one === 0) return {}
+      const positive = one > 0
+      const tone = positive ? (rule.positiveTone ?? 'success') : (rule.negativeTone ?? 'danger')
+      const custom = readable(positive ? rule.positiveColor : rule.negativeColor)
+      return {
+        ink: custom ?? `rgb(var(--wb-tone-${tone}))`,
+        ...(positive && rule.plus ? { plus: true } : {}),
+      }
+    })
+  }
+
   return numbers.map((one, at) => {
     const matched = (rule.rules ?? []).find((candidate) => meets(one ?? values[at], candidate.op, candidate.value))
     if (!matched) return {}
@@ -80,6 +99,12 @@ export function lookColumn(values: unknown[], rule: PanelConditional | undefined
       ...(color ? { color } : {}),
     }
   })
+}
+
+/** The ink and the sign one value takes from a sign rule, for a figure drawn outside a table. */
+export function signLook(value: unknown, rule: PanelConditional | undefined): Pick<CellLook, 'ink' | 'plus'> {
+  if (!rule || rule.mode !== 'sign') return {}
+  return lookColumn([value], rule)[0] ?? {}
 }
 
 /** The tone an icon carries when its rule names none. */

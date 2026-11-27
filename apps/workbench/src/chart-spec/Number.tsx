@@ -14,6 +14,8 @@ export function Number({
   format,
   locale,
   changes,
+  color,
+  plus,
 }: {
   value: unknown
   caption?: string
@@ -21,12 +23,21 @@ export function Number({
   locale?: string
   /** The figure against earlier periods: one line under it, nothing else. */
   changes?: Change[]
+  /** The ink a sign rule gives this figure, when it has one. */
+  color?: string
+  /** A sign rule asks for a leading + on a positive figure. */
+  plus?: boolean
 }) {
   const { t, locale: uiLocale } = useI18n()
   const reading = locale ?? uiLocale
+  const text = figure(value, format, reading)
+  const numeric = typeof value === 'number' ? value : parseFloat(String(value))
+  const shown = plus && isFinite(numeric) && numeric > 0 && !text.trim().startsWith('+') ? `+${text}` : text
   return (
     <p className="wb-chart-number">
-      <span className="wb-chart-number-value">{figure(value, format, reading)}</span>
+      <span className="wb-chart-number-value" style={color ? { color } : undefined}>
+        {shown}
+      </span>
       {caption ? <span className="wb-chart-number-caption">{caption}</span> : null}
       {changes && changes.length > 0 ? (
         <span className="wb-chart-number-compare">

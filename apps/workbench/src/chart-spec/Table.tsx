@@ -148,7 +148,12 @@ export function Table({
     })
   }
   const blank = style.empty === 'dash' ? '—' : ''
-  const rightAligned = (column: number) => (style.align ?? 'auto') === 'auto' && numericAt[column]
+  // A column may sit where its author put it; the table's own alignment is the fallback, and a
+  // number table starts right-aligned because that is how numbers are read.
+  const ownAlign = (column: number) => formatFor(answer.columns[column], { viz, format })?.align
+  const alignOf = (column: number): 'left' | 'center' | 'right' =>
+    ownAlign(column) ?? ((style.align ?? 'auto') === 'auto' && numericAt[column] ? 'right' : 'left')
+  const rightAligned = (column: number) => alignOf(column) === 'right'
   const valueText = (value: unknown, column: number) => {
     if (value === null || value === undefined || value === '') return blank
     return figure(value, formatFor(answer.columns[column], { viz, format }), reading)
@@ -178,6 +183,7 @@ export function Table({
         scope="col"
         aria-sort={active ? (sort.descending ? 'descending' : 'ascending') : 'none'}
         data-num={rightAligned(slot.column) ? '' : undefined}
+        style={{ textAlign: alignOf(slot.column) }}
       >
         <button
           type="button"
@@ -235,7 +241,7 @@ export function Table({
                     <Cell
                       key={at}
                       look={looks[slot.column][row]}
-                      right={Boolean(rightAligned(slot.column))}
+                      align={alignOf(slot.column)}
                       text={valueText(value, slot.column)}
                       t={t}
                       scale={scales[slot.column]}
@@ -271,7 +277,11 @@ export function Table({
                       ? value.toLocaleString(reading)
                       : valueText(value, slot.column)
                   return (
-                    <td key={at} data-num={rightAligned(slot.column) ? '' : undefined}>
+                    <td
+                      key={at}
+                      data-num={rightAligned(slot.column) ? '' : undefined}
+                      style={{ textAlign: alignOf(slot.column) }}
+                    >
                       {text}
                     </td>
                   )
@@ -329,28 +339,33 @@ export function scaleVars(rule?: {
 /** One cell, dressed by its column's rule: a bar behind it, a shade under it, an icon beside it. */
 export function Cell({
   look,
-  right,
+  align,
   text,
   t,
   scale,
 }: {
   look?: CellLook
-  right: boolean
+  align?: 'left' | 'center' | 'right'
   text: ReactNode
   t: (key: MessageKey) => string
   /** The scale's two ends, when the column has a colour scale. */
   scale?: CSSProperties
 }) {
-  const cellStyle: CSSProperties = { ...scale }
+  const cellStyle: CSSProperties = { ...scale, ...(align ? { textAlign: align } : {}) }
+  if (look?.ink) cellStyle.color = look.ink
   if (look?.scale !== undefined) {
     // Mixed toward transparent so the number on top keeps its contrast on either page.
     cellStyle.background = `color-mix(in srgb, color-mix(in srgb, var(--wb-scale-high) ${Math.round(
       look.scale * 100,
     )}%, var(--wb-scale-low)) 26%, transparent)`
   }
+  // A leading + is the rule's statement about a positive value; the number already carries one
+  // when its format asks for it, and two would be a typo.
+  const shown =
+    look?.plus && typeof text === 'string' && !text.trim().startsWith('+') ? `+${text}` : text
   return (
     <td
-      data-num={right ? '' : undefined}
+      data-num={align === 'right' ? '' : undefined}
       className={look?.bar !== undefined ? 'wb-cell-barred' : undefined}
       style={cellStyle}
     >
@@ -369,7 +384,7 @@ export function Cell({
         {look?.icon ? (
           <ConditionIcon icon={look.icon} color={look.color ?? toneColor(look.tone)} t={t} />
         ) : null}
-        {text}
+        {shown}
       </span>
     </td>
   )

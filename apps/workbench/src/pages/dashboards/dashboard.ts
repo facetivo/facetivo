@@ -12,6 +12,7 @@ import type {
   PanelConditional,
   PanelFieldFormat,
   PanelFilter,
+  PanelHeaderStyle,
   PanelReference,
   PanelTableStyle,
   PanelTotals,
@@ -491,6 +492,8 @@ export interface PanelDisplay {
   totals?: PanelTotals
   bins?: number
   compare?: PanelCompare
+  showValues?: boolean
+  header?: PanelHeaderStyle
 }
 
 /** Which display settings a kind reads. A setting a kind cannot draw is not saved on it. */
@@ -501,25 +504,29 @@ export function displaySlots(kind: ChartKind): {
   reference: boolean
   bins: boolean
   compare: boolean
+  values: boolean
 } {
   const grid = kind === 'table' || kind === 'pivot'
   const cartesian = kind === 'line' || kind === 'bar' || kind === 'area' || kind === 'scatter'
   return {
     table: grid,
-    conditional: grid,
+    // A figure reads a sign as well as a table does: green for a rise, red for a fall.
+    conditional: grid || kind === 'number',
     totals: grid,
     reference: cartesian,
     bins: kind === 'histogram',
+    // A bar writes its number on the bar; a line's labels would be a second line of points.
+    values: kind === 'bar',
     // A comparison is shown where a number is read as a number: a figure, a table, a pivot, and the
     // tooltip of a line or a bar.
     compare: grid || kind === 'number' || kind === 'line' || kind === 'bar' || kind === 'area',
   }
 }
 
-/** Whether a kind has anything to dress: a tab with nothing under it is greyed, not opened empty. */
-export function hasStyle(kind: ChartKind): boolean {
-  const slots = displaySlots(kind)
-  return slots.table || slots.conditional || slots.totals || slots.reference || slots.bins
+/** Every kind can dress its title bar, so every kind has a Style tab; the group below it is what
+ *  a kind may not have. */
+export function hasStyle(_kind: ChartKind): boolean {
+  return true
 }
 
 /** The display settings a kind keeps, with everything it cannot draw left out. */
@@ -534,6 +541,8 @@ export function displayFor(kind: ChartKind, display: PanelDisplay): PanelDisplay
   if (slots.reference && display.reference && display.reference.length > 0) out.reference = display.reference
   if (slots.totals && display.totals) out.totals = display.totals
   if (slots.bins && display.bins) out.bins = display.bins
+  if (slots.values && display.showValues) out.showValues = true
+  if (display.header && (display.header.fill || display.header.text)) out.header = display.header
   if (slots.compare && display.compare && display.compare.timeField && display.compare.kinds.length > 0) {
     out.compare = display.compare
   }
@@ -549,6 +558,8 @@ function displayOf(viz: DashboardPanel['viz']): PanelDisplay {
   if (viz.totals) display.totals = viz.totals
   if (viz.bins) display.bins = viz.bins
   if (viz.compare) display.compare = viz.compare
+  if (viz.showValues) display.showValues = true
+  if (viz.header) display.header = viz.header
   return display
 }
 

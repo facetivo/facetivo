@@ -12,7 +12,8 @@ import { Cell, ChangeText, KIND_TEXT, scaleVars, Table, TOTALS_TEXT } from './Ta
 import type { ChartPanel, ChartViz } from './spec'
 import { binsOf, type Drawn, type DrawnReference, type DrawnSeries, type Slice, type TreeNode } from './option'
 import { fieldLabelsOf, pickLanguage, pickText, type Localized } from './text'
-import { lookColumn, ruleFor } from './conditional'
+import { lookColumn, ruleFor, signLook } from './conditional'
+import { headerInk } from './header'
 import { changesAt, compareActive, comparedColumns, compareRequest, pointsScale, type Change } from './compare'
 
 // The charting library arrives with the first chart and not before. A conversation is mostly
@@ -68,6 +69,99 @@ export default function ChartCard({
   // The statement is folded away by default: a picture is read at a glance, and the SQL is what
   // somebody opens when the picture and the numbers disagree.
   const [sqlOpen, setSqlOpen] = useState(false)
+  // A right-click on a drawing offers the picture itself: the card is copied as the image a reader
+  // would paste into a document, with its title bar rather than a bare canvas.
+  const figureRef = useRef<HTMLElement>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  const [note, setNote] = useState('')
+
+  useEffect(() => {
+    if (!menu) return
+    const close = () => setMenu(null)
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenu(null)
+    }
+    document.addEventListener('pointerdown', close)
+    document.addEventListener('keydown', escape)
+    window.addEventListener('scroll', close, true)
+    return () => {
+      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('keydown', escape)
+      window.removeEventListener('scroll', close, true)
+    }
+  }, [menu])
+
+  const copyPicture = async (download: boolean) => {
+    setMenu(null)
+    const figure = figureRef.current
+    const canvas = figure?.querySelector('canvas')
+    if (!figure || !canvas) return
+    const card = figure.closest('.wb-dashboard-card') as HTMLElement | null
+    const head = card?.querySelector('.wb-dashboard-card-head') as HTMLElement | null
+    const tools = figure.querySelector('.wb-chart-tools') as HTMLElement | null
+    const bar = head ?? tools
+    const titleEl =
+      head?.querySelector('.wb-dashboard-card-title') ?? tools?.querySelector('.wb-chart-title')
+    const title = titleEl?.textContent?.trim() ?? ''
+    const surface = getComputedStyle(card ?? figure).backgroundColor
+    const page = surface === 'rgba(0, 0, 0, 0)' ? '#ffffff' : surface
+    const width = Math.ceil(figure.getBoundingClientRect().width)
+    const chartHeight = Math.ceil(canvas.getBoundingClientRect().height)
+    const headHeight = bar ? Math.ceil(bar.getBoundingClientRect().height) : 0
+    const scale = 2
+    const out = document.createElement('canvas')
+    out.width = Math.max(1, width * scale)
+    out.height = Math.max(1, (headHeight + chartHeight) * scale)
+    const ctx = out.getContext('2d')
+    if (!ctx) return
+    ctx.scale(scale, scale)
+    ctx.fillStyle = page
+    ctx.fillRect(0, 0, width, headHeight + chartHeight)
+    if (bar && headHeight > 0) {
+      const barStyle = getComputedStyle(bar)
+      const fill = barStyle.backgroundColor
+      ctx.fillStyle = fill === 'rgba(0, 0, 0, 0)' ? page : fill
+      ctx.fillRect(0, 0, width, headHeight)
+      ctx.strokeStyle = barStyle.borderBottomColor
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      ctx.moveTo(0, headHeight - 0.5)
+      ctx.lineTo(width, headHeight - 0.5)
+      ctx.stroke()
+      if (title) {
+        ctx.fillStyle = barStyle.color
+        ctx.font = '600 13px system-ui, -apple-system, "Segoe UI", sans-serif'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(title, 12, headHeight / 2)
+      }
+    }
+    ctx.drawImage(canvas, 0, headHeight, width, chartHeight)
+    const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, 'image/png'))
+    if (!blob) return
+    const name = `${title || t('workbench.chartTitleFallback')}.png`
+    const save = () => {
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = name
+      link.click()
+      URL.revokeObjectURL(url)
+    }
+    try {
+      if (!download && navigator.clipboard && typeof ClipboardItem !== 'undefined') {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+        setNote(t('workbench.chartCopied'))
+      } else {
+        save()
+        setNote(t('workbench.chartDownloaded'))
+      }
+    } catch {
+      save()
+      setNote(t('workbench.chartCopyFailed'))
+    }
+    window.setTimeout(() => setNote(''), 2200)
+  }
+
   // The panel's own title, in the reader's language: a fence written once reads the same everywhere,
   // one written per language says what this reader calls it.
   const title = pickText(panel.title, locale, panel.defaultLocale)
@@ -220,7 +314,13 @@ export default function ChartCard({
 
   return (
     <figure
+      ref={figureRef}
       className="wb-chart"
+      onContextMenu={(event) => {
+        if (!figureRef.current?.querySelector('canvas')) return
+        event.preventDefault()
+        setMenu({ x: event.clientX, y: event.clientY })
+      }}
       // Only a panel in a row has a share; one on its own line takes the line.
       style={panel.span ? ({ '--wb-span': panel.span } as CSSProperties) : undefined}
       data-kind={panel.viz.kind}
@@ -230,7 +330,15 @@ export default function ChartCard({
       data-tools={refreshing || failed ? '' : undefined}
     >
       {bare ? null : (
-      <div className="wb-chart-tools">
+      <div
+        className="wb-chart-tools"
+        data-header={panel.viz.header ? '' : undefined}
+        style={
+          panel.viz.header
+            ? { background: panel.viz.header.fill, color: headerInk(panel.viz.header) }
+            : undefined
+        }
+      >
         {/* A panel is named here; a reply is named by the sentence above it, so this is empty
             there and the strip is just the room the controls need. */}
         {title ? <span className="wb-chart-title">{title}</span> : null}
@@ -313,6 +421,22 @@ export default function ChartCard({
           {t('workbench.chartTruncated', { shown: drawn.rows.length })}
         </p>
       ) : null}
+      {note ? <div className="wb-chart-toast">{note}</div> : null}
+      {menu ? (
+        <div
+          className="wb-chart-menu"
+          style={{ left: menu.x, top: menu.y }}
+          onPointerDown={(event) => event.stopPropagation()}
+          role="menu"
+        >
+          <button type="button" role="menuitem" onClick={() => void copyPicture(false)}>
+            {t('workbench.chartCopyImage')}
+          </button>
+          <button type="button" role="menuitem" onClick={() => void copyPicture(true)}>
+            {t('workbench.chartDownloadImage')}
+          </button>
+        </div>
+      ) : null}
     </figure>
   )
 }
@@ -389,6 +513,7 @@ function Body({
     // gets rather than a figure that hides the rest of the answer.
     if (answer.columns.length === 1 && answer.rows.length === 1) {
       const comparing = compare && compareActive(panel.viz.compare) ? panel.viz.compare : undefined
+      const sign = signLook(answer.rows[0][0], ruleFor(panel.viz.conditional, answer.columns[0]))
       return (
         <NumberView
           value={answer.rows[0][0]}
@@ -397,6 +522,8 @@ function Body({
           caption={captionless ? undefined : headers[0]}
           format={formatFor(answer.columns[0], panel)}
           locale={locale}
+          color={sign.ink}
+          plus={sign.plus}
           changes={
             comparing
               ? changesAt(compare!, comparing, 0, 0, pointsScale(formatFor(answer.columns[0], panel)))
@@ -758,12 +885,14 @@ function read(
         labels: categories,
         stack: viz.stack ?? 'grouped',
         area: viz.kind === 'area',
+        showValues: Boolean(viz.showValues),
         series: groups.map((group) => ({
           name: group,
           // The pivot decides how many series; the panel decides what shape they are.
           type: viz.kind === 'line' || viz.kind === 'area' ? 'line' : 'bar',
           axis: 'left',
           values: categories.map((category) => cells.get(`${category}\u0000${group}`) ?? null),
+          format: formatFor(numbers[0].key, panel),
         })),
       },
     }
@@ -801,6 +930,7 @@ function read(
       area: viz.kind === 'area',
       references: referencesOf(viz, series, locale),
       locale,
+      showValues: Boolean(viz.showValues),
     },
   }
 }
@@ -961,8 +1091,15 @@ function Pivot({
     if (!comparing.metrics.some((one) => one.key === drawn.keys[mi])) return []
     return changesAt(compare, comparing, source, column, pointsScale(formatFor(drawn.keys[mi], panel)))
   }
-  const write = (value: number | null, mi: number) =>
-    value === null ? blank : figure(value, formatFor(drawn.keys[mi], panel), locale)
+  const write = (value: number | null, mi: number) => {
+    if (value === null) return blank
+    const text = figure(value, formatFor(drawn.keys[mi], panel), locale)
+    const rule = ruleFor(panel.viz.conditional, drawn.keys[mi])
+    return rule?.plus && value > 0 && !text.trim().startsWith('+') ? `+${text}` : text
+  }
+  // A measure's column is placed where its own format asks, falling back to the grid's alignment.
+  const alignOf = (mi: number): 'left' | 'center' | 'right' =>
+    formatFor(drawn.keys[mi], panel)?.align ?? ((style.align ?? 'auto') === 'auto' ? 'right' : 'left')
 
   return (
     <div className="wb-chart-scroll">
@@ -979,7 +1116,7 @@ function Pivot({
             <tr>
               <th />
               {drawn.measures.map((measure, mi) => (
-                <th key={drawn.keys[mi]} colSpan={width}>
+                <th key={drawn.keys[mi]} colSpan={width} style={{ textAlign: alignOf(mi) }}>
                   {measure}
                 </th>
               ))}
@@ -988,7 +1125,11 @@ function Pivot({
           <tr>
             <th />
             {drawn.measures.flatMap((_, mi) =>
-              drawn.columns.map((column) => <th key={`${mi}-${column}`}>{column}</th>),
+              drawn.columns.map((column) => (
+                <th key={`${mi}-${column}`} style={{ textAlign: alignOf(mi) }}>
+                  {column}
+                </th>
+              )),
             )}
           </tr>
         </thead>
@@ -1004,7 +1145,7 @@ function Pivot({
                     <Cell
                       key={`${mi}-${column}`}
                       look={looks[mi][ri * width + ci]}
-                      right={(style.align ?? 'auto') === 'auto'}
+                      align={alignOf(mi)}
                       scale={scales[mi]}
                       t={t}
                       text={
@@ -1037,7 +1178,7 @@ function Pivot({
                 drawn.columns.map((column, ci) => {
                   const value = totalOf(ci, mi)
                   return (
-                    <td key={`${mi}-${column}`}>
+                    <td key={`${mi}-${column}`} style={{ textAlign: alignOf(mi) }}>
                       {value === null
                         ? ''
                         : totals.fn === 'count'

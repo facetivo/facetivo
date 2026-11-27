@@ -316,5 +316,41 @@ export function runDisplayTests(): number {
     check(form.measures.length === 1 && form.measures[0] === 'sum:amount', `measures ${JSON.stringify(form.measures)}`)
   })
 
+  test('a column writes zero, plus and parentheses the way it was told', () => {
+    check(figure(0, { zero: 'dash' }) === '—', 'a zero as a dash')
+    check(figure(0, { zero: 'blank' }) === '', 'a zero as blank')
+    check(figure(1234, { sign: 'plus' }, 'en') === '+1,234', `a plus ${figure(1234, { sign: 'plus' }, 'en')}`)
+    check(figure(-1234, { negative: 'parentheses' }, 'en') === '(1,234)', 'accounting parentheses')
+    check(figure(-1234, { negative: 'minus' }, 'en') === '-1,234', 'the ordinary minus')
+    check(figure(1234, { unit: 'currency', currency: 'USD', sign: 'plus' }, 'en').startsWith('+$'), 'a plus leads the unit')
+  })
+
+  test('a sign rule colours a value by which side of zero it is on', () => {
+    const rule = { field: 'delta', mode: 'sign' as const, positiveTone: 'success' as const, negativeTone: 'danger' as const, plus: true }
+    const looks = lookColumn([2, -2, 0, null], rule)
+    check(looks[0].plus === true && looks[0].ink?.includes('success'), `positive ${JSON.stringify(looks[0])}`)
+    check(looks[1].ink?.includes('danger') && !looks[1].plus, 'negative')
+    check(!looks[2].ink && !looks[2].plus, 'zero is neither side')
+    check(!looks[3].ink && !looks[3].plus, 'a blank is neither side')
+  })
+
+  test('a column keeps its own alignment, and a bar keeps its value labels', () => {
+    const form = emptyForm('orders')
+    form.kind = 'bar'
+    form.rows = ['region']
+    form.measures = ['sum:amount']
+    form.display = {
+      fields: { sum_amount: { align: 'center' } },
+      showValues: true,
+      header: { fill: '#e0e7ff' },
+    }
+    const viz = drawingOf(form)
+    check(viz.showValues === true, 'the labels are saved')
+    check(viz.header?.fill === '#e0e7ff', 'the title fill is saved')
+    check(viz.fields?.sum_amount?.align === 'center', 'the column alignment is saved')
+    check(formatFor('sum_amount', { viz })?.align === 'center', 'and read back')
+    check(formatFor('other', { viz }) === undefined, 'an unconfigured column inherits nothing of its own')
+  })
+
   return count
 }
