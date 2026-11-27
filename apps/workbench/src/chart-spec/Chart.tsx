@@ -104,6 +104,8 @@ export default function Chart({
   // board's — is a reason to draw again.
   useEffect(() => {
     chart.current?.setOption(chartOption(drawn, chartPalette(host.current)), { notMerge: true })
+    // The export waits for this: a canvas that exists is not yet a canvas that has been drawn.
+    host.current?.setAttribute('data-drawn', '')
   }, [drawn, choice, palette])
 
   return <div className="wb-chart-canvas" ref={host} />

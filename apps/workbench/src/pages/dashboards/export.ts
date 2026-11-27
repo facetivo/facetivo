@@ -23,40 +23,22 @@ export async function captureBoard(element: HTMLElement): Promise<HTMLCanvasElem
   const width = Math.ceil(element.scrollWidth || element.getBoundingClientRect().width)
   const height = Math.ceil(element.scrollHeight || element.getBoundingClientRect().height)
   if (width < 1 || height < 1) return null
+  // A foreignObject cannot be trusted to decode pictures inside it before the outer SVG loads, so
+  // canvases are hidden in the DOM layer and painted directly onto the result afterwards.
+  const canvases = [...element.querySelectorAll('canvas')].map((canvas) => ({
+    canvas,
+    rect: canvas.getBoundingClientRect(),
+  }))
   const clone = element.cloneNode(true) as HTMLElement
-  const originals = [...element.querySelectorAll('canvas')]
   // Styles are walked before anything is removed: the two trees must still have the same children.
   await inlineStyles(element, clone)
   clone.querySelectorAll(HIDDEN).forEach((one) => one.remove())
-  const copies = [...clone.querySelectorAll('canvas')]
+  clone.querySelectorAll('canvas').forEach((one) => {
+    one.style.visibility = 'hidden'
+  })
   clone.style.width = `${width}px`
   clone.style.height = `${height}px`
   clone.style.overflow = 'hidden'
-
-  // A canvas has no children in the serialized tree: it is replaced by the picture it holds.
-  const pictures: HTMLImageElement[] = []
-  copies.forEach((copy, at) => {
-    const source = originals[at]
-    if (!source || source.width === 0 || source.height === 0) return
-    const picture = new Image()
-    picture.src = source.toDataURL('image/png')
-    picture.alt = ''
-    picture.setAttribute('style', copy.getAttribute('style') ?? '')
-    picture.width = source.width
-    picture.height = source.height
-    pictures.push(picture)
-    copy.replaceWith(picture)
-  })
-  await Promise.all(
-    pictures.map((one) =>
-      one.decode
-        ? one.decode().catch(() => undefined)
-        : new Promise<void>((resolve) => {
-            one.onload = () => resolve()
-            one.onerror = () => resolve()
-          }),
-    ),
-  )
 
   const markup = new XMLSerializer().serializeToString(clone)
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml">${markup}</div></foreignObject></svg>`
@@ -78,10 +60,40 @@ export async function captureBoard(element: HTMLElement): Promise<HTMLCanvasElem
   out.height = Math.max(1, Math.round(height * scale))
   const ctx = out.getContext('2d')
   if (!ctx) return null
+  ctx.scale(scale, scale)
   const page = getComputedStyle(element).backgroundColor
   ctx.fillStyle = page === 'rgba(0, 0, 0, 0)' ? '#ffffff' : page
-  ctx.fillRect(0, 0, out.width, out.height)
-  ctx.drawImage(image, 0, 0, out.width, out.height)
+  ctx.fillRect(0, 0, width, height)
+  ctx.drawImage(image, 0, 0, width, height)
+  // The charts over the DOM layer, at the place they occupy in the board's own scroll content.
+  const origin = element.getBoundingClientRect()
+  const offsetX = element.scrollLeft
+  const offsetY = element.scrollTop
+  for (const { canvas, rect } of canvases) {
+    if (rect.width < 1 || rect.height < 1 || canvas.width < 1 || canvas.height < 1) continue
+    // A canvas can be taller than the card that clips it; without the same clip its axis labels
+    // would be painted over the card below it.
+    const card = canvas.closest('.wb-dashboard-card')?.getBoundingClientRect()
+    ctx.save()
+    if (card) {
+      ctx.beginPath()
+      ctx.rect(
+        card.left - origin.left + offsetX,
+        card.top - origin.top + offsetY,
+        card.width,
+        card.height,
+      )
+      ctx.clip()
+    }
+    ctx.drawImage(
+      canvas,
+      rect.left - origin.left + offsetX,
+      rect.top - origin.top + offsetY,
+      rect.width,
+      rect.height,
+    )
+    ctx.restore()
+  }
   return out
 }
 

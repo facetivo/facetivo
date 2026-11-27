@@ -292,7 +292,7 @@ export function DashboardPage() {
       const drawDeadline = Date.now() + 5_000
       while (
         Date.now() < drawDeadline &&
-        [...document.querySelectorAll('.wb-chart-canvas')].some((host) => !host.querySelector('canvas'))
+        [...document.querySelectorAll('.wb-chart-canvas')].some((host) => !host.querySelector('canvas') || !host.hasAttribute('data-drawn'))
       ) {
         await new Promise((resolve) => setTimeout(resolve, 80))
       }
