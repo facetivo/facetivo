@@ -97,9 +97,6 @@ function readPanelClipboard(): DashboardPanel | null {
   }
 }
 
-/** Common text sizes, offered beside the free input. */
-const TEXT_SIZES = [12, 14, 16, 18, 20, 24, 32, 40, 48]
-
 /** One column a dashboard filter may start on. */
 type FilterColumn = DatasetShape['columns'][number]
 
@@ -1537,44 +1534,26 @@ export function DashboardPage() {
           </div>
           <div className="wb-pair">
             <Field label={t('dashboards.textSize')}>
-              <div className="wb-text-size">
-                <Select
-                  aria-label={t('dashboards.textSize')}
-                  value={TEXT_SIZES.includes(textForm.size) ? String(textForm.size) : ''}
-                  onChange={(event) => {
-                    if (event.target.value === '') return
-                    setTextSizeText(event.target.value)
-                    setTextForm((current) => ({ ...current, size: Number(event.target.value) }))
-                  }}
-                >
-                  <option value="">{t('dashboards.textSizeCustom')}</option>
-                  {TEXT_SIZES.map((one) => (
-                    <option key={one} value={one}>
-                      {one}
-                    </option>
-                  ))}
-                </Select>
-                <Input
-                  type="text"
-                  inputMode="numeric"
-                  aria-label={`${t('dashboards.textSize')} 10–48`}
-                  value={textSizeText}
-                  onChange={(event) => {
-                    const raw = event.target.value
-                    setTextSizeText(raw)
-                    const next = Number(raw)
-                    // Typing is not clamped in the middle: "24" is 2 then 4, not 2 then 104.
-                    if (raw !== '' && Number.isFinite(next) && next >= 10 && next <= 48) {
-                      setTextForm((current) => ({ ...current, size: Math.round(next) }))
-                    }
-                  }}
-                  onBlur={() => {
-                    const next = Math.min(48, Math.max(10, Math.round(Number(textSizeText) || 16)))
-                    setTextSizeText(String(next))
-                    setTextForm((current) => ({ ...current, size: next }))
-                  }}
-                />
-              </div>
+              <Input
+                type="text"
+                inputMode="numeric"
+                aria-label={`${t('dashboards.textSize')} 10–48`}
+                value={textSizeText}
+                onChange={(event) => {
+                  const raw = event.target.value
+                  setTextSizeText(raw)
+                  const next = Number(raw)
+                  // Typing is not clamped in the middle: "24" is 2 then 4, not 2 then 104.
+                  if (raw !== '' && Number.isFinite(next) && next >= 10 && next <= 48) {
+                    setTextForm((current) => ({ ...current, size: Math.round(next) }))
+                  }
+                }}
+                onBlur={() => {
+                  const next = Math.min(48, Math.max(10, Math.round(Number(textSizeText) || 16)))
+                  setTextSizeText(String(next))
+                  setTextForm((current) => ({ ...current, size: next }))
+                }}
+              />
             </Field>
             <Field label={t('dashboards.textWeight')}>
               <Select
