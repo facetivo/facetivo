@@ -1,5 +1,6 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useI18n } from '@console/i18n'
+import { Menu } from '@console/components/ui'
 import { CloseIcon, CopyIcon, DownloadIcon, PencilIcon, RefreshIcon } from '@console/components/icons'
 import type { DashboardPanel } from '@console/types'
 import type { ChartChrome } from '../../chart-spec/ChartCard'
@@ -32,6 +33,7 @@ export function DashboardGrid({
   onOpen,
   onRemove,
   onDuplicate,
+  onCopy,
   renderPanel,
 }: {
   panels: DashboardPanel[]
@@ -41,6 +43,7 @@ export function DashboardGrid({
   onOpen: (panel: DashboardPanel) => void
   onRemove: (panel: DashboardPanel) => void
   onDuplicate: (panel: DashboardPanel) => void
+  onCopy: (panel: DashboardPanel) => void
   /**
    * The body, and a way for it to hand back what it knows: how many rows, how long it took, and
    * what to do about it. Those belong in the header, which is this component's row.
@@ -211,15 +214,24 @@ export function DashboardGrid({
                   </button>
                 ) : null}
                 {editable ? (
-                  <button
-                    type="button"
-                    className="wb-dashboard-card-act"
-                    aria-label={t('dashboards.duplicatePanel')}
-                    title={t('dashboards.duplicatePanel')}
-                    onClick={() => onDuplicate(panel)}
-                  >
-                    <CopyIcon size={13} />
-                  </button>
+                  <Menu
+                    label={t('dashboards.copyPanel')}
+                    panelWidth={200}
+                    trigger={
+                      <button
+                        type="button"
+                        className="wb-dashboard-card-act"
+                        aria-label={t('dashboards.copyPanel')}
+                        title={t('dashboards.copyPanel')}
+                      >
+                        <CopyIcon size={13} />
+                      </button>
+                    }
+                    items={[
+                      { label: t('dashboards.duplicatePanelHere'), onSelect: () => onDuplicate(panel) },
+                      { label: t('dashboards.copyPanelToClipboard'), onSelect: () => onCopy(panel) },
+                    ]}
+                  />
                 ) : null}
                 {editable ? (
                   <button

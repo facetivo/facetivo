@@ -325,10 +325,9 @@ export function DashboardPage() {
     }
   }
 
-  // Copying a panel makes a duplicate here and leaves the definition in this browser, so another
-  // board can paste it without a dataset being asked again.
-  const copyPanel = (panel: DashboardPanel) => {
-    if (!draft || draft.panels.length >= 60) return
+  // Copying a panel has two meanings, and the author picks one: a duplicate here, or a definition
+  // kept in this browser for another board to paste.
+  const storePanel = (panel: DashboardPanel) => {
     const source = JSON.parse(JSON.stringify(panel)) as DashboardPanel
     setPanelClipboard(source)
     try {
@@ -336,6 +335,11 @@ export function DashboardPage() {
     } catch {
       /* The in-memory clipboard still works when storage is unavailable. */
     }
+  }
+
+  const copyPanel = (panel: DashboardPanel) => {
+    if (!draft || draft.panels.length >= 60) return
+    storePanel(panel)
     press('panel.copy')
     const suffix = t('dashboards.panelCopySuffix')
     const title =
@@ -345,12 +349,17 @@ export function DashboardPage() {
           ? `${panel.title} ${suffix}`
           : Object.fromEntries(Object.entries(panel.title).map(([language, text]) => [language, `${text} ${suffix}`]))
     const duplicate: DashboardPanel = {
-      ...source,
+      ...(JSON.parse(JSON.stringify(panel)) as DashboardPanel),
       id: newID(),
       y: nextRow(draft.panels),
       ...(title ? { title } : {}),
     }
     commit({ ...draft, panels: [...draft.panels, duplicate] })
+  }
+
+  const copyPanelToClipboard = (panel: DashboardPanel) => {
+    storePanel(panel)
+    press('panel.copy')
   }
 
   const pastePanel = () => {
@@ -1436,6 +1445,7 @@ export function DashboardPage() {
               onOpen={openPanel}
               onRemove={drop}
               onDuplicate={copyPanel}
+              onCopy={copyPanelToClipboard}
               renderPanel={(panel, report) => (
                 <ChartCard
                   panel={asChartPanel(panel)}
