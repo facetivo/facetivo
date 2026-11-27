@@ -1543,6 +1543,12 @@ export const zh: Record<MessageKey, string> = {
   'dashboards.later': '稍后',
 
   'dashboards.more': '更多操作',
+  'dashboards.export': '导出',
+  'dashboards.exportImage': '导出图片',
+  'dashboards.exportPdf': '导出 PDF',
+  'dashboards.exportHtml': '导出 HTML',
+  'dashboards.exporting': '导出中…',
+  'dashboards.exportFailed': '导出失败',
   'dashboards.menuSettings': '设置',
   'dashboards.menuDelete': '删除',
   'dashboards.untitled': '未命名看板',

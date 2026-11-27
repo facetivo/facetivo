@@ -440,7 +440,7 @@ export default function ChartCard({
         <pre className="wb-chart-sql">{drawn?.sql ?? panel.sql ?? ''}</pre>
       </Modal>
       {unavailable ? <p className="wb-chart-note">{t('workbench.chartUnavailable')}</p> : null}
-      {reading ? <p className="wb-chart-note">{t('workbench.chartReading')}</p> : null}
+      {reading ? <p className="wb-chart-note" data-reading>{t('workbench.chartReading')}</p> : null}
       {failed ? <p className="wb-chart-note wb-chart-bad">{reason(failure)}</p> : null}
       {drawn ? (
         <Body
@@ -486,9 +486,6 @@ async function domPicture(element: HTMLElement): Promise<HTMLCanvasElement | nul
   const rect = element.getBoundingClientRect()
   if (rect.width < 1 || rect.height < 1) return null
   const clone = element.cloneNode(true) as HTMLElement
-  clone
-    .querySelectorAll('.wb-dashboard-card-tools, .wb-dashboard-card-grip, .wb-chart-menu, .wb-chart-toast, .wb-chart-refresh, .wb-chart-sql-toggle, .wb-chart-icon-button')
-    .forEach((one) => one.remove())
   const pairs: [Element, HTMLElement][] = [[element, clone]]
   while (pairs.length > 0) {
     const [source, target] = pairs.pop() as [Element, HTMLElement]
@@ -511,6 +508,9 @@ async function domPicture(element: HTMLElement): Promise<HTMLCanvasElement | nul
       if (from && to) pairs.push([from, to as HTMLElement])
     }
   }
+  clone
+    .querySelectorAll('.wb-dashboard-card-tools, .wb-dashboard-card-grip, .wb-chart-menu, .wb-chart-toast, .wb-chart-refresh, .wb-chart-sql-toggle, .wb-chart-icon-button')
+    .forEach((one) => one.remove())
   const scrollers = [...element.querySelectorAll<HTMLElement>('.wb-chart-scroll')]
   const extraWidth = Math.min(1600, Math.max(0, ...scrollers.map((one) => one.scrollWidth - one.clientWidth)))
   const extraHeight = Math.min(1600, Math.max(0, ...scrollers.map((one) => one.scrollHeight - one.clientHeight)))

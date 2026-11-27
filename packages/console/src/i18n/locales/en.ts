@@ -1575,6 +1575,12 @@ export const en = {
   'dashboards.later': 'Not now',
 
   'dashboards.more': 'More',
+  'dashboards.export': 'Export',
+  'dashboards.exportImage': 'Export image',
+  'dashboards.exportPdf': 'Export PDF',
+  'dashboards.exportHtml': 'Export HTML',
+  'dashboards.exporting': 'Exporting…',
+  'dashboards.exportFailed': 'Export failed',
   'dashboards.menuSettings': 'Settings',
   'dashboards.menuDelete': 'Delete',
   'dashboards.untitled': 'Untitled dashboard',

@@ -29,6 +29,7 @@ import './dashboard-content.css'
 import { JsonEditor } from '../../components/JsonEditor'
 import { dashboardDrafts } from '../../state/dashboardDraft'
 import { DashboardGrid } from './DashboardGrid'
+import { captureBoard, saveHtml, savePdf, savePng } from './export'
 import DashboardsPanel from './DashboardsPanel'
 import {
   DEFAULT_RULES,
@@ -180,6 +181,8 @@ export function DashboardPage() {
   const [dropped, setDropped] = useState<{ panel: DashboardPanel; at: number; links: DashboardLink[]; mutedIds: string[] } | null>(null)
   const [droppedAt, setDroppedAt] = useState(0)
   const [saving, setSaving] = useState(false)
+  const [exporting, setExporting] = useState<'' | 'png' | 'pdf' | 'html'>('')
+  const [exportProblem, setExportProblem] = useState('')
   const version = useRef(0)
   const hydrated = useRef<string | null>(null)
   const identity = `${space.homeKey}:${id}`
@@ -266,6 +269,35 @@ export function DashboardPage() {
         ? Object.values(error.fields).join('; ') : error instanceof Error ? error.message : String(error))
     } finally {
       setSaving(false)
+    }
+  }
+
+  // The board as one file. The page is read from what is on screen, so the export carries the
+  // current draft even before it is saved.
+  const exportBoard = async (format: 'png' | 'pdf' | 'html') => {
+    const element = document.querySelector<HTMLElement>('.wb-dashboard-flow')
+    if (!element) return
+    setExporting(format)
+    setExportProblem('')
+    try {
+      // A board still reading its answers is not the board somebody asked to export: wait for the
+      // panels to settle, but do not hold the export hostage to one that never answers.
+      const deadline = Date.now() + 15_000
+      while (document.querySelector('[data-reading]') && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 120))
+      }
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const board = await captureBoard(element)
+      if (!board) throw new Error('The board could not be drawn.')
+      const title = draft?.name.trim() || 'dashboard'
+      const base = title.replace(/[\\/:*?"<>|]+/g, '-')
+      if (format === 'png') savePng(board, `${base}.png`)
+      else if (format === 'pdf') savePdf(board, `${base}.pdf`, element.scrollWidth, element.scrollHeight)
+      else saveHtml(board, `${base}.html`, title)
+    } catch {
+      setExportProblem(t('dashboards.exportFailed'))
+    } finally {
+      setExporting('')
     }
   }
 
@@ -854,6 +886,15 @@ export function DashboardPage() {
           >
             {t('dashboards.save')}
           </Button> : null}
+          <Menu
+            label={t('dashboards.export')}
+            trigger={<Button size="sm" variant="ghost">{t('dashboards.export')}</Button>}
+            items={[
+              { label: t('dashboards.exportImage'), disabled: exporting !== '', onSelect: () => void exportBoard('png') },
+              { label: t('dashboards.exportPdf'), disabled: exporting !== '', onSelect: () => void exportBoard('pdf') },
+              { label: t('dashboards.exportHtml'), disabled: exporting !== '', onSelect: () => void exportBoard('html') },
+            ]}
+          />
           {/* What a row of dots means everywhere else: the rest of the things this page can do,
               not one of them. */}
           <Menu
@@ -874,6 +915,9 @@ export function DashboardPage() {
       >
 
       <div className="wb-dashboard-flow" data-editing={editingLayout || undefined} data-filter-config={configuringFilters || undefined}>
+      {exporting || exportProblem ? <div className="wb-dashboard-inline-status" role="status">
+        {exportProblem || t('dashboards.exporting')}
+      </div> : null}
       {conflict || saving ? <div className="wb-dashboard-inline-status" role="status">
         {conflict ? <button type="button" className="wb-dashboard-reload" onClick={() => { if (dirty) setReloadOpen(true); else void reload() }}>{t('dashboards.conflict')}</button> : t('dashboards.saving')}
       </div> : null}
