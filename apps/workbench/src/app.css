@@ -7200,6 +7200,9 @@ body {
 
 .wb-dashboard {
   overflow-y: auto;
+  /* A board is a page of framed panels, not one flat sheet: the canvas behind them is what makes
+     each card an object with an edge. The panels themselves keep their own surface. */
+  background: rgb(var(--surface-secondary));
 }
 
 .wb-dashboard-back {
@@ -7329,7 +7332,8 @@ body {
   /* A filter bar is a strip, not a section: lines sit one hairline apart, because everything below
      them is the dashboard somebody came to look at. */
   gap: 0.25rem;
-  padding: 0.75rem 2rem;
+  /* The bar sits on the board's canvas and lines up with the cards below it. */
+  padding: 0.75rem 1rem;
   border-bottom: 1px solid rgb(var(--border-light));
 }
 
@@ -7646,9 +7650,11 @@ body {
 .wb-dashboard-grid {
   display: grid;
   align-content: start;
-  padding: 1rem 2rem 2rem;
+  padding: 0.75rem 1rem 1.5rem;
 }
 
+/* A panel is a framed object on the board's canvas: a surface, a hairline, and just enough shadow
+   to lift it off the canvas without drawing a second border. */
 .wb-dashboard-card {
   position: relative;
   display: flex;
@@ -7656,8 +7662,9 @@ body {
   min-width: 0;
   min-height: 0;
   border: 1px solid rgb(var(--border-light));
-  border-radius: var(--theme-control-radius);
+  border-radius: 0.5rem;
   background: rgb(var(--surface-primary));
+  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
   overflow: hidden;
 }
 
@@ -8197,15 +8204,34 @@ body {
   flex: 1;
   min-width: 0;
   min-height: 0;
+  /* The preview is a board in miniature: the same canvas and the same framed panel, so what is
+     dressed here is what the dashboard will show. */
+  background: rgb(var(--surface-secondary));
   padding: 1rem 1.25rem 1.25rem;
+  overflow: auto;
 }
 
-/* The preview is the picture, not a card with a picture in it: the workspace is the frame. */
 .wb-explore-preview .wb-chart {
   flex: 1;
   margin: 0;
-  border: 0;
-  border-radius: 0;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.5rem;
+  background: rgb(var(--surface-primary));
+  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+}
+
+/* A table is as tall as the rows it has: a preview stretched to the workspace read as a table
+   with something missing under it. A drawing keeps the room, because the room is the picture. */
+.wb-explore-preview .wb-chart[data-kind='table'],
+.wb-explore-preview .wb-chart[data-kind='pivot'] {
+  flex: 0 0 auto;
+}
+
+/* A row sitting on the card's own edge reads as cut off: the last line keeps its breathing room
+   whether the table fills its panel or ends where its data does. */
+.wb-explore-preview .wb-chart-scroll,
+.wb-dashboard-card .wb-chart-scroll {
+  padding-bottom: 0.25rem;
 }
 
 .wb-explore-preview .wb-chart-canvas {

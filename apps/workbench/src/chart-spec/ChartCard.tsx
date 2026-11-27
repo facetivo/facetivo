@@ -150,17 +150,21 @@ export default function ChartCard({
   // Rows a fence carried are an answer in the shape the rest of this file already reads: nothing was
   // timed and nothing was cut, so the two numbers nothing asked for are the two true ones — a copy
   // of what is on screen, not a claim about a warehouse.
-  const drawn = inline
-    ? {
-        columns: inline.columns,
-        rows: inline.rows,
-        rowCount: inline.rows.length,
-        truncated: false,
-        elapsedMs: 0,
-      }
-    : askLive
-      ? live.data?.answer
-      : stored.data
+  const drawn = useMemo(
+    () =>
+      inline
+        ? {
+            columns: inline.columns,
+            rows: inline.rows,
+            rowCount: inline.rows.length,
+            truncated: false,
+            elapsedMs: 0,
+          }
+        : askLive
+          ? live.data?.answer
+          : stored.data,
+    [inline, askLive, live.data?.answer, stored.data],
+  )
   const compared = askLive ? (live.data?.compare ?? null) : null
   // A query that was never enabled still reports itself as pending, so the panel that carried its
   // own rows is asked about neither: it is not waiting, and nothing failed.
@@ -188,6 +192,9 @@ export default function ChartCard({
   )
   const fieldLocale = shapeQuery.data?.dataset.defaultLocale
 
+  // The query result wrapper changes on every render; its refetch function does not. Depending on
+  // the wrapper would report new chrome after every parent render and start a redraw loop.
+  const refetch = live.refetch
   // Reported upwards rather than drawn here: the card's header is somebody else's row.
   const chrome = useMemo<ChartChrome | null>(
     () =>
@@ -198,11 +205,11 @@ export default function ChartCard({
             hasSql: Boolean(drawn.sql ?? panel.sql),
             sqlOpen,
             refreshing,
-            refresh: () => void live.refetch(),
+            refresh: () => void refetch(),
             toggleSql: () => setSqlOpen(!sqlOpen),
           }
         : null,
-    [drawn, refreshing, sqlOpen, live, panel.sql],
+    [drawn, askLive, refreshing, sqlOpen, refetch, panel.sql],
   )
   // The callback is read at report time: a header that re-renders must not re-report.
   const report = useRef(onChrome)

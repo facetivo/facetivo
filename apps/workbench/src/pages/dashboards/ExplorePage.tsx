@@ -856,7 +856,10 @@ export function ExplorePage() {
         x: editing?.x ?? 0,
         y: editing?.y ?? nextRow(body.panels),
         w: editing?.w ?? (form.kind === 'number' ? 3 : 6),
-        h: editing?.h ?? (form.kind === 'number' ? 4 : 7),
+        // A table starts near the height of the rows it usually shows; a card that opened twice as
+        // tall as its answer read as a table with something missing. A drawing keeps the taller
+        // default, where the height is the picture.
+        h: editing?.h ?? (form.kind === 'number' ? 4 : form.kind === 'table' ? 6 : 7),
         ...(form.mode === 'sql'
           ? { sql: form.sql.trim() }
           : { dataset: form.dataset, question: buildQuestion(form) }),
