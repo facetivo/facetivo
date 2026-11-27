@@ -102,49 +102,59 @@ export default function ChartCard({
   const copyPicture = async (download: boolean) => {
     setMenu(null)
     const figure = figureRef.current
-    const canvas = figure?.querySelector('canvas')
-    if (!figure || !canvas) return
+    if (!figure) return
     const card = figure.closest('.wb-dashboard-card') as HTMLElement | null
     const head = card?.querySelector('.wb-dashboard-card-head') as HTMLElement | null
     const tools = figure.querySelector('.wb-chart-tools') as HTMLElement | null
-    const bar = head ?? tools
     const titleEl =
       head?.querySelector('.wb-dashboard-card-title') ?? tools?.querySelector('.wb-chart-title')
     const title = titleEl?.textContent?.trim() ?? ''
-    const surface = getComputedStyle(card ?? figure).backgroundColor
-    const page = surface === 'rgba(0, 0, 0, 0)' ? '#ffffff' : surface
-    const width = Math.ceil(figure.getBoundingClientRect().width)
-    const chartHeight = Math.ceil(canvas.getBoundingClientRect().height)
-    const headHeight = bar ? Math.ceil(bar.getBoundingClientRect().height) : 0
-    const scale = 2
-    const out = document.createElement('canvas')
-    out.width = Math.max(1, width * scale)
-    out.height = Math.max(1, (headHeight + chartHeight) * scale)
-    const ctx = out.getContext('2d')
-    if (!ctx) return
-    ctx.scale(scale, scale)
-    ctx.fillStyle = page
-    ctx.fillRect(0, 0, width, headHeight + chartHeight)
-    if (bar && headHeight > 0) {
-      const barStyle = getComputedStyle(bar)
-      const fill = barStyle.backgroundColor
-      ctx.fillStyle = fill === 'rgba(0, 0, 0, 0)' ? page : fill
-      ctx.fillRect(0, 0, width, headHeight)
-      ctx.strokeStyle = barStyle.borderBottomColor
-      ctx.lineWidth = 1
-      ctx.beginPath()
-      ctx.moveTo(0, headHeight - 0.5)
-      ctx.lineTo(width, headHeight - 0.5)
-      ctx.stroke()
-      if (title) {
-        ctx.fillStyle = barStyle.color
-        ctx.font = '600 13px system-ui, -apple-system, "Segoe UI", sans-serif'
-        ctx.textBaseline = 'middle'
-        ctx.fillText(title, 12, headHeight / 2)
+    const canvas = figure.querySelector('canvas')
+    let out: HTMLCanvasElement | null = null
+    if (canvas) {
+      canvas.dispatchEvent(new CustomEvent('wb:capture', { bubbles: true }))
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const bar = head ?? tools
+      const surface = getComputedStyle(card ?? figure).backgroundColor
+      const page = surface === 'rgba(0, 0, 0, 0)' ? '#ffffff' : surface
+      const width = Math.ceil(figure.getBoundingClientRect().width)
+      const chartHeight = Math.ceil(canvas.getBoundingClientRect().height)
+      const headHeight = bar ? Math.ceil(bar.getBoundingClientRect().height) : 0
+      const scale = 2
+      out = document.createElement('canvas')
+      out.width = Math.max(1, width * scale)
+      out.height = Math.max(1, (headHeight + chartHeight) * scale)
+      const ctx = out.getContext('2d')
+      if (!ctx) return
+      ctx.scale(scale, scale)
+      ctx.fillStyle = page
+      ctx.fillRect(0, 0, width, headHeight + chartHeight)
+      if (bar && headHeight > 0) {
+        const barStyle = getComputedStyle(bar)
+        const fill = barStyle.backgroundColor
+        ctx.fillStyle = fill === 'rgba(0, 0, 0, 0)' ? page : fill
+        ctx.fillRect(0, 0, width, headHeight)
+        ctx.strokeStyle = barStyle.borderBottomColor
+        ctx.lineWidth = 1
+        ctx.beginPath()
+        ctx.moveTo(0, headHeight - 0.5)
+        ctx.lineTo(width, headHeight - 0.5)
+        ctx.stroke()
+        if (title) {
+          ctx.fillStyle = barStyle.color
+          ctx.font = '600 13px system-ui, -apple-system, "Segoe UI", sans-serif'
+          ctx.textBaseline = 'middle'
+          ctx.fillText(title, 12, headHeight / 2)
+        }
       }
+      ctx.drawImage(canvas, 0, headHeight, width, chartHeight)
+    } else {
+      // A table or a figure is DOM rather than a canvas: the card is serialized with its computed
+      // styles into an SVG and drawn as one picture, title bar included.
+      out = await domPicture(card ?? figure)
     }
-    ctx.drawImage(canvas, 0, headHeight, width, chartHeight)
-    const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, 'image/png'))
+    if (!out) return
+    const blob = await new Promise<Blob | null>((resolve) => out!.toBlob(resolve, 'image/png'))
     if (!blob) return
     const name = `${title || t('workbench.chartTitleFallback')}.png`
     const save = () => {
@@ -333,7 +343,7 @@ export default function ChartCard({
       ref={figureRef}
       className="wb-chart"
       onContextMenu={(event) => {
-        if (!figureRef.current?.querySelector('canvas')) return
+        if (!figureRef.current) return
         event.preventDefault()
         setMenu({ x: event.clientX, y: event.clientY })
       }}
@@ -469,6 +479,57 @@ export default function ChartCard({
       ) : null}
     </figure>
   )
+}
+
+/** A DOM card drawn as one picture: computed styles inlined into an SVG, then onto a canvas. */
+async function domPicture(element: HTMLElement): Promise<HTMLCanvasElement | null> {
+  const rect = element.getBoundingClientRect()
+  if (rect.width < 1 || rect.height < 1) return null
+  const clone = element.cloneNode(true) as HTMLElement
+  clone
+    .querySelectorAll('.wb-dashboard-card-tools, .wb-dashboard-card-grip, .wb-chart-menu, .wb-chart-toast, .wb-chart-refresh, .wb-chart-sql-toggle, .wb-chart-icon-button')
+    .forEach((one) => one.remove())
+  const pairs: [Element, HTMLElement][] = [[element, clone]]
+  while (pairs.length > 0) {
+    const [source, target] = pairs.pop() as [Element, HTMLElement]
+    const style = getComputedStyle(source)
+    let css = ''
+    for (let at = 0; at < style.length; at += 1) {
+      const name = style[at]
+      css += `${name}:${style.getPropertyValue(name)};`
+    }
+    target.setAttribute('style', css)
+    for (let at = 0; at < source.children.length; at += 1) {
+      const from = source.children[at]
+      const to = target.children[at]
+      if (from && to) pairs.push([from, to as HTMLElement])
+    }
+  }
+  clone.style.width = `${rect.width}px`
+  clone.style.height = `${rect.height}px`
+  clone.style.overflow = 'hidden'
+  const markup = new XMLSerializer().serializeToString(clone)
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${rect.width}" height="${rect.height}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml">${markup}</div></foreignObject></svg>`
+  const image = new Image()
+  const loaded = new Promise<void>((resolve, reject) => {
+    image.onload = () => resolve()
+    image.onerror = () => reject(new Error('The card could not be drawn.'))
+  })
+  image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+  try {
+    await loaded
+  } catch {
+    return null
+  }
+  const scale = 2
+  const out = document.createElement('canvas')
+  out.width = Math.max(1, Math.round(rect.width * scale))
+  out.height = Math.max(1, Math.round(rect.height * scale))
+  const ctx = out.getContext('2d')
+  if (!ctx) return null
+  ctx.scale(scale, scale)
+  ctx.drawImage(image, 0, 0, rect.width, rect.height)
+  return out
 }
 
 function validRows(value: unknown): value is { columns: string[]; rows: unknown[][] } {

@@ -85,7 +85,15 @@ export default function Chart({
     // instead of scaling the picture — the reason a chart is a canvas and not an image.
     const resize = new ResizeObserver(() => created.resize())
     resize.observe(element)
+    // A picture is copied without the pointer's own marks: the tooltip and the axis shadow are a
+    // reading aid, not part of the drawing.
+    const beforeCapture = () => {
+      created.dispatchAction({ type: 'hideTip' })
+      created.dispatchAction({ type: 'updateAxisPointer', currTrigger: 'leave' })
+    }
+    element.addEventListener('wb:capture', beforeCapture)
     return () => {
+      element.removeEventListener('wb:capture', beforeCapture)
       resize.disconnect()
       created.dispose()
       chart.current = null

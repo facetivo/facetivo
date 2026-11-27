@@ -119,10 +119,10 @@ export function DashboardGrid({
             // context menu, and a right-click on the title bar is handed to the same chart.
             onContextMenu={(event) => {
               if ((event.target as HTMLElement).closest('.wb-chart')) return
-              const canvas = event.currentTarget.querySelector('canvas')
-              if (!canvas) return
+              const chart = event.currentTarget.querySelector('.wb-chart')
+              if (!chart) return
               event.preventDefault()
-              canvas.dispatchEvent(
+              chart.dispatchEvent(
                 new MouseEvent('contextmenu', {
                   bubbles: true,
                   cancelable: true,
@@ -171,29 +171,27 @@ export function DashboardGrid({
                     {t('workbench.chartSql')}
                   </button>
                 ) : null}
-                {panel.viz.kind !== 'table' && panel.viz.kind !== 'pivot' && panel.viz.kind !== 'number' ? (
-                  <button
-                    type="button"
-                    className="wb-dashboard-card-act"
-                    aria-label={t('workbench.chartCopyImage')}
-                    title={t('workbench.chartCopyImage')}
-                    onClick={(event) => {
-                      const canvas = event.currentTarget.closest('.wb-dashboard-card')?.querySelector('canvas')
-                      if (!canvas) return
-                      const rect = event.currentTarget.getBoundingClientRect()
-                      canvas.dispatchEvent(
+                <button
+                  type="button"
+                  className="wb-dashboard-card-act"
+                  aria-label={t('workbench.chartCopyImage')}
+                  title={t('workbench.chartCopyImage')}
+                  onClick={(event) => {
+                    const chart = event.currentTarget.closest('.wb-dashboard-card')?.querySelector('.wb-chart')
+                    if (!chart) return
+                    const rect = event.currentTarget.getBoundingClientRect()
+                    chart.dispatchEvent(
                         new MouseEvent('contextmenu', {
                           bubbles: true,
                           cancelable: true,
                           clientX: rect.left,
                           clientY: rect.bottom,
-                        }),
-                      )
-                    }}
-                  >
-                    <DownloadIcon size={13} />
-                  </button>
-                ) : null}
+                      }),
+                    )
+                  }}
+                >
+                  <DownloadIcon size={13} />
+                </button>
                 {chromeOf?.canRefresh ? (
                   <button
                     type="button"
