@@ -1,6 +1,6 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useI18n } from '@console/i18n'
-import { CloseIcon, PencilIcon, RefreshIcon } from '@console/components/icons'
+import { CloseIcon, DownloadIcon, PencilIcon, RefreshIcon } from '@console/components/icons'
 import type { DashboardPanel } from '@console/types'
 import type { ChartChrome } from '../../chart-spec/ChartCard'
 import { pickText } from '../../chart-spec/text'
@@ -115,6 +115,22 @@ export function DashboardGrid({
             key={panel.id}
             className="wb-dashboard-card"
             data-active={preview?.id === panel.id ? '' : undefined}
+            // A picture is copied from anywhere on the card: the chart itself handles its own
+            // context menu, and a right-click on the title bar is handed to the same chart.
+            onContextMenu={(event) => {
+              if ((event.target as HTMLElement).closest('.wb-chart')) return
+              const canvas = event.currentTarget.querySelector('canvas')
+              if (!canvas) return
+              event.preventDefault()
+              canvas.dispatchEvent(
+                new MouseEvent('contextmenu', {
+                  bubbles: true,
+                  cancelable: true,
+                  clientX: event.clientX,
+                  clientY: event.clientY,
+                }),
+              )
+            }}
             style={{
               gridColumn: `${shown.x + 1} / span ${shown.w}`,
               gridRow: `${shown.y + 1} / span ${shown.h}`,
@@ -153,6 +169,29 @@ export function DashboardGrid({
                     onClick={chromeOf.toggleSql}
                   >
                     {t('workbench.chartSql')}
+                  </button>
+                ) : null}
+                {panel.viz.kind !== 'table' && panel.viz.kind !== 'pivot' && panel.viz.kind !== 'number' ? (
+                  <button
+                    type="button"
+                    className="wb-dashboard-card-act"
+                    aria-label={t('workbench.chartCopyImage')}
+                    title={t('workbench.chartCopyImage')}
+                    onClick={(event) => {
+                      const canvas = event.currentTarget.closest('.wb-dashboard-card')?.querySelector('canvas')
+                      if (!canvas) return
+                      const rect = event.currentTarget.getBoundingClientRect()
+                      canvas.dispatchEvent(
+                        new MouseEvent('contextmenu', {
+                          bubbles: true,
+                          cancelable: true,
+                          clientX: rect.left,
+                          clientY: rect.bottom,
+                        }),
+                      )
+                    }}
+                  >
+                    <DownloadIcon size={13} />
                   </button>
                 ) : null}
                 {chromeOf?.canRefresh ? (
