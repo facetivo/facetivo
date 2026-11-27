@@ -84,6 +84,9 @@ const OPS: Record<DashboardFilter['kind'], { value: FilterOp; key: MessageKey }[
 /** How many dashboards the column holds before its bottom asks for the next page. */
 const PAGE_SIZE = 20
 
+/** One column a dashboard filter may start on. */
+type FilterColumn = DatasetShape['columns'][number]
+
 interface Draft {
   grid: { columns: number; rowHeight: number; gap: number }
   name: string
@@ -659,12 +662,24 @@ export function DashboardPage() {
   // Adding a filter puts a row on the dashboard; the row is where its column, operator and value are
   // chosen. It starts on the first column the dashboard can actually filter, so the row is usable the
   // moment it appears — and a dashboard of statements, which declares nothing, starts on an empty one.
-  const makeFilter = (): DashboardFilter => {
-    // A column that can be filtered and shown: a key is filterable but its values are not a list
-    // anybody may read, so a filter starting on one would have nothing to offer.
-    const column = [...shapes.values()]
-      .flatMap((shape) => shape.columns)
-      .find((one) => one.filter && one.show)
+  // The columns a filter can start on, in declaration order. A key is filterable but its values are
+  // not a list anybody may read, so only a column that is both shown and filterable is offered.
+  const filterColumns = [
+    ...new Map(
+      [...shapes.values()]
+        .flatMap((shape) => shape.columns)
+        .filter((one) => one.filter && one.show)
+        .map((one) => [one.name, one]),
+    ).values(),
+  ]
+
+  const makeFilter = (chosen?: FilterColumn): DashboardFilter => {
+    // A new filter starts on a column no filter is asking about yet, so Add filter does not keep
+    // putting the same date on the board; when every column is taken, the first one is the fallback.
+    const column =
+      chosen ??
+      filterColumns.find((one) => !filters.some((filter) => filter.slot.field === one.name)) ??
+      filterColumns[0]
     return {
       id: newID(),
       slot: { field: column?.name ?? '' },
@@ -675,12 +690,12 @@ export function DashboardPage() {
   }
 
   // One entry for a global filter: it lands on the last line and is editable where it appears.
-  const addFilterEntry = () => {
+  const addFilterEntry = (chosen?: FilterColumn) => {
     if (!draft || filters.length >= 12) return
     const rows = draft.filterRows.length > 0 ? draft.filterRows : [{ filters: [] }]
     const at = rows.length - 1
     if (rows[at].filters.length >= 12) return
-    const filter = makeFilter()
+    const filter = makeFilter(chosen)
     press('dashboard.filter.add')
     commit({
       ...draft,
@@ -691,9 +706,11 @@ export function DashboardPage() {
   // A line somebody added and left empty is theirs to keep: the count is stored, not derived from
   // what happens to sit on it.
   const addFilterRow = () => {
-    if (!draft || draft.filterRows.length >= 8) return
+    if (!draft || draft.filterRows.length >= 8 || filters.length >= 12) return
     press('dashboard.filter.add')
-    commit({ ...draft, filterRows: [...draft.filterRows, { filters: [] }] })
+    // A new line starts with a filter of its own: an empty line with only a delete button was a
+    // place to put nothing.
+    commit({ ...draft, filterRows: [...draft.filterRows, { filters: [makeFilter()] }] })
   }
 
   // Moving a condition is taking it off one line and putting it on another; nothing about the
@@ -731,9 +748,13 @@ export function DashboardPage() {
 
   const dropFilter = (id: string) => {
     if (!draft) return
-    const filterRows = draft.filterRows.map((row) => ({
+    const without = draft.filterRows.map((row) => ({
       filters: row.filters.filter((one) => one.id !== id),
     }))
+    // A line whose last filter is gone goes with it; the last remaining line stays as the place a
+    // filter will be added to.
+    const filterRows =
+      without.length > 1 ? without.filter((row) => row.filters.length > 0) : without
     const rest = filtersOf(filterRows)
     const kept = { ...values }
     delete kept[id]
@@ -889,9 +910,25 @@ export function DashboardPage() {
           {editingLayout ? <Button size="sm" variant="secondary" disabled={panels.length >= 60} onClick={openAdd}>
             <PlusIcon size={13} /> {t('dashboards.addPanel')}
           </Button> : null}
-          {editingLayout ? <Button size="sm" variant="secondary" disabled={filters.length >= 12} onClick={addFilterEntry}>
-            <PlusIcon size={13} /> {t('dashboards.addFilter')}
-          </Button> : null}
+          {editingLayout ? (
+            <Menu
+              label={t('dashboards.addFilter')}
+              triggerClassName="wb-dashboard-export"
+              trigger={
+                <Button size="sm" variant="secondary" disabled={filters.length >= 12}>
+                  <PlusIcon size={13} /> {t('dashboards.addFilter')}
+                </Button>
+              }
+              items={
+                filterColumns.length > 0
+                  ? filterColumns.map((column) => ({
+                      label: pickText(column.labels, locale) ?? column.name,
+                      onSelect: () => addFilterEntry(column),
+                    }))
+                  : [{ label: t('dashboards.addFilter'), onSelect: () => addFilterEntry() }]
+              }
+            />
+          ) : null}
           <Button size="sm" variant={dirty || editingLayout ? 'ghost' : 'primary'} aria-pressed={editingLayout}
             onClick={() => { setEditingLayout((current) => !current); setOpenPicker(''); setMoving('') }}>
             {t(editingLayout ? 'dashboards.done' : 'common.edit')}
