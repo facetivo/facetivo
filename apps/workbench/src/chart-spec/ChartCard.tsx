@@ -284,7 +284,7 @@ export default function ChartCard({
     columns: inline.columns, rows: inline.rows, rowCount: inline.rows.length, truncated: false, elapsedMs: 0,
   } : undefined, [inline])
   const hasStored = Boolean(panel.objectId) && space !== null
-  const unavailable = !inline && !askLive && !hasStored
+  const unavailable = panel.viz.kind !== 'text' && !inline && !askLive && !hasStored
   const drawn = inline ? inlineAnswer : askLive ? live.data?.answer : hasStored ? stored.data : undefined
   const compared = askLive ? (live.data?.compare ?? null) : null
   // A query that was never enabled still reports itself as pending, so the panel that carried its
@@ -454,6 +454,7 @@ export default function ChartCard({
           onPick={onPick}
         />
       ) : null}
+      {panel.viz.kind === 'text' ? <TextBody viz={panel.viz} /> : null}
       {/* Said only when it is true: a drawing that is not the whole answer has to say so, or it
           is read as the whole answer. */}
       {drawn?.truncated ? (
@@ -539,6 +540,25 @@ async function domPicture(element: HTMLElement): Promise<HTMLCanvasElement | nul
   ctx.scale(scale, scale)
   ctx.drawImage(image, 0, 0, rect.width, rect.height)
   return out
+}
+
+/** A text panel's body: the author's own words, on the surface and in the ink they chose. */
+function TextBody({ viz }: { viz: ChartViz }) {
+  const style = viz.textStyle ?? {}
+  return (
+    <div
+      className="wb-chart-text"
+      style={{
+        ...(style.fill ? { background: style.fill } : {}),
+        ...(style.color ? { color: style.color } : {}),
+        ...(style.size ? { fontSize: `${style.size}px` } : {}),
+        ...(style.weight === 'medium' ? { fontWeight: 500 } : style.weight === 'bold' ? { fontWeight: 600 } : {}),
+        ...(style.align ? { textAlign: style.align } : {}),
+      }}
+    >
+      {viz.text ?? ''}
+    </div>
+  )
 }
 
 function validRows(value: unknown): value is { columns: string[]; rows: unknown[][] } {

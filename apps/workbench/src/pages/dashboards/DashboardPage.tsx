@@ -5,7 +5,7 @@ import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstac
 import { api, ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n'
-import { Button, EmptyState, Field, Input, Menu, Modal, Spinner } from '@console/components/ui'
+import { Button, EmptyState, Field, Input, Menu, Modal, Select, Spinner } from '@console/components/ui'
 import type {
   Dashboard,
   DashboardFilter,
@@ -42,6 +42,7 @@ import {
   filterRowsOf,
   filtersOf,
   panelFilters,
+  nextRow,
   repack,
   readFilters,
   settle,
@@ -620,11 +621,76 @@ export function DashboardPage() {
   const openAdd = () => navigate(space.href(`/dashboard/${id}/explore`))
   const openPanel = (panel: DashboardPanel) => {
     press('panel.edit')
+    if (panel.viz.kind === 'text') {
+      openText(panel)
+      return
+    }
     navigate(space.href(`/dashboard/${id}/explore/${panel.id}`))
+  }
+
+  const openText = (panel?: DashboardPanel) => {
+    setTextForm(
+      panel
+        ? {
+            title: pickText(panel.title, locale, panel.defaultLocale) ?? '',
+            text: panel.viz.text ?? '',
+            fill: panel.viz.textStyle?.fill ?? '',
+            color: panel.viz.textStyle?.color ?? '',
+            size: panel.viz.textStyle?.size ?? 16,
+            weight: panel.viz.textStyle?.weight ?? 'normal',
+            align: panel.viz.textStyle?.align ?? 'left',
+          }
+        : { title: t('dashboards.textDefaultTitle'), text: '', fill: '', color: '', size: 16, weight: 'normal', align: 'left' },
+    )
+    setTextEditing(panel ?? 'new')
+  }
+
+  const saveText = () => {
+    if (!draft || textEditing === null) return
+    const base =
+      textEditing === 'new'
+        ? { id: newID(), x: 0, y: nextRow(panels), w: 6, h: 5 }
+        : textEditing
+    const textStyle = {
+      ...(textForm.fill ? { fill: textForm.fill } : {}),
+      ...(textForm.color ? { color: textForm.color } : {}),
+      ...(textForm.size !== 16 ? { size: textForm.size } : {}),
+      ...(textForm.weight !== 'normal' ? { weight: textForm.weight } : {}),
+      ...(textForm.align !== 'left' ? { align: textForm.align } : {}),
+    }
+    const built: DashboardPanel = {
+      ...base,
+      title: textForm.title.trim() || t('dashboards.textDefaultTitle'),
+      viz: {
+        ...(textEditing === 'new' ? {} : textEditing.viz),
+        kind: 'text',
+        text: textForm.text,
+        ...(Object.keys(textStyle).length > 0 ? { textStyle } : {}),
+      },
+    }
+    commit({
+      ...draft,
+      panels:
+        textEditing === 'new'
+          ? [...draft.panels, built]
+          : draft.panels.map((one) => (one.id === built.id ? built : one)),
+    })
+    setTextEditing(null)
   }
 
   // A dashboard has two things of its own to edit — what it is called and what it is for.
   const [settings, setSettings] = useState(false)
+  // A text panel is written in place: no dataset, no query, just the author's words and their look.
+  const [textEditing, setTextEditing] = useState<DashboardPanel | 'new' | null>(null)
+  const [textForm, setTextForm] = useState({
+    title: '',
+    text: '',
+    fill: '',
+    color: '',
+    size: 16,
+    weight: 'normal' as 'normal' | 'medium' | 'bold',
+    align: 'left' as 'left' | 'center' | 'right',
+  })
   // The body as text, for editing somewhere else and pasting back. Held here rather than derived so
   // that a half-typed document survives re-renders.
   const [jsonOpen, setJsonOpen] = useState(false)
@@ -907,9 +973,21 @@ export function DashboardPage() {
       }
       action={
         <div className="wb-dashboard-actions">
-          {editingLayout ? <Button size="sm" variant="secondary" disabled={panels.length >= 60} onClick={openAdd}>
-            <PlusIcon size={13} /> {t('dashboards.addPanel')}
-          </Button> : null}
+          {editingLayout ? (
+            <Menu
+              label={t('dashboards.addPanel')}
+              triggerClassName="wb-dashboard-export"
+              trigger={
+                <Button size="sm" variant="secondary" disabled={panels.length >= 60}>
+                  <PlusIcon size={13} /> {t('dashboards.addPanel')}
+                </Button>
+              }
+              items={[
+                { label: t('dashboards.addDataPanel'), onSelect: openAdd },
+                { label: t('dashboards.addTextPanel'), onSelect: () => openText() },
+              ]}
+            />
+          ) : null}
           {editingLayout ? (
             <Menu
               label={t('dashboards.addFilter')}
@@ -1338,6 +1416,98 @@ export function DashboardPage() {
           <Button onClick={() => blocker.state === 'blocked' && blocker.reset()}>{t('dashboards.keepEditing')}</Button>
           <Button variant="primary" onClick={() => blocker.state === 'blocked' && blocker.proceed()}>{t('dashboards.leaveDraft')}</Button>
         </>}><span /></Modal>
+      <Modal
+        open={textEditing !== null}
+        onClose={() => setTextEditing(null)}
+        title={t('dashboards.textPanel')}
+        size="md"
+        footer={
+          <>
+            <Button onClick={() => setTextEditing(null)}>{t('common.cancel')}</Button>
+            <Button variant="primary" onClick={saveText}>{t('common.save')}</Button>
+          </>
+        }
+      >
+        <div className="dialog-stack">
+          <Field label={t('dashboards.title')}>
+            <Input
+              value={textForm.title}
+              maxLength={120}
+              onChange={(event) => setTextForm((current) => ({ ...current, title: event.target.value }))}
+            />
+          </Field>
+          <Field label={t('dashboards.textContent')}>
+            <textarea
+              className="input wb-text-area"
+              rows={8}
+              value={textForm.text}
+              placeholder={t('dashboards.textDefault')}
+              onChange={(event) => setTextForm((current) => ({ ...current, text: event.target.value }))}
+            />
+          </Field>
+          <div className="wb-pair">
+            <Field label={t('dashboards.textFill')}>
+              <div className="wb-text-color">
+                <input
+                  type="color"
+                  aria-label={t('dashboards.textFill')}
+                  value={textForm.fill || '#ffffff'}
+                  onChange={(event) => setTextForm((current) => ({ ...current, fill: event.target.value }))}
+                />
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTextForm((current) => ({ ...current, fill: '' }))}>
+                  {t('dashboards.headerDefault')}
+                </button>
+              </div>
+            </Field>
+            <Field label={t('dashboards.textColor')}>
+              <div className="wb-text-color">
+                <input
+                  type="color"
+                  aria-label={t('dashboards.textColor')}
+                  value={textForm.color || '#111827'}
+                  onChange={(event) => setTextForm((current) => ({ ...current, color: event.target.value }))}
+                />
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTextForm((current) => ({ ...current, color: '' }))}>
+                  {t('dashboards.headerDefault')}
+                </button>
+              </div>
+            </Field>
+          </div>
+          <div className="wb-pair">
+            <Field label={t('dashboards.textSize')}>
+              <Input
+                type="number"
+                min={10}
+                max={48}
+                value={String(textForm.size)}
+                onChange={(event) =>
+                  setTextForm((current) => ({ ...current, size: Math.min(48, Math.max(10, Number(event.target.value) || 16)) }))
+                }
+              />
+            </Field>
+            <Field label={t('dashboards.textWeight')}>
+              <Select
+                value={textForm.weight}
+                onChange={(event) => setTextForm((current) => ({ ...current, weight: event.target.value as typeof current.weight }))}
+              >
+                <option value="normal">{t('dashboards.textWeightNormal')}</option>
+                <option value="medium">{t('dashboards.textWeightMedium')}</option>
+                <option value="bold">{t('dashboards.textWeightBold')}</option>
+              </Select>
+            </Field>
+          </div>
+          <Field label={t('dashboards.textAlign')}>
+            <Select
+              value={textForm.align}
+              onChange={(event) => setTextForm((current) => ({ ...current, align: event.target.value as typeof current.align }))}
+            >
+              <option value="left">{t('dashboards.textAlignLeft')}</option>
+              <option value="center">{t('dashboards.textAlignCenter')}</option>
+              <option value="right">{t('dashboards.textAlignRight')}</option>
+            </Select>
+          </Field>
+        </div>
+      </Modal>
       <Modal
         open={confirming}
         onClose={() => { if (!deleting) setConfirming(false) }}

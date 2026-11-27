@@ -121,6 +121,13 @@ const shapes: Record<ChartKind, ReactNode> = {
       <path d="M12 6h6M12 10H6M12 14h4M12 18H8" />
     </>
   ),
+  // A sheet of words: a text panel asks nothing.
+  text: (
+    <>
+      <rect x="4" y="4" width="16" height="16" rx="1.5" />
+      <path d="M8 9h8M8 13h8M8 17h5" />
+    </>
+  ),
 }
 
 export function KindIcon({ kind, size = 15 }: { kind: ChartKind; size?: number }) {

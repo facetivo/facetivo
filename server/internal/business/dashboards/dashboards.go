@@ -219,6 +219,15 @@ func (s *Service) Delete(ctx context.Context, actor *domain.User, id string,
 // checkDashboard is the shape of a body, which is the only part of it this layer can be sure about.
 // A layout that says it has two panels in the same place is a page nobody can use; a statement that
 // names a dataset that was renamed is a page that says so in the panel, one panel at a time.
+// isTextPanel reports whether a panel is the author's own words: it has no dataset to ask and no
+// statement to run.
+func isTextPanel(panel *domain.DashboardPanel) bool {
+	var viz struct {
+		Kind string `json:"kind"`
+	}
+	return json.Unmarshal(panel.Viz, &viz) == nil && viz.Kind == "text"
+}
+
 func checkDashboard(fields map[string]string, name, description string, body *domain.DashboardBody) {
 	// Fold whatever shape the caller sent — a flat list from an old dashboard, or lines — before reading
 	// either, so there is one list to check.
@@ -264,7 +273,14 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 
 		// One way or the other: a statement says everything, a dataset needs the question that names
 		// what to take from it. Both is two answers in one card, and nothing would say which is drawn.
+		// A text panel is neither: it says what its author wrote and asks nothing.
 		statement := strings.TrimSpace(panel.SQL)
+		if isTextPanel(panel) {
+			if statement != "" || panel.Dataset != "" || len(panel.Question) > 0 {
+				fields[path] = "A text panel has no dataset and no statement."
+			}
+			continue
+		}
 		switch {
 		case statement != "" && (panel.Dataset != "" || len(panel.Question) > 0):
 			fields[path+".sql"] = "A panel asks one way: a statement, or a dataset with a question."

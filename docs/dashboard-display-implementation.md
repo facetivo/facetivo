@@ -305,3 +305,11 @@
 - 第一次修复只是等 canvas 出现，但把 canvas 转成 `<img>` 嵌进 SVG 后，外层 SVG 先 load 完成、内层图片还没解码，图表仍会空白；字体/图片资源的加载顺序不可控。
 - 现在 SVG 只负责 DOM 背景（表格、KPI、卡片边框），canvas 在克隆里设为 `visibility:hidden` 保留占位，最后按原始 canvas 的屏幕坐标直接 `drawImage` 到结果 canvas 上，不再依赖 foreignObject 里的图片解码。
 - 图表绘制完成由 `Chart` 在 `setOption` 后打 `data-drawn` 标记，导出等待该标记；每个 canvas 按所属卡片矩形裁切，避免坐标轴文字画到下一张卡上。
+
+### 4.18 文本框面板
+
+- 新增 `kind: 'text'` 的面板：`viz.text` 保存正文，`viz.textStyle` 保存填充、文字色、字号、字重、对齐；没有 dataset / question / SQL，也不发查询。
+- 添加路径：编辑模式 →「添加面板」菜单 →「文本框」；已有文本框点铅笔直接打开编辑弹窗，不再进入数据面板编辑器。
+- 服务端 `checkDashboard` 放行无数据源的 text 面板，并拒绝同时带 dataset/question/SQL 的 text 面板；前端 `validViz` / `isDashboardBody` 同步放行。
+- 渲染为普通 DOM 正文，保留换行；卡片的复制图片、整页导出、标题行配色和布局拖拽都沿用现有路径。
+- 已验证：添加 → 填正文/填充/字号/字重/对齐 → 保存 → 刷新后仍在，服务端校验通过。

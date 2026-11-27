@@ -15,6 +15,7 @@ import type {
   PanelConditional,
   PanelFieldFormat,
   PanelHeaderStyle,
+  PanelTextStyle,
   PanelReference,
   PanelTableStyle,
   PanelTotals,
@@ -40,6 +41,7 @@ export type ChartKind =
   | 'scatter'
   | 'histogram'
   | 'divergingBar'
+  | 'text'
 
 /**
  * A picture's slots, named by the role they play rather than by the shape of one chart.
@@ -99,6 +101,9 @@ export interface ChartViz {
   showValues?: boolean
   /** The title bar's own colours, when the author gave it any. */
   header?: PanelHeaderStyle
+  /** A text panel's body; it asks nothing. */
+  text?: string
+  textStyle?: PanelTextStyle
 }
 
 /** One drawn key: a column of the answer, and how it is read. */
@@ -156,6 +161,8 @@ export const SLOTS: Record<ChartKind, ChartSlots> = {
   histogram: { x: false, path: false, split: false, series: 1, stack: false },
   // A diverging bar is one signed number per category, drawn either side of zero.
   divergingBar: { x: true, path: false, split: false, series: 1, stack: false },
+  // A text panel has no slots: its body is written by the author, not read from an answer.
+  text: { x: false, path: false, split: false, series: 0, stack: false },
 }
 
 /** What a number is written as. `short` is one of the units, not a second axis beside it. */

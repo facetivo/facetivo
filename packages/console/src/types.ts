@@ -1259,6 +1259,7 @@ export type DashboardKind =
   | 'scatter'
   | 'histogram'
   | 'divergingBar'
+  | 'text'
 
 /** A colour by what it means, never by its value: each meaning has a light and a dark rendering. */
 export type PanelTone = 'accent' | 'success' | 'warning' | 'danger' | 'muted'
@@ -1299,6 +1300,15 @@ export interface PanelFieldFormat {
 export interface PanelHeaderStyle {
   fill?: string
   text?: string
+}
+
+/** How a text panel is written: its surface, ink, size and placement. */
+export interface PanelTextStyle {
+  fill?: string
+  color?: string
+  size?: number
+  weight?: 'normal' | 'medium' | 'bold'
+  align?: 'left' | 'center' | 'right'
 }
 
 export type ConditionalIcon = 'up' | 'down' | 'flat' | 'warn' | 'ok'
@@ -1392,6 +1402,9 @@ export interface DashboardViz {
   showValues?: boolean
   /** The title bar's own colours, when the author gave it any. */
   header?: PanelHeaderStyle
+  /** A text panel's body. `kind: 'text'` carries no dataset and no query. */
+  text?: string
+  textStyle?: PanelTextStyle
 }
 
 /** What the server answers for a panel compared with earlier periods. */

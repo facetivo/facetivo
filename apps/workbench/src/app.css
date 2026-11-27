@@ -10649,3 +10649,39 @@ body {
   padding: 0 0.625rem;
   font-size: 0.8125rem;
 }
+
+/* A text panel is the author's page: the words keep their line breaks and their own ink. */
+.wb-chart-text {
+  flex: 1;
+  min-height: 0;
+  padding: 1rem 1.125rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+  font-size: 0.875rem;
+  color: rgb(var(--text-primary));
+}
+
+.wb-text-area {
+  min-height: 10rem;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.6;
+}
+
+.wb-text-color {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.wb-text-color input[type='color'] {
+  width: 2rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.375rem;
+  background: transparent;
+  cursor: pointer;
+}

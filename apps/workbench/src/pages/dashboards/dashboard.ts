@@ -85,6 +85,8 @@ function validViz(raw: unknown): boolean {
   if (!object(raw)) return false
   const value: Record<string, unknown> = { ...raw, kind: raw.kind ?? raw.type }
   if (typeof value.kind !== 'string' || !Object.hasOwn(SLOTS, value.kind)) return false
+  // A text panel has no slots and no answer; its body is the author's own words.
+  if (value.kind === 'text') return true
   for (const key of ['x', 'y', 'split']) {
     if (value[key] !== undefined && (typeof value[key] !== 'string' || !value[key].trim())) return false
   }
@@ -138,8 +140,12 @@ export function isDashboardBody(value: unknown): value is ExternalDashboardBody 
       !integer(one.x, 0, columns - 1) || !integer(one.y, 0, 400) || !integer(one.w, 1, columns) ||
       !integer(one.h, 1, 40) || one.x + one.w > columns || !validViz(one.viz) || !validMetadata(one)) return false
     const sql = typeof one.sql === 'string' && one.sql.trim() !== ''
+    const textPanel = (one.viz as { kind?: string }).kind === 'text'
     if (one.sql !== undefined && typeof one.sql !== 'string') return false
-    if (sql ? (String(one.sql).length > 16 * 1024 || one.dataset !== undefined || one.question !== undefined)
+    if (textPanel) {
+      // A text panel asks nothing: it carries no dataset, question or statement.
+      if (one.sql !== undefined || one.dataset !== undefined || one.question !== undefined) return false
+    } else if (sql ? (String(one.sql).length > 16 * 1024 || one.dataset !== undefined || one.question !== undefined)
       : typeof one.dataset !== 'string' || !one.dataset.trim() || !validQuestion(one.question)) return false
     if (one.filters !== undefined && (!Array.isArray(one.filters) || !one.filters.every(validPanelFilter))) return false
     panelIds.add(one.id)
