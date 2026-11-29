@@ -23,7 +23,6 @@ func TestAlgsKeepTheSpellingATokenCarries(t *testing.T) {
 // threshold with no bucket is another, because it is a size with nowhere to send what exceeds it.
 func TestTheBucketConfigurationIsAPairOfKeysAndARealThreshold(t *testing.T) {
 	base := Config{
-		Roles:           []string{RoleAdmin},
 		AuthMode:        AuthModeStandalone,
 		JWTSecret:       "0123456789abcdef0123456789abcdef",
 		ObjectsS3Bucket: "facetivo-objects",

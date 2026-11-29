@@ -136,7 +136,7 @@ func (a *API) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"status":        "ok",
 		"version":       Version,
 		"env":           a.cfg.Env,
-		"roles":         a.cfg.Roles,
+		"roles":         []string{"admin", "workbench"},
 		"mode":          a.cfg.AuthMode,
 		"time":          time.Now().UTC(),
 		"uptimeSeconds": int(time.Since(a.startedAt).Seconds()),

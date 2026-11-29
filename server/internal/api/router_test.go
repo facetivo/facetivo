@@ -23,10 +23,10 @@ import (
 )
 
 // These requests have no credentials and must stop at authentication without calling database-backed business methods.
-func newRouteTestAPI(roles []string, mode string) *API {
+func newRouteTestAPI(mode string) *API {
 	return &API{
 		cfg: config.Config{
-			Roles: roles, AuthMode: mode, SessionName: "facetivo_session",
+			AuthMode: mode, SessionName: "facetivo_session",
 		},
 		users:            &accounts.UserService{},
 		groups:           &groups.Service{},
@@ -47,7 +47,7 @@ func newRouteTestAPI(roles []string, mode string) *API {
 	}
 }
 
-func TestRouterRoleIsolation(t *testing.T) {
+func TestUnifiedRouterKeepsExistingPaths(t *testing.T) {
 	shared := []struct{ method, path string }{
 		{"GET", "/api/users?q=invite"},
 		{"GET", "/api/providers"},
@@ -200,51 +200,39 @@ func TestRouterRoleIsolation(t *testing.T) {
 		{"GET", "/api/analytics/sessions/123"},
 	}
 
-	for _, deployment := range []struct {
-		name  string
-		roles []string
-		admin bool
-	}{
-		{"workbench-only", []string{config.RoleWorkbench}, false},
-		{"admin-only", []string{config.RoleAdmin}, true},
-		{"combined", []string{config.RoleAdmin, config.RoleWorkbench}, true},
-		{"without-roles", nil, false},
-	} {
-		for _, mode := range []string{config.AuthModeStandalone, config.AuthModeExternal} {
-			t.Run(deployment.name+"/"+mode, func(t *testing.T) {
-				// Combined roles also construct the real Router here, so duplicate registrations fail the test directly.
-				handler := newRouteTestAPI(deployment.roles, mode).Router()
-				for _, surface := range []struct {
-					name    string
-					routes  []struct{ method, path string }
-					present bool
-				}{
-					{"shared", shared, len(deployment.roles) > 0},
-					{"management", management, deployment.admin},
-					{"removed-catalog", []struct{ method, path string }{{"GET", "/api/document-catalog"}}, false},
-					{"reset-password", []struct{ method, path string }{{"POST", "/api/users/123/password"}}, deployment.admin && mode == config.AuthModeStandalone},
-				} {
-					t.Run(surface.name, func(t *testing.T) {
-						want := http.StatusNotFound
-						if surface.present {
-							want = http.StatusUnauthorized
+	for _, mode := range []string{config.AuthModeStandalone, config.AuthModeExternal} {
+		t.Run(mode, func(t *testing.T) {
+			handler := newRouteTestAPI(mode).Router()
+			for _, surface := range []struct {
+				name    string
+				routes  []struct{ method, path string }
+				present bool
+			}{
+				{"shared", shared, true},
+				{"management", management, true},
+				{"removed-catalog", []struct{ method, path string }{{"GET", "/api/document-catalog"}}, false},
+				{"reset-password", []struct{ method, path string }{{"POST", "/api/users/123/password"}}, mode == config.AuthModeStandalone},
+			} {
+				t.Run(surface.name, func(t *testing.T) {
+					want := http.StatusNotFound
+					if surface.present {
+						want = http.StatusUnauthorized
+					}
+					for _, route := range surface.routes {
+						recorder := httptest.NewRecorder()
+						handler.ServeHTTP(recorder, httptest.NewRequest(route.method, route.path, nil))
+						if recorder.Code != want {
+							t.Errorf("%s %s: status %d, want %d; response %s", route.method, route.path, recorder.Code, want, recorder.Body.String())
 						}
-						for _, route := range surface.routes {
-							recorder := httptest.NewRecorder()
-							handler.ServeHTTP(recorder, httptest.NewRequest(route.method, route.path, nil))
-							if recorder.Code != want {
-								t.Errorf("%s %s: status %d, want %d; response %s", route.method, route.path, recorder.Code, want, recorder.Body.String())
-							}
-						}
-					})
-				}
-			})
-		}
+					}
+				})
+			}
+		})
 	}
 }
 
 func TestWorkbenchPublicShareRoutes(t *testing.T) {
-	api := newRouteTestAPI([]string{config.RoleWorkbench}, config.AuthModeExternal)
+	api := newRouteTestAPI(config.AuthModeExternal)
 	mux := http.NewServeMux()
 	api.mountWorkbench(mux)
 	mux.HandleFunc("/", api.handleNoRoute)

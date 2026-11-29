@@ -96,18 +96,14 @@ func (a *API) Router() http.Handler {
 		mux.Handle("PATCH /api/auth/me/password", a.requireAuth(a.handleChangePassword))
 	}
 
-	if a.cfg.HasRole(config.RoleAdmin) || a.cfg.HasRole(config.RoleWorkbench) {
-		a.mountWorkbench(mux)
-		if a.connectors != nil {
-			mux.Handle("GET /api/connectors", a.requireAuth(a.listConnectors))
-			mux.Handle("GET /api/connectors/{connectorID}/destinations", a.requireAuth(a.listConnectorDestinations))
-			mux.Handle("POST /api/connectors", a.requireAuth(a.createConnector))
-			mux.Handle("PUT /api/connectors/{connectorID}", a.requireAuth(a.updateConnector))
-			mux.Handle("DELETE /api/connectors/{connectorID}", a.requireAuth(a.deleteConnector))
-		}
-	}
-	if a.cfg.HasRole(config.RoleAdmin) {
-		a.mountAdmin(mux)
+	a.mountAdmin(mux)
+	a.mountWorkbench(mux)
+	if a.connectors != nil {
+		mux.Handle("GET /api/connectors", a.requireAuth(a.listConnectors))
+		mux.Handle("GET /api/connectors/{connectorID}/destinations", a.requireAuth(a.listConnectorDestinations))
+		mux.Handle("POST /api/connectors", a.requireAuth(a.createConnector))
+		mux.Handle("PUT /api/connectors/{connectorID}", a.requireAuth(a.updateConnector))
+		mux.Handle("DELETE /api/connectors/{connectorID}", a.requireAuth(a.deleteConnector))
 	}
 
 	mux.HandleFunc("/", a.handleNoRoute)
@@ -119,8 +115,7 @@ func (a *API) Router() http.Handler {
 	return httpx.RequestID(h)
 }
 
-// mountAdmin is the management plane. A workbench-only process never calls this,
-// so the admin routes do not exist there rather than being merely guarded.
+// mountAdmin registers management routes.
 func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/overview", a.requireAuth(a.handleOverview))
 
@@ -187,8 +182,7 @@ func (a *API) mountAdmin(mux *http.ServeMux) {
 	mux.Handle("DELETE /api/datasets/{datasetID}/relations", a.requireAuth(a.dataHandler.RemoveDatasetRelation))
 }
 
-// mountWorkbench shares workbench resources; writes still depend on ownership, membership and business authorization.
-// Admin deployments also need these resources, but workbench deployments do not mount the management plane.
+// mountWorkbench registers workbench routes and resources used by both apps.
 func (a *API) mountWorkbench(mux *http.ServeMux) {
 	// Member invitations and model selection need catalog reads, not platform management writes.
 	mux.Handle("GET /api/users", a.requireAuth(a.handleListUsers))

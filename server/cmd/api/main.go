@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -96,20 +95,15 @@ func main() {
 	groupsService := groups.New(groupsRepo, users, accountsRepo)
 	roles := accounts.NewRoleService(accountsRepo)
 
-	// Only the admin process owns the schema and the first account; a workbench
-	// process joins an existing database. This runs before the sign-in source is
-	// built, because that source checks the role it hands new accounts against
-	// rows a migration has to have created.
-	if cfg.HasRole(config.RoleAdmin) {
-		if err := db.Migrate(ctx, cfg.DatabaseURL); err != nil {
-			logger.Error("migration failed", "error", err)
-			os.Exit(1)
-		}
-		if err := users.Bootstrap(ctx, cfg.BootstrapUsername, cfg.BootstrapEmail, cfg.BootstrapName,
-			cfg.BootstrapSubject, cfg.BootstrapPassword); err != nil {
-			logger.Error("bootstrap failed", "error", err)
-			os.Exit(1)
-		}
+	// The API initializes the schema and owner before building the sign-in service.
+	if err := db.Migrate(ctx, cfg.DatabaseURL); err != nil {
+		logger.Error("migration failed", "error", err)
+		os.Exit(1)
+	}
+	if err := users.Bootstrap(ctx, cfg.BootstrapUsername, cfg.BootstrapEmail, cfg.BootstrapName,
+		cfg.BootstrapSubject, cfg.BootstrapPassword); err != nil {
+		logger.Error("bootstrap failed", "error", err)
+		os.Exit(1)
 	}
 
 	// The one way in. Built here so a key set that cannot be reached, or an
@@ -218,9 +212,7 @@ func main() {
 	threads.WithAgents(agentsService)
 	go threads.RunExecutor(ctx)
 	connectorsService := connectors.New(ctx, connectors.NewRepo(conn), agentsService, cipher)
-	if cfg.HasRole(config.RoleAdmin) || cfg.HasRole(config.RoleWorkbench) {
-		connectorsService.Start()
-	}
+	connectorsService.Start()
 
 	// Closing a socket is bookkeeping over a map held in this process: no SQL, no
 	// round trip, so it can run often and should, because the TTL it enforces is
@@ -307,7 +299,7 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("api listening", "addr", cfg.Addr, "env", cfg.Env, "roles", strings.Join(cfg.Roles, ","),
+		logger.Info("api listening", "addr", cfg.Addr, "env", cfg.Env,
 			"mode", cfg.AuthMode, "issuer", cfg.Issuer, "database", cfg.SafeDatabaseURL())
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server stopped unexpectedly", "error", err)

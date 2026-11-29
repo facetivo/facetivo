@@ -98,14 +98,14 @@ to guarantee, `service` for policy.
 
 ## HTTP API
 
-A session lives in an `HttpOnly`, `SameSite=Lax` cookie; `Authorization: Bearer` is accepted too.
-Everything needs one except `health` and `auth/config`. Routes are grouped by domain — `auth`, `overview`,
-`users`, `groups`, `roles`, `providers`, `datasources`, `memories`, `conversations` — and
-`server/internal/api/router.go` is the list of them; this file does not keep a second copy.
-`APP_ROLES=admin|workbench` (both by default) decides which plane a process serves — one that does
-not include `admin` does not mount the management routes at all, rather than guarding them.
-`APP_AUTH_MODE=standalone|external` decides which door exists: the password routes are mounted only
-in `standalone`, and an `external` process only ever verifies. See `docs/identity.md`.
+One API process serves both apps, runs database migrations, bootstraps the owner and starts the
+workers. The former `APP_ROLES` setting has no effect. The existing routes in
+`server/internal/api/router.go` remain available. A public proxy that used deployment roles to
+isolate management routes must apply that isolation in its forwarding rules.
+
+A session lives in an `HttpOnly`, `SameSite=Lax` cookie. The API also accepts `Authorization: Bearer`.
+Health, auth config and share-token reads are available without a session. Sign-in, sign-out and
+password changes are available in `APP_AUTH_MODE=standalone`. See `docs/identity.md` for external auth.
 
 ## Console
 
