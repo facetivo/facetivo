@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
   EmptyState,
@@ -14,16 +14,15 @@ import { datasetFileOf, download } from '@console/components/dataset/DatasetPort
 import { adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
-import type { Dataset } from '@console/types'
+import type { Dataset, DatasetDomain } from '@console/types'
 import { DatasetEditor } from '@console/components/dataset/DatasetEditor'
+import { DatasetDomainPicker, groupDatasets } from '@console/components/dataset/DatasetDomainPicker'
+import { DatasetDomainDialog } from './DatasetDomainDialog'
 
 const PAGE_SIZE = 20
 
 /**
- * The semantic layer as a list of what has been described.
- *
- * The row says which connection a dataset lives in and how many columns and measures it carries,
- * because that is the shape of the answer somebody would get from it — not where the table is.
+ * Manage published datasets and their business query domains.
  */
 export function DatasetsPage() {
   const { t, errorText } = useI18n()
@@ -33,10 +32,21 @@ export function DatasetsPage() {
   const [creating, setCreating] = useState(false)
   const [editTarget, setEditTarget] = useState<Dataset | null>(null)
 
+  const [domainId, setDomainId] = useState<string>()
+  const [domainDialog, setDomainDialog] = useState<DatasetDomain | 'new'>()
+  const domainQuery = useQuery({ queryKey: ['dataset-domains', 'admin'], queryFn: api.listDatasetDomains })
+  const canCreate = can('data:datasets:create')
+  const canUpdate = can('data:datasets:update')
+  const domain = domainQuery.data?.items.find((item) => item.id === domainId)
   const [search, setSearch] = useState('')
   const [debounced, setDebounced] = useState('')
   const [page, setPage] = useState(1)
   const [deleteTarget, setDeleteTarget] = useState<Dataset | null>(null)
+
+  const selectDomain = (id: string | undefined) => {
+    setDomainId(id)
+    setPage(1)
+  }
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -47,9 +57,8 @@ export function DatasetsPage() {
   }, [search])
 
   const listQuery = useQuery({
-    queryKey: ['datasets', { debounced, page }],
-    queryFn: () => api.listDatasets({ q: debounced || undefined, page, pageSize: PAGE_SIZE }),
-    placeholderData: keepPreviousData,
+    queryKey: ['datasets', { debounced, page, domainId }],
+    queryFn: () => api.listDatasets({ q: debounced || undefined, domainId, page, pageSize: PAGE_SIZE }),
   })
 
   const deleteMutation = useMutation({
@@ -58,18 +67,28 @@ export function DatasetsPage() {
       push('success', t('datasets.deleted'), target.name)
       setDeleteTarget(null)
       queryClient.invalidateQueries({ queryKey: ['datasets'] })
+      queryClient.invalidateQueries({ queryKey: ['dataset-domains'] })
     },
     onError: (err) => push('error', t('datasets.saveFailed'), errorText(err)),
   })
 
   const datasets = listQuery.data?.items ?? []
+  const grouped = groupDatasets(datasets)
   const total = listQuery.data?.total ?? 0
 
   // The connection picker needs the connections, under a key of its own so the rows it holds are
   // the whole list rather than the page the table next door is on.
   const sourceQuery = useQuery({
     queryKey: ['datasources', 'for-dataset'],
-    queryFn: () => api.listDataSources({ pageSize: 100 }),
+    queryFn: async () => {
+      const first = await api.listDataSources({ pageSize: 100 })
+      const items = [...first.items]
+      for (let page = 2; (page - 1) * first.pageSize < first.total; page += 1) {
+        const next = await api.listDataSources({ page, pageSize: first.pageSize })
+        items.push(...next.items)
+      }
+      return items
+    },
     staleTime: 30_000,
   })
 
@@ -90,10 +109,11 @@ export function DatasetsPage() {
             </div>
           </div>
           <div className="toolbar-actions">
+            {canCreate ? <Button onClick={() => setDomainDialog('new')}>{t('datasets.domainNew')}</Button> : null}
             <Button
               variant="primary"
               icon={<PlusIcon size={15} />}
-              disabled={!can('data:datasets:create')}
+              disabled={!canCreate}
               onClick={() => setCreating(true)}
             >
               {t('datasets.new')}
@@ -101,100 +121,122 @@ export function DatasetsPage() {
           </div>
         </div>
 
-        {listQuery.isPending ? (
-          <div className="panel-loading">
-            <Spinner />
-          </div>
-        ) : datasets.length === 0 ? (
-          <EmptyState
-            title={debounced ? t('datasets.emptyFilteredTitle') : t('datasets.emptyTitle')}
-            description={
-              debounced ? t('datasets.emptyFilteredDescription') : t('datasets.emptyDescription')
-            }
-            action={
-              debounced || !can('data:datasets:create') ? undefined : (
-                <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
-                  {t('datasets.new')}
-                </Button>
-              )
-            }
-          />
-        ) : (
-          <div className="access-list">
-            {datasets.map((dataset) => (
-              <div
-                className="access-row access-row-clickable"
-                key={dataset.id}
-              >
-                <button
-                  type="button"
-                  className="access-row-main"
-                  disabled={!can('data:datasets:update')}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    setEditTarget(dataset)
-                  }}
-                >
-                  <span className="access-row-name">
-                    {dataset.name}
-                    <span className="access-chip">
-                      {dataset.kind === 'virtual'
-                        ? t('datasets.kindVirtual')
-                        : t('datasets.kindPhysical')}
-                    </span>
-                    {dataset.enabled ? null : (
-                      <span className="access-chip">{t('datasets.disabled')}</span>
-                    )}
-                    {dataset.restricted ? (
-                      <span className="access-chip">{t('datasets.tabAccess')}</span>
-                    ) : null}
-                  </span>
-                  <span className="access-row-meta">
-                    {dataset.dataSourceName}
-                    {' · '}
-                    {dataset.columnCount} {t('datasets.columns')}
-                    {' · '}
-                    {dataset.measureCount} {t('datasets.measures')}
-                  </span>
-                </button>
-                <span className="access-row-meta">{dataset.slug}</span>
-                <IconButton
-                  label={`${t('datasets.export')} ${dataset.name}`}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    void api.dataset(dataset.id, { management: '1' }).then(({ dataset: full }) =>
-                      download(datasetFileOf(full)),
-                    )
-                  }}
-                >
-                  <ArrowUpRightIcon size={14} />
-                </IconButton>
-                {can('data:datasets:delete') ? (
-                  <IconButton
-                    label={`${t('common.delete')} ${dataset.name}`}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      setDeleteTarget(dataset)
-                    }}
-                  >
-                    <TrashIcon size={14} />
-                  </IconButton>
-                ) : null}
+        <div className="dataset-domain-layout">
+          <DatasetDomainPicker catalog={domainQuery.data} selected={domainId} onSelect={selectDomain} />
+          <div className="dataset-domain-results">
+            {domainQuery.isError ? <p className="field-error" role="alert">{errorText(domainQuery.error)}</p> : null}
+            {domain ? (
+              <div className="dataset-domain-heading">
+                <div>
+                  <h2>{domain.name}</h2>
+                  {domain.description ? <p>{domain.description}</p> : null}
+                  <p className="muted">{sourceQuery.data?.find((item) => item.id === domain.dataSourceId)?.name}</p>
+                </div>
+                {canUpdate ? <Button onClick={() => setDomainDialog(domain)}>{t('datasets.domainEdit')}</Button> : null}
               </div>
-            ))}
+            ) : null}
+            {listQuery.isPending ? (
+              <div className="panel-loading">
+                <Spinner />
+              </div>
+            ) : listQuery.isError ? (
+              <p className="field-error" role="alert">{errorText(listQuery.error)}</p>
+            ) : datasets.length === 0 ? (
+              <EmptyState
+                title={debounced ? t('datasets.emptyFilteredTitle') : t('datasets.emptyTitle')}
+                description={debounced ? t('datasets.emptyFilteredDescription') : t('datasets.emptyDescription')}
+                action={
+                  debounced || !canCreate ? undefined : (
+                    <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
+                      {t('datasets.new')}
+                    </Button>
+                  )
+                }
+              />
+            ) : (
+              <div className="dataset-domain-groups">
+                {grouped.map((section) => (
+                  <section key={section.id}>
+                    {domainId === undefined ? <h2>{section.name || t('datasets.standaloneDatasets')}</h2> : null}
+                    <div className="dataset-admin-rows">
+                      {section.items.map((dataset) => (
+                        <div className="access-row access-row-clickable" key={dataset.id}>
+                          <button
+                            type="button"
+                            className="access-row-main"
+                            disabled={!canUpdate}
+                            onClick={() => setEditTarget(dataset)}
+                          >
+                            <span className="access-row-name">
+                              {dataset.name}
+                              <span className="access-row-meta">
+                                {t(dataset.kind === 'virtual' ? 'datasets.kindVirtual' : dataset.kind === 'table' ? 'datasets.kindTable' : 'datasets.kindPhysical')}
+                              </span>
+                              {dataset.enabled ? null : (
+                                <span className="access-chip">{t('datasets.disabled')}</span>
+                              )}
+                              {dataset.restricted ? (
+                                <span className="access-chip">{t('datasets.tabAccess')}</span>
+                              ) : null}
+                            </span>
+                            <span className="access-row-meta">
+                              {dataset.columnCount} {t('datasets.columns')}
+                              {' · '}
+                              {dataset.measureCount} {t('datasets.measures')}
+                            </span>
+                          </button>
+                          <span className="access-row-meta">{dataset.slug}</span>
+                          <IconButton
+                            label={`${t('datasets.export')} ${dataset.name}`}
+                            onClick={() => {
+                              void api.dataset(dataset.id, { management: '1' }).then(({ dataset: full }) =>
+                                download(datasetFileOf(full)),
+                              )
+                            }}
+                          >
+                            <ArrowUpRightIcon size={14} />
+                          </IconButton>
+                          {can('data:datasets:delete') ? (
+                            <IconButton
+                              label={`${t('common.delete')} ${dataset.name}`}
+                              onClick={() => setDeleteTarget(dataset)}
+                            >
+                              <TrashIcon size={14} />
+                            </IconButton>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            )}
+            {total > 0 ? (
+              <Pagination page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} />
+            ) : null}
           </div>
-        )}
-        {total > 0 ? (
-          <Pagination page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} />
-        ) : null}
+        </div>
       </div>
 
+      {domainDialog ? <DatasetDomainDialog
+        domain={domainDialog === 'new' ? undefined : domainDialog}
+        sources={sourceQuery.data ?? []}
+        onClose={() => setDomainDialog(undefined)}
+        onSaved={(id) => {
+          setDomainDialog(undefined)
+          selectDomain(id)
+          void queryClient.invalidateQueries({ queryKey: ['dataset-domains'] })
+          void queryClient.invalidateQueries({ queryKey: ['datasets'] })
+        }}
+      /> : null}
 
       <DatasetEditor
         open={creating || Boolean(editTarget)}
         canWrite={can('data:datasets:create') || can('data:datasets:update')}
         dataset={editTarget}
-        sources={sourceQuery.data?.items ?? []}
+        domains={domainQuery.data?.items ?? []}
+        initialDomainId={domainId || undefined}
+        sources={sourceQuery.data ?? []}
         onClose={() => {
           setCreating(false)
           setEditTarget(null)
@@ -203,6 +245,7 @@ export function DatasetsPage() {
           setCreating(false)
           setEditTarget(null)
           queryClient.invalidateQueries({ queryKey: ['datasets'] })
+          queryClient.invalidateQueries({ queryKey: ['dataset-domains'] })
         }}
         onDelete={(target) => {
           setCreating(false)

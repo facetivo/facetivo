@@ -1,18 +1,19 @@
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router-dom'
 import { workbenchApi as api } from '@console/lib/api'
 import { localizedText } from '@console/lib/text'
 import { useI18n } from '@console/i18n'
-import { Button, EmptyState, IconButton, Select, Spinner, Tabs } from '@console/components/ui'
-import type { Dataset, DatasetColumn, DatasetMeasure } from '@console/types'
+import { Button, EmptyState, IconButton, Spinner, Tabs } from '@console/components/ui'
+import type { WorkbenchDataset, DatasetColumn, DatasetMeasure } from '@console/types'
 import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, CopyIcon, PanelLeftIcon, RefreshIcon, SchemaIcon, SearchIcon } from '@console/components/icons'
 import LoadMore from '../../components/LoadMore'
 import { copyText } from '../../clipboard'
 import { nextPage, useLoaded } from '../../paging'
 import { PageHead, PanelResize, useContainerWidth, usePanelResize, usePaneOpen } from '../shell/Pane'
 import { useSpace } from '../../state/space'
+import { DatasetDomainPicker, groupDatasets } from '@console/components/dataset/DatasetDomainPicker'
 import './datasets-content.css'
 
 const PAGE_SIZE = 20
@@ -25,7 +26,9 @@ export function DatasetsPage() {
   const home = space.homeKey
   const [filter, setFilter] = useState('')
   const [query, setQuery] = useState('')
-  const [sourceId, setSourceId] = useState('')
+  const [domain, setDomain] = useState<{ home: string; id?: string }>({ home })
+  const domainId = domain.home === home ? domain.id : undefined
+  const setDomainId = (id: string | undefined) => setDomain({ home, id })
   const searchRef = useRef<HTMLInputElement>(null)
   const { ref: rootRef, width } = useContainerWidth<HTMLElement>()
   const inspectorRef = useRef<HTMLElement>(null)
@@ -55,23 +58,21 @@ export function DatasetsPage() {
     return () => window.clearTimeout(timer)
   }, [filter])
 
-  const sourcesQuery = useQuery({
-    queryKey: ['datasources', 'for-dataset'],
-    queryFn: () => api.listDataSources({ pageSize: 100 }),
+  const domainsQuery = useQuery({
+    queryKey: ['dataset-domains', 'workbench', home],
+    queryFn: () => api.listDatasetDomains(home),
     staleTime: 60_000,
   })
   const listQuery = useInfiniteQuery({
-    queryKey: ['datasets', 'workbench', home, sourceId, query],
-    queryFn: ({ pageParam }) => api.listDatasets({ home, q: query, dataSourceId: sourceId || undefined, page: pageParam, pageSize: PAGE_SIZE }),
+    queryKey: ['datasets', 'workbench', home, domainId, query],
+    queryFn: ({ pageParam }) => api.listDatasets({ home, q: query, domainId, page: pageParam, pageSize: PAGE_SIZE }),
     initialPageParam: 1,
     getNextPageParam: nextPage,
   })
   const loaded = useLoaded(listQuery.data)
   const total = listQuery.data?.pages.at(-1)?.total ?? 0
-  const { filed, shared } = useMemo(() => ({
-    filed: loaded.filter((one) => one.provenance?.owned),
-    shared: loaded.filter((one) => !one.provenance?.owned),
-  }), [loaded])
+  const grouped = groupDatasets(loaded)
+  const selectedDomain = domainsQuery.data?.items.find((item) => item.id === domainId)
   const detailQuery = useQuery({
     queryKey: ['dataset', 'catalog', id, home],
     queryFn: () => api.dataset(id!, { group: home }),
@@ -86,15 +87,15 @@ export function DatasetsPage() {
     } else setOpen(!open)
   }
   const toggleLabel = compact ? t(listSelected ? 'workbench.layout.backToContent' : 'workbench.layout.backToList', { name: t('nav.datasets') }) : t(open ? 'workbench.layout.hideList' : 'workbench.layout.showList', { name: t('nav.datasets') })
-  const originOf = (dataset: Dataset) => dataset.groupId ? dataset.provenance?.groupName || t('datasets.originGroupUnknown') : t('datasets.noSpaceAssigned')
+  const originOf = (dataset: WorkbenchDataset) => dataset.groupId ? dataset.provenance?.groupName || t('datasets.originGroupUnknown') : t('datasets.noSpaceAssigned')
   const activeIndex = loaded.findIndex((one) => one.id === id)
   const retryList = () => { if (listQuery.isFetchNextPageError) void listQuery.fetchNextPage(); else void listQuery.refetch() }
-  const rows = (list: Dataset[]) => <div className="wb-dataset-entries">
+  const rows = (list: WorkbenchDataset[]) => <div className="wb-dataset-entries">
     {list.map((dataset) => <button type="button" className="wb-dataset-entry" key={dataset.id} data-dataset-id={dataset.id} data-active={id === dataset.id || undefined}
       aria-current={id === dataset.id ? 'true' : undefined} onClick={() => select(dataset.id)}>
       <SchemaIcon size={15} />
-      <span className="wb-dataset-entry-name" title={dataset.name}>{dataset.name}</span>
-      <span className="wb-dataset-entry-source" title={dataset.kind === 'table' ? t('datasets.kindTable') : dataset.dataSourceName || '—'}>{dataset.kind === 'table' ? t('datasets.kindTable') : dataset.dataSourceName || '—'}</span>
+      <span className="wb-dataset-entry-name" title={dataset.name}>{dataset.name}<code>{dataset.slug}</code></span>
+      <span className="wb-dataset-entry-source">{t(dataset.provenance?.owned ? 'spaces.owned' : 'spaces.granted')}</span>
       <span className="wb-dataset-entry-count" title={t('datasets.columns')}>{dataset.columnCount}</span>
       <span className="wb-dataset-entry-count" title={t('datasets.measures')}>{dataset.measureCount}</span>
       <ChevronRightIcon className="wb-dataset-entry-arrow" size={13} />
@@ -103,7 +104,7 @@ export function DatasetsPage() {
 
   return <main ref={rootRef} className="wb-main wb-datasets-workspace" data-resizing={resize.resizing || undefined} data-compact={compact || undefined}
     style={{ '--dataset-directory-width': `${resize.width}px` } as CSSProperties}>
-    <PageHead toggle={id ? <button type="button" className="wb-pane-switch" aria-label={toggleLabel} title={toggleLabel} aria-expanded={directoryVisible} aria-controls={directoryId} onClick={toggleDirectory}><PanelLeftIcon size={17} /></button> : undefined} action={<IconButton label={t('common.retry')} onClick={() => { void listQuery.refetch(); if (id) void detailQuery.refetch() }} disabled={listQuery.isFetching}><RefreshIcon size={15} /></IconButton>}>
+    <PageHead toggle={id ? <button type="button" className="wb-pane-switch" aria-label={toggleLabel} title={toggleLabel} aria-expanded={directoryVisible} aria-controls={directoryId} onClick={toggleDirectory}><PanelLeftIcon size={17} /></button> : undefined} action={<IconButton label={t('common.retry')} onClick={() => { void listQuery.refetch(); void domainsQuery.refetch(); if (id) void detailQuery.refetch() }} disabled={listQuery.isFetching}><RefreshIcon size={15} /></IconButton>}>
       <h1 className="wb-page-title">{t('nav.datasets')}</h1>
       <span className="wb-dataset-total" aria-live="polite">{listQuery.isPending ? '—' : total}</span>
     </PageHead>
@@ -114,22 +115,26 @@ export function DatasetsPage() {
             onChange={(event) => setFilter(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape' && filter) { setFilter(''); event.stopPropagation() } }} />
             {filter ? <button type="button" aria-label={t('common.clear')} onClick={() => { setFilter(''); searchRef.current?.focus() }}><CloseIcon size={12} /></button> : null}
           </div>
-          {(sourcesQuery.data?.items.length ?? 0) > 1 ? <Select aria-label={t('datasets.dataSource')} value={sourceId} onChange={(event) => setSourceId(event.target.value)}>
-            <option value="">{t('datasets.allSources')}</option>{sourcesQuery.data?.items.map((one) => <option key={one.id} value={one.id}>{one.name}</option>)}
-          </Select> : null}
         </div>
-        <div className="wb-dataset-directory-scroll">
-          <div className="wb-dataset-columns" aria-hidden="true"><span /> <span>{t('datasets.content.name')}</span><span>{t('datasets.content.source')}</span><span>{t('datasets.columns')}</span><span>{t('datasets.measures')}</span><span /></div>
-          {listQuery.isPending ? <div className="panel-loading"><Spinner /></div> : listQuery.isError && !loaded.length ? <div className="wb-dataset-notice" role="alert">
-            <EmptyState title={t('datasets.catalogLoadError')} description={errorText(listQuery.error)} /><Button onClick={retryList}>{t('common.retry')}</Button>
-          </div> : !loaded.length ? <div className="wb-dataset-notice"><EmptyState title={t(query || sourceId ? 'datasets.emptyFiltered' : 'datasets.workbenchEmptyTitle')}
-            description={t(query || sourceId ? 'datasets.emptyFilteredHint' : 'datasets.workbenchEmptyDescription')} />{query || sourceId ? <Button onClick={() => { setFilter(''); setSourceId('') }}>{t('common.clearFilters')}</Button> : null}</div> : <>
-            {filed.length ? <section className="wb-dataset-directory-group"><h2>{t('spaces.owned')}<span>{filed.length}</span></h2>{rows(filed)}</section> : null}
-            {shared.length ? <section className="wb-dataset-directory-group"><h2>{t('spaces.granted')}<span>{shared.length}</span></h2>{rows(shared)}</section> : null}
-            {listQuery.isError ? <p className="wb-dataset-notice field-error" role="alert">{errorText(listQuery.error)} <Button onClick={retryList}>{t('common.retry')}</Button></p> : listQuery.hasNextPage ? <>
-              <LoadMore fetching={listQuery.isFetchingNextPage} onReach={() => void listQuery.fetchNextPage()} /><Button className="wb-dataset-load" size="sm" disabled={listQuery.isFetchingNextPage} onClick={() => void listQuery.fetchNextPage()}>{t('common.loadMore')}</Button>
-            </> : null}
-          </>}
+        <div className="wb-dataset-domain-body">
+          <DatasetDomainPicker catalog={domainsQuery.data} selected={domainId} onSelect={setDomainId} />
+          <div className="wb-dataset-directory-scroll">
+            {domainsQuery.isError ? <p className="wb-dataset-notice field-error" role="alert">{errorText(domainsQuery.error)}</p> : null}
+            {selectedDomain?.description ? <p className="wb-dataset-domain-description">{selectedDomain.description}</p> : null}
+            <div className="wb-dataset-columns" aria-hidden="true"><span /> <span>{t('datasets.content.name')}</span><span>{t('datasets.group')}</span><span>{t('datasets.columns')}</span><span>{t('datasets.measures')}</span><span /></div>
+            {listQuery.isPending ? <div className="panel-loading"><Spinner /></div> : listQuery.isError && !loaded.length ? <div className="wb-dataset-notice" role="alert">
+              <EmptyState title={t('datasets.catalogLoadError')} description={errorText(listQuery.error)} /><Button onClick={retryList}>{t('common.retry')}</Button>
+            </div> : !loaded.length ? <div className="wb-dataset-notice"><EmptyState title={t(query || domainId !== undefined ? 'datasets.emptyFiltered' : 'datasets.workbenchEmptyTitle')}
+              description={t(query || domainId !== undefined ? 'datasets.emptyFilteredHint' : 'datasets.workbenchEmptyDescription')} />{query || domainId !== undefined ? <Button onClick={() => { setFilter(''); setDomainId(undefined) }}>{t('common.clearFilters')}</Button> : null}</div> : <>
+              {grouped.map((section) => <section key={section.id} className="wb-dataset-directory-group">
+                {domainId === undefined ? <h2>{section.name || t('datasets.standaloneDatasets')}</h2> : null}
+                {rows(section.items)}
+              </section>)}
+              {listQuery.isError ? <p className="wb-dataset-notice field-error" role="alert">{errorText(listQuery.error)} <Button onClick={retryList}>{t('common.retry')}</Button></p> : listQuery.hasNextPage ? <>
+                <LoadMore fetching={listQuery.isFetchingNextPage} onReach={() => void listQuery.fetchNextPage()} /><Button className="wb-dataset-load" size="sm" disabled={listQuery.isFetchingNextPage} onClick={() => void listQuery.fetchNextPage()}>{t('common.loadMore')}</Button>
+              </> : null}
+            </>}
+          </div>
         </div>
         <footer className="wb-dataset-directory-footer">{t('datasets.content.loaded', { count: loaded.length, total })}</footer>
       </section>
@@ -166,7 +171,7 @@ function isColumn(value: DatasetColumn | DatasetMeasure): value is DatasetColumn
   return 'dataType' in value
 }
 
-function DatasetInspector({ dataset, origin }: { dataset: Dataset; origin: string }) {
+function DatasetInspector({ dataset, origin }: { dataset: WorkbenchDataset; origin: string }) {
   const { t, locale } = useI18n()
   const [pane, setPane] = useState<'columns' | 'measures' | 'about'>('columns')
   const [filter, setFilter] = useState('')
@@ -197,12 +202,12 @@ function DatasetInspector({ dataset, origin }: { dataset: Dataset; origin: strin
 
   return <>
     <div className="wb-dataset-identity"><code>{dataset.slug}</code><CopyValue value={dataset.slug} label={t('datasets.content.copyReference')} />
-      <span>{dataset.dataSourceName || origin}</span></div>
+      <span>{dataset.domainName || t('datasets.standalone')}</span></div>
     {!dataset.canQuery ? <p className="wb-dataset-access-note">{t('datasets.notQueryableHere')}</p> : null}
     <Tabs value={pane} onChange={(next) => { setPane(next); setFilter(''); setExpanded(null) }} label={t('datasets.tabs')} items={[
       { value: 'columns', label: `${t('datasets.tabColumns')} ${dataset.columnCount}` },
       { value: 'measures', label: `${t('datasets.tabMeasures')} ${dataset.measureCount}` },
-      { value: 'about', label: t('datasets.tabSource') },
+      { value: 'about', label: t('datasets.domainAbout') },
     ]} />
     {pane !== 'about' ? <div className="wb-dataset-field-toolbar"><div className="wb-dataset-search"><SearchIcon size={13} />
       <input ref={searchRef} value={filter} aria-label={t('datasets.content.searchFields')} placeholder={t('datasets.content.searchFields')} onChange={(event) => setFilter(event.target.value)}
@@ -212,8 +217,8 @@ function DatasetInspector({ dataset, origin }: { dataset: Dataset; origin: strin
     <div className="wb-dataset-inspector-scroll">
       {pane === 'about' ? <div className="wb-dataset-about">
         {dataset.description ? <p>{dataset.description}</p> : null}
-        <dl><dt>{t('datasets.group')}</dt><dd>{origin}</dd><dt>{t('datasets.dataSource')}</dt><dd>{dataset.dataSourceName || '—'}</dd><dt>{t('datasets.kind')}</dt><dd>{t(`datasets.kind${dataset.kind === 'table' ? 'Table' : dataset.kind === 'virtual' ? 'Virtual' : 'Physical'}`)}</dd><dt>{t('datasets.tabAccess')}</dt><dd>{t(dataset.restricted ? 'datasets.content.restricted' : 'datasets.content.unrestricted')}</dd></dl>
-        {dataset.statement ? <details><summary>{t('datasets.statement')}</summary><pre>{dataset.statement}</pre></details> : null}
+        {!dataset.domainId ? <p>{t('datasets.standaloneHint')}</p> : null}
+        <dl><dt>{t('datasets.group')}</dt><dd>{origin}</dd><dt>{t('datasets.domain')}</dt><dd>{dataset.domainName || t('datasets.standalone')}</dd><dt>{t('datasets.kind')}</dt><dd>{t(`datasets.kind${dataset.kind === 'table' ? 'Table' : dataset.kind === 'virtual' ? 'Virtual' : 'Physical'}`)}</dd><dt>{t('datasets.tabAccess')}</dt><dd>{t(dataset.restricted ? 'datasets.content.restricted' : 'datasets.content.unrestricted')}</dd></dl>
         <details><summary>{t('datasets.content.queryLimits')}</summary><dl><dt>{t('datasets.queryTimeout')}</dt><dd>{bound(dataset.queryTimeoutSeconds)}</dd><dt>{t('datasets.answerTtl')}</dt><dd>{bound(dataset.answerTtlSeconds)}</dd><dt>{t('datasets.refresh')}</dt><dd>{bound(dataset.refreshSeconds)}</dd></dl></details>
       </div> : (pane === 'columns' ? columns : measures).length ? <table className="wb-dataset-fields-table">
         <thead><tr><th>{t(pane === 'columns' ? 'datasets.columnName' : 'datasets.measureName')}</th><th>{t(pane === 'columns' ? 'datasets.columnType' : 'datasets.measureExpression')}</th><th><span className="wb-visually-hidden">{t('common.actions')}</span></th></tr></thead>

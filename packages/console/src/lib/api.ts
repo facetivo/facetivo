@@ -2,7 +2,9 @@ import { ADMIN_API, WORKBENCH_API } from './apiPaths'
 import type {
   Agent,
   AgentGrant,
-  DatasetRelation,
+  DatasetDomain,
+  DatasetDomainList,
+  WorkbenchDataset,
   Insights,
   PersonDetail,
   SessionStep,
@@ -312,7 +314,9 @@ function requestFor(base: string) {
 const adminRequest = requestFor(ADMIN_API)
 const workbenchRequest = requestFor(WORKBENCH_API)
 
-function sharedEndpoints(request: typeof adminRequest) {
+type DatasetCatalogQuery = { domainId?: string; home?: string; group?: string; q?: string; dataSourceId?: string; page?: number; pageSize?: number }
+
+function sharedEndpoints<DatasetView>(request: typeof adminRequest) {
   return {
     // Which door this deployment shows. Public: the login page asks before anyone
     // is signed in.
@@ -364,14 +368,10 @@ function sharedEndpoints(request: typeof adminRequest) {
 
     // The semantic layer: what a table means rather than where it is. `suggest` asks the source
     // what columns it has, so a form starts filled in rather than typed from memory.
-    listDatasets: (query: { home?: string; group?: string; q?: string; dataSourceId?: string; page?: number; pageSize?: number }) =>
-      request<Paginated<Dataset>>(`/datasets${toQuery({ ...query, home: query.home ?? query.group, group: undefined })}`),
+    listDatasets: (query: DatasetCatalogQuery) =>
+      request<Paginated<DatasetView>>(`/datasets${toQuery({ ...query, home: query.home ?? query.group, group: undefined })}`),
 
-    dataset: (id: string, query?: { group?: string; management?: '1' }) => request<{ dataset: Dataset }>(`/datasets/${encodeURIComponent(id)}${toQuery(query)}`),
-    // A join is allowed because the pair was declared related; these are that declaration.
-    datasetRelations: (id: string) =>
-      request<{ relations: DatasetRelation[] }>(`/datasets/${id}/relations`),
-
+    dataset: (id: string, query?: { group?: string; management?: '1' }) => request<{ dataset: DatasetView }>(`/datasets/${encodeURIComponent(id)}${toQuery(query)}`),
     listUsers: (query: UserListQuery) =>
       request<Paginated<User>>(`/users${toQuery({ ...query })}`),
 
@@ -413,7 +413,19 @@ function sharedEndpoints(request: typeof adminRequest) {
 export type AuthAPI = Pick<ReturnType<typeof sharedEndpoints>, 'authConfig' | 'login' | 'logout' | 'me'>
 
 export const adminApi = {
-  ...sharedEndpoints(adminRequest),
+  ...sharedEndpoints<Dataset>(adminRequest),
+
+  listDatasetDomains: () => adminRequest<DatasetDomainList>('/dataset-domains'),
+
+  createDatasetDomain: (input: { name: string; description: string; dataSourceId: string }) =>
+    adminRequest<{ domain: DatasetDomain }>('/dataset-domains', { method: 'POST', body: JSON.stringify(input) }),
+
+  updateDatasetDomain: (id: string, input: { name: string; description: string; expectedVersion: number }) =>
+    adminRequest<{ domain: DatasetDomain }>(`/dataset-domains/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) }),
+
+  deleteDatasetDomain: (id: string, version: number) =>
+    adminRequest<void>(`/dataset-domains/${encodeURIComponent(id)}${toQuery({ version })}`, { method: 'DELETE' }),
+
 
   resetPassword: (id: string, password: string) =>
     adminRequest<void>(`/users/${id}/password`, {
@@ -530,16 +542,6 @@ export const adminApi = {
       method: 'PUT',
       body: JSON.stringify({ grants }),
     }),
-  relateDataset: (id: string, payload: { dataset: string }) =>
-    adminRequest<{ relations: DatasetRelation[] }>(`/datasets/${id}/relations`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    }),
-  unrelateDataset: (id: string, other: string) =>
-    adminRequest<{ relations: DatasetRelation[] }>(`/datasets/${id}/relations${toQuery({ dataset: other })}`, {
-      method: 'DELETE',
-    }),
-
   createDataset: (payload: DatasetPayload) =>
     adminRequest<{ dataset: Dataset }>('/datasets', {
       method: 'POST',
@@ -682,7 +684,10 @@ export const adminApi = {
 }
 
 export const workbenchApi = {
-  ...sharedEndpoints(workbenchRequest),
+  ...sharedEndpoints<WorkbenchDataset>(workbenchRequest),
+
+  listDatasetDomains: (home: string) => workbenchRequest<DatasetDomainList>(`/dataset-domains${toQuery({ home })}`),
+
 
   // Presets live in a person's own space or their group's, and are installed into one conversation's
   // context. No platform permission: who may write is answered by membership. `home` is one space —
@@ -733,10 +738,10 @@ export const workbenchApi = {
   // a literal's spelling are known.
   // A statement over the datasets it names. Whoever wrote it wrote it; this side resolves, checks
   // and runs it.
-  askStatement: (sql: string, groupId = '') =>
+  askStatement: (sql: string, groupId = '', domainId = '') =>
     workbenchRequest<DatasetAnswer>('/datasets/ask', {
       method: 'POST',
-      body: JSON.stringify(groupId ? { sql, groupId } : { sql }),
+      body: JSON.stringify({ sql, ...(groupId ? { groupId } : {}), ...(domainId ? { domainId } : {}) }),
     }),
 
   // One panel: the dashboard side writes the statement from the panel's question, the dataset side

@@ -434,7 +434,7 @@ export function QueryLogPage() {
                 onKeyDown={(event) => { if (event.key === 'Enter') setOpen(record.id) }}
               >
                 <td className="audit-td-when">{dateTime(record.createdAt)}</td>
-                <td className="audit-td-name">{record.datasetSlug || '—'}</td>
+                <td className="audit-td-name">{record.datasetSlugs?.join(', ') || record.datasetSlug || '—'}</td>
                 <td className="audit-td-name">{record.dataSourceSlug || '—'}</td>
                 <td>
                   <span className={statusChip(record.status)}>{record.status}</span>
@@ -452,7 +452,7 @@ export function QueryLogPage() {
       <Modal
         open={Boolean(chosen)}
         onClose={() => setOpen('')}
-        title={chosen ? `${chosen.datasetSlug || chosen.dataSourceSlug || '—'} · ${chosen.status}` : ''}
+        title={chosen ? `${chosen.datasetSlugs?.join(', ') || chosen.datasetSlug || chosen.dataSourceSlug || '—'} · ${chosen.status}` : ''}
         size="lg"
         footer={
           <Button variant="secondary" size="sm" onClick={() => chosen && copy(chosen)}>

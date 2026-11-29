@@ -68,7 +68,6 @@ func TestRouterSurfaces(t *testing.T) {
 		{"GET", "/datasets"},
 		{"GET", "/timezones"},
 		{"GET", "/datasets/123"},
-		{"GET", "/datasets/123/relations"},
 	}
 	admin := []route{
 		{"GET", "/overview"},
@@ -112,8 +111,6 @@ func TestRouterSurfaces(t *testing.T) {
 		{"DELETE", "/datasets/123"},
 		{"GET", "/datasets/123/grants"},
 		{"PUT", "/datasets/123/grants"},
-		{"PUT", "/datasets/123/relations"},
-		{"DELETE", "/datasets/123/relations"},
 		{"GET", "/audit/entities"},
 		{"GET", "/audit/queries"},
 		{"GET", "/audit/verify"},
@@ -241,6 +238,9 @@ func TestRouterSurfaces(t *testing.T) {
 				check(base, route{"GET", "/health"}, http.StatusOK)
 				check(base, route{"GET", "/auth/config"}, http.StatusOK)
 				check(base, route{"GET", "/document-catalog"}, http.StatusNotFound)
+				for _, method := range []string{"GET", "PUT", "DELETE"} {
+					check(base, route{method, "/datasets/123/relations"}, http.StatusNotFound)
+				}
 				login, logout, password := http.StatusNotFound, http.StatusNotFound, http.StatusNotFound
 				if mode == config.AuthModeStandalone {
 					login, logout, password = http.StatusUnprocessableEntity, http.StatusNoContent, http.StatusUnauthorized

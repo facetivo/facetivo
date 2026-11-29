@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Button, Drawer, Field, Input, Modal, Spinner } from '@console/components/ui'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Button, Drawer, Field, Input, Modal, Select, Spinner } from '@console/components/ui'
 import { PlayIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { adminApi as api, ApiError } from '@console/lib/api'
@@ -61,8 +61,15 @@ export function SqlWorkbench({
   const [saving, setSaving] = useState(false)
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
+  const [selectedDomain, setSelectedDomain] = useState('')
   const [fields, setFields] = useState<Record<string, string>>({})
   const box = useRef<HTMLTextAreaElement>(null)
+  const domains = useQuery({
+    queryKey: ['dataset-domains', 'admin'],
+    queryFn: api.listDatasetDomains,
+    enabled: saving && Boolean(source),
+  })
+  const availableDomains = domains.data?.items.filter((domain) => domain.dataSourceId === source?.id) ?? []
 
   // A statement belongs to the connection it was written for: opening another one starts clean rather
   // than running the first connection's text against the second.
@@ -111,6 +118,7 @@ export function SqlWorkbench({
       return api.createDataset({
         slug: slug.trim(),
         name: name.trim(),
+        domainId: selectedDomain,
         dataSourceId: source!.id,
         kind: 'virtual',
         statement: text,
@@ -125,6 +133,7 @@ export function SqlWorkbench({
       setSaving(false)
       setFields({})
       queryClient.invalidateQueries({ queryKey: ['datasets'] })
+      queryClient.invalidateQueries({ queryKey: ['dataset-domains'] })
     },
     onError: (error) => {
       if (error instanceof ApiError) {
@@ -139,6 +148,7 @@ export function SqlWorkbench({
     const suggested = `${source?.name ?? ''} SQL`.trim()
     setName(suggested)
     setSlug(slugOf(suggested))
+    setSelectedDomain('')
     setFields({})
     setSaving(true)
   }
@@ -293,7 +303,8 @@ export function SqlWorkbench({
             <Button
               variant="primary"
               loading={save.isPending}
-              disabled={name.trim() === '' || slug.trim() === ''}
+              disabled={name.trim() === '' || slug.trim() === '' || !domains.isSuccess ||
+                (selectedDomain !== '' && !availableDomains.some((domain) => domain.id === selectedDomain))}
               onClick={() => {
                 setFields({})
                 save.mutate()
@@ -318,6 +329,17 @@ export function SqlWorkbench({
           <Field label={t('datasets.slug')} error={fields.slug}>
             <Input value={slug} onChange={(event) => setSlug(event.target.value)} />
           </Field>
+          {domains.isPending ? <Spinner /> : domains.isError ? (
+            <p className="field-error" role="alert">{errorText(domains.error)}</p>
+          ) : (
+            <Field label={t('datasets.domain')} htmlFor="sql-dataset-domain" error={fields.domainId}
+              hint={selectedDomain === '' ? t('datasets.standaloneHint') : undefined}>
+              <Select id="sql-dataset-domain" value={selectedDomain} onChange={(event) => setSelectedDomain(event.target.value)}>
+                <option value="">{t('datasets.standalone')}</option>
+                {availableDomains.map((domain) => <option key={domain.id} value={domain.id}>{domain.name}</option>)}
+              </Select>
+            </Field>
+          )}
           {fields.statement ? (
             <p className="sql-console-failure" role="alert">
               {fields.statement}

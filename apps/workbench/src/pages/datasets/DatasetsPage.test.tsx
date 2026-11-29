@@ -21,7 +21,7 @@ beforeEach(() => {
   localStorage.clear()
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
-  vi.spyOn(api, 'listDataSources').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 100 })
+  vi.spyOn(api, 'listDatasetDomains').mockResolvedValue({ items: [], standaloneCount: 2 })
   vi.spyOn(api, 'listDatasets').mockImplementation(async ({ q }) => ({ items: q ? [] : [dataset, second], total: q ? 0 : 2, page: 1, pageSize: 20 }))
   vi.spyOn(api, 'dataset').mockImplementation(async (id) => ({ dataset: id === second.id ? second : dataset }))
 })

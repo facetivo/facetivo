@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,7 +34,6 @@ const (
 )
 
 type askedQuestion struct {
-	dataset *domain.Dataset
 	source  *domain.DataSource
 	written dialect.Dialect
 	query   dialect.Asked
@@ -62,9 +62,9 @@ func (q *askedQuestion) statement() (string, error) {
 }
 
 func (s *DatasetService) askBound(ctx context.Context, actor *domain.User, question domain.Question,
-	declared map[string]*domain.Dataset) (*domain.QueryResult, error) {
+	declared map[string]*domain.Dataset, domainID string) (*domain.QueryResult, error) {
 	// Authorize and bind before cache reads; caching never replaces permission checks.
-	asked, err := s.prepareBound(ctx, actor, question, declared)
+	asked, err := s.prepareBound(ctx, actor, question, declared, domainID)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,7 @@ func (s *DatasetService) askBound(ctx context.Context, actor *domain.User, quest
 		s.refreshBehind(ctx, actor, key, cached, asked)
 		return cached, nil
 	}
-	return s.answerLocked(ctx, key, timeoutOf(asked.dataset), func() (*domain.QueryResult, error) {
+	return s.answerLocked(ctx, key, asked.read.timeoutOf(), func() (*domain.QueryResult, error) {
 		answer, err := s.sources.queryChecked(ctx, actor, asked)
 		if err != nil {
 			return nil, err
@@ -98,7 +98,7 @@ func (s *DatasetService) answerLocked(ctx context.Context, key string, wait time
 	unlock, err := s.repo.LockAnswer(ctx, key, wait)
 	if err != nil {
 		if errors.Is(err, ErrAnswerBusy) {
-			return nil, httpx.NewError(http.StatusServiceUnavailable, "answer_busy", "another reader has been computing this answer for longer than this dataset's wall clock; the next attempt will read what they wrote")
+			return nil, httpx.NewError(http.StatusServiceUnavailable, "answer_busy", "another reader has been computing this answer for longer than the query timeout; the next attempt will read what they wrote")
 		}
 		return nil, err
 	}
@@ -117,7 +117,7 @@ func (s *DatasetService) refreshBehind(ctx context.Context, actor *domain.User, 
 	if err != nil {
 		return
 	}
-	background, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeoutOf(asked.dataset))
+	background, cancel := context.WithTimeout(context.WithoutCancel(ctx), asked.read.timeoutOf())
 	go func() {
 		defer cancel()
 		unlock, err := s.repo.LockAnswer(background, key, 0)
@@ -138,48 +138,17 @@ func (s *DatasetService) refreshBehind(ctx context.Context, actor *domain.User, 
 }
 
 func (s *DatasetService) prepareBound(ctx context.Context, actor *domain.User, question domain.Question,
-	declared map[string]*domain.Dataset) (*askedQuestion, error) {
+	declared map[string]*domain.Dataset, domainID string) (*askedQuestion, error) {
 	if actor == nil {
 		return nil, httpx.NewError(http.StatusForbidden, "forbidden", "A dataset query needs an authenticated user.")
 	}
-	named := datasetsOf(&question)
-	if len(named) == 0 {
-		return nil, httpx.ValidationError(map[string]string{"from.dataset": "a question starts from a dataset"})
+	scope, fields := bindQuestion(&question, declared)
+	if len(fields) != 0 {
+		return nil, httpx.ValidationError(fields)
 	}
-	scope := newScope()
-	var item *domain.Dataset
-	// Load each slug once and resolve against this request's authorized snapshot.
-	for _, slug := range named {
-		if _, ok := scope.bound[slug]; ok {
-			continue
-		}
-		loaded := declared[slug]
-		if declared != nil && loaded == nil {
-			return nil, httpx.ValidationError(map[string]string{"from.dataset": "The SQL names a dataset outside its authorized binding."})
-		}
-		if loaded == nil {
-			var err error
-			loaded, err = s.loadDataset(ctx, actor, slug, "")
-			if err != nil {
-				return nil, err
-			}
-		}
-		if mismatch := scope.accepts("from.dataset", loaded); len(mismatch) != 0 {
-			return nil, httpx.ValidationError(mismatch)
-		}
-		if err := scope.add(loaded); err != nil {
-			return nil, httpx.ValidationError(map[string]string{"from.dataset": err.Error()})
-		}
-		if item == nil {
-			item = loaded
-		}
-	}
-	// Which engine a question runs on is decided by the datasets that read one. A table dataset keeps
-	// its rows here, so the connection may come from the joined side — and a question that names only
-	// local tables has no engine at all, which is said rather than guessed.
-	sourceID := item.DataSourceID
-	if sourceID == "" {
-		sourceID = scope.datasource
+	sourceID, message := scope.connection(domainID)
+	if message != "" {
+		return nil, httpx.ValidationError(map[string]string{"from.dataset": message})
 	}
 	local := sourceID == ""
 	var source *domain.DataSource
@@ -201,11 +170,11 @@ func (s *DatasetService) prepareBound(ctx context.Context, actor *domain.User, q
 			return nil, httpx.NewError(422, "dialect_unknown", fmt.Sprintf("this build cannot write %s", source.Engine))
 		}
 	}
-	asked, fields := s.resolveQuestion(ctx, actor, &question, nil, written, 1, nil, scope)
+	compiled, fields := compileQuestion(&question, written, 1, scope)
 	if len(fields) != 0 {
 		return nil, httpx.ValidationError(fields)
 	}
-	return &askedQuestion{dataset: item, source: source, written: written, query: asked,
+	return &askedQuestion{source: source, written: written, query: compiled.asked,
 		question: question, read: scope, local: local}, nil
 }
 
@@ -235,7 +204,6 @@ func (q *askedQuestion) answerKey() string {
 }
 
 type scopeSet struct {
-	datasource string
 	// withs is what this statement has named so far, and named is the body each name stands for:
 	// a name read twice is one `with` entry, not two.
 	withs []dialect.With
@@ -244,6 +212,7 @@ type scopeSet struct {
 	named      map[string]string
 	versions   map[string]int64
 	bound      map[string]*domain.Dataset
+	timeout    time.Duration
 	ttl        time.Duration
 	ttlSet     bool
 	refresh    time.Duration
@@ -254,23 +223,95 @@ func newScope() *scopeSet {
 	return &scopeSet{versions: map[string]int64{}, bound: map[string]*domain.Dataset{}}
 }
 
-func (s *scopeSet) accepts(path string, item *domain.Dataset) map[string]string {
-	if s == nil || item == nil {
+// bindQuestion collects every dataset referenced by the query before dialect compilation.
+func bindQuestion(question *domain.Question, declared map[string]*domain.Dataset) (*scopeSet, map[string]string) {
+	scope := newScope()
+	if err := scope.bindSources(question, declared, 1); err != nil {
+		return nil, map[string]string{"from.dataset": err.Error()}
+	}
+	if len(scope.bound) == 0 {
+		return nil, map[string]string{"from.dataset": "A question starts from a dataset."}
+	}
+	return scope, nil
+}
+
+func (s *scopeSet) bindSources(question *domain.Question, declared map[string]*domain.Dataset, depth int) error {
+	if question == nil || depth > askMaxDepth {
+		return errors.New("this question is written out of too many others")
+	}
+	if err := s.bindSource(question.From, declared, depth); err != nil {
+		return err
+	}
+	for _, join := range question.Joins {
+		if err := s.bindSource(join.Source, declared, depth); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *scopeSet) bindSource(source domain.Source, declared map[string]*domain.Dataset, depth int) error {
+	if source.Query != nil {
+		return s.bindSources(source.Query, declared, depth+1)
+	}
+	if source.Dataset == "" || s.bound[source.Dataset] != nil {
 		return nil
 	}
-	if item.DataSourceID == "" {
-		// A table dataset keeps its rows here: it is a literal relation in whatever question names it,
-		// not a second connection, so it neither sets nor constrains which connection is read.
-		return nil
+	item := declared[source.Dataset]
+	if item == nil || item.Slug != source.Dataset {
+		return fmt.Errorf("no authorized dataset named %q", source.Dataset)
 	}
-	if s.datasource == "" {
-		s.datasource = item.DataSourceID
-		return nil
+	return s.add(item)
+}
+
+// connection validates the whole binding. Inline tables contribute their domain but need no connection.
+func (s *scopeSet) connection(expectedDomain string) (string, string) {
+	domains := map[string]struct{}{}
+	connections := map[string]struct{}{}
+	sourceID := ""
+	for _, item := range s.bound {
+		domains[item.DomainID] = struct{}{}
+		if item.DataSourceID != "" {
+			connections[item.DataSourceID] = struct{}{}
+			sourceID = item.DataSourceID
+		}
 	}
-	if s.datasource == item.DataSourceID {
-		return nil
+	if _, standalone := domains[""]; standalone && len(s.versions) > 1 {
+		return "", "A standalone dataset cannot be combined with another dataset."
 	}
-	return map[string]string{path: fmt.Sprintf("dataset %q lives on another connection; a question reads one database, so join it inside a dataset instead", item.Slug)}
+	if len(domains) > 1 {
+		return "", "All datasets in a query must belong to the same data domain."
+	}
+	if _, matches := domains[expectedDomain]; expectedDomain != "" && !matches {
+		return "", "All datasets in a query must belong to the selected data domain."
+	}
+	if len(connections) > 1 {
+		return "", "A query cannot read datasets on another connection."
+	}
+	return sourceID, ""
+}
+
+func (s *scopeSet) singleDataset() *domain.Dataset {
+	if len(s.versions) == 1 {
+		for _, item := range s.bound {
+			return item
+		}
+	}
+	return nil
+}
+
+func (s *scopeSet) recordDatasets(record *domain.Query) {
+	if item := s.singleDataset(); item != nil {
+		record.DatasetID, record.DatasetSlug = item.ID, item.Slug
+		return
+	}
+	for id := range s.versions {
+		record.DatasetIDs = append(record.DatasetIDs, id)
+	}
+	for slug := range s.bound {
+		record.DatasetSlugs = append(record.DatasetSlugs, slug)
+	}
+	slices.Sort(record.DatasetSlugs)
 }
 
 func datasetIdentity(item *domain.Dataset) string {
@@ -295,6 +336,12 @@ func (s *scopeSet) add(item *domain.Dataset) error {
 	if item.Slug != "" {
 		s.bound[item.Slug] = item
 	}
+	if item.QueryTimeoutSeconds != nil && item.Kind != domain.DatasetTable {
+		seconds := time.Duration(*item.QueryTimeoutSeconds) * time.Second
+		if s.timeout == 0 || seconds < s.timeout {
+			s.timeout = seconds
+		}
+	}
 	// A dataset that keeps its own rows issues no query, so it does not decide how long an answer is
 	// kept or when it is refreshed: those are facts about the connection, and it has none.
 	if item.AnswerTTLSeconds != nil && item.Kind != domain.DatasetTable {
@@ -310,6 +357,13 @@ func (s *scopeSet) add(item *domain.Dataset) error {
 		}
 	}
 	return nil
+}
+
+func (s *scopeSet) timeoutOf() time.Duration {
+	if s.timeout > 0 {
+		return s.timeout
+	}
+	return queryTimeout
 }
 
 func (s *scopeSet) refreshOf() time.Duration {
@@ -397,28 +451,6 @@ func (s *DatasetService) loadDatasetProjection(ctx context.Context, actor *domai
 		}
 	}
 	return item, nil
-}
-
-func datasetsOf(question *domain.Question) []string { return collectDatasets(question, nil, 1) }
-func collectDatasets(question *domain.Question, out []string, depth int) []string {
-	if question == nil || depth > askMaxDepth {
-		return out
-	}
-	if question.From.Dataset != "" {
-		out = append(out, question.From.Dataset)
-	}
-	if question.From.Query != nil {
-		out = collectDatasets(question.From.Query, out, depth+1)
-	}
-	for _, join := range question.Joins {
-		if join.Source.Dataset != "" {
-			out = append(out, join.Source.Dataset)
-		}
-		if join.Source.Query != nil {
-			out = collectDatasets(join.Source.Query, out, depth+1)
-		}
-	}
-	return out
 }
 
 // momentOf is how a column's moments are read: its type says whether the value is an instant or a

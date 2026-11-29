@@ -80,8 +80,12 @@ func TestTheAskSchemaAsksForAStatement(t *testing.T) {
 	}
 	properties, _ := ask.Schema()["properties"].(map[string]any)
 	sql, _ := properties["sql"].(map[string]any)
-	if sql["description"] != "One SELECT over a dataset, in the platform's SQL." {
+	if sql["description"] != "One SELECT over published datasets, in the platform's SQL." {
 		t.Errorf("SQL instruction missing from the tool schema: %v", sql)
+	}
+	domain, _ := properties["domainId"].(map[string]any)
+	if domain["type"] != "string" {
+		t.Errorf("the tool must accept a preselected domain: %v", domain)
 	}
 }
 
@@ -500,7 +504,7 @@ func newDatasetGroupService(t *testing.T) (*DatasetService, *datasetGroupConnect
 	}
 	for slug, id := range map[string]string{"orders": "orders-id", "personal_orders": "personal-orders-id"} {
 		state.items[slug] = &domain.Dataset{
-			ID: id, Slug: slug, Name: slug, DataSourceID: "warehouse-id", Kind: domain.DatasetPhysical,
+			ID: id, Slug: slug, Name: slug, DataSourceID: "warehouse-id", DomainID: testDomainID, Kind: domain.DatasetPhysical,
 			Table: slug, DefaultLocale: "en", Enabled: true, Restricted: true, Version: 1,
 			SourceEngine: "postgresql",
 			Columns:      []domain.DatasetColumn{{Name: "id", DataType: "number", Dimension: true, Filterable: true, Tags: []string{}}},
@@ -513,9 +517,7 @@ func newDatasetGroupService(t *testing.T) (*DatasetService, *datasetGroupConnect
 	service := NewDatasets(repo, authz, scopes, nil)
 	// This harness is about which datasets a group may read, not about who may join what: every
 	// dataset in it stands in for the same table.
-	service.related = func(context.Context, *domain.User, string, string) (bool, error) {
-		return true, nil
-	}
+
 	return service, state
 }
 
@@ -608,14 +610,14 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 		return datasetGroupRow(state.members[key]), nil
 	case strings.Contains(query, "SELECT d.slug, d.name, d.description"):
 		state.reads["list:"+arg(1)]++
-		rows := &datasetGroupRows{count: 7}
+		rows := &datasetGroupRows{count: 9}
 		for _, item := range state.items {
 			allowed := state.personalGrants[item.ID+":"+arg(0)]
 			if arg(1) != "" {
 				allowed = state.groupGrants[item.ID+":"+arg(1)]
 			}
 			if item.Enabled && (!item.Restricted || allowed) {
-				rows.values = append(rows.values, []driver.Value{item.Slug, item.Name, item.Description, string(item.Kind), "warehouse", int64(len(item.Columns)), int64(len(item.Measures))})
+				rows.values = append(rows.values, []driver.Value{item.Slug, item.Name, item.Description, string(item.Kind), "warehouse", int64(len(item.Columns)), int64(len(item.Measures)), item.DomainID, item.DomainName})
 			}
 		}
 		return rows, nil
@@ -693,8 +695,8 @@ func datasetCatalogRecord(item *domain.Dataset, content bool) *datasetGroupRows 
 	}
 	return datasetGroupRow(item.ID, item.Slug, item.Name, item.DataSourceID, string(item.Kind), item.Schema, item.Table,
 		item.CreatedBy, groupID, item.Statement, item.Description, item.DefaultLocale,
-		item.Enabled, item.Restricted, item.OpenToJoin, item.Version, nil, nil, nil, time.Time{}, time.Time{},
-		"warehouse", "Warehouse", item.SourceEngine, item.SourceCatalog, int64(len(item.Columns)), int64(len(item.Measures)), rows)
+		item.Enabled, item.Restricted, item.Version, nil, nil, nil, time.Time{}, time.Time{},
+		"warehouse", "Warehouse", item.SourceEngine, item.SourceCatalog, int64(len(item.Columns)), int64(len(item.Measures)), rows, item.DomainID, item.DomainName)
 }
 
 type datasetGroupRows struct {

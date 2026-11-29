@@ -1,6 +1,10 @@
 package api
 
 func (a *API) mountWorkbench(routes surfaceRoutes) {
+	routes.scoped("GET /datasets", a.requireAuth(a.dataHandler.ListWorkbenchDatasets))
+	routes.scoped("GET /datasets/{datasetID}", a.requireAuth(a.dataHandler.GetWorkbenchDataset))
+	routes.scoped("GET /dataset-domains", a.requireAuth(a.dataHandler.ListDatasetDomains))
+
 	// One person's notes, not a shared workspace: the owner is the caller, never a parameter.
 	routes.handle("GET /memories", a.requireAuth(a.memories.ListMemories))
 	routes.handle("POST /memories", a.requireAuth(a.memories.CreateMemory))

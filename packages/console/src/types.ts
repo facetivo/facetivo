@@ -973,17 +973,23 @@ export interface Insights {
   failures: DatasetFailure[]
 }
 
-/** One decision about a pair: the two datasets that may be joined. Stored once per pair, in id
- *  order, so a join written from either side reads the same record. */
-export interface DatasetRelation {
-  lowDatasetId: string
-  highDatasetId: string
-  lowName?: string
-  highName?: string
-  createdAt?: string
+export interface DatasetDomain {
+  id: string
+  name: string
+  description: string
+  dataSourceId?: string
+  version?: number
+  datasetCount: number
+}
+
+export interface DatasetDomainList {
+  items: DatasetDomain[]
+  standaloneCount: number
 }
 
 export interface Dataset {
+  domainId?: string
+  domainName?: string
   id: string
   slug: string
   name: string
@@ -1010,7 +1016,6 @@ export interface Dataset {
   enabled: boolean
   restricted: boolean
   /** Any dataset may be joined with this one without a relation of its own: a dimension table. */
-  openToJoin?: boolean
   /**
    * This dataset's own bounds: how long one statement may run, and how long an answer may be reused
    * before the source is asked again. Absent means the platform's default.
@@ -1030,6 +1035,9 @@ export interface Dataset {
   createdAt: string
   updatedAt: string
 }
+
+export type WorkbenchDataset = Omit<Dataset,
+  'dataSourceId' | 'dataSourceName' | 'dataSourceSlug' | 'schema' | 'table' | 'statement' | 'rows'>
 
 /** What a dataset returns when it is looked at: columns, the first rows, and whether more existed. */
 export interface DatasetPreview {
@@ -1081,6 +1089,7 @@ export interface DatasetAnswer extends DatasetPreview {
 }
 
 export interface DatasetPayload {
+  domainId?: string
   slug: string
   name: string
   dataSourceId: string
@@ -1206,6 +1215,7 @@ export interface QueryRecord {
   dataSourceSlug?: string
   datasetId?: string
   datasetSlug?: string
+  datasetSlugs?: string[]
   actorId?: string
   /** Who ran it, as a name. Absent when the account is gone; the id stays either way. */
   actorName?: string

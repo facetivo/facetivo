@@ -13,21 +13,25 @@ import (
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
 var ErrDatasetSlugTaken = errors.New("dataset slug already in use")
 
 const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_name, d.table_name,
 	COALESCE(d.created_by::text, ''), COALESCE(d.group_id::text, ''),
-	d.statement, d.description, d.default_locale, d.enabled, d.restricted, d.open_to_join, d.version,
+	d.statement, d.description, d.default_locale, d.enabled, d.restricted, d.version,
 	d.query_timeout_seconds, d.answer_ttl_s, d.refresh_seconds,
 	d.created_at, d.updated_at,
 	COALESCE(s.slug, ''), COALESCE(s.name, ''), COALESCE(s.engine, ''), COALESCE(s.catalog, ''),
 	(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
 	(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)`
 
-const datasetMetadataColumns = datasetColumns + `, '[]'::jsonb AS content`
-const datasetContentColumns = datasetColumns + `, d.content`
+const datasetDomainColumns = `, COALESCE(d.domain_id::text, ''), COALESCE(dd.name, '')`
+const datasetFrom = ` FROM datasets d LEFT JOIN datasources s ON s.id = d.datasource_id
+	LEFT JOIN dataset_domains dd ON dd.id = d.domain_id `
+const datasetMetadataColumns = datasetColumns + `, '[]'::jsonb AS content` + datasetDomainColumns
+const datasetContentColumns = datasetColumns + `, d.content` + datasetDomainColumns
 
 // ReachableDatasets is what this workspace may ask, which is what `dataset_list` hands a run. A
 // personal workspace uses the person's own grants; a group workspace uses that group's, and never the
@@ -44,9 +48,11 @@ func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string, v
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT d.slug, d.name, d.description, d.kind, COALESCE(s.slug, ''),
 			(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
-			(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)
+			(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id),
+			COALESCE(d.domain_id::text, ''), COALESCE(dd.name, '')
 		FROM datasets d
 		LEFT JOIN datasources s ON s.id = d.datasource_id
+		LEFT JOIN dataset_domains dd ON dd.id = d.domain_id
 		WHERE d.enabled
 		  AND (
 			NOT d.restricted
@@ -70,7 +76,7 @@ func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string, v
 	for rows.Next() {
 		var item domain.DatasetSummary
 		if err := rows.Scan(&item.Slug, &item.Name, &item.Description, &item.Kind,
-			&item.DataSource, &item.ColumnCount, &item.MeasureCount); err != nil {
+			&item.DataSource, &item.ColumnCount, &item.MeasureCount, &item.DomainID, &item.DomainName); err != nil {
 			return nil, fmt.Errorf("scan reachable dataset: %w", err)
 		}
 		items = append(items, item)
@@ -79,6 +85,7 @@ func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string, v
 }
 
 type DatasetListParams struct {
+	DomainID     *string
 	Query        string
 	DataSourceID string
 	Home         *string
@@ -104,6 +111,7 @@ type DatasetListResult struct {
 // DatasetWrite is the whole desired state of one dataset, children included. The service resolves
 // every optional field first, so the store never has to guess what "absent" meant.
 type DatasetWrite struct {
+	DomainID string
 	// GroupID is the group whose conversations this dataset is offered in; empty means everywhere.
 	GroupID      string
 	Slug         string
@@ -119,7 +127,6 @@ type DatasetWrite struct {
 	DefaultLocale string
 	Enabled       bool
 	Restricted    bool
-	OpenToJoin    bool
 	// Rows is the content of a table dataset: what a form edits and a question inlines. Ignored for
 	// the other kinds, whose rows live in the engine.
 	Rows [][]any
@@ -209,8 +216,8 @@ func (r *Repo) ListDatasets(ctx context.Context, p DatasetListParams) (DatasetLi
 
 	page, pageSize := platformdb.ClampPage(p.Page, p.PageSize)
 	rows, err := r.db.QueryContext(ctx, platformdb.Parametrize(
-		`SELECT `+datasetMetadataColumns+` FROM datasets d LEFT JOIN datasources s ON s.id = d.datasource_id `+
-			clause+` ORDER BY lower(COALESCE(s.name, '')), lower(d.name), d.id LIMIT ? OFFSET ?`),
+		`SELECT `+datasetMetadataColumns+` `+datasetFrom+
+			clause+` ORDER BY d.domain_id IS NULL, lower(COALESCE(dd.name, '')), lower(d.name), d.id LIMIT ? OFFSET ?`),
 		append(args, pageSize, (page-1)*pageSize)...)
 	if err != nil {
 		return DatasetListResult{}, fmt.Errorf("list datasets: %w", err)
@@ -254,6 +261,14 @@ func datasetListWhere(p DatasetListParams) (string, []any) {
 	if id := strings.TrimSpace(p.DataSourceID); id != "" {
 		where = append(where, `d.datasource_id = ?`)
 		args = append(args, id)
+	}
+	if p.DomainID != nil {
+		if *p.DomainID == "" {
+			where = append(where, "d.domain_id IS NULL")
+		} else {
+			where = append(where, "d.domain_id = ?::uuid")
+			args = append(args, *p.DomainID)
+		}
 	}
 	if visible := strings.TrimSpace(p.VisibleTo); visible != "" {
 		grant := `((g.principal_type = 'user' AND g.principal_id = ?)
@@ -312,9 +327,7 @@ func (r *Repo) getDataset(ctx context.Context, id, projection string) (*domain.D
 		return nil, fmt.Errorf("begin dataset snapshot: %w", err)
 	}
 	defer tx.Rollback()
-	row := tx.QueryRowContext(ctx,
-		`SELECT `+projection+` FROM datasets d LEFT JOIN datasources s ON s.id = d.datasource_id
-		 WHERE d.id = $1`, id)
+	row := tx.QueryRowContext(ctx, `SELECT `+projection+datasetFrom+`WHERE d.id = $1`, id)
 	item, err := scanDataset(row)
 	if err != nil {
 		return nil, err
@@ -448,16 +461,19 @@ func (r *Repo) CreateDataset(ctx context.Context, in DatasetWrite) (*domain.Data
 
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO datasets (id, slug, name, datasource_id, kind, schema_name, table_name,
-			statement, description, default_locale, enabled, restricted, open_to_join, created_by, group_id,
+			statement, description, default_locale, enabled, restricted, created_by, group_id,
 			query_timeout_seconds, answer_ttl_s, refresh_seconds, content,
-			version, created_at, updated_at)
-		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14, '')::uuid,
-			NULLIF($15, '')::uuid, $16, $17, $18, $19, 1, $20, $20)`,
+			version, created_at, updated_at, domain_id)
+		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, '')::uuid,
+			NULLIF($14, '')::uuid, $15, $16, $17, $18, 1, $19, $19, NULLIF($20, '')::uuid)`,
 		id, strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
-		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted, in.OpenToJoin,
+		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
 		in.CreatedBy, in.GroupID, in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds,
-		rowsOf(in.Rows), now); err != nil {
+		rowsOf(in.Rows), now, in.DomainID); err != nil {
+		if platformdb.IsForeignKeyViolation(err) && in.DomainID != "" {
+			return nil, httpx.ValidationError(map[string]string{"domainId": "The dataset domain or its connection changed. Reload and select it again."})
+		}
 		if platformdb.UniqueConstraint(err) == "datasets_slug_uniq" {
 			return nil, ErrDatasetSlugTaken
 		}
@@ -493,21 +509,24 @@ func (r *Repo) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 			default_locale = $9,
 			enabled      = $10,
 			restricted   = $11,
-			open_to_join = $12,
-			query_timeout_seconds = $13,
-			answer_ttl_s     = $14,
-			refresh_seconds     = $15,
-			group_id         = NULLIF($16, '')::uuid,
-			content      = $17,
+			query_timeout_seconds = $12,
+			answer_ttl_s     = $13,
+			refresh_seconds     = $14,
+			group_id         = NULLIF($15, '')::uuid,
+			content      = $16,
 			version      = version + 1,
-			updated_at   = $18
+			updated_at   = $17,
+			domain_id = NULLIF($18, '')::uuid
 		WHERE id = $19 AND version = $20`,
 		strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
-		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted, in.OpenToJoin,
+		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
 		in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds, in.GroupID,
-		rowsOf(in.Rows), time.Now().UTC(), id, expectedVersion)
+		rowsOf(in.Rows), time.Now().UTC(), in.DomainID, id, expectedVersion)
 	if err != nil {
+		if platformdb.IsForeignKeyViolation(err) && in.DomainID != "" {
+			return nil, httpx.ValidationError(map[string]string{"domainId": "The dataset domain or its connection changed. Reload and select it again."})
+		}
 		if platformdb.UniqueConstraint(err) == "datasets_slug_uniq" {
 			return nil, ErrDatasetSlugTaken
 		}
@@ -739,10 +758,10 @@ func scanDataset(row scanner) (*domain.Dataset, error) {
 	err := row.Scan(&item.ID, &item.Slug, &item.Name, &datasource, &item.Kind,
 		&item.Schema, &item.Table, &item.CreatedBy, &group,
 		&item.Statement, &item.Description, &item.DefaultLocale,
-		&item.Enabled, &item.Restricted, &item.OpenToJoin, &item.Version, &timeout, &ttl, &refresh,
+		&item.Enabled, &item.Restricted, &item.Version, &timeout, &ttl, &refresh,
 		&item.CreatedAt, &item.UpdatedAt,
 		&item.DataSourceSlug, &item.DataSourceName, &item.SourceEngine, &item.SourceCatalog,
-		&item.ColumnCount, &item.MeasureCount, &content)
+		&item.ColumnCount, &item.MeasureCount, &content, &item.DomainID, &item.DomainName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, platformdb.ErrNotFound
 	}

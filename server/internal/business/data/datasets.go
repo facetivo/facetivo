@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
 	"github.com/facetivo/facetivo/server/internal/platform/dialect"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/google/uuid"
 )
 
 // A column is a name the engine will accept back inside an expression, so the shape is checked
@@ -49,10 +51,6 @@ type DatasetService struct {
 	// It is a field rather than a direct call so that the resolution can be answered in a test
 	// without a database, and in a build it is `loadDataset`.
 	reach func(ctx context.Context, actor *domain.User, slug string) (*domain.Dataset, error)
-	// related is whether two datasets may be joined at all. A join is an act between datasets, so
-	// that is what the decision is recorded about; a column being a key says nothing about whether
-	// these two may be put together.
-	related func(ctx context.Context, actor *domain.User, a, b string) (bool, error)
 }
 
 func NewDatasets(repo *Repo, authz authorization.Overrides, groups groupScope,
@@ -60,11 +58,6 @@ func NewDatasets(repo *Repo, authz authorization.Overrides, groups groupScope,
 	found := &DatasetService{repo: repo, authz: authz, groups: groups, sources: sources}
 	found.reach = func(ctx context.Context, actor *domain.User, slug string) (*domain.Dataset, error) {
 		return found.loadDatasetMetadata(ctx, actor, slug, "")
-	}
-	if repo != nil {
-		found.related = func(ctx context.Context, _ *domain.User, a, b string) (bool, error) {
-			return repo.Related(ctx, a, b)
-		}
 	}
 	return found
 }
@@ -74,6 +67,8 @@ func NewDatasets(repo *Repo, authz authorization.Overrides, groups groupScope,
 // saving half a sentence. A table dataset's rows travel the same way: a grid sends what it holds, not
 // a diff, because the row that disappeared is as much a part of the edit as the one that was typed.
 type DatasetInput struct {
+	// Omitted on update preserves membership. An empty string makes the dataset standalone.
+	DomainID     *string            `json:"domainId"`
 	Slug         string             `json:"slug"`
 	Name         string             `json:"name"`
 	DataSourceID string             `json:"dataSourceId"`
@@ -89,9 +84,6 @@ type DatasetInput struct {
 	DefaultLocale string `json:"defaultLocale"`
 	Enabled       *bool  `json:"enabled"`
 	Restricted    bool   `json:"restricted"`
-	// OpenToJoin marks a table anything may join — a dimension. Omitted means keep what is stored,
-	// which is what an older client updating one field sends.
-	OpenToJoin *bool `json:"openToJoin"`
 	// GroupID files the dataset in a group, which is what the catalogue reads it by and whose
 	// conversations are offered it. Empty means personal: its maker's, and offered everywhere they
 	// work. It is context rather than access — `restricted` and the grants decide who may ask.
@@ -130,28 +122,11 @@ type SuggestDatasetInput struct {
 // is the same rule a question is held to.
 func (s *DatasetService) List(ctx context.Context, actor *domain.User,
 	p DatasetListParams) (DatasetListResult, error) {
-	if actor == nil {
-		return DatasetListResult{}, httpx.ErrForbidden
-	}
-	manages, err := authorization.Allow(ctx, s.authz, actor, domain.PermDatasetsUpdate)
+	p, err := s.catalogScope(ctx, actor, p)
 	if err != nil {
 		return DatasetListResult{}, err
 	}
-	if p.Home != nil {
-		home := strings.TrimSpace(*p.Home)
-		p.Home = &home
-		if err := s.requireQueryGroup(ctx, actor, home); err != nil {
-			return DatasetListResult{}, err
-		}
-	}
-	visible, err := s.groups.VisibleTo(ctx, actor)
-	if err != nil {
-		return DatasetListResult{}, err
-	}
-	p.VisibleTo, p.VisibleGroups = "", visible
-	if !manages || p.Home != nil {
-		p.VisibleTo = actor.ID
-	}
+	visible := p.VisibleGroups
 	result, err := s.repo.ListDatasets(ctx, p)
 	if err != nil {
 		return result, err
@@ -188,6 +163,32 @@ func (s *DatasetService) List(ctx context.Context, actor *domain.User,
 		one.Provenance = datasetProvenance(one, actor.ID, home, names[one.ID])
 	}
 	return result, nil
+}
+
+func (s *DatasetService) catalogScope(ctx context.Context, actor *domain.User, p DatasetListParams) (DatasetListParams, error) {
+	if actor == nil {
+		return p, httpx.ErrForbidden
+	}
+	manages, err := authorization.Allow(ctx, s.authz, actor, domain.PermDatasetsUpdate)
+	if err != nil {
+		return p, err
+	}
+	if p.Home != nil {
+		home := strings.TrimSpace(*p.Home)
+		p.Home = &home
+		if err := s.requireQueryGroup(ctx, actor, home); err != nil {
+			return p, err
+		}
+	}
+	visible, err := s.groups.VisibleTo(ctx, actor)
+	if err != nil {
+		return p, err
+	}
+	p.VisibleTo, p.VisibleGroups = "", visible
+	if !manages || p.Home != nil {
+		p.VisibleTo = actor.ID
+	}
+	return p, nil
 }
 
 func datasetCanQuery(item *domain.Dataset, actorID string, visible []string, grant bool) bool {
@@ -313,8 +314,8 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 		diff(
 			fieldChange{"slug", "", item.Slug},
 			fieldChange{"groupId", "", item.GroupID},
+			fieldChange{"domainId", "", item.DomainID},
 			fieldChange{"restricted", false, item.Restricted},
-			fieldChange{"openToJoin", false, item.OpenToJoin},
 			fieldChange{"queryTimeoutSeconds", nil, item.QueryTimeoutSeconds},
 			fieldChange{"answerTtlSeconds", nil, item.AnswerTTLSeconds},
 			fieldChange{"refreshSeconds", nil, item.RefreshSeconds},
@@ -334,6 +335,9 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 	existing, err := s.repo.GetDataset(ctx, id)
 	if err != nil {
 		return nil, translateDataset(err)
+	}
+	if in.DomainID == nil && existing.DomainID != "" {
+		in.DomainID = &existing.DomainID
 	}
 	write, err := s.resolve(ctx, in.DatasetInput)
 	if err != nil {
@@ -364,8 +368,8 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 			fieldChange{"description", existing.Description, item.Description},
 			fieldChange{"enabled", existing.Enabled, item.Enabled},
 			fieldChange{"restricted", existing.Restricted, item.Restricted},
-			fieldChange{"openToJoin", existing.OpenToJoin, item.OpenToJoin},
 			fieldChange{"groupId", existing.GroupID, item.GroupID},
+			fieldChange{"domainId", existing.DomainID, item.DomainID},
 			fieldChange{"rows", rowsSummary(existing.Rows), rowsSummary(item.Rows)},
 			fieldChange{"queryTimeoutSeconds", existing.QueryTimeoutSeconds, item.QueryTimeoutSeconds},
 			fieldChange{"answerTtlSeconds", existing.AnswerTTLSeconds, item.AnswerTTLSeconds},
@@ -757,6 +761,27 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 	if name == "" {
 		fields["name"] = "Give it a name somebody would say out loud."
 	}
+	domainID := ""
+	if in.DomainID != nil && strings.TrimSpace(*in.DomainID) != "" {
+		id, err := uuid.Parse(strings.TrimSpace(*in.DomainID))
+		if err != nil {
+			return DatasetWrite{}, httpx.ValidationError(map[string]string{"domainId": "Select a dataset domain."})
+		}
+		domainID = id.String()
+		source, err := s.domainConnection(ctx, domainID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return DatasetWrite{}, httpx.ValidationError(map[string]string{"domainId": "That dataset domain no longer exists."})
+		}
+		if err != nil {
+			return DatasetWrite{}, err
+		}
+		if in.Kind != domain.DatasetTable {
+			if in.DataSourceID != "" && in.DataSourceID != source {
+				return DatasetWrite{}, httpx.ValidationError(map[string]string{"dataSourceId": "Use the dataset domain's connection."})
+			}
+			in.DataSourceID = source
+		}
+	}
 	// The connection is read here for two reasons: to refuse an id that names nothing, and to know
 	// whether it has a default database for the dataset to lean on. A connection may leave that name
 	// empty and cover a whole cluster, and then every table it describes has to say which database it
@@ -777,6 +802,7 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 	}
 
 	write := DatasetWrite{
+		DomainID:     domainID,
 		Slug:         slug,
 		Name:         name,
 		DataSourceID: in.DataSourceID,
@@ -788,7 +814,6 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 		Description:  strings.TrimSpace(in.Description),
 		Enabled:      in.Enabled == nil || *in.Enabled,
 		Restricted:   in.Restricted,
-		OpenToJoin:   in.OpenToJoin != nil && *in.OpenToJoin,
 
 		GroupID:             groupOf(in.GroupID),
 		QueryTimeoutSeconds: noZero(in.QueryTimeoutSeconds),

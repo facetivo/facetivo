@@ -1,7 +1,6 @@
 package data
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -14,6 +13,8 @@ import (
 // The tree is where a wrong answer is cheapest to catch: a question that resolves is a statement, and
 // a statement can be read. These go from a question to the text, one rule each, and they are grouped
 // by the question they answer rather than by the file they touch.
+
+const testDomainID = "test-domain"
 
 // fixture is the datasets every case asks. `orders` carries one column of every shape the platform
 // distinguishes, so a rule stated about a flag has a column that shows it:
@@ -28,7 +29,7 @@ import (
 //	tags, people, profile: a set, a bitmap, a document
 func fixture() map[string]*domain.Dataset {
 	orders := &domain.Dataset{
-		Slug: "orders", Kind: domain.DatasetPhysical, Schema: "public", Table: "orders",
+		Slug: "orders", DomainID: testDomainID, Kind: domain.DatasetPhysical, Schema: "public", Table: "orders",
 		Columns: []domain.DatasetColumn{
 			{Name: "id", DataType: datasource.TypeText, Dimension: true, Filterable: true},
 			{Name: "amount", DataType: datasource.TypeNumber, Filterable: true, Aggregatable: true},
@@ -63,7 +64,7 @@ func fixture() map[string]*domain.Dataset {
 		},
 	}
 	cohorts := &domain.Dataset{
-		Slug: "cohorts", Kind: domain.DatasetPhysical, Schema: "public", Table: "cohorts",
+		Slug: "cohorts", DomainID: testDomainID, Kind: domain.DatasetPhysical, Schema: "public", Table: "cohorts",
 		Columns: []domain.DatasetColumn{
 			{Name: "user_id", DataType: datasource.TypeText, Dimension: true, Filterable: true},
 			{Name: "cohort", DataType: datasource.TypeText, Dimension: true, Filterable: true},
@@ -71,7 +72,7 @@ func fixture() map[string]*domain.Dataset {
 	}
 	// A virtual dataset, so the FROM clause of a statement is exercised as well as a table's.
 	threads := &domain.Dataset{
-		Slug: "threads", Kind: domain.DatasetVirtual,
+		Slug: "threads", DomainID: testDomainID, Kind: domain.DatasetVirtual,
 		Statement: "SELECT id, title FROM conversations",
 		Columns: []domain.DatasetColumn{
 			{Name: "id", DataType: datasource.TypeText, Dimension: true, Filterable: true},
@@ -94,34 +95,23 @@ func resolve(t *testing.T, engine datasource.Engine, q domain.Question) (string,
 func resolveWith(t *testing.T, engine datasource.Engine, byslug map[string]*domain.Dataset,
 	q domain.Question) (string, map[string]string) {
 	t.Helper()
-	// Every pair is related unless a test says otherwise: these tests ask about types, flags and
-	// SQL, and the relation a join needs has its own tests below.
-	return resolveRelated(t, engine, byslug, q, func(string, string) bool { return true })
-}
 
-func resolveRelated(t *testing.T, engine datasource.Engine, byslug map[string]*domain.Dataset,
-	q domain.Question, related func(a, b string) bool) (string, map[string]string) {
-	t.Helper()
 	written, ok := dialect.For(engine)
 	if !ok {
 		t.Fatalf("no dialect for %s", engine)
 	}
-	found := &DatasetService{}
-	found.reach = func(_ context.Context, _ *domain.User, slug string) (*domain.Dataset, error) {
-		if one, ok := byslug[slug]; ok {
-			return one, nil
-		}
-		return nil, fmt.Errorf("no dataset named %q", slug)
-	}
-	found.related = func(_ context.Context, _ *domain.User, a, b string) (bool, error) {
-		return related(a, b), nil
-	}
-	asked, fields := found.resolveQuestion(context.Background(), &domain.User{}, &q, nil, written, 1,
-		nil, newScope())
-	if len(fields) > 0 {
+	scope, fields := bindQuestion(&q, byslug)
+	if len(fields) != 0 {
 		return "", fields
 	}
-	statement, err := dialect.Render(asked, written)
+	if _, message := scope.connection(""); message != "" {
+		return "", map[string]string{"from.dataset": message}
+	}
+	compiled, fields := compileQuestion(&q, written, 1, scope)
+	if len(fields) != 0 {
+		return "", fields
+	}
+	statement, err := dialect.Render(compiled.asked, written)
 	if err != nil {
 		return "", map[string]string{"": err.Error()}
 	}
@@ -513,7 +503,7 @@ func TestNames(t *testing.T) {
 	})
 
 	t.Run("a dataset nobody declared", func(t *testing.T) {
-		expects(t, over("nope", column("id"), "id"), "from", `no dataset named "nope"`)
+		expects(t, over("nope", column("id"), "id"), "from.dataset", `no authorized dataset named "nope"`)
 	})
 }
 
@@ -1313,10 +1303,12 @@ func TestQuestionStartingFromAnother(t *testing.T) {
 				From: domain.Source{Dataset: "orders"},
 			}}}},
 		}
-		got := datasetsOf(&q)
-		want := []string{"cohorts", "orders"}
-		if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
-			t.Errorf("got %v, want %v", got, want)
+		scope, fields := bindQuestion(&q, fixture())
+		if len(fields) != 0 {
+			t.Fatalf("binding failed: %v", fields)
+		}
+		if len(scope.bound) != 2 || scope.bound["cohorts"] == nil || scope.bound["orders"] == nil {
+			t.Errorf("missing datasets in binding: %v", scope.bound)
 		}
 	})
 }
@@ -1678,13 +1670,13 @@ func matrix() map[string]*domain.Dataset {
 		})
 	}
 	from := &domain.Dataset{
-		Slug: "grid", Kind: domain.DatasetPhysical, Schema: "public", Table: "grid",
+		Slug: "grid", DomainID: testDomainID, Kind: domain.DatasetPhysical, Schema: "public", Table: "grid",
 		Columns: columns,
 	}
 	// A second dataset to be read from inside an existence test, so a correlated reference is checked
 	// by the clause it sits in as well.
 	elsewhere := &domain.Dataset{
-		Slug: "elsewhere", Kind: domain.DatasetPhysical, Schema: "public", Table: "elsewhere",
+		Slug: "elsewhere", DomainID: testDomainID, Kind: domain.DatasetPhysical, Schema: "public", Table: "elsewhere",
 		Columns: []domain.DatasetColumn{
 			{Name: "user_id", DataType: datasource.TypeText, Dimension: true, Filterable: true},
 		},
@@ -1947,7 +1939,7 @@ func TestFlagMatrixMeasured(t *testing.T) {
 // select it, filter it and sort by it like any other label.
 func TestADerivedValueIsADeclaredColumn(t *testing.T) {
 	orders := &domain.Dataset{
-		Slug: "orders", Kind: domain.DatasetPhysical, Schema: "public", Table: "orders",
+		Slug: "orders", DomainID: testDomainID, Kind: domain.DatasetPhysical, Schema: "public", Table: "orders",
 		Columns: []domain.DatasetColumn{
 			{Name: "amount", DataType: datasource.TypeNumber, Filterable: true, Aggregatable: true},
 			{
@@ -2102,11 +2094,11 @@ func TestIdentifiersAreQuoted(t *testing.T) {
 	}
 	datasets := map[string]*domain.Dataset{
 		"grid": {
-			Slug: "grid", Kind: domain.DatasetPhysical, Schema: "public", Table: "orders",
+			Slug: "grid", DomainID: testDomainID, Kind: domain.DatasetPhysical, Schema: "public", Table: "orders",
 			Columns: []domain.DatasetColumn{reserved("groups"), reserved("id")},
 		},
 		"elsewhere": {
-			Slug: "elsewhere", Kind: domain.DatasetPhysical, Schema: "public", Table: "cohorts",
+			Slug: "elsewhere", DomainID: testDomainID, Kind: domain.DatasetPhysical, Schema: "public", Table: "cohorts",
 			Columns: []domain.DatasetColumn{reserved("groups")},
 		},
 	}
@@ -2301,19 +2293,19 @@ func TestRemainderAndTruncation(t *testing.T) {
 func TestASetJoinTestsTwoCohortsAgainstEachOther(t *testing.T) {
 	sets := map[string]*domain.Dataset{
 		"orders": {
-			Slug: "orders", Kind: domain.DatasetPhysical, Schema: "public", Table: "orders",
+			Slug: "orders", DomainID: testDomainID, Kind: domain.DatasetPhysical, Schema: "public", Table: "orders",
 			Columns: []domain.DatasetColumn{
 				{Name: "uid", DataType: datasource.TypeNumber, Dimension: true, Filterable: true},
 			},
 		},
 		"cohorts": {
-			Slug: "cohorts", Kind: domain.DatasetPhysical, Schema: "public", Table: "cohorts",
+			Slug: "cohorts", DomainID: testDomainID, Kind: domain.DatasetPhysical, Schema: "public", Table: "cohorts",
 			Columns: []domain.DatasetColumn{
 				{Name: "bits", DataType: datasource.TypeBitmap, Filterable: true, Aggregatable: true},
 			},
 		},
 		"segments": {
-			Slug: "segments", Kind: domain.DatasetPhysical, Schema: "public", Table: "segments",
+			Slug: "segments", DomainID: testDomainID, Kind: domain.DatasetPhysical, Schema: "public", Table: "segments",
 			Columns: []domain.DatasetColumn{
 				{Name: "bits", DataType: datasource.TypeBitmap, Filterable: true, Aggregatable: true},
 			},
@@ -2345,13 +2337,13 @@ func TestASetJoinTestsTwoCohortsAgainstEachOther(t *testing.T) {
 func TestTheSizeOfAnIntersectionIsAnAnswer(t *testing.T) {
 	sets := map[string]*domain.Dataset{
 		"age": {
-			Slug: "age", Kind: domain.DatasetPhysical, Schema: "public", Table: "age", ID: "age-id",
+			Slug: "age", DomainID: testDomainID, Kind: domain.DatasetPhysical, Schema: "public", Table: "age", ID: "age-id",
 			Columns: []domain.DatasetColumn{
 				{Name: "user_bitmap", DataType: datasource.TypeBitmap},
 			},
 		},
 		"gender": {
-			Slug: "gender", Kind: domain.DatasetPhysical, Schema: "public", Table: "gender", ID: "gender-id",
+			Slug: "gender", DomainID: testDomainID, Kind: domain.DatasetPhysical, Schema: "public", Table: "gender", ID: "gender-id",
 			Columns: []domain.DatasetColumn{
 				{Name: "user_bitmap", DataType: datasource.TypeBitmap},
 			},
@@ -2366,7 +2358,7 @@ func TestTheSizeOfAnIntersectionIsAnAnswer(t *testing.T) {
 			On: call("bitmap_intersects", on("a", "user_bitmap"), on("b", "user_bitmap")),
 		}},
 	}
-	sql, fields := resolveRelated(t, datasource.StarRocks, sets, question, func(a, b string) bool { return true })
+	sql, fields := resolveWith(t, datasource.StarRocks, sets, question)
 	if len(fields) != 0 {
 		t.Fatalf("the size of an intersection was refused: %v", fields)
 	}
@@ -2383,7 +2375,7 @@ func TestTheSizeOfAnIntersectionIsAnAnswer(t *testing.T) {
 			call("bitmap_intersect_count", on("a", "user_bitmap"), on("b", "user_bitmap")),
 			literal(datasource.TypeNumber, "0")),
 	}}
-	if _, fields := resolveRelated(t, datasource.StarRocks, sets, counted, func(a, b string) bool { return true }); len(fields) != 0 {
+	if _, fields := resolveWith(t, datasource.StarRocks, sets, counted); len(fields) != 0 {
 		t.Fatalf("a counted intersection was refused as a condition: %v", fields)
 	}
 }
@@ -2393,7 +2385,7 @@ func TestTheSizeOfAnIntersectionIsAnAnswer(t *testing.T) {
 func TestASetCountsItsOwnSize(t *testing.T) {
 	sets := map[string]*domain.Dataset{
 		"cohorts": {
-			Slug: "cohorts", Kind: domain.DatasetPhysical, Schema: "public", Table: "cohorts",
+			Slug: "cohorts", DomainID: testDomainID, Kind: domain.DatasetPhysical, Schema: "public", Table: "cohorts",
 			Columns: []domain.DatasetColumn{
 				{Name: "bits", DataType: datasource.TypeBitmap, Filterable: true, Aggregatable: true},
 			},
@@ -2421,113 +2413,12 @@ func TestASetCountsItsOwnSize(t *testing.T) {
 	}
 }
 
-// A join is allowed because two datasets were declared related, not because both sides carry a
-// column that happens to be joinable. Two independently ticked boxes are not an agreement.
-func TestAJoinNeedsADecisionAboutThePair(t *testing.T) {
-	sets := map[string]*domain.Dataset{
-		"orders": {
-			Slug: "orders", Kind: domain.DatasetPhysical, Schema: "public", Table: "orders", ID: "orders-id",
-			Columns: []domain.DatasetColumn{
-				{Name: "uid", DataType: datasource.TypeNumber, Dimension: true, Filterable: true},
-			},
-		},
-		"cohorts": {
-			Slug: "cohorts", Kind: domain.DatasetPhysical, Schema: "public", Table: "cohorts", ID: "cohorts-id",
-			Columns: []domain.DatasetColumn{
-				{Name: "uid", DataType: datasource.TypeNumber, Dimension: true, Filterable: true},
-			},
-		},
-	}
-	question := domain.Question{
-		From:   domain.Source{Dataset: "orders", As: "o"},
-		Select: selectOne(call("count"), "n"),
-		Joins: []domain.Join{{
-			As: "c", Source: domain.Source{Dataset: "cohorts"},
-			On: binary(domain.OpEq, on("o", "uid"), on("c", "uid")),
-		}},
-	}
-	// Declared in the opposite order to the one the question reads them in: the decision is stored
-	// once for the pair, so the side that names it first cannot matter.
-	if _, fields := resolveRelated(t, datasource.PostgreSQL, sets, question, func(a, b string) bool {
-		return (a == "cohorts-id" && b == "orders-id") || (a == "orders-id" && b == "cohorts-id")
-	}); len(fields) != 0 {
-		t.Fatalf("a related pair was refused: %v", fields)
-	}
-	if _, fields := resolveRelated(t, datasource.PostgreSQL, sets, question, func(string, string) bool {
-		return false
-	}); len(fields) == 0 {
-		t.Fatal("two datasets nobody related were joined")
-	}
-
-	// A condition that reads one dataset twice through two aliases is not a join between datasets.
-	self := domain.Question{
-		From:   domain.Source{Dataset: "orders", As: "a"},
-		Select: selectOne(call("count"), "n"),
-		Joins: []domain.Join{{
-			As: "b", Source: domain.Source{Dataset: "orders"},
-			On: binary(domain.OpEq, on("a", "uid"), on("b", "uid")),
-		}},
-	}
-	if _, fields := resolveRelated(t, datasource.PostgreSQL, sets, self, func(string, string) bool {
-		return false
-	}); len(fields) != 0 {
-		t.Fatalf("a self-join needed a decision of its own: %v", fields)
-	}
-}
-
-// A query that reads three datasets through a middle one needs the two edges it uses, and nothing
-// else: A⋈B and B⋈C is how a bridge works, and it was never the same thing as A joining C directly.
-// The direct join is the only one that needs its own decision — it reads the two ends against each
-// other with nothing between them.
-func TestAJoinThroughAMiddleDatasetNeedsOnlyTheTwoEdges(t *testing.T) {
-	columns := []domain.DatasetColumn{
-		{Name: "uid", DataType: datasource.TypeNumber, Dimension: true},
-		{Name: "key", DataType: datasource.TypeNumber, Dimension: true},
-	}
-	sets := map[string]*domain.Dataset{
-		"a": {Slug: "a", Kind: domain.DatasetPhysical, Schema: "public", Table: "a", ID: "a-id", Columns: columns},
-		"b": {Slug: "b", Kind: domain.DatasetPhysical, Schema: "public", Table: "b", ID: "b-id", Columns: columns},
-		"c": {Slug: "c", Kind: domain.DatasetPhysical, Schema: "public", Table: "c", ID: "c-id", Columns: columns},
-	}
-	// Two edges exist; a–c does not.
-	edges := map[string]bool{"a-id|b-id": true, "b-id|c-id": true}
-	related := func(one, two string) bool {
-		if one > two {
-			one, two = two, one
-		}
-		return edges[one+"|"+two]
-	}
-
-	through := domain.Question{
-		From:   domain.Source{Dataset: "a", As: "a"},
-		Select: selectOne(call("count"), "n"),
-		Joins: []domain.Join{
-			{As: "b", Source: domain.Source{Dataset: "b"}, On: binary(domain.OpEq, on("a", "uid"), on("b", "uid"))},
-			{As: "c", Source: domain.Source{Dataset: "c"}, On: binary(domain.OpEq, on("b", "key"), on("c", "key"))},
-		},
-	}
-	if _, fields := resolveRelated(t, datasource.PostgreSQL, sets, through, related); len(fields) != 0 {
-		t.Fatalf("a two-hop join was refused: %v", fields)
-	}
-
-	direct := domain.Question{
-		From:   domain.Source{Dataset: "a", As: "a"},
-		Select: selectOne(call("count"), "n"),
-		Joins: []domain.Join{
-			{As: "c", Source: domain.Source{Dataset: "c"}, On: binary(domain.OpEq, on("a", "uid"), on("c", "uid"))},
-		},
-	}
-	if _, fields := resolveRelated(t, datasource.PostgreSQL, sets, direct, related); len(fields) == 0 {
-		t.Fatal("a direct join between two datasets with no decision of their own was allowed")
-	}
-}
-
 // A ratio with a zero denominator is the reason nullif exists: the statement has to compile, and
 // what comes back is the first argument's own type.
 func TestNullifKeepsTheLeftHandType(t *testing.T) {
 	sets := map[string]*domain.Dataset{
 		"orders": {
-			Slug: "orders", Kind: domain.DatasetPhysical, Schema: "public", Table: "orders", ID: "orders-id",
+			Slug: "orders", DomainID: testDomainID, Kind: domain.DatasetPhysical, Schema: "public", Table: "orders", ID: "orders-id",
 			Columns: []domain.DatasetColumn{
 				{Name: "spend", DataType: datasource.TypeNumber, Aggregatable: true},
 				{Name: "users", DataType: datasource.TypeNumber, Aggregatable: true},

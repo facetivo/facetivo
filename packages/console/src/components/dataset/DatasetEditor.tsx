@@ -3,7 +3,6 @@ import { Button, Combobox, Field, IconButton, Input, Modal, Select, Tabs, Toggle
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
 import { DatasetImportSection, mergeColumns } from './DatasetPort'
-import { DatasetRelations } from './DatasetRelations'
 import { expressionProblem, nameProblem, slugProblem, timeProblem } from '../../lib/validation'
 import type { DatasetFile, MergeMode } from './DatasetPort'
 import { catalogs, isLocale, locales, type Locale } from '@console/i18n/locales'
@@ -14,6 +13,7 @@ import type {
   DataSource,
   Dataset,
   DatasetColumn,
+  DatasetDomain,
   DatasetKind,
   DatasetMeasure,
   DatasetPreview,
@@ -26,13 +26,14 @@ import { ColumnTable } from './ColumnTable'
 import { TableGrid } from './TableGrid'
 import { MeasureTable } from './MeasureTable'
 
-type Tab = 'source' | 'columns' | 'measures' | 'access' | 'relations'
+type Tab = 'source' | 'columns' | 'measures' | 'access'
 
 // A field that is wrong on another tab is a field nobody sees, so these decide where to look.
 const SOURCE_FIELDS = [
   'slug',
   'name',
   'dataSourceId',
+  'domainId',
   'kind',
   'table',
   'schema',
@@ -90,10 +91,14 @@ export function DatasetEditor({
   canWrite: canWriteProp,
   canDelete: canDeleteProp,
   home: homeProp,
+  domains,
+  initialDomainId,
 }: {
   open: boolean
   dataset: Dataset | null
   sources: DataSource[]
+  domains?: DatasetDomain[]
+  initialDomainId?: string
   onClose: () => void
   onSaved: () => void
   onDelete: (dataset: Dataset) => void
@@ -133,7 +138,10 @@ export function DatasetEditor({
 
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
-  const [dataSourceId, setDataSourceId] = useState('')
+  const [sourceId, setDataSourceId] = useState('')
+  const [domainId, setDomainId] = useState('')
+  const selectedDomain = domains?.find((one) => one.id === domainId)
+  const dataSourceId = selectedDomain?.dataSourceId ?? sourceId
   const [kind, setKind] = useState<DatasetKind>('physical')
   // Rows of a table dataset, edited in the grid and sent as the content of the definition.
   const [rows, setRows] = useState<unknown[][]>([])
@@ -150,9 +158,6 @@ export function DatasetEditor({
   const [contentLocale, setContentLocale] = useState<Locale>(locale)
   const [enabled, setEnabled] = useState(true)
   const [restricted, setRestricted] = useState(false)
-  // A dimension table is joined by tables that do not exist yet, so it says "anybody may read me"
-  // instead of naming each of them.
-  const [openToJoin, setOpenToJoin] = useState(false)
   // Kept as the text somebody typed rather than as a number, because an empty box and a zero are
   // different answers here: empty is "whatever the platform says", and zero would be a wall clock
   // that refuses every statement.
@@ -323,6 +328,7 @@ export function DatasetEditor({
     setName(full?.name ?? '')
     setSlug(full?.slug ?? '')
     setDataSourceId(full?.dataSourceId ?? sources[0]?.id ?? '')
+    setDomainId(full ? full.domainId ?? '' : initialDomainId ?? '')
     setKind(full?.kind ?? 'physical')
     setRows(full?.rows ?? [])
     setSchema(full?.schema ?? '')
@@ -338,7 +344,6 @@ export function DatasetEditor({
     setContentLocale(isLocale(full?.defaultLocale) ? full.defaultLocale : locale)
     setEnabled(full?.enabled ?? true)
     setRestricted(full?.restricted ?? false)
-    setOpenToJoin(full?.openToJoin ?? false)
     setQueryTimeout(full?.queryTimeoutSeconds ? String(full.queryTimeoutSeconds) : '')
     setAnswerTtl(full?.answerTtlSeconds ? String(full.answerTtlSeconds) : '')
     setRefresh(full?.refreshSeconds ? String(full.refreshSeconds) : '')
@@ -356,7 +361,7 @@ export function DatasetEditor({
     setFields({})
     setError('')
     // Initialize once per opening; background refreshes and save cache updates must not overwrite unsaved input.
-  }, [open, dataset, detailQuery.data, homeProp, locale, sources])
+  }, [open, dataset, detailQuery.data, homeProp, initialDomainId, locale, sources])
 
   useEffect(() => {
     if (!open || kind !== 'virtual' || editorLoaded) return
@@ -509,7 +514,8 @@ export function DatasetEditor({
     const payload = {
       slug,
       name,
-      dataSourceId,
+      dataSourceId: kind === 'table' ? '' : dataSourceId,
+      domainId,
       kind,
       schema: kind === 'physical' ? schema : '',
       table: kind === 'physical' ? table : '',
@@ -521,7 +527,6 @@ export function DatasetEditor({
       defaultLocale,
       enabled,
       restricted,
-      openToJoin,
       // Zero is what "no override" travels as: the server turns it into nothing, so clearing the
       // box is how somebody takes a bound off a dataset.
       // A local table issues no query, so it carries none of the costs of one: the fields are hidden
@@ -613,7 +618,6 @@ export function DatasetEditor({
                 label: `${t('datasets.tabMeasures')}${measures.length ? ` (${measures.length})` : ''}`,
               },
               { value: 'access', label: t('datasets.tabAccess') },
-              { value: 'relations', label: t('datasets.tabRelations') },
             ]}
           />
 
@@ -680,6 +684,21 @@ export function DatasetEditor({
                 </Field>
               </div>
 
+              {domains ? <Field label={t('datasets.domain')} htmlFor="dataset-domain" error={fields.domainId}
+                hint={dataset && domainId !== (dataset.domainId ?? '') ? t('datasets.domainMembershipNotice') : !domainId ? t('datasets.standaloneHint') : undefined}>
+                <Select id="dataset-domain" value={domainId} disabled={formDisabled} onChange={(event) => {
+                  const next = domains.find((one) => one.id === event.target.value)
+                  if (!next) setDataSourceId(dataSourceId)
+                  if (next && next.dataSourceId !== dataSourceId) {
+                    setSchema('')
+                    setTable('')
+                  }
+                  setDomainId(event.target.value)
+                }}>
+                  <option value="">{t('datasets.standalone')}</option>
+                  {domains.map((one) => <option key={one.id} value={one.id}>{one.name}</option>)}
+                </Select>
+              </Field> : null}
               <div className="form-row">
                 {/* Kind comes first, and the connection slot never leaves: a table dataset has no
                     connection to pick, so the select is replaced by a sentence of the same size. The
@@ -706,7 +725,7 @@ export function DatasetEditor({
                       <option value="">{t('datasets.rowsInPlatform')}</option>
                     </Select>
                   ) : (
-                    <Select disabled={formDisabled}
+                    <Select disabled={formDisabled || Boolean(selectedDomain)}
                       id="dataset-source"
                       value={dataSourceId}
                       invalid={Boolean(fields.dataSourceId)}
@@ -1034,28 +1053,8 @@ export function DatasetEditor({
             />
           ) : null}
 
-          {tab === 'relations' ? (
-            dataset ? (
-              <DatasetRelations key={formDisabled ? 'readonly' : 'editable'} datasetID={dataset.id} canWrite={!formDisabled} />
-            ) : (
-              <p className="dataset-relations-note">{t('datasets.relationsNeedSaved')}</p>
-            )
-          ) : null}
-
           {tab === 'access' ? (
             <div className="dataset-form">
-              {/* Which tables may read this one, next to who may; both are declarations about
-                  reach, and a dimension's owner cannot name the fact tables that come later. */}
-              <div className="settings-row">
-                <span className="settings-label">{t('datasets.openToJoin')}</span>
-                <span className="settings-control">
-                  <Toggle disabled={accessDisabled}
-                    checked={openToJoin}
-                    onChange={setOpenToJoin}
-                    label={t('datasets.openToJoin')}
-                  />
-                </span>
-              </div>
               <div className="settings-row">
                 <span className="settings-label">{t('datasets.access')}</span>
                 <span className="settings-control">

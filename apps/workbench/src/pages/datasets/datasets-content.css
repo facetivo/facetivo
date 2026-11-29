@@ -569,3 +569,45 @@
     height: 2rem;
   }
 }
+
+.wb-dataset-domain-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.wb-dataset-domain-body .dataset-domain-picker {
+  margin-inline: var(--wb-content-gutter, 1rem);
+}
+
+.wb-dataset-domain-description {
+  margin: 0 0 0.5rem;
+  color: rgb(var(--text-secondary));
+}
+
+.wb-dataset-entry-name code {
+  display: block;
+  overflow: hidden;
+  color: rgb(var(--text-secondary));
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+}
+
+@container (min-width: 680px) {
+  .wb-dataset-domain-body:has(> .dataset-domain-picker) {
+    display: grid;
+    grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr);
+  }
+
+  .wb-dataset-domain-body .dataset-domain-picker {
+    flex-direction: column;
+    align-content: stretch;
+    padding-inline-end: 0.5rem;
+    border-inline-end: 1px solid rgb(var(--border-light));
+  }
+
+  .wb-dataset-domain-body .dataset-domain-picker button {
+    justify-content: space-between;
+  }
+}

@@ -18,7 +18,7 @@ vi.mock('@console/lib/api', () => ({ workbenchApi: {
   dashboard: mocks.dashboard, listDatasets: mocks.datasets, datasetShape: mocks.shape,
   listColumnValues: mocks.values, askStatement: mocks.statement,
 } }))
-vi.mock('@console/i18n', () => ({ useI18n: () => ({ locale: 'en', t: (key: string) => key }) }))
+vi.mock('@console/i18n', () => ({ useI18n: () => ({ locale: 'en', t: (key: string) => key, fieldText: () => ({}) }) }))
 vi.mock('../../state/space', () => ({ useSpace: () => ({ homeKey: '', href: (path: string) => `/s/me${path}` }) }))
 vi.mock('../shell/Shell', () => ({ useShell: () => ({ phone: mocks.phone }) }))
 vi.mock('./SqlEditor', () => ({ default: ({ value, label, onChange }: { value: string; label: string; onChange: (value: string) => void }) =>

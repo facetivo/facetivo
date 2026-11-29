@@ -2,9 +2,52 @@
 
 What a table means, rather than where it is.
 
-A **dataset** is one table or one query, described well enough to be asked about: its columns, what
-each of them can do, and the measures computed from them. It does not hold rows. The connection it
-belongs to does.
+A **dataset** describes one table or one query, including its columns, allowed operations, and
+measures. A local table stores its rows in the platform. Other datasets read from a data source.
+
+## Data domains
+
+Data administrators publish either a **standalone dataset** or a dataset in a named data domain.
+Each domain binds to one data source. A data source can back multiple domains. Workbench and Agent
+show the business domain and the datasets the reader can access. Access is granted per dataset.
+
+A query over multiple distinct dataset IDs requires one shared, non-empty domain. This applies to
+JOINs, CTEs and subqueries. Repeated references to the same standalone dataset are allowed. External
+data in a query must use one physical connection. An administrator can publish a standalone wide table,
+view or virtual dataset with the business join logic already built in.
+
+The SQL API and Agent's `dataset_ask` accept a `domainId` chosen before composing the statement.
+Every referenced dataset must belong to that domain. When the request omits it, Facetivo determines
+the domain from the full set of references. The shortest configured timeout applies to the query.
+
+In Admin writes, an omitted `domainId` creates a standalone dataset or preserves an existing
+dataset's membership on update. Send `"domainId": ""` to make an existing dataset standalone.
+
+### Before upgrading from pair-based join permissions
+
+The upgrade removes the old join flags and pair declarations. Existing datasets without a domain
+become standalone. Before upgrading, review saved dashboard panels, documents and query history.
+For each query that combines datasets, plan either to publish the required datasets into one domain
+or to replace the query with one standalone dataset that already combines the data. Review each
+domain as a whole because membership allows any pair in the domain to join. If the running version
+supports domains, apply and verify those assignments before upgrading. Otherwise, apply them during
+the cutover and verify the affected queries before reopening Workbench to users.
+
+Export the old configuration before upgrading if it is needed for that review. These queries work
+against the platform database before the retirement migration.
+
+```sql
+SELECT low.slug AS left_dataset, high.slug AS right_dataset
+FROM dataset_relations r
+JOIN datasets low ON low.id = r.low_dataset
+JOIN datasets high ON high.id = r.high_dataset
+ORDER BY low.slug, high.slug;
+
+SELECT slug, datasource_id
+FROM datasets
+WHERE open_to_join
+ORDER BY slug;
+```
 
 ## Columns
 
@@ -23,26 +66,16 @@ The flags are what the dataset says about a column, and each answers a different
 - **Dimension** — may its value be displayed, grouped or sorted. This applies at every query depth:
   an internal projection does not grant permission to group by a restricted field.
 - **Aggregatable** — may an approved statistical operation consume it and release a statistic.
-- **Joinable** — may an ON condition use it to associate rows, including bitmap membership.
 
-These permissions are independent. A visible field is not automatically joinable, and a filterable
-field is not automatically joinable. Matching against another relation is a separate authorization
-from comparing against a value.
+The display, filtering and statistical permissions are independent. An internal projection may
+transport any declared field in a dataset the reader can access. Its unreleased source declarations
+travel through every function, alias and nested query. The surrounding WHERE, GROUP BY, ORDER BY or
+final SELECT still checks the corresponding permission. An ON condition can use declared join keys
+within the query's data domain. Statistical functions inside ON still check statistical permissions.
 
-An internal projection may transport any declared field in a dataset the reader can access. Its
-unreleased source declarations travel through every function, alias and nested query. Transport does
-not authorize consumption: the surrounding WHERE, ON, GROUP BY, ORDER BY or final SELECT checks the
-corresponding permission on every remaining source.
-
-A column that may not be shown is the ordinary case of a key — an id is not an answer and is what
-most joins are on — and a column that may be compared is not thereby a key.
-
-They are stored rather than inferred, because the type is the engine's opinion and these are the
-platform's: a numeric `status_code` is not a quantity, and a `varchar` date is still a date.
-
-A temporal column implies filterable, dimension and aggregatable; joinable remains an independent
-stored decision. What varies between queries is the grain it is bucketed into, and that is chosen
-per query.
+These flags are declared because the type is the engine's opinion and the permitted use is the
+platform's. A numeric `status_code` may be a label, and a `varchar` date may be temporal.
+A temporal column implies filterable, dimension and aggregatable. The query chooses its grain.
 
 ## Time stored in something that is not a time
 
@@ -107,9 +140,9 @@ to be filterable; a CASE condition inside a statistic also requires filtering pe
 authorization rules, not anonymity guarantees.
 
 Bitmap and HLL merging preserves source declarations. A bitmap returned by bitmap_union is still a
-restricted collection, not a released statistic. Its use in bitmap_contains under ON requires every
-source's joinable permission. Bitmap_count and hll_cardinality do not gain display permission from
-their numeric return type: their numeric output needs statistical permission or a declared measure.
+restricted collection. Its use in bitmap_contains under ON follows the query's dataset scope.
+Bitmap_count and hll_cardinality still need statistical permission or a declared measure to
+release a numeric result.
 Opaque state values cannot be returned or grouped.
 
 The distinction in one line: a calculated column remains governed by its declaration; a measure is

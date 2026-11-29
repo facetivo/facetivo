@@ -277,7 +277,7 @@ function newID(): string {
 export function ExplorePage() {
   const { homeKey } = useSpace()
   const { id = '', panelId } = useParams()
-  const { t, locale } = useI18n()
+  const { t, locale, fieldText } = useI18n()
   const space = useSpace()
   const navigate = useNavigate()
 
@@ -414,6 +414,7 @@ export function ExplorePage() {
     refetchOnMount: false,
     refetchOnReconnect: false,
   })
+  const answerFields = fieldText(answerQuery.error)
   const shape: DatasetShape | undefined =
     form?.mode === 'sql' ? shapeOfAnswer(answerQuery.data) : shapeQuery.data?.dataset
 
@@ -1201,7 +1202,9 @@ export function ExplorePage() {
             <PencilIcon size={12} />
           </button>
           {datasetsQuery.isError || shapeQuery.isError || answerQuery.isError ? <div className="content">
-            <p className="field-error">{(datasetsQuery.error ?? shapeQuery.error ?? answerQuery.error)?.message}</p>
+            <p className="field-error" role="alert">
+              {answerFields['from.dataset'] ?? (datasetsQuery.error ?? shapeQuery.error ?? answerQuery.error)?.message}
+            </p>
             <Button size="sm" onClick={() => {
               if (datasetsQuery.isError) void datasetsQuery.refetch()
               if (shapeQuery.isError) void shapeQuery.refetch()

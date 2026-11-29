@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -30,14 +31,22 @@ func (r *Repo) StartQuery(ctx context.Context, query domain.Query) (*domain.Quer
 		return value
 	}
 
+	slugs := "[]"
+	if len(query.DatasetSlugs) > 0 {
+		encoded, err := json.Marshal(query.DatasetSlugs)
+		if err != nil {
+			return nil, err
+		}
+		slugs = string(encoded)
+	}
 	_, err := r.db.ExecContext(ctx, `
 		INSERT INTO queries (id, datasource_id, datasource_slug, dataset_id, dataset_slug, actor_id,
-			conversation_id, source, statement, status, created_at)
-		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6, $7, $8, $9, $10, $11)`,
+			conversation_id, source, statement, status, created_at, dataset_ids, dataset_slugs)
+		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6, $7, $8, $9, $10, $11, $12::uuid[], $13::jsonb)`,
 		// A question about a table dataset alone has no connection to name: the rows came from here.
 		id, nullable(query.DataSourceID), query.DataSourceSlug, query.DatasetID, query.DatasetSlug,
 		nullable(query.ActorID), nullable(query.ConversationID),
-		query.Source, query.Statement, string(domain.QueryRunning), created)
+		query.Source, query.Statement, string(domain.QueryRunning), created, platformdb.UUIDArray(query.DatasetIDs), slugs)
 	if err != nil {
 		return nil, fmt.Errorf("start query: %w", err)
 	}
@@ -144,7 +153,7 @@ func queryOrder(sort string, asc bool) string {
 	column := "q.created_at"
 	switch sort {
 	case "dataset":
-		column = "coalesce(q.dataset_slug, '')"
+		column = "COALESCE(NULLIF(q.dataset_slug, ''), q.dataset_slugs ->> 0, '')"
 	case "source":
 		column = "coalesce(q.datasource_slug, '')"
 	case "status":
@@ -163,7 +172,7 @@ func queryOrder(sort string, asc bool) string {
 }
 
 // queryWhere is the narrowing both the page and its count read.
-const queryWhere = `($1 = '' OR dataset_id = NULLIF($1, '')::uuid)
+const queryWhere = `($1 = '' OR dataset_id = NULLIF($1, '')::uuid OR dataset_ids @> ARRAY[NULLIF($1, '')::uuid])
 		  AND ($2 = '' OR datasource_id = NULLIF($2, '')::uuid)
 		  AND ($3 = '' OR actor_id = NULLIF($3, '')::uuid)
 		  AND ($4 = '' OR status = $4)
@@ -205,7 +214,7 @@ func (r *Repo) ListQueries(ctx context.Context, filter QueryFilter) ([]domain.Qu
 	}
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT q.id, coalesce(q.datasource_id::text, ''), q.datasource_slug,
-			coalesce(q.dataset_id::text, ''), q.dataset_slug, coalesce(q.actor_id::text, ''),
+			coalesce(q.dataset_id::text, ''), q.dataset_slug, q.dataset_slugs, coalesce(q.actor_id::text, ''),
 			coalesce(u.username, ''),
 			coalesce(q.conversation_id::text, ''), q.source, q.statement, q.status, q.error,
 			q.row_count, q.truncated, q.elapsed_ms, q.created_at, q.finished_at
@@ -225,12 +234,16 @@ func (r *Repo) ListQueries(ctx context.Context, filter QueryFilter) ([]domain.Qu
 	for rows.Next() {
 		var item domain.Query
 		var status string
+		var slugs []byte
 		var finished sql.NullTime
 		if err := rows.Scan(&item.ID, &item.DataSourceID, &item.DataSourceSlug, &item.DatasetID,
-			&item.DatasetSlug, &item.ActorID, &item.ActorName, &item.ConversationID, &item.Source, &item.Statement,
+			&item.DatasetSlug, &slugs, &item.ActorID, &item.ActorName, &item.ConversationID, &item.Source, &item.Statement,
 			&status, &item.Error, &item.RowCount, &item.Truncated, &item.ElapsedMS,
 			&item.CreatedAt, &finished); err != nil {
 			return nil, err
+		}
+		if err := json.Unmarshal(slugs, &item.DatasetSlugs); err != nil {
+			return nil, fmt.Errorf("scan query datasets: %w", err)
 		}
 		item.Status = domain.QueryStatus(status)
 		if finished.Valid {

@@ -26,12 +26,12 @@ type Query struct {
 	// DataSourceSlug is filled when the record is read back, so a history reads without a join
 	// on the page. Empty on a record being written.
 	DataSourceSlug string `json:"dataSourceSlug,omitempty"`
-	// DatasetID and DatasetSlug are the dataset the statement was written for, when it was one.
-	// A statement typed straight at a connection has neither. The slug is copied in so the trail
-	// still reads after the dataset is deleted.
-	DatasetID   string `json:"datasetId,omitempty"`
-	DatasetSlug string `json:"datasetSlug,omitempty"`
-	ActorID     string `json:"actorId,omitempty"`
+	// Preserve the singular fields for queries over one dataset and existing log entries.
+	DatasetID    string   `json:"datasetId,omitempty"`
+	DatasetSlug  string   `json:"datasetSlug,omitempty"`
+	DatasetIDs   []string `json:"-"`
+	DatasetSlugs []string `json:"datasetSlugs,omitempty"`
+	ActorID      string   `json:"actorId,omitempty"`
 	// ActorName is who ran it, filled when the record is read back: the trail is read by people, and
 	// a uuid is not a name. Empty when the account is gone, which is why the id stays.
 	ActorName string `json:"actorName,omitempty"`

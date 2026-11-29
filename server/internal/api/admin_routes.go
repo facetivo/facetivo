@@ -1,6 +1,13 @@
 package api
 
 func (a *API) mountAdmin(routes surfaceRoutes) {
+	routes.handle("GET /datasets", a.requireAuth(a.dataHandler.ListDatasets))
+	routes.handle("GET /datasets/{datasetID}", a.requireAuth(a.dataHandler.GetDataset))
+	routes.scoped("GET /dataset-domains", a.requireAuth(a.dataHandler.ListManagedDatasetDomains))
+	routes.scoped("POST /dataset-domains", a.requireAuth(a.dataHandler.CreateDatasetDomain))
+	routes.scoped("PATCH /dataset-domains/{domainID}", a.requireAuth(a.dataHandler.UpdateDatasetDomain))
+	routes.scoped("DELETE /dataset-domains/{domainID}", a.requireAuth(a.dataHandler.DeleteDatasetDomain))
+
 	routes.handle("GET /overview", a.requireAuth(a.handleOverview))
 
 	routes.handle("POST /users", a.requireAuth(a.handleCreateUser))
@@ -61,6 +68,4 @@ func (a *API) mountAdmin(routes surfaceRoutes) {
 	routes.handle("DELETE /datasets/{datasetID}", a.requireAuth(a.dataHandler.DeleteDataset))
 	routes.handle("GET /datasets/{datasetID}/grants", a.requireAuth(a.dataHandler.ListDatasetGrants))
 	routes.handle("PUT /datasets/{datasetID}/grants", a.requireAuth(a.dataHandler.SetDatasetGrants))
-	routes.handle("PUT /datasets/{datasetID}/relations", a.requireAuth(a.dataHandler.SetDatasetRelation))
-	routes.handle("DELETE /datasets/{datasetID}/relations", a.requireAuth(a.dataHandler.RemoveDatasetRelation))
 }

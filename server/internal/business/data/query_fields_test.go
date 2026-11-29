@@ -25,7 +25,7 @@ func nestedQueryFixture() map[string]*domain.Dataset {
 		}},
 	}
 	return map[string]*domain.Dataset{"customers": {
-		ID: "customers", Slug: "customers", Kind: domain.DatasetVirtual,
+		ID: "customers", Slug: "customers", DomainID: testDomainID, Kind: domain.DatasetVirtual,
 		Statement: "SELECT named_struct('city','foobarbaz','phone','foobarbaz','spending',named_struct('total',7,'last_at',cast('2026-11-19' as datetime))) AS profile, [named_struct('amount',3),named_struct('amount',4)] AS orders, map{'vip':named_struct('amount',5)} AS metrics, 'vip' AS selector, 'vip' AS secret_key",
 		Columns: []domain.DatasetColumn{
 			{Name: "profile", DataType: "struct", Fields: fields},
