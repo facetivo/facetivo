@@ -10,12 +10,12 @@ import { dashboardDrafts } from '../../state/dashboardDraft'
 import { buildQuestion, emptyForm, figure } from './dashboard'
 import { ExplorePage } from './ExplorePage'
 
-const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), datasets: vi.fn(), shape: vi.fn(), values: vi.fn(), statement: vi.fn(), chart: vi.fn(), phone: false,
+const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), datasets: vi.fn(), domains: vi.fn(), shape: vi.fn(), values: vi.fn(), statement: vi.fn(), chart: vi.fn(), phone: false,
   width: 1440, observers: new Set<(entries: Array<{ contentRect: { width: number } }>) => void>(),
 }))
 vi.mock('@console/lib/analytics', () => ({ press: () => {} }))
 vi.mock('@console/lib/api', () => ({ workbenchApi: {
-  dashboard: mocks.dashboard, listDatasets: mocks.datasets, datasetShape: mocks.shape,
+  dashboard: mocks.dashboard, listDatasets: mocks.datasets, listDatasetDomains: mocks.domains, datasetShape: mocks.shape,
   listColumnValues: mocks.values, askStatement: mocks.statement,
 } }))
 vi.mock('@console/i18n', () => ({ useI18n: () => ({ locale: 'en', t: (key: string) => key, fieldText: () => ({}) }) }))
@@ -58,6 +58,7 @@ beforeEach(() => {
   dashboardDrafts.clearPanel('', board.id, 'new')
   mocks.dashboard.mockResolvedValue({ dashboard: board })
   mocks.datasets.mockResolvedValue({ items: [{ slug: 'orders', name: 'Orders', canQuery: true }, { slug: 'denied', name: 'Denied', canQuery: false }], total: 2 })
+  mocks.domains.mockResolvedValue({ items: [{ id: 'commerce', name: 'Commerce', datasetCount: 1 }], standaloneCount: 0 })
   mocks.shape.mockResolvedValue({ dataset: { slug: 'orders', name: 'Orders', defaultLocale: 'en', measures: [], columns: [
     { name: 'region', type: 'text', show: true, filter: true, aggregate: false, join: false, time: false },
     { name: 'amount', type: 'number', show: true, filter: true, aggregate: true, join: false, time: false },
@@ -242,8 +243,9 @@ it('keeps the source SQL dialog draft while resizing a narrow container without 
   const dialog = screen.getByRole('dialog')
   expect(within(dialog).getAllByRole('heading')).toHaveLength(1)
   const sql = within(dialog).getByRole('textbox', { name: 'dashboards.statement' })
+  await user.selectOptions(within(dialog).getByLabelText('datasets.askDomain'), 'commerce')
   await user.type(sql, 'select amount from orders')
-  expect(dashboardDrafts.getPanel('', board.id, 'new')?.source?.sql).toBe('select amount from orders')
+  expect(dashboardDrafts.getPanel('', board.id, 'new')?.source).toMatchObject({ sql: 'select amount from orders', domainId: 'commerce' })
   act(() => { mocks.observers.forEach((callback) => callback([{ contentRect: { width: 1440 } }])) })
   expect(screen.getByRole('dialog')).toBe(dialog)
   expect(within(dialog).getByRole('textbox', { name: 'dashboards.statement' })).toBe(sql)
@@ -252,6 +254,20 @@ it('keeps the source SQL dialog draft while resizing a narrow container without 
   expect(sql).toHaveValue('select amount from orders')
   expect(mocks.statement).not.toHaveBeenCalled()
   await user.click(within(dialog).getByRole('button', { name: 'dashboards.apply' }))
-  await waitFor(() => expect(mocks.statement).toHaveBeenCalledWith('select amount from orders', ''))
+  await waitFor(() => expect(mocks.statement).toHaveBeenCalledWith('select amount from orders', '', 'commerce'))
   expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('runs SQL over a standalone dataset with the default empty domain', async () => {
+  const user = userEvent.setup()
+  mount(false)
+  await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /dashboards.sourceSQL/ }))
+  const dialog = screen.getByRole('dialog')
+  expect(within(dialog).getByLabelText('datasets.askDomain')).toHaveValue('')
+  expect(within(dialog).getByRole('option', { name: 'datasets.askWithoutDomain' })).toBeVisible()
+  expect(within(dialog).queryByText('datasets.askDomainRequired')).toBeNull()
+  const sql = 'select amount from standalone_orders'
+  await user.type(within(dialog).getByRole('textbox', { name: 'dashboards.statement' }), sql)
+  await user.click(within(dialog).getByRole('button', { name: 'dashboards.apply' }))
+  await waitFor(() => expect(mocks.statement).toHaveBeenCalledWith(sql, '', undefined))
 })

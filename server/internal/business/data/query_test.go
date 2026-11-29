@@ -14,7 +14,7 @@ import (
 // a statement can be read. These go from a question to the text, one rule each, and they are grouped
 // by the question they answer rather than by the file they touch.
 
-const testDomainID = "test-domain"
+const testDomainID = "5ccf15c0-9ca6-4ac8-ae00-ec276d0f4859"
 
 // fixture is the datasets every case asks. `orders` carries one column of every shape the platform
 // distinguishes, so a rule stated about a flag has a column that shows it:
@@ -95,6 +95,12 @@ func resolve(t *testing.T, engine datasource.Engine, q domain.Question) (string,
 func resolveWith(t *testing.T, engine datasource.Engine, byslug map[string]*domain.Dataset,
 	q domain.Question) (string, map[string]string) {
 	t.Helper()
+	return resolveInDomain(t, engine, byslug, q, testDomainID)
+}
+
+func resolveInDomain(t *testing.T, engine datasource.Engine, byslug map[string]*domain.Dataset,
+	q domain.Question, domainID string) (string, map[string]string) {
+	t.Helper()
 
 	written, ok := dialect.For(engine)
 	if !ok {
@@ -104,7 +110,10 @@ func resolveWith(t *testing.T, engine datasource.Engine, byslug map[string]*doma
 	if len(fields) != 0 {
 		return "", fields
 	}
-	if _, message := scope.connection(""); message != "" {
+	if len(scope.versions) == 1 && domainID == testDomainID {
+		domainID = ""
+	}
+	if _, message := scope.connection(domainID); message != "" {
 		return "", map[string]string{"from.dataset": message}
 	}
 	compiled, fields := compileQuestion(&q, written, 1, scope)

@@ -276,6 +276,9 @@ func (s *scopeSet) connection(expectedDomain string) (string, string) {
 			sourceID = item.DataSourceID
 		}
 	}
+	if expectedDomain == "" && len(s.versions) > 1 {
+		return "", "Select a data domain to query multiple datasets."
+	}
 	if _, standalone := domains[""]; standalone && len(s.versions) > 1 {
 		return "", "A standalone dataset cannot be combined with another dataset."
 	}

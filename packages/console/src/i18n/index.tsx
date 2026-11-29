@@ -50,6 +50,7 @@ const fieldKeys: Record<string, MessageKey> = {
   'Enter a name between 1 and 80 characters.': 'drawer.nameLength',
   'A group with this name already exists.': 'groups.nameTaken',
   'This account no longer exists.': 'groups.memberGone',
+  'Select a data domain to query multiple datasets.': 'datasets.askDomainRequired',
   'All datasets in a query must belong to the same data domain.': 'datasets.domainMismatch',
   'All datasets in a query must belong to the selected data domain.': 'datasets.selectedDomainMismatch',
   'A standalone dataset cannot be combined with another dataset.': 'datasets.standaloneCannotCombine',

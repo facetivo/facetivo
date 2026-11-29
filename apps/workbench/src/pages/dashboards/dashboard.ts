@@ -118,6 +118,7 @@ export function isDashboardBody(value: unknown): value is ExternalDashboardBody 
       !integer(one.h, 1, 40) || one.x + one.w > columns || !validViz(one.viz) || !validMetadata(one)) return false
     const sql = typeof one.sql === 'string' && one.sql.trim() !== ''
     if (one.sql !== undefined && typeof one.sql !== 'string') return false
+    if (one.domainId !== undefined && typeof one.domainId !== 'string') return false
     if (sql ? (String(one.sql).length > 16 * 1024 || one.dataset !== undefined || one.question !== undefined)
       : typeof one.dataset !== 'string' || !one.dataset.trim() || !validQuestion(one.question)) return false
     if (one.filters !== undefined && (!Array.isArray(one.filters) || !one.filters.every(validPanelFilter))) return false
@@ -163,7 +164,7 @@ export function parseDashboard(value: unknown): Dashboard {
 
 export function isPanelForm(value: unknown): value is PanelForm {
   return object(value) && (value.mode === 'dataset' || value.mode === 'sql') && typeof value.sql === 'string' &&
-    typeof value.dataset === 'string' && strings(value.rows) && strings(value.columns) && strings(value.measures) &&
+    typeof value.dataset === 'string' && (value.domainId === undefined || typeof value.domainId === 'string') && strings(value.rows) && strings(value.columns) && strings(value.measures) &&
     strings(value.rightAxis) && typeof value.kind === 'string' && Object.hasOwn(SLOTS, value.kind) &&
     typeof value.title === 'string' && typeof value.timezone === 'string' && Array.isArray(value.filters) &&
     value.filters.every(validPanelFilter) && validFormat(value.format) &&
@@ -378,6 +379,7 @@ export function asChartPanel(panel: DashboardPanel): ChartPanel {
     ...(panel.sql
       ? { sql: panel.sql }
       : { dataset: panel.dataset ?? '', question: panel.question ?? {} }),
+    ...(panel.domainId ? { domainId: panel.domainId } : {}),
     viz: panel.viz,
     // The dashboard's own header already says what the panel is called: a second title inside the card
     // would be the same words twice, two lines apart.
@@ -542,6 +544,7 @@ export interface PanelForm {
   mode: PanelMode
   /** The statement, when the panel writes one instead of naming a declared dataset. */
   sql: string
+  domainId?: string
   dataset: string
   /**
    * The values down the side, outermost first.
@@ -607,6 +610,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     return {
       mode: 'sql',
       sql: panel.sql,
+      domainId: panel.domainId,
       dataset: '',
       measures: numbers.length > 0 ? numbers : viz.y ? [viz.y] : [''],
       rows: viz.x ? [viz.x] : [],
@@ -675,6 +679,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
   return {
     mode: 'dataset',
     sql: '',
+    domainId: panel.domainId,
     dataset: panel.dataset ?? '',
     measures,
     rows,

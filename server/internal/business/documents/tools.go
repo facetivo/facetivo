@@ -423,6 +423,9 @@ table — and it is what a refusal is reported under. On success it goes nowhere
 the difference between "the page could not read its data" and "the region filter could not read its
 data", which is what makes the failure something its reader can describe back to you.
 
+For a statement that reads multiple datasets, choose the data domain from dataset_list and pass
+its domainId in the options. A live chart fence puts domainId beside sql on the same panel.
+
 The same options also carry ` + "`timeoutMs`" + `, how long the page is willing to wait. Left out, it waits
 five minutes; the value is clamped to one second through one hour. Expiry rejects with
 ` + "`code: 'timeout'`" + ` but does not cancel the server's query.

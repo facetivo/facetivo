@@ -393,7 +393,7 @@ func TestAskSQLGroupScopeCoversEveryJoinAndNestedSource(t *testing.T) {
 					delete(state.groupGrants, id+":team")
 					state.personalGrants[id+":reader"] = true
 				}
-				_, err := s.AskSQL(context.Background(), &domain.User{ID: "reader"}, "team", text)
+				_, err := s.AskSQLInDomain(context.Background(), &domain.User{ID: "reader"}, "team", testDomainID, text)
 				if denied != "" {
 					requireDatasetGroupForbidden(t, err)
 					if state.reads["cache"] != 0 {
@@ -415,6 +415,35 @@ func TestAskSQLGroupScopeCoversEveryJoinAndNestedSource(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestDatasetAskToolRequiresExplicitDomainForMultipleDatasets(t *testing.T) {
+	s, state := newDatasetGroupService(t)
+	accounts := *state.items["orders"]
+	accounts.ID, accounts.Slug = "accounts-id", "accounts"
+	state.items[accounts.Slug] = &accounts
+	state.groupGrants[accounts.ID+":team"] = true
+	ctx := tooling.WithRuntime(context.Background(), tooling.Runtime{Actor: &domain.User{ID: "reader"}, GroupID: "team"})
+	tool := NewDatasetAskTool(s)
+	input := askInput{SQL: "SELECT o.id FROM orders o JOIN accounts a ON o.id = a.id"}
+	withoutDomain, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tool.Invoke(ctx, withoutDomain); !strings.Contains(fmt.Sprint(err), "Select a data domain") {
+		t.Fatalf("wanted domain selection error, got %v", err)
+	}
+	if state.reads["cache"] != 0 {
+		t.Fatal("a missing domain must be refused before cache lookup")
+	}
+	input.DomainID = testDomainID
+	withDomain, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tool.Invoke(ctx, withDomain); err != nil {
+		t.Fatal(err)
 	}
 }
 

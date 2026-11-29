@@ -189,7 +189,7 @@ func (h *Handler) AskDataset(w http.ResponseWriter, r *http.Request) {
 		}))
 		return
 	}
-	result, err := h.datasets.askSQL(r.Context(), httpx.Actor(r.Context()),
+	result, err := h.datasets.AskSQLInDomain(r.Context(), httpx.Actor(r.Context()),
 		strings.TrimSpace(body.GroupID), strings.TrimSpace(body.DomainID), statement)
 	if err != nil {
 		httpx.Fail(w, r, err)

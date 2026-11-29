@@ -32,6 +32,25 @@ function mount(path = '/s/team/datasets') {
   return router
 }
 
+it('includes standalone datasets in the full catalog and offers a standalone filter', async () => {
+  const inCommerce = { ...second, domainId: 'commerce', domainName: 'Commerce' }
+  vi.mocked(api.listDatasetDomains).mockResolvedValue({ items: [{ id: 'commerce', name: 'Commerce', datasetCount: 1, description: '' }], standaloneCount: 1 })
+  vi.mocked(api.listDatasets).mockImplementation(async ({ domainId }) => {
+    const items = domainId === '' ? [dataset] : domainId === 'commerce' ? [inCommerce] : [inCommerce, dataset]
+    return { items, total: items.length, page: 1, pageSize: 20 }
+  })
+  mount()
+  const filters = await screen.findByRole('navigation', { name: 'Dataset filters' })
+  expect(within(filters).getByRole('button', { name: 'All datasets' })).toHaveAttribute('aria-pressed', 'true')
+  expect(await screen.findByRole('button', { name: /^Orders/ })).toBeVisible()
+  expect(screen.getByRole('button', { name: /^Customers/ })).toBeVisible()
+
+  fireEvent.click(within(filters).getByRole('button', { name: /^Standalone datasets/ }))
+  await waitFor(() => expect(api.listDatasets).toHaveBeenLastCalledWith(expect.objectContaining({ domainId: '' })))
+  expect(await screen.findByRole('button', { name: /^Orders/ })).toBeVisible()
+  expect(screen.queryByRole('button', { name: /^Customers/ })).toBeNull()
+})
+
 it('opens an inline inspector instead of a blocking modal and keeps the directory usable', async () => {
   const router = mount()
   fireEvent.click(await screen.findByRole('button', { name: /^Orders/ }))

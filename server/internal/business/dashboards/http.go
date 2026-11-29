@@ -46,15 +46,22 @@ func (h *Handler) AskPanel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := httpx.Actor(r.Context())
-	statement, err := h.service.panelStatement(r.Context(), actor, body.Panel, body.Conditions)
-	if err != nil {
-		// A panel that names a column its dataset does not have is a mistake in the panel, not a
-		// failure here: the reader is told which name is wrong.
-		httpx.Fail(w, r, httpx.ValidationError(map[string]string{"panel": err.Error()}))
-		return
+	statement := strings.TrimSpace(body.Panel.SQL)
+	if statement != "" {
+		if body.Panel.Dataset != "" || len(body.Panel.Question) != 0 || len(body.Panel.Filters) != 0 || len(body.Conditions) != 0 {
+			httpx.Fail(w, r, httpx.ValidationError(map[string]string{"panel": "A SQL panel supplies its query and filters in the statement."}))
+			return
+		}
+	} else {
+		var err error
+		statement, err = h.service.panelStatement(r.Context(), actor, body.Panel, body.Conditions)
+		if err != nil {
+			httpx.Fail(w, r, httpx.ValidationError(map[string]string{"panel": err.Error()}))
+			return
+		}
 	}
-	result, err := h.service.declarations.AskSQL(r.Context(), actor,
-		strings.TrimSpace(body.GroupID), statement)
+	result, err := h.service.declarations.AskSQLInDomain(r.Context(), actor,
+		strings.TrimSpace(body.GroupID), strings.TrimSpace(body.Panel.DomainID), statement)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

@@ -28,6 +28,9 @@ func TestQueryDomainAndTimeoutAreIndependentOfSourceOrder(t *testing.T) {
 		if connection, message := scope.connection("sales"); connection != "warehouse" || message != "" {
 			t.Fatalf("same domain %v: connection %q, refusal %q", sources, connection, message)
 		}
+		if _, message := scope.connection(""); !strings.Contains(message, "Select a data domain") {
+			t.Fatalf("expected explicit domain selection for %v, got %q", sources, message)
+		}
 		if _, message := scope.connection("growth"); !strings.Contains(message, "selected data domain") {
 			t.Fatalf("expected selected domain refusal for %v, got %q", sources, message)
 		}

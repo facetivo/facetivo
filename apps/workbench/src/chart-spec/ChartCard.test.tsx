@@ -4,14 +4,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@console/i18n'
 import ChartCard, { validateAnswer, type ChartChrome } from './ChartCard'
-import type { ChartPanel } from './spec'
+import { parseChartSpec, type ChartPanel } from './spec'
 
 const mocks = vi.hoisted(() => ({
   home: null as null | { homeKey: string }, ask: vi.fn(), shape: vi.fn(), object: vi.fn(),
 }))
 vi.mock('../state/space', () => ({ useSpaceOrNull: () => mocks.home }))
 vi.mock('@console/i18n', async (original) => ({ ...(await original<typeof import('@console/i18n')>()),
-  useI18n: () => ({ locale: 'en', t: (key: string) => key }),
+  useI18n: () => ({ locale: 'en', t: (key: string) => key, fieldText: () => ({}) }),
 }))
 vi.mock('@console/lib/api', async (original) => ({ ...(await original<typeof import('@console/lib/api')>()),
   workbenchApi: { askPanel: mocks.ask, askStatement: mocks.ask, datasetShape: mocks.shape, storedObjectBody: mocks.object },
@@ -121,5 +121,19 @@ it('rejects invalid external answers before they enter the renderer', () => {
 it('SQL does not carry external conditions ignored by the backend', async () => {
   mocks.home = { homeKey: 'team' }
   await act(async () => { render(wrap(<ChartCard panel={{ sql: 'select 1', viz: { kind: 'table' } }} />)) })
-  await waitFor(() => expect(mocks.ask).toHaveBeenCalledWith('select 1', 'team'))
+  await waitFor(() => expect(mocks.ask).toHaveBeenCalledWith('select 1', 'team', undefined))
+})
+
+it('forwards each chart fence domain and does not reuse answers across domains', async () => {
+  mocks.home = { homeKey: 'team' }
+  const panel = (domainId: string) => {
+    const chart = parseChartSpec(JSON.stringify({ sql: 'select amount from orders', domainId }))
+    if (!chart.ok) throw new Error('Expected chart with a data domain')
+    return chart.spec.panels[0]
+  }
+  const cache = client()
+  const view = render(wrap(<ChartCard panel={panel('sales')} />, cache))
+  await waitFor(() => expect(mocks.ask).toHaveBeenCalledWith('select amount from orders', 'team', 'sales'))
+  view.rerender(wrap(<ChartCard panel={panel('growth')} />, cache))
+  await waitFor(() => expect(mocks.ask).toHaveBeenCalledWith('select amount from orders', 'team', 'growth'))
 })

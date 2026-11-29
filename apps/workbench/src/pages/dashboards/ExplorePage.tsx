@@ -300,7 +300,7 @@ export function ExplorePage() {
   const [problem, setProblem] = useState('')
   const [sourceMode, setSourceMode] = useState<'choose' | 'dataset' | 'sql' | null>(null)
   const [draftSQL, setDraftSQL] = useState('')
-  const [sourceDraft, setSourceDraft] = useState<{ dataset: string } | null>(null)
+  const [sourceDraft, setSourceDraft] = useState<{ dataset: string; domainId: string } | null>(null)
   const { phone } = useShell()
   const [mobileTab, setMobileTab] = useState<'fields' | 'preview' | 'config'>('preview')
   const { ref: mainRef, width: containerWidth } = useContainerWidth<HTMLElement>()
@@ -331,8 +331,9 @@ export function ExplorePage() {
   const baseline = useRef('')
   const openedVersion = useRef(0)
   const formPrint = JSON.stringify({ form, link })
-  const sourceDirty = form !== null && ((sourceMode === 'sql' && draftSQL !== form.sql) ||
-    (sourceMode === 'dataset' && (sourceDraft?.dataset ?? '') !== form.dataset))
+  const sourceDirty = form !== null && sourceMode !== null && sourceMode !== 'choose' &&
+    ((sourceDraft?.domainId ?? '') !== (form.domainId ?? '') ||
+      (sourceMode === 'sql' ? draftSQL !== form.sql : (sourceDraft?.dataset ?? '') !== form.dataset))
   const dirty = form !== null && baseline.current !== '' && (formPrint !== baseline.current || sourceDirty)
   const navigation = useUnsavedNavigation(dirty)
   useBeforeUnload((event) => {
@@ -344,7 +345,7 @@ export function ExplorePage() {
   useEffect(() => {
     if (!form || openedAddress.current !== `${homeKey}:${id}:${panelId ?? 'new'}`) return
     if (dirty) dashboardDrafts.setPanel(homeKey, id, panelId ?? 'new', { form, link, baseVersion: openedVersion.current,
-      ...(sourceMode ? { source: { mode: sourceMode, sql: draftSQL, dataset: sourceDraft?.dataset ?? '' } } : {}) })
+      ...(sourceMode ? { source: { mode: sourceMode, sql: draftSQL, dataset: sourceDraft?.dataset ?? '', domainId: sourceDraft?.domainId } } : {}) })
     else dashboardDrafts.clearPanel(homeKey, id, panelId ?? 'new')
   }, [form, link, homeKey, id, panelId, dirty, sourceMode, draftSQL, sourceDraft])
 
@@ -370,7 +371,7 @@ export function ExplorePage() {
     setApplied(opened.filters)
     setEditingCondition(null)
     setLink(restored?.link ?? originalLink)
-    setSourceDraft({ dataset: restored?.source?.dataset ?? opened.dataset })
+    setSourceDraft({ dataset: restored?.source?.dataset ?? opened.dataset, domainId: restored?.source?.domainId ?? opened.domainId ?? '' })
     setDraftSQL(restored?.source?.sql ?? opened.sql)
     setSourceMode(restored?.source?.mode ?? (!editing && !restored ? 'choose' : null))
     setProblem('')
@@ -397,6 +398,14 @@ export function ExplorePage() {
   // know which: a declared dataset answers with what it says about itself, and a statement answers
   // with the columns it returned. The second is a reading of the answer, not a declaration — it is
   // enough to offer a field, and it is never what authorization is decided on.
+  const domainsQuery = useQuery({
+    queryKey: ['dataset-domains', 'workbench', homeKey],
+    queryFn: () => api.listDatasetDomains(homeKey),
+    enabled: sourceMode === 'sql' || sourceMode === 'dataset',
+    staleTime: 60_000,
+  })
+  const draftDomain = sourceDraft?.domainId ?? ''
+  const sourceDatasets = draftDomain ? datasets.filter((one) => one.domainId === draftDomain) : datasets
   const shapeQuery = useQuery({
     queryKey: ['dataset-shape', homeKey, form?.dataset ?? ''],
     queryFn: () => api.datasetShape(form!.dataset, { group: homeKey }),
@@ -405,8 +414,8 @@ export function ExplorePage() {
   })
   const statement = form?.mode === 'sql' ? form.sql.trim() : ''
   const answerQuery = useQuery({
-    queryKey: ['chart', homeKey, JSON.stringify({ panel: { sql: statement }, filters: [] })],
-    queryFn: async () => validateAnswer(await api.askStatement(statement, homeKey)),
+    queryKey: ['chart', homeKey, JSON.stringify({ panel: { sql: statement, domainId: form?.domainId || undefined }, filters: [] })],
+    queryFn: async () => validateAnswer(await api.askStatement(statement, homeKey, form?.domainId || undefined)),
     enabled: statement !== '',
     staleTime: Infinity,
     retry: false,
@@ -509,8 +518,8 @@ export function ExplorePage() {
     queries: (form?.filters ?? []).map((one) => {
       const field = shape?.columns.find((two) => two.name === one.field)
       return {
-        queryKey: ['dataset-values', homeKey, form?.dataset ?? '', one.field],
-        queryFn: () => api.listColumnValues(form!.dataset, one.field, homeKey),
+        queryKey: ['dataset-values', homeKey, form?.dataset ?? '', one.field, form?.domainId],
+        queryFn: () => api.listColumnValues(form!.dataset, one.field, homeKey, form?.domainId),
         // A moment or a number has too many values to be worth listing, and a statement has no
         // declared column to list them from.
         enabled:
@@ -723,7 +732,7 @@ export function ExplorePage() {
   // applied once. That gives the preview one honest moment instead of one per keystroke.
   const openSource = () => {
     if (!form) return
-    setSourceDraft({ dataset: form.dataset })
+    setSourceDraft({ dataset: form.dataset, domainId: form.domainId ?? '' })
     setDraftSQL(form.sql)
     // A panel that already asks one way opens on that way; a new one is asked which.
     setSourceMode(form.mode === 'dataset' && form.dataset ? 'dataset' : form.mode)
@@ -734,7 +743,7 @@ export function ExplorePage() {
     setSourceDraft(null)
   }
 
-  const patchDraft = (next: Partial<{ dataset: string }>) =>
+  const patchDraft = (next: Partial<{ dataset: string; domainId: string }>) =>
     setSourceDraft((current) => (current ? { ...current, ...next } : current))
 
   const applySource = () => {
@@ -746,6 +755,7 @@ export function ExplorePage() {
       patch({
         mode: 'sql',
         sql: draftSQL.trim(),
+        domainId: draftDomain || undefined,
         dataset: '',
         rows: [],
         columns: [],
@@ -764,6 +774,7 @@ export function ExplorePage() {
       mode: 'dataset',
       sql: '',
       dataset: sourceDraft.dataset,
+      domainId: draftDomain || undefined,
       // Another dataset means the columns named so far are not there any more.
       ...(changed ? { rows: [], columns: [], measures: [''], filters: [], rightAxis: [] } : {}),
     })
@@ -832,6 +843,7 @@ export function ExplorePage() {
           ...(form.mode === 'sql'
             ? { sql: form.sql.trim() }
             : { dataset: form.dataset, question }),
+          ...(form.domainId ? { domainId: form.domainId } : {}),
           viz: figure(form),
           title: form.title,
           filters: applied,
@@ -868,6 +880,7 @@ export function ExplorePage() {
         ...(form.mode === 'sql'
           ? { sql: form.sql.trim() }
           : { dataset: form.dataset, question: buildQuestion(form) }),
+        ...(form.domainId ? { domainId: form.domainId } : {}),
         viz: figure(form),
         // A panel nobody named has no name: the columns it happens to read are not a title, and a
         // string assembled out of them is one nobody can find later. It shows as untitled and can
@@ -1203,7 +1216,7 @@ export function ExplorePage() {
           </button>
           {datasetsQuery.isError || shapeQuery.isError || answerQuery.isError ? <div className="content">
             <p className="field-error" role="alert">
-              {answerFields['from.dataset'] ?? (datasetsQuery.error ?? shapeQuery.error ?? answerQuery.error)?.message}
+              {answerFields['from.dataset'] ?? answerFields.domainId ?? (datasetsQuery.error ?? shapeQuery.error ?? answerQuery.error)?.message}
             </p>
             <Button size="sm" onClick={() => {
               if (datasetsQuery.isError) void datasetsQuery.refetch()
@@ -1870,6 +1883,23 @@ export function ExplorePage() {
           )
         }
       >
+        {sourceMode === 'sql' || sourceMode === 'dataset' ? (
+          <Field label={t('datasets.askDomain')} htmlFor="panel-domain">
+            <Select id="panel-domain" value={draftDomain} onChange={(event) => {
+              const domainId = event.target.value
+              const dataset = sourceDraft?.dataset ?? ''
+              const belongsToDomain = datasets.some((one) => one.slug === dataset && one.domainId === domainId)
+              patchDraft({ domainId, dataset: !domainId || belongsToDomain ? dataset : '' })
+            }}>
+              <option value="">{t('datasets.askWithoutDomain')}</option>
+              {draftDomain && !domainsQuery.data?.items.some((one) => one.id === draftDomain) ? (
+                <option value={draftDomain}>{draftDomain}</option>
+              ) : null}
+              {domainsQuery.data?.items.map((one) => <option value={one.id} key={one.id}>{one.name}</option>)}
+            </Select>
+            {domainsQuery.isError ? <Button size="sm" onClick={() => void domainsQuery.refetch()}>{t('common.retry')}</Button> : null}
+          </Field>
+        ) : null}
         {sourceMode === 'choose' ? (
           /* Two ways to ask, said as two ways rather than as a default and an escape from it. */
           <div className="wb-source-choose wb-explore-source-choose">
@@ -1899,7 +1929,7 @@ export function ExplorePage() {
                 onChange={setDraftSQL}
                 label={t('dashboards.statement')}
                 placeholder={t('dashboards.statementPlaceholder')}
-                tables={datasets.map((one) => one.slug)}
+                tables={sourceDatasets.map((one) => one.slug)}
                 columns={(shapeQuery.data?.dataset.columns ?? []).map((one) => one.name)}
               />
             <details className="wb-explore-advanced"><summary>{t('dashboards.more')}</summary>
@@ -1920,7 +1950,7 @@ export function ExplorePage() {
               value={sourceDraft?.dataset ?? ''}
               onChange={(dataset) => patchDraft({ dataset })}
               placeholder={t('dashboards.dataset')}
-              options={datasets.map((one) => ({
+              options={sourceDatasets.map((one) => ({
                 value: one.slug,
                 label: one.name,
                 keywords: one.slug,

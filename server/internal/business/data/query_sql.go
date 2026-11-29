@@ -14,10 +14,11 @@ import (
 // which dataset grants count follows from it.
 func (s *DatasetService) AskSQL(ctx context.Context, actor *domain.User, groupID,
 	text string) (*domain.QueryResult, error) {
-	return s.askSQL(ctx, actor, groupID, "", text)
+	return s.AskSQLInDomain(ctx, actor, groupID, "", text)
 }
 
-func (s *DatasetService) askSQL(ctx context.Context, actor *domain.User, groupID, domainID, text string) (*domain.QueryResult, error) {
+// AskSQLInDomain runs a statement within the selected domain, using the caller's dataset grants.
+func (s *DatasetService) AskSQLInDomain(ctx context.Context, actor *domain.User, groupID, domainID, text string) (*domain.QueryResult, error) {
 	if err := s.requireQueryGroup(ctx, actor, groupID); err != nil {
 		return nil, err
 	}

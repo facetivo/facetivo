@@ -712,7 +712,11 @@ func securityCompiled(t *testing.T, datasets map[string]*domain.Dataset, q domai
 	if len(fields) != 0 {
 		t.Fatalf("binding failed: %v", fields)
 	}
-	if _, message := scope.connection(""); message != "" {
+	domainID := ""
+	if len(scope.versions) > 1 {
+		domainID = testDomainID
+	}
+	if _, message := scope.connection(domainID); message != "" {
 		t.Fatalf("scope invalid: %s", message)
 	}
 	compiled, fields := compileQuestion(&q, written, 1, scope)

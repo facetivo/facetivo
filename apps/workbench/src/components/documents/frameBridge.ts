@@ -149,6 +149,7 @@ export const FRAME_BRIDGE = `
       return request({
         type: 'ask',
         sql: String(sql),
+        domainId: options && typeof options.domainId === 'string' ? options.domainId : '',
         label: options && typeof options.label === 'string' ? options.label : ''
       }, ms);
     },
@@ -212,6 +213,7 @@ interface AskMessage {
   type: 'ask'
   id: string
   sql: string
+  domainId?: string
   /** What the page calls the thing it is reading. Page-authored, and capped before it is used. */
   label?: string
 }
@@ -241,7 +243,8 @@ function isAsk(value: unknown): value is AskMessage {
   return message.type === 'ask' &&
     typeof message.id === 'string' &&
     typeof message.sql === 'string' &&
-    message.sql.trim() !== ''
+    message.sql.trim() !== '' &&
+    (message.domainId === undefined || typeof message.domainId === 'string')
 }
 
 function isObjectMessage(value: unknown): value is ObjectMessage {
@@ -289,7 +292,7 @@ export interface FrameHeld {
 
 /** What this application answers a frame with. One per thing a page may name. */
 export interface FrameHandlers {
-  ask: (sql: string, label: string) => Promise<FrameAnswer>
+  ask: (sql: string, label: string, domainId: string) => Promise<FrameAnswer>
   object: (objectId: string) => Promise<FrameAnswer>
   objects: (filter: {
     prefix: string
@@ -336,7 +339,7 @@ export function openBridge(frame: HTMLIFrameElement, handlers: FrameHandlers): (
     const message = event.data
     if (isAsk(message)) {
       const label = typeof message.label === 'string' ? message.label.slice(0, LABEL_LIMIT) : ''
-      void answer(message.id, () => handlers.ask(message.sql, label))
+      void answer(message.id, () => handlers.ask(message.sql, label, message.domainId?.trim() ?? ''))
       return
     }
     if (isObjectMessage(message)) {

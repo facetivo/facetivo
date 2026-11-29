@@ -360,7 +360,7 @@ func NewDatasetAskTool(datasets *DatasetService) tooling.Tool {
 			if !ok {
 				return nil, fmt.Errorf("datasets are not reachable from this run")
 			}
-			return datasets.askSQL(ctx, rt.Actor, rt.GroupID, strings.TrimSpace(in.DomainID), in.SQL)
+			return datasets.AskSQLInDomain(ctx, rt.Actor, rt.GroupID, strings.TrimSpace(in.DomainID), in.SQL)
 		},
 		// The slug is the call's subject in a list of calls; the statement is a paragraph nobody
 		// reads at a glance.
@@ -420,8 +420,8 @@ What that statement is not, and each of these is refused rather than guessed at:
   before releasing only their own statistic. count(*) reads no field; direct count/count_distinct
   may count presence, while computed inputs require source filter. A CASE condition inside a
   statistic also requires filter. Declared measures are fixed, approved statistical expressions.
-- When a statement reads multiple distinct datasets, each must be accessible and all must share
-  the same non-empty data domain. You may read a standalone dataset multiple times in one statement.
+- When a statement reads multiple distinct datasets, supply the selected domainId. Every dataset
+  must be accessible and belong to that domain. You may read a standalone dataset multiple times in one statement.
 - * is the columns the dataset declares. A column that may not be shown makes * fail, which answers
   "which columns may I print" rather than inviting a guess: name what you need.
 - group by takes a column, or its position in the select list. A column that is grouped and not
@@ -538,7 +538,8 @@ An answer worth looking at is drawn, not listed: a series over time, a compariso
 groups, and a handful of numbers that belong together — three numbers side by side are a row of
 three panels, not a sentence with three numbers in it. Write it as a fence named ` + "`chart`" + ` whose
 body is the statement and how to draw its answer, never the rows themselves — the answer is read
-when the reply is read, so the drawing stays the size of the sentence that introduces it:
+when the reply is read, so the drawing stays the size of the sentence that introduces it.
+Include the selected domainId beside sql on any live panel that reads multiple datasets:
 
 ` + "```chart" + `
 {"sql": "select ordered_on as day, sum(amount) as revenue from \"shop-orders-pg\" group by 1",

@@ -16,9 +16,14 @@ JOINs, CTEs and subqueries. Repeated references to the same standalone dataset a
 data in a query must use one physical connection. An administrator can publish a standalone wide table,
 view or virtual dataset with the business join logic already built in.
 
-The SQL API and Agent's `dataset_ask` accept a `domainId` chosen before composing the statement.
-Every referenced dataset must belong to that domain. When the request omits it, Facetivo determines
-the domain from the full set of references. The shortest configured timeout applies to the query.
+Choose a `domainId` before composing a statement that reads multiple datasets. Every referenced
+dataset must belong to the selected domain. With no domain selected, a statement can read one
+dataset, including repeated references to that dataset. The shortest configured timeout applies.
+
+Pass `domainId` alongside `sql` to `/api/workbench/datasets/ask` and Agent's `dataset_ask`. A saved
+dashboard panel or a live Markdown chart fence carries `domainId` on the panel itself. The
+`/api/workbench/panels/ask` endpoint reads it from `panel.domainId`. Scripted HTML documents pass it
+in `facetivo.ask(sql, { domainId })`. Existing saved multi-dataset queries need an explicit domain.
 
 In Admin writes, an omitted `domainId` creates a standalone dataset or preserves an existing
 dataset's membership on update. Send `"domainId": ""` to make an existing dataset standalone.
@@ -281,28 +286,14 @@ statement reads that column; see `dashboards.md`.
 ### Trusted access context
 
 `dataset_list`, `dataset_describe` and `dataset_ask` use the same `GroupID` from the server-side
-conversation runtime; tool arguments do not accept a client-selected group. `dataset_describe` reuses
-`Shape`, and `dataset_ask` calls `AskSQLInGroup(ctx, actor, groupID, text)`. For a nonempty group,
-every tool invocation or direct group query/Shape call first uses the existing `IsGroupMember` check
-to verify that the actor belongs to that group. Creators, administrators and custom roles cannot
-bypass this check, and membership does not replace the existing dataset grants.
+conversation runtime. `dataset_ask` accepts a domain ID, while the runtime supplies the group.
+Direct SQL requests may name a group via `groupId`. The server checks that the reader can access
+the group and each referenced dataset before running the query or looking up a cached answer.
 
-An empty group means personal mode and uses only personal grants; a nonempty group uses only that
-group's grants, never personal grants. Every FROM, JOIN and nested source in a statement loads its
-authorized declarations under the same scope. Star expansion, field checks and execution reuse that
-snapshot without falling back to personal mode during binding. Membership and dataset grants are
-checked again before each cache read; an existing cache entry cannot replace authorization.
-
-`AskSQL(ctx, actor, text)` remains the personal-mode compatibility entry point, and
-`AskSQLFiltered` is the same path with conditions folded in before compiling. The current HTTP ask
-body accepts `sql` or `dataset` — never both — and an optional `filters` array; HTTP shape also reads
-in personal mode; neither endpoint is bound to a server-verified conversation or space group context
-yet. Documents, charts and the HTML bridge therefore still use personal-mode authorization through
-these HTTP endpoints, even when the page belongs to a group space. A dataset granted only to the
-group may return 403. Query identity must not be inferred from a group in the URL, page ownership or
-an unverified group in the request body, nor may authorization silently fall back to another scope.
-Future group-scoped reads must first obtain a server-verified conversation/space context and then
-explicitly call the group entry point.
+An empty group uses the reader's personal space. A named group uses that group's grants. Every
+FROM, JOIN and nested source uses the same authorization context. A selected domain further
+restricts which datasets the query can reference. The compiled query and cache use the authorized
+dataset declarations from that request.
 
 Only administrators or roles explicitly granted the corresponding management capabilities may
 submit raw data-source SQL, preview arbitrary sources, or create and change dataset declarations.

@@ -824,13 +824,14 @@ export const workbenchApi = {
 
   // The values a column actually holds, which is what a filter's list is made of: a panel that
   // selects nothing but that column's distinct values.
-  listColumnValues: (slug: string, field: string, groupId = '') =>
+  listColumnValues: (slug: string, field: string, groupId = '', domainId = '') =>
     workbenchRequest<DatasetAnswer>('/panels/ask', {
       method: 'POST',
       body: JSON.stringify({
         groupId,
         panel: {
           dataset: slug,
+          ...(domainId ? { domainId } : {}),
           question: {
             select: [{ expr: { kind: 'column', name: field }, key: field }],
             group: [1],

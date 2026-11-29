@@ -10,11 +10,11 @@ export function DatasetDomainPicker({ catalog, selected, onSelect }: {
   const { t } = useI18n()
   if (!catalog || (!catalog.items.length && !catalog.standaloneCount)) return null
   const entries = [
-    ...catalog.items.map((domain) => ({ id: domain.id, name: domain.name, count: domain.datasetCount })),
     ...(catalog.standaloneCount > 0 ? [{ id: '', name: t('datasets.standaloneDatasets'), count: catalog.standaloneCount }] : []),
+    ...catalog.items.map((domain) => ({ id: domain.id, name: domain.name, count: domain.datasetCount })),
   ]
-  return <nav className="dataset-domain-picker" aria-label={t('datasets.domains')}>
-    <button type="button" aria-pressed={selected === undefined} onClick={() => onSelect(undefined)}>{t('datasets.domainAll')}</button>
+  return <nav className="dataset-domain-picker" aria-label={t('datasets.catalogFilters')}>
+    <button type="button" aria-pressed={selected === undefined} onClick={() => onSelect(undefined)}>{t('datasets.catalogAll')}</button>
     {entries.map(({ id, name, count }) => <button key={id} type="button" aria-pressed={selected === id} onClick={() => onSelect(id)}>
       <span>{name}</span><span className="dataset-domain-count">{count}</span>
     </button>)}

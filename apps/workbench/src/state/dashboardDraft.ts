@@ -13,7 +13,7 @@ export interface PanelDraft {
   form: PanelForm
   link: string
   baseVersion?: number
-  source?: { mode: 'choose' | 'dataset' | 'sql'; sql: string; dataset: string }
+  source?: { mode: 'choose' | 'dataset' | 'sql'; sql: string; dataset: string; domainId?: string }
 }
 
 const planned = new Map<string, DashboardDraft>()
@@ -99,7 +99,8 @@ export const dashboardDrafts = {
       if (typeof draft.source !== 'object' || draft.source === null || Array.isArray(draft.source)) return null
       const raw = draft.source as Record<string, unknown>
       if ((raw.mode !== 'choose' && raw.mode !== 'dataset' && raw.mode !== 'sql') || typeof raw.sql !== 'string' || typeof raw.dataset !== 'string') return null
-      source = { mode: raw.mode, sql: raw.sql, dataset: raw.dataset }
+      source = { mode: raw.mode, sql: raw.sql, dataset: raw.dataset,
+        ...(typeof raw.domainId === 'string' ? { domainId: raw.domainId } : {}) }
     }
     if (draft.baseVersion !== undefined && (typeof draft.baseVersion !== 'number' || !Number.isInteger(draft.baseVersion) || draft.baseVersion < 1)) return null
     const loaded = { form: draft.form, link: draft.link,

@@ -1273,6 +1273,7 @@ export interface DashboardPanel {
   as?: string
   /** A statement the panel runs instead of a declared dataset's question. */
   sql?: string
+  domainId?: string
   viz: {
     kind:
       | 'table'

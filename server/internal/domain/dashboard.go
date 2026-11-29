@@ -96,9 +96,10 @@ type DashboardPanel struct {
 	As string `json:"as,omitempty"`
 	// SQL is a statement this panel runs instead of a declared dataset's question. Several datasets
 	// on one panel is an ordinary statement rather than a special kind of panel.
-	SQL   string          `json:"sql,omitempty"`
-	Viz   json.RawMessage `json:"viz"`
-	Title json.RawMessage `json:"title,omitempty"`
+	SQL      string          `json:"sql,omitempty"`
+	DomainID string          `json:"domainId,omitempty"`
+	Viz      json.RawMessage `json:"viz"`
+	Title    json.RawMessage `json:"title,omitempty"`
 	// Labels are the names over the answer's columns, in the reader's language. They are keyed by the
 	// name the answer carries the column under.
 	Labels json.RawMessage `json:"labels,omitempty"`
