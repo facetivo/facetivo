@@ -4,7 +4,7 @@ import { Button, Field, Input, Modal, Select, Tabs, Toggle } from '@console/comp
 import { CloseIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n/locales'
-import { ApiError, api } from '@console/lib/api'
+import { ApiError, adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import type {

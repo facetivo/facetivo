@@ -4,7 +4,7 @@ import { Avatar, Button, Card, EmptyState, Spinner, StatusBadge } from '@console
 import { RoleBadge } from '../components/RoleBadge'
 import { ArrowUpRightIcon, PlusIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import { api } from '@console/lib/api'
+import { adminApi as api } from '@console/lib/api'
 import type { MessageKey } from '@console/i18n/locales'
 
 export function DashboardPage() {

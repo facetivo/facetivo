@@ -2,7 +2,7 @@ import { createContext, useContext, useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useI18n } from '@console/i18n'
-import { api } from '@console/lib/api'
+import { adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import type { RoleInfo } from '@console/types'
 

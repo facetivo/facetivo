@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { api, resetReaderCache } from '../lib/api'
+import { resetReaderCache, type AuthAPI } from '../lib/api'
 import type { AuthConfig, User } from '../types'
 
 interface AuthContextValue {
@@ -23,7 +23,11 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
-export function AuthProvider({ children, onIdentityChange }: { children: ReactNode; onIdentityChange?: (id: string) => void }) {
+export function AuthProvider({ api, children, onIdentityChange }: {
+  api: AuthAPI
+  children: ReactNode
+  onIdentityChange?: (id: string) => void
+}) {
   const [user, setUser] = useState<User | null>(null)
   const [config, setConfig] = useState<AuthConfig | null>(null)
   const [configFailed, setConfigFailed] = useState(false)
@@ -48,7 +52,7 @@ export function AuthProvider({ children, onIdentityChange }: { children: ReactNo
     } catch {
       adopt(null)
     }
-  }, [adopt])
+  }, [api, adopt])
 
   useEffect(() => {
     let active = true
@@ -74,14 +78,14 @@ export function AuthProvider({ children, onIdentityChange }: { children: ReactNo
     return () => {
       active = false
     }
-  }, [adopt])
+  }, [api, adopt])
 
   // The standalone door: the API sets the session cookie on the way out, so
   // nothing is kept on this side and nothing is readable by a script here.
   const login = useCallback(async (identifier: string, password: string) => {
     const session = await api.login(identifier, password)
     adopt(session.user)
-  }, [adopt])
+  }, [api, adopt])
 
   const logout = useCallback(async () => {
     // A standalone process owns the session it set, so it is the one that clears
@@ -95,7 +99,7 @@ export function AuthProvider({ children, onIdentityChange }: { children: ReactNo
     }
     adopt(null)
     if (config?.logoutUrl) window.location.assign(config.logoutUrl)
-  }, [config, adopt])
+  }, [api, config, adopt])
 
   const applyUser = useCallback((next: User) => adopt(next), [adopt])
 

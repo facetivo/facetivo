@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 import type { Agent, Provider } from '@console/types'
 import AgentEditor from './AgentEditor'
 

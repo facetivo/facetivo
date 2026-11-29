@@ -7,7 +7,7 @@ import { DatasetRelations } from './DatasetRelations'
 import { expressionProblem, nameProblem, slugProblem, timeProblem } from '../../lib/validation'
 import type { DatasetFile, MergeMode } from './DatasetPort'
 import { catalogs, isLocale, locales, type Locale } from '@console/i18n/locales'
-import { ApiError, api } from '@console/lib/api'
+import { ApiError, adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import type {

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
 import { Button, Menu, Modal } from '@console/components/ui'

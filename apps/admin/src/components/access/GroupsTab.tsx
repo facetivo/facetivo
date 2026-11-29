@@ -10,7 +10,7 @@ import {
 } from '@console/components/ui'
 import { PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import { api } from '@console/lib/api'
+import { adminApi as api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
 import type { Group } from '@console/types'
 import { GroupDialog } from './GroupDialog'

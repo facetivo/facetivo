@@ -25,7 +25,7 @@ import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
 import { catalogs, isLocale, locales, type Locale } from '@console/i18n/locales'
 import type { MessageKey } from '@console/i18n/locales'
-import { ApiError, api } from '@console/lib/api'
+import { ApiError, workbenchApi as api } from '@console/lib/api'
 import { localizedText } from '@console/lib/text'
 import { useToast } from '@console/state/toast'
 import type {

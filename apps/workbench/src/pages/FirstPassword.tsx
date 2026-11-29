@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button, Field, Input } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 
 /**
  * The password this account signed in with was typed by somebody else, so the

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { Button, EmptyState, Pagination, Select, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
-import { api } from '@console/lib/api'
+import { adminApi as api } from '@console/lib/api'
 import type { AuditEvent } from '@console/types'
 
 const PAGE_SIZE = 20

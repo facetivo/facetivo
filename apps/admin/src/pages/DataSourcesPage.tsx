@@ -11,7 +11,7 @@ import {
 import { PlayIcon, PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n/locales'
-import { api } from '@console/lib/api'
+import { adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import type { DataSource } from '@console/types'

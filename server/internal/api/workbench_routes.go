@@ -1,0 +1,130 @@
+package api
+
+func (a *API) mountWorkbench(routes surfaceRoutes) {
+	// One person's notes, not a shared workspace: the owner is the caller, never a parameter.
+	routes.handle("GET /memories", a.requireAuth(a.memories.ListMemories))
+	routes.handle("POST /memories", a.requireAuth(a.memories.CreateMemory))
+	routes.handle("PATCH /memories/{memoryID}", a.requireAuth(a.memories.UpdateMemory))
+	routes.handle("DELETE /memories/{memoryID}", a.requireAuth(a.memories.DeleteMemory))
+
+	// Presets are a workbench idea: written in somebody's own space or their group's, installed into
+	// one conversation's context. No platform permission — who may write is answered by membership.
+	routes.handle("GET /presets", a.requireAuth(a.handleListPresets))
+	routes.handle("GET /presets/spaces", a.requireAuth(a.handlePresetSpaces))
+	routes.handle("GET /presets/by-key/{key}", a.requireAuth(a.handleNamedPreset))
+	routes.handle("GET /presets/{presetID}", a.requireAuth(a.handleGetPreset))
+	routes.handle("POST /presets", a.requireAuth(a.handleCreatePreset))
+	routes.handle("PATCH /presets/{presetID}", a.requireAuth(a.handleUpdatePreset))
+	routes.handle("DELETE /presets/{presetID}", a.requireAuth(a.handleDeletePreset))
+	routes.handle("GET /conversations/{conversationID}/presets",
+		a.requireAuth(a.conversationHTTP.ConversationPresets))
+	routes.handle("PUT /conversations/{conversationID}/presets/{key}",
+		a.requireAuth(a.conversationHTTP.InstallPreset))
+	routes.handle("DELETE /conversations/{conversationID}/presets/{key}",
+		a.requireAuth(a.conversationHTTP.DropPreset))
+
+	routes.handle("POST /conversations/{conversationID}/shares",
+		a.requireAuth(a.conversationHTTP.CreateShare))
+	routes.handle("GET /conversations/{conversationID}/shares",
+		a.requireAuth(a.conversationHTTP.ListShares))
+	routes.handle("DELETE /shares/{token}", a.requireAuth(a.conversationHTTP.RevokeShare))
+	// A share is read by whoever holds the link, which is why this one route sits outside the door:
+	// the token is the authorization, and it can be revoked.
+	routes.handleFunc("GET /shared/{token}", a.conversationHTTP.SharedConversation)
+	routes.handleFunc("GET /shared/{token}/objects/{objectID}", a.conversationHTTP.SharedObject)
+	routes.handle("GET /conversations/{conversationID}/notes", a.requireAuth(a.notes.ListNotes))
+	routes.handle("POST /conversations/{conversationID}/notes", a.requireAuth(a.notes.CreateNote))
+	routes.handle("DELETE /conversations/{conversationID}/notes/{noteID}", a.requireAuth(a.notes.DeleteNote))
+
+	// An object that was put away, read back by id. A chart fence in a reply names one, so the
+	// drawing costs a read instead of a query — and a reader who may not see the object sees no chart.
+	routes.handle("GET /objects", a.requireAuth(a.objects.ListObjects))
+	// The way in for bytes a run did not produce: the entity is the object, the query says where it
+	// goes. One request, because a row that exists before its bytes do is a state nothing here wants.
+	routes.handle("POST /objects", a.requireAuth(a.objects.CreateObject))
+	routes.handle("GET /objects/{objectID}", a.requireAuth(a.objects.GetObject))
+	// The bytes are a resource of their own, under the content type they were stored with: a reader
+	// that wants the picture and a reader that wants the metadata are asking two different questions.
+	routes.handle("GET /objects/{objectID}/body", a.requireAuth(a.objects.GetObjectBody))
+	routes.handle("DELETE /objects/{objectID}", a.requireAuth(a.objects.DeleteObject))
+
+	// The workbench writes its own usage events; operational analytics reads are available only in the management plane.
+	routes.handle("POST /analytics/session", a.requireAuth(a.dataHandler.StartSession))
+	routes.handle("POST /events", a.requireAuth(a.dataHandler.RecordEvents))
+	// One door, one shape: a statement over the datasets it names. Whoever wants an answer writes the
+	// statement; this side resolves, checks and runs it.
+	routes.handle("POST /datasets/ask", a.requireAuth(a.dataHandler.AskDataset))
+	// A drawing reads this: a panel names a dataset by slug, and the names over its columns come
+	// from here rather than from the answer, which only carries the keys.
+	routes.handle("GET /datasets/{slug}/shape", a.requireAuth(a.dataHandler.DatasetShape))
+	routes.handle("GET /datasets/{slug}/reference", a.requireAuth(a.dataHandler.DatasetReference))
+	// A dashboard is a page of answers: no platform permission, because who may write one is answered by
+	// membership, and each panel still asks its own dataset for permission when it is drawn.
+	routes.handle("GET /dashboards", a.requireAuth(a.dashboards.ListDashboards))
+	// Folders are their own thing: a tree of places, with dashboards at the leaves.
+	routes.handle("GET /dashboard-folders", a.requireAuth(a.dashboards.ListFolders))
+	routes.handle("POST /dashboard-folders", a.requireAuth(a.dashboards.CreateFolder))
+	routes.handle("PATCH /dashboard-folders/{id}", a.requireAuth(a.dashboards.RenameFolder))
+	routes.handle("DELETE /dashboard-folders/{id}", a.requireAuth(a.dashboards.DeleteFolder))
+	routes.handle("POST /dashboards/{id}/move", a.requireAuth(a.dashboards.MoveDashboard))
+	routes.handle("POST /dashboards", a.requireAuth(a.dashboards.CreateDashboard))
+	// A panel is a question this side writes and the dataset side runs: one door for the panel as it
+	// is being edited, before it is saved to any dashboard.
+	routes.handle("POST /panels/ask", a.requireAuth(a.dashboards.AskPanel))
+	routes.handle("GET /dashboards/{id}", a.requireAuth(a.dashboards.GetDashboard))
+	routes.handle("PUT /dashboards/{id}", a.requireAuth(a.dashboards.UpdateDashboard))
+	routes.handle("DELETE /dashboards/{id}", a.requireAuth(a.dashboards.DeleteDashboard))
+
+	// A saved way of working. An agent belongs to whoever wrote it, and a thread started from one
+	// copies its configuration rather than pointing at it — `docs/agent.md`.
+	routes.handle("GET /tools", a.requireAuth(a.agents.ListTools))
+	routes.handle("GET /agents", a.requireAuth(a.agents.ListAgents))
+	routes.handle("POST /agents", a.requireAuth(a.agents.CreateAgent))
+	routes.handle("GET /agents/share-targets", a.requireAuth(a.agents.AgentShareTargets))
+	routes.handle("GET /agents/{agentID}", a.requireAuth(a.agents.GetAgent))
+	routes.handle("PATCH /agents/{agentID}", a.requireAuth(a.agents.UpdateAgent))
+	routes.handle("DELETE /agents/{agentID}", a.requireAuth(a.agents.DeleteAgent))
+	routes.handle("GET /agents/{agentID}/grants", a.requireAuth(a.agents.ListAgentGrants))
+	routes.handle("PUT /agents/{agentID}/grants", a.requireAuth(a.agents.SetAgentGrants))
+
+	// Which documents run as written is a setting about a document, a writer or a place — never a
+	// property of the document being read.
+	routes.handle("GET /document-trust", a.requireAuth(a.documents.Trusts))
+	routes.handle("PUT /document-trust", a.requireAuth(a.documents.SetTrust))
+
+	routes.handle("GET /documents", a.requireAuth(a.documents.List))
+	routes.handle("POST /documents", a.requireAuth(a.documents.Create))
+	routes.handle("GET /documents/{id}", a.requireAuth(a.documents.Get))
+	// The text, on its own resource: a page is kilobytes of words beside a few hundred bytes of
+	// metadata, and only the words are worth a conditional request.
+	routes.handle("GET /documents/{id}/body", a.requireAuth(a.documents.GetBody))
+	routes.handle("GET /documents/{id}/draft/body", a.requireAuth(a.documents.GetDraftBody))
+	routes.handle("PATCH /documents/{id}", a.requireAuth(a.documents.Update))
+	routes.handle("PUT /documents/{id}/draft", a.requireAuth(a.documents.SaveDraft))
+	routes.handle("DELETE /documents/{id}/draft", a.requireAuth(a.documents.DiscardDraft))
+	routes.handle("POST /documents/{id}/move", a.requireAuth(a.documents.Move))
+	routes.handle("DELETE /documents/{id}", a.requireAuth(a.documents.Delete))
+
+	routes.handle("POST /agents/{agentID}/conversations",
+		a.requireAuth(a.agents.StartAgentConversation))
+
+	routes.handle("GET /conversations", a.requireAuth(a.conversationHTTP.ListConversations))
+	routes.handle("POST /conversations", a.requireAuth(a.conversationHTTP.CreateConversation))
+	routes.handle("GET /conversations/{conversationID}", a.requireAuth(a.conversationHTTP.GetConversation))
+	routes.handle("PATCH /conversations/{conversationID}", a.requireAuth(a.conversationHTTP.UpdateConversation))
+	routes.handle("DELETE /conversations/{conversationID}", a.requireAuth(a.conversationHTTP.DeleteConversation))
+	routes.handle("POST /conversations/{conversationID}/turns", a.requireAuth(a.conversationHTTP.SubmitTurn))
+	routes.handle("GET /conversations/{conversationID}/snapshot", a.requireAuth(a.conversationHTTP.ConversationSnapshot))
+	routes.handle("GET /conversations/{conversationID}/events", a.requireAuth(a.conversationHTTP.ConversationEvents))
+	routes.handle("POST /turns/{turnID}/cancel", a.requireAuth(a.conversationHTTP.CancelTurn))
+	routes.handle("POST /interactions/{interactionID}/respond", a.requireAuth(a.conversationHTTP.RespondInteraction))
+	routes.handle("PUT /messages/{messageID}/feedback", a.requireAuth(a.conversationHTTP.RateMessage))
+
+	if a.connectors != nil {
+		routes.handle("GET /connectors", a.requireAuth(a.listConnectors))
+		routes.handle("GET /connectors/{connectorID}/destinations", a.requireAuth(a.listConnectorDestinations))
+		routes.handle("POST /connectors", a.requireAuth(a.createConnector))
+		routes.handle("PUT /connectors/{connectorID}", a.requireAuth(a.updateConnector))
+		routes.handle("DELETE /connectors/{connectorID}", a.requireAuth(a.deleteConnector))
+	}
+}

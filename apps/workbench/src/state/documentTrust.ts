@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 
 // Which documents run as written without asking.
 //

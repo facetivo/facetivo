@@ -25,7 +25,7 @@ import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n/locales'
 import { catalogs, locales } from '@console/i18n/locales'
 import { useTheme } from '../lib/theme'
-import { api } from '@console/lib/api'
+import { adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 
 // Grouped by domain, matching the permission prefixes: what the console shows and

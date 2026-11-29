@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { localizedText } from '@console/lib/text'
 import { Button, Modal, Spinner } from '@console/components/ui'

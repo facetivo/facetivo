@@ -13,7 +13,7 @@ import { dashboardDrafts } from '../../state/dashboardDraft'
 
 const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), update: vi.fn(), list: vi.fn(), folders: vi.fn() }))
 vi.mock('@console/lib/analytics', () => ({ press: () => {} }))
-vi.mock('@console/lib/api', async (original) => ({ ...(await original<typeof import('@console/lib/api')>()), api: {
+vi.mock('@console/lib/api', async (original) => ({ ...(await original<typeof import('@console/lib/api')>()), workbenchApi: {
   dashboard: mocks.dashboard, updateDashboard: mocks.update, listDashboards: mocks.list, listFolders: mocks.folders,
 } }))
 vi.mock('../../state/space', () => ({ useSpace: () => ({ homeKey: '', href: (path: string) => `/s/me${path}` }) }))

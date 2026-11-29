@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
 import { expect, it, vi } from 'vitest'
 import { I18nProvider } from '@console/i18n'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 const draws = vi.hoisted(() => vi.fn())
 vi.mock('../documents/DocumentEditor', () => ({ default: function DocumentProbe({ id }: { id: string }) {
   const page = useQueryClient().getQueryData<{ document: { body: string } }>(['document', id])

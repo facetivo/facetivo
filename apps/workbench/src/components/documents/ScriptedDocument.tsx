@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 import type { DatasetAnswer } from '@console/types'
 import type { ThemeChoice } from '@console/state/theme'
 import { FRAME_BRIDGE, openBridge } from './frameBridge'

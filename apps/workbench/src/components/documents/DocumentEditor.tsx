@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, api } from '@console/lib/api'
+import { ApiError, workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { createPortal } from 'react-dom'
 import type { Document, DocumentDraft, DocumentFormat, DocumentVisibility } from '@console/types'

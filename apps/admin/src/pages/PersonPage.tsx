@@ -4,7 +4,7 @@ import { EmptyState, Modal, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
 import { useNavigate } from 'react-router-dom'
-import { api } from '@console/lib/api'
+import { adminApi as api } from '@console/lib/api'
 import { SessionTrail } from '../components/SessionTrail'
 
 /** Seconds, because a page is read for seconds. */

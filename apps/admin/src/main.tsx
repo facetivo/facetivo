@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App } from './App'
 import { I18nProvider } from '@console/i18n'
+import { adminApi } from '@console/lib/api'
 import { AuthProvider } from '@console/state/auth'
 import { RolesProvider } from './state/roles'
 import { ToastProvider } from '@console/state/toast'
@@ -25,7 +26,7 @@ createRoot(document.getElementById('root')!).render(
       <BrowserRouter>
         <I18nProvider>
           <ToastProvider>
-            <AuthProvider>
+            <AuthProvider api={adminApi}>
               <RolesProvider>
                 <App />
               </RolesProvider>

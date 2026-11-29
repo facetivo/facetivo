@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 
 /** One picture, whole, over a dimmed conversation. A click anywhere, or Escape, puts it away. */
 export default function ImageLightbox({ id, src, onClose }: { id: string; src?: string; onClose: () => void }) {

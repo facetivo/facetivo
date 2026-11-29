@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
 import { spaceHref, spaceKeyOf, useSpace } from '../../state/space'
 

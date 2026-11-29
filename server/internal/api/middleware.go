@@ -13,7 +13,7 @@ import (
 
 // errFirstPassword refuses the work of an account whose password was typed by
 // somebody else. It is a rule rather than a hint: a client that ignores the
-// console gets this answer for every route but the three below.
+// console gets this answer outside the profile and password endpoints.
 var errFirstPassword = httpx.NewError(http.StatusForbidden, "password_change_required",
 	"Set a new password before using the platform: the one you signed in with was not yours.")
 
@@ -71,7 +71,9 @@ func (a *API) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 // because that route needs no session at all.
 func openWhileFirstPassword(path string) bool {
 	switch path {
-	case "/api/auth/me", "/api/auth/me/password":
+	case apiPath + "/auth/me", apiPath + "/auth/me/password",
+		adminPath + "/auth/me", adminPath + "/auth/me/password",
+		workbenchPath + "/auth/me", workbenchPath + "/auth/me/password":
 		return true
 	}
 	return false
