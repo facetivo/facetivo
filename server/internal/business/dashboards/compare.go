@@ -2,6 +2,7 @@ package dashboards
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
 // Year-on-year and period-on-period are computed here, not stored anywhere.
@@ -434,8 +436,12 @@ func (s *Service) statementFor(ctx context.Context, actor *domain.User, body pan
 		panel.Filters = own
 		conditions = append(withoutTime(conditions, field), spanConditions(field, *period)...)
 	}
-	statement, err := s.panelStatement(ctx, actor, panel, conditions)
+	statement, err := s.panelStatement(ctx, actor, strings.TrimSpace(body.GroupID), panel, conditions)
 	if err != nil {
+		var apiError *httpx.Error
+		if errors.As(err, &apiError) {
+			return "", err
+		}
 		return "", &statementError{err: err}
 	}
 	return statement, nil
@@ -452,7 +458,7 @@ func (s *Service) ComparePanel(ctx context.Context, actor *domain.User, body pan
 	}
 	now = now.In(loc)
 	ask := func(statement string) (*domain.QueryResult, error) {
-		return s.declarations.AskSQL(ctx, actor, strings.TrimSpace(body.GroupID), statement)
+		return s.declarations.AskSQLInDomain(ctx, actor, strings.TrimSpace(body.GroupID), strings.TrimSpace(body.Panel.DomainID), statement)
 	}
 	plain := func(reason string) (*compareResult, error) {
 		statement, err := s.statementFor(ctx, actor, body, nil)

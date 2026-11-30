@@ -18,6 +18,7 @@ import type { Dataset, DatasetDomain } from '@console/types'
 import { DatasetEditor } from '@console/components/dataset/DatasetEditor'
 import { DatasetDomainPicker } from '@console/components/dataset/DatasetDomainPicker'
 import { DatasetDomainDialog } from './DatasetDomainDialog'
+import { DatasetDomainAccessDialog } from './DatasetDomainAccessDialog'
 
 const PAGE_SIZE = 20
 
@@ -34,6 +35,7 @@ export function DatasetsPage() {
 
   const [domainId, setDomainId] = useState<string>()
   const [domainDialog, setDomainDialog] = useState<DatasetDomain | 'new'>()
+  const [accessDomain, setAccessDomain] = useState<DatasetDomain>()
   const domainQuery = useQuery({ queryKey: ['dataset-domains', 'admin'], queryFn: api.listDatasetDomains })
   const canCreate = can('data:datasets:create')
   const canUpdate = can('data:datasets:update')
@@ -131,7 +133,10 @@ export function DatasetsPage() {
                   {domain.description ? <p>{domain.description}</p> : null}
                   <p className="muted">{sourceQuery.data?.find((item) => item.id === domain.dataSourceId)?.name}</p>
                 </div>
-                {canUpdate ? <Button onClick={() => setDomainDialog(domain)}>{t('datasets.domainEdit')}</Button> : null}
+                {canUpdate ? <div className="toolbar-actions">
+                  <Button onClick={() => setAccessDomain(domain)}>{t('datasets.domainAccess')}</Button>
+                  <Button onClick={() => setDomainDialog(domain)}>{t('datasets.domainEdit')}</Button>
+                </div> : null}
               </div>
             ) : null}
             {listQuery.isPending ? (
@@ -223,6 +228,8 @@ export function DatasetsPage() {
           void queryClient.invalidateQueries({ queryKey: ['datasets'] })
         }}
       /> : null}
+
+      {accessDomain ? <DatasetDomainAccessDialog key={accessDomain.id} domain={accessDomain} onClose={() => setAccessDomain(undefined)} /> : null}
 
       <DatasetEditor
         open={creating || Boolean(editTarget)}

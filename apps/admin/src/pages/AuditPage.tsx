@@ -11,6 +11,8 @@ const PAGE_SIZE = 20
 const entityLabels = {
   dataset: 'audit.entityDataset',
   datasource: 'audit.entityDatasource',
+  dataset_domain: 'datasets.domain',
+  group: 'audit.entityGroup',
 } as const
 const actionLabels = {
   create: 'audit.actionCreate',

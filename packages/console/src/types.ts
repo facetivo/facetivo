@@ -1045,6 +1045,28 @@ export interface DatasetDomainList {
   standaloneCount: number
 }
 
+export interface DatasetDomainAccess {
+  version: number
+  grants: DatasourceGrant[]
+}
+
+export interface GroupDataChoice {
+  id: string
+  name: string
+}
+
+export interface GroupDatasetChoice extends GroupDataChoice {
+  slug: string
+  domainName?: string
+}
+
+export interface GroupDataAdmission {
+  mode: 'all' | 'selected'
+  version: number
+  datasets: GroupDataChoice[]
+  domains: GroupDataChoice[]
+}
+
 export interface DatasetCatalogSection<T> {
   domainId: string
   domainName: string
@@ -1267,7 +1289,7 @@ export interface AuditEvent {
   at: string
   actorId?: string
   actorName: string
-  entityType: 'dataset' | 'datasource'
+  entityType: 'dataset' | 'datasource' | 'dataset_domain' | 'group'
   entityId?: string
   entityName: string
   action: 'create' | 'update' | 'delete' | 'grants'

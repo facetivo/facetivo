@@ -317,6 +317,48 @@ func TestDatasetToolsShareRuntimeGroupScope(t *testing.T) {
 	}
 }
 
+func TestDatasetToolsApplyDomainAccessAndGroupAdmission(t *testing.T) {
+	s, state := newDatasetGroupService(t)
+	state.domainGrants[testDomainID+":team"] = true
+	state.admission["team"] = map[string]bool{"orders-id": true}
+	actor := &domain.User{ID: "reader", Role: domain.RoleMember}
+	ctx := tooling.WithRuntime(context.Background(), tooling.Runtime{Actor: actor, GroupID: "team"})
+	list := NewDatasetListTool(s)
+	ask := NewDatasetAskTool(s)
+	statement := json.RawMessage(`{"sql":"select id from personal_orders"}`)
+	assertListed := func(want bool) {
+		t.Helper()
+		result, err := list.Invoke(ctx, json.RawMessage(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found bool
+		for _, item := range result.(map[string]any)["datasets"].([]datasetBrief) {
+			found = found || item.Slug == "personal_orders"
+		}
+		if found != want {
+			t.Fatalf("domain dataset listed = %v, want %v", found, want)
+		}
+	}
+	assertListed(false)
+	_, err := ask.Invoke(ctx, statement)
+	requireDatasetGroupForbidden(t, err)
+
+	state.admission["team"][testDomainID] = true
+	assertListed(true)
+	if _, err := ask.Invoke(ctx, statement); err != nil {
+		t.Fatal(err)
+	}
+
+	delete(state.domainGrants, testDomainID+":team")
+	assertListed(false)
+	_, err = ask.Invoke(ctx, statement)
+	requireDatasetGroupForbidden(t, err)
+	if _, err := s.AskSQL(context.Background(), actor, "", "select id from personal_orders"); err != nil {
+		t.Fatalf("personal Access must remain independent: %v", err)
+	}
+}
+
 func TestDatasetGroupScopeRejectsNonmembersBeforeDatasetAccess(t *testing.T) {
 	for _, role := range []domain.Role{domain.RoleMember, domain.RoleAdmin, domain.Role("query-manager")} {
 		t.Run(string(role), func(t *testing.T) {
@@ -516,6 +558,8 @@ type datasetGroupConnector struct {
 	members        map[string]bool
 	personalGrants map[string]bool
 	groupGrants    map[string]bool
+	domainGrants   map[string]bool
+	admission      map[string]map[string]bool
 	reads          map[string]int
 	permissions    map[string]bool
 	catalogParams  *DatasetListParams
@@ -529,6 +573,8 @@ func newDatasetGroupService(t *testing.T) (*DatasetService, *datasetGroupConnect
 		members:        map[string]bool{"team:reader": true},
 		personalGrants: map[string]bool{"personal-orders-id:reader": true},
 		groupGrants:    map[string]bool{"orders-id:team": true},
+		domainGrants:   map[string]bool{},
+		admission:      map[string]map[string]bool{},
 		reads:          map[string]int{},
 	}
 	for slug, id := range map[string]string{"orders": "orders-id", "personal_orders": "personal-orders-id"} {
@@ -630,14 +676,20 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 		state.reads["member:"+key]++
 		return datasetGroupRow(state.members[key]), nil
 	case strings.Contains(query, "SELECT d.slug, d.name, d.description"):
-		state.reads["list:"+arg(1)]++
+		group := ""
+		if strings.Contains(query, "group_data_admission") {
+			group = arg(0)
+		}
+		state.reads["list:"+group]++
 		rows := &datasetGroupRows{count: 9}
 		for _, item := range state.items {
-			allowed := state.personalGrants[item.ID+":"+arg(0)]
-			if arg(1) != "" {
-				allowed = state.groupGrants[item.ID+":"+arg(1)]
+			granted := state.personalGrants[item.ID+":"+arg(0)] || state.domainGrants[item.DomainID+":"+arg(0)]
+			if group != "" {
+				granted = state.groupGrants[item.ID+":"+group] || state.domainGrants[item.DomainID+":"+group]
 			}
-			if item.Enabled && (!item.Restricted || allowed) {
+			selection, restricted := state.admission[group]
+			admitted := !restricted || selection[item.ID] || selection[item.DomainID]
+			if item.Enabled && (!item.Restricted || granted) && admitted {
 				rows.values = append(rows.values, []driver.Value{item.Slug, item.Name, item.Description, string(item.Kind), "warehouse", int64(len(item.Columns)), int64(len(item.Measures)), item.DomainID, item.DomainName})
 			}
 		}
@@ -683,13 +735,25 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 		return rows, nil
 	case strings.Contains(query, "FROM dataset_measures WHERE dataset_id = $1"):
 		return &datasetGroupRows{count: 6}, nil
-	case strings.Contains(query, "FROM dataset_grants g"):
-		state.reads["grant:"+arg(0)+":"+arg(2)]++
-		allowed := state.personalGrants[arg(0)+":"+arg(1)]
-		if arg(2) != "" {
-			allowed = state.groupGrants[arg(0)+":"+arg(2)]
+	case strings.Contains(query, "SELECT EXISTS (SELECT 1 FROM datasets d WHERE d.enabled"):
+		id := arg(len(args) - 2)
+		group := ""
+		if strings.Contains(query, "group_data_admission") {
+			group = arg(0)
 		}
-		return datasetGroupRow(allowed), nil
+		state.reads["grant:"+id+":"+group]++
+		for _, item := range state.items {
+			if item.ID == id {
+				granted := state.personalGrants[id+":"+arg(0)] || state.domainGrants[item.DomainID+":"+arg(0)]
+				if group != "" {
+					granted = state.groupGrants[id+":"+group] || state.domainGrants[item.DomainID+":"+group]
+				}
+				selection, restricted := state.admission[group]
+				admitted := !restricted || selection[id] || selection[item.DomainID]
+				return datasetGroupRow(item.Enabled && (!item.Restricted || granted) && admitted), nil
+			}
+		}
+		return datasetGroupRow(false), nil
 	case strings.Contains(query, "FROM datasources d WHERE d.id = $1"):
 		state.reads["source:"+arg(0)]++
 		if arg(0) != "warehouse-id" {

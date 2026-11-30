@@ -10,6 +10,7 @@ import LoadMore from '../../components/LoadMore'
 import { nextPage, useLoaded } from '../../paging'
 import { useSpace } from '../../state/space'
 import { PageHead, UnsavedDialog, useUnsavedNavigation } from '../shell/Pane'
+import { GroupDataAdmission } from './GroupDataAdmission'
 
 // A roster is read top to bottom; twenty at a time is enough to see who is here.
 const ROSTER_PAGE = 20
@@ -50,6 +51,7 @@ export function SpaceSettingsPage() {
           {space.group ? (
             <>
               <GroupPanel key={space.group.id} />
+              {space.canEdit ? <GroupDataAdmission key={space.group.id + ':data'} groupId={space.group.id} /> : null}
             </>
           ) : <Spinner />}
         </div>

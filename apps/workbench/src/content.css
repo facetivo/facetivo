@@ -243,6 +243,30 @@
   line-height: 1.7;
 }
 
+.wb-admission-choices {
+  max-height: 15rem;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wb-admission-choices .wb-checkbox {
+  min-height: 2rem;
+}
+
+.wb-admission-choices .wb-checkbox span,
+.wb-admission-choices .wb-checkbox small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-admission-choices small {
+  margin-left: auto;
+  color: var(--cui-color-text-muted);
+}
+
 .wb-space-profile .wb-settings-actions {
   justify-content: flex-end;
   border-top: 1px solid rgb(var(--border-light));

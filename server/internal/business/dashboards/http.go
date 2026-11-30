@@ -48,6 +48,7 @@ func (h *Handler) AskPanel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := httpx.Actor(r.Context())
+	groupID := strings.TrimSpace(body.GroupID)
 	statement := strings.TrimSpace(body.Panel.SQL)
 	if statement != "" {
 		if body.Panel.Dataset != "" || len(body.Panel.Question) != 0 || len(body.Panel.Filters) != 0 || len(body.Conditions) != 0 {
@@ -56,14 +57,19 @@ func (h *Handler) AskPanel(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		var err error
-		statement, err = h.service.panelStatement(r.Context(), actor, body.Panel, body.Conditions)
+		statement, err = h.service.panelStatement(r.Context(), actor, groupID, body.Panel, body.Conditions)
 		if err != nil {
+			var apiError *httpx.Error
+			if errors.As(err, &apiError) {
+				httpx.Fail(w, r, err)
+				return
+			}
 			httpx.Fail(w, r, httpx.ValidationError(map[string]string{"panel": err.Error()}))
 			return
 		}
 	}
 	result, err := h.service.declarations.AskSQLInDomain(r.Context(), actor,
-		strings.TrimSpace(body.GroupID), strings.TrimSpace(body.Panel.DomainID), statement)
+		groupID, strings.TrimSpace(body.Panel.DomainID), statement)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

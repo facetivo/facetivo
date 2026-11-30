@@ -427,16 +427,20 @@ func (s *DatasetService) loadDatasetProjection(ctx context.Context, actor *domai
 	if !item.Enabled {
 		return nil, httpx.NewError(409, "dataset_disabled", fmt.Sprintf("dataset %q is turned off", item.Slug))
 	}
-	if item.Restricted {
-		allowed, err := s.repo.CanQueryDataset(ctx, item.ID, actor.ID, groupID)
+	if item.Restricted || groupID != "" {
+		allowed, err := s.repo.CanQueryDataset(ctx, item, actor.ID, groupID)
 		if err != nil {
 			return nil, err
 		}
 		if !allowed {
-			return nil, httpx.NewError(403, "forbidden", fmt.Sprintf("you do not have access to dataset %q", item.Slug))
+			return nil, datasetUnavailable()
 		}
 	}
 	return item, nil
+}
+
+func datasetUnavailable() *httpx.Error {
+	return httpx.NewError(http.StatusForbidden, "dataset_unavailable", "This dataset is unavailable in the current workspace. Check its Access and group data admission.")
 }
 
 // momentOf is how a column's moments are read: its type says whether the value is an instant or a

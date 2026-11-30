@@ -21,19 +21,23 @@ import (
 //
 // Nothing here decides what may be asked. That answer belongs to the declaration, and it is given
 // when the statement is checked.
-func (s *Service) panelStatement(ctx context.Context, actor *domain.User,
+func (s *Service) panelStatement(ctx context.Context, actor *domain.User, groupID string,
 	panel domain.DashboardPanel, conditions []panelCondition,
 ) (string, error) {
 	if strings.TrimSpace(panel.Dataset) == "" && len(panel.Question) == 0 {
 		return "", fmt.Errorf("this panel asks nothing")
 	}
-	decl, err := s.declarations.Describe(ctx, actor, panel.Dataset)
+	decl, err := s.declarations.Describe(ctx, actor, panel.Dataset, groupID)
 	if err != nil {
 		return "", err
 	}
-	written, ok := dialect.For(datasource.Engine(decl.SourceEngine))
-	if !ok {
-		return "", fmt.Errorf("this build cannot write statements for %s", decl.SourceEngine)
+	written := dialect.Local()
+	if decl.Kind != domain.DatasetTable {
+		var ok bool
+		written, ok = dialect.For(datasource.Engine(decl.SourceEngine))
+		if !ok {
+			return "", fmt.Errorf("this build cannot write statements for %s", decl.SourceEngine)
+		}
 	}
 	var question domain.Question
 	if len(panel.Question) > 0 {

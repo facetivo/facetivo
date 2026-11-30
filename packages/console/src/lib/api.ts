@@ -3,6 +3,7 @@ import type {
   Agent,
   AgentGrant,
   DatasetDomain,
+  DatasetDomainAccess,
   DatasetDomainList,
   DatasetCatalogPage,
   WorkbenchDataset,
@@ -47,6 +48,8 @@ import type {
   DatasourceGrant,
   Dialect,
   Group,
+  GroupDataAdmission,
+  GroupDatasetChoice,
   GroupListQuery,
   HealthInfo,
   Memory,
@@ -450,6 +453,13 @@ export const adminApi = {
 
   listDatasetDomains: () => adminRequest<DatasetDomainList>('/dataset-domains'),
 
+  datasetDomainAccess: (id: string) => adminRequest<DatasetDomainAccess>(`/dataset-domains/${encodeURIComponent(id)}/grants`),
+
+  setDatasetDomainAccess: (id: string, grants: DatasourceGrant[], expectedVersion: number) =>
+    adminRequest<DatasetDomainAccess>(`/dataset-domains/${encodeURIComponent(id)}/grants`, {
+      method: 'PUT', body: JSON.stringify({ grants, expectedVersion }),
+    }),
+
   createDatasetDomain: (input: { name: string; description: string; dataSourceId: string }) =>
     adminRequest<{ domain: DatasetDomain }>('/dataset-domains', { method: 'POST', body: JSON.stringify(input) }),
 
@@ -724,6 +734,20 @@ export const workbenchApi = {
   ...sharedEndpoints<WorkbenchDataset>(workbenchRequest),
 
   listDatasetDomains: (home: string) => workbenchRequest<DatasetDomainList>(`/dataset-domains${toQuery({ home })}`),
+
+  groupDataAdmission: (id: string) => workbenchRequest<GroupDataAdmission>(`/groups/${encodeURIComponent(id)}/data-admission`),
+
+  setGroupDataAdmission: (id: string, input: {
+    mode: GroupDataAdmission['mode']; expectedVersion: number; datasetIds: string[]; domainIds: string[]
+  }) => workbenchRequest<GroupDataAdmission>(`/groups/${encodeURIComponent(id)}/data-admission`, {
+    method: 'PUT', body: JSON.stringify(input),
+  }),
+
+  groupAdmissionDatasets: (id: string, query: { q?: string; page: number; pageSize: number }) =>
+    workbenchRequest<Paginated<GroupDatasetChoice>>(`/groups/${encodeURIComponent(id)}/data-admission/catalog${toQuery(query)}`),
+
+  groupAdmissionDomains: (id: string) =>
+    workbenchRequest<DatasetDomainList>(`/groups/${encodeURIComponent(id)}/data-admission/catalog?kind=domain`),
 
 
   // Presets live in a person's own space or their group's, and are installed into one conversation's

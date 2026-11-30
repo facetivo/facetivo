@@ -7,6 +7,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/google/uuid"
 )
 
 type groupListResponse struct {
@@ -60,6 +61,27 @@ func (a *API) handleGroupAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, access)
+}
+
+func (a *API) requireGroupDataEditor(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := uuid.Parse(r.PathValue("groupID"))
+		if err != nil {
+			httpx.Fail(w, r, httpx.ErrNotFound)
+			return
+		}
+		access, err := a.groups.Access(r.Context(), actorFrom(r.Context()), id.String())
+		if err != nil {
+			httpx.Fail(w, r, err)
+			return
+		}
+		if !access.CanEdit {
+			httpx.Fail(w, r, httpx.ErrForbidden)
+			return
+		}
+		r.SetPathValue("groupID", id.String())
+		next(w, r)
+	}
 }
 
 func (a *API) handleCreateGroup(w http.ResponseWriter, r *http.Request) {

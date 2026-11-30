@@ -45,26 +45,16 @@ const datasetContentColumns = datasetColumns + `, d.content` + datasetDomainColu
 // The connection's slug is coalesced for the same reason `datasetColumns` coalesces it: a table
 // dataset has no connection, and the column is NULL rather than empty.
 func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string) ([]domain.DatasetSummary, error) {
-	rows, err := r.db.QueryContext(ctx, `
+	clause, args := datasetListWhere(DatasetListParams{Home: &groupID, VisibleTo: actorID})
+	rows, err := r.db.QueryContext(ctx, platformdb.Parametrize(`
 		SELECT d.slug, d.name, d.description, d.kind, COALESCE(s.slug, ''),
 			(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
 			(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id),
 			COALESCE(d.domain_id::text, ''), COALESCE(dd.name, '')
 		FROM datasets d
 		LEFT JOIN datasources s ON s.id = d.datasource_id
-		LEFT JOIN dataset_domains dd ON dd.id = d.domain_id
-		WHERE d.enabled
-		  AND (
-			NOT d.restricted
-			OR EXISTS (
-				SELECT 1 FROM dataset_grants g
-				WHERE g.dataset_id = d.id
-				  AND (($2 = '' AND g.principal_type = 'user' AND g.principal_id = $1)
-				    OR ($2 <> '' AND g.principal_type = 'group'
-				        AND g.principal_id = NULLIF($2, '')::uuid))
-			)
-		)
-		ORDER BY lower(d.name), d.slug`, actorID, groupID)
+		LEFT JOIN dataset_domains dd ON dd.id = d.domain_id `+clause+`
+		ORDER BY lower(d.name), d.slug`), args...)
 	if err != nil {
 		return nil, fmt.Errorf("list reachable datasets: %w", err)
 	}
@@ -95,8 +85,10 @@ type DatasetListParams struct {
 	// VisibleGroups is the groups that reader may see, which is what makes a shared dataset visible
 	// to somebody who is not in its home. Filled when VisibleTo is.
 	VisibleGroups []string
-	Page          int
-	PageSize      int
+	// IgnoreAdmission is used only to let group editors choose among datasets the group can access.
+	IgnoreAdmission bool
+	Page            int
+	PageSize        int
 }
 
 type DatasetListResult struct {
@@ -142,10 +134,7 @@ type DatasetWrite struct {
 	Measures *[]domain.DatasetMeasure
 }
 
-// DatasetReach says how each of these datasets reached one person: granted to them as themselves, or
-// granted to a group they are in. It is visibility rather than ownership — a dataset somebody made and
-// then shared with a group reaches its makers as themselves and its teammates through the group — so
-// it is asked of the grants rather than read off the row.
+// DatasetReach reports the user and group grants, including those inherited from the domain.
 func (r *Repo) DatasetReach(ctx context.Context, ids []string, actorID string,
 	groups []string) (direct, viaGroup map[string]bool, err error) {
 	direct, viaGroup = map[string]bool{}, map[string]bool{}
@@ -157,7 +146,7 @@ func (r *Repo) DatasetReach(ctx context.Context, ids []string, actorID string,
 		SELECT g.dataset_id::text,
 		       bool_or(g.principal_type = 'user' AND g.principal_id = $2),
 		       bool_or(g.principal_type = 'group' AND g.principal_id = ANY($3::uuid[]))
-		FROM dataset_grants g
+		FROM dataset_effective_grants g
 		WHERE g.dataset_id = ANY($1::uuid[])
 		GROUP BY g.dataset_id`, platformdb.UUIDArray(ids), actorID, platformdb.UUIDArray(groups))
 	if err != nil {
@@ -259,8 +248,16 @@ func datasetListWhere(p DatasetListParams) (string, []any) {
 			}
 		}
 		where = append(where, `d.enabled AND (NOT d.restricted
-			OR EXISTS (SELECT 1 FROM dataset_grants g WHERE g.dataset_id = d.id AND `+grant+`))`)
+			OR EXISTS (SELECT 1 FROM dataset_effective_grants g WHERE g.dataset_id = d.id AND `+grant+`))`)
 		args = append(args, grantArgs...)
+		if p.Home != nil && *p.Home != "" && !p.IgnoreAdmission {
+			where = append(where, `NOT EXISTS (
+				SELECT 1 FROM group_data_admission a WHERE a.group_id = ?::uuid AND a.mode = 'selected'
+				AND NOT EXISTS (SELECT 1 FROM group_admitted_datasets ad WHERE ad.group_id = a.group_id AND ad.dataset_id = d.id)
+				AND NOT EXISTS (SELECT 1 FROM group_admitted_domains ad WHERE ad.group_id = a.group_id AND ad.domain_id = d.domain_id)
+			)`)
+			args = append(args, *p.Home)
+		}
 	}
 	if len(where) == 0 {
 		return "", args

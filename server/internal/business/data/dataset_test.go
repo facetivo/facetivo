@@ -21,7 +21,7 @@ func TestDatasetCatalogScopePredicates(t *testing.T) {
 	for _, home := range []string{"", "team"} {
 		p := DatasetListParams{VisibleTo: "reader", VisibleGroups: []string{"team", "another"}, Home: &home}
 		clause, args := datasetListWhere(p)
-		if strings.Count(clause, "?") != len(args) || strings.Contains(clause, "d.group_id") || strings.Contains(clause, "d.created_by") {
+		if strings.Count(clause, "?") != len(args) || strings.Contains(clause, "d.group_id IS NULL") || strings.Contains(clause, "d.created_by") {
 			t.Fatalf("invalid scoped filter: %s, %v", clause, args)
 		}
 		if strings.Contains(clause, "g.principal_id = ANY") {
@@ -29,11 +29,18 @@ func TestDatasetCatalogScopePredicates(t *testing.T) {
 		}
 		last := args[len(args)-1]
 		if home == "" {
-			if last != "reader" || strings.Contains(clause, "g.principal_type = 'group'") {
+			if last != "reader" || strings.Contains(clause, "g.principal_type = 'group'") || strings.Contains(clause, "group_data_admission") {
 				t.Fatalf("personal scope must use only direct grants: %s, %v", clause, args)
 			}
-		} else if last != home || strings.Contains(clause, "g.principal_type = 'user'") {
-			t.Fatalf("group scope must use only that group's grants: %s, %v", clause, args)
+		} else {
+			if len(args) != 2 || args[0] != home || last != home || strings.Contains(clause, "g.principal_type = 'user'") || !strings.Contains(clause, "group_data_admission") {
+				t.Fatalf("group scope must use its Access grants and data admission: %s, %v", clause, args)
+			}
+			p.IgnoreAdmission = true
+			choices, choiceArgs := datasetListWhere(p)
+			if len(choiceArgs) != 1 || choiceArgs[0] != home || strings.Contains(choices, "group_data_admission") || !strings.Contains(choices, "dataset_effective_grants") {
+				t.Fatalf("group settings must see Access-eligible catalog choices: %s, %v", choices, choiceArgs)
+			}
 		}
 	}
 	clause, _ := datasetListWhere(DatasetListParams{VisibleTo: "reader", VisibleGroups: []string{"team", "another"}})
@@ -261,7 +268,7 @@ func TestDatasetCatalogEntriesRejectNilActor(t *testing.T) {
 	requireDatasetGroupForbidden(t, err)
 	_, err = s.Read(context.Background(), nil, "orders-id", "", false)
 	requireDatasetGroupForbidden(t, err)
-	_, err = s.Describe(context.Background(), nil, "orders")
+	_, err = s.Describe(context.Background(), nil, "orders", "")
 	requireDatasetGroupForbidden(t, err)
 }
 
@@ -305,7 +312,7 @@ func TestDatasetListWhere(t *testing.T) {
 		})
 		for _, want := range []string{
 			"d.enabled", "NOT d.restricted",
-			"dataset_grants", "d.id", "g.principal_id = ANY(?::uuid[])",
+			"dataset_effective_grants", "d.id", "g.principal_id = ANY(?::uuid[])",
 		} {
 			if !strings.Contains(clause, want) {
 				t.Errorf("clause does not mention %q: %s", want, clause)

@@ -30,15 +30,21 @@ type datasetDomainList struct {
 func (r *Repo) listDatasetDomains(ctx context.Context, p DatasetListParams, management bool) (datasetDomainList, error) {
 	clause, args := datasetListWhere(p)
 	join := "JOIN"
+	where := ""
 	if management {
 		join = "LEFT JOIN"
+	} else if p.IgnoreAdmission && p.Home != nil {
+		join = "LEFT JOIN"
+		where = `WHERE t.total IS NOT NULL OR EXISTS (SELECT 1 FROM dataset_domain_grants g
+			WHERE g.domain_id = dd.id AND g.principal_type = 'group' AND g.principal_id = ?::uuid)`
+		args = append(args, *p.Home)
 	}
 	rows, err := r.db.QueryContext(ctx, platformdb.Parametrize(`
 		WITH totals AS (
 			SELECT d.domain_id, count(*) AS total FROM datasets d `+clause+` GROUP BY d.domain_id
 		)
 		SELECT dd.id::text, dd.name, dd.description, dd.datasource_id::text, dd.version, COALESCE(t.total, 0)
-		FROM dataset_domains dd `+join+` totals t ON t.domain_id = dd.id
+		FROM dataset_domains dd `+join+` totals t ON t.domain_id = dd.id `+where+`
 		UNION ALL
 		SELECT '', '', '', '', 0, total FROM totals WHERE domain_id IS NULL
 		ORDER BY 2, 1`), args...)

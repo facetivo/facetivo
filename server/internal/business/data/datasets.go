@@ -47,19 +47,11 @@ type DatasetService struct {
 	authz   authorization.Overrides
 	groups  groupScope
 	sources *SourceService
-	// reach is how one question gets to another dataset — a join or a subquery reads a second one.
-	// It is a field rather than a direct call so that the resolution can be answered in a test
-	// without a database, and in a build it is `loadDataset`.
-	reach func(ctx context.Context, actor *domain.User, slug string) (*domain.Dataset, error)
 }
 
 func NewDatasets(repo *Repo, authz authorization.Overrides, groups groupScope,
 	sources *SourceService) *DatasetService {
-	found := &DatasetService{repo: repo, authz: authz, groups: groups, sources: sources}
-	found.reach = func(ctx context.Context, actor *domain.User, slug string) (*domain.Dataset, error) {
-		return found.loadDatasetMetadata(ctx, actor, slug, "")
-	}
-	return found
+	return &DatasetService{repo: repo, authz: authz, groups: groups, sources: sources}
 }
 
 // DatasetInput is the whole of a dataset as a page edits it. The children travel with it because
@@ -225,8 +217,14 @@ func (s *DatasetService) Read(ctx context.Context, actor *domain.User, id, group
 	}
 	item.GrantedToMe, item.GrantedToGroup = direct[id], viaGroup[id]
 	item.CanQuery = datasetCanQuery(item, grant)
+	if item.CanQuery && (item.Restricted || groupID != "") {
+		item.CanQuery, err = s.repo.CanQueryDataset(ctx, item, actor.ID, groupID)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if !management && !item.CanQuery {
-		return nil, httpx.ErrForbidden
+		return nil, datasetUnavailable()
 	}
 	return item, nil
 }
@@ -533,17 +531,11 @@ func (s *DatasetService) Reachable(ctx context.Context,
 // numbers it declares. The same two checks a question goes through, because a description of a
 // dataset somebody may not ask is a description of somebody else's table.
 func (s *DatasetService) Describe(ctx context.Context, actor *domain.User,
-	slug string) (*domain.Dataset, error) {
-	if err := s.requireQueryGroup(ctx, actor, ""); err != nil {
+	slug, groupID string) (*domain.Dataset, error) {
+	if err := s.requireQueryGroup(ctx, actor, groupID); err != nil {
 		return nil, err
 	}
-	item, err := s.reach(ctx, actor, slug)
-	if err != nil {
-		return nil, err
-	}
-	metadata := *item
-	metadata.Rows = nil
-	return &metadata, nil
+	return s.loadDatasetMetadata(ctx, actor, slug, groupID)
 }
 
 // Grants is the explicit Access list for one dataset.
@@ -570,32 +562,8 @@ func (s *DatasetService) SetGrants(ctx context.Context, actor *domain.User, id s
 		return nil, translateDataset(err)
 	}
 
-	users, groups := make([]string, 0, len(grants)), make([]string, 0, len(grants))
-	for _, grant := range grants {
-		if strings.TrimSpace(grant.PrincipalID) == "" {
-			return nil, httpx.ValidationError(map[string]string{
-				"grants": "Every grant needs somebody to grant it to.",
-			})
-		}
-		switch grant.PrincipalType {
-		case domain.PrincipalUser:
-			users = append(users, grant.PrincipalID)
-		case domain.PrincipalGroup:
-			groups = append(groups, grant.PrincipalID)
-		default:
-			return nil, httpx.ValidationError(map[string]string{
-				"grants": "A grant goes to a person or to a group.",
-			})
-		}
-	}
-	found, err := s.groups.PrincipalsExist(ctx, users, groups)
-	if err != nil {
+	if err := s.validateGrants(ctx, grants); err != nil {
 		return nil, err
-	}
-	if !found {
-		return nil, httpx.ValidationError(map[string]string{
-			"grants": "One of those accounts or groups does not exist.",
-		})
 	}
 
 	before, err := s.repo.DatasetGrants(ctx, item.ID)

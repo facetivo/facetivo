@@ -1009,6 +1009,7 @@ export function DatasetEditor({
                   />
                 </span>
               </div>
+              {restricted && selectedDomain ? <p className="field-hint">{t('datasets.inheritsDomainAccess', { name: selectedDomain.name })}</p> : null}
               {restricted ? (
                 <div className="grant-chips">
                   {grants.map((grant, index) => (

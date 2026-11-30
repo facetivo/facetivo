@@ -18,6 +18,7 @@ const STORAGE_KEY = 'facetivo.locale'
 const errorKeys: Record<string, MessageKey> = {
   unauthorized: 'error.unauthorized',
   forbidden: 'error.forbidden',
+  dataset_unavailable: 'datasets.unavailableInWorkspace',
   not_found: 'error.notFound',
   conflict: 'error.conflict',
   validation_failed: 'error.validationFailed',
@@ -54,6 +55,9 @@ const fieldKeys: Record<string, MessageKey> = {
   'All datasets in a query must belong to the same data domain.': 'datasets.domainMismatch',
   'All datasets in a query must belong to the selected data domain.': 'datasets.selectedDomainMismatch',
   'A standalone dataset cannot be combined with another dataset.': 'datasets.standaloneCannotCombine',
+  'Every grant needs a valid person or group.': 'datasets.domainAccessInvalidGrant',
+  'One or more selected datasets are unavailable to this group.': 'spaces.dataAdmissionInvalidDatasets',
+  'One or more selected domains are unavailable to this group.': 'spaces.dataAdmissionInvalidDomains',
 }
 
 function storedLocale(): Locale {

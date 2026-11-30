@@ -28,6 +28,24 @@ in `facetivo.ask(sql, { domainId })`. Existing saved multi-dataset queries need 
 In Admin writes, an omitted `domainId` creates a standalone dataset or preserves an existing
 dataset's membership on update. Send `"domainId": ""` to make an existing dataset standalone.
 
+### Domain Access and group data admission
+
+Admin can grant Access to a user or group at the domain or dataset level. A restricted dataset
+accepts either grant. A domain grant applies to datasets as they enter or leave that domain,
+including new datasets. Standalone datasets use their individual Access settings.
+
+Group managers can set **Data admission** in Workbench settings. Existing groups start with **All
+accessible data**. In **Selected data only**, a dataset must be selected individually or belong to
+a selected domain. Selecting a domain admits its future members as well, subject to Access. An
+empty selection admits no datasets. Dataset and domain choices can be combined. Each source in a
+group query, including JOINs and CTEs, must pass both checks. The group policy also applies when
+reopening SQL results. A person's own workspace uses their personal Access grants.
+
+Admin reads and replaces domain grants at `/api/admin/dataset-domains/{domainID}/grants`.
+Group settings read and replace admission at `/api/workbench/groups/{groupID}/data-admission`.
+Both writes use `expectedVersion` and reject stale updates. The admission settings catalog uses the
+group's Access scope so an eligible dataset can be selected even when it is currently excluded.
+
 ### Before removing legacy dataset group ownership
 
 Dataset publication and deletion require their Admin capabilities. Workbench catalogues and queries

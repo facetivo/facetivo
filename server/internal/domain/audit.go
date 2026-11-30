@@ -5,13 +5,14 @@ import (
 	"time"
 )
 
-// AuditEntity is what a change was made to. Two for now, because these are the two things whose
-// definition someone changes and whose change somebody later has to explain.
+// AuditEntity identifies the resource changed by an audited operation.
 type AuditEntity string
 
 const (
-	AuditDataset    AuditEntity = "dataset"
-	AuditDataSource AuditEntity = "datasource"
+	AuditDataset       AuditEntity = "dataset"
+	AuditDataSource    AuditEntity = "datasource"
+	AuditDatasetDomain AuditEntity = "dataset_domain"
+	AuditGroup         AuditEntity = "group"
 )
 
 // AuditAction is what was done to it. `grants` is separate from `update` on purpose: who may read a

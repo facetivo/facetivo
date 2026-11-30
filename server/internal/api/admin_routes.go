@@ -16,6 +16,8 @@ func (a *API) mountAdmin(routes surfaceRoutes) {
 	routes.scoped("POST /dataset-domains", a.requireAuth(a.dataHandler.CreateDatasetDomain))
 	routes.scoped("PATCH /dataset-domains/{domainID}", a.requireAuth(a.dataHandler.UpdateDatasetDomain))
 	routes.scoped("DELETE /dataset-domains/{domainID}", a.requireAuth(a.dataHandler.DeleteDatasetDomain))
+	routes.scoped("GET /dataset-domains/{domainID}/grants", a.requireAuth(a.dataHandler.DatasetDomainAccess))
+	routes.scoped("PUT /dataset-domains/{domainID}/grants", a.requireAuth(a.dataHandler.DatasetDomainAccess))
 
 	routes.handle("GET /overview", a.requireAuth(a.handleOverview))
 

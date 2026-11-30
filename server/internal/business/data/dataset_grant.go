@@ -2,30 +2,25 @@ package data
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
+	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 )
 
 // CanQueryDataset answers whether this person may ask this dataset anything, in one workspace.
 //
 // A personal workspace asks about the person's own grant; a group's asks about a grant to that group.
-// Membership of the workspace is not this function's question — the caller has already answered it,
-// and asking it again here is how the same rule ends up written three times. What is left is a match:
-// is this principal among the grants.
-func (r *Repo) CanQueryDataset(ctx context.Context, datasetID, userID, groupID string) (bool, error) {
+// The caller checks workspace membership. Both the catalog and execution use the same data policy.
+func (r *Repo) CanQueryDataset(ctx context.Context, dataset *domain.Dataset, userID, groupID string) (bool, error) {
 	if userID == "" {
 		return false, nil
 	}
 	var allowed bool
-	err := r.db.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM dataset_grants g
-			WHERE g.dataset_id = $1
-			  AND (($3 = '' AND g.principal_type = 'user' AND g.principal_id = $2)
-			    OR ($3 <> '' AND g.principal_type = 'group'
-			        AND g.principal_id = NULLIF($3, '')::uuid))
-		)`, datasetID, userID, groupID).Scan(&allowed)
+	clause, args := datasetListWhere(DatasetListParams{Home: &groupID, VisibleTo: userID})
+	err := r.db.QueryRowContext(ctx, platformdb.Parametrize(`
+		SELECT EXISTS (SELECT 1 FROM datasets d `+clause+` AND d.id = ? AND d.version = ?)`), append(args, dataset.ID, dataset.Version)...).Scan(&allowed)
 	if err != nil {
 		return false, fmt.Errorf("check dataset grant: %w", err)
 	}
@@ -34,14 +29,22 @@ func (r *Repo) CanQueryDataset(ctx context.Context, datasetID, userID, groupID s
 
 // DatasetGrants is who may query one dataset, with names rather than uuids.
 func (r *Repo) DatasetGrants(ctx context.Context, datasetID string) ([]domain.DatasourceGrant, error) {
-	rows, err := r.db.QueryContext(ctx, `
+	return readResourceGrants(ctx, r.db, "dataset_grants", "dataset_id", datasetID)
+}
+
+type rowsReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func readResourceGrants(ctx context.Context, reader rowsReader, table, key, id string) ([]domain.DatasourceGrant, error) {
+	rows, err := reader.QueryContext(ctx, `
 		SELECT g.principal_type, g.principal_id,
 			COALESCE(CASE g.principal_type WHEN 'user' THEN u.name ELSE t.name END, '')
-		FROM dataset_grants g
+		FROM `+table+` g
 		LEFT JOIN users u ON g.principal_type = 'user' AND u.id = g.principal_id
 		LEFT JOIN groups t ON g.principal_type = 'group' AND t.id = g.principal_id
-		WHERE g.dataset_id = $1
-		ORDER BY g.principal_type, 3`, datasetID)
+		WHERE g.`+key+` = $1
+		ORDER BY g.principal_type, 3, g.principal_id`, id)
 	if err != nil {
 		return nil, fmt.Errorf("list dataset grants: %w", err)
 	}
@@ -68,8 +71,19 @@ func (r *Repo) ReplaceDatasetGrants(ctx context.Context, datasetID, grantedBy st
 	}
 	defer tx.Rollback()
 
+	if err := writeResourceGrants(ctx, tx, "dataset_grants", "dataset_id", datasetID, grantedBy, grants); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit dataset grant replace: %w", err)
+	}
+	return nil
+}
+
+// table and key are internal identifiers supplied by the dataset and domain grant repositories.
+func writeResourceGrants(ctx context.Context, tx *sql.Tx, table, key, id, grantedBy string, grants []domain.DatasourceGrant) error {
 	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM dataset_grants WHERE dataset_id = $1`, datasetID); err != nil {
+		`DELETE FROM `+table+` WHERE `+key+` = $1`, id); err != nil {
 		return fmt.Errorf("clear dataset grants: %w", err)
 	}
 
@@ -79,15 +93,12 @@ func (r *Repo) ReplaceDatasetGrants(ctx context.Context, datasetID, grantedBy st
 	}
 	for _, grant := range grants {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO dataset_grants (dataset_id, principal_type, principal_id, granted_by)
+			INSERT INTO `+table+` (`+key+`, principal_type, principal_id, granted_by)
 			VALUES ($1, $2, $3, $4)
-			ON CONFLICT (dataset_id, principal_type, principal_id) DO NOTHING`,
-			datasetID, string(grant.PrincipalType), grant.PrincipalID, author); err != nil {
+			ON CONFLICT (`+key+`, principal_type, principal_id) DO NOTHING`,
+			id, string(grant.PrincipalType), grant.PrincipalID, author); err != nil {
 			return fmt.Errorf("grant dataset to %s: %w", grant.PrincipalType, err)
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit dataset grant replace: %w", err)
 	}
 	return nil
 }
