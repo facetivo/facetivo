@@ -567,14 +567,12 @@ function Body({
     () => headersOf(answer.columns, panel, locale, fieldLabels, fieldLocale),
     [answer.columns, panel, locale, fieldLabels, fieldLocale],
   )
-  // Reading the answer is the only work here worth keeping, and the answer does not change
-  // while a reply is still arriving — so a token of the sentence after the fence does not redraw
-  // the chart.
   // The two words a tooltip names a comparison with: the canvas is outside the page's own text.
   const words = useMemo(
     () => ({ yoy: t('dashboards.compareYoY'), previous: t('dashboards.comparePrevious') }),
     [t],
   )
+  // Memoize the drawing so subsequent text in a streaming reply does not redraw an unchanged answer.
   const read_ = useMemo(
     () => read(answer, panel, headers, compare, locale, words),
     [answer, panel, headers, compare, locale, words],
@@ -651,13 +649,13 @@ function Body({
       </p>
     )
   }
-  // The box is held open while the library loads, so the sentence under the fence does not
-  // jump once the picture arrives.
   // A pivot has no drawing: it is a table with one dimension across the top.
   if (drawn.shape === 'grid') {
     return <Pivot drawn={drawn} panel={panel} compare={compare} answer={answer} locale={locale} />
   }
 
+  // The box is held open while the library loads, so the sentence under the fence does not
+  // jump once the picture arrives.
   return (
     <Suspense fallback={<div className="wb-chart-canvas" />}>
       <Chart drawn={drawn} onPick={onPick} />
@@ -753,8 +751,6 @@ function read(
     return Number.isFinite(parsed) ? parsed : null
   }
 
-  // Three drawings read the answer by position rather than by the slots a line reads: a scatter
-  // names two numbers, a box is five numbers after the label, a gauge is the one cell there is.
   // A histogram reads one column's raw values and cuts its range into bins.
   if (viz.kind === 'histogram') {
     const key = numbers[0]?.key ?? answer.columns[0] ?? ''
@@ -789,6 +785,8 @@ function read(
     }
   }
 
+  // A scatter reads two numbers per row, a box reads five numbers after the label, and a gauge
+  // reads one cell.
   if (viz.kind === 'scatter') {
     const xKey = viz.x ?? viz.series?.[0]?.key ?? ''
     const yKey = viz.y ?? viz.series?.[1]?.key ?? ''
@@ -1076,7 +1074,6 @@ function changeLine(one: Change, locale: string, words: Record<Change['kind'], s
   return `${name} ${arrow} ${one.points !== undefined ? pointsText(amount, locale) : change(amount, locale)}`
 }
 
-/** Nested by level: the first key is the ring, the next one is what a slice of it is made of. */
 /** Whether there is anything to draw: a shape with no rows is a frame around nothing. */
 function hasData(drawn: Drawn): boolean {
   switch (drawn.shape) {
@@ -1289,6 +1286,7 @@ function Pivot({
   )
 }
 
+/** Nested by level: the first key is the ring, the next one is what a slice of it is made of. */
 function tree(paths: string[][], values: number[]): TreeNode[] {
   const roots: TreeNode[] = []
   for (const [row, path] of paths.entries()) {

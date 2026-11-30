@@ -679,13 +679,7 @@ export function dimensionKey(spec: string): string {
 /** How a panel asks: over a declared dataset, or over a statement it wrote itself. */
 export type PanelMode = 'dataset' | 'sql'
 
-/**
- * One link of the chain: a table joined onto whatever came before it.
- *
- * A list rather than one, because "orders ⋈ users ⋈ cities" is the ordinary shape of a warehouse
- * question and one join was the platform's limit leaking into the form.
- */
-
+/** The editable fields of a dashboard panel, including its query and display settings. */
 export interface PanelForm {
   /** Which of the two ways this panel asks. */
   mode: PanelMode
@@ -1161,8 +1155,6 @@ function slotsOf(form: PanelForm): ChartPanel['viz'] {
     const column = measureBase(form.measures.find(Boolean) ?? '')
     return { kind: 'histogram', series: [{ key: column, type: 'bar' }] }
   }
-  // A pie and a sunburst hold exactly one number and draw no shape per series; a hierarchy also
-  // carries its levels.
   // The side names the axis, the top cuts it: the first of each is what a drawing points at.
   const rawAxis = form.rows.filter(Boolean)[0]
   const rawCut = form.columns.filter(Boolean)[0]
@@ -1171,6 +1163,7 @@ function slotsOf(form: PanelForm): ChartPanel['viz'] {
   const cut = rawCut === undefined ? undefined : dimensionKey(rawCut)
   const below = rawBelow.map(dimensionKey)
 
+  // Pie, diverging bar and sunburst use one measure. A sunburst also records the remaining levels.
   if (form.kind === 'pie' || form.kind === 'divergingBar') {
     return {
       kind: form.kind,

@@ -216,9 +216,6 @@ func (s *Service) Delete(ctx context.Context, actor *domain.User, id string,
 	return dashboardFailure(s.repo.DeleteDashboard(ctx, current.ID, expectedVersion))
 }
 
-// checkDashboard is the shape of a body, which is the only part of it this layer can be sure about.
-// A layout that says it has two panels in the same place is a page nobody can use; a statement that
-// names a dataset that was renamed is a page that says so in the panel, one panel at a time.
 // isTextPanel reports whether a panel is the author's own words: it has no dataset to ask and no
 // statement to run.
 func isTextPanel(panel *domain.DashboardPanel) bool {
@@ -228,6 +225,9 @@ func isTextPanel(panel *domain.DashboardPanel) bool {
 	return json.Unmarshal(panel.Viz, &viz) == nil && viz.Kind == "text"
 }
 
+// checkDashboard is the shape of a body, which is the only part of it this layer can be sure about.
+// A layout that says it has two panels in the same place is a page nobody can use; a statement that
+// names a dataset that was renamed is a page that says so in the panel, one panel at a time.
 func checkDashboard(fields map[string]string, name, description string, body *domain.DashboardBody) {
 	// Fold whatever shape the caller sent — a flat list from an old dashboard, or lines — before reading
 	// either, so there is one list to check.

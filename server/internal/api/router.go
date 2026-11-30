@@ -99,14 +99,14 @@ func (a *API) mux() *http.ServeMux {
 	workbench := surfaceRoutes{mux: mux, base: workbenchPath, legacy: true}
 	a.mountAdmin(admin)
 	a.mountWorkbench(workbench)
-	// compare was added on this branch, after main's split: no old caller exists, so it is mounted
-	// on the workbench path only. Main's own routes keep their legacy aliases.
-	workbench.legacy = false
-	workbench.handle("POST /panels/compare", a.requireAuth(a.dashboards.ComparePanel))
 
 	// Shared handlers have one legacy registration and a path in each API.
 	a.mountShared(admin)
+	workbench.legacy = false
 	a.mountShared(workbench)
+
+	// The compare endpoint is available only under the Workbench path.
+	workbench.handle("POST /panels/compare", a.requireAuth(a.dashboards.ComparePanel))
 
 	mux.HandleFunc("/", a.handleNoRoute)
 	return mux

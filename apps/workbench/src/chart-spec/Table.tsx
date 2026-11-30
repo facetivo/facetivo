@@ -125,8 +125,6 @@ export function Table({
     ...(shared.has(column) ? [{ type: 'share' as const, column }] : []),
   ])
 
-  // A header is a button: an answer of seventeen rows in a column of numbers is read in whichever
-  // direction the question is in, and that is not the direction the statement happened to return.
   // Indices are sorted rather than rows, so a row keeps its comparison and its look.
   const order = useMemo(() => {
     const indices = answer.rows.map((_, at) => at)
@@ -142,6 +140,7 @@ export function Table({
   }, [answer.rows, sort, reading])
 
   const visible = order.slice(start, start + TABLE_ROWS)
+  // Each sortable header cycles through ascending, descending and the answer's original order.
   const toggle = (column: number) => {
     setSort((was) => {
       if (!was || was.column !== column) return { column, descending: false }

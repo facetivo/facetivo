@@ -24,8 +24,7 @@ type Dashboard struct {
 	UpdatedAt time.Time     `json:"updatedAt"`
 }
 
-// DashboardBody is everything a dashboard says that is not its name. It is stored whole, so the only
-// thing that has to be true of it is that it is one object with the three parts a page reads.
+// DashboardBody stores the layout, panels, filters, links and theme together.
 type DashboardBody struct {
 	Grid     DashboardGrid      `json:"grid"`
 	Panels   []DashboardPanel   `json:"panels"`

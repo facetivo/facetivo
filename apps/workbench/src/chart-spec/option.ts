@@ -252,9 +252,8 @@ function cartesianOption(
       borderColor: palette.line,
       borderWidth: 1,
       padding: [6, 8],
-      // The whole number, not the shortened form the axis shows: this is where somebody reads
-      // the value rather than its shape — written the way the panel writes it, with how it compares.
       textStyle: { color: palette.ink, fontSize: 12 },
+      // The tooltip uses the panel's number format and includes the period comparisons.
       formatter: (raw: unknown) => {
         const items = (Array.isArray(raw) ? raw : [raw]) as {
           axisValueLabel?: string

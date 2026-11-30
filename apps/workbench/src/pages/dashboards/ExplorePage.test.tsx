@@ -38,6 +38,7 @@ const board: Dashboard = { id: 'explore-test', slug: 'explore-test', name: 'Boar
 function mount(panel = true) {
   const router = createMemoryRouter([
     { path: '/s/me/dashboard/:id/explore/:panelId?', element: <ExplorePage /> },
+    { path: '/s/me/dashboard/:id', element: <h1>Dashboard draft</h1> },
   ], { initialEntries: [`/s/me/dashboard/explore-test/explore${panel ? '/panel' : ''}`] })
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RouterProvider router={router} /></QueryClientProvider>)
 }
@@ -106,6 +107,30 @@ it('applies edited preview conditions only on manual refresh', async () => {
   expect(JSON.stringify(after.filters)).toContain('west')
   expect(after.refreshKey).toBe(1)
   expect(mocks.statement).not.toHaveBeenCalled()
+})
+
+it('applies a panel to its section and keeps the dashboard draft version', async () => {
+  const user = userEvent.setup()
+  const section = { id: 'sales', title: 'Sales' }
+  dashboardDrafts.set('', board.id, {
+    name: 'Draft board', description: '',
+    body: { ...board.body, sections: [section], panels: [{ ...board.body.panels[0], section: section.id }] },
+    baseVersion: 2,
+  })
+  mount()
+  const tabs = await screen.findByRole('tablist', { name: 'dashboards.mobileConfig' })
+  await user.click(within(tabs).getByRole('tab', { name: 'dashboards.tabContent' }))
+  const title = screen.getByPlaceholderText('dashboards.panelTitlePlaceholder')
+  await user.clear(title)
+  await user.type(title, 'Updated totals')
+  await user.click(screen.getByRole('button', { name: 'dashboards.savePanel' }))
+
+  await screen.findByRole('heading', { name: 'Dashboard draft' })
+  expect(dashboardDrafts.getPanel('', board.id, 'panel')).toBeNull()
+  expect(dashboardDrafts.get('', board.id)).toMatchObject({
+    name: 'Draft board', baseVersion: 2,
+    body: { sections: [section], panels: [{ id: 'panel', section: section.id, title: 'Updated totals' }] },
+  })
 })
 
 it('supports arrows and Home/End for tabs in a 1024px container and keeps hidden panels out of interaction', async () => {

@@ -148,9 +148,8 @@ function newID(): string {
 /**
  * One dashboard, as a page.
  *
- * The layout is saved as it changes and the filters are not saved at all: a filter's value lives in
- * the address, which is what makes a dashboard with its filters set a link somebody can send. Nothing
- * here holds a value the address does not.
+ * Save persists the layout and the filter definitions, including their defaults. Current filter
+ * values live in the address so a link can carry the selected values.
  *
  * A filter names a column rather than a dataset, and it is offered to every panel: whether it
  * applies is decided where the answer is, because a statement that does not read the column is the
@@ -814,8 +813,9 @@ export function DashboardPage() {
     setTextEditing(null)
   }
 
-  // A dashboard has two things of its own to edit — what it is called and what it is for.
+  // The dashboard settings edit its name, description and palette.
   const [settings, setSettings] = useState(false)
+
   // A text panel is written in place: no dataset, no query, just the author's words and their look.
   const [textEditing, setTextEditing] = useState<DashboardPanel | 'new' | null>(null)
   const [textForm, setTextForm] = useState({
@@ -867,11 +867,7 @@ export function DashboardPage() {
     staleTime: 30_000,
   })
 
-  // Adding a filter puts a row on the dashboard; the row is where its column, operator and value are
-  // chosen. It starts on the first column the dashboard can actually filter, so the row is usable the
-  // moment it appears — and a dashboard of statements, which declares nothing, starts on an empty one.
-  // The columns a filter can start on, in declaration order. A key is filterable but its values are
-  // not a list anybody may read, so only a column that is both shown and filterable is offered.
+  // Available filter columns must be declared for both display and filtering.
   const filterColumns = [
     ...new Map(
       [...shapes.values()]
@@ -882,8 +878,7 @@ export function DashboardPage() {
   ]
 
   const makeFilter = (chosen?: FilterColumn): DashboardFilter => {
-    // A new filter starts on a column no filter is asking about yet, so Add filter does not keep
-    // putting the same date on the board; when every column is taken, the first one is the fallback.
+    // Default to an unused column, then the first available one. SQL-only boards start with an empty field.
     const column =
       chosen ??
       filterColumns.find((one) => !filters.some((filter) => filter.slot.field === one.name)) ??
@@ -911,13 +906,10 @@ export function DashboardPage() {
     })
   }
 
-  // A line somebody added and left empty is theirs to keep: the count is stored, not derived from
-  // what happens to sit on it.
+  // A new line starts with a filter so it can be edited immediately.
   const addFilterRow = () => {
     if (!draft || draft.filterRows.length >= 8 || filters.length >= 12) return
     press('dashboard.filter.add')
-    // A new line starts with a filter of its own: an empty line with only a delete button was a
-    // place to put nothing.
     commit({ ...draft, filterRows: [...draft.filterRows, { filters: [makeFilter()] }] })
   }
 

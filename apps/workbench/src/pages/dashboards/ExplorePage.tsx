@@ -304,6 +304,7 @@ export function ExplorePage() {
   const [link, setLink] = useState('')
   const [needle, setNeedle] = useState('')
   const [problem, setProblem] = useState('')
+  // A new panel starts by asking the author to choose a declared dataset or a SQL statement.
   const [sourceMode, setSourceMode] = useState<'choose' | 'dataset' | 'sql' | null>(null)
   const [draftSQL, setDraftSQL] = useState('')
   const [sourceDraft, setSourceDraft] = useState<{ dataset: string; domainId: string } | null>(null)
@@ -355,12 +356,6 @@ export function ExplorePage() {
     else dashboardDrafts.clearPanel(homeKey, id, panelId ?? 'new')
   }, [form, link, homeKey, id, panelId, dirty, sourceMode, draftSQL, sourceDraft])
 
-  // Which step of the source dialog is open. The choice comes first and is a choice rather than a
-  // default: a panel asks either through a declared dataset — where the columns, their names and what
-  // they may be used for are already written down — or through a statement it writes itself, which is
-  // checked like any other but has nothing declared behind it. Starting in one of them would be the
-  // platform deciding that for whoever is asking.
-
   // Opened once per address: a refetch after a save must not throw away what is being typed.
   useEffect(() => {
     if (!dashboard || !body || panelId && !editing) return
@@ -400,10 +395,6 @@ export function ExplorePage() {
   const datasets = (datasetsQuery.data?.items ?? []).filter((one) => one.canQuery !== false)
 
 
-  // The columns a panel can name come from one of two places, and nothing else on this page has to
-  // know which: a declared dataset answers with what it says about itself, and a statement answers
-  // with the columns it returned. The second is a reading of the answer, not a declaration — it is
-  // enough to offer a field, and it is never what authorization is decided on.
   const domainsQuery = useQuery({
     queryKey: ['dataset-domains', 'workbench', homeKey],
     queryFn: () => api.listDatasetDomains(homeKey),
@@ -430,16 +421,11 @@ export function ExplorePage() {
     refetchOnReconnect: false,
   })
   const answerFields = fieldText(answerQuery.error)
+  // Dataset panels use declared columns. SQL panels offer fields inferred from the query result.
   const shape: DatasetShape | undefined =
     form?.mode === 'sql' ? shapeOfAnswer(answerQuery.data) : shapeQuery.data?.dataset
 
-  // A number that may be added up is a measure, so it is listed there and not among the things
-  // that name a row.
-  // Anything a value can be shown from names a row — a date and a timestamp included, which were
-  // missing here while the only thing that needed one was a chart nobody could build yet.
-  // A column that may be shown is a dimension here, even when it may also be added up: `quantity`
-  // grouped by and `sum(quantity)` are two different questions about the same column, and a list
-  // that hid it from one of them would be answering the platform's question instead of the reader's.
+  // A column can be offered as both a dimension and an aggregate, such as Group by quantity and Sum of quantity.
   const dimensions = (shape?.columns ?? []).filter((one) => one.show)
   const measures = shape?.measures ?? []
   // Nothing until the panel is known: drawing every slot first and narrowing after is a page that
@@ -495,11 +481,12 @@ export function ExplorePage() {
   const conditionSlot = useRef<HTMLDivElement>(null)
   const [openingNew, setOpeningNew] = useState(false)
 
-  // A group folds. A search opens every group, because a result nobody can see is not a result.
   // The conditions the preview is actually asking with. Editing a condition changes the draft, not
   // this — a filter typed into a box is not a request, and a query per keystroke is how a warehouse
   // gets loaded by somebody who has not asked anything yet.
   const [applied, setApplied] = useState<PanelFilter[]>([])
+
+  // Open every field group during search so all matches are visible.
   const [folded, setFolded] = useState<Record<string, boolean>>({})
   const foldOf = (key: string) => Boolean(folded[key]) && needle.trim() === ''
   const toggleFold = (key: string) => setFolded((current) => ({ ...current, [key]: !current[key] }))
@@ -910,17 +897,14 @@ export function ExplorePage() {
           ...(form.format ? { format: form.format } : {}),
           ...(form.labels ? { labels: form.labels } : {}),
           ...(form.defaultLocale ? { defaultLocale: form.defaultLocale } : {}),
-          ...(form.timezone ? { timezone: form.timezone } : {}),
         }
       : null,
     [form, ready, question, applied, locale],
   )
 
-  // The narrowing the preview asks with, in the same shape the card expects, built once per panel
-  // rather than once per render — a new array is a new question as far as the card can tell. A
-  // comparison needs a period: the board's date filters are where a period comes from, so the
-  // preview reads them at their defaults.
+  // Preview comparisons use the defaults from the dashboard's date filters.
   const boardFilters = useMemo(() => filtersOf(filterRowsOf(body ?? {})), [body])
+  // Rebuild the preview query filters only when the panel or the dashboard filters change.
   const previewFilters = useMemo(
     () => (preview ? panelFilters(preview, boardFilters, defaultsOf(boardFilters)) : []),
     [preview, boardFilters],
@@ -948,6 +932,7 @@ export function ExplorePage() {
         x: editing?.x ?? 0,
         y: editing?.y ?? nextRow(body.panels),
         w: editing?.w ?? (form.kind === 'number' ? 3 : 6),
+        ...(editing?.section ? { section: editing.section } : {}),
         // A table starts near the height of the rows it usually shows; a card that opened twice as
         // tall as its answer read as a table with something missing. A drawing keeps the taller
         // default, where the height is the picture.
@@ -961,7 +946,7 @@ export function ExplorePage() {
         // string assembled out of them is one nobody can find later. It shows as untitled and can
         // be renamed from the panel's own pencil.
         title,
-        filters: form.filters,
+        filters: form.mode === 'sql' ? [] : form.filters,
         ...(form.format ? { format: form.format } : {}),
         ...(form.timezone ? { timezone: form.timezone } : {}),
         // What each column is called is the panel's own, and it was dropped on every edit before.
@@ -991,13 +976,14 @@ export function ExplorePage() {
         filterRows: filterRowsOf(body),
         links,
       })
-      dashboardDrafts.set(space.homeKey, id, {
+      dashboardDrafts.set(homeKey, id, {
         name: boardDraft?.name ?? dashboard.name,
         description: boardDraft?.description ?? dashboard.description,
         body: updatedBody,
-        baseVersion: dashboard.version,
+        baseVersion: boardDraft?.baseVersion ?? openedVersion.current,
       })
-      navigate(space.href(`/dashboard/${id}`))
+      dashboardDrafts.clearPanel(homeKey, id, panelId ?? 'new')
+      navigation.afterSave(space.href(`/dashboard/${id}`))
     } catch (error) {
       setProblem(error instanceof Error ? error.message : String(error))
     }
@@ -1066,9 +1052,7 @@ export function ExplorePage() {
       ? list.filter((one) => `${one.name} ${label(one)}`.toLowerCase().includes(needleLower))
       : list
 
-  // What a slot would take, filtered and with what is already there taken out: the list a plus
-  // opens is the same list as the left column, narrowed to what the slot can hold.
-
+  // Offer only fields the slot accepts and has room for.
   const addable = (where: 'rows' | 'columns' | 'measures') => {
     // A histogram bins a column's own values, so what it can take is a number the dataset lets a
     // reader see row by row — a fold would be one value to cut into bins.
@@ -1078,9 +1062,8 @@ export function ExplorePage() {
         .map((one) => ({ key: one.name, label: label(one), spec: `col:${one.name}` }))
     }
     if (where === 'measures') {
-      // The kind decides how many numbers it can hold, and a plus that opens a list of things it
-      // will refuse is worse than one that says there is nothing to add.
       if (!form) return []
+      // Charts that allow multiple series are limited to four measures.
       if (SLOTS[form.kind].series !== 1 && form.measures.filter(Boolean).length >= 4) return []
       const taken = new Set((form?.measures ?? []).filter(Boolean))
       return [
