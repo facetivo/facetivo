@@ -10735,11 +10735,11 @@ body {
 }
 
 .wb-dashboard-section-head .wb-dashboard-card-act {
-  margin-left: auto;
+  margin-left: 0;
 }
 
-.wb-dashboard-section-head .wb-dashboard-card-act + .wb-dashboard-card-act {
-  margin-left: 0;
+.wb-dashboard-section-head .wb-dashboard-card-act:first-of-type {
+  margin-left: 0.25rem;
 }
 
 .wb-dashboard-section .wb-dashboard-grid {
