@@ -232,7 +232,7 @@ function cartesianOption(
     // The canvas cannot carry padding (echarts sizes it from the element's client box, which
     // counts padding), so the inset from the card's edge is the grid's — and with `containLabel`
     // it is an inset around the labels rather than around the plot.
-    grid: { left: 12, right: twoAxes ? 18 : 14, top: named ? 26 : 10, bottom: 8, containLabel: true },
+    grid: { left: 12, right: twoAxes ? 26 : 20, top: named ? 26 : 10, bottom: 18, containLabel: true },
     legend: named
       ? {
           top: 0,
@@ -494,7 +494,7 @@ function histogramOption(
       padding: [6, 8],
       textStyle: { color: palette.ink, fontSize: 12 },
     },
-    grid: { left: 12, right: 14, top: 12, bottom: 8, containLabel: true },
+    grid: { left: 12, right: 20, top: 12, bottom: 18, containLabel: true },
     xAxis: {
       type: 'category',
       data: drawn.bins.map((one) => `${edge(one.from)}–${edge(one.to)}`),
@@ -541,7 +541,7 @@ function divergingOption(
       textStyle: { color: palette.ink, fontSize: 12 },
       valueFormatter: (value) => (value === null || value === undefined ? '—' : write(value)),
     },
-    grid: { left: 12, right: 18, top: 10, bottom: 8, containLabel: true },
+    grid: { left: 12, right: 24, top: 10, bottom: 18, containLabel: true },
     // Zero is the middle: the same distance either way means the same size of change.
     xAxis: {
       type: 'value',

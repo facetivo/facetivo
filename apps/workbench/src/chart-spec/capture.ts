@@ -120,14 +120,16 @@ export async function captureElement(
       if (at.width < 1 || at.height < 1 || canvas.width < 1 || canvas.height < 1) continue
       ctx.save()
       if (options.clipCanvases) {
-        const card = canvas.closest('.wb-dashboard-card')?.getBoundingClientRect()
-        if (card) {
+        // Clip to the card's body, not its outer rect: the canvas is painted after the DOM layer and
+        // an outer clip would cover the border and let labels reach the rounded edge.
+        const body = canvas.closest('.wb-dashboard-card-body')?.getBoundingClientRect()
+        if (body) {
           ctx.beginPath()
           ctx.rect(
-            card.left - origin.left + offsetX,
-            card.top - origin.top + offsetY,
-            card.width,
-            card.height,
+            body.left - origin.left + offsetX,
+            body.top - origin.top + offsetY,
+            body.width,
+            body.height,
           )
           ctx.clip()
         }

@@ -10691,9 +10691,9 @@ body {
   margin: 1.25rem 0;
 }
 
-/* A section ends with a hairline that fades out at both edges, not a box. */
-.wb-dashboard-section:not([data-collapsed])::after {
-  content: '';
+/* A section ends with a hairline that fades out at both edges, not a box. A real node, because a
+   picture of the DOM cannot see pseudo-elements. */
+.wb-dashboard-section-rule {
   display: block;
   height: 1px;
   margin-top: 1.25rem;

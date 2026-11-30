@@ -1566,20 +1566,23 @@ export function DashboardPage() {
                     ) : null}
                   </header>
                   {!block.section.collapsed ? (
-                    <DashboardGrid
-                      panels={block.panels}
-                      grid={draft.grid}
-                      editable={editingLayout}
-                      yOffset={block.minY}
-                      sections={boardSections}
-                      onPlace={place}
-                      onOpen={openPanel}
-                      onRemove={drop}
-                      onDuplicate={copyPanel}
-                      onCopy={copyPanelToAnotherBoard}
-                      onMoveToSection={moveToSection}
-                      renderPanel={renderBoardPanel}
-                    />
+                    <>
+                      <DashboardGrid
+                        panels={block.panels}
+                        grid={draft.grid}
+                        editable={editingLayout}
+                        yOffset={block.minY}
+                        sections={boardSections}
+                        onPlace={place}
+                        onOpen={openPanel}
+                        onRemove={drop}
+                        onDuplicate={copyPanel}
+                        onCopy={copyPanelToAnotherBoard}
+                        onMoveToSection={moveToSection}
+                        renderPanel={renderBoardPanel}
+                      />
+                      <span className="wb-dashboard-section-rule" aria-hidden="true" />
+                    </>
                   ) : null}
                 </section>
               ) : (
