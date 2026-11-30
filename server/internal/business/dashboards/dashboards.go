@@ -247,6 +247,24 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 		fields["body.panels"] = fmt.Sprintf("A dashboard holds at most %d panels.", dashboardPanelsLimit)
 	}
 
+	seenSections := map[string]bool{}
+	for at := range body.Sections {
+		section := &body.Sections[at]
+		path := fmt.Sprintf("body.sections[%d]", at)
+		if !dashboardPanelID.MatchString(section.ID) {
+			fields[path+".id"] = "A section id is 1-32 letters, digits, dashes or underscores."
+		} else if seenSections[section.ID] {
+			fields[path+".id"] = "Two sections cannot share an id."
+		}
+		seenSections[section.ID] = true
+		if strings.TrimSpace(section.Title) == "" || utf8.RuneCountInString(section.Title) > 120 {
+			fields[path+".title"] = "A section needs a name under 120 characters."
+		}
+	}
+	if len(body.Sections) > 20 {
+		fields["body.sections"] = "A dashboard keeps at most 20 sections."
+	}
+
 	seenPanels := map[string]bool{}
 	for at := range body.Panels {
 		panel := &body.Panels[at]
@@ -257,6 +275,9 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 			fields[path+".id"] = "Two panels cannot share an id."
 		}
 		seenPanels[panel.ID] = true
+		if panel.Section != "" && !seenSections[panel.Section] {
+			fields[path+".section"] = "A panel belongs to a section that exists."
+		}
 
 		switch {
 		case panel.W < 1 || panel.W > body.Grid.Columns:

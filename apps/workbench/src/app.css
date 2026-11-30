@@ -10685,3 +10685,70 @@ body {
   background: transparent;
   cursor: pointer;
 }
+
+/* A named, collapsible row of panels, like a Grafana row. */
+.wb-dashboard-section {
+  margin-top: 0.75rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: 0.75rem;
+  background: rgb(var(--surface-primary));
+  overflow: hidden;
+}
+
+.wb-dashboard-section-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-primary-alt));
+}
+
+.wb-dashboard-section[data-collapsed] .wb-dashboard-section-head {
+  border-bottom-color: transparent;
+}
+
+.wb-dashboard-section-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  cursor: pointer;
+}
+
+.wb-dashboard-section-toggle svg {
+  transition: transform 120ms ease;
+}
+
+.wb-dashboard-section[data-collapsed] .wb-dashboard-section-toggle svg {
+  transform: rotate(-90deg);
+}
+
+.wb-dashboard-section-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: rgb(var(--text-primary));
+}
+
+.wb-dashboard-section-count {
+  color: rgb(var(--text-tertiary));
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-dashboard-section-head .wb-dashboard-card-act {
+  margin-left: auto;
+}
+
+.wb-dashboard-section-head .wb-dashboard-card-act + .wb-dashboard-card-act {
+  margin-left: 0;
+}
+
+.wb-dashboard-section .wb-dashboard-grid {
+  padding: 0.75rem;
+}

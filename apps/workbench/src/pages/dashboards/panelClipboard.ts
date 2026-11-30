@@ -21,7 +21,11 @@ function deepPanel(panel: DashboardPanel): DashboardPanel {
  *  accept it. A stale or hand-edited clipboard must not be able to reach the renderer. */
 function validPanel(value: unknown): DashboardPanel | null {
   try {
-    const body = parseDashboardBody({ panels: [value], filterRows: [], links: [] })
+    if (!value || typeof value !== 'object') return null
+    // A section belongs to one board; a copied panel crosses boards ungrouped, so the clipboard
+    // checks it as such rather than rejecting a panel whose section is not in this board.
+    const portable = { ...(value as Record<string, unknown>), section: undefined }
+    const body = parseDashboardBody({ panels: [portable], filterRows: [], links: [] })
     return body.panels[0] ?? null
   } catch {
     return null
@@ -72,6 +76,9 @@ export function clonePanelForBoard(
     ...source,
     id: newPanelID(),
     y,
+    // Pasting is cross-board; the target has no section with the source id. A duplicate on the
+    // same board passes a suffix and keeps its section.
+    section: suffix === undefined ? undefined : source.section,
     ...(title ? { title } : {}),
   }
 }

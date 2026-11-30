@@ -13,13 +13,15 @@ import type {
   DashboardLink,
   DashboardPalette,
   DashboardPanel,
+  DashboardSection,
   DashboardTheme,
   DatasetShape,
   FilterOp,
 } from '@console/types'
 import ChartCard from '../../chart-spec/ChartCard'
+import type { ChartChrome } from '../../chart-spec/ChartCard'
 import { BoardPalette } from '../../chart-spec/palette'
-import { ChevronDownIcon, PlusIcon, TrashIcon } from '@console/components/icons'
+import { ChevronDownIcon, PencilIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { pickText } from '../../chart-spec/text'
 import { press } from '@console/lib/analytics'
 import { useSpace } from '../../state/space'
@@ -93,6 +95,7 @@ interface Draft {
   name: string
   description: string
   panels: DashboardPanel[]
+  sections?: DashboardSection[]
   filterRows: DashboardFilterRow[]
   links: DashboardLink[]
   theme?: DashboardTheme
@@ -104,6 +107,7 @@ function fromBoard(dashboard: Dashboard): Draft {
     name: dashboard.name,
     description: dashboard.description,
     panels: dashboard.body.panels,
+    sections: dashboard.body.sections,
     filterRows: filterRowsOf(dashboard.body),
     links: dashboard.body.links ?? [],
     theme: dashboard.body.theme,
@@ -115,6 +119,7 @@ function bodyOf(draft: Draft) {
   return {
     grid: draft.grid,
     panels: draft.panels,
+    ...(draft.sections && draft.sections.length > 0 ? { sections: draft.sections } : {}),
     filterRows: draft.filterRows,
     links: draft.links,
     ...(draft.theme?.palette && draft.theme.palette !== 'default' ? { theme: draft.theme } : {}),
@@ -313,6 +318,55 @@ export function DashboardPage() {
     }
   }
 
+  const openSection = (section?: DashboardSection) => {
+    setSectionTitle(section?.title ?? '')
+    setSectionEditing(section ?? 'new')
+  }
+
+  const saveSection = () => {
+    if (!draft || sectionEditing === null) return
+    const title = sectionTitle.trim()
+    if (!title) return
+    const sections = draft.sections ?? []
+    const next =
+      sectionEditing === 'new'
+        ? [...sections, { id: `sec-${newID()}`, title }]
+        : sections.map((one) => (one.id === sectionEditing.id ? { ...one, title } : one))
+    commit({ ...draft, sections: next })
+    setSectionEditing(null)
+  }
+
+  const toggleSection = (section: DashboardSection) => {
+    if (!draft) return
+    commit({
+      ...draft,
+      sections: (draft.sections ?? []).map((one) =>
+        one.id === section.id ? { ...one, collapsed: !one.collapsed } : one,
+      ),
+    })
+  }
+
+  const deleteSection = (section: DashboardSection) => {
+    if (!draft) return
+    commit({
+      ...draft,
+      sections: (draft.sections ?? []).filter((one) => one.id !== section.id),
+      panels: draft.panels.map((panel) =>
+        panel.section === section.id ? { ...panel, section: undefined } : panel,
+      ),
+    })
+  }
+
+  const moveToSection = (panel: DashboardPanel, sectionId: string) => {
+    if (!draft) return
+    commit({
+      ...draft,
+      panels: draft.panels.map((one) =>
+        one.id === panel.id ? { ...one, section: sectionId || undefined } : one,
+      ),
+    })
+  }
+
   // Copying a panel has two meanings, and the author picks one: a duplicate here, or a definition
   // kept in this browser for another board to paste.
   const copyPanel = (panel: DashboardPanel) => {
@@ -342,7 +396,7 @@ export function DashboardPage() {
   // drag is one unsaved layout rather than twenty writes nobody asked for.
   const commit = (next: Draft) => {
     dashboardDrafts.set(space.homeKey, id, { name: next.name, description: next.description,
-      body: { grid: next.grid, panels: next.panels, filterRows: next.filterRows, links: next.links }, baseVersion: version.current })
+      body: bodyOf(next), baseVersion: version.current })
     setDraft(next)
     setDirty(true)
     setSaveProblem('')
@@ -377,6 +431,7 @@ export function DashboardPage() {
         ...draft,
         grid: body.grid ?? GRID,
         panels: body.panels,
+        sections: body.sections,
         filterRows: filterRowsOf(body),
         links: body.links ?? [],
         theme: body.theme ?? draft.theme,
@@ -390,6 +445,44 @@ export function DashboardPage() {
   const palette = draft?.theme?.palette ?? 'default'
   const rows = draft?.filterRows.length ?? 1
   const panels = useMemo(() => draft?.panels ?? [], [draft?.panels])
+
+  const boardSections = draft?.sections ?? []
+  const ungrouped = panels.filter((panel) => !panel.section)
+  const renderBoardPanel = (panel: DashboardPanel, report: (chrome: ChartChrome | null) => void) => (
+    <ChartCard
+      panel={asChartPanel(panel)}
+      filters={panelFilters(panel, [...filters, ...drillFilters], values)}
+      onPick={panel.sql ? undefined : (label) => pick(panel, label)}
+      onChrome={report}
+      captionless={Boolean(pickText(panel.title, locale, panel.defaultLocale))}
+      bare
+    />
+  )
+
+  const sectionBlocks = [
+    ...(ungrouped.length > 0
+      ? [{
+          key: 'ungrouped',
+          section: null as DashboardSection | null,
+          panels: ungrouped,
+          minY: Math.min(...ungrouped.map((panel) => panel.y)),
+        }]
+      : []),
+    ...boardSections.map((section) => {
+      const panels = draftPanelsForSection(section.id)
+      return {
+        key: section.id,
+        section,
+        panels,
+        minY: panels.length > 0 ? Math.min(...panels.map((panel) => panel.y)) : Number.POSITIVE_INFINITY,
+      }
+    }),
+  ].sort((left, right) => left.minY - right.minY || (left.section ? (right.section ? 0 : -1) : right.section ? 1 : 0))
+
+  function draftPanelsForSection(sectionId: string): DashboardPanel[] {
+    return panels.filter((panel) => panel.section === sectionId)
+  }
+
   const links = draft?.links ?? []
 
   // A drill is a condition somebody clicked their way into. It is deliberately not in the address:
@@ -723,6 +816,8 @@ export function DashboardPage() {
     align: 'left' as 'left' | 'center' | 'right',
   })
   const [textSizeText, setTextSizeText] = useState('16')
+  const [sectionEditing, setSectionEditing] = useState<DashboardSection | 'new' | null>(null)
+  const [sectionTitle, setSectionTitle] = useState('')
   const [panelClipboard, setPanelClipboard] = useState<DashboardPanel | null>(readPanelClipboard)
   const [panelNote, setPanelNote] = useState('')
   // The body as text, for editing somewhere else and pasting back. Held here rather than derived so
@@ -1101,6 +1196,9 @@ export function DashboardPage() {
       {panels.some((panel) => panel.sql) ? <p className="field-hint">{t('dashboards.sqlFiltersUnavailable')}</p> : null}
       {editingLayout ? <div className="wb-dashboard-layout-tools">
         <span>{t('dashboards.panelCount', { count: panels.length })}</span>
+        <Button size="sm" variant="ghost" onClick={() => openSection()}>
+          <PlusIcon size={13} /> {t('dashboards.newSection')}
+        </Button>
       </div> : null}
       {filters.length > 0 || configuringFilters ? <div id="wb-dashboard-filter-controls" className="wb-dashboard-filters" aria-label={t('dashboards.mobileConfig')}>
         {(draft?.filterRows ?? []).map((filterRow, row) => (
@@ -1406,27 +1504,83 @@ export function DashboardPage() {
         // nothing outside it changes.
         <div className="wb-dashboard-board" data-palette={palette}>
           <BoardPalette.Provider value={palette}>
-            <DashboardGrid
-              panels={panels}
-              grid={draft.grid}
-              editable={editingLayout}
-              onPlace={place}
-              onOpen={openPanel}
-              onRemove={drop}
-              onDuplicate={copyPanel}
-              onCopy={copyPanelToAnotherBoard}
-              renderPanel={(panel, report) => (
-                <ChartCard
-                  panel={asChartPanel(panel)}
-                  filters={panelFilters(panel, [...filters, ...drillFilters], values)}
-                  onPick={panel.sql ? undefined : (label) => pick(panel, label)}
-                  onChrome={report}
-                  // The card's header already names the panel; a lone figure under it would repeat it.
-                  captionless={Boolean(pickText(panel.title, locale, panel.defaultLocale))}
-                  bare
+            {sectionBlocks.map((block) =>
+              block.section ? (
+                <section
+                  key={block.key}
+                  className="wb-dashboard-section"
+                  data-collapsed={block.section.collapsed ? '' : undefined}
+                >
+                  <header className="wb-dashboard-section-head">
+                    <button
+                      type="button"
+                      className="wb-dashboard-section-toggle"
+                      aria-expanded={!block.section.collapsed}
+                      aria-label={block.section.collapsed ? t('dashboards.expandSection') : t('dashboards.collapseSection')}
+                      onClick={() => toggleSection(block.section as DashboardSection)}
+                    >
+                      <ChevronDownIcon size={14} />
+                    </button>
+                    <span className="wb-dashboard-section-title">{block.section.title}</span>
+                    <span className="wb-dashboard-section-count">{block.panels.length}</span>
+                    {editingLayout ? (
+                      <>
+                        <button
+                          type="button"
+                          className="wb-dashboard-card-act"
+                          aria-label={t('dashboards.renameSection')}
+                          title={t('dashboards.renameSection')}
+                          onClick={() => openSection(block.section as DashboardSection)}
+                        >
+                          <PencilIcon size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="wb-dashboard-card-act"
+                          aria-label={t('dashboards.deleteSection')}
+                          title={t('dashboards.deleteSection')}
+                          onClick={() => deleteSection(block.section as DashboardSection)}
+                        >
+                          <TrashIcon size={13} />
+                        </button>
+                      </>
+                    ) : null}
+                  </header>
+                  {!block.section.collapsed ? (
+                    <DashboardGrid
+                      panels={block.panels}
+                      grid={draft.grid}
+                      editable={editingLayout}
+                      yOffset={block.minY}
+                      sections={boardSections}
+                      onPlace={place}
+                      onOpen={openPanel}
+                      onRemove={drop}
+                      onDuplicate={copyPanel}
+                      onCopy={copyPanelToAnotherBoard}
+                      onMoveToSection={moveToSection}
+                      renderPanel={renderBoardPanel}
+                    />
+                  ) : null}
+                </section>
+              ) : (
+                <DashboardGrid
+                  key={block.key}
+                  panels={block.panels}
+                  grid={draft.grid}
+                  editable={editingLayout}
+                  yOffset={block.minY}
+                  sections={boardSections}
+                  onPlace={place}
+                  onOpen={openPanel}
+                  onRemove={drop}
+                  onDuplicate={copyPanel}
+                  onCopy={copyPanelToAnotherBoard}
+                  onMoveToSection={moveToSection}
+                  renderPanel={renderBoardPanel}
                 />
-              )}
-            />
+              ),
+            )}
           </BoardPalette.Provider>
         </div>
       )}
@@ -1454,6 +1608,27 @@ export function DashboardPage() {
           <Button onClick={() => blocker.state === 'blocked' && blocker.reset()}>{t('dashboards.keepEditing')}</Button>
           <Button variant="primary" onClick={() => blocker.state === 'blocked' && blocker.proceed()}>{t('dashboards.leaveDraft')}</Button>
         </>}><span /></Modal>
+      <Modal
+        open={sectionEditing !== null}
+        onClose={() => setSectionEditing(null)}
+        title={t(sectionEditing === 'new' ? 'dashboards.newSection' : 'dashboards.renameSection')}
+        size="sm"
+        footer={
+          <>
+            <Button onClick={() => setSectionEditing(null)}>{t('common.cancel')}</Button>
+            <Button variant="primary" onClick={saveSection}>{t('common.save')}</Button>
+          </>
+        }
+      >
+        <Field label={t('dashboards.sectionName')}>
+          <Input
+            value={sectionTitle}
+            maxLength={120}
+            autoFocus
+            onChange={(event) => setSectionTitle(event.target.value)}
+          />
+        </Field>
+      </Modal>
       <Modal
         open={textEditing !== null}
         onClose={() => setTextEditing(null)}

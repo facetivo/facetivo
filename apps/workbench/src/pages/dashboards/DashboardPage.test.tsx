@@ -191,7 +191,7 @@ it('shows card editing and sizing only in configuration mode and keeps manual re
   const user = userEvent.setup()
   const onPlace = vi.fn(), onOpen = vi.fn(), onRemove = vi.fn(), refresh = vi.fn()
   const renderPanel = (_: DashboardPanel, report: (chrome: ChartChrome | null) => void) => <ChromeProbe report={report} refresh={refresh} />
-  const props = { panels: [panel], onPlace, onOpen, onRemove, onDuplicate: vi.fn(), onCopy: vi.fn(), renderPanel }
+  const props = { panels: [panel], onPlace, onOpen, onRemove, onDuplicate: vi.fn(), onCopy: vi.fn(), onMoveToSection: vi.fn(), renderPanel }
   const { container, rerender } = render(<DashboardGrid {...props} editable={false} />)
   expect(screen.queryByRole('button', { name: 'dashboards.editPanel' })).toBeNull()
   expect(container.querySelector('.wb-dashboard-card-grip')).toBeNull()

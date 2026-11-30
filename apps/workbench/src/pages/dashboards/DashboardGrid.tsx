@@ -1,8 +1,8 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useI18n } from '@console/i18n'
 import { Menu } from '@console/components/ui'
-import { CloseIcon, CopyIcon, DownloadIcon, PencilIcon, RefreshIcon } from '@console/components/icons'
-import type { DashboardPanel } from '@console/types'
+import { CloseIcon, CopyIcon, DownloadIcon, FolderIcon, PencilIcon, RefreshIcon } from '@console/components/icons'
+import type { DashboardPanel, DashboardSection } from '@console/types'
 import type { ChartChrome } from '../../chart-spec/ChartCard'
 import { pickText } from '../../chart-spec/text'
 import { headerInk } from '../../chart-spec/header'
@@ -29,21 +29,28 @@ export function DashboardGrid({
   panels,
   grid = GRID,
   editable,
+  yOffset = 0,
+  sections = [],
   onPlace,
   onOpen,
   onRemove,
   onDuplicate,
   onCopy,
+  onMoveToSection,
   renderPanel,
 }: {
   panels: DashboardPanel[]
   grid?: { columns: number; rowHeight: number; gap: number }
   editable: boolean
+  /** The first grid row drawn; a section's panels keep board coordinates but start at its own top. */
+  yOffset?: number
+  sections?: DashboardSection[]
   onPlace: (panel: DashboardPanel) => void
   onOpen: (panel: DashboardPanel) => void
   onRemove: (panel: DashboardPanel) => void
   onDuplicate: (panel: DashboardPanel) => void
   onCopy: (panel: DashboardPanel) => void
+  onMoveToSection: (panel: DashboardPanel, sectionId: string) => void
   /**
    * The body, and a way for it to hand back what it knows: how many rows, how long it took, and
    * what to do about it. Those belong in the header, which is this component's row.
@@ -126,7 +133,7 @@ export function DashboardGrid({
             data-active={preview?.id === panel.id ? '' : undefined}
             style={{
               gridColumn: `${shown.x + 1} / span ${shown.w}`,
-              gridRow: `${shown.y + 1} / span ${shown.h}`,
+              gridRow: `${Math.max(1, shown.y - yOffset + 1)} / span ${shown.h}`,
             }}
           >
             <header
@@ -196,6 +203,34 @@ export function DashboardGrid({
                   >
                     <RefreshIcon size={13} />
                   </button>
+                ) : null}
+                {editable && sections.length > 0 ? (
+                  <Menu
+                    label={t('dashboards.moveToSection')}
+                    panelWidth={200}
+                    trigger={
+                      <button
+                        type="button"
+                        className="wb-dashboard-card-act"
+                        aria-label={t('dashboards.moveToSection')}
+                        title={t('dashboards.moveToSection')}
+                      >
+                        <FolderIcon size={13} />
+                      </button>
+                    }
+                    items={[
+                      {
+                        label: t('dashboards.ungrouped'),
+                        checked: !panel.section,
+                        onSelect: () => onMoveToSection(panel, ''),
+                      },
+                      ...sections.map((section) => ({
+                        label: section.title,
+                        checked: panel.section === section.id,
+                        onSelect: () => onMoveToSection(panel, section.id),
+                      })),
+                    ]}
+                  />
                 ) : null}
                 {editable ? (
                   <Menu

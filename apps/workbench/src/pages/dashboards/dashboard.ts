@@ -134,6 +134,16 @@ export function isDashboardBody(value: unknown): value is ExternalDashboardBody 
   const grid = value.grid
   if (grid !== undefined && (!object(grid) || !integer(grid.columns, 1, 12) || !integer(grid.rowHeight, 16, 120) || !integer(grid.gap, 0, 48))) return false
   const columns = object(grid) && typeof grid.columns === 'number' ? grid.columns : GRID.columns
+  const sectionIds = new Set<string>()
+  if (value.sections !== undefined) {
+    if (!Array.isArray(value.sections) || value.sections.length > 20) return false
+    for (const one of value.sections) {
+      if (!object(one) || typeof one.id !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(one.id) ||
+        sectionIds.has(one.id) || typeof one.title !== 'string' || one.title.trim() === '' ||
+        [...one.title].length > 120 || (one.collapsed !== undefined && typeof one.collapsed !== 'boolean')) return false
+      sectionIds.add(one.id)
+    }
+  }
   const panelIds = new Set<string>()
   for (const one of value.panels) {
     if (!object(one) || typeof one.id !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(one.id) || panelIds.has(one.id) ||
@@ -143,6 +153,7 @@ export function isDashboardBody(value: unknown): value is ExternalDashboardBody 
     const textPanel = (one.viz as { kind?: string }).kind === 'text'
     if (one.sql !== undefined && typeof one.sql !== 'string') return false
     if (one.domainId !== undefined && typeof one.domainId !== 'string') return false
+    if (one.section !== undefined && (typeof one.section !== 'string' || !sectionIds.has(one.section))) return false
     if (textPanel) {
       // A text panel asks nothing: it carries no dataset, question or statement.
       if (one.sql !== undefined || one.dataset !== undefined || one.question !== undefined) return false

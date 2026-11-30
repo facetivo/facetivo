@@ -1520,6 +1520,8 @@ export interface DashboardPanel {
   /** A statement the panel runs instead of a declared dataset's question. */
   sql?: string
   domainId?: string
+  /** The collapsible section this panel belongs to; absent is ungrouped. */
+  section?: string
   viz: DashboardViz
   title?: string | Record<string, string>
   labels?: Record<string, string | Record<string, string>>
@@ -1596,9 +1598,17 @@ export interface DashboardLink {
   to: { filter: string }
 }
 
+export interface DashboardSection {
+  id: string
+  title: string
+  collapsed?: boolean
+}
+
 export interface DashboardBody {
   grid: { columns: number; rowHeight: number; gap: number }
   panels: DashboardPanel[]
+  /** Named collapsible groups of panels. A panel names its section by id; absent is ungrouped. */
+  sections?: DashboardSection[]
   /**
    * The lines of the filter bar, in order. The line is the structure: an empty line is a layout
    * decision the author made, and a `row` on each condition would describe the same layout twice.

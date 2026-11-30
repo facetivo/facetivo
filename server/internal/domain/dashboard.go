@@ -27,8 +27,9 @@ type Dashboard struct {
 // DashboardBody is everything a dashboard says that is not its name. It is stored whole, so the only
 // thing that has to be true of it is that it is one object with the three parts a page reads.
 type DashboardBody struct {
-	Grid   DashboardGrid    `json:"grid"`
-	Panels []DashboardPanel `json:"panels"`
+	Grid     DashboardGrid      `json:"grid"`
+	Panels   []DashboardPanel   `json:"panels"`
+	Sections []DashboardSection `json:"sections,omitempty"`
 	// FilterRows are the lines of the filter bar, in order. The lines are the structure, not a
 	// property of each condition: a bar somebody arranged is two of these together and that one on
 	// its own line, and storing that as "row: 1" on each condition would describe the same layout
@@ -42,6 +43,14 @@ type DashboardBody struct {
 	// decision rather than a panel's, because two cards that disagree about what blue means are two
 	// pages pretending to be one. Absent is the platform's own palette.
 	Theme *DashboardTheme `json:"theme,omitempty"`
+}
+
+// DashboardSection is a named, collapsible row of panels. Membership lives on the panel, so a panel
+// moved into a group is still the same panel with the same layout inside it.
+type DashboardSection struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Collapsed bool   `json:"collapsed,omitempty"`
 }
 
 // DashboardTheme is the palette a board draws its series in. Light and dark are not part of it:
@@ -110,10 +119,12 @@ type DashboardPanel struct {
 	As string `json:"as,omitempty"`
 	// SQL is a statement this panel runs instead of a declared dataset's question. Several datasets
 	// on one panel is an ordinary statement rather than a special kind of panel.
-	SQL      string          `json:"sql,omitempty"`
-	DomainID string          `json:"domainId,omitempty"`
-	Viz      json.RawMessage `json:"viz"`
-	Title    json.RawMessage `json:"title,omitempty"`
+	SQL      string `json:"sql,omitempty"`
+	DomainID string `json:"domainId,omitempty"`
+	// Section is the collapsible row this panel belongs to; empty is ungrouped.
+	Section string          `json:"section,omitempty"`
+	Viz     json.RawMessage `json:"viz"`
+	Title   json.RawMessage `json:"title,omitempty"`
 	// Labels are the names over the answer's columns, in the reader's language. They are keyed by the
 	// name the answer carries the column under.
 	Labels json.RawMessage `json:"labels,omitempty"`
