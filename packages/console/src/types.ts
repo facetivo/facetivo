@@ -1064,13 +1064,10 @@ export interface Dataset {
   dataSourceId: string
   /** The rows of a table dataset, row-major and aligned to `columns`; empty for the other kinds. */
   rows?: unknown[][]
-  /** The group it is filed in; empty means it is its maker's own and offered everywhere they work. */
-  groupId?: string
   /** How it reached the reader: granted to them as themselves, or to a group they are in. */
   grantedToMe?: boolean
   grantedToGroup?: boolean
   canQuery?: boolean
-  provenance?: { groupName: string; owned: boolean }
   kind: DatasetKind
   schema: string
   table: string

@@ -533,7 +533,7 @@ func datasetSnapshotRowsFor(kind string, d *domain.Dataset) *datasetSnapshotRows
 	case "record":
 		values = []driver.Value{
 			d.ID, d.Slug, d.Name, d.DataSourceID, string(d.Kind), d.Schema, d.Table,
-			d.CreatedBy, "", d.Statement, d.Description, d.DefaultLocale,
+			d.CreatedBy, d.Statement, d.Description, d.DefaultLocale,
 			d.Enabled, d.Restricted, d.Version, int64(*d.QueryTimeoutSeconds), int64(*d.AnswerTTLSeconds), int64(*d.RefreshSeconds),
 			d.CreatedAt, d.UpdatedAt, d.DataSourceSlug, d.DataSourceName, d.SourceEngine, d.SourceCatalog,
 			int64(d.ColumnCount), int64(d.MeasureCount), []byte("[]"), d.DomainID, d.DomainName,

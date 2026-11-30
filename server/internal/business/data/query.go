@@ -428,29 +428,12 @@ func (s *DatasetService) loadDatasetProjection(ctx context.Context, actor *domai
 		return nil, httpx.NewError(409, "dataset_disabled", fmt.Sprintf("dataset %q is turned off", item.Slug))
 	}
 	if item.Restricted {
-		if actor == nil {
-			return nil, httpx.NewError(403, "forbidden", "a dataset requires an actor")
+		allowed, err := s.repo.CanQueryDataset(ctx, item.ID, actor.ID, groupID)
+		if err != nil {
+			return nil, err
 		}
-		// Whoever made it, and the space it was made in, are its people: a restricted dataset is
-		// closed to strangers, not to its own — and a space open to everyone is everybody's.
-		mine := actor.ID == item.CreatedBy
-		if !mine && item.GroupID != nil {
-			member, err := s.groups.CanSee(ctx, *item.GroupID, actor.ID)
-			if err != nil {
-				return nil, err
-			}
-			mine = member
-		}
-		if !mine {
-			// The workspace the question was asked in, which requireQueryGroup already checked this
-			// person may ask in; the grant is then a match against that workspace.
-			allowed, err := s.repo.CanQueryDataset(ctx, item.ID, actor.ID, groupID)
-			if err != nil {
-				return nil, err
-			}
-			if !allowed {
-				return nil, httpx.NewError(403, "forbidden", fmt.Sprintf("you do not have access to dataset %q", item.Slug))
-			}
+		if !allowed {
+			return nil, httpx.NewError(403, "forbidden", fmt.Sprintf("you do not have access to dataset %q", item.Slug))
 		}
 	}
 	return item, nil

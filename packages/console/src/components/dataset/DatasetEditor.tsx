@@ -90,7 +90,6 @@ export function DatasetEditor({
   onDelete,
   canWrite: canWriteProp,
   canDelete: canDeleteProp,
-  home: homeProp,
   domains,
   initialDomainId,
 }: {
@@ -104,13 +103,7 @@ export function DatasetEditor({
   onDelete: (dataset: Dataset) => void
   /** Page-level write access still requires the create or update capability. */
   canWrite?: boolean
-  /** Delete access is independent; workbench pages may pass the existing own/delete decision. */
   canDelete?: boolean
-  /** Where this form is describing a dataset: `admin` in the console's catalogue, `workbench` in
-   *  somebody's own. Left out, the workbench — a page that does not say is not the console. */
-  /** The space a new dataset is filed in, when the page already knows it: a form opened inside one
-   *  space does not ask which one, it says so. Left out, the form offers the choice. */
-  home?: string
 }) {
   const { t, errorText, fieldText, locale } = useI18n()
   const { can } = useAuth()
@@ -124,18 +117,6 @@ export function DatasetEditor({
   const { push } = useToast()
   const queryClient = useQueryClient()
   const [tab, setTab] = useState<Tab>('source')
-  // The groups this person may file into: their own membership, which is the same list the server
-  // would check a write against.
-  const groupsQuery = useInfiniteQuery({
-    queryKey: ['groups', 'mine', 'dataset-picker'],
-    queryFn: ({ pageParam }) => api.listGroups({ mine: '1', page: pageParam, pageSize: 100 }),
-    initialPageParam: 1,
-    getNextPageParam: (last) => last.page * last.pageSize < last.total ? last.page + 1 : undefined,
-    enabled: open && tab === 'source' && homeProp === undefined,
-    staleTime: 60_000,
-  })
-  const groups = groupsQuery.data?.pages.flatMap((page) => page.items) ?? []
-
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
   const [sourceId, setDataSourceId] = useState('')
@@ -166,7 +147,6 @@ export function DatasetEditor({
   const [refresh, setRefresh] = useState('')
   // Which group the dataset is filed in. Empty is a legitimate answer: its maker's own, offered
   // everywhere they work, which is what a dataset described before groups existed already is.
-  const [group, setGroup] = useState('')
   // A column is either a fact about the source or a value this dataset computes. Only the second
   // has a name and an expression of its own; the first has the name the table gave it, and letting
   // somebody retype that is how a dataset stops matching its table.
@@ -291,14 +271,6 @@ export function DatasetEditor({
     getNextPageParam: (last) => last.page * last.pageSize < last.total ? last.page + 1 : undefined,
     enabled: pickingGrant,
   })
-  const selectedGroupQuery = useQuery({
-    queryKey: ['group-access', group],
-    queryFn: () => api.groupAccess(group),
-    enabled: open && tab === 'source' && Boolean(group) && !groups.some((one) => one.id === group),
-    staleTime: 60_000,
-  })
-  const selectedGroupName = groups.find((one) => one.id === group)?.name ?? selectedGroupQuery.data?.group.name ?? group
-
   const grantQuery = useQuery({
     queryKey: ['dataset-grants', dataset?.id],
     queryFn: () => api.datasetGrants(dataset!.id),
@@ -347,7 +319,6 @@ export function DatasetEditor({
     setQueryTimeout(full?.queryTimeoutSeconds ? String(full.queryTimeoutSeconds) : '')
     setAnswerTtl(full?.answerTtlSeconds ? String(full.answerTtlSeconds) : '')
     setRefresh(full?.refreshSeconds ? String(full.refreshSeconds) : '')
-    setGroup(full?.groupId ?? homeProp ?? '')
     setColumns((full?.columns ?? []).map((column) => withTimeKind({
       ...column,
       derived: Boolean(column.expression),
@@ -361,7 +332,7 @@ export function DatasetEditor({
     setFields({})
     setError('')
     // Initialize once per opening; background refreshes and save cache updates must not overwrite unsaved input.
-  }, [open, dataset, detailQuery.data, homeProp, initialDomainId, locale, sources])
+  }, [open, dataset, detailQuery.data, initialDomainId, locale, sources])
 
   useEffect(() => {
     if (!open || kind !== 'virtual' || editorLoaded) return
@@ -534,7 +505,6 @@ export function DatasetEditor({
       queryTimeoutSeconds: kind === 'table' || queryTimeout.trim() === '' ? 0 : Number(queryTimeout),
       answerTtlSeconds: kind === 'table' || answerTtl.trim() === '' ? 0 : Number(answerTtl),
       refreshSeconds: kind === 'table' || refresh.trim() === '' ? 0 : Number(refresh),
-      groupId: group === '' ? null : group,
       columns: columns.map(columnForSave),
       measures,
     }
@@ -652,35 +622,6 @@ export function DatasetEditor({
                     autoComplete="off"
                     spellCheck={false}
                   />
-                </Field>
-              </div>
-
-              <div className="form-row">
-                {/* Opened inside a space, the form is already in one: the address said so, and a
-                    picker here would be a second, quieter answer to the same question. */}
-                <Field label={t('datasets.group')} htmlFor="dataset-group" hint={t('datasets.groupHint')}>
-                  {homeProp === undefined ? (
-                    <Combobox disabled={formDisabled} key={formDisabled ? 'disabled' : 'editable'}
-                      id="dataset-group"
-                      value={group}
-                      onChange={setGroup}
-                      options={[
-                        { value: '', label: t('datasets.groupNone') },
-                        ...(group && !groups.some((one) => one.id === group)
-                          ? [{ value: group, label: selectedGroupName }] : []),
-                        ...groups.map((one) => ({ value: one.id, label: one.name })),
-                      ]}
-                    />
-                  ) : (
-                    <p>{group ? selectedGroupName : t('datasets.groupOwn')}</p>
-                  )}
-                  {homeProp === undefined && groupsQuery.hasNextPage ? (
-                    <Button variant="ghost" size="sm" disabled={formDisabled}
-                      loading={groupsQuery.isFetchingNextPage} onClick={() => void groupsQuery.fetchNextPage()}>
-                      {t('common.loadMore')}
-                    </Button>
-                  ) : null}
-                  {groupsQuery.error ? <p className="field-error" role="alert">{errorText(groupsQuery.error)}</p> : null}
                 </Field>
               </div>
 

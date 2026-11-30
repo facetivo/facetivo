@@ -28,6 +28,36 @@ in `facetivo.ask(sql, { domainId })`. Existing saved multi-dataset queries need 
 In Admin writes, an omitted `domainId` creates a standalone dataset or preserves an existing
 dataset's membership on update. Send `"domainId": ""` to make an existing dataset standalone.
 
+### Before removing legacy dataset group ownership
+
+Dataset publication and deletion require their Admin capabilities. Workbench catalogues and queries
+use each dataset's Access settings. An unrestricted dataset is available in every workspace the
+reader can enter. A restricted dataset requires a grant to the reader in their personal workspace
+or to the selected workspace's group. Publishing on a restricted data source requires a direct
+source grant to the editor.
+
+Before applying `20261130110000_dataset_access_uses_grants.sql`, review the affected datasets:
+
+```sql
+SELECT d.slug, d.enabled, d.restricted, d.created_by, g.name AS old_group,
+       EXISTS (
+         SELECT 1 FROM dataset_grants a
+         WHERE a.dataset_id = d.id AND a.principal_type = 'group' AND a.principal_id = d.group_id
+       ) AS old_group_has_grant,
+       EXISTS (
+         SELECT 1 FROM dataset_grants a
+         WHERE a.dataset_id = d.id AND a.principal_type = 'user' AND a.principal_id = d.created_by
+       ) AS creator_has_grant
+FROM datasets d LEFT JOIN groups g ON g.id = d.group_id
+WHERE d.group_id IS NOT NULL OR (d.restricted AND d.created_by IS NOT NULL)
+ORDER BY d.slug;
+```
+
+Set the intended audience in Access before upgrading. In particular, review previously grouped
+unrestricted datasets whose catalogue visibility should stay limited. Existing Access grants are
+retained, and the migration creates no new grants. Upgrade the server and Admin console together,
+since publishing no longer accepts a dataset `groupId`.
+
 ### Before upgrading from pair-based join permissions
 
 The upgrade removes the old join flags and pair declarations. Existing datasets without a domain

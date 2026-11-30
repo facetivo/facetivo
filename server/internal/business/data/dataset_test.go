@@ -21,7 +21,7 @@ func TestDatasetCatalogScopePredicates(t *testing.T) {
 	for _, home := range []string{"", "team"} {
 		p := DatasetListParams{VisibleTo: "reader", VisibleGroups: []string{"team", "another"}, Home: &home}
 		clause, args := datasetListWhere(p)
-		if strings.Count(clause, "?") != len(args) || !strings.Contains(clause, "d.group_id IS NULL") {
+		if strings.Count(clause, "?") != len(args) || strings.Contains(clause, "d.group_id") || strings.Contains(clause, "d.created_by") {
 			t.Fatalf("invalid scoped filter: %s, %v", clause, args)
 		}
 		if strings.Contains(clause, "g.principal_id = ANY") {
@@ -81,7 +81,10 @@ func TestDatasetCatalogHomeIsFilteredBeforePagination(t *testing.T) {
 		s, state := newDatasetGroupService(t)
 		p := DatasetListParams{Home: home, Page: 2, PageSize: 20}
 		expected := p
-		expected.VisibleTo, expected.VisibleGroups = "reader", []string{"team"}
+		expected.VisibleTo = "reader"
+		if home == nil {
+			expected.VisibleGroups = []string{"team"}
+		}
 		state.catalogParams = &expected
 		item := state.items["orders"]
 		item.Kind, item.Rows, item.Restricted = domain.DatasetTable, [][]any{{"protected"}}, false
@@ -102,24 +105,25 @@ func TestDatasetCatalogHomeIsFilteredBeforePagination(t *testing.T) {
 		if home != nil && *home == "" && (one.GrantedToGroup || !one.CanQuery) {
 			t.Fatalf("another group's grant is not a personal grant: %+v", one)
 		}
-		if one.Provenance == nil || one.Provenance.GroupName != "" || one.Provenance.Owned {
-			t.Fatalf("an unassigned definition must not invent a source space: %+v", one.Provenance)
-		}
+
 	}
 }
 
 func TestDatasetReadAuthorizesActorAndExecutionSpace(t *testing.T) {
 	cases := []struct {
-		name, group                   string
-		role                          domain.Role
-		direct, accessible, queryable bool
+		name, group string
+		role        domain.Role
+		creator     bool
+		direct      bool
+		allowed     bool
 	}{
 		{name: "unknown reader", role: domain.RoleMember},
-		{name: "direct grant", role: domain.RoleMember, direct: true, accessible: true, queryable: true},
-		{name: "catalog via another group", role: domain.RoleMember, accessible: true},
-		{name: "current group grant", group: "team", role: domain.RoleMember, accessible: true, queryable: true},
-		{name: "direct grant does not transfer", group: "another", role: domain.RoleMember, direct: true, accessible: true},
-		{name: "manager is not a query grant", role: domain.RoleAdmin, accessible: true},
+		{name: "direct grant", role: domain.RoleMember, direct: true, allowed: true},
+		{name: "group grant in personal space", role: domain.RoleMember},
+		{name: "current group grant", group: "team", role: domain.RoleMember, allowed: true},
+		{name: "direct grant does not transfer", group: "another", role: domain.RoleMember, direct: true},
+		{name: "creator without a grant", role: domain.RoleMember, creator: true},
+		{name: "manager without a grant", role: domain.RoleAdmin, creator: true},
 		{name: "fake group", group: "fake", role: domain.RoleAdmin},
 	}
 	for _, one := range cases {
@@ -127,32 +131,31 @@ func TestDatasetReadAuthorizesActorAndExecutionSpace(t *testing.T) {
 			s, state := newDatasetGroupService(t)
 			state.members["another:reader"] = true
 			state.items["orders"].Rows = [][]any{{"protected"}}
+			if one.creator {
+				state.items["orders"].CreatedBy = "reader"
+			}
 			if one.direct {
 				state.personalGrants["orders-id:reader"] = true
 			}
 			if one.name == "unknown reader" {
 				delete(state.groupGrants, "orders-id:team")
 			}
-			item, err := s.Read(context.Background(), &domain.User{ID: "reader", Role: one.role}, "orders-id", one.group, false)
-			if !one.accessible {
+			actor := &domain.User{ID: "reader", Role: one.role}
+			item, err := s.Read(context.Background(), actor, "orders-id", one.group, false)
+			if one.group == "fake" && state.reads["dataset:orders-id"] != 0 {
+				t.Fatal("a fabricated group must be refused before dataset reads")
+			}
+			_, queryErr := s.Shape(context.Background(), actor, "orders", one.group)
+			if !one.allowed {
 				requireDatasetGroupForbidden(t, err)
-				if one.group == "fake" && state.reads["dataset:orders-id"] != 0 {
-					t.Fatal("a fabricated group must be refused before dataset reads")
-				}
+				requireDatasetGroupForbidden(t, queryErr)
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
+			if err != nil || queryErr != nil {
+				t.Fatalf("authorized metadata returned %v and shape returned %v", err, queryErr)
 			}
-			if item.CanQuery != one.queryable || len(item.Rows) != 0 {
+			if !item.CanQuery || len(item.Rows) != 0 {
 				t.Fatalf("read metadata must retain scope without exposing rows: %+v", item)
-			}
-			_, queryErr := s.Shape(context.Background(), &domain.User{ID: "reader", Role: one.role}, "orders", one.group)
-			if one.queryable && queryErr != nil {
-				t.Fatalf("canQuery must agree with execution authorization: %v", queryErr)
-			}
-			if !one.queryable {
-				requireDatasetGroupForbidden(t, queryErr)
 			}
 		})
 	}
@@ -164,7 +167,8 @@ func TestDatasetManagementRowsRequireExplicitCapability(t *testing.T) {
 			for _, denied := range []bool{false, true} {
 				s, state := newDatasetGroupService(t)
 				item := state.items["orders"]
-				item.Kind, item.CreatedBy, item.Rows = domain.DatasetTable, "reader", [][]any{{"protected"}}
+				item.Kind, item.Rows = domain.DatasetTable, [][]any{{"protected"}}
+				state.personalGrants[item.ID+":reader"] = true
 				if denied {
 					state.permissions = map[string]bool{domain.PermDatasetsUpdate: false}
 				}
@@ -261,24 +265,6 @@ func TestDatasetCatalogEntriesRejectNilActor(t *testing.T) {
 	requireDatasetGroupForbidden(t, err)
 }
 
-func TestDatasetCatalogProvenanceDoesNotInventPersonalOrigins(t *testing.T) {
-	group := "unlisted-group"
-	item := &domain.Dataset{GroupID: &group, CreatedBy: "reader"}
-	one := datasetProvenance(item, "reader", "", "Origin group")
-	if one.GroupName != "Origin group" || one.Owned {
-		t.Fatalf("group origin must not become personal because the maker can see it: %+v", one)
-	}
-	one = datasetProvenance(item, "reader", group, "Origin group")
-	if !one.Owned {
-		t.Fatal("a dataset filed in the current group must be owned here")
-	}
-	item.GroupID = nil
-	one = datasetProvenance(item, "reader", "team", "")
-	if one.GroupName != "" || one.Owned {
-		t.Fatalf("an unassigned definition is not owned by this group: %+v", one)
-	}
-}
-
 func TestDatasetListWhere(t *testing.T) {
 	t.Run("nobody in particular is no narrowing", func(t *testing.T) {
 		clause, args := datasetListWhere(DatasetListParams{})
@@ -318,28 +304,18 @@ func TestDatasetListWhere(t *testing.T) {
 			VisibleTo: "user-1", VisibleGroups: []string{"team-a"},
 		})
 		for _, want := range []string{
-			"d.enabled", "NOT d.restricted", "d.created_by = ?", "d.group_id = ANY(?::uuid[])",
+			"d.enabled", "NOT d.restricted",
 			"dataset_grants", "d.id", "g.principal_id = ANY(?::uuid[])",
 		} {
 			if !strings.Contains(clause, want) {
 				t.Errorf("clause does not mention %q: %s", want, clause)
 			}
 		}
-		// Membership is not this clause's question: who the reader is arrives already resolved, twice
-		// — the spaces that own datasets they may see, and the spaces a grant names.
-		if strings.Contains(clause, "group_members") {
-			t.Errorf("the clause looks up membership itself: %s", clause)
+		if strings.Contains(clause, "group_members") || strings.Contains(clause, "d.group_id") || strings.Contains(clause, "d.created_by") {
+			t.Errorf("the clause must depend on explicit grants: %s", clause)
 		}
-		if len(args) != 4 {
-			t.Fatalf("args = %v", args)
-		}
-		if args[0] != "user-1" || args[2] != "user-1" {
-			t.Errorf("args = %v, want the reader bound as a person twice", args)
-		}
-		for _, index := range []int{1, 3} {
-			if _, ok := args[index].(string); !ok {
-				t.Errorf("arg %d = %v, want the visible groups as an array literal", index, args[index])
-			}
+		if len(args) != 2 || args[0] != "user-1" || args[1] != "{team-a}" {
+			t.Fatalf("want the reader and visible groups, got %v", args)
 		}
 	})
 
@@ -352,7 +328,7 @@ func TestDatasetListWhere(t *testing.T) {
 		if got := strings.Count(clause, "?"); got != len(args) {
 			t.Fatalf("%d placeholders, %d arguments: %s", got, len(args), clause)
 		}
-		if len(args) != 8 {
+		if len(args) != 6 {
 			t.Fatalf("args = %v", args)
 		}
 		if args[0] != "%shop%" || args[3] != "source-1" || args[4] != "user-1" {

@@ -16,10 +16,10 @@ vi.mock('@console/components/sql/SQLWorkbench', () => ({
 }))
 const column = (name: string): DatasetColumn => ({ name, labels: { en: name }, description: { en: `${name} description` }, dataType: 'number', nativeType: 'numeric', expression: '', dimension: true, filterable: true, aggregatable: true, temporal: false, format: {}, position: 0 })
 const dataset: Dataset = {
-  id: 'orders', slug: 'orders', name: 'Orders', groupId: 'team', dataSourceId: 'source', dataSourceSlug: 'source', dataSourceName: 'Warehouse',
+  id: 'orders', slug: 'orders', name: 'Orders', dataSourceId: 'source', dataSourceSlug: 'source', dataSourceName: 'Warehouse',
   kind: 'physical', schema: 'public', table: 'orders', statement: '', description: 'Order facts', defaultLocale: 'en', enabled: true, restricted: false,
   version: 1, columnCount: 2, measureCount: 1, columns: [column('Amount'), column('Cost')], measures: [{ name: 'Revenue', expression: 'SUM(amount)', labels: {}, description: {}, position: 0 }], createdAt: '', updatedAt: '',
-  canQuery: true, provenance: { groupName: 'Team', owned: true },
+  canQuery: true,
 }
 const second = { ...dataset, id: 'customers', slug: 'customers', name: 'Customers' }
 

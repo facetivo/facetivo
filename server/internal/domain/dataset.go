@@ -34,24 +34,20 @@ type DatasetDomain struct {
 // columns is a time, which may be grouped by, which may be summed, what the numbers are called.
 // The connection it belongs to is where the rows are.
 type Dataset struct {
-	ID   string `json:"id"`
-	Slug string `json:"slug"`
-	// GroupID is context, not access: a thread working in that group is offered this dataset, and a
-	// dataset with no group is offered everywhere. Who may ask it is `restricted` and its grants.
-	GroupID      *string `json:"groupId"`
-	Name         string  `json:"name"`
-	DataSourceID string  `json:"dataSourceId"`
-	DomainID     string  `json:"domainId,omitempty"`
-	DomainName   string  `json:"domainName,omitempty"`
+	ID           string `json:"id"`
+	Slug         string `json:"slug"`
+	Name         string `json:"name"`
+	DataSourceID string `json:"dataSourceId"`
+	DomainID     string `json:"domainId,omitempty"`
+	DomainName   string `json:"domainName,omitempty"`
 	// CreatedBy is who made it, which is worth knowing and never decides access on its own.
 	CreatedBy string `json:"createdBy,omitempty"`
 	// GrantedToMe and GrantedToGroup say how this dataset reached the reader — granted to them as
 	// themselves, granted to a group they are in. Visibility, not ownership: the catalogue reads them
 	// as "mine" and "my group's", and a dataset can be both.
-	GrantedToMe    bool               `json:"grantedToMe,omitempty"`
-	GrantedToGroup bool               `json:"grantedToGroup,omitempty"`
-	CanQuery       bool               `json:"canQuery"`
-	Provenance     *DatasetProvenance `json:"provenance,omitempty"`
+	GrantedToMe    bool `json:"grantedToMe,omitempty"`
+	GrantedToGroup bool `json:"grantedToGroup,omitempty"`
+	CanQuery       bool `json:"canQuery"`
 	// SourceEngine is the physical engine behind the connection, carried because a question is
 	// written in that engine's dialect: which functions exist, and what a percentile costs, are its
 	// answers rather than the platform's.
@@ -107,11 +103,6 @@ type Dataset struct {
 
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
-}
-
-type DatasetProvenance struct {
-	GroupName string `json:"groupName,omitempty"`
-	Owned     bool   `json:"owned"`
 }
 
 // DatasetColumn is one column's meaning.

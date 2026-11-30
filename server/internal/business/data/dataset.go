@@ -19,7 +19,7 @@ import (
 var ErrDatasetSlugTaken = errors.New("dataset slug already in use")
 
 const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_name, d.table_name,
-	COALESCE(d.created_by::text, ''), COALESCE(d.group_id::text, ''),
+	COALESCE(d.created_by::text, ''),
 	d.statement, d.description, d.default_locale, d.enabled, d.restricted, d.version,
 	d.query_timeout_seconds, d.answer_ttl_s, d.refresh_seconds,
 	d.created_at, d.updated_at,
@@ -44,7 +44,7 @@ const datasetContentColumns = datasetColumns + `, d.content` + datasetDomainColu
 //
 // The connection's slug is coalesced for the same reason `datasetColumns` coalesces it: a table
 // dataset has no connection, and the column is NULL rather than empty.
-func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string, visibleGroups []string) ([]domain.DatasetSummary, error) {
+func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string) ([]domain.DatasetSummary, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT d.slug, d.name, d.description, d.kind, COALESCE(s.slug, ''),
 			(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
@@ -56,8 +56,6 @@ func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string, v
 		WHERE d.enabled
 		  AND (
 			NOT d.restricted
-			OR d.created_by = $1
-			OR d.group_id = ANY($3::uuid[])
 			OR EXISTS (
 				SELECT 1 FROM dataset_grants g
 				WHERE g.dataset_id = d.id
@@ -66,7 +64,7 @@ func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string, v
 				        AND g.principal_id = NULLIF($2, '')::uuid))
 			)
 		)
-		ORDER BY lower(d.name), d.slug`, actorID, groupID, platformdb.UUIDArray(visibleGroups))
+		ORDER BY lower(d.name), d.slug`, actorID, groupID)
 	if err != nil {
 		return nil, fmt.Errorf("list reachable datasets: %w", err)
 	}
@@ -111,9 +109,7 @@ type DatasetListResult struct {
 // DatasetWrite is the whole desired state of one dataset, children included. The service resolves
 // every optional field first, so the store never has to guess what "absent" meant.
 type DatasetWrite struct {
-	DomainID string
-	// GroupID is the group whose conversations this dataset is offered in; empty means everywhere.
-	GroupID      string
+	DomainID     string
 	Slug         string
 	Name         string
 	DataSourceID string
@@ -182,27 +178,6 @@ func (r *Repo) DatasetReach(ctx context.Context, ids []string, actorID string,
 		}
 	}
 	return direct, viaGroup, rows.Err()
-}
-
-func (r *Repo) DatasetGroupNames(ctx context.Context, ids []string) (map[string]string, error) {
-	names := map[string]string{}
-	if len(ids) == 0 {
-		return names, nil
-	}
-	rows, err := r.db.QueryContext(ctx, `SELECT d.id::text, g.name FROM datasets d
-		JOIN groups g ON g.id = d.group_id WHERE d.id = ANY($1::uuid[])`, platformdb.UUIDArray(ids))
-	if err != nil {
-		return nil, fmt.Errorf("dataset origins: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, name string
-		if err := rows.Scan(&id, &name); err != nil {
-			return nil, err
-		}
-		names[id] = name
-	}
-	return names, rows.Err()
 }
 
 func (r *Repo) ListDatasets(ctx context.Context, p DatasetListParams) (DatasetListResult, error) {
@@ -283,25 +258,9 @@ func datasetListWhere(p DatasetListParams) (string, []any) {
 				grantArgs = []any{*p.Home}
 			}
 		}
-		where = append(where, `d.enabled AND (
-			NOT d.restricted OR d.created_by = ? OR d.group_id = ANY(?::uuid[])
+		where = append(where, `d.enabled AND (NOT d.restricted
 			OR EXISTS (SELECT 1 FROM dataset_grants g WHERE g.dataset_id = d.id AND `+grant+`))`)
-		args = append(args, visible, platformdb.UUIDArray(p.VisibleGroups))
 		args = append(args, grantArgs...)
-	}
-	if p.Home != nil {
-		grant := `(g.principal_type = 'user' AND g.principal_id = ?)`
-		principal := p.VisibleTo
-		context := `d.group_id IS NULL`
-		if *p.Home != "" {
-			context += ` OR d.group_id = ?::uuid`
-			args = append(args, *p.Home)
-			grant = `(g.principal_type = 'group' AND g.principal_id = ?::uuid)`
-			principal = *p.Home
-		}
-		where = append(where, `(`+context+` OR EXISTS (
-			SELECT 1 FROM dataset_grants g WHERE g.dataset_id = d.id AND `+grant+`))`)
-		args = append(args, principal)
 	}
 	if len(where) == 0 {
 		return "", args
@@ -461,15 +420,15 @@ func (r *Repo) CreateDataset(ctx context.Context, in DatasetWrite) (*domain.Data
 
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO datasets (id, slug, name, datasource_id, kind, schema_name, table_name,
-			statement, description, default_locale, enabled, restricted, created_by, group_id,
+			statement, description, default_locale, enabled, restricted, created_by,
 			query_timeout_seconds, answer_ttl_s, refresh_seconds, content,
 			version, created_at, updated_at, domain_id)
 		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, '')::uuid,
-			NULLIF($14, '')::uuid, $15, $16, $17, $18, 1, $19, $19, NULLIF($20, '')::uuid)`,
+			$14, $15, $16, $17, 1, $18, $18, NULLIF($19, '')::uuid)`,
 		id, strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
 		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
-		in.CreatedBy, in.GroupID, in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds,
+		in.CreatedBy, in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds,
 		rowsOf(in.Rows), now, in.DomainID); err != nil {
 		if platformdb.IsForeignKeyViolation(err) && in.DomainID != "" {
 			return nil, httpx.ValidationError(map[string]string{"domainId": "The dataset domain or its connection changed. Reload and select it again."})
@@ -512,16 +471,15 @@ func (r *Repo) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 			query_timeout_seconds = $12,
 			answer_ttl_s     = $13,
 			refresh_seconds     = $14,
-			group_id         = NULLIF($15, '')::uuid,
-			content      = $16,
+			content      = $15,
 			version      = version + 1,
-			updated_at   = $17,
-			domain_id = NULLIF($18, '')::uuid
-		WHERE id = $19 AND version = $20`,
+			updated_at   = $16,
+			domain_id = NULLIF($17, '')::uuid
+		WHERE id = $18 AND version = $19`,
 		strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
 		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
-		in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds, in.GroupID,
+		in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds,
 		rowsOf(in.Rows), time.Now().UTC(), in.DomainID, id, expectedVersion)
 	if err != nil {
 		if platformdb.IsForeignKeyViolation(err) && in.DomainID != "" {
@@ -750,13 +708,12 @@ func (r *Repo) datasetBySlug(ctx context.Context, slug string, content bool) (*d
 func scanDataset(row scanner) (*domain.Dataset, error) {
 	var item domain.Dataset
 	var timeout, ttl, refresh sql.NullInt64
-	var group string
 	var content []byte
 	// A table dataset keeps its own rows, so there is no connection: the column is NULL rather than
 	// an empty id, and reading it into a string would fail on the one kind that has none.
 	var datasource sql.NullString
 	err := row.Scan(&item.ID, &item.Slug, &item.Name, &datasource, &item.Kind,
-		&item.Schema, &item.Table, &item.CreatedBy, &group,
+		&item.Schema, &item.Table, &item.CreatedBy,
 		&item.Statement, &item.Description, &item.DefaultLocale,
 		&item.Enabled, &item.Restricted, &item.Version, &timeout, &ttl, &refresh,
 		&item.CreatedAt, &item.UpdatedAt,
@@ -767,9 +724,6 @@ func scanDataset(row scanner) (*domain.Dataset, error) {
 	}
 	if err != nil {
 		return nil, fmt.Errorf("scan dataset: %w", err)
-	}
-	if group != "" {
-		item.GroupID = &group
 	}
 	item.DataSourceID = datasource.String
 	if len(content) > 0 {

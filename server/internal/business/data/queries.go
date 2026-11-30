@@ -419,15 +419,6 @@ func personOf(actor *domain.User) principal {
 	return principal{kind: string(domain.PrincipalUser), id: actor.ID}
 }
 
-// ownerOf is the side a dataset belongs to: its group when it has one, otherwise the person who
-// made it. A connection's grant is checked against this side when a dataset is bound to it.
-func ownerOf(groupID, createdBy string) principal {
-	if groupID != "" {
-		return principal{kind: string(domain.PrincipalGroup), id: groupID}
-	}
-	return principal{kind: string(domain.PrincipalUser), id: createdBy}
-}
-
 // open resolves a connection for somebody asking through a dataset: switched on, and nothing else.
 //
 // Two axes decide who may read a row, and they are deliberately not the same list. Who may use a
@@ -437,8 +428,7 @@ func ownerOf(groupID, createdBy string) principal {
 // for both would mean the semantic layer could only be handed to people already trusted with the
 // whole connection, which is the one thing it exists to avoid.
 //
-// The connection is judged once, when the dataset is made or repointed: whether its owner may read
-// that connection at all. Reading the dataset never asks again — the dataset is the door.
+// Publishing checks the editor's connection access. Querying a published dataset checks its Access grants.
 func (s *SourceService) open(ctx context.Context, actor *domain.User,
 	slug string) (*domain.DataSource, *sql.DB, error) {
 	if actor == nil {

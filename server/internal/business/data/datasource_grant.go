@@ -72,9 +72,7 @@ func (r *Repo) ReplaceDatasourceGrants(ctx context.Context, datasourceID, grante
 	return nil
 }
 
-// CanQueryDatasourceFor answers the same question for a principal rather than a person: a group
-// holding the grant, or the person a dataset belongs to. A dataset is used by whoever was granted
-// it, so what has to hold the connection's grant is the side the dataset belongs to.
+// CanQueryDatasourceFor checks whether the given principal has a grant on the connection.
 func (r *Repo) CanQueryDatasourceFor(ctx context.Context, datasourceID, principalType,
 	principalID string) (bool, error) {
 	if principalID == "" {

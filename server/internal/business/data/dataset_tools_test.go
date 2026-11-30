@@ -605,14 +605,6 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 			rows.values = append(rows.values, []driver.Value{item.ID, direct, viaGroup})
 		}
 		return rows, nil
-	case strings.Contains(query, "JOIN groups g ON g.id = d.group_id"):
-		rows := &datasetGroupRows{count: 2}
-		for _, item := range state.items {
-			if item.GroupID != nil && strings.Contains(arg(0), item.ID) {
-				rows.values = append(rows.values, []driver.Value{item.ID, "Origin " + *item.GroupID})
-			}
-		}
-		return rows, nil
 	case strings.Contains(query, "SELECT COUNT(1) FROM datasets d") || strings.Contains(query, "LIMIT") && strings.Contains(query, "FROM datasets d LEFT JOIN datasources s"):
 		if state.catalogParams == nil {
 			return nil, errors.New("catalog query requires expected parameters")
@@ -714,16 +706,12 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 }
 
 func datasetCatalogRecord(item *domain.Dataset, content bool) *datasetGroupRows {
-	groupID := ""
-	if item.GroupID != nil {
-		groupID = *item.GroupID
-	}
 	rows := []byte("[]")
 	if content {
 		rows = rowsOf(item.Rows)
 	}
 	return datasetGroupRow(item.ID, item.Slug, item.Name, item.DataSourceID, string(item.Kind), item.Schema, item.Table,
-		item.CreatedBy, groupID, item.Statement, item.Description, item.DefaultLocale,
+		item.CreatedBy, item.Statement, item.Description, item.DefaultLocale,
 		item.Enabled, item.Restricted, item.Version, nil, nil, nil, time.Time{}, time.Time{},
 		"warehouse", "Warehouse", item.SourceEngine, item.SourceCatalog, int64(len(item.Columns)), int64(len(item.Measures)), rows, item.DomainID, item.DomainName)
 }

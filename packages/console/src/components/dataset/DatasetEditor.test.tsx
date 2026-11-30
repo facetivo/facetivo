@@ -14,7 +14,6 @@ const mocks = vi.hoisted(() => ({
     dataset: vi.fn(),
     listGroups: vi.fn(),
     listUsers: vi.fn(),
-    groupAccess: vi.fn(),
     datasetGrants: vi.fn(),
     createDataset: vi.fn(),
     updateDataset: vi.fn(),
@@ -55,7 +54,6 @@ beforeEach(() => {
   mocks.api.dataset.mockResolvedValue({ dataset })
   mocks.api.listGroups.mockImplementation(async ({ page = 1 }) => ({ items: [], total: 0, page, pageSize: 100 }))
   mocks.api.listUsers.mockImplementation(async ({ page = 1 }) => ({ items: [], total: 0, page, pageSize: 100 }))
-  mocks.api.groupAccess.mockResolvedValue({ group: { id: 'group-id', name: 'Group' } })
   mocks.api.datasetGrants.mockResolvedValue({ grants: [] })
   mocks.api.updateDataset.mockImplementation(async (_id, payload) => ({ dataset: { ...dataset, ...payload, version: 4 } }))
   mocks.api.createDataset.mockImplementation(async (payload) => ({ dataset: { ...dataset, ...payload, version: 1 } }))
@@ -203,7 +201,7 @@ describe('dataset editing permissions and saving', () => {
     expect(mocks.api.updateDataset).toHaveBeenCalledWith(dataset.id, expect.objectContaining({ expectedVersion: 1, name: 'New dataset' }))
   })
 
-  it('group and grant lists offer the next page instead of treating the first page as complete', async () => {
+  it('loads later pages of both people and groups in Access', async () => {
     const user = userEvent.setup()
     mocks.api.listGroups.mockImplementation(async ({ page = 1 }) => ({
       items: [{ id: `group-${page}`, name: `Group ${page}` }], total: 101, page, pageSize: 100,
@@ -213,16 +211,18 @@ describe('dataset editing permissions and saving', () => {
     }))
     mount()
     await waitFor(() => expect(screen.getByLabelText('datasets.name')).toHaveValue('Original'))
-    await user.click(await screen.findByRole('button', { name: 'common.loadMore' }))
-    await waitFor(() => expect(mocks.api.listGroups).toHaveBeenCalledWith(expect.objectContaining({ mine: '1', page: 2 })))
+    expect(screen.queryByLabelText('datasets.group')).toBeNull()
+    expect(mocks.api.listGroups).not.toHaveBeenCalled()
     await user.click(screen.getByRole('tab', { name: 'datasets.tabAccess' }))
     await user.click(screen.getByRole('switch', { name: 'datasets.access' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'datasets.addPerson' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: 'datasets.addPerson' }))
     await user.click(await screen.findByRole('button', { name: 'common.loadMore' }))
     await waitFor(() => expect(mocks.api.listUsers).toHaveBeenCalledWith({ page: 2, pageSize: 100 }))
+    await waitFor(() => expect(mocks.api.listGroups).toHaveBeenCalledWith({ page: 2, pageSize: 100 }))
     await user.click(screen.getByRole('combobox', { name: 'datasets.addPerson' }))
     expect(within(screen.getByRole('listbox')).getByRole('option', { name: 'User 2' })).toBeInTheDocument()
+    expect(within(screen.getByRole('listbox')).getByRole('option', { name: 'Group 2' })).toBeInTheDocument()
   })
 })
 

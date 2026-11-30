@@ -84,10 +84,6 @@ type DatasetInput struct {
 	DefaultLocale string `json:"defaultLocale"`
 	Enabled       *bool  `json:"enabled"`
 	Restricted    bool   `json:"restricted"`
-	// GroupID files the dataset in a group, which is what the catalogue reads it by and whose
-	// conversations are offered it. Empty means personal: its maker's, and offered everywhere they
-	// work. It is context rather than access — `restricted` and the grants decide who may ask.
-	GroupID *string `json:"groupId"`
 	// QueryTimeoutSeconds and AnswerTTLSeconds are this dataset's own bounds. Left out — or zero, which
 	// is what an emptied box sends — means the platform's default, and on an update it is also how
 	// an override is taken off.
@@ -148,10 +144,6 @@ func (s *DatasetService) List(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return result, err
 	}
-	names, err := s.repo.DatasetGroupNames(ctx, ids)
-	if err != nil {
-		return result, err
-	}
 	for index := range result.Items {
 		one := &result.Items[index]
 		one.GrantedToMe, one.GrantedToGroup = direct[one.ID], viaGroup[one.ID]
@@ -159,8 +151,7 @@ func (s *DatasetService) List(ctx context.Context, actor *domain.User,
 		if home != "" {
 			grant = viaGroup[one.ID]
 		}
-		one.CanQuery = datasetCanQuery(one, actor.ID, visible, grant)
-		one.Provenance = datasetProvenance(one, actor.ID, home, names[one.ID])
+		one.CanQuery = datasetCanQuery(one, grant)
 	}
 	return result, nil
 }
@@ -180,40 +171,21 @@ func (s *DatasetService) catalogScope(ctx context.Context, actor *domain.User, p
 			return p, err
 		}
 	}
-	visible, err := s.groups.VisibleTo(ctx, actor)
-	if err != nil {
-		return p, err
+	if p.Home == nil {
+		p.VisibleGroups, err = s.groups.VisibleTo(ctx, actor)
+		if err != nil {
+			return p, err
+		}
 	}
-	p.VisibleTo, p.VisibleGroups = "", visible
+	p.VisibleTo = ""
 	if !manages || p.Home != nil {
 		p.VisibleTo = actor.ID
 	}
 	return p, nil
 }
 
-func datasetCanQuery(item *domain.Dataset, actorID string, visible []string, grant bool) bool {
-	if !item.Enabled {
-		return false
-	}
-	if !item.Restricted || item.CreatedBy == actorID || grant {
-		return true
-	}
-	if item.GroupID != nil {
-		for _, id := range visible {
-			if *item.GroupID == id {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func datasetProvenance(item *domain.Dataset, actorID, home, groupName string) *domain.DatasetProvenance {
-	owned := home == "" && item.GroupID == nil && item.CreatedBy == actorID
-	if item.GroupID != nil {
-		owned = home != "" && *item.GroupID == home
-	}
-	return &domain.DatasetProvenance{GroupName: groupName, Owned: owned}
+func datasetCanQuery(item *domain.Dataset, grant bool) bool {
+	return item.Enabled && (!item.Restricted || grant)
 }
 
 func (s *DatasetService) Get(ctx context.Context, id string) (*domain.Dataset, error) {
@@ -226,15 +198,12 @@ func (s *DatasetService) Read(ctx context.Context, actor *domain.User, id, group
 	if err := s.requireQueryGroup(ctx, actor, groupID); err != nil {
 		return nil, err
 	}
-	manages, err := authorization.Allow(ctx, s.authz, actor, domain.PermDatasetsUpdate)
-	if err != nil {
-		return nil, err
-	}
-	if management && !manages {
-		return nil, httpx.ErrForbidden
-	}
 	var item *domain.Dataset
+	var err error
 	if management {
+		if err := authorization.Require(ctx, s.authz, actor, domain.PermDatasetsUpdate); err != nil {
+			return nil, err
+		}
 		item, err = s.repo.GetDataset(ctx, id)
 	} else {
 		item, err = s.repo.GetDatasetMetadata(ctx, id)
@@ -242,32 +211,23 @@ func (s *DatasetService) Read(ctx context.Context, actor *domain.User, id, group
 	if err != nil {
 		return nil, translateDataset(err)
 	}
-	visible, err := s.groups.VisibleTo(ctx, actor)
+	var groups []string
+	if groupID != "" {
+		groups = []string{groupID}
+	}
+	direct, viaGroup, err := s.repo.DatasetReach(ctx, []string{id}, actor.ID, groups)
 	if err != nil {
 		return nil, err
-	}
-	direct, viaGroup, err := s.repo.DatasetReach(ctx, []string{id}, actor.ID, visible)
-	if err != nil {
-		return nil, err
-	}
-	if !manages && !datasetCanQuery(item, actor.ID, visible, direct[id] || viaGroup[id]) {
-		return nil, httpx.ErrForbidden
 	}
 	grant := direct[id]
 	if groupID != "" {
-		_, current, err := s.repo.DatasetReach(ctx, []string{id}, actor.ID, []string{groupID})
-		if err != nil {
-			return nil, err
-		}
-		grant, viaGroup = current[id], current
+		grant = viaGroup[id]
 	}
 	item.GrantedToMe, item.GrantedToGroup = direct[id], viaGroup[id]
-	item.CanQuery = datasetCanQuery(item, actor.ID, visible, grant)
-	names, err := s.repo.DatasetGroupNames(ctx, []string{id})
-	if err != nil {
-		return nil, err
+	item.CanQuery = datasetCanQuery(item, grant)
+	if !management && !item.CanQuery {
+		return nil, httpx.ErrForbidden
 	}
-	item.Provenance = datasetProvenance(item, actor.ID, groupID, names[id])
 	return item, nil
 }
 
@@ -276,7 +236,6 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 	if actor == nil {
 		return nil, httpx.ErrForbidden
 	}
-	// Column, measure and source declarations govern access; workbench origin does not bypass capabilities.
 	if err := authorization.Require(ctx, s.authz, actor, domain.PermDatasetsCreate); err != nil {
 		return nil, err
 	}
@@ -290,20 +249,8 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return nil, err
 	}
-	// Where it was made decides what it will ever be — the console describes a dataset for the
-	// platform, which can be granted on later; the workbench builds one for its maker, which is
-	// theirs alone. It used to be derived from whether the caller happens to hold the platform's
-	// capability, so an owner describing a dataset in the workbench got a platform dataset, and the
-	// catalogue could not tell where anything was made.
 	write.CreatedBy = actor.ID
-	if err := authorization.Require(ctx, s.authz, actor, domain.PermDatasetsCreate); err != nil {
-		return nil, err
-	}
-	// This is the one moment the connection's grant list is consulted: binding a dataset to a
-	// connection is a decision about who may read it, and the side that has to hold the grant is
-	// the dataset's owner — its group, or the person it belongs to. Afterwards the dataset is the
-	// door: readers of it are not asked about the connection again.
-	if err := s.bindConnection(ctx, write.DataSourceID, actor.ID, write.GroupID); err != nil {
+	if err := s.bindConnection(ctx, write.DataSourceID, actor); err != nil {
 		return nil, err
 	}
 	item, err := s.repo.CreateDataset(ctx, write)
@@ -313,7 +260,6 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 	recordAudit(ctx, s.repo, actor, domain.AuditDataset, item.ID, item.Slug, domain.AuditCreate,
 		diff(
 			fieldChange{"slug", "", item.Slug},
-			fieldChange{"groupId", "", item.GroupID},
 			fieldChange{"domainId", "", item.DomainID},
 			fieldChange{"restricted", false, item.Restricted},
 			fieldChange{"queryTimeoutSeconds", nil, item.QueryTimeoutSeconds},
@@ -343,11 +289,7 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 	if err != nil {
 		return nil, err
 	}
-	write.CreatedBy = existing.CreatedBy
-	// Moving a dataset to another connection is a new binding, and is checked like the first one:
-	// against its owner, which is the group it belongs to or the person it was made by — never
-	// whoever happens to be holding the pen.
-	if err := s.bindConnection(ctx, write.DataSourceID, existing.CreatedBy, write.GroupID); err != nil {
+	if err := s.bindConnection(ctx, write.DataSourceID, actor); err != nil {
 		return nil, err
 	}
 	item, err := s.repo.UpdateDataset(ctx, id, write, in.ExpectedVersion)
@@ -368,7 +310,6 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 			fieldChange{"description", existing.Description, item.Description},
 			fieldChange{"enabled", existing.Enabled, item.Enabled},
 			fieldChange{"restricted", existing.Restricted, item.Restricted},
-			fieldChange{"groupId", existing.GroupID, item.GroupID},
 			fieldChange{"domainId", existing.DomainID, item.DomainID},
 			fieldChange{"rows", rowsSummary(existing.Rows), rowsSummary(item.Rows)},
 			fieldChange{"queryTimeoutSeconds", existing.QueryTimeoutSeconds, item.QueryTimeoutSeconds},
@@ -383,18 +324,12 @@ func (s *DatasetService) Delete(ctx context.Context, actor *domain.User, id stri
 	if actor == nil {
 		return httpx.ErrForbidden
 	}
+	if err := authorization.Require(ctx, s.authz, actor, domain.PermDatasetsDelete); err != nil {
+		return err
+	}
 	existing, err := s.repo.GetDataset(ctx, id)
 	if err != nil {
 		return translateDataset(err)
-	}
-	owns, err := s.ownsDataset(ctx, existing, actor)
-	if err != nil {
-		return err
-	}
-	if !owns {
-		if err := authorization.Require(ctx, s.authz, actor, domain.PermDatasetsDelete); err != nil {
-			return err
-		}
 	}
 	if err := s.repo.DeleteDataset(ctx, id, expectedVersion); err != nil {
 		return translateDataset(err)
@@ -588,11 +523,10 @@ func (s *DatasetService) Preview(ctx context.Context, actor *domain.User,
 // door, and the list of what is behind it is not a way of opening it.
 func (s *DatasetService) Reachable(ctx context.Context,
 	actor *domain.User, groupID string) ([]domain.DatasetSummary, error) {
-	visible, err := s.groups.VisibleTo(ctx, actor)
-	if err != nil {
-		return nil, err
+	if actor == nil {
+		return nil, httpx.ErrForbidden
 	}
-	return s.repo.ReachableDatasets(ctx, actor.ID, groupID, visible)
+	return s.repo.ReachableDatasets(ctx, actor.ID, groupID)
 }
 
 // Describe reads one dataset as a question author needs it: the meaning of its columns and the
@@ -612,7 +546,7 @@ func (s *DatasetService) Describe(ctx context.Context, actor *domain.User,
 	return &metadata, nil
 }
 
-// Grants is who may query one dataset, on top of who may reach its connection.
+// Grants is the explicit Access list for one dataset.
 func (s *DatasetService) Grants(ctx context.Context, actor *domain.User,
 	id string) ([]domain.DatasourceGrant, error) {
 	if err := authorization.Require(ctx, s.authz, actor, domain.PermDatasetsUpdate); err != nil {
@@ -682,14 +616,8 @@ func (s *DatasetService) SetGrants(ctx context.Context, actor *domain.User, id s
 	return after, nil
 }
 
-// bindConnection decides whether a dataset may live on a connection: the dataset's owner has to be
-// able to read that connection, because from then on the dataset is what stands in for it.
-//
-// The owner and not the editor: a group's dataset carries the group's grant, and a person who
-// happens to have a grant of their own does not lend it to the group by editing the dataset. That
-// is the difference between a dataset that reflects who it belongs to and one that quietly widens
-// as people pass through.
-func (s *DatasetService) bindConnection(ctx context.Context, datasourceID, createdBy, groupID string) error {
+// Publishing a declaration on a restricted connection requires a connection grant for its editor.
+func (s *DatasetService) bindConnection(ctx context.Context, datasourceID string, actor *domain.User) error {
 	// A table dataset keeps its rows here, so there is no connection to hold a grant for.
 	if strings.TrimSpace(datasourceID) == "" {
 		return nil
@@ -701,8 +629,7 @@ func (s *DatasetService) bindConnection(ctx context.Context, datasourceID, creat
 	if !source.Restricted {
 		return nil
 	}
-	owner := ownerOf(groupID, createdBy)
-	allowed, err := s.repo.CanQueryDatasourceFor(ctx, source.ID, owner.kind, owner.id)
+	allowed, err := s.repo.CanQueryDatasourceFor(ctx, source.ID, string(domain.PrincipalUser), actor.ID)
 	if err != nil {
 		return err
 	}
@@ -710,39 +637,12 @@ func (s *DatasetService) bindConnection(ctx context.Context, datasourceID, creat
 		return nil
 	}
 	return httpx.ValidationError(map[string]string{
-		"dataSourceId": fmt.Sprintf("this dataset belongs to a side that may not read data source "+
-			"%q, so it cannot be built on it", source.Slug),
+		"dataSourceId": fmt.Sprintf("You need access to data source %q to publish a dataset on it.", source.Slug),
 	})
-}
-
-// ownsDataset grants deletion, not declaration edits: the maker, or a member of the space it was
-// made in.
-func (s *DatasetService) ownsDataset(ctx context.Context, item *domain.Dataset,
-	actor *domain.User) (bool, error) {
-	if item == nil || actor == nil {
-		return false, nil
-	}
-	if item.CreatedBy == actor.ID {
-		return true, nil
-	}
-	// A dataset made for a group belongs to that group, so its members look after it too.
-	if item.GroupID == nil {
-		return false, nil
-	}
-	return s.groups.IsMember(ctx, *item.GroupID, actor.ID)
 }
 
 // noZero turns a cleared box into no override: zero is not a wall clock and not a lifetime, it is the
 // absence of one, and a row that stored it would be a row that refused to run or never reused.
-// groupOf is the group a write names, as the store wants it: empty rather than nil for "personal".
-// An empty string would be read as an id, and the column would refuse it as a malformed uuid.
-func groupOf(value *string) string {
-	if value == nil {
-		return ""
-	}
-	return strings.TrimSpace(*value)
-}
-
 func noZero(value *int) *int {
 	if value == nil || *value == 0 {
 		return nil
@@ -815,7 +715,6 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 		Enabled:      in.Enabled == nil || *in.Enabled,
 		Restricted:   in.Restricted,
 
-		GroupID:             groupOf(in.GroupID),
 		QueryTimeoutSeconds: noZero(in.QueryTimeoutSeconds),
 		AnswerTTLSeconds:    noZero(in.AnswerTTLSeconds),
 		RefreshSeconds:      noZero(in.RefreshSeconds),
