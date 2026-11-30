@@ -206,7 +206,7 @@ F11 是本方案唯一需要查询侧配合的能力：它不要求数据预计�
   "bins": 10,
   "compare": [
     { "metric": "spend", "kind": "yoy", "timeField": "period", "grain": "day", "good": "neutral" },
-    { "metric": "spend", "kind": "mom", "timeField": "period", "grain": "day", "good": "neutral" }
+    { "metric": "spend", "kind": "previous", "timeField": "period", "grain": "day", "good": "neutral" }
   ]
 }
 ```
@@ -616,7 +616,7 @@ F11 是本方案唯一需要查询侧配合的能力：它不要求数据预计�
 ```json
 "compare": [
   { "metric": "spend", "kind": "yoy", "timeField": "period", "grain": "day", "good": "neutral" },
-  { "metric": "spend", "kind": "mom", "timeField": "period", "grain": "day", "good": "neutral" }
+  { "metric": "spend", "kind": "previous", "timeField": "period", "grain": "day", "good": "neutral" }
 ]
 ```
 

@@ -67,27 +67,27 @@ func TestAMovingWindowIsReadFromNow(t *testing.T) {
 
 func TestPeriodOnPeriodIsTheSpanRightBefore(t *testing.T) {
 	week := span{from: day("2026-11-07"), to: day("2026-11-14"), dateOnly: true}
-	earlier, _ := previousSpan(week, compareMoM, "day", false)
+	earlier, _ := previousSpan(week, comparePrevious, "day", false)
 	if earlier.period() != (comparePeriod{From: "2026-10-31", To: "2026-11-07"}) {
 		t.Fatalf("a week was compared with %+v", earlier.period())
 	}
 
 	// A calendar month is compared with the calendar month before it, not with the 30 days before.
 	month := span{from: day("2026-03-01"), to: day("2026-04-01"), dateOnly: true}
-	earlier, _ = previousSpan(month, compareMoM, "day", false)
+	earlier, _ = previousSpan(month, comparePrevious, "day", false)
 	if earlier.period() != (comparePeriod{From: "2026-02-01", To: "2026-03-01"}) {
 		t.Fatalf("March was compared with %+v", earlier.period())
 	}
 
 	// Grouped by day, each day is compared with the day before it: the period moves one bucket.
-	earlier, back := previousSpan(week, compareMoM, "day", true)
+	earlier, back := previousSpan(week, comparePrevious, "day", true)
 	if earlier.period() != (comparePeriod{From: "2026-11-06", To: "2026-11-13"}) {
 		t.Fatalf("a daily series was compared with %+v", earlier.period())
 	}
 	if !back(day("2026-11-10")).Equal(day("2026-11-09")) {
 		t.Fatal("a day was not lined up with the day before")
 	}
-	earlier, _ = previousSpan(month, compareMoM, "month", true)
+	earlier, _ = previousSpan(month, comparePrevious, "month", true)
 	if earlier.period().From != "2026-02-01" {
 		t.Fatalf("a monthly series moved by %+v", earlier.period())
 	}

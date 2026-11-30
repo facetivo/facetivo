@@ -1768,7 +1768,7 @@ export const en = {
   'dashboards.addCondition': 'Add a condition',
   'dashboards.conditionValue': 'Value',
   'dashboards.compareYoY': 'Same period last year',
-  'dashboards.compareMoM': 'Previous period',
+  'dashboards.comparePrevious': 'Previous period',
   'dashboards.totalsSum': 'Total',
   'dashboards.totalsAvg': 'Average',
   'dashboards.totalsCount': 'Count',

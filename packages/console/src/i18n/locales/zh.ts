@@ -1736,7 +1736,7 @@ export const zh: Record<MessageKey, string> = {
   'dashboards.addCondition': '添加条件',
   'dashboards.conditionValue': '值',
   'dashboards.compareYoY': '同比',
-  'dashboards.compareMoM': '环比',
+  'dashboards.comparePrevious': '环比',
   'dashboards.totalsSum': '合计',
   'dashboards.totalsAvg': '平均',
   'dashboards.totalsCount': '计数',

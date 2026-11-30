@@ -21,7 +21,7 @@ type Sort = { column: number; descending: boolean } | null
 
 export const KIND_TEXT: Record<Change['kind'], MessageKey> = {
   yoy: 'dashboards.compareYoY',
-  mom: 'dashboards.compareMoM',
+  previous: 'dashboards.comparePrevious',
 }
 
 export const TOTALS_TEXT: Record<'sum' | 'avg' | 'count', MessageKey> = {

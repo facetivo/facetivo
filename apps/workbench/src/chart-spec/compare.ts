@@ -7,7 +7,7 @@
 import type { CompareGood, PanelCompare, PanelCompareAnswer } from '@console/types'
 import type { PanelFormat } from './spec'
 
-export type CompareKind = 'yoy' | 'mom'
+export type CompareKind = 'yoy' | 'previous'
 
 /** One comparison of one number. `ratio` is null when there is nothing honest to compute. */
 export interface Change {

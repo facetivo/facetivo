@@ -21,8 +21,8 @@ import (
 
 // Compare kinds a panel may ask for.
 const (
-	compareYoY = "yoy"
-	compareMoM = "mom"
+	compareYoY      = "yoy"
+	comparePrevious = "previous"
 )
 
 // compareSpec is what a panel says about its comparison.
@@ -472,7 +472,7 @@ func (s *Service) ComparePanel(ctx context.Context, actor *domain.User, body pan
 	}
 	kinds := make([]string, 0, 2)
 	for _, kind := range body.Compare.Kinds {
-		if kind == compareYoY || kind == compareMoM {
+		if kind == compareYoY || kind == comparePrevious {
 			kinds = append(kinds, kind)
 		}
 	}

@@ -1376,7 +1376,7 @@ export interface PanelCompare {
   timeField: string
   /** The size of one bucket, for a statement grouped by its time column. */
   grain?: string
-  kinds: ('yoy' | 'mom')[]
+  kinds: ('yoy' | 'previous')[]
   metrics: { key: string; good: CompareGood }[]
 }
 

@@ -139,9 +139,9 @@ export function runDisplayTests(): number {
   test('a comparison reads the earlier row lined up with each current row', () => {
     const answer: PanelCompareAnswer = {
       current: { columns: ['region', 'spend'], rows: [['east', 120], ['west', 80]], rowCount: 2, truncated: false, elapsedMs: 1 },
-      previous: { yoy: [['east', 100], null], mom: [['east', 150], ['west', 80]] },
+      previous: { yoy: [['east', 100], null], previous: [['east', 150], ['west', 80]] },
     }
-    const compare = { timeField: 'd', kinds: ['yoy', 'mom'] as ('yoy' | 'mom')[], metrics: [{ key: 'spend', good: 'up' as const }] }
+    const compare = { timeField: 'd', kinds: ['yoy', 'previous'] as ('yoy' | 'previous')[], metrics: [{ key: 'spend', good: 'up' as const }] }
     const east = changesAt(answer, compare, 0, 1)
     check(east[0].ratio === 0.2 && east[0].direction === 'up' && east[0].tone === 'good', 'east year on year')
     check(east[1].ratio === -0.2 && east[1].tone === 'bad', 'east period on period')
@@ -152,9 +152,9 @@ export function runDisplayTests(): number {
   test('a rate compares in percentage points', () => {
     const answer: PanelCompareAnswer = {
       current: { columns: ['margin'], rows: [[0.22]], rowCount: 1, truncated: false, elapsedMs: 1 },
-      previous: { mom: [[0.2]] },
+      previous: { previous: [[0.2]] },
     }
-    const compare = { timeField: 'd', kinds: ['mom'] as ('yoy' | 'mom')[], metrics: [{ key: 'margin', good: 'up' as const }] }
+    const compare = { timeField: 'd', kinds: ['previous'] as ('yoy' | 'previous')[], metrics: [{ key: 'margin', good: 'up' as const }] }
     const scale = pointsScale({ unit: 'percent', percentScale: 'ratio' })
     check(scale === 100 && pointsScale({ unit: 'percent' }) === 1 && pointsScale({ unit: 'currency' }) === null, 'scale')
     const [one] = changesAt(answer, compare, 0, 0, scale)
@@ -178,7 +178,7 @@ export function runDisplayTests(): number {
         ],
         group: [1, 2],
       },
-      viz: { compare: { timeField: 'ordered_at', kinds: ['mom'], metrics: [{ key: 'sum_amount', good: 'up' }] } },
+      viz: { compare: { timeField: 'ordered_at', kinds: ['previous'], metrics: [{ key: 'sum_amount', good: 'up' }] } },
     })
     check(request.timeKey === 'ordered_at_week' && request.grain === 'week', `time ${JSON.stringify(request)}`)
     check(request.keys?.join() === 'region', 'keys')
@@ -234,7 +234,7 @@ export function runDisplayTests(): number {
       reference: [{ kind: 'avg' as const }],
       totals: { fn: 'sum' as const },
       bins: 12,
-      compare: { timeField: 'd', kinds: ['mom' as const], metrics: [{ key: 'x', good: 'up' as const }] },
+      compare: { timeField: 'd', kinds: ['previous' as const], metrics: [{ key: 'x', good: 'up' as const }] },
     }
     const pie = displayFor('pie', display)
     check(!pie.style && !pie.reference && !pie.totals && !pie.bins && !pie.compare, 'a pie carried a table')

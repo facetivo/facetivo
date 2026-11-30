@@ -521,7 +521,7 @@ export function CompareSection({
     if (!merged.timeField) merged.timeField = times[0]?.value ?? ''
     onChange(merged.kinds.length > 0 ? merged : merged.timeField ? { ...merged, kinds: [] } : undefined)
   }
-  const toggleKind = (kind: 'yoy' | 'mom', on: boolean) =>
+  const toggleKind = (kind: 'yoy' | 'previous', on: boolean) =>
     write({ kinds: on ? [...kinds.filter((one) => one !== kind), kind].sort().reverse() as PanelCompare['kinds'] : kinds.filter((one) => one !== kind) })
   const goodOf = (key: string): CompareGood | 'off' => {
     if (!compare) return 'up'
@@ -576,8 +576,8 @@ export function CompareSection({
         <Row name={t('dashboards.compareYoY')}>
           <Switch on={kinds.includes('yoy')} onChange={(on) => !disabled && toggleKind('yoy', on)} label={t('dashboards.compareYoY')} />
         </Row>
-        <Row name={t('dashboards.compareMoM')}>
-          <Switch on={kinds.includes('mom')} onChange={(on) => !disabled && toggleKind('mom', on)} label={t('dashboards.compareMoM')} />
+        <Row name={t('dashboards.comparePrevious')}>
+          <Switch on={kinds.includes('previous')} onChange={(on) => !disabled && toggleKind('previous', on)} label={t('dashboards.comparePrevious')} />
         </Row>
         {kinds.length > 0
           ? metrics.map((one) => (

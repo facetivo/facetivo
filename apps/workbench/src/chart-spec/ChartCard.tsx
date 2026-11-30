@@ -628,7 +628,7 @@ function Body({
   // the chart.
   // The two words a tooltip names a comparison with: the canvas is outside the page's own text.
   const words = useMemo(
-    () => ({ yoy: t('dashboards.compareYoY'), mom: t('dashboards.compareMoM') }),
+    () => ({ yoy: t('dashboards.compareYoY'), previous: t('dashboards.comparePrevious') }),
     [t],
   )
   const read_ = useMemo(
@@ -774,7 +774,7 @@ function read(
   headers: string[],
   compare: PanelCompareAnswer | null = null,
   locale = 'en',
-  words: Record<Change['kind'], string> = { yoy: 'YoY', mom: 'PoP' },
+  words: Record<Change['kind'], string> = { yoy: 'YoY', previous: 'PoP' },
 ): Read {
   const viz = panel.viz
   const x = viz.x ?? ''
