@@ -1,17 +1,74 @@
-// One board, as one file: an image, a PDF or a self-contained HTML page. The page is drawn from its
-// own DOM, with the board's canvases painted over that layer.
+// One board, as one file: an image, a PDF or a self-contained HTML page.
+//
+// The board is not re-laid-out. Every visible piece — the filter bar, a section heading, a divider,
+// a card — is drawn on its own at its own size and placed where it sits on the page, so nothing can
+// drift: a chart is always painted inside the card it is in on screen.
 
 import { BOARD_HIDDEN, captureElement } from '../../chart-spec/capture'
 
+const PIECES = [
+  '.wb-dashboard-description',
+  '.wb-dashboard-flow > .field-hint',
+  '.wb-dashboard-filters',
+  '.wb-dashboard-drill',
+  '.wb-dashboard-empty',
+  '.wb-dashboard-section-head',
+  '.wb-dashboard-section-rule',
+  '.wb-dashboard-card',
+].join(',')
+
+const STRIP = ['data-editing', 'data-filter-config', 'data-active', 'data-drop', 'data-open', 'data-dragging']
+
 /** The board as a canvas, at twice the page's resolution where the board is small enough. */
-export function captureBoard(element: HTMLElement): Promise<HTMLCanvasElement | null> {
-  return captureElement(element, {
-    hidden: BOARD_HIDDEN,
-    hideCanvases: true,
-    paintCanvases: true,
-    clipCanvases: true,
-    stripAttributes: ['data-editing', 'data-filter-config', 'data-active', 'data-drop', 'data-open'],
-  })
+export async function captureBoard(element: HTMLElement): Promise<HTMLCanvasElement | null> {
+  const origin = element.getBoundingClientRect()
+  const found = [...element.querySelectorAll<HTMLElement>(PIECES)]
+  // A piece inside another piece is drawn by its parent; anything the export hides is skipped.
+  const pieces = found.filter(
+    (one) => !found.some((other) => other !== one && other.contains(one)) && !one.closest(BOARD_HIDDEN),
+  )
+  const width = Math.ceil(element.scrollWidth || origin.width)
+  // The picture ends where the content does, not where a tall window happens to end.
+  const bottom = pieces.reduce((low, one) => {
+    const rect = one.getBoundingClientRect()
+    return rect.height > 0 ? Math.max(low, rect.bottom - origin.top + element.scrollTop) : low
+  }, 0)
+  const height = Math.ceil(Math.min(element.scrollHeight || origin.height, bottom + 24))
+  if (width < 1 || height < 1) return null
+
+  const scale = Math.min(2, 16000 / width, 16000 / height)
+  const out = document.createElement('canvas')
+  out.width = Math.max(1, Math.round(width * scale))
+  out.height = Math.max(1, Math.round(height * scale))
+  const ctx = out.getContext('2d')
+  if (!ctx) return null
+  ctx.scale(scale, scale)
+  const page = getComputedStyle(element).backgroundColor
+  ctx.fillStyle = page === 'rgba(0, 0, 0, 0)' ? '#ffffff' : page
+  ctx.fillRect(0, 0, width, height)
+
+  for (const piece of pieces) {
+    const rect = piece.getBoundingClientRect()
+    if (rect.width < 1 || rect.height < 1) continue
+    const picture = await captureElement(piece, {
+      hidden: BOARD_HIDDEN,
+      hideCanvases: true,
+      paintCanvases: true,
+      clipCanvases: true,
+      stripAttributes: STRIP,
+      fitRect: true,
+      transparent: true,
+    })
+    if (!picture) continue
+    ctx.drawImage(
+      picture,
+      rect.left - origin.left + element.scrollLeft,
+      rect.top - origin.top + element.scrollTop,
+      rect.width,
+      rect.height,
+    )
+  }
+  return out
 }
 
 function download(blob: Blob, name: string): void {
