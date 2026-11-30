@@ -471,6 +471,8 @@ export function DashboardPage() {
           section: null as DashboardSection | null,
           panels: ungrouped,
           minY: Math.min(...ungrouped.map((panel) => panel.y)),
+          minX: Math.min(...ungrouped.map((panel) => panel.x)),
+          maxX: Math.max(...ungrouped.map((panel) => panel.x + panel.w - 1)),
         }]
       : []),
     ...boardSections.map((section) => {
@@ -480,6 +482,8 @@ export function DashboardPage() {
         section,
         panels,
         minY: section.y ?? (panels.length > 0 ? Math.min(...panels.map((panel) => panel.y)) : Number.POSITIVE_INFINITY),
+        minX: panels.length > 0 ? Math.min(...panels.map((panel) => panel.x)) : 0,
+        maxX: panels.length > 0 ? Math.max(...panels.map((panel) => panel.x + panel.w - 1)) : 11,
       }
     }),
   ].sort((left, right) => left.minY - right.minY || (left.section ? (right.section ? 0 : -1) : right.section ? 1 : 0))
@@ -1522,7 +1526,13 @@ export function DashboardPage() {
                   className="wb-dashboard-section"
                   data-collapsed={block.section.collapsed ? '' : undefined}
                 >
-                  <header className="wb-dashboard-section-head">
+                  <header
+                    className="wb-dashboard-section-head"
+                    style={{
+                      marginLeft: `${(block.minX / 12) * 100}%`,
+                      width: `${((block.maxX - block.minX + 1) / 12) * 100}%`,
+                    }}
+                  >
                     <button
                       type="button"
                       className="wb-dashboard-section-toggle"
