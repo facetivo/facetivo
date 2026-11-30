@@ -573,14 +573,13 @@ func (s *SourceService) executeFor(ctx context.Context, actor *domain.User, conv
 			return nil, httpx.NewError(422, "statement_refused", failure)
 		}
 		if errors.Is(runErr, context.DeadlineExceeded) {
-			// The wall clock ran out, which is not the engine refusing anything: a caller told
-			// "refused" would go looking for a typo, and a caller told nothing at all — which is
-			// what a bare 504 from a proxy amounts to — cannot tell a slow query from a broken one.
+			// The engine did not finish within the execution budget. The caller needs to know
+			// that the query can be narrowed or given more time.
 			wall := "its wall clock"
 			if limits.Timeout > 0 {
 				wall = limits.Timeout.String()
 			}
-			return nil, httpx.NewError(http.StatusGatewayTimeout, "query_timeout",
+			return nil, httpx.NewError(http.StatusFailedDependency, "query_timeout",
 				"this statement was still running after "+wall+
 					"; narrow the question, or give the dataset a longer query timeout")
 		}

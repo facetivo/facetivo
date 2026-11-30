@@ -98,7 +98,7 @@ func (s *DatasetService) answerLocked(ctx context.Context, key string, wait time
 	unlock, err := s.repo.LockAnswer(ctx, key, wait)
 	if err != nil {
 		if errors.Is(err, ErrAnswerBusy) {
-			return nil, httpx.NewError(http.StatusServiceUnavailable, "answer_busy", "another reader has been computing this answer for longer than the query timeout; the next attempt will read what they wrote")
+			return nil, httpx.NewError(http.StatusConflict, "answer_busy", "another reader has been computing this answer for longer than the query timeout; the next attempt will read what they wrote")
 		}
 		return nil, err
 	}

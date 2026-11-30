@@ -477,7 +477,7 @@ func (s *SQLRunService) executeAdmin(ctx context.Context, actor *domain.User, ru
 		return ctx.Err()
 	}
 	if timedOut {
-		return httpx.NewError(http.StatusGatewayTimeout, "query_timeout", err.Error())
+		return httpx.NewError(http.StatusFailedDependency, "query_timeout", err.Error())
 	}
 	if saveError != nil {
 		return saveError

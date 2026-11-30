@@ -424,7 +424,7 @@ func upstreamFailure(err error) error {
 	if provider.IsAuthFailure(err) {
 		return httpx.ValidationError(map[string]string{"apiKey": "The endpoint rejected this key."})
 	}
-	return httpx.NewError(http.StatusBadGateway, "upstream_error", err.Error())
+	return httpx.NewError(http.StatusFailedDependency, "upstream_error", err.Error())
 }
 
 // normalizeWindows drops empty and duplicate tiers and sorts them ascending, so
