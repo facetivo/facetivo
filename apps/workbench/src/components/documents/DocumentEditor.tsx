@@ -740,7 +740,7 @@ export default function DocumentEditor({
         >
           {format === 'html' ? <CodeIcon size={17} /> : <NotePenIcon size={17} />}
         </span>
-  
+
         {reading ? (
           <h1 className="wb-doc-read-title">{(unpublished ? draft?.title : published?.title) || t('docs.untitled')}</h1>
         ) : (
@@ -805,7 +805,7 @@ export default function DocumentEditor({
                   : showingDraft ? t('docs.draft') : ''}
         </span>
         </div>
-  
+
         <div className="wb-document-actions">
           <div className="wb-document-views" role="group" aria-label={t('docs.views')}>
             {reading ? <>
@@ -822,7 +822,7 @@ export default function DocumentEditor({
             {t('docs.reload')}
           </button>
         ) : null}
-  
+
         {/* Stepping out of the editor keeps the draft; it only stops being the thing in front of
             you. It is a way out rather than a way to throw work away, so it stands beside the way to
             throw work away and says something different: one keeps what you typed, the other
@@ -838,7 +838,7 @@ export default function DocumentEditor({
             {t('docs.quitEditing')}
           </button>
         )}
-  
+
         {!writable || reading ? null : (
           <button
             type="button"
@@ -850,7 +850,7 @@ export default function DocumentEditor({
             {t('docs.discardDraft')}
           </button>
         )}
-  
+
         {/* Into the editor, from the room that shows what was published. The way back is Exit editing,
             because leaving an editor is not the same act as entering one. A reader who cannot write
             has nowhere to be taken: the page opens in the reading room and that is the only room it
@@ -866,7 +866,7 @@ export default function DocumentEditor({
             {t('docs.modeEdit')}
           </button>
         ) : null}
-  
+
         {/* Publishing is the last thing in the row and the only filled button in it: it is the one
             action that changes the page everybody else reads, and the row ends where the hand does.
             An editor with no publish button in it would answer "can I publish this?" with silence;

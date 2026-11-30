@@ -373,7 +373,7 @@ export function RoleDialog({
                 ) : null}
               </>
             )}
-            
+
             {comboOpen && comboAnchor && memberSearch.trim()
               ? createPortal(
                   <div

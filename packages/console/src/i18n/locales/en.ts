@@ -1234,7 +1234,7 @@ export const en = {
   'datasets.allSources': 'All sources',
   'datasets.workbenchEmptyTitle': "No datasets yet",
   'datasets.workbenchEmptyDescription':
-    "An engineer's datasets appear here once they are shared with you.", 
+    "An engineer's datasets appear here once they are shared with you.",
   'datasets.columnsFromFile': 'Import a file on the Source tab, or add the columns here.',
   'datasets.readHint': "Read the columns first.",
   'datasets.addCalculated': "Add calculated column",

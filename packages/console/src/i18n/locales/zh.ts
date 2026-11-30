@@ -1211,7 +1211,7 @@ export const zh: Record<MessageKey, string> = {
   'datasets.dataSource': "数据源",
   'datasets.allSources': '全部数据源',
   'datasets.workbenchEmptyTitle': "还没有数据集",
-  'datasets.workbenchEmptyDescription': "数据工程师定义的数据集在授权给你之后会出现在这里。", 
+  'datasets.workbenchEmptyDescription': "数据工程师定义的数据集在授权给你之后会出现在这里。",
   'datasets.columnsFromFile': '在来源页导入文件，或者直接在这里加列。',
   'datasets.readHint': "先读取列。",
   'datasets.addCalculated': "添加计算列",
