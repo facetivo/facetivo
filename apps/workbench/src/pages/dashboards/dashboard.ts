@@ -550,8 +550,19 @@ export function repack(panels: DashboardPanel[], columns = GRID.columns): Dashbo
  * kept, heights decide the next row. This is what closes the hole a panel left when it moved into a
  * section, without asking the author to drag every card again.
  */
-export function packPanels(panels: DashboardPanel[], columns = GRID.columns): DashboardPanel[] {
+export function packPanels(
+  panels: DashboardPanel[],
+  columns = GRID.columns,
+  appendId?: string,
+): DashboardPanel[] {
   const ordered = [...panels].sort((a, b) => a.y - b.y || a.x - b.x)
+  // A panel being added to a block goes to the end of that block, not wherever its old board
+  // coordinates happen to sort. That is what puts a wide chart on a fresh row after the cards
+  // instead of wedging it between them.
+  if (appendId) {
+    const at = ordered.findIndex((panel) => panel.id === appendId)
+    if (at >= 0) ordered.push(ordered.splice(at, 1)[0])
+  }
   const placed = new Map<string, DashboardPanel>()
   let x = 0
   let y = 0
@@ -580,14 +591,21 @@ export function packBlocks(
   panels: DashboardPanel[],
   sections: { id: string }[] | undefined,
   columns = GRID.columns,
+  appendId?: string,
 ): DashboardPanel[] {
   const byID = new Map<string, DashboardPanel>()
-  const remember = (members: DashboardPanel[]) => {
-    for (const panel of packPanels(members, columns)) byID.set(panel.id, panel)
+  const append = panels.find((panel) => panel.id === appendId)
+  const remember = (members: DashboardPanel[], appendHere: boolean) => {
+    for (const panel of packPanels(members, columns, appendHere ? appendId : undefined)) {
+      byID.set(panel.id, panel)
+    }
   }
-  remember(panels.filter((panel) => !panel.section || !sections?.some((one) => one.id === panel.section)))
+  remember(
+    panels.filter((panel) => !panel.section || !sections?.some((one) => one.id === panel.section)),
+    !append?.section,
+  )
   for (const section of sections ?? []) {
-    remember(panels.filter((panel) => panel.section === section.id))
+    remember(panels.filter((panel) => panel.section === section.id), append?.section === section.id)
   }
   return panels.map((panel) => byID.get(panel.id) ?? panel)
 }

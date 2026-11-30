@@ -1538,6 +1538,7 @@ export const zh: Record<MessageKey, string> = {
   'dashboards.newSection': '新建分组',
   'dashboards.sectionName': '分组名称',
   'dashboards.renameSection': '重命名分组',
+  'dashboards.deleteSectionHint': '删除分组后，组内面板会回到未分组，不会被删除。',
   'dashboards.deleteSection': '删除分组',
   'dashboards.moveToSection': '移动到分组',
   'dashboards.ungrouped': '未分组',

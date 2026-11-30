@@ -366,7 +366,7 @@ export function DashboardPage() {
     const sections = firstInTarget
       ? (draft.sections ?? []).map((one) => (one.id === sectionId ? { ...one, y: panel.y } : one))
       : draft.sections
-    commit({ ...draft, sections, panels: packBlocks(panels, sections, GRID.columns) })
+    commit({ ...draft, sections, panels: packBlocks(panels, sections, GRID.columns, panel.id) })
   }
 
   // Copying a panel has two meanings, and the author picks one: a duplicate here, or a definition
@@ -829,6 +829,7 @@ export function DashboardPage() {
   })
   const [textSizeText, setTextSizeText] = useState('16')
   const [sectionEditing, setSectionEditing] = useState<DashboardSection | 'new' | null>(null)
+  const [sectionDeleting, setSectionDeleting] = useState<DashboardSection | null>(null)
   const [sectionTitle, setSectionTitle] = useState('')
   const [panelClipboard, setPanelClipboard] = useState<DashboardPanel | null>(readPanelClipboard)
   const [panelNote, setPanelNote] = useState('')
@@ -1557,7 +1558,7 @@ export function DashboardPage() {
                           className="wb-dashboard-card-act"
                           aria-label={t('dashboards.deleteSection')}
                           title={t('dashboards.deleteSection')}
-                          onClick={() => deleteSection(block.section as DashboardSection)}
+                          onClick={() => setSectionDeleting(block.section as DashboardSection)}
                         >
                           <TrashIcon size={13} />
                         </button>
@@ -1626,6 +1627,29 @@ export function DashboardPage() {
           <Button onClick={() => blocker.state === 'blocked' && blocker.reset()}>{t('dashboards.keepEditing')}</Button>
           <Button variant="primary" onClick={() => blocker.state === 'blocked' && blocker.proceed()}>{t('dashboards.leaveDraft')}</Button>
         </>}><span /></Modal>
+      <Modal
+        open={sectionDeleting !== null}
+        onClose={() => setSectionDeleting(null)}
+        title={t('dashboards.deleteSection')}
+        description={sectionDeleting?.title}
+        size="sm"
+        footer={
+          <>
+            <Button onClick={() => setSectionDeleting(null)}>{t('common.cancel')}</Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                if (sectionDeleting) deleteSection(sectionDeleting)
+                setSectionDeleting(null)
+              }}
+            >
+              {t('common.delete')}
+            </Button>
+          </>
+        }
+      >
+        <p className="field-hint">{t('dashboards.deleteSectionHint')}</p>
+      </Modal>
       <Modal
         open={sectionEditing !== null}
         onClose={() => setSectionEditing(null)}

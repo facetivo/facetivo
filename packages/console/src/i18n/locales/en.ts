@@ -1566,6 +1566,7 @@ export const en = {
   'dashboards.newSection': 'New section',
   'dashboards.sectionName': 'Section name',
   'dashboards.renameSection': 'Rename section',
+  'dashboards.deleteSectionHint': 'Deleting a section returns its panels to ungrouped; the panels are not deleted.',
   'dashboards.deleteSection': 'Delete section',
   'dashboards.moveToSection': 'Move to section',
   'dashboards.ungrouped': 'Ungrouped',
