@@ -10722,8 +10722,9 @@ body {
 }
 
 .wb-dashboard-section-title {
-  font-size: 0.875rem;
+  font-size: 1rem;
   font-weight: 600;
+  line-height: 1.4;
   color: rgb(var(--text-primary));
 }
 
