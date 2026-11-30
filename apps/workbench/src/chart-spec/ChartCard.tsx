@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { DownloadIcon } from '@console/components/icons'
 import { downloadCsv } from '../components/tools/csv'
 import { useQuery } from '@tanstack/react-query'
@@ -18,6 +18,7 @@ import { lookColumn, ruleFor, signLook } from './conditional'
 import { headerInk, tableHeadProps } from './header'
 import { changesAt, compareActive, comparedColumns, compareRequest, pointsScale, type Change } from './compare'
 import { CARD_HIDDEN, captureElement } from './capture'
+import { ConversationChartScope } from './ConversationChartScope'
 
 // The charting library arrives with the first chart and not before. A conversation is mostly
 // text, and a table and a single number are drawn by this app rather than by a library.
@@ -73,6 +74,8 @@ export default function ChartCard({
   // A card can be read on a public share, where there is no space to ask a warehouse of — and no
   // right to ask one. What such a page shows is what the fence carried with it.
   const space = useSpaceOrNull()
+  const conversationId = useContext(ConversationChartScope)
+  const conversationArg = conversationId ? [conversationId] as const : []
   const homeKey = space?.homeKey ?? ''
   const { t, locale, fieldText } = useI18n()
   // The statement is folded away by default: a picture is read at a glance, and the SQL is what
@@ -224,18 +227,19 @@ export default function ChartCard({
   const askLive = !inline && !panel.objectId && space !== null && Boolean(panel.sql || panel.dataset)
   const comparing = askLive && compareActive(panel.viz.compare)
   const live = useQuery({
-    queryKey: ['chart', homeKey, asked],
+    queryKey: ['chart', homeKey, asked, ...conversationArg],
     queryFn: async (): Promise<{ answer: DatasetAnswer; compare: PanelCompareAnswer | null }> => {
       const narrowed = filters && filters.length > 0 ? filters : undefined
       const domainId = panel.domainId || undefined
       const plain = async () =>
         validateAnswer(
           panel.sql
-            ? await api.askStatement(panel.sql, homeKey, domainId)
+            ? await api.askStatement(panel.sql, homeKey, domainId, ...conversationArg)
             : await api.askPanel(
                 { dataset: panel.dataset, question: panel.question, timezone: panel.timezone, domainId },
                 narrowed,
                 homeKey,
+                ...conversationArg,
               ),
         )
       if (comparing) {
@@ -249,6 +253,7 @@ export default function ChartCard({
             compareRequest(panel),
             narrowed,
             homeKey,
+            ...conversationArg,
           )
           return {
             answer: validateAnswer(compared.current),
@@ -266,11 +271,11 @@ export default function ChartCard({
       return { answer: await plain(), compare: null }
     },
     enabled: askLive && Boolean(panel.sql || panel.dataset),
-    staleTime: Infinity,
+    staleTime: conversationId ? 0 : Infinity,
     retry: false,
-    refetchOnWindowFocus: false,
-    refetchOnMount: false,
-    refetchOnReconnect: false,
+    refetchOnWindowFocus: Boolean(conversationId),
+    refetchOnMount: Boolean(conversationId),
+    refetchOnReconnect: Boolean(conversationId),
   })
   const refetch = live.refetch
   const refresh = useCallback(() => { if (askLive) void refetch() }, [askLive, refetch])
@@ -287,10 +292,11 @@ export default function ChartCard({
   const inlineAnswer = useMemo<DatasetAnswer | undefined>(() => inline && validRows(inline) ? {
     columns: inline.columns, rows: inline.rows, rowCount: inline.rows.length, truncated: false, elapsedMs: 0,
   } : undefined, [inline])
+  const accessDenied = live.error instanceof ApiError && (live.error.status === 403 || live.error.status === 404)
   const hasStored = Boolean(panel.objectId) && space !== null
   const unavailable = panel.viz.kind !== 'text' && !inline && !askLive && !hasStored
-  const drawn = inline ? inlineAnswer : askLive ? live.data?.answer : hasStored ? stored.data : undefined
-  const compared = askLive ? (live.data?.compare ?? null) : null
+  const drawn = inline ? inlineAnswer : askLive ? (accessDenied ? undefined : live.data?.answer) : hasStored ? stored.data : undefined
+  const compared = askLive && !accessDenied ? (live.data?.compare ?? null) : null
   // A query that was never enabled still reports itself as pending, so the panel that carried its
   // own rows is asked about neither: it is not waiting, and nothing failed.
   const reading = inline ? false : askLive ? live.isPending : hasStored && stored.isPending
@@ -306,10 +312,10 @@ export default function ChartCard({
   // the dashboard and the panel editor already made, whose cached answer this one shares.
   const datasetSlug = panel.dataset?.trim() ?? ''
   const shapeQuery = useQuery({
-    queryKey: ['dataset-shape', homeKey, datasetSlug],
-    queryFn: () => api.datasetShape(datasetSlug, { group: homeKey }),
+    queryKey: ['dataset-shape', homeKey, datasetSlug, ...conversationArg],
+    queryFn: () => api.datasetShape(datasetSlug, { group: homeKey }, ...conversationArg),
     enabled: Boolean(datasetSlug) && space !== null,
-    staleTime: Infinity,
+    staleTime: conversationId ? 0 : Infinity,
     retry: false,
   })
   const fieldLabels = useMemo(

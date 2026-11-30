@@ -30,6 +30,7 @@ import { ConversationThread } from './ConversationThread'
 import { QuestionPanel, questionDraftKey, type ModelChoice } from './ChatControls'
 import ChatComposer, { type StagedPreset } from '../../components/ChatComposer'
 import { useArtifactWorkspace } from './useArtifactWorkspace'
+import { ConversationChartScope } from '../../chart-spec/ConversationChartScope'
 import { convertProjectedMessage, projectConversation, submissionText } from './conversationProjection'
 import type { RichComposerHandle } from '../../components/RichComposer'
 import {
@@ -622,7 +623,8 @@ function ConversationPage({ scope, activeId, store, state }: {
             {activeId && !snapshot ? <div className="wb-blank">{state.error ? <div role="alert">{errorText(state.error)}
               <button type="button" onClick={store.reconnect}>{t('workbench.loadRetry')}</button></div> : <Spinner />}</div> : <>
               {!activeId ? <><h1 className="wb-landing-title">{t('workbench.new')}</h1><div className="wb-composer-band wb-chat-home-composer">{composer}</div></> : null}
-              {projected.length ? <ConversationThread messages={projected} tools={snapshot?.tools ?? []} pendingCallId={pending?.id} paused={state.connection !== 'connected'}
+              {projected.length ? <ConversationChartScope.Provider value={active?.id}>
+                <ConversationThread messages={projected} tools={snapshot?.tools ?? []} pendingCallId={pending?.id} paused={state.connection !== 'connected'}
                 onShare={(messageId) => {
                   // The row's share icon ticks the half it belongs to — an answer's icon picks the
                   // answer, not the question above it.
@@ -644,7 +646,7 @@ function ConversationPage({ scope, activeId, store, state }: {
                   runtime.thread.composer.setQuote({ messageId: message.id, text: message.content })
                   composerRef.current?.focus()
                 }} />
-                : null}
+              </ConversationChartScope.Provider> : null}
               {!inFlight && !state.busy && !state.submission && suggestions.length ? <div className="wb-starters">
                 <ThreadPrimitive.Suggestions>{() => <SuggestionPrimitive.Trigger send={false} clearComposer className="wb-starter"
                   onClick={() => composerRef.current?.focus()}><SuggestionPrimitive.Title /></SuggestionPrimitive.Trigger>}</ThreadPrimitive.Suggestions>

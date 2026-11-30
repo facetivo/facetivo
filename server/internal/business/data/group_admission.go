@@ -96,7 +96,7 @@ func addedAdmissionIDs(ids []string, existing []admissionChoice) []string {
 	return added
 }
 
-func checkAdmissionChoices(ctx context.Context, tx *sql.Tx, actorID, groupID string,
+func checkAdmissionChoices(ctx context.Context, tx rowReader, actorID, groupID string,
 	datasets, domains []string) error {
 	p := DatasetListParams{VisibleTo: actorID, Home: &groupID, IgnoreAdmission: true}
 	clause, args := datasetListWhere(p)

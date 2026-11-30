@@ -16,7 +16,8 @@ type Runtime struct {
 	ConversationID string
 	// GroupID is the scope this thread works in: a domain tool answers within it, so a run started
 	// in a group is not handed another group's pages or datasets. Empty is the person's own.
-	GroupID string
+	GroupID          string
+	DataScopeAgentID string
 	// Turn is the seq of the message this run is answering: the clock residency is measured against.
 	Turn int64
 	// Actor is who is running: a domain tool answers for itself — permissions, ownership — and that

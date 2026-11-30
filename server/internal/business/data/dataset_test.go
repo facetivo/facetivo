@@ -10,6 +10,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 )
 
 // A listing is narrowed three ways, and one of them is a permission: somebody who may not manage
@@ -46,6 +47,26 @@ func TestDatasetCatalogScopePredicates(t *testing.T) {
 	clause, _ := datasetListWhere(DatasetListParams{VisibleTo: "reader", VisibleGroups: []string{"team", "another"}})
 	if !strings.Contains(clause, "g.principal_id = ANY") {
 		t.Fatal("omitting home must preserve the cross-group catalog")
+	}
+}
+
+func TestAgentDatasetScopeKeepsGroupAccessPredicate(t *testing.T) {
+	actor := &domain.User{ID: "reader"}
+	ctx := tooling.WithRuntime(context.Background(), tooling.Runtime{
+		Actor: actor, GroupID: "team", DataScopeAgentID: "agent",
+	})
+	clause, args := datasetListWhere(datasetExecutionScope(ctx, actor.ID, "team"))
+	for _, want := range []string{"dataset_effective_grants", "g.principal_type = 'group'", "scope_agent.group_id",
+		"WHEN scope_agent.data_scope IS NULL", "group_data_admission", "'datasetIds'", "'domainIds'"} {
+		if !strings.Contains(clause, want) {
+			t.Errorf("missing %q from %s", want, clause)
+		}
+	}
+	if len(args) != 3 || args[0] != "team" || args[1] != "agent" || args[2] != "team" {
+		t.Fatalf("wrong Access and scope bindings: %v", args)
+	}
+	if _, err := (&DatasetService{}).AskSQL(ctx, actor, "", "SELECT 1"); err != httpx.ErrForbidden {
+		t.Fatalf("an agent context must refuse a different query workspace: %v", err)
 	}
 }
 

@@ -560,6 +560,7 @@ export interface Agent {
   ownerId: string
   /** The group it belongs to; empty is personal. */
   groupId?: string
+  customDataScope?: boolean
   /** Authored copy keyed by content language; the default locale is the reader's fallback. */
   name: Record<string, string>
   description: Record<string, string>
@@ -586,6 +587,11 @@ export interface Agent {
   version: number
   createdAt: string
   updatedAt: string
+}
+
+export interface AgentDataScope {
+  datasetIds: string[]
+  domainIds: string[]
 }
 
 /** One use decision about one agent: a person or a group, with the name read back. */
@@ -1289,7 +1295,7 @@ export interface AuditEvent {
   at: string
   actorId?: string
   actorName: string
-  entityType: 'dataset' | 'datasource' | 'dataset_domain' | 'group'
+  entityType: 'dataset' | 'datasource' | 'dataset_domain' | 'group' | 'agent'
   entityId?: string
   entityName: string
   action: 'create' | 'update' | 'delete' | 'grants'

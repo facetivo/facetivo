@@ -11,6 +11,7 @@ import (
 	"time"
 
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
+	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
@@ -45,7 +46,7 @@ const datasetContentColumns = datasetColumns + `, d.content` + datasetDomainColu
 // The connection's slug is coalesced for the same reason `datasetColumns` coalesces it: a table
 // dataset has no connection, and the column is NULL rather than empty.
 func (r *Repo) ReachableDatasets(ctx context.Context, actorID, groupID string) ([]domain.DatasetSummary, error) {
-	clause, args := datasetListWhere(DatasetListParams{Home: &groupID, VisibleTo: actorID})
+	clause, args := datasetListWhere(datasetExecutionScope(ctx, actorID, groupID))
 	rows, err := r.db.QueryContext(ctx, platformdb.Parametrize(`
 		SELECT d.slug, d.name, d.description, d.kind, COALESCE(s.slug, ''),
 			(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
@@ -87,8 +88,18 @@ type DatasetListParams struct {
 	VisibleGroups []string
 	// IgnoreAdmission is used only to let group editors choose among datasets the group can access.
 	IgnoreAdmission bool
-	Page            int
-	PageSize        int
+	// DataScopeAgentID is resolved from the server's conversation record.
+	DataScopeAgentID string
+	Page             int
+	PageSize         int
+}
+
+func datasetExecutionScope(ctx context.Context, actorID, groupID string) DatasetListParams {
+	p := DatasetListParams{Home: &groupID, VisibleTo: actorID}
+	if run, ok := tooling.RuntimeFrom(ctx); ok && run.Actor != nil && run.Actor.ID == actorID && run.GroupID == groupID {
+		p.DataScopeAgentID = run.DataScopeAgentID
+	}
+	return p
 }
 
 type DatasetListResult struct {
@@ -250,13 +261,25 @@ func datasetListWhere(p DatasetListParams) (string, []any) {
 		where = append(where, `d.enabled AND (NOT d.restricted
 			OR EXISTS (SELECT 1 FROM dataset_effective_grants g WHERE g.dataset_id = d.id AND `+grant+`))`)
 		args = append(args, grantArgs...)
-		if p.Home != nil && *p.Home != "" && !p.IgnoreAdmission {
-			where = append(where, `NOT EXISTS (
-				SELECT 1 FROM group_data_admission a WHERE a.group_id = ?::uuid AND a.mode = 'selected'
-				AND NOT EXISTS (SELECT 1 FROM group_admitted_datasets ad WHERE ad.group_id = a.group_id AND ad.dataset_id = d.id)
-				AND NOT EXISTS (SELECT 1 FROM group_admitted_domains ad WHERE ad.group_id = a.group_id AND ad.domain_id = d.domain_id)
-			)`)
-			args = append(args, *p.Home)
+		if p.Home != nil && !p.IgnoreAdmission {
+			groupAdmits := func(group string) string {
+				return `NOT EXISTS (
+				SELECT 1 FROM group_data_admission ga WHERE ga.group_id = ` + group + ` AND ga.mode = 'selected'
+				AND NOT EXISTS (SELECT 1 FROM group_admitted_datasets ad WHERE ad.group_id = ga.group_id AND ad.dataset_id = d.id)
+				AND NOT EXISTS (SELECT 1 FROM group_admitted_domains ad WHERE ad.group_id = ga.group_id AND ad.domain_id = d.domain_id)
+			)`
+			}
+			if p.DataScopeAgentID != "" {
+				where = append(where, `EXISTS (SELECT 1 FROM agents scope_agent
+					WHERE scope_agent.id = ?::uuid AND scope_agent.group_id = NULLIF(?, '')::uuid
+					AND CASE WHEN scope_agent.data_scope IS NULL THEN `+groupAdmits("scope_agent.group_id")+`
+					ELSE jsonb_exists(scope_agent.data_scope->'datasetIds', d.id::text)
+					OR jsonb_exists(scope_agent.data_scope->'domainIds', d.domain_id::text) END)`)
+				args = append(args, p.DataScopeAgentID, *p.Home)
+			} else if *p.Home != "" {
+				where = append(where, groupAdmits("?::uuid"))
+				args = append(args, *p.Home)
+			}
 		}
 	}
 	if len(where) == 0 {

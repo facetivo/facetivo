@@ -568,13 +568,14 @@ func (s *Service) newRuntime(ctx context.Context, conversation *domain.Conversat
 	tools := s.tools.For(conversation.Tools, conversation.Asks)
 	return ToolRuntime{
 		Runtime: tooling.Runtime{
-			ConversationID: conversation.ID,
-			GroupID:        conversation.GroupID,
-			Actor:          actor,
-			Disclosed:      resident,
-			Turn:           turn,
-			Schemas:        tools.Schemas(),
-			Locale:         locale,
+			ConversationID:   conversation.ID,
+			GroupID:          conversation.GroupID,
+			DataScopeAgentID: conversation.DataScopeAgentID,
+			Actor:            actor,
+			Disclosed:        resident,
+			Turn:             turn,
+			Schemas:          tools.Schemas(),
+			Locale:           locale,
 			Touch: func(ctx context.Context, name string) error {
 				return s.repo.TouchTool(ctx, conversation.ID, name, turn, toolResidencyTurns)
 			},

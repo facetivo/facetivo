@@ -13,6 +13,7 @@ const entityLabels = {
   datasource: 'audit.entityDatasource',
   dataset_domain: 'datasets.domain',
   group: 'audit.entityGroup',
+  agent: 'audit.entityAgent',
 } as const
 const actionLabels = {
   create: 'audit.actionCreate',

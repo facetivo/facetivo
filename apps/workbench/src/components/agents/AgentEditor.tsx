@@ -38,6 +38,7 @@ import type {
   ToolInfo,
 } from '@console/types'
 import AgentGlyph, { AGENT_ICONS } from './AgentGlyph'
+import { AgentDataScopeDialog } from './AgentDataScopeDialog'
 import ShareAgentDialog from './ShareAgentDialog'
 import ToolGlyph from '../ToolGlyph'
 import '../../pages/configuration.css'
@@ -233,6 +234,7 @@ export default function AgentEditor({
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
+  const [scopeOpen, setScopeOpen] = useState(false)
   const [contentLocale, setContentLocale] = useState<Locale>('en')
   const currentForm = useRef(form)
   currentForm.current = form
@@ -348,6 +350,8 @@ export default function AgentEditor({
   const actualHomeName = !agent ? homeName : agent.groupId
     ? space?.groups.find((group) => group.id === agent.groupId)?.name || agent.groupId
     : agent.ownerId === user?.id ? t('spaces.personal') : agent.ownerName || agent.ownerId
+  const scopeGroup = agent?.groupId ?? (creating ? home : '')
+  const canConfigureScope = Boolean(scopeGroup && scopeGroup === space?.homeKey && space.canEdit)
 
   const dirty =
     creating ? touched : baseline !== null && signatureOf(form) !== baseline
@@ -567,6 +571,7 @@ export default function AgentEditor({
     { id: 'model', label: t('agents.model') },
     { id: 'instructions', label: t('agents.instructions') },
     { id: 'tools', label: t('agents.tools') },
+    ...(scopeGroup ? [{ id: 'data-scope', label: t('agents.dataScope') }] : []),
     { id: 'starters', label: t('agents.starters') },
     ...(editingId && !readOnly ? [{ id: 'sharing', label: t('agents.share') }] : []),
     ...(editingId && !readOnly ? [{ id: 'advanced', label: t('agents.advanced') }] : []),
@@ -987,6 +992,19 @@ export default function AgentEditor({
             ) : null}
           </details>
 
+          {scopeGroup ? <section id="ag-data-scope" className="ag-section">
+            <header className="ag-section-head"><h2 className="ag-section-title">{t('agents.dataScope')}</h2></header>
+            <div className="ag-switch-row">
+              <div className="ag-switch-text">
+                <p className="ag-switch-title">{t(agent?.customDataScope ? 'agents.dataScopeCustom' : 'agents.dataScopeInherit')}</p>
+                <p className="ag-switch-hint">{t(agent?.customDataScope ? 'agents.dataScopeHint' : 'agents.dataScopeInheritHint')}</p>
+                {creating && canConfigureScope ? <p className="ag-switch-hint">{t('agents.dataScopeAfterCreate')}</p> : null}
+              </div>
+              {canConfigureScope && agent ? <Button size="sm" disabled={dirty || save.isPending || remove.isPending || conflict}
+                onClick={() => setScopeOpen(true)}>{t('agents.dataScopeEdit')}</Button> : null}
+            </div>
+          </section> : null}
+
           <details id="ag-starters" className="ag-section configuration-disclosure">
             <summary className="configuration-summary">
               <span>{t('agents.starters')}</span>
@@ -1077,6 +1095,9 @@ export default function AgentEditor({
           </details> : null}
         </div>
       </div>
+
+      {scopeOpen && canConfigureScope && agent ? <AgentDataScopeDialog agentId={agent.id} groupId={scopeGroup}
+        onClose={() => setScopeOpen(false)} /> : null}
 
       <Modal
         open={deleteOpen}

@@ -54,6 +54,12 @@ type AgentGrant struct {
 	Name          string        `json:"name,omitempty"`
 }
 
+// AgentDataScope selects datasets explicitly or by domain. Nil on the agent inherits its group.
+type AgentDataScope struct {
+	DatasetIDs []string `json:"datasetIds"`
+	DomainIDs  []string `json:"domainIds"`
+}
+
 // Agent is a conversation whose settings somebody saved. It is configuration rather than
 // execution: starting a thread from one copies these fields into the conversation and records
 // where they came from, so the run path stays the one `docs/run.md` describes.
@@ -65,7 +71,8 @@ type Agent struct {
 	ID      string `json:"id"`
 	OwnerID string `json:"ownerId"`
 	// GroupID is the agent's home; empty is personal.
-	GroupID string `json:"groupId,omitempty"`
+	GroupID         string `json:"groupId,omitempty"`
+	CustomDataScope bool   `json:"customDataScope,omitempty"`
 	// Name and Description are keyed by content language. DefaultLocale is one of those languages:
 	// it is the reader's fallback, and the value the unique name and a conversation title resolve to
 	// when the reader's language has no entry.

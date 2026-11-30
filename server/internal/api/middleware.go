@@ -9,7 +9,35 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/facetivo/facetivo/server/internal/platform/tooling"
+	"github.com/google/uuid"
 )
+
+func (a *API) withConversationDataScope(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		raw := r.Header.Get("X-Facetivo-Conversation")
+		if raw == "" {
+			next(w, r)
+			return
+		}
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			httpx.Fail(w, r, httpx.ErrNotFound)
+			return
+		}
+		actor := actorFrom(r.Context())
+		conversation, err := a.conversations.Get(r.Context(), actor, id.String())
+		if err != nil {
+			httpx.Fail(w, r, err)
+			return
+		}
+		ctx := tooling.WithRuntime(r.Context(), tooling.Runtime{
+			Actor: actor, ConversationID: conversation.ID, GroupID: conversation.GroupID,
+			DataScopeAgentID: conversation.DataScopeAgentID,
+		})
+		next(w, r.WithContext(ctx))
+	}
+}
 
 // errFirstPassword refuses the work of an account whose password was typed by
 // somebody else. It is a rule rather than a hint: a client that ignores the

@@ -427,7 +427,7 @@ func (s *DatasetService) loadDatasetProjection(ctx context.Context, actor *domai
 	if !item.Enabled {
 		return nil, httpx.NewError(409, "dataset_disabled", fmt.Sprintf("dataset %q is turned off", item.Slug))
 	}
-	if item.Restricted || groupID != "" {
+	if item.Restricted || groupID != "" || datasetExecutionScope(ctx, actor.ID, groupID).DataScopeAgentID != "" {
 		allowed, err := s.repo.CanQueryDataset(ctx, item, actor.ID, groupID)
 		if err != nil {
 			return nil, err

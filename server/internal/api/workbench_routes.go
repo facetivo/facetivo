@@ -13,6 +13,8 @@ func (a *API) mountWorkbench(routes surfaceRoutes) {
 	routes.scoped("GET /groups/{groupID}/data-admission", a.requireAuth(a.requireGroupDataEditor(a.dataHandler.GroupDataAdmission)))
 	routes.scoped("PUT /groups/{groupID}/data-admission", a.requireAuth(a.requireGroupDataEditor(a.dataHandler.GroupDataAdmission)))
 	routes.scoped("GET /groups/{groupID}/data-admission/catalog", a.requireAuth(a.requireGroupDataEditor(a.dataHandler.GroupAdmissionCatalog)))
+	routes.scoped("GET /groups/{groupID}/agents/{agentID}/data-scope", a.requireAuth(a.requireGroupDataEditor(a.dataHandler.AgentDataScope)))
+	routes.scoped("PUT /groups/{groupID}/agents/{agentID}/data-scope", a.requireAuth(a.requireGroupDataEditor(a.dataHandler.AgentDataScope)))
 
 	// One person's notes, not a shared workspace: the owner is the caller, never a parameter.
 	routes.handle("GET /memories", a.requireAuth(a.memories.ListMemories))
@@ -66,10 +68,10 @@ func (a *API) mountWorkbench(routes surfaceRoutes) {
 	routes.handle("POST /events", a.requireAuth(a.dataHandler.RecordEvents))
 	// One door, one shape: a statement over the datasets it names. Whoever wants an answer writes the
 	// statement; this side resolves, checks and runs it.
-	routes.handle("POST /datasets/ask", a.requireAuth(a.dataHandler.AskDataset))
+	routes.handle("POST /datasets/ask", a.requireAuth(a.withConversationDataScope(a.dataHandler.AskDataset)))
 	// A drawing reads this: a panel names a dataset by slug, and the names over its columns come
 	// from here rather than from the answer, which only carries the keys.
-	routes.handle("GET /datasets/{slug}/shape", a.requireAuth(a.dataHandler.DatasetShape))
+	routes.handle("GET /datasets/{slug}/shape", a.requireAuth(a.withConversationDataScope(a.dataHandler.DatasetShape)))
 	routes.handle("GET /datasets/{slug}/reference", a.requireAuth(a.dataHandler.DatasetReference))
 	// A dashboard is a page of answers: no platform permission, because who may write one is answered by
 	// membership, and each panel still asks its own dataset for permission when it is drawn.
@@ -83,7 +85,7 @@ func (a *API) mountWorkbench(routes surfaceRoutes) {
 	routes.handle("POST /dashboards", a.requireAuth(a.dashboards.CreateDashboard))
 	// A panel is a question this side writes and the dataset side runs: one door for the panel as it
 	// is being edited, before it is saved to any dashboard.
-	routes.handle("POST /panels/ask", a.requireAuth(a.dashboards.AskPanel))
+	routes.handle("POST /panels/ask", a.requireAuth(a.withConversationDataScope(a.dashboards.AskPanel)))
 	routes.handle("GET /dashboards/{id}", a.requireAuth(a.dashboards.GetDashboard))
 	routes.handle("PUT /dashboards/{id}", a.requireAuth(a.dashboards.UpdateDashboard))
 	routes.handle("DELETE /dashboards/{id}", a.requireAuth(a.dashboards.DeleteDashboard))

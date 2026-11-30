@@ -3,8 +3,10 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@console/i18n'
+import { ApiError } from '@console/lib/api'
 import ChartCard, { validateAnswer, type ChartChrome } from './ChartCard'
 import { parseChartSpec, type ChartPanel } from './spec'
+import { ConversationChartScope } from './ConversationChartScope'
 
 const mocks = vi.hoisted(() => ({
   home: null as null | { homeKey: string }, ask: vi.fn(), shape: vi.fn(), object: vi.fn(),
@@ -94,6 +96,32 @@ it('only manual refreshKey changes trigger requests, not parent updates', async 
   expect(mocks.ask).toHaveBeenCalledTimes(1)
   view.rerender(wrap(<ChartCard panel={query} refreshKey={1} />, cache))
   await waitFor(() => expect(mocks.ask).toHaveBeenCalledTimes(2))
+})
+
+it('keeps live chart data and declarations separate for conversations in the same group', async () => {
+  mocks.home = { homeKey: 'team' }
+  const cache = client()
+  const card = (id: string) => wrap(<ConversationChartScope.Provider value={id}><ChartCard panel={query} /></ConversationChartScope.Provider>, cache)
+  const view = render(card('thread-one'))
+  await waitFor(() => expect(mocks.ask).toHaveBeenLastCalledWith(expect.anything(), undefined, 'team', 'thread-one'))
+  expect(mocks.shape).toHaveBeenLastCalledWith('orders', { group: 'team' }, 'thread-one')
+  view.rerender(card('thread-two'))
+  await waitFor(() => expect(mocks.ask).toHaveBeenLastCalledWith(expect.anything(), undefined, 'team', 'thread-two'))
+  expect(mocks.shape).toHaveBeenLastCalledWith('orders', { group: 'team' }, 'thread-two')
+  expect(cache.getQueryCache().findAll({ queryKey: ['chart'] })).toHaveLength(2)
+})
+
+it('removes the previous chart after access is revoked on refresh', async () => {
+  mocks.home = { homeKey: 'team' }
+  const cache = client()
+  const card = (key: number) => wrap(<ConversationChartScope.Provider value="thread"><ChartCard panel={query} refreshKey={key} />
+  </ConversationChartScope.Provider>, cache)
+  const view = render(card(0))
+  await screen.findByRole('table')
+  mocks.ask.mockRejectedValueOnce(new ApiError(403, { code: 'dataset_unavailable', message: 'Outside analysis scope' }))
+  view.rerender(card(1))
+  await screen.findByText('Outside analysis scope')
+  expect(screen.queryByRole('table')).toBeNull()
 })
 
 it('scatter uses viz.x/y and reports missing axes accurately', async () => {

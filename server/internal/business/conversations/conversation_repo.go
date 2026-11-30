@@ -28,7 +28,8 @@ func NewRepoOn(conn platformdb.Conn) *Repo { return &Repo{db: conn} }
 
 const conversationColumns = `c.id, COALESCE(c.group_id::text, ''), c.title, c.provider_id, c.model_id, c.context_window,
 	c.reasoning_effort, c.system_prompt, c.created_by, c.agent_id, c.agent_name, c.agent_version,
-	c.agent_default_locale, c.tools, c.asks, c.starters, c.version, c.created_at, c.updated_at`
+	c.agent_default_locale, c.tools, c.asks, c.starters, c.version, c.created_at, c.updated_at,
+	COALESCE(c.data_scope_agent_id::text, '')`
 
 // ConversationWrite is the row a thread is created with, or edited to. The agent fields are only
 // read by Create: an agent is what a thread was started from, so editing the thread cannot move its
@@ -115,9 +116,9 @@ func (r *Repo) CreateConversation(ctx context.Context, userID string, in Convers
 	_, err := r.db.ExecContext(ctx, `
 		INSERT INTO conversations (id, group_id, title, provider_id, model_id, context_window,
 			reasoning_effort, system_prompt, created_by, agent_id, agent_name, agent_version,
-			agent_default_locale, tools, asks, starters, version, created_at, updated_at)
-		VALUES ($1, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-			$16, 1, $17, $17)`,
+			agent_default_locale, tools, asks, starters, version, created_at, updated_at, data_scope_agent_id)
+		VALUES ($1, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7, $8, $9, $10::uuid, $11, $12, $13, $14, $15,
+			$16, 1, $17, $17, CASE WHEN $2 = '' THEN NULL ELSE $10::uuid END)`,
 		id, in.GroupID, in.Title, in.ProviderID, in.ModelID, in.ContextWindow,
 		string(in.ReasoningEffort), in.SystemPrompt, userID, agentID, in.AgentName,
 		in.AgentVersion, agentDefaultLocale, platformdb.EncodeList(in.Tools), in.Asks,
@@ -649,7 +650,7 @@ func scanConversation(row scanner) (*domain.Conversation, error) {
 	err := row.Scan(&item.ID, &item.GroupID, &item.Title, &provider, &item.ModelID, &item.ContextWindow,
 		&effort, &item.SystemPrompt, &created, &agentID, &item.AgentName, &item.AgentVersion,
 		&item.AgentDefaultLocale, &tools, &item.Asks, &starters, &item.Version,
-		&item.CreatedAt, &item.UpdatedAt)
+		&item.CreatedAt, &item.UpdatedAt, &item.DataScopeAgentID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, platformdb.ErrNotFound
 	}

@@ -18,7 +18,7 @@ func (r *Repo) CanQueryDataset(ctx context.Context, dataset *domain.Dataset, use
 		return false, nil
 	}
 	var allowed bool
-	clause, args := datasetListWhere(DatasetListParams{Home: &groupID, VisibleTo: userID})
+	clause, args := datasetListWhere(datasetExecutionScope(ctx, userID, groupID))
 	err := r.db.QueryRowContext(ctx, platformdb.Parametrize(`
 		SELECT EXISTS (SELECT 1 FROM datasets d `+clause+` AND d.id = ? AND d.version = ?)`), append(args, dataset.ID, dataset.Version)...).Scan(&allowed)
 	if err != nil {

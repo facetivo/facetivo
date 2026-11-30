@@ -13,6 +13,7 @@ const (
 	AuditDataSource    AuditEntity = "datasource"
 	AuditDatasetDomain AuditEntity = "dataset_domain"
 	AuditGroup         AuditEntity = "group"
+	AuditAgent         AuditEntity = "agent"
 )
 
 // AuditAction is what was done to it. `grants` is separate from `update` on purpose: who may read a

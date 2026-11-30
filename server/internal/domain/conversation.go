@@ -42,9 +42,10 @@ type Conversation struct {
 	// configuration beside it is a copy, not a pointer: editing an agent changes what the next
 	// thread is made of, never a thread that already exists. AgentID is nullable because an agent
 	// may be deleted while its threads stay; AgentName and AgentVersion survive on the row.
-	AgentID      string `json:"agentId,omitempty"`
-	AgentName    string `json:"agentName,omitempty"`
-	AgentVersion int64  `json:"agentVersion,omitempty"`
+	AgentID          string `json:"agentId,omitempty"`
+	AgentName        string `json:"agentName,omitempty"`
+	AgentVersion     int64  `json:"agentVersion,omitempty"`
+	DataScopeAgentID string `json:"-"`
 	// Tools is the allowlist copied from the agent. Nil means every tool and an empty list means
 	// none; Asks is whether this conversation may stop and ask a person, and Starters are what a
 	// blank thread suggests.

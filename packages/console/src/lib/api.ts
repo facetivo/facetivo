@@ -1,6 +1,7 @@
 import { ADMIN_API, WORKBENCH_API } from './apiPaths'
 import type {
   Agent,
+  AgentDataScope,
   AgentGrant,
   DatasetDomain,
   DatasetDomainAccess,
@@ -49,6 +50,7 @@ import type {
   Dialect,
   Group,
   GroupDataAdmission,
+  GroupDataChoice,
   GroupDatasetChoice,
   GroupListQuery,
   HealthInfo,
@@ -726,6 +728,10 @@ export const adminApi = {
     adminRequest<void>(`/users/${id}${toQuery({ version })}`, { method: 'DELETE' }),
 }
 
+function conversationHeaders(id?: string): HeadersInit | undefined {
+  return id ? { 'X-Facetivo-Conversation': id } : undefined
+}
+
 export const workbenchApi = {
   ...sqlRunEndpoints(workbenchRequest),
   submitSQLRun: (input: SQLRunInput) => workbenchRequest<{ run: SQLRun }>('/datasets/sql/runs', {
@@ -736,6 +742,16 @@ export const workbenchApi = {
   listDatasetDomains: (home: string) => workbenchRequest<DatasetDomainList>(`/dataset-domains${toQuery({ home })}`),
 
   groupDataAdmission: (id: string) => workbenchRequest<GroupDataAdmission>(`/groups/${encodeURIComponent(id)}/data-admission`),
+
+  agentDataScope: (groupId: string, agentId: string) => workbenchRequest<{
+    custom: boolean; version: number; datasets: GroupDataChoice[]; domains: GroupDataChoice[]
+  }>(`/groups/${encodeURIComponent(groupId)}/agents/${encodeURIComponent(agentId)}/data-scope`),
+
+  setAgentDataScope: (groupId: string, agentId: string, expectedVersion: number, dataScope: AgentDataScope | null) =>
+    workbenchRequest<{ dataScope: AgentDataScope | null; version: number }>(
+      `/groups/${encodeURIComponent(groupId)}/agents/${encodeURIComponent(agentId)}/data-scope`,
+      { method: 'PUT', body: JSON.stringify({ expectedVersion, dataScope }) },
+    ),
 
   setGroupDataAdmission: (id: string, input: {
     mode: GroupDataAdmission['mode']; expectedVersion: number; datasetIds: string[]; domainIds: string[]
@@ -799,17 +815,19 @@ export const workbenchApi = {
   // a literal's spelling are known.
   // A statement over the datasets it names. Whoever wrote it wrote it; this side resolves, checks
   // and runs it.
-  askStatement: (sql: string, groupId = '', domainId = '') =>
+  askStatement: (sql: string, groupId = '', domainId = '', conversationId?: string) =>
     workbenchRequest<DatasetAnswer>('/datasets/ask', {
       method: 'POST',
+      headers: conversationHeaders(conversationId),
       body: JSON.stringify({ sql, ...(groupId ? { groupId } : {}), ...(domainId ? { domainId } : {}) }),
     }),
 
   // One panel: the dashboard side writes the statement from the panel's question, the dataset side
   // runs it. Used by a panel that is not saved to any dashboard yet.
-  askPanel: (panel: Record<string, unknown>, conditions?: unknown[], groupId = '') =>
+  askPanel: (panel: Record<string, unknown>, conditions?: unknown[], groupId = '', conversationId?: string) =>
     workbenchRequest<DatasetAnswer>('/panels/ask', {
       method: 'POST',
+      headers: conversationHeaders(conversationId),
       body: JSON.stringify({
         panel,
         ...(conditions && conditions.length > 0 ? { conditions } : {}),
@@ -824,9 +842,11 @@ export const workbenchApi = {
     compare: PanelCompareQuery,
     conditions?: unknown[],
     groupId = '',
+    conversationId?: string,
   ) =>
     workbenchRequest<PanelCompareAnswer>('/panels/compare', {
       method: 'POST',
+      headers: conversationHeaders(conversationId),
       body: JSON.stringify({
         panel,
         compare,
@@ -925,8 +945,10 @@ export const workbenchApi = {
   // question writes, and the display name each carries. The answer only carries keys.
   // What a panel's field list reads before it knows what to offer: the columns by the name a
   // question writes, what each may be used for, and the display name it carries.
-  datasetShape: (slug: string, query?: { group?: string; expressions?: boolean }) =>
-    workbenchRequest<{ dataset: DatasetShape }>(`/datasets/${encodeURIComponent(slug)}/shape${toQuery(query)}`),
+  datasetShape: (slug: string, query?: { group?: string; expressions?: boolean }, conversationId?: string) =>
+    workbenchRequest<{ dataset: DatasetShape }>(`/datasets/${encodeURIComponent(slug)}/shape${toQuery(query)}`, {
+      headers: conversationHeaders(conversationId),
+    }),
 
   // Memory is the caller's own: nothing here takes an owner, because the owner is who asks.
   listMemories: (query?: string, page?: { page?: number; pageSize?: number }) =>

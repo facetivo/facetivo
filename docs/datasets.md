@@ -46,6 +46,24 @@ Group settings read and replace admission at `/api/workbench/groups/{groupID}/da
 Both writes use `expectedVersion` and reject stale updates. The admission settings catalog uses the
 group's Access scope so an eligible dataset can be selected even when it is currently excluded.
 
+### Agent analysis scope
+
+The group default applies to ordinary conversations, Agents that inherit it, SQL workbenches, and
+standalone dashboards. A group manager can open a saved group Agent and replace that default with a
+selection of datasets and domains. Custom scope can be empty. Domains include future members only
+while the group can access them. Every source still needs the group's current Dataset or Domain
+Access, including JOINs, CTEs, and nested queries.
+
+The override applies when listing datasets, reading declarations, running Agent queries, or refreshing
+live charts in that conversation. Existing conversations use the Agent's current scope, and group
+membership and Access are checked again on every query. If the Agent is deleted, linked conversations
+keep their history, and their dataset queries are refused. Ordinary group SQL and standalone dashboards
+continue to use the group default.
+
+Group editors read and write the Agent scope at
+`/api/workbench/groups/{groupID}/agents/{agentID}/data-scope`. A write carries `expectedVersion` and
+`dataScope`, either `null` for inheritance or an object with `datasetIds` and `domainIds` arrays.
+
 ### Before removing legacy dataset group ownership
 
 Dataset publication and deletion require their Admin capabilities. Workbench catalogues and queries

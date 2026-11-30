@@ -7,6 +7,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 	"github.com/facetivo/facetivo/server/internal/platform/sqlparse"
+	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 	"github.com/google/uuid"
 )
 
@@ -56,6 +57,10 @@ func (s *DatasetService) resolveSQL(ctx context.Context, actor *domain.User, gro
 func (s *DatasetService) requireQueryGroup(ctx context.Context, actor *domain.User, groupID string) error {
 	if actor == nil {
 		return httpx.NewError(http.StatusForbidden, "forbidden", "A dataset query needs an authenticated user.")
+	}
+	if run, ok := tooling.RuntimeFrom(ctx); ok && run.DataScopeAgentID != "" &&
+		(run.Actor == nil || run.Actor.ID != actor.ID || run.GroupID != groupID) {
+		return httpx.ErrForbidden
 	}
 	if groupID == "" {
 		return nil

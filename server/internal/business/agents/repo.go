@@ -27,7 +27,7 @@ func NewRepo(pool *sql.DB) *Repo { return &Repo{db: platformdb.Fenced(pool)} }
 const agentColumns = `a.id, a.owner_id, COALESCE(a.group_id::text, ''), u.name, a.name, a.description,
 	a.system_prompt,
 	a.default_locale, a.icon, a.provider_id, a.model_id, a.context_window, a.reasoning_effort,
-	a.tools, a.asks, a.starters, a.visibility, a.version, a.created_at, a.updated_at`
+	a.tools, a.asks, a.starters, a.visibility, a.version, a.created_at, a.updated_at, a.data_scope IS NOT NULL`
 
 // Write is what a form sends. It carries the whole configuration because an agent has no
 // partial state worth saving: a half-updated prompt is a run waiting to behave differently from
@@ -203,7 +203,7 @@ func (r *Repo) UpdateAgent(ctx context.Context, id string, in Write,
 			visibility       = $14,
 			version          = version + 1,
 			updated_at       = $15
-		WHERE id = $16 AND version = $17`,
+	WHERE id = $16 AND version = $17`,
 		textMap(in.Name), nameKey(in), textMap(in.Description), in.SystemPrompt,
 		in.DefaultLocale, in.Icon, in.ProviderID, in.ModelID, in.ContextWindow,
 		string(in.ReasoningEffort), toolList(in.Tools), in.Asks, starterSets(in.Starters),
@@ -271,7 +271,7 @@ func scanAgentRow(row scanner, withAccess bool) (*domain.Agent, error) {
 	dest := []any{&item.ID, &item.OwnerID, &item.GroupID, &item.OwnerName, &name, &description,
 		&item.SystemPrompt, &item.DefaultLocale, &item.Icon, &item.Provider, &item.ModelID,
 		&item.ContextWindow, &effort, &tools, &item.Asks, &starters, &visibility,
-		&item.Version, &item.CreatedAt, &item.UpdatedAt}
+		&item.Version, &item.CreatedAt, &item.UpdatedAt, &item.CustomDataScope}
 	if withAccess {
 		dest = append(dest, &access)
 	}
