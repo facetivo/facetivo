@@ -10630,8 +10630,8 @@ body {
    header stays readable. */
 .wb-chart-table[data-head-fill] thead th,
 .wb-chart-grid[data-head-fill] thead th {
-  background: var(--wb-table-head);
-  color: var(--wb-table-head-ink);
+  background: var(--wb-table-head, rgb(var(--surface-primary)));
+  color: var(--wb-table-head-ink, rgb(var(--text-primary)));
 }
 
 /* The card's name starts on the table's own left edge, and the head is not a separate band: its
