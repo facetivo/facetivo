@@ -1380,6 +1380,15 @@ export interface PanelCompare {
   metrics: { key: string; good: CompareGood }[]
 }
 
+/** The comparison window a panel sends with an ask: what to compare, on which time key. */
+export interface PanelCompareQuery {
+  timeField: string
+  timeKey?: string
+  grain?: string
+  keys?: string[]
+  kinds: ('yoy' | 'previous')[]
+}
+
 export interface DashboardViz {
   kind: DashboardKind
   x?: string

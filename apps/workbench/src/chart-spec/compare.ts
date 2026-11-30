@@ -4,7 +4,7 @@
 // with — and lines the rows up. What is left here is arithmetic: the change between two numbers,
 // which way it went, and whether that way is good news for this metric.
 
-import type { CompareGood, PanelCompare, PanelCompareAnswer } from '@console/types'
+import type { CompareGood, PanelCompare, PanelCompareAnswer, PanelCompareQuery } from '@console/types'
 import type { PanelFormat } from './spec'
 
 export type CompareKind = 'yoy' | 'previous'
@@ -135,7 +135,7 @@ export function compareRequest(panel: {
   sql?: string
   question?: Record<string, unknown>
   viz: { compare?: PanelCompare }
-}): { timeField: string; timeKey?: string; grain?: string; keys?: string[]; kinds: string[] } {
+}): PanelCompareQuery {
   const compare = panel.viz.compare
   if (!compare) return { timeField: '', kinds: [] }
   if (panel.sql) {

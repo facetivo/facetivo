@@ -35,6 +35,7 @@ import type {
   DatasetPreview,
   DatasetAnswer,
   PanelCompareAnswer,
+  PanelCompareQuery,
   DatasetPayload,
   DatasourceGrant,
   Dialect,
@@ -756,13 +757,7 @@ export const workbenchApi = {
   // period are computed by the server from the panel's own question.
   comparePanel: (
     panel: Record<string, unknown>,
-    compare: {
-      timeField: string
-      timeKey?: string
-      grain?: string
-      keys?: string[]
-      kinds: string[]
-    },
+    compare: PanelCompareQuery,
     conditions?: unknown[],
     groupId = '',
   ) =>
