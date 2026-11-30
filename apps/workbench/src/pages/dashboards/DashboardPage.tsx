@@ -709,7 +709,13 @@ export function DashboardPage() {
 
   const place = (moved: DashboardPanel) => {
     if (!draft) return
-    commit({ ...draft, panels: settle(draft.panels, moved, GRID.columns) })
+    // A section has its own grid and its own rows. Settling across the whole board would push
+    // panels in other sections around even though they do not share coordinates.
+    const scope = draft.panels.filter((panel) =>
+      moved.section ? panel.section === moved.section : !panel.section,
+    )
+    const settled = new Map(settle(scope, moved, GRID.columns).map((panel) => [panel.id, panel]))
+    commit({ ...draft, panels: draft.panels.map((panel) => settled.get(panel.id) ?? panel) })
   }
 
   // Undo restores the removed panel, links and exclusions in the unsaved draft.

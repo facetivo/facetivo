@@ -10688,24 +10688,16 @@ body {
 
 /* A named, collapsible row of panels, like a Grafana row. */
 .wb-dashboard-section {
-  margin-top: 0.75rem;
-  border: 1px solid rgb(var(--border-light));
-  border-radius: 0.75rem;
-  background: rgb(var(--surface-primary));
-  overflow: hidden;
+  margin-top: 1.25rem;
 }
 
 .wb-dashboard-section-head {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  border-bottom: 1px solid rgb(var(--border-light));
-  background: rgb(var(--surface-primary-alt));
-}
-
-.wb-dashboard-section[data-collapsed] .wb-dashboard-section-head {
-  border-bottom-color: transparent;
+  padding: 0 0 0.5rem;
+  border: 0;
+  background: transparent;
 }
 
 .wb-dashboard-section-toggle {
@@ -10750,5 +10742,16 @@ body {
 }
 
 .wb-dashboard-section .wb-dashboard-grid {
-  padding: 0.75rem;
+  padding: 0.5rem 0 0;
+}
+
+.wb-dashboard-section[data-collapsed] .wb-dashboard-section-head {
+  padding-bottom: 0;
+}
+
+/* The card under the pointer stays above the cards that are making room for it. */
+.wb-dashboard-card[data-dragging] {
+  position: relative;
+  z-index: 3;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
 }

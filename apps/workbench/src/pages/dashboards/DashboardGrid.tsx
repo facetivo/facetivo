@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useI18n } from '@console/i18n'
 import { Menu } from '@console/components/ui'
 import { CloseIcon, CopyIcon, DownloadIcon, FolderIcon, PencilIcon, RefreshIcon } from '@console/components/icons'
@@ -6,7 +6,7 @@ import type { DashboardPanel, DashboardSection } from '@console/types'
 import type { ChartChrome } from '../../chart-spec/ChartCard'
 import { pickText } from '../../chart-spec/text'
 import { headerInk } from '../../chart-spec/header'
-import { GRID, clampPlacement } from './dashboard'
+import { GRID, clampPlacement, settle } from './dashboard'
 
 /**
  * The grid, and the two gestures that change it.
@@ -94,6 +94,13 @@ export function DashboardGrid({
     setPreview(clampPlacement(next, grid.columns))
   }
 
+  // While a card is being dragged, the others make room immediately. Waiting for the drop made
+  // the dragged card look as if it had gone behind the card it was over.
+  const arranged = useMemo(
+    () => (drag && preview ? settle(panels, preview, grid.columns) : panels),
+    [drag, preview, panels, grid.columns],
+  )
+
   const end = () => {
     // A press that never moved is a click, and a click on a panel opens it rather than restating
     // where it already is.
@@ -114,7 +121,7 @@ export function DashboardGrid({
         gap: `${grid.gap}px`,
       }}
     >
-      {panels.map((panel) => {
+      {arranged.map((panel) => {
         const shown = preview && preview.id === panel.id ? preview : panel
         // A text panel may have no title at all: its body is the title, and an empty header is
         // better than the platform's word for a panel nobody named.
@@ -131,6 +138,7 @@ export function DashboardGrid({
             key={panel.id}
             className="wb-dashboard-card"
             data-active={preview?.id === panel.id ? '' : undefined}
+            data-dragging={preview?.id === panel.id ? '' : undefined}
             style={{
               gridColumn: `${shown.x + 1} / span ${shown.w}`,
               gridRow: `${Math.max(1, shown.y - yOffset + 1)} / span ${shown.h}`,
