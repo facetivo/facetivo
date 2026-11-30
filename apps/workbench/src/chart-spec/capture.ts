@@ -24,6 +24,7 @@ export const BOARD_HIDDEN = [
   '.wb-dashboard-layout-tools',
   '.wb-dashboard-undo',
   '.wb-dashboard-inline-status',
+  '.wb-dashboard-section-head .wb-dashboard-card-act',
 ].join(',')
 
 export interface CaptureOptions {
@@ -41,6 +42,10 @@ export interface CaptureOptions {
   stripAttributes?: string[]
   /** The largest bitmap edge, before the 2x cap. */
   maxEdge?: number
+  /** Size the picture to the element's box on the page instead of its scroll content. */
+  fitRect?: boolean
+  /** Leave the background unpainted, for a piece drawn over a page that already has one. */
+  transparent?: boolean
 }
 
 export async function captureElement(
@@ -58,8 +63,12 @@ export async function captureElement(
   const extraHeight = options.expand
     ? Math.min(1600, Math.max(0, ...scrollers.map((one) => one.scrollHeight - one.clientHeight)))
     : 0
-  const width = Math.ceil(options.expand ? rect.width + extraWidth : element.scrollWidth || rect.width)
-  const height = Math.ceil(options.expand ? rect.height + extraHeight : element.scrollHeight || rect.height)
+  const width = Math.ceil(
+    options.expand ? rect.width + extraWidth : options.fitRect ? rect.width : element.scrollWidth || rect.width,
+  )
+  const height = Math.ceil(
+    options.expand ? rect.height + extraHeight : options.fitRect ? rect.height : element.scrollHeight || rect.height,
+  )
   if (width < 1 || height < 1) return null
 
   const canvases = options.paintCanvases
@@ -85,6 +94,10 @@ export async function captureElement(
   clone.style.width = `${width}px`
   clone.style.height = `${height}px`
   clone.style.overflow = 'hidden'
+  // Drawn on its own, at its own origin: whatever placed it on the page does not apply here.
+  clone.style.margin = '0'
+  clone.style.position = 'static'
+  clone.style.transform = 'none'
 
   const markup = new XMLSerializer().serializeToString(clone)
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml">${markup}</div></foreignObject></svg>`
@@ -107,9 +120,11 @@ export async function captureElement(
   const ctx = out.getContext('2d')
   if (!ctx) return null
   ctx.scale(scale, scale)
-  const page = getComputedStyle(element).backgroundColor
-  ctx.fillStyle = page === 'rgba(0, 0, 0, 0)' ? '#ffffff' : page
-  ctx.fillRect(0, 0, width, height)
+  if (!options.transparent) {
+    const page = getComputedStyle(element).backgroundColor
+    ctx.fillStyle = page === 'rgba(0, 0, 0, 0)' ? '#ffffff' : page
+    ctx.fillRect(0, 0, width, height)
+  }
   ctx.drawImage(image, 0, 0, width, height)
 
   if (canvases.length > 0) {
