@@ -4,9 +4,25 @@
 // None of this touches React or the network. A dashboard is a document, its filters are a query string,
 // and a panel is a question — so all three can be written down and tested as such.
 
-import type { Dashboard, DashboardBody, DashboardFilter, DashboardFilterRow, DashboardPanel, PanelFilter, QueryFilter } from '@console/types'
+import type {
+  Dashboard,
+  DashboardBody,
+  DashboardFilter,
+  DashboardFilterRow,
+  DashboardPanel,
+  PanelCompare,
+  PanelConditional,
+  PanelFieldFormat,
+  PanelFilter,
+  PanelHeaderStyle,
+  PanelReference,
+  PanelTableStyle,
+  PanelTotals,
+  QueryFilter,
+} from '@console/types'
 import { SLOTS, parseChartSpec } from '../../chart-spec/spec'
 import type { ChartKind, ChartPanel, PanelFormat } from '../../chart-spec/spec'
+import type { Localized } from '../../chart-spec/text'
 
 /** The values the address currently holds, by filter id. Empty means the filter is not narrowing. */
 export type FilterValues = Record<string, string[]>
@@ -69,6 +85,8 @@ function validViz(raw: unknown): boolean {
   if (!object(raw)) return false
   const value: Record<string, unknown> = { ...raw, kind: raw.kind ?? raw.type }
   if (typeof value.kind !== 'string' || !Object.hasOwn(SLOTS, value.kind)) return false
+  // A text panel has no slots and no answer; its body is the author's own words.
+  if (value.kind === 'text') return true
   for (const key of ['x', 'y', 'split']) {
     if (value[key] !== undefined && (typeof value[key] !== 'string' || !value[key].trim())) return false
   }
@@ -77,7 +95,8 @@ function validViz(raw: unknown): boolean {
   if (value.series !== undefined && (!Array.isArray(value.series) || value.series.length === 0 || !value.series.every((one) =>
     object(one) && typeof one.key === 'string' && one.key !== '' && (one.type === 'bar' || one.type === 'line') &&
     (one.axis === undefined || one.axis === 'left' || one.axis === 'right')))) return false
-  if (value.kind === 'table' || value.kind === 'number' || value.kind === 'gauge' || value.kind === 'boxplot') return true
+  // A histogram bins one column and names no axis; a figure and a box name none either.
+  if (value.kind === 'table' || value.kind === 'number' || value.kind === 'gauge' || value.kind === 'boxplot' || value.kind === 'histogram') return true
   if (value.kind === 'scatter') return Boolean(value.x && value.y && value.x !== value.y) ||
     Array.isArray(value.series) && value.series.length >= 2
   if (!value.x || (!value.y && !value.series)) return false
@@ -100,7 +119,11 @@ function validFilter(value: unknown): value is DashboardFilter {
   if (value.kind === 'number' && value.op !== undefined && !['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'not_in'].includes(String(value.op))) return false
   if (value.default !== undefined && typeof value.default !== 'string' && !strings(value.default)) return false
   if (value.muted !== undefined && !strings(value.muted)) return false
-  return parseChartSpec(JSON.stringify({ sql: 'SELECT 1', title: value.name === null ? undefined : value.name })).ok
+  // A filter's name is written once per language when the author gave it more than one; either
+  // shape is a name. Passing the object into a chart title is what rejected half the boards.
+  if (value.name !== undefined && value.name !== null && typeof value.name !== 'string' &&
+    !(object(value.name) && Object.values(value.name).every((one) => typeof one === 'string'))) return false
+  return parseChartSpec(JSON.stringify({ sql: 'SELECT 1', title: typeof value.name === 'string' ? value.name : undefined })).ok
 }
 
 /** All external JSON entry points validate the complete shape before entering drafts or React rendering. */
@@ -111,15 +134,31 @@ export function isDashboardBody(value: unknown): value is ExternalDashboardBody 
   const grid = value.grid
   if (grid !== undefined && (!object(grid) || !integer(grid.columns, 1, 12) || !integer(grid.rowHeight, 16, 120) || !integer(grid.gap, 0, 48))) return false
   const columns = object(grid) && typeof grid.columns === 'number' ? grid.columns : GRID.columns
+  const sectionIds = new Set<string>()
+  if (value.sections !== undefined) {
+    if (!Array.isArray(value.sections) || value.sections.length > 20) return false
+    for (const one of value.sections) {
+      if (!object(one) || typeof one.id !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(one.id) ||
+        sectionIds.has(one.id) || typeof one.title !== 'string' || one.title.trim() === '' ||
+        [...one.title].length > 120 || (one.collapsed !== undefined && typeof one.collapsed !== 'boolean') ||
+        (one.y !== undefined && !integer(one.y, 0, 400))) return false
+      sectionIds.add(one.id)
+    }
+  }
   const panelIds = new Set<string>()
   for (const one of value.panels) {
     if (!object(one) || typeof one.id !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(one.id) || panelIds.has(one.id) ||
       !integer(one.x, 0, columns - 1) || !integer(one.y, 0, 400) || !integer(one.w, 1, columns) ||
       !integer(one.h, 1, 40) || one.x + one.w > columns || !validViz(one.viz) || !validMetadata(one)) return false
     const sql = typeof one.sql === 'string' && one.sql.trim() !== ''
+    const textPanel = (one.viz as { kind?: string }).kind === 'text'
     if (one.sql !== undefined && typeof one.sql !== 'string') return false
     if (one.domainId !== undefined && typeof one.domainId !== 'string') return false
-    if (sql ? (String(one.sql).length > 16 * 1024 || one.dataset !== undefined || one.question !== undefined)
+    if (one.section !== undefined && (typeof one.section !== 'string' || !sectionIds.has(one.section))) return false
+    if (textPanel) {
+      // A text panel asks nothing: it carries no dataset, question or statement.
+      if (one.sql !== undefined || one.dataset !== undefined || one.question !== undefined) return false
+    } else if (sql ? (String(one.sql).length > 16 * 1024 || one.dataset !== undefined || one.question !== undefined)
       : typeof one.dataset !== 'string' || !one.dataset.trim() || !validQuestion(one.question)) return false
     if (one.filters !== undefined && (!Array.isArray(one.filters) || !one.filters.every(validPanelFilter))) return false
     panelIds.add(one.id)
@@ -230,6 +269,9 @@ function splitRange(raw: string): [string, string] {
  * A rule rather than a value: `last7d` is resolved here, every time, so a dashboard opened next month
  * still means a week. What the address holds afterwards is an absolute range — a link is a
  * snapshot, which is what makes it worth sending.
+ *
+ * A range is written the way a person picks one: the first day and the last day, both included.
+ * The date boxes show it that way, and the condition turns the last day into "before the day after".
  */
 export function defaultsOf(filters: DashboardFilter[], now = new Date()): FilterValues {
   const values: FilterValues = {}
@@ -255,16 +297,26 @@ function resolveRange(rule: DashboardFilter['default'], now: Date): [string, str
   const today = startOfDay(now)
   switch (rule) {
     case 'today':
-      return [day(today), day(addDays(today, 1))]
+      return [day(today), day(today)]
     case 'last7d':
-      return [day(addDays(today, -6)), day(addDays(today, 1))]
+      return [day(addDays(today, -6)), day(today)]
     case 'last30d':
-      return [day(addDays(today, -29)), day(addDays(today, 1))]
+      return [day(addDays(today, -29)), day(today)]
     case 'mtd':
-      return [day(new Date(today.getFullYear(), today.getMonth(), 1)), day(addDays(today, 1))]
+      return [day(new Date(today.getFullYear(), today.getMonth(), 1)), day(today)]
     default:
       return null
   }
+}
+
+/**
+ * The bound after a last day: the day after it, when it is a day. A moment with a time of day is
+ * already a bound and is left as it is.
+ */
+export function dayAfter(value: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim())
+  if (!match) return value
+  return day(new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1))
 }
 
 function startOfDay(at: Date): Date {
@@ -344,9 +396,9 @@ export function panelFilters(
     if (filter.kind === 'date') {
       const [from, to] = held
       // Half-open: the day after the last day is the boundary, so a day's worth of rows is counted
-      // once rather than at whichever end the engine rounds.
+      // once rather than at whichever end the engine rounds — and the last day picked is in it.
       if (from) out.push({ field, op: 'gte', values: [from] })
-      if (to) out.push({ field, op: 'lt', values: [to] })
+      if (to) out.push({ field, op: 'lt', values: [dayAfter(to)] })
       continue
     }
     const kept = held.filter((one) => one !== '')
@@ -381,8 +433,9 @@ export function asChartPanel(panel: DashboardPanel): ChartPanel {
       : { dataset: panel.dataset ?? '', question: panel.question ?? {} }),
     ...(panel.domainId ? { domainId: panel.domainId } : {}),
     viz: panel.viz,
-    // The dashboard's own header already says what the panel is called: a second title inside the card
-    // would be the same words twice, two lines apart.
+    // A card drawn outside a dashboard header — the editor preview — still carries the name; a
+    // dashboard card is `bare` and never draws it, so the header's word is not repeated.
+    ...(typeof panel.title === 'string' && panel.title ? { title: panel.title } : {}),
     labels: panel.labels,
     // How the panel writes its numbers down travels with it: it is the panel's own decision, not
     // something the card can infer from the answer.
@@ -390,6 +443,35 @@ export function asChartPanel(panel: DashboardPanel): ChartPanel {
     defaultLocale: panel.defaultLocale,
     ...(panel.timezone ? { timezone: panel.timezone } : {}),
   }
+}
+
+/**
+ * The rules a dashboard filter opens with, as the menu offers them. Each is resolved when the board
+ * opens, so a board opened next month still means its own last week.
+ */
+export const DEFAULT_RULES = ['last7d', 'last30d', 'mtd', 'today'] as const
+
+/**
+ * The address a board should be at: what it already says, plus every default it does not say yet,
+ * written out as values. A link copied from that address is the same period for whoever opens it —
+ * a rule that was left in the board would mean a different week to somebody who opens it next week.
+ * Returns null when the address already says everything.
+ */
+export function addressWithDefaults(
+  params: URLSearchParams,
+  filters: DashboardFilter[],
+  now = new Date(),
+): URLSearchParams | null {
+  const said = readFilters(params, filters)
+  const defaults = defaultsOf(filters, now)
+  const missing = Object.keys(defaults).filter((id) => !(id in said))
+  if (missing.length === 0) return null
+  const next = writeFilters({ ...defaults, ...said }, filters)
+  // Keys the board does not own are kept: something else on the page may be reading them.
+  for (const [key, value] of params) {
+    if (!key.startsWith('f.')) next.append(key, value)
+  }
+  return next
 }
 
 export function overlaps(a: DashboardPanel, b: DashboardPanel): boolean {
@@ -461,6 +543,71 @@ export function repack(panels: DashboardPanel[], columns = GRID.columns): Dashbo
   }
   const byID = new Map(placed.map((one) => [one.id, one]))
   return panels.map((one) => byID.get(one.id) ?? one)
+}
+
+/**
+ * Pack one block's panels from the top-left. The order is the order they already read in; widths are
+ * kept, heights decide the next row. This is what closes the hole a panel left when it moved into a
+ * section, without asking the author to drag every card again.
+ */
+export function packPanels(
+  panels: DashboardPanel[],
+  columns = GRID.columns,
+  appendId?: string,
+): DashboardPanel[] {
+  const ordered = [...panels].sort((a, b) => a.y - b.y || a.x - b.x)
+  // A panel being added to a block goes to the end of that block, not wherever its old board
+  // coordinates happen to sort. That is what puts a wide chart on a fresh row after the cards
+  // instead of wedging it between them.
+  if (appendId) {
+    const at = ordered.findIndex((panel) => panel.id === appendId)
+    if (at >= 0) ordered.push(ordered.splice(at, 1)[0])
+  }
+  const placed = new Map<string, DashboardPanel>()
+  let x = 0
+  let y = 0
+  let rowHeight = 0
+  for (const panel of ordered) {
+    const next = clampPlacement(panel, columns)
+    if (x > 0 && x + next.w > columns) {
+      y += rowHeight
+      x = 0
+      rowHeight = 0
+    }
+    placed.set(next.id, { ...next, x, y })
+    x += next.w
+    rowHeight = Math.max(rowHeight, next.h)
+    if (x >= columns) {
+      y += rowHeight
+      x = 0
+      rowHeight = 0
+    }
+  }
+  return panels.map((panel) => placed.get(panel.id) ?? panel)
+}
+
+/** Pack every block — ungrouped first, then each section — in one pass. */
+export function packBlocks(
+  panels: DashboardPanel[],
+  sections: { id: string }[] | undefined,
+  columns = GRID.columns,
+  appendId?: string,
+): DashboardPanel[] {
+  const byID = new Map<string, DashboardPanel>()
+  const append = panels.find((panel) => panel.id === appendId)
+  const remember = (members: DashboardPanel[], appendHere: boolean) => {
+    for (const panel of packPanels(members, columns, appendHere ? appendId : undefined)) {
+      byID.set(panel.id, panel)
+    }
+  }
+  remember(
+    panels.filter((panel) => !panel.section || !sections?.some((one) => one.id === panel.section)),
+    !append?.section,
+  )
+  for (const section of sections ?? []) {
+    remember(panels.filter((panel) => panel.section === section.id), append?.section === section.id)
+  }
+  return panels.map((panel) => byID.get(panel.id) ?? panel)
 }
 
 /** The first row nothing occupies — where a panel added to the end of a dashboard goes. */
@@ -583,10 +730,121 @@ export interface PanelForm {
   rightAxis: string[]
   kind: ChartKind
   title: string
+  /**
+   * The title as it was stored. A title written per language is kept as it is unless the text box
+   * was changed: opening a panel to change its colours must not flatten its Chinese and English
+   * names into whichever one the editor happened to show.
+   */
+  storedTitle?: string | Record<string, string>
   /** One zone for the panel: dimension buckets and time filter boundaries both read it. */
   timezone: string
   /** How the panel writes its numbers down. Absent is plain, unscaled, two decimals. */
   format?: PanelFormat
+  /** What each column of the answer is called, per language. Kept through every edit. */
+  labels?: Record<string, Localized>
+  defaultLocale?: string
+  /** What a dashboard panel adds to the drawing; every field is optional. */
+  display: PanelDisplay
+}
+
+/** The drawing's own settings that are not slots: style, column formats, rules, lines, totals. */
+export interface PanelDisplay {
+  style?: PanelTableStyle
+  fields?: Record<string, PanelFieldFormat>
+  conditional?: PanelConditional[]
+  reference?: PanelReference[]
+  totals?: PanelTotals
+  bins?: number
+  compare?: PanelCompare
+  showValues?: boolean
+  header?: PanelHeaderStyle
+}
+
+/** Which display settings a kind reads. A setting a kind cannot draw is not saved on it. */
+export function displaySlots(kind: ChartKind): {
+  table: boolean
+  conditional: boolean
+  totals: boolean
+  reference: boolean
+  bins: boolean
+  compare: boolean
+  values: boolean
+} {
+  const grid = kind === 'table' || kind === 'pivot'
+  const cartesian = kind === 'line' || kind === 'bar' || kind === 'area' || kind === 'scatter'
+  return {
+    table: grid,
+    // A figure reads a sign as well as a table does: green for a rise, red for a fall.
+    conditional: grid || kind === 'number',
+    totals: grid,
+    reference: cartesian,
+    bins: kind === 'histogram',
+    // A bar writes its number on the bar; a line's labels would be a second line of points.
+    values: kind === 'bar',
+    // A comparison is shown where a number is read as a number: a figure, a table, a pivot, and the
+    // tooltip of a line or a bar.
+    compare: grid || kind === 'number' || kind === 'line' || kind === 'bar' || kind === 'area',
+  }
+}
+
+/** Every kind can dress its title bar, so every kind has a Style tab; the group below it is what
+ *  a kind may not have. */
+export function hasStyle(_kind: ChartKind): boolean {
+  return true
+}
+
+/** The display settings a kind keeps, with everything it cannot draw left out. */
+export function displayFor(kind: ChartKind, display: PanelDisplay): PanelDisplay {
+  const slots = displaySlots(kind)
+  const out: PanelDisplay = {}
+  if (slots.table && display.style && Object.keys(display.style).length > 0) out.style = display.style
+  if (display.fields && Object.keys(display.fields).length > 0) out.fields = display.fields
+  if (slots.conditional && display.conditional && display.conditional.length > 0) {
+    out.conditional = display.conditional
+  }
+  if (slots.reference && display.reference && display.reference.length > 0) out.reference = display.reference
+  if (slots.totals && display.totals) out.totals = display.totals
+  if (slots.bins && display.bins) out.bins = display.bins
+  if (slots.values && display.showValues) out.showValues = true
+  if (display.header && (display.header.fill || display.header.text)) out.header = display.header
+  if (slots.compare && display.compare && display.compare.timeField && display.compare.kinds.length > 0) {
+    out.compare = display.compare
+  }
+  return out
+}
+
+function displayOf(viz: DashboardPanel['viz']): PanelDisplay {
+  const display: PanelDisplay = {}
+  if (viz.style) display.style = viz.style
+  if (viz.fields) display.fields = viz.fields
+  if (viz.conditional) display.conditional = viz.conditional
+  if (viz.reference) display.reference = viz.reference
+  if (viz.totals) display.totals = viz.totals
+  if (viz.bins) display.bins = viz.bins
+  if (viz.compare) display.compare = viz.compare
+  if (viz.showValues) display.showValues = true
+  if (viz.header) display.header = viz.header
+  return display
+}
+
+/** The order a question was saved with, read back into the form's words. */
+function orderOf(question: Record<string, unknown> | undefined): PanelForm['order'] {
+  const order = (question?.order as { expr?: { kind?: string; name?: string; fn?: string; args?: { name?: string }[] }; desc?: boolean }[] | undefined)?.[0]
+  if (!order?.expr) return undefined
+  const expr = order.expr
+  const select = (question?.select as { key?: string; expr?: { kind?: string; name?: string; fn?: string } }[] | undefined) ?? []
+  const group = (question?.group as number[] | undefined) ?? []
+  const groupedNames = new Set(group.map((at) => select[at - 1]?.expr?.name).filter(Boolean))
+  if (expr.kind === 'call' && expr.fn) {
+    const column = expr.args?.[0]?.name ?? ''
+    // `percentile` is written with its share, which the form names `percentile:column`.
+    return { by: `${expr.fn}:${column}`, desc: Boolean(order.desc) }
+  }
+  // A column that is not one of the levels is a declared measure ordered by name.
+  if (expr.kind === 'column' && expr.name && !groupedNames.has(expr.name)) {
+    return { by: expr.name, desc: Boolean(order.desc) }
+  }
+  return { by: '', desc: Boolean(order.desc) }
 }
 
 interface StoredQuestion {
@@ -597,6 +855,19 @@ interface StoredQuestion {
     source?: { query?: { from?: { dataset?: string }; select?: { key?: string }[] } }
     on?: { args?: { name?: string }[] }
   }[]
+}
+
+/** What every form carries over from the stored panel, whichever way it asks. */
+function carried(panel: DashboardPanel) {
+  return {
+    title: typeof panel.title === 'string' ? panel.title : '',
+    storedTitle: panel.title,
+    timezone: panel.timezone ?? '',
+    format: panel.format,
+    labels: panel.labels,
+    defaultLocale: panel.defaultLocale,
+    display: displayOf(panel.viz),
+  }
 }
 
 export function readPanelForm(panel: DashboardPanel): PanelForm {
@@ -619,9 +890,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
       filters: panel.filters ?? [],
       rightAxis: (viz.series ?? []).filter((one) => one.axis === 'right').map((one) => one.key),
       kind: viz.kind,
-      title: typeof panel.title === 'string' ? panel.title : '',
-      timezone: panel.timezone ?? '',
-      format: panel.format,
+      ...carried(panel),
     }
   }
   const question = (panel.question ?? {}) as StoredQuestion
@@ -642,7 +911,10 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     (one): one is string => Boolean(one),
   )
   const keys =
-    panel.viz.kind === 'scatter' || panel.viz.kind === 'number' || panel.viz.kind === 'gauge'
+    panel.viz.kind === 'scatter' ||
+    panel.viz.kind === 'number' ||
+    panel.viz.kind === 'gauge' ||
+    panel.viz.kind === 'histogram'
       ? []
       : axis.length > 0
         ? axis
@@ -667,7 +939,10 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
   const rows = keys.filter((key) => key !== panel.viz.split).map(specOf)
   const columns = panel.viz.split ? [specOf(panel.viz.split)] : []
   const axes = [...rows, ...columns]
+  // An axis is left out by its key, not by its spelling: a bucketed axis is `ordered_at@day` in the
+  // form and `ordered_at` in the tree, and comparing the two read the bucket back as a number.
   const measures = entries
+    .filter((one) => !one.key || !keys.includes(one.key))
     .map((one) => {
       const call = one.expr?.fn
       const column = one.expr?.args?.[0]?.name
@@ -685,6 +960,9 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     rows,
     columns,
     stack: panel.viz.stack,
+    // Read back so opening a panel keeps "biggest first": it was written into the question and
+    // nowhere else, and a form that did not read it dropped it on the next apply.
+    order: orderOf(panel.question),
     filters: panel.filters ?? [],
     limit: typeof (panel.question as { limit?: unknown }).limit === 'number'
       ? ((panel.question as { limit: number }).limit)
@@ -693,9 +971,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
       .filter((one) => one.axis === 'right')
       .map((one) => one.key),
     kind: panel.viz.kind,
-    title: typeof panel.title === 'string' ? panel.title : '',
-    timezone: panel.timezone ?? '',
-      format: panel.format,
+    ...carried(panel),
   }
 }
 
@@ -714,6 +990,9 @@ export function emptyForm(dataset = '', mode: PanelMode = 'dataset'): PanelForm 
     kind: 'bar',
     title: '',
     timezone: '',
+    // A new table starts striped: rows are easier to follow across, and a panel saved before this
+    // keeps the plain rows it was drawn with.
+    display: { style: { zebra: true, borders: 'grid' } },
   }
 }
 
@@ -729,8 +1008,32 @@ export function emptyForm(dataset = '', mode: PanelMode = 'dataset'): PanelForm 
  */
 export function editorSlots(kind: ChartKind): { rows: boolean; columns: boolean; measures: boolean } {
   if (kind === 'table') return { rows: true, columns: true, measures: true }
+  // A figure draws "as many numbers as it is given", which the table of slots writes as 0 series to
+  // draw against an axis — but it still asks for them. Reading 0 as "none" built an empty question.
+  if (kind === 'number') return { rows: false, columns: false, measures: true }
   const rule = SLOTS[kind]
   return { rows: rule.x, columns: rule.split, measures: rule.series !== 0 }
+}
+
+/**
+ * Whether a form asks enough to be drawn. A kind that names a row needs one; a scatter needs two
+ * numbers; a table needs anything at all.
+ */
+export function formReady(form: PanelForm): boolean {
+  const asks = form.mode === 'sql' ? form.sql.trim() !== '' : Boolean(form.dataset)
+  if (!asks) return false
+  const numbers = form.measures.filter(Boolean).length
+  if (form.kind === 'scatter') return numbers >= 2
+  if (form.kind === 'table') return form.rows.some(Boolean) || numbers > 0
+  const needsRow = editorSlots(form.kind).rows
+  return numbers > 0 && (!needsRow || form.rows.length > 0)
+}
+
+/** The keys an answer to this form carries, in order: what the field list and the rules name. */
+export function answerKeys(form: PanelForm, statementColumns: string[] = []): string[] {
+  if (form.mode === 'sql') return statementColumns
+  const select = (buildQuestion(form).select as { key: string }[] | undefined) ?? []
+  return select.map((one) => one.key)
 }
 
 export function buildQuestion(form: PanelForm): Record<string, unknown> {
@@ -782,6 +1085,16 @@ export function buildQuestion(form: PanelForm): Record<string, unknown> {
     }
     return { select, group: levels.map((_, at) => at + 1) }
   }
+  // A histogram is the spread of one column's raw values: folding them first would leave one number
+  // to cut into bins. The bins themselves are drawn from the rows, not asked for.
+  if (form.kind === 'histogram') {
+    const column = measureBase(measures.find(Boolean) ?? '')
+    const question: Record<string, unknown> = {
+      select: column ? [{ expr: { kind: 'column', name: column }, key: column }] : [],
+    }
+    if (form.limit) question.limit = form.limit
+    return question
+  }
   for (const measure of measures) {
     if (!measure) continue
     const built = measureExpr(measure)
@@ -818,12 +1131,22 @@ export function buildQuestion(form: PanelForm): Record<string, unknown> {
 }
 
 /**
- * How a form's answer is drawn. A number has no axis, so it names no keys.
+ * How a form's answer is drawn: its slots, and the display settings its kind can use.
+ *
+ * A setting the kind cannot draw is left off rather than carried: a pie saved with a table's
+ * stripes would bring them back as a surprise the day somebody turns it into a table again.
+ */
+export function figure(form: PanelForm): ChartPanel['viz'] {
+  return { ...slotsOf(form), ...displayFor(form.kind, form.display) }
+}
+
+/**
+ * The slots of a form's drawing. A number has no axis, so it names no keys.
  *
  * One measure needs nothing but `y`; several are several series, and the list is what says so —
  * otherwise the drawing would show the first number and quietly leave the others out.
  */
-export function figure(form: PanelForm): ChartPanel['viz'] {
+function slotsOf(form: PanelForm): ChartPanel['viz'] {
   // A scatter names two of its numbers: the first is the x, the rest are the y.
   if (form.kind === 'scatter') {
     const numbers = form.measures.filter(Boolean).map(measureKey)
@@ -833,6 +1156,11 @@ export function figure(form: PanelForm): ChartPanel['viz'] {
     return { kind: form.kind }
   }
   if (form.kind === 'number') return { kind: 'number' }
+  // A histogram names the column whose values it bins: the raw column, never a fold of it.
+  if (form.kind === 'histogram') {
+    const column = measureBase(form.measures.find(Boolean) ?? '')
+    return { kind: 'histogram', series: [{ key: column, type: 'bar' }] }
+  }
   // A pie and a sunburst hold exactly one number and draw no shape per series; a hierarchy also
   // carries its levels.
   // The side names the axis, the top cuts it: the first of each is what a drawing points at.
@@ -843,11 +1171,11 @@ export function figure(form: PanelForm): ChartPanel['viz'] {
   const cut = rawCut === undefined ? undefined : dimensionKey(rawCut)
   const below = rawBelow.map(dimensionKey)
 
-  if (form.kind === 'pie') {
+  if (form.kind === 'pie' || form.kind === 'divergingBar') {
     return {
-      kind: 'pie',
+      kind: form.kind,
       x: axis,
-      series: [{ key: measureKey(form.measures[0]), type: 'bar', axis: 'left' }],
+      series: [{ key: measureKey(form.measures.find(Boolean) ?? ''), type: 'bar', axis: 'left' }],
     }
   }
   if (form.kind === 'sunburst') {

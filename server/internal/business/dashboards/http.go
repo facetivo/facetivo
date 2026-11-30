@@ -1,9 +1,11 @@
 package dashboards
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
@@ -63,6 +65,29 @@ func (h *Handler) AskPanel(w http.ResponseWriter, r *http.Request) {
 	result, err := h.service.declarations.AskSQLInDomain(r.Context(), actor,
 		strings.TrimSpace(body.GroupID), strings.TrimSpace(body.Panel.DomainID), statement)
 	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, result)
+}
+
+// ComparePanel answers a panel for the period on the board and for the period before it. The
+// comparison is computed from the panel's own question; nothing has to be stored for it.
+func (h *Handler) ComparePanel(w http.ResponseWriter, r *http.Request) {
+	var body panelCompareBody
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	result, err := h.service.ComparePanel(r.Context(), httpx.Actor(r.Context()), body, time.Now())
+	if err != nil {
+		// A panel that names a column its dataset does not have is a mistake in the panel; anything
+		// else — a refusal, a missing dataset, a failed query — is said the way every ask says it.
+		var written *statementError
+		if errors.As(err, &written) {
+			httpx.Fail(w, r, httpx.ValidationError(map[string]string{"panel": written.Error()}))
+			return
+		}
 		httpx.Fail(w, r, err)
 		return
 	}

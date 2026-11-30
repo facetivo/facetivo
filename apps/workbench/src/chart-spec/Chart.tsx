@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useContext, useEffect, useRef } from 'react'
 import * as echarts from 'echarts/core'
 import {
   BarChart,
@@ -13,10 +13,17 @@ import {
   ScatterChart,
   SunburstChart,
 } from 'echarts/charts'
-import { GridComponent, LegendComponent, TooltipComponent, VisualMapComponent } from 'echarts/components'
+import {
+  GridComponent,
+  LegendComponent,
+  MarkLineComponent,
+  TooltipComponent,
+  VisualMapComponent,
+} from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { useTheme } from '@console/state/theme'
 import { chartOption, chartPalette, type Drawn } from './option'
+import { BoardPalette } from './palette'
 
 // Only what a fence can draw is registered. The whole of echarts is about a megabyte, and this
 // app draws a table and a single number itself rather than pay for the parts that do.
@@ -34,6 +41,8 @@ echarts.use([
   GaugeChart,
   GridComponent,
   LegendComponent,
+  // A target or an average drawn across a plot: a board's reference lines.
+  MarkLineComponent,
   TooltipComponent,
   VisualMapComponent,
   CanvasRenderer,
@@ -53,6 +62,7 @@ export default function Chart({
   onPick?: (label: string) => void
 }) {
   const { choice } = useTheme()
+  const palette = useContext(BoardPalette)
   const host = useRef<HTMLDivElement>(null)
   const chart = useRef<ReturnType<typeof echarts.init> | null>(null)
   // The handler is read at click time rather than bound once: the card around this chart re-renders
@@ -75,17 +85,28 @@ export default function Chart({
     // instead of scaling the picture — the reason a chart is a canvas and not an image.
     const resize = new ResizeObserver(() => created.resize())
     resize.observe(element)
+    // A picture is copied without the pointer's own marks: the tooltip and the axis shadow are a
+    // reading aid, not part of the drawing.
+    const beforeCapture = () => {
+      created.dispatchAction({ type: 'hideTip' })
+      created.dispatchAction({ type: 'updateAxisPointer', currTrigger: 'leave' })
+    }
+    element.addEventListener('wb:capture', beforeCapture)
     return () => {
+      element.removeEventListener('wb:capture', beforeCapture)
       resize.disconnect()
       created.dispose()
       chart.current = null
     }
   }, [])
 
-  // The palette is read from the page, so switching the theme is a reason to draw again.
+  // The palette is read from where the chart is, so switching the theme — the page's or the
+  // board's — is a reason to draw again.
   useEffect(() => {
-    chart.current?.setOption(chartOption(drawn, chartPalette()), { notMerge: true })
-  }, [drawn, choice])
+    chart.current?.setOption(chartOption(drawn, chartPalette(host.current)), { notMerge: true })
+    // The export waits for this: a canvas that exists is not yet a canvas that has been drawn.
+    host.current?.setAttribute('data-drawn', '')
+  }, [drawn, choice, palette])
 
   return <div className="wb-chart-canvas" ref={host} />
 }

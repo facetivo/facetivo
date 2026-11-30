@@ -1309,6 +1309,192 @@ export interface QueryFilter {
   values: string[]
 }
 
+/** What a panel draws: one kind of picture, and the columns of the answer each of its slots reads. */
+export type DashboardKind =
+  | 'table'
+  | 'number'
+  | 'line'
+  | 'bar'
+  | 'area'
+  | 'pie'
+  | 'sunburst'
+  | 'funnel'
+  | 'radar'
+  | 'heatmap'
+  | 'pivot'
+  | 'waterfall'
+  | 'sankey'
+  | 'boxplot'
+  | 'gauge'
+  | 'scatter'
+  | 'histogram'
+  | 'divergingBar'
+  | 'text'
+
+/** A colour by what it means, never by its value: each meaning has a light and a dark rendering. */
+export type PanelTone = 'accent' | 'success' | 'warning' | 'danger' | 'muted'
+
+/** How a table is drawn. Every field is optional and absent is how tables were drawn before. */
+export interface PanelTableStyle {
+  density?: 'compact' | 'comfortable'
+  zebra?: boolean
+  borders?: 'rows' | 'grid' | 'none'
+  header?: 'muted' | 'plain'
+  /** A fill of the author's own behind the header row; absent is the muted or plain style. */
+  headerFill?: string
+  empty?: 'blank' | 'dash'
+  align?: 'auto' | 'left'
+}
+
+/** How one column of the answer writes its numbers down. Overrides the panel's own format. */
+export interface PanelFieldFormat {
+  unit?: 'none' | 'short' | 'currency' | 'percent' | 'bytes' | 'duration' | 'scientific'
+  currency?: string
+  bytesMode?: 'binary' | 'decimal'
+  decimals?: number
+  prefix?: string
+  suffix?: string
+  /** `ratio` reads 0.25 as 25%; `value` (the default) prints 0.25%. */
+  percentScale?: 'value' | 'ratio'
+  /** Where this column sits in its cell; a column's own choice wins over the table's. */
+  align?: 'left' | 'center' | 'right'
+  /** `plus` writes a leading + on a positive number; the default leaves it bare. */
+  sign?: 'auto' | 'plus'
+  /** What a zero reads as: the digit, a dash, or nothing. */
+  zero?: 'zero' | 'dash' | 'blank'
+  /** How a negative number is written: a minus sign, or the accounting parentheses. */
+  negative?: 'minus' | 'parentheses'
+}
+
+/** A card's title bar: the fill behind it and the ink on it. Absent is the page's own surface. */
+export interface PanelHeaderStyle {
+  fill?: string
+  text?: string
+}
+
+/** How a text panel is written: its surface, ink, size and placement. */
+export interface PanelTextStyle {
+  fill?: string
+  color?: string
+  size?: number
+  weight?: 'normal' | 'medium' | 'bold'
+  align?: 'left' | 'center' | 'right'
+}
+
+export type ConditionalIcon = 'up' | 'down' | 'flat' | 'warn' | 'ok'
+
+/** One icon rule: the first rule a value meets decides its icon. */
+export interface ConditionalIconRule {
+  op: 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte'
+  value: string
+  icon: ConditionalIcon
+  tone?: PanelTone
+  /** A colour of the author's own, used only where it stays readable on the page. */
+  color?: string
+}
+
+/** A rule that makes one column's values visible at a glance. One rule per column. */
+export interface PanelConditional {
+  field: string
+  mode: 'bar' | 'scale' | 'icons' | 'sign'
+  tone?: PanelTone
+  color?: string
+  /** Scale ends. Absent is the column's own smallest and largest value. */
+  min?: string
+  max?: string
+  from?: PanelTone
+  to?: PanelTone
+  fromColor?: string
+  toColor?: string
+  rules?: ConditionalIconRule[]
+  /** Sign mode: what a positive and a negative value are written in. */
+  positiveTone?: PanelTone
+  positiveColor?: string
+  negativeTone?: PanelTone
+  negativeColor?: string
+  /** Sign mode: a positive value also carries a leading +. */
+  plus?: boolean
+}
+
+/** A line across a cartesian chart: a fixed value, or the average of what is drawn. */
+export interface PanelReference {
+  kind: 'const' | 'avg'
+  value?: string
+  label?: string
+  axis?: 'left' | 'right'
+  tone?: PanelTone
+}
+
+/** A row under a table summing up what it shows. */
+export interface PanelTotals {
+  fn: 'sum' | 'avg' | 'count'
+  /** The columns the row sums up. Absent is every numeric column. */
+  columns?: string[]
+  /** The columns that also show each row's share of their sum. */
+  shares?: string[]
+}
+
+/** Which way a change is good: rising revenue is good news, rising cost is not. */
+export type CompareGood = 'up' | 'down' | 'neutral'
+
+/**
+ * Year on year and period on period, computed by the server from the panel's own question over the
+ * period before. Nothing has to be stored for it.
+ */
+export interface PanelCompare {
+  /** The column the period is read on: a dataset column, or a column of a statement's answer. */
+  timeField: string
+  /** The size of one bucket, for a statement grouped by its time column. */
+  grain?: string
+  kinds: ('yoy' | 'previous')[]
+  metrics: { key: string; good: CompareGood }[]
+}
+
+/** The comparison window a panel sends with an ask: what to compare, on which time key. */
+export interface PanelCompareQuery {
+  timeField: string
+  timeKey?: string
+  grain?: string
+  keys?: string[]
+  kinds: ('yoy' | 'previous')[]
+}
+
+export interface DashboardViz {
+  kind: DashboardKind
+  x?: string
+  y?: string
+  /** The levels below `x`: what a hierarchy is made of. */
+  path?: string[]
+  /** A second dimension a bar is cut by. */
+  split?: string
+  stack?: 'grouped' | 'stacked' | 'percent'
+  series?: { key: string; type: 'bar' | 'line'; axis?: 'left' | 'right' }[]
+  style?: PanelTableStyle
+  fields?: Record<string, PanelFieldFormat>
+  conditional?: PanelConditional[]
+  reference?: PanelReference[]
+  totals?: PanelTotals
+  /** How many bins a histogram cuts its values into. */
+  bins?: number
+  compare?: PanelCompare
+  /** Write each bar's number on the bar. Absent is the picture without them. */
+  showValues?: boolean
+  /** The title bar's own colours, when the author gave it any. */
+  header?: PanelHeaderStyle
+  /** A text panel's body. `kind: 'text'` carries no dataset and no query. */
+  text?: string
+  textStyle?: PanelTextStyle
+}
+
+/** What the server answers for a panel compared with earlier periods. */
+export interface PanelCompareAnswer {
+  current: DatasetAnswer
+  periods?: Record<string, { from: string; to: string }>
+  /** Per kind, the earlier period's row lined up with each current row, or null. */
+  previous?: Record<string, (unknown[] | null)[]>
+  unavailable?: 'time' | 'range' | 'kind'
+}
+
 /**
  * One answer on a dashboard: where it sits, what it asks, and how it is drawn.
  *
@@ -1334,33 +1520,9 @@ export interface DashboardPanel {
   /** A statement the panel runs instead of a declared dataset's question. */
   sql?: string
   domainId?: string
-  viz: {
-    kind:
-      | 'table'
-      | 'number'
-      | 'line'
-      | 'bar'
-      | 'area'
-      | 'pie'
-      | 'sunburst'
-      | 'funnel'
-      | 'radar'
-      | 'heatmap'
-      | 'pivot'
-      | 'waterfall'
-      | 'sankey'
-      | 'boxplot'
-      | 'gauge'
-      | 'scatter'
-    x?: string
-    y?: string
-    /** The levels below `x`: what a hierarchy is made of. */
-    path?: string[]
-    /** A second dimension a bar is cut by. */
-    split?: string
-    stack?: 'grouped' | 'stacked' | 'percent'
-    series?: { key: string; type: 'bar' | 'line'; axis?: 'left' | 'right' }[]
-  }
+  /** The collapsible section this panel belongs to; absent is ungrouped. */
+  section?: string
+  viz: DashboardViz
   title?: string | Record<string, string>
   labels?: Record<string, string | Record<string, string>>
   /** How this panel writes its numbers down: shortening, unit and decimals. */
@@ -1436,9 +1598,19 @@ export interface DashboardLink {
   to: { filter: string }
 }
 
+export interface DashboardSection {
+  id: string
+  title: string
+  collapsed?: boolean
+  /** Where the section sits, fixed when its first panel arrives; absent is derived from members. */
+  y?: number
+}
+
 export interface DashboardBody {
   grid: { columns: number; rowHeight: number; gap: number }
   panels: DashboardPanel[]
+  /** Named collapsible groups of panels. A panel names its section by id; absent is ungrouped. */
+  sections?: DashboardSection[]
   /**
    * The lines of the filter bar, in order. The line is the structure: an empty line is a layout
    * decision the author made, and a `row` on each condition would describe the same layout twice.
@@ -1447,6 +1619,14 @@ export interface DashboardBody {
   /** Dashboards saved before the bar had lines carry this flat list; read once, folded into one line. */
   filters?: DashboardFilter[]
   links: DashboardLink[]
+  /** The palette the board's series are drawn in. Absent is the platform's own. */
+  theme?: DashboardTheme
+}
+
+export type DashboardPalette = 'default' | 'warm' | 'cool' | 'mono'
+
+export interface DashboardTheme {
+  palette?: DashboardPalette
 }
 
 /** One line of the filter bar. A line may be empty. */

@@ -1,10 +1,12 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useI18n } from '@console/i18n'
-import { CloseIcon, PencilIcon, RefreshIcon } from '@console/components/icons'
-import type { DashboardPanel } from '@console/types'
+import { Menu } from '@console/components/ui'
+import { CloseIcon, CopyIcon, DownloadIcon, FolderIcon, PencilIcon, RefreshIcon } from '@console/components/icons'
+import type { DashboardPanel, DashboardSection } from '@console/types'
 import type { ChartChrome } from '../../chart-spec/ChartCard'
 import { pickText } from '../../chart-spec/text'
-import { GRID, clampPlacement } from './dashboard'
+import { headerInk } from '../../chart-spec/header'
+import { GRID, clampPlacement, settle } from './dashboard'
 
 /**
  * The grid, and the two gestures that change it.
@@ -27,17 +29,28 @@ export function DashboardGrid({
   panels,
   grid = GRID,
   editable,
+  yOffset = 0,
+  sections = [],
   onPlace,
   onOpen,
   onRemove,
+  onDuplicate,
+  onCopy,
+  onMoveToSection,
   renderPanel,
 }: {
   panels: DashboardPanel[]
   grid?: { columns: number; rowHeight: number; gap: number }
   editable: boolean
+  /** The first grid row drawn; a section's panels keep board coordinates but start at its own top. */
+  yOffset?: number
+  sections?: DashboardSection[]
   onPlace: (panel: DashboardPanel) => void
   onOpen: (panel: DashboardPanel) => void
   onRemove: (panel: DashboardPanel) => void
+  onDuplicate: (panel: DashboardPanel) => void
+  onCopy: (panel: DashboardPanel) => void
+  onMoveToSection: (panel: DashboardPanel, sectionId: string) => void
   /**
    * The body, and a way for it to hand back what it knows: how many rows, how long it took, and
    * what to do about it. Those belong in the header, which is this component's row.
@@ -81,6 +94,13 @@ export function DashboardGrid({
     setPreview(clampPlacement(next, grid.columns))
   }
 
+  // While a card is being dragged, the others make room immediately. Waiting for the drop made
+  // the dragged card look as if it had gone behind the card it was over.
+  const arranged = useMemo(
+    () => (drag && preview ? settle(panels, preview, grid.columns) : panels),
+    [drag, preview, panels, grid.columns],
+  )
+
   const end = () => {
     // A press that never moved is a click, and a click on a panel opens it rather than restating
     // where it already is.
@@ -101,22 +121,33 @@ export function DashboardGrid({
         gap: `${grid.gap}px`,
       }}
     >
-      {panels.map((panel) => {
+      {arranged.map((panel) => {
         const shown = preview && preview.id === panel.id ? preview : panel
-        const title = pickText(panel.title, locale, panel.defaultLocale) ?? t('dashboards.untitledPanel')
+        // A text panel may have no title at all: its body is the title, and an empty header is
+        // better than the platform's word for a panel nobody named.
+        const title =
+          pickText(panel.title, locale, panel.defaultLocale) ??
+          (panel.viz.kind === 'text' ? '' : t('dashboards.untitledPanel'))
         const chromeOf = chrome[panel.id]
+        const header = shown.viz.header
+        const headStyle = header
+          ? { background: header.fill, color: headerInk(header) }
+          : undefined
         return (
           <section
             key={panel.id}
             className="wb-dashboard-card"
             data-active={preview?.id === panel.id ? '' : undefined}
+            data-dragging={preview?.id === panel.id ? '' : undefined}
             style={{
               gridColumn: `${shown.x + 1} / span ${shown.w}`,
-              gridRow: `${shown.y + 1} / span ${shown.h}`,
+              gridRow: `${Math.max(1, shown.y - yOffset + 1)} / span ${shown.h}`,
             }}
           >
             <header
               className="wb-dashboard-card-head"
+              data-header={header ? '' : undefined}
+              style={headStyle}
               onPointerDown={begin(panel, 'move')}
               onPointerMove={move}
               onPointerUp={end}
@@ -129,58 +160,131 @@ export function DashboardGrid({
               {/* What the answer cost and what can be done with it, on the header's own line and
                   only while the card is looked at. A dashboard of six cards with six control strips is
                   a wall of chrome; the numbers are there when a finger is on one. */}
-              {/* A duration is said only where work was done: a live ask was timed; a stored answer
-                  was not, and saying "0 ms" would time something nobody waited for. */}
-              {chromeOf?.elapsedMs !== undefined ? (
-                <span className="wb-dashboard-card-meta">{`${chromeOf.elapsedMs} ms`}</span>
-              ) : null}
-              {chromeOf?.refreshing ? <span className="wb-dashboard-card-meta">{t('workbench.chartReading')}</span> : null}
-              {chromeOf?.hasSql ? (
-                <button
-                  type="button"
-                  className="wb-dashboard-card-act wb-dashboard-card-sql"
-                  aria-expanded={chromeOf.sqlOpen}
-                  onClick={chromeOf.toggleSql}
-                >
-                  {t('workbench.chartSql')}
-                </button>
-              ) : null}
-              {chromeOf?.canRefresh ? (
-                <button
-                  type="button"
-                  className="wb-dashboard-card-act"
-                  aria-label={t('workbench.chartRefresh')}
-                  title={t('workbench.chartRefresh')}
-                  disabled={chromeOf.refreshing}
-                  onClick={chromeOf.refresh}
-                >
-                  <RefreshIcon size={13} />
-                </button>
-              ) : null}
-              {editable ? (
+              <span className="wb-dashboard-card-tools">
+                {/* A duration is said only where work was done: a live ask was timed; a stored
+                    answer was not, and saying "0 ms" would time something nobody waited for. */}
+                {chromeOf?.elapsedMs !== undefined ? (
+                  <span className="wb-dashboard-card-meta">{`${chromeOf.elapsedMs} ms`}</span>
+                ) : null}
+                {chromeOf?.refreshing ? (
+                  <span className="wb-dashboard-card-meta">{t('workbench.chartReading')}</span>
+                ) : null}
+                {chromeOf?.hasSql ? (
+                  <button
+                    type="button"
+                    className="wb-dashboard-card-act wb-dashboard-card-sql"
+                    aria-expanded={chromeOf.sqlOpen}
+                    onClick={chromeOf.toggleSql}
+                  >
+                    {t('workbench.chartSql')}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="wb-dashboard-card-act"
-                  aria-label={t('dashboards.editPanel')}
-                  title={t('dashboards.editPanel')}
-                  onClick={() => onOpen(panel)}
+                  aria-label={t('workbench.chartCopyImage')}
+                  title={t('workbench.chartCopyImage')}
+                  onClick={(event) => {
+                    const chart = event.currentTarget.closest('.wb-dashboard-card')?.querySelector('.wb-chart')
+                    if (!chart) return
+                    const rect = event.currentTarget.getBoundingClientRect()
+                    chart.dispatchEvent(
+                        new MouseEvent('contextmenu', {
+                          bubbles: true,
+                          cancelable: true,
+                          clientX: rect.left,
+                          clientY: rect.bottom,
+                      }),
+                    )
+                  }}
                 >
-                  <PencilIcon size={13} />
+                  <DownloadIcon size={13} />
                 </button>
-              ) : null}
-              {editable ? (
-                <button
-                  type="button"
-                  className="wb-dashboard-card-act"
-                  aria-label={t('dashboards.removePanel')}
-                  title={t('dashboards.removePanel')}
-                  onClick={() => onRemove(panel)}
-                >
-                  <CloseIcon size={13} />
-                </button>
-              ) : null}
+                {chromeOf?.canRefresh ? (
+                  <button
+                    type="button"
+                    className="wb-dashboard-card-act"
+                    aria-label={t('workbench.chartRefresh')}
+                    title={t('workbench.chartRefresh')}
+                    disabled={chromeOf.refreshing}
+                    onClick={chromeOf.refresh}
+                  >
+                    <RefreshIcon size={13} />
+                  </button>
+                ) : null}
+                {editable && sections.length > 0 ? (
+                  <Menu
+                    label={t('dashboards.moveToSection')}
+                    panelWidth={200}
+                    trigger={
+                      <button
+                        type="button"
+                        className="wb-dashboard-card-act"
+                        aria-label={t('dashboards.moveToSection')}
+                        title={t('dashboards.moveToSection')}
+                      >
+                        <FolderIcon size={13} />
+                      </button>
+                    }
+                    items={[
+                      {
+                        label: t('dashboards.ungrouped'),
+                        checked: !panel.section,
+                        onSelect: () => onMoveToSection(panel, ''),
+                      },
+                      ...sections.map((section) => ({
+                        label: section.title,
+                        checked: panel.section === section.id,
+                        onSelect: () => onMoveToSection(panel, section.id),
+                      })),
+                    ]}
+                  />
+                ) : null}
+                {editable ? (
+                  <Menu
+                    label={t('dashboards.copyPanel')}
+                    panelWidth={200}
+                    trigger={
+                      <button
+                        type="button"
+                        className="wb-dashboard-card-act"
+                        aria-label={t('dashboards.copyPanel')}
+                        title={t('dashboards.copyPanel')}
+                      >
+                        <CopyIcon size={13} />
+                      </button>
+                    }
+                    items={[
+                      { label: t('dashboards.duplicatePanelHere'), onSelect: () => onDuplicate(panel) },
+                      { label: t('dashboards.copyPanelToAnotherBoard'), onSelect: () => onCopy(panel) },
+                    ]}
+                  />
+                ) : null}
+                {editable ? (
+                  <button
+                    type="button"
+                    className="wb-dashboard-card-act"
+                    aria-label={t('dashboards.editPanel')}
+                    title={t('dashboards.editPanel')}
+                    onClick={() => onOpen(panel)}
+                  >
+                    <PencilIcon size={13} />
+                  </button>
+                ) : null}
+                {editable ? (
+                  <button
+                    type="button"
+                    className="wb-dashboard-card-act"
+                    aria-label={t('dashboards.removePanel')}
+                    title={t('dashboards.removePanel')}
+                    onClick={() => onRemove(panel)}
+                  >
+                    <CloseIcon size={13} />
+                  </button>
+                ) : null}
+              </span>
             </header>
-            <div className="wb-dashboard-card-body">
+            <div className="wb-dashboard-card-body" data-kind={shown.viz.kind}>
               {renderPanel(panel, (next) =>
                 setChrome((current) =>
                   current[panel.id] === next ? current : { ...current, [panel.id]: next },

@@ -219,6 +219,15 @@ func (s *Service) Delete(ctx context.Context, actor *domain.User, id string,
 // checkDashboard is the shape of a body, which is the only part of it this layer can be sure about.
 // A layout that says it has two panels in the same place is a page nobody can use; a statement that
 // names a dataset that was renamed is a page that says so in the panel, one panel at a time.
+// isTextPanel reports whether a panel is the author's own words: it has no dataset to ask and no
+// statement to run.
+func isTextPanel(panel *domain.DashboardPanel) bool {
+	var viz struct {
+		Kind string `json:"kind"`
+	}
+	return json.Unmarshal(panel.Viz, &viz) == nil && viz.Kind == "text"
+}
+
 func checkDashboard(fields map[string]string, name, description string, body *domain.DashboardBody) {
 	// Fold whatever shape the caller sent — a flat list from an old dashboard, or lines — before reading
 	// either, so there is one list to check.
@@ -238,6 +247,27 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 		fields["body.panels"] = fmt.Sprintf("A dashboard holds at most %d panels.", dashboardPanelsLimit)
 	}
 
+	seenSections := map[string]bool{}
+	for at := range body.Sections {
+		section := &body.Sections[at]
+		path := fmt.Sprintf("body.sections[%d]", at)
+		if !dashboardPanelID.MatchString(section.ID) {
+			fields[path+".id"] = "A section id is 1-32 letters, digits, dashes or underscores."
+		} else if seenSections[section.ID] {
+			fields[path+".id"] = "Two sections cannot share an id."
+		}
+		seenSections[section.ID] = true
+		if strings.TrimSpace(section.Title) == "" || utf8.RuneCountInString(section.Title) > 120 {
+			fields[path+".title"] = "A section needs a name under 120 characters."
+		}
+		if section.Y != nil && (*section.Y < 0 || *section.Y > dashboardMaxRows) {
+			fields[path+".y"] = "A section sits inside the dashboard."
+		}
+	}
+	if len(body.Sections) > 20 {
+		fields["body.sections"] = "A dashboard keeps at most 20 sections."
+	}
+
 	seenPanels := map[string]bool{}
 	for at := range body.Panels {
 		panel := &body.Panels[at]
@@ -248,6 +278,9 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 			fields[path+".id"] = "Two panels cannot share an id."
 		}
 		seenPanels[panel.ID] = true
+		if panel.Section != "" && !seenSections[panel.Section] {
+			fields[path+".section"] = "A panel belongs to a section that exists."
+		}
 
 		switch {
 		case panel.W < 1 || panel.W > body.Grid.Columns:
@@ -264,7 +297,14 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 
 		// One way or the other: a statement says everything, a dataset needs the question that names
 		// what to take from it. Both is two answers in one card, and nothing would say which is drawn.
+		// A text panel is neither: it says what its author wrote and asks nothing.
 		statement := strings.TrimSpace(panel.SQL)
+		if isTextPanel(panel) {
+			if statement != "" || panel.Dataset != "" || len(panel.Question) > 0 {
+				fields[path] = "A text panel has no dataset and no statement."
+			}
+			continue
+		}
 		switch {
 		case statement != "" && (panel.Dataset != "" || len(panel.Question) > 0):
 			fields[path+".sql"] = "A panel asks one way: a statement, or a dataset with a question."
@@ -347,6 +387,11 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 		if strings.TrimSpace(link.From.Field) == "" {
 			fields[path+".from.field"] = "A link names the column a click was made in."
 		}
+	}
+
+	// A palette is named, not described: an unknown name would draw in colours nobody defined.
+	if body.Theme != nil && body.Theme.Palette != "" && !domain.DashboardPalettes[body.Theme.Palette] {
+		fields["body.theme.palette"] = "A board's palette is `default`, `warm`, `cool` or `mono`."
 	}
 
 	body.Normalize()

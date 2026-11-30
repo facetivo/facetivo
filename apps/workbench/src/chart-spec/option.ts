@@ -1,6 +1,8 @@
 import type { EChartsOption } from 'echarts'
 import type { SunburstSeriesOption } from 'echarts/charts'
-import { tick } from './format'
+import type { PanelTone } from '@console/types'
+import { axisText, figure, tick } from './format'
+import type { PanelFormat } from './spec'
 
 /** One drawn key, as far as the drawing is concerned: a name, a shape, a side and its numbers. */
 export interface DrawnSeries {
@@ -9,6 +11,20 @@ export interface DrawnSeries {
   axis: 'left' | 'right'
   /** A gap is a row the answer had no number for; it is drawn as a gap, not as a zero. */
   values: (number | null)[]
+  /** How this series' numbers are written where they are read whole: the tooltip. */
+  format?: PanelFormat
+  /** Per point, the change against each earlier period, already written down. */
+  changes?: string[][]
+}
+
+/** A line across the plot, resolved to a number before it reaches the drawing. */
+export interface DrawnReference {
+  value: number
+  label: string
+  axis: 'left' | 'right'
+  tone: PanelTone
+  /** An average is drawn dotted, a target dashed: two lines that mean different things look it. */
+  kind: 'const' | 'avg'
 }
 
 // Colours are read off the page rather than written down here. The theme is a set of custom
@@ -26,6 +42,8 @@ export interface Palette {
   ink: string
   /** One hue per drawn key, in the order they are read. */
   hues: string[]
+  /** A colour per meaning, for what is drawn because of what it means rather than which key it is. */
+  tones: Record<PanelTone, string>
 }
 
 const VARS = {
@@ -38,6 +56,8 @@ const VARS = {
 
 const HUE_VARS = ['--chart-series-1', '--chart-series-2', '--chart-series-3', '--chart-series-4']
 
+const TONES: PanelTone[] = ['accent', 'success', 'warning', 'danger', 'muted']
+
 const FALLBACK: Palette = {
   stroke: 'rgb(37, 99, 235)',
   text: 'rgb(107, 114, 128)',
@@ -45,12 +65,22 @@ const FALLBACK: Palette = {
   surface: 'rgb(255, 255, 255)',
   ink: 'rgb(31, 41, 55)',
   hues: ['rgb(37, 99, 235)', 'rgb(4, 120, 87)', 'rgb(180, 83, 9)', 'rgb(220, 38, 38)'],
+  tones: {
+    accent: 'rgb(37, 99, 235)',
+    success: 'rgb(22, 163, 74)',
+    warning: 'rgb(217, 119, 6)',
+    danger: 'rgb(220, 38, 38)',
+    muted: 'rgb(107, 114, 128)',
+  },
 }
 
 // A custom property is read at its computed value, so `var(--blue-600)` arrives as "37 99 235" —
 // three numbers, which is the one shape canvas can be handed without a CSS parser in between.
-export function chartPalette(): Palette {
-  const style = getComputedStyle(document.documentElement)
+//
+// It is read off the element the chart is drawn in, not off the page: a board that names its own
+// palette sets the series colours on itself, and a chart reading <html> would never see them.
+export function chartPalette(from?: Element | null): Palette {
+  const style = getComputedStyle(from ?? document.documentElement)
   const read = (name: string, fallback: string) => {
     const raw = style.getPropertyValue(name).trim()
     return raw ? `rgb(${raw.split(/\s+/).join(', ')})` : fallback
@@ -62,7 +92,37 @@ export function chartPalette(): Palette {
     surface: read(VARS.surface, FALLBACK.surface),
     ink: read(VARS.ink, FALLBACK.ink),
     hues: HUE_VARS.map((name, at) => read(name, FALLBACK.hues[at])),
+    tones: Object.fromEntries(
+      TONES.map((tone) => [tone, read(`--wb-tone-${tone}`, FALLBACK.tones[tone])]),
+    ) as Palette['tones'],
   }
+}
+
+/** The tooltip line for one point: the series, its whole number, and how it compares. */
+function tooltipLine(
+  marker: string,
+  name: string,
+  value: unknown,
+  format: PanelFormat | undefined,
+  changes: string[] | undefined,
+  locale: string,
+) {
+  const written = value === null || value === undefined ? '—' : figure(value, format, locale)
+  const compared = changes && changes.length > 0 ? ` <span style="opacity:.75">${changes.join(' · ')}</span>` : ''
+  return `${marker}${escapeHtml(name)} <b>${escapeHtml(written)}</b>${compared}`
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (one) => `&#${one.charCodeAt(0)};`)
+}
+
+/** Black or white, whichever survives the colour it is written on. */
+function inkOn(color: string): string {
+  const parts = color.match(/\d+(?:\.\d+)?/g)
+  if (!parts || parts.length < 3) return '#ffffff'
+  const [r, g, b] = parts.slice(0, 3).map(Number)
+  const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+  return luminance > 0.55 ? '#1f2937' : '#ffffff'
 }
 
 function cartesianOption(
@@ -71,11 +131,18 @@ function cartesianOption(
     series,
     stack,
     area,
+    references,
+    locale = 'en',
+    showValues = false,
   }: {
     labels: string[]
     series: DrawnSeries[]
     stack?: 'grouped' | 'stacked' | 'percent'
     area?: boolean
+    references?: DrawnReference[]
+    locale?: string
+    /** Write each bar's number on the bar, with an ink that survives the bar's colour. */
+    showValues?: boolean
   },
   palette: Palette,
 ): EChartsOption {
@@ -84,18 +151,79 @@ function cartesianOption(
   // A legend is only worth its row when there is more than one thing to name.
   const named = series.length > 1
   const onlyLines = series.every((one) => one.type === 'line')
+  // Each line goes on the first series read against its axis: a reference belongs to an axis, not
+  // to a series, and drawing it once is what keeps a two-series chart from showing it twice.
+  const referencesOn = (at: number) => {
+    const side = series[at].axis
+    if (series.findIndex((one) => one.axis === side) !== at) return []
+    return (references ?? []).filter((one) => (one.axis === 'right') === (side === 'right'))
+  }
+  const markLine = (at: number) => {
+    const lines = referencesOn(at)
+    if (lines.length === 0) return {}
+    return {
+      markLine: {
+        silent: true,
+        symbol: 'none',
+        animation: false,
+        data: lines.map((one) => ({
+          yAxis: one.value,
+          lineStyle: {
+            color: palette.tones[one.tone],
+            type: one.kind === 'avg' ? ('dotted' as const) : ('dashed' as const),
+            width: 1.25,
+          },
+          // The label sits on its own chip of the page's surface: a line drawn through the top of a
+          // bar would otherwise write its name in grey on the bar's own colour.
+          label: {
+            formatter: one.label,
+            position: 'insideEndTop' as const,
+            color: palette.tones[one.tone],
+            fontSize: 10,
+            backgroundColor: palette.surface,
+            padding: [1, 4],
+            borderRadius: 3,
+          },
+        })),
+      },
+    }
+  }
 
-  const valueAxis = (show: boolean, split: boolean) => ({
-    type: 'value' as const,
-    show,
-    // A line is read as a shape, so it takes the range its values have. A bar is read as a
-    // length, so it starts at zero — anything else makes 3% look like a doubling.
-    scale: onlyLines,
-    axisLine: { show: false },
-    axisTick: { show: false },
-    axisLabel: { color: palette.text, fontSize: 11, formatter: (value: number) => tick(value) },
-    splitLine: { show: split, lineStyle: { color: palette.line, opacity: 0.6 } },
-  })
+  const valueAxis = (show: boolean, split: boolean, side: 'left' | 'right') => {
+    // The axis is written in the unit of the numbers read against it, and stretches to take in any
+    // line drawn across it: a target above every bar is still a target somebody has to see.
+    const onSide = series.filter((one) => (one.axis === 'right') === (side === 'right'))
+    const format = onSide[0]?.format
+    const lines = (references ?? []).filter((one) => one.axis === side).map((one) => one.value)
+    const stacked = stack === 'stacked' && !onlyLines
+    const highs = labels.map((_, at) =>
+      stacked
+        ? onSide.reduce((total, one) => total + Math.max(0, one.values[at] ?? 0), 0)
+        : Math.max(...onSide.map((one) => one.values[at] ?? -Infinity)),
+    )
+    const lows = labels.map((_, at) => Math.min(...onSide.map((one) => one.values[at] ?? Infinity)))
+    const dataHigh = highs.length ? Math.max(...highs) : 0
+    const dataLow = lows.length ? Math.min(...lows) : 0
+    const highest = lines.length > 0 ? Math.max(...lines) : null
+    const lowest = lines.length > 0 ? Math.min(...lines) : null
+    return {
+      type: 'value' as const,
+      show,
+      // A line is read as a shape, so it takes the range its values have. A bar is read as a
+      // length, so it starts at zero — anything else makes 3% look like a doubling.
+      scale: onlyLines,
+      ...(highest !== null && highest > dataHigh && stack !== 'percent'
+        ? { max: highest + Math.abs(highest) * 0.08 }
+        : {}),
+      ...(lowest !== null && onlyLines && lowest < dataLow
+        ? { min: lowest - Math.abs(lowest) * 0.08 }
+        : {}),
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: palette.text, fontSize: 11, formatter: (value: number) => axisText(value, format, locale) },
+      splitLine: { show: split, lineStyle: { color: palette.line, opacity: 0.6 } },
+    }
+  }
 
   return {
     // Nothing moves on its own: a chart in a conversation is read, quoted and compared, and one
@@ -104,7 +232,7 @@ function cartesianOption(
     // The canvas cannot carry padding (echarts sizes it from the element's client box, which
     // counts padding), so the inset from the card's edge is the grid's — and with `containLabel`
     // it is an inset around the labels rather than around the plot.
-    grid: { left: 12, right: twoAxes ? 18 : 14, top: named ? 26 : 10, bottom: 8, containLabel: true },
+    grid: { left: 12, right: twoAxes ? 26 : 20, top: named ? 26 : 10, bottom: 18, containLabel: true },
     legend: named
       ? {
           top: 0,
@@ -125,8 +253,32 @@ function cartesianOption(
       borderWidth: 1,
       padding: [6, 8],
       // The whole number, not the shortened form the axis shows: this is where somebody reads
-      // the value rather than its shape.
+      // the value rather than its shape — written the way the panel writes it, with how it compares.
       textStyle: { color: palette.ink, fontSize: 12 },
+      formatter: (raw: unknown) => {
+        const items = (Array.isArray(raw) ? raw : [raw]) as {
+          axisValueLabel?: string
+          name?: string
+          marker?: string
+          seriesIndex?: number
+          dataIndex?: number
+          value?: unknown
+        }[]
+        if (items.length === 0) return ''
+        const head = escapeHtml(items[0].axisValueLabel ?? items[0].name ?? '')
+        const lines = items.map((item) => {
+          const drawn = series[item.seriesIndex ?? 0]
+          return tooltipLine(
+            item.marker ?? '',
+            drawn?.name ?? '',
+            item.value,
+            drawn?.format,
+            drawn?.changes?.[item.dataIndex ?? 0],
+            locale,
+          )
+        })
+        return [head, ...lines].join('<br/>')
+      },
     },
     xAxis: {
       type: 'category',
@@ -138,12 +290,33 @@ function cartesianOption(
       // dropped rather than set on top of each other.
       axisLabel: { color: palette.text, fontSize: 11, hideOverlap: true },
     },
-    yAxis: twoAxes ? [valueAxis(true, true), valueAxis(true, false)] : valueAxis(true, true),
+    yAxis: twoAxes
+      ? [valueAxis(true, true, 'left'), valueAxis(true, false, 'right')]
+      : valueAxis(true, true, 'left'),
     series: series.map((one, at) => ({
       name: one.name,
       type: one.type,
       yAxisIndex: one.axis === 'right' ? 1 : 0,
-      data: one.values,
+      // A label inside a bar is written on the bar's own colour, so it takes the ink that survives
+      // it; a label above the bar sits on the page and keeps the page's ink.
+      data:
+        showValues && one.type === 'bar'
+          ? one.values.map((value) => ({
+              value,
+              label: {
+                // The label sits on the bar rather than above it: a row of labels over the bars
+                // collides with the reference lines, and on a narrow card with its neighbours.
+                position:
+                  stack && stack !== 'grouped'
+                    ? ('inside' as const)
+                    : (value ?? 0) < 0
+                      ? ('insideBottom' as const)
+                      : ('insideTop' as const),
+                color: inkOn(hue(at)),
+              },
+            }))
+          : one.values,
+      ...markLine(at),
       // A gap where the answer had no number, rather than a line drawn through it as if it had one.
       connectNulls: false,
       ...(one.type === 'line'
@@ -164,6 +337,24 @@ function cartesianOption(
               ? { stack: 'one', ...(stack === 'percent' ? { stackStrategy: 'all' as const } : {}) }
               : {}),
             itemStyle: { color: hue(at), opacity: 0.85, borderRadius: [2, 2, 0, 0] },
+            ...(showValues
+              ? {
+                  label: {
+                    show: true,
+                    fontSize: 9,
+                    formatter: (params: { value?: unknown }) => {
+                      const value = (params as { value?: unknown }).value
+                      if (value === null || value === undefined) return ''
+                      // The bar is a dozen characters wide at most: the compact form fits inside it,
+                      // and the tooltip still has the whole number.
+                      return axisText(Number(value), one.format, locale)
+                    },
+                  },
+                  // More bars than the card is wide is the ordinary case; the label that would sit
+                  // on another is dropped rather than drawn twice.
+                  labelLayout: { hideOverlap: true },
+                }
+              : {}),
           }),
     })),
   }
@@ -193,6 +384,12 @@ export type Drawn =
       stack?: 'grouped' | 'stacked' | 'percent'
       /** Lines with the space under them filled: an area chart is that and nothing else. */
       area?: boolean
+      /** Lines across the plot: a target, an average. */
+      references?: DrawnReference[]
+      /** The reader's language, for every number written on the canvas. */
+      locale?: string
+      /** Write each bar's number on the bar. */
+      showValues?: boolean
     }
   | { shape: 'slice'; slices: Slice[] }
   | { shape: 'funnel'; slices: Slice[] }
@@ -209,8 +406,12 @@ export type Drawn =
       columns: string[]
       /** One band of columns per number, in the order the panel names them. */
       measures: string[]
+      /** The answer's key of each number, for its format, its rule and its comparison. */
+      keys: string[]
       /** Indexed row-major, then by measure: `(row * columns.length + column) * measures.length + m`. */
       cells: (number | null)[]
+      /** For each cell, the answer row it came from: what its comparison is read off. */
+      origin: (number | null)[]
     }
   /** The five numbers that make a box, one box per value of the axis. */
   | { shape: 'boxes'; boxes: { name: string; stats: [number, number, number, number, number] }[] }
@@ -218,6 +419,23 @@ export type Drawn =
   | { shape: 'gauge'; value: number; max: number }
   /** One point per row, read off two columns. */
   | { shape: 'points'; points: [number, number][]; x: string; y: string }
+  /** How many rows fall in each slice of one column's range. */
+  | {
+      shape: 'histogram'
+      bins: { from: number; to: number; count: number }[]
+      name: string
+      format?: PanelFormat
+      locale?: string
+    }
+  /** One signed number per category, either side of zero. */
+  | {
+      shape: 'diverging'
+      labels: string[]
+      values: (number | null)[]
+      name: string
+      format?: PanelFormat
+      locale?: string
+    }
 
 /** One entry point: the drawing asks what it has been handed, not which kind asked for it. */
 export function chartOption(drawn: Drawn, palette: Palette): EChartsOption {
@@ -230,9 +448,149 @@ export function chartOption(drawn: Drawn, palette: Palette): EChartsOption {
   if (drawn.shape === 'boxes') return boxOption(drawn, palette)
   if (drawn.shape === 'gauge') return gaugeOption(drawn, palette)
   if (drawn.shape === 'points') return scatterOption(drawn, palette)
+  if (drawn.shape === 'histogram') return histogramOption(drawn, palette)
+  if (drawn.shape === 'diverging') return divergingOption(drawn, palette)
   // A grid is a table; the app draws it, not the canvas.
   if (drawn.shape === 'grid') return {}
   return cartesianOption(drawn, palette)
+}
+
+/**
+ * Bins of equal width over one column's range. The last bin includes the largest value, so every
+ * value lands somewhere and the counts add up to the rows that had a number.
+ */
+export function binsOf(values: number[], count: number): { from: number; to: number; count: number }[] {
+  if (values.length === 0) return []
+  const bins = Math.min(50, Math.max(1, Math.round(count)))
+  const low = Math.min(...values)
+  const high = Math.max(...values)
+  if (low === high) return [{ from: low, to: high, count: values.length }]
+  const width = (high - low) / bins
+  const out = Array.from({ length: bins }, (_, at) => ({
+    from: low + width * at,
+    to: at === bins - 1 ? high : low + width * (at + 1),
+    count: 0,
+  }))
+  for (const value of values) {
+    const at = Math.min(bins - 1, Math.floor((value - low) / width))
+    out[at].count += 1
+  }
+  return out
+}
+
+function histogramOption(
+  drawn: { bins: { from: number; to: number; count: number }[]; name: string; format?: PanelFormat; locale?: string },
+  palette: Palette,
+): EChartsOption {
+  const edge = (value: number) => axisText(value, drawn.format, drawn.locale)
+  return {
+    animation: false,
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      backgroundColor: palette.surface,
+      borderColor: palette.line,
+      borderWidth: 1,
+      padding: [6, 8],
+      textStyle: { color: palette.ink, fontSize: 12 },
+    },
+    grid: { left: 12, right: 20, top: 12, bottom: 18, containLabel: true },
+    xAxis: {
+      type: 'category',
+      data: drawn.bins.map((one) => `${edge(one.from)}–${edge(one.to)}`),
+      axisLine: { lineStyle: { color: palette.line } },
+      axisTick: { show: false },
+      axisLabel: { color: palette.text, fontSize: 11, hideOverlap: true },
+    },
+    yAxis: {
+      type: 'value',
+      minInterval: 1,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: palette.text, fontSize: 11, formatter: (value: number) => tick(value) },
+      splitLine: { lineStyle: { color: palette.line, opacity: 0.6 } },
+    },
+    series: [
+      {
+        name: drawn.name,
+        type: 'bar',
+        // Bins touch: a histogram is a continuous range cut into pieces, not a row of categories.
+        barCategoryGap: '4%',
+        data: drawn.bins.map((one) => one.count),
+        itemStyle: { color: palette.hues[0], opacity: 0.85, borderRadius: [2, 2, 0, 0] },
+      },
+    ],
+  }
+}
+
+function divergingOption(
+  drawn: { labels: string[]; values: (number | null)[]; name: string; format?: PanelFormat; locale?: string },
+  palette: Palette,
+): EChartsOption {
+  const write = (value: unknown) => figure(value, drawn.format, drawn.locale)
+  const largest = drawn.values.reduce<number>((high, one) => Math.max(high, Math.abs(one ?? 0)), 0)
+  return {
+    animation: false,
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      backgroundColor: palette.surface,
+      borderColor: palette.line,
+      borderWidth: 1,
+      padding: [6, 8],
+      textStyle: { color: palette.ink, fontSize: 12 },
+      valueFormatter: (value) => (value === null || value === undefined ? '—' : write(value)),
+    },
+    grid: { left: 12, right: 24, top: 10, bottom: 18, containLabel: true },
+    // Zero is the middle: the same distance either way means the same size of change.
+    xAxis: {
+      type: 'value',
+      min: -largest || -1,
+      max: largest || 1,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: {
+        color: palette.text,
+        fontSize: 11,
+        formatter: (value: number) => axisText(value, drawn.format, drawn.locale),
+      },
+      splitLine: { lineStyle: { color: palette.line, opacity: 0.6 } },
+    },
+    yAxis: {
+      type: 'category',
+      data: drawn.labels,
+      inverse: true,
+      axisLine: { lineStyle: { color: palette.line } },
+      axisTick: { show: false },
+      axisLabel: { color: palette.text, fontSize: 11 },
+    },
+    series: [
+      {
+        name: drawn.name,
+        type: 'bar',
+        barCategoryGap: '35%',
+        data: drawn.values.map((value) => ({
+          value,
+          itemStyle: {
+            color: (value ?? 0) < 0 ? palette.tones.danger : palette.tones.success,
+            opacity: 0.85,
+            borderRadius: 2,
+          },
+        })),
+        label: {
+          show: true,
+          position: 'right',
+          color: palette.text,
+          fontSize: 10,
+          formatter: (params) => {
+            const value = Number((params as { value?: unknown }).value)
+            if (!Number.isFinite(value)) return ''
+            return `${value > 0 ? '+' : ''}${write(value)}`
+          },
+        },
+      },
+    ],
+  }
 }
 
 function pieOption(slices: Slice[], palette: Palette): EChartsOption {

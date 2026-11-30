@@ -107,6 +107,27 @@ const shapes: Record<ChartKind, ReactNode> = {
       <circle cx="17" cy="6" r="1.4" />
     </>
   ),
+  // Bars that touch: a range cut into pieces, not a row of categories.
+  histogram: (
+    <>
+      <path d="M3 20h18" />
+      <path d="M4 20v-5h4v5M8 20V9h4v11M12 20v-8h4v8M16 20v-3h4v3" />
+    </>
+  ),
+  // Bars either side of a centre line.
+  divergingBar: (
+    <>
+      <path d="M12 4v16" />
+      <path d="M12 6h6M12 10H6M12 14h4M12 18H8" />
+    </>
+  ),
+  // A sheet of words: a text panel asks nothing.
+  text: (
+    <>
+      <rect x="4" y="4" width="16" height="16" rx="1.5" />
+      <path d="M8 9h8M8 13h8M8 17h5" />
+    </>
+  ),
 }
 
 export function KindIcon({ kind, size = 15 }: { kind: ChartKind; size?: number }) {

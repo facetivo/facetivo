@@ -5,18 +5,23 @@ import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstac
 import { workbenchApi as api, ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n'
-import { Button, EmptyState, Field, Input, Menu, Modal, Spinner } from '@console/components/ui'
+import { Button, EmptyState, Field, Input, Menu, Modal, Select, Spinner } from '@console/components/ui'
 import type {
   Dashboard,
   DashboardFilter,
   DashboardFilterRow,
   DashboardLink,
+  DashboardPalette,
   DashboardPanel,
+  DashboardSection,
+  DashboardTheme,
   DatasetShape,
   FilterOp,
 } from '@console/types'
 import ChartCard from '../../chart-spec/ChartCard'
-import { ChevronDownIcon, CloseIcon, PlusIcon, TrashIcon } from '@console/components/icons'
+import type { ChartChrome } from '../../chart-spec/ChartCard'
+import { BoardPalette } from '../../chart-spec/palette'
+import { ChevronDownIcon, PencilIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { pickText } from '../../chart-spec/text'
 import { press } from '@console/lib/analytics'
 import { useSpace } from '../../state/space'
@@ -26,16 +31,22 @@ import './dashboard-content.css'
 import { JsonEditor } from '../../components/JsonEditor'
 import { dashboardDrafts } from '../../state/dashboardDraft'
 import { DashboardGrid } from './DashboardGrid'
+import { captureBoard, saveHtml, savePdf, savePng } from './export'
+import { clonePanelForBoard, readPanelClipboard, writePanelClipboard } from './panelClipboard'
 import DashboardsPanel from './DashboardsPanel'
 import {
+  DEFAULT_RULES,
   GRID,
-  parseDashboardBody,
+  addressWithDefaults,
   parseDashboard,
+  parseDashboardBody,
   asChartPanel,
   defaultsOf,
   filterRowsOf,
   filtersOf,
   panelFilters,
+  nextRow,
+  packBlocks,
   repack,
   readFilters,
   settle,
@@ -77,14 +88,18 @@ const OPS: Record<DashboardFilter['kind'], { value: FilterOp; key: MessageKey }[
 
 /** How many dashboards the column holds before its bottom asks for the next page. */
 const PAGE_SIZE = 20
+/** One column a dashboard filter may start on. */
+type FilterColumn = DatasetShape['columns'][number]
 
 interface Draft {
   grid: { columns: number; rowHeight: number; gap: number }
   name: string
   description: string
   panels: DashboardPanel[]
+  sections?: DashboardSection[]
   filterRows: DashboardFilterRow[]
   links: DashboardLink[]
+  theme?: DashboardTheme
 }
 
 function fromBoard(dashboard: Dashboard): Draft {
@@ -93,9 +108,37 @@ function fromBoard(dashboard: Dashboard): Draft {
     name: dashboard.name,
     description: dashboard.description,
     panels: dashboard.body.panels,
+    sections: dashboard.body.sections,
     filterRows: filterRowsOf(dashboard.body),
     links: dashboard.body.links ?? [],
+    theme: dashboard.body.theme,
   }
+}
+
+/** The body as it is written: the theme only when one was chosen, so a plain board stays plain. */
+function bodyOf(draft: Draft) {
+  return {
+    grid: draft.grid,
+    panels: draft.panels,
+    ...(draft.sections && draft.sections.length > 0 ? { sections: draft.sections } : {}),
+    filterRows: draft.filterRows,
+    links: draft.links,
+    ...(draft.theme?.palette && draft.theme.palette !== 'default' ? { theme: draft.theme } : {}),
+  }
+}
+
+const PALETTES: { value: DashboardPalette; key: MessageKey }[] = [
+  { value: 'default', key: 'dashboards.paletteDefault' },
+  { value: 'warm', key: 'dashboards.paletteWarm' },
+  { value: 'cool', key: 'dashboards.paletteCool' },
+  { value: 'mono', key: 'dashboards.paletteMono' },
+]
+
+const DEFAULT_TEXT: Record<(typeof DEFAULT_RULES)[number], MessageKey> = {
+  last7d: 'dashboards.defaultLast7',
+  last30d: 'dashboards.defaultLast30',
+  mtd: 'dashboards.defaultMtd',
+  today: 'dashboards.defaultToday',
 }
 
 function newID(): string {
@@ -137,8 +180,8 @@ export function DashboardPage() {
 
   const [draft, setDraft] = useState<Draft | null>(null)
   const [editingLayout, setEditingLayout] = useState(false)
-  const [filterConfigOpen, setFilterConfigOpen] = useState(false)
-  const configuringFilters = editingLayout && filterConfigOpen
+  // Editing a board is what makes its filters editable: one mode, no second switch inside it.
+  const configuringFilters = editingLayout
   const [conflict, setConflict] = useState(false)
   /** Something in the draft is not on the dashboard yet. */
   const [dirty, setDirty] = useState(false)
@@ -148,6 +191,8 @@ export function DashboardPage() {
   const [dropped, setDropped] = useState<{ panel: DashboardPanel; at: number; links: DashboardLink[]; mutedIds: string[] } | null>(null)
   const [droppedAt, setDroppedAt] = useState(0)
   const [saving, setSaving] = useState(false)
+  const [exporting, setExporting] = useState<'' | 'png' | 'pdf' | 'html'>('')
+  const [exportProblem, setExportProblem] = useState('')
   const version = useRef(0)
   const hydrated = useRef<string | null>(null)
   const identity = `${space.homeKey}:${id}`
@@ -171,7 +216,6 @@ export function DashboardPage() {
   useEffect(() => {
     setDraft(null)
     setEditingLayout(false)
-    setFilterConfigOpen(false)
     setDirty(false)
     setConflict(false)
     setRemote(null)
@@ -214,12 +258,7 @@ export function DashboardPage() {
       const result = await api.updateDashboard(id, {
         name: next.name.trim(),
         description: next.description,
-        body: {
-          grid: next.grid,
-          panels: next.panels,
-          filterRows: next.filterRows,
-          links: next.links,
-        },
+        body: bodyOf(next),
         expectedVersion: requestedVersion,
       })
       result.dashboard = parseDashboard(result.dashboard)
@@ -242,11 +281,124 @@ export function DashboardPage() {
     }
   }
 
+  // The board as one file. The page is read from what is on screen, so the export carries the
+  // current draft even before it is saved.
+  const exportBoard = async (format: 'png' | 'pdf' | 'html') => {
+    const element = document.querySelector<HTMLElement>('.wb-dashboard-flow')
+    if (!element) return
+    setExporting(format)
+    setExportProblem('')
+    try {
+      // A board still reading its answers is not the board somebody asked to export: wait for the
+      // panels to settle, but do not hold the export hostage to one that never answers.
+      const deadline = Date.now() + 15_000
+      while (document.querySelector('[data-reading]') && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 120))
+      }
+      // A chart is loaded on demand: the answer can be here while its canvas is still arriving.
+      const drawDeadline = Date.now() + 5_000
+      while (
+        Date.now() < drawDeadline &&
+        [...document.querySelectorAll('.wb-chart-canvas')].some((host) => !host.querySelector('canvas') || !host.hasAttribute('data-drawn'))
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 80))
+      }
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      const board = await captureBoard(element)
+      if (!board) throw new Error('The board could not be drawn.')
+      const title = draft?.name.trim() || 'dashboard'
+      const base = title.replace(/[\\/:*?"<>|]+/g, '-')
+      if (format === 'png') savePng(board, `${base}.png`)
+      else if (format === 'pdf') savePdf(board, `${base}.pdf`, element.scrollWidth, element.scrollHeight)
+      else saveHtml(board, `${base}.html`, title)
+    } catch {
+      setExportProblem(t('dashboards.exportFailed'))
+    } finally {
+      setExporting('')
+    }
+  }
+
+  const openSection = (section?: DashboardSection) => {
+    setSectionTitle(section?.title ?? '')
+    setSectionEditing(section ?? 'new')
+  }
+
+  const saveSection = () => {
+    if (!draft || sectionEditing === null) return
+    const title = sectionTitle.trim()
+    if (!title) return
+    const sections = draft.sections ?? []
+    const next =
+      sectionEditing === 'new'
+        ? [...sections, { id: `sec-${newID()}`, title, y: nextRow(panels) }]
+        : sections.map((one) => (one.id === sectionEditing.id ? { ...one, title } : one))
+    commit({ ...draft, sections: next })
+    setSectionEditing(null)
+  }
+
+  const toggleSection = (section: DashboardSection) => {
+    if (!draft) return
+    commit({
+      ...draft,
+      sections: (draft.sections ?? []).map((one) =>
+        one.id === section.id ? { ...one, collapsed: !one.collapsed } : one,
+      ),
+    })
+  }
+
+  const deleteSection = (section: DashboardSection) => {
+    if (!draft) return
+    const sections = (draft.sections ?? []).filter((one) => one.id !== section.id)
+    const panels = draft.panels.map((panel) =>
+      panel.section === section.id ? { ...panel, section: undefined } : panel,
+    )
+    commit({ ...draft, sections, panels: packBlocks(panels, sections, GRID.columns) })
+  }
+
+  const moveToSection = (panel: DashboardPanel, sectionId: string) => {
+    if (!draft) return
+    const target = draft.sections?.find((one) => one.id === sectionId)
+    const firstInTarget = target && !draft.panels.some((one) => one.id !== panel.id && one.section === sectionId)
+    const panels = draft.panels.map((one) =>
+      one.id === panel.id ? { ...one, section: sectionId || undefined } : one,
+    )
+    const sections = firstInTarget
+      ? (draft.sections ?? []).map((one) => (one.id === sectionId ? { ...one, y: panel.y } : one))
+      : draft.sections
+    commit({ ...draft, sections, panels: packBlocks(panels, sections, GRID.columns, panel.id) })
+  }
+
+  // Copying a panel has two meanings, and the author picks one: a duplicate here, or a definition
+  // kept in this browser for another board to paste.
+  const copyPanel = (panel: DashboardPanel) => {
+    if (!draft || draft.panels.length >= 60) return
+    press('panel.copy')
+    const duplicate = clonePanelForBoard(panel, nextRow(draft.panels), t('dashboards.panelCopySuffix'))
+    commit({ ...draft, panels: [...draft.panels, duplicate] })
+  }
+
+  const copyPanelToAnotherBoard = (panel: DashboardPanel) => {
+    const stored = writePanelClipboard(panel)
+    if (!stored) return
+    setPanelClipboard(stored)
+    press('panel.copy')
+    setPanelNote(t('dashboards.panelCopiedForBoard'))
+    window.setTimeout(() => setPanelNote(''), 2400)
+  }
+
+  const pastePanel = () => {
+    const source = panelClipboard ?? readPanelClipboard()
+    if (!draft || !source || draft.panels.length >= 60) return
+    press('panel.paste')
+    commit({ ...draft, panels: [...draft.panels, clonePanelForBoard(source, nextRow(draft.panels))] })
+  }
+
   // An edit is an edit, not a request. The draft lives in this tab until somebody presses Save, so a
   // drag is one unsaved layout rather than twenty writes nobody asked for.
   const commit = (next: Draft) => {
     dashboardDrafts.set(space.homeKey, id, { name: next.name, description: next.description,
-      body: { grid: next.grid, panels: next.panels, filterRows: next.filterRows, links: next.links }, baseVersion: version.current })
+      body: bodyOf(next), baseVersion: version.current })
     setDraft(next)
     setDirty(true)
     setSaveProblem('')
@@ -277,16 +429,66 @@ export function DashboardPage() {
     try {
       const body = parseDashboardBody(JSON.parse(text))
       setJsonProblem('')
-      commit({ ...draft, grid: body.grid ?? GRID, panels: body.panels,
-        filterRows: filterRowsOf(body), links: body.links ?? [] })
+      commit({
+        ...draft,
+        grid: body.grid ?? GRID,
+        panels: body.panels,
+        sections: body.sections,
+        filterRows: filterRowsOf(body),
+        links: body.links ?? [],
+        theme: body.theme ?? draft.theme,
+      })
     } catch (error) {
       setJsonProblem(error instanceof Error ? error.message : String(error))
     }
   }
 
   const filters = useMemo(() => filtersOf(draft?.filterRows ?? []), [draft?.filterRows])
+  const palette = draft?.theme?.palette ?? 'default'
   const rows = draft?.filterRows.length ?? 1
   const panels = useMemo(() => draft?.panels ?? [], [draft?.panels])
+
+  const boardSections = draft?.sections ?? []
+  const ungrouped = panels.filter((panel) => !panel.section)
+  const renderBoardPanel = (panel: DashboardPanel, report: (chrome: ChartChrome | null) => void) => (
+    <ChartCard
+      panel={asChartPanel(panel)}
+      filters={panelFilters(panel, [...filters, ...drillFilters], values)}
+      onPick={panel.sql ? undefined : (label) => pick(panel, label)}
+      onChrome={report}
+      captionless={Boolean(pickText(panel.title, locale, panel.defaultLocale))}
+      bare
+    />
+  )
+
+  const sectionBlocks = [
+    ...(ungrouped.length > 0
+      ? [{
+          key: 'ungrouped',
+          section: null as DashboardSection | null,
+          panels: ungrouped,
+          minY: Math.min(...ungrouped.map((panel) => panel.y)),
+          minX: Math.min(...ungrouped.map((panel) => panel.x)),
+          maxX: Math.max(...ungrouped.map((panel) => panel.x + panel.w - 1)),
+        }]
+      : []),
+    ...boardSections.map((section) => {
+      const panels = draftPanelsForSection(section.id)
+      return {
+        key: section.id,
+        section,
+        panels,
+        minY: section.y ?? (panels.length > 0 ? Math.min(...panels.map((panel) => panel.y)) : Number.POSITIVE_INFINITY),
+        minX: panels.length > 0 ? Math.min(...panels.map((panel) => panel.x)) : 0,
+        maxX: panels.length > 0 ? Math.max(...panels.map((panel) => panel.x + panel.w - 1)) : 11,
+      }
+    }),
+  ].sort((left, right) => left.minY - right.minY || (left.section ? (right.section ? 0 : -1) : right.section ? 1 : 0))
+
+  function draftPanelsForSection(sectionId: string): DashboardPanel[] {
+    return panels.filter((panel) => panel.section === sectionId)
+  }
+
   const links = draft?.links ?? []
 
   // A drill is a condition somebody clicked their way into. It is deliberately not in the address:
@@ -311,6 +513,21 @@ export function DashboardPage() {
     for (const one of drill) merged[one.id] = [one.value]
     return merged
   }, [params, filters, drill])
+
+  // A board opened without values in its address gets its defaults written there, as values: the
+  // link somebody copies a minute later is this period, not a rule that means a different week to
+  // whoever opens it next week.
+  const defaultsPrint = JSON.stringify(filters.map((one) => [one.id, one.kind, one.default ?? null]))
+  const hasDraft = Boolean(draft)
+  // The address is read when defaults change, not when a reader changes a value: putting params in
+  // the effect's dependencies would write the defaults back over a value somebody just cleared.
+  const address = useRef({ params, filters })
+  address.current = { params, filters }
+  useEffect(() => {
+    if (!hasDraft) return
+    const next = addressWithDefaults(address.current.params, address.current.filters)
+    if (next) setParams(next, { replace: true })
+  }, [dashboard?.id, defaultsPrint, hasDraft, setParams])
 
   // What a filter can offer, and what an enum filter can list, both come from the declarations the
   // panels ask through. A statement has no declaration, so a dashboard of statements offers no columns
@@ -498,7 +715,13 @@ export function DashboardPage() {
 
   const place = (moved: DashboardPanel) => {
     if (!draft) return
-    commit({ ...draft, panels: settle(draft.panels, moved, GRID.columns) })
+    // A section has its own grid and its own rows. Settling across the whole board would push
+    // panels in other sections around even though they do not share coordinates.
+    const scope = draft.panels.filter((panel) =>
+      moved.section ? panel.section === moved.section : !panel.section,
+    )
+    const settled = new Map(settle(scope, moved, GRID.columns).map((panel) => [panel.id, panel]))
+    commit({ ...draft, panels: draft.panels.map((panel) => settled.get(panel.id) ?? panel) })
   }
 
   // Undo restores the removed panel, links and exclusions in the unsaved draft.
@@ -531,11 +754,85 @@ export function DashboardPage() {
   const openAdd = () => navigate(space.href(`/dashboard/${id}/explore`))
   const openPanel = (panel: DashboardPanel) => {
     press('panel.edit')
+    if (panel.viz.kind === 'text') {
+      openText(panel)
+      return
+    }
     navigate(space.href(`/dashboard/${id}/explore/${panel.id}`))
+  }
+
+  const openText = (panel?: DashboardPanel) => {
+    setTextForm(
+      panel
+        ? {
+            title: pickText(panel.title, locale, panel.defaultLocale) ?? '',
+            text: panel.viz.text ?? '',
+            fill: panel.viz.textStyle?.fill ?? '',
+            color: panel.viz.textStyle?.color ?? '',
+            size: panel.viz.textStyle?.size ?? 16,
+            weight: panel.viz.textStyle?.weight ?? 'normal',
+            align: panel.viz.textStyle?.align ?? 'left',
+          }
+        : { title: '', text: '', fill: '', color: '', size: 16, weight: 'normal', align: 'left' },
+    )
+    const size = panel?.viz.textStyle?.size ?? 16
+    setTextSizeText(String(size))
+    setTextEditing(panel ?? 'new')
+  }
+
+  const saveText = () => {
+    if (!draft || textEditing === null) return
+    const base =
+      textEditing === 'new'
+        ? { id: newID(), x: 0, y: nextRow(panels), w: 6, h: 5 }
+        : textEditing
+    const size = Math.min(48, Math.max(10, Math.round(Number(textSizeText) || textForm.size)))
+    const textStyle = {
+      ...(textForm.fill ? { fill: textForm.fill } : {}),
+      ...(textForm.color ? { color: textForm.color } : {}),
+      ...(size !== 16 ? { size } : {}),
+      ...(textForm.weight !== 'normal' ? { weight: textForm.weight } : {}),
+      ...(textForm.align !== 'left' ? { align: textForm.align } : {}),
+    }
+    const built: DashboardPanel = {
+      ...base,
+      title: textForm.title.trim(),
+      viz: {
+        ...(textEditing === 'new' ? {} : textEditing.viz),
+        kind: 'text',
+        text: textForm.text,
+        ...(Object.keys(textStyle).length > 0 ? { textStyle } : {}),
+      },
+    }
+    commit({
+      ...draft,
+      panels:
+        textEditing === 'new'
+          ? [...draft.panels, built]
+          : draft.panels.map((one) => (one.id === built.id ? built : one)),
+    })
+    setTextEditing(null)
   }
 
   // A dashboard has two things of its own to edit — what it is called and what it is for.
   const [settings, setSettings] = useState(false)
+  // A text panel is written in place: no dataset, no query, just the author's words and their look.
+  const [textEditing, setTextEditing] = useState<DashboardPanel | 'new' | null>(null)
+  const [textForm, setTextForm] = useState({
+    title: '',
+    text: '',
+    fill: '',
+    color: '',
+    size: 16,
+    weight: 'normal' as 'normal' | 'medium' | 'bold',
+    align: 'left' as 'left' | 'center' | 'right',
+  })
+  const [textSizeText, setTextSizeText] = useState('16')
+  const [sectionEditing, setSectionEditing] = useState<DashboardSection | 'new' | null>(null)
+  const [sectionDeleting, setSectionDeleting] = useState<DashboardSection | null>(null)
+  const [sectionTitle, setSectionTitle] = useState('')
+  const [panelClipboard, setPanelClipboard] = useState<DashboardPanel | null>(readPanelClipboard)
+  const [panelNote, setPanelNote] = useState('')
   // The body as text, for editing somewhere else and pasting back. Held here rather than derived so
   // that a half-typed document survives re-renders.
   const [jsonOpen, setJsonOpen] = useState(false)
@@ -548,7 +845,7 @@ export function DashboardPage() {
   useEffect(() => {
     const current = jsonDraft.current
     if (!jsonOpen || !current) return
-    setJson(JSON.stringify({ grid: current.grid, panels: current.panels, filterRows: current.filterRows, links: current.links }, null, 2))
+    setJson(JSON.stringify(bodyOf(current), null, 2))
     setJsonProblem('')
   }, [jsonOpen])
   const [confirming, setConfirming] = useState(false)
@@ -573,34 +870,55 @@ export function DashboardPage() {
   // Adding a filter puts a row on the dashboard; the row is where its column, operator and value are
   // chosen. It starts on the first column the dashboard can actually filter, so the row is usable the
   // moment it appears — and a dashboard of statements, which declares nothing, starts on an empty one.
-  const addFilterInline = (row: number) => {
-    if (!draft || filters.length >= 12) return
-    // A column that can be filtered and shown: a key is filterable but its values are not a list
-    // anybody may read, so a filter starting on one would have nothing to offer.
-    const column = [...shapes.values()]
-      .flatMap((shape) => shape.columns)
-      .find((one) => one.filter && one.show)
-    const filter: DashboardFilter = {
+  // The columns a filter can start on, in declaration order. A key is filterable but its values are
+  // not a list anybody may read, so only a column that is both shown and filterable is offered.
+  const filterColumns = [
+    ...new Map(
+      [...shapes.values()]
+        .flatMap((shape) => shape.columns)
+        .filter((one) => one.filter && one.show)
+        .map((one) => [one.name, one]),
+    ).values(),
+  ]
+
+  const makeFilter = (chosen?: FilterColumn): DashboardFilter => {
+    // A new filter starts on a column no filter is asking about yet, so Add filter does not keep
+    // putting the same date on the board; when every column is taken, the first one is the fallback.
+    const column =
+      chosen ??
+      filterColumns.find((one) => !filters.some((filter) => filter.slot.field === one.name)) ??
+      filterColumns[0]
+    return {
       id: newID(),
       slot: { field: column?.name ?? '' },
       kind: column ? kindOf(column.type) : 'text',
       op: OPS[column ? kindOf(column.type) : 'text'][0].value,
       ...(column ? { name: pickText(column.labels, locale) ?? column.name } : {}),
     }
+  }
+
+  // One entry for a global filter: it lands on the last line and is editable where it appears.
+  const addFilterEntry = (chosen?: FilterColumn) => {
+    if (!draft || filters.length >= 12) return
+    const rows = draft.filterRows.length > 0 ? draft.filterRows : [{ filters: [] }]
+    const at = rows.length - 1
+    if (rows[at].filters.length >= 12) return
+    const filter = makeFilter(chosen)
+    press('dashboard.filter.add')
     commit({
       ...draft,
-      filterRows: draft.filterRows.map((one, at) =>
-        at === row ? { filters: [...one.filters, filter] } : one,
-      ),
+      filterRows: rows.map((one, index) => (index === at ? { filters: [...one.filters, filter] } : one)),
     })
   }
 
   // A line somebody added and left empty is theirs to keep: the count is stored, not derived from
   // what happens to sit on it.
   const addFilterRow = () => {
-    if (!draft || draft.filterRows.length >= 8) return
+    if (!draft || draft.filterRows.length >= 8 || filters.length >= 12) return
     press('dashboard.filter.add')
-    commit({ ...draft, filterRows: [...draft.filterRows, { filters: [] }] })
+    // A new line starts with a filter of its own: an empty line with only a delete button was a
+    // place to put nothing.
+    commit({ ...draft, filterRows: [...draft.filterRows, { filters: [makeFilter()] }] })
   }
 
   // Moving a condition is taking it off one line and putting it on another; nothing about the
@@ -638,15 +956,56 @@ export function DashboardPage() {
 
   const dropFilter = (id: string) => {
     if (!draft) return
-    const filterRows = draft.filterRows.map((row) => ({
+    const without = draft.filterRows.map((row) => ({
       filters: row.filters.filter((one) => one.id !== id),
     }))
+    // A line whose last filter is gone goes with it; the last remaining line stays as the place a
+    // filter will be added to.
+    const filterRows =
+      without.length > 1 ? without.filter((row) => row.filters.length > 0) : without
     const rest = filtersOf(filterRows)
     const kept = { ...values }
     delete kept[id]
     setParams(writeFilters(kept, rest), { replace: true })
     // A filter that is gone takes its wiring with it, or a click would set nothing and say so.
     commit({ ...draft, filterRows, links: draft.links.filter((one) => one.to.filter !== id) })
+  }
+
+  // What a filter opens with, said as the default itself: a rule by its name, a value by the value.
+  const defaultText = (filter: DashboardFilter) => {
+    const rule = filter.default
+    if (!rule || (Array.isArray(rule) && rule.length === 0)) return t('dashboards.filterDefault')
+    if (typeof rule === 'string' && (DEFAULT_RULES as readonly string[]).includes(rule)) {
+      return t(DEFAULT_TEXT[rule as (typeof DEFAULT_RULES)[number]])
+    }
+    if (Array.isArray(rule)) {
+      return filter.kind === 'date' ? `${rule[0] ?? ''} – ${rule[1] ?? ''}` : rule.join(', ')
+    }
+    return rule
+  }
+  const defaultFromHeld = (filter: DashboardFilter, held: string[]): string | string[] => {
+    if (filter.kind === 'date' || filter.kind === 'enum') return held
+    return held[0] ?? ''
+  }
+  const isCurrentDefault = (filter: DashboardFilter, held: string[]) =>
+    JSON.stringify(filter.default ?? null) === JSON.stringify(defaultFromHeld(filter, held))
+  const setDefault = (filter: DashboardFilter, value: string | string[] | undefined) => {
+    if (!draft) return
+    const filterRows = draft.filterRows.map((row) => ({
+      filters: row.filters.map((one) => {
+        if (one.id !== filter.id) return one
+        const next = { ...one }
+        if (value === undefined || (Array.isArray(value) && value.length === 0) || value === '') delete next.default
+        else next.default = value
+        return next
+      }),
+    }))
+    // A rule chosen now is what the board shows now: the address takes the period it resolves to.
+    if (value !== undefined) {
+      const resolved = defaultsOf([{ ...filter, default: value }])[filter.id]
+      if (resolved) setParams(writeFilters({ ...values, [filter.id]: resolved }, filtersOf(filterRows)), { replace: true })
+    }
+    commit({ ...draft, filterRows })
   }
 
   const panelNode = (
@@ -756,9 +1115,41 @@ export function DashboardPage() {
       }
       action={
         <div className="wb-dashboard-actions">
-          <Button size="sm" variant="secondary" disabled={panels.length >= 60} onClick={openAdd}>
-            <PlusIcon size={13} /> {t('dashboards.addPanel')}
-          </Button>
+          {editingLayout ? (
+            <Menu
+              label={t('dashboards.addPanel')}
+              triggerClassName="wb-dashboard-export"
+              trigger={
+                <Button size="sm" variant="secondary" disabled={panels.length >= 60}>
+                  <PlusIcon size={13} /> {t('dashboards.addPanel')}
+                </Button>
+              }
+              items={[
+                { label: t('dashboards.addDataPanel'), onSelect: openAdd },
+                { label: t('dashboards.addTextPanel'), onSelect: () => openText() },
+                ...(panelClipboard ? [{ label: t('dashboards.pastePanel'), onSelect: pastePanel }] : []),
+              ]}
+            />
+          ) : null}
+          {editingLayout ? (
+            <Menu
+              label={t('dashboards.addFilter')}
+              triggerClassName="wb-dashboard-export"
+              trigger={
+                <Button size="sm" variant="secondary" disabled={filters.length >= 12}>
+                  <PlusIcon size={13} /> {t('dashboards.addFilter')}
+                </Button>
+              }
+              items={
+                filterColumns.length > 0
+                  ? filterColumns.map((column) => ({
+                      label: pickText(column.labels, locale) ?? column.name,
+                      onSelect: () => addFilterEntry(column),
+                    }))
+                  : [{ label: t('dashboards.addFilter'), onSelect: () => addFilterEntry() }]
+              }
+            />
+          ) : null}
           <Button size="sm" variant={dirty || editingLayout ? 'ghost' : 'primary'} aria-pressed={editingLayout}
             onClick={() => { setEditingLayout((current) => !current); setOpenPicker(''); setMoving('') }}>
             {t(editingLayout ? 'dashboards.done' : 'common.edit')}
@@ -771,6 +1162,16 @@ export function DashboardPage() {
           >
             {t('dashboards.save')}
           </Button> : null}
+          <Menu
+            label={t('dashboards.export')}
+            triggerClassName="wb-dashboard-export"
+            trigger={<Button size="sm" variant="ghost">{t('dashboards.export')}</Button>}
+            items={[
+              { label: t('dashboards.exportImage'), disabled: exporting !== '', onSelect: () => void exportBoard('png') },
+              { label: t('dashboards.exportPdf'), disabled: exporting !== '', onSelect: () => void exportBoard('pdf') },
+              { label: t('dashboards.exportHtml'), disabled: exporting !== '', onSelect: () => void exportBoard('html') },
+            ]}
+          />
           {/* What a row of dots means everywhere else: the rest of the things this page can do,
               not one of them. */}
           <Menu
@@ -791,6 +1192,10 @@ export function DashboardPage() {
       >
 
       <div className="wb-dashboard-flow" data-editing={editingLayout || undefined} data-filter-config={configuringFilters || undefined}>
+      {panelNote ? <div className="wb-dashboard-inline-status" role="status">{panelNote}</div> : null}
+      {exporting || exportProblem ? <div className="wb-dashboard-inline-status" role="status">
+        {exportProblem || t('dashboards.exporting')}
+      </div> : null}
       {conflict || saving ? <div className="wb-dashboard-inline-status" role="status">
         {conflict ? <button type="button" className="wb-dashboard-reload" onClick={() => { if (dirty) setReloadOpen(true); else void reload() }}>{t('dashboards.conflict')}</button> : t('dashboards.saving')}
       </div> : null}
@@ -804,9 +1209,8 @@ export function DashboardPage() {
       {panels.some((panel) => panel.sql) ? <p className="field-hint">{t('dashboards.sqlFiltersUnavailable')}</p> : null}
       {editingLayout ? <div className="wb-dashboard-layout-tools">
         <span>{t('dashboards.panelCount', { count: panels.length })}</span>
-        <Button size="sm" variant="ghost" aria-expanded={filterConfigOpen} aria-controls="wb-dashboard-filter-controls"
-          onClick={() => { setFilterConfigOpen((current) => !current); setOpenPicker(''); setMoving('') }}>
-          {t('dashboards.mobileConfig')} <ChevronDownIcon size={12} />
+        <Button size="sm" variant="ghost" onClick={() => openSection()}>
+          <PlusIcon size={13} /> {t('dashboards.newSection')}
         </Button>
       </div> : null}
       {filters.length > 0 || configuringFilters ? <div id="wb-dashboard-filter-controls" className="wb-dashboard-filters" aria-label={t('dashboards.mobileConfig')}>
@@ -914,6 +1318,42 @@ export function DashboardPage() {
                     }))}
                   />
                 ) : null}
+                {/* What the board opens with. The trigger is the default itself once there is one;
+                    a rule is resolved on every open, a value is kept as it was chosen. */}
+                <Menu
+                  label={t('dashboards.filterDefault')}
+                  panelWidth={180}
+                  panelClassName="wb-filter-menu"
+                  trigger={
+                    <span className="wb-filter-trigger wb-filter-default" data-set={filter.default ? '' : undefined}>
+                      <span className="wb-filter-name">{defaultText(filter)}</span>
+                      <ChevronDownIcon size={11} />
+                    </span>
+                  }
+                  items={[
+                    ...(filter.kind === 'date'
+                      ? DEFAULT_RULES.map((rule) => ({
+                          label: t(DEFAULT_TEXT[rule]),
+                          checked: filter.default === rule,
+                          onSelect: () => setDefault(filter, rule),
+                        }))
+                      : []),
+                    ...(held.some((one) => one !== '')
+                      ? [
+                          {
+                            label: t('dashboards.defaultCurrent'),
+                            checked: isCurrentDefault(filter, held),
+                            onSelect: () => setDefault(filter, defaultFromHeld(filter, held)),
+                          },
+                        ]
+                      : []),
+                    {
+                      label: t('dashboards.defaultNone'),
+                      checked: !filter.default,
+                      onSelect: () => setDefault(filter, undefined),
+                    },
+                  ]}
+                />
               </div>
               <div className="wb-dashboard-filter-value-row">
                 {filter.kind === 'date' ? (
@@ -1023,22 +1463,12 @@ export function DashboardPage() {
                   title={t('dashboards.removeFilter')}
                   onClick={() => dropFilter(filter.id)}
                 >
-                  <CloseIcon size={13} />
+                  <TrashIcon size={12} />
                 </button> : null}
               </div>
             </div>
               )
             })}
-            {configuringFilters ? <button
-              type="button"
-              disabled={filters.length >= 12}
-              className="wb-dashboard-filter-add"
-              aria-label={t('dashboards.addFilter')}
-              title={t('dashboards.addFilter')}
-              onClick={() => addFilterInline(row)}
-            >
-              <PlusIcon size={13} />
-            </button> : null}
             {/* A line with conditions on it offers only "add": deleting the line is what an empty
                 line offers, so no row ever shows two ways to delete something side by side. */}
             {configuringFilters && row === rows - 1 ? (
@@ -1083,23 +1513,98 @@ export function DashboardPage() {
       {panels.length === 0 ? (
         <p className="wb-dashboard-empty">{t('dashboards.emptyBoardHint')}</p>
       ) : (
-        <DashboardGrid
-          panels={panels}
-          grid={draft.grid}
-          editable={editingLayout}
-          onPlace={place}
-          onOpen={openPanel}
-          onRemove={drop}
-          renderPanel={(panel, report) => (
-            <ChartCard
-              panel={asChartPanel(panel)}
-              filters={panelFilters(panel, [...filters, ...drillFilters], values)}
-              onPick={panel.sql ? undefined : (label) => pick(panel, label)}
-              onChrome={report}
-              bare
-            />
-          )}
-        />
+        // The board's palette is set on the board, so every chart on it reads the same colours and
+        // nothing outside it changes.
+        <div className="wb-dashboard-board" data-palette={palette}>
+          <BoardPalette.Provider value={palette}>
+            {sectionBlocks.map((block) =>
+              block.section ? (
+                <section
+                  key={block.key}
+                  className="wb-dashboard-section"
+                  data-collapsed={block.section.collapsed ? '' : undefined}
+                >
+                  <header
+                    className="wb-dashboard-section-head"
+                    style={{
+                      marginLeft: `${(block.minX / 12) * 100}%`,
+                      width: `${((block.maxX - block.minX + 1) / 12) * 100}%`,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="wb-dashboard-section-toggle"
+                      aria-expanded={!block.section.collapsed}
+                      aria-label={block.section.collapsed ? t('dashboards.expandSection') : t('dashboards.collapseSection')}
+                      onClick={() => toggleSection(block.section as DashboardSection)}
+                    >
+                      <ChevronDownIcon size={14} />
+                    </button>
+                    <span className="wb-dashboard-section-title">{block.section.title}</span>
+                    <span className="wb-dashboard-section-count">{block.panels.length}</span>
+                    {editingLayout ? (
+                      <>
+                        <button
+                          type="button"
+                          className="wb-dashboard-card-act"
+                          aria-label={t('dashboards.renameSection')}
+                          title={t('dashboards.renameSection')}
+                          onClick={() => openSection(block.section as DashboardSection)}
+                        >
+                          <PencilIcon size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="wb-dashboard-card-act"
+                          aria-label={t('dashboards.deleteSection')}
+                          title={t('dashboards.deleteSection')}
+                          onClick={() => setSectionDeleting(block.section as DashboardSection)}
+                        >
+                          <TrashIcon size={13} />
+                        </button>
+                      </>
+                    ) : null}
+                  </header>
+                  {!block.section.collapsed ? (
+                    <>
+                      <DashboardGrid
+                        panels={block.panels}
+                        grid={draft.grid}
+                        editable={editingLayout}
+                        yOffset={block.minY}
+                        sections={boardSections}
+                        onPlace={place}
+                        onOpen={openPanel}
+                        onRemove={drop}
+                        onDuplicate={copyPanel}
+                        onCopy={copyPanelToAnotherBoard}
+                        onMoveToSection={moveToSection}
+                        renderPanel={renderBoardPanel}
+                      />
+                      <span className="wb-dashboard-section-rule" aria-hidden="true" />
+                    </>
+                  ) : null}
+                </section>
+              ) : (
+                <DashboardGrid
+                  key={block.key}
+                  panels={block.panels}
+                  grid={draft.grid}
+                  editable={editingLayout}
+                  yOffset={block.minY}
+                  sections={boardSections}
+                  onPlace={place}
+                  onOpen={openPanel}
+                  onRemove={drop}
+                  onDuplicate={copyPanel}
+                  onCopy={copyPanelToAnotherBoard}
+                  onMoveToSection={moveToSection}
+                  renderPanel={renderBoardPanel}
+                />
+              ),
+            )}
+          </BoardPalette.Provider>
+        </div>
       )}
 
 
@@ -1126,6 +1631,153 @@ export function DashboardPage() {
           <Button variant="primary" onClick={() => blocker.state === 'blocked' && blocker.proceed()}>{t('dashboards.leaveDraft')}</Button>
         </>}><span /></Modal>
       <Modal
+        open={sectionDeleting !== null}
+        onClose={() => setSectionDeleting(null)}
+        title={t('dashboards.deleteSection')}
+        description={sectionDeleting?.title}
+        size="sm"
+        footer={
+          <>
+            <Button onClick={() => setSectionDeleting(null)}>{t('common.cancel')}</Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                if (sectionDeleting) deleteSection(sectionDeleting)
+                setSectionDeleting(null)
+              }}
+            >
+              {t('common.delete')}
+            </Button>
+          </>
+        }
+      >
+        <p className="field-hint">{t('dashboards.deleteSectionHint')}</p>
+      </Modal>
+      <Modal
+        open={sectionEditing !== null}
+        onClose={() => setSectionEditing(null)}
+        title={t(sectionEditing === 'new' ? 'dashboards.newSection' : 'dashboards.renameSection')}
+        size="sm"
+        footer={
+          <>
+            <Button onClick={() => setSectionEditing(null)}>{t('common.cancel')}</Button>
+            <Button variant="primary" onClick={saveSection}>{t('common.save')}</Button>
+          </>
+        }
+      >
+        <Field label={t('dashboards.sectionName')}>
+          <Input
+            value={sectionTitle}
+            maxLength={120}
+            autoFocus
+            onChange={(event) => setSectionTitle(event.target.value)}
+          />
+        </Field>
+      </Modal>
+      <Modal
+        open={textEditing !== null}
+        onClose={() => setTextEditing(null)}
+        title={t('dashboards.textPanel')}
+        size="md"
+        footer={
+          <>
+            <Button onClick={() => setTextEditing(null)}>{t('common.cancel')}</Button>
+            <Button variant="primary" onClick={saveText}>{t('common.save')}</Button>
+          </>
+        }
+      >
+        <div className="dialog-stack">
+          <Field label={t('dashboards.title')}>
+            <Input
+              value={textForm.title}
+              maxLength={120}
+              onChange={(event) => setTextForm((current) => ({ ...current, title: event.target.value }))}
+            />
+          </Field>
+          <Field label={t('dashboards.textContent')}>
+            <textarea
+              className="input wb-text-area"
+              rows={8}
+              value={textForm.text}
+              placeholder={t('dashboards.textDefault')}
+              onChange={(event) => setTextForm((current) => ({ ...current, text: event.target.value }))}
+            />
+          </Field>
+          <div className="wb-pair">
+            <Field label={t('dashboards.textFill')}>
+              <div className="wb-text-color">
+                <input
+                  type="color"
+                  aria-label={t('dashboards.textFill')}
+                  value={textForm.fill || '#ffffff'}
+                  onChange={(event) => setTextForm((current) => ({ ...current, fill: event.target.value }))}
+                />
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTextForm((current) => ({ ...current, fill: '' }))}>
+                  {t('dashboards.headerDefault')}
+                </button>
+              </div>
+            </Field>
+            <Field label={t('dashboards.textColor')}>
+              <div className="wb-text-color">
+                <input
+                  type="color"
+                  aria-label={t('dashboards.textColor')}
+                  value={textForm.color || '#111827'}
+                  onChange={(event) => setTextForm((current) => ({ ...current, color: event.target.value }))}
+                />
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTextForm((current) => ({ ...current, color: '' }))}>
+                  {t('dashboards.headerDefault')}
+                </button>
+              </div>
+            </Field>
+          </div>
+          <div className="wb-pair">
+            <Field label={t('dashboards.textSize')}>
+              <Input
+                type="text"
+                inputMode="numeric"
+                aria-label={`${t('dashboards.textSize')} 10–48`}
+                value={textSizeText}
+                onChange={(event) => {
+                  const raw = event.target.value
+                  setTextSizeText(raw)
+                  const next = Number(raw)
+                  // Typing is not clamped in the middle: "24" is 2 then 4, not 2 then 104.
+                  if (raw !== '' && Number.isFinite(next) && next >= 10 && next <= 48) {
+                    setTextForm((current) => ({ ...current, size: Math.round(next) }))
+                  }
+                }}
+                onBlur={() => {
+                  const next = Math.min(48, Math.max(10, Math.round(Number(textSizeText) || 16)))
+                  setTextSizeText(String(next))
+                  setTextForm((current) => ({ ...current, size: next }))
+                }}
+              />
+            </Field>
+            <Field label={t('dashboards.textWeight')}>
+              <Select
+                value={textForm.weight}
+                onChange={(event) => setTextForm((current) => ({ ...current, weight: event.target.value as typeof current.weight }))}
+              >
+                <option value="normal">{t('dashboards.textWeightNormal')}</option>
+                <option value="medium">{t('dashboards.textWeightMedium')}</option>
+                <option value="bold">{t('dashboards.textWeightBold')}</option>
+              </Select>
+            </Field>
+          </div>
+          <Field label={t('dashboards.textAlign')}>
+            <Select
+              value={textForm.align}
+              onChange={(event) => setTextForm((current) => ({ ...current, align: event.target.value as typeof current.align }))}
+            >
+              <option value="left">{t('dashboards.textAlignLeft')}</option>
+              <option value="center">{t('dashboards.textAlignCenter')}</option>
+              <option value="right">{t('dashboards.textAlignRight')}</option>
+            </Select>
+          </Field>
+        </div>
+      </Modal>
+      <Modal
         open={confirming}
         onClose={() => { if (!deleting) setConfirming(false) }}
         title={t('dashboards.delete')}
@@ -1147,7 +1799,6 @@ export function DashboardPage() {
           setJsonProblem('')
         }}
         title={t('dashboards.settings')}
-        description={t('dashboards.settingsHint')}
         footer={
           <Button variant="primary" onClick={() => setSettings(false)}>
             {t('dashboards.apply')}
@@ -1162,12 +1813,38 @@ export function DashboardPage() {
               onChange={(event) => commit({ ...draft, name: event.target.value })}
             />
           </Field>
-          <Field label={t('dashboards.description')} hint={t('dashboards.descriptionHint')}>
+          <Field label={t('dashboards.description')}>
             <Input
               value={draft.description}
               maxLength={500}
               onChange={(event) => commit({ ...draft, description: event.target.value })}
             />
+          </Field>
+          <Field label={t('dashboards.palette')}>
+            {/* Four swatches each: the colours are the choice. */}
+            <div className="wb-palettes" role="radiogroup" aria-label={t('dashboards.palette')}>
+              {PALETTES.map((one) => (
+                <button
+                  key={one.value}
+                  type="button"
+                  role="radio"
+                  className="wb-palette"
+                  data-palette={one.value}
+                  aria-checked={palette === one.value}
+                  data-on={palette === one.value ? '' : undefined}
+                  onClick={() =>
+                    commit({ ...draft, theme: one.value === 'default' ? undefined : { palette: one.value } })
+                  }
+                >
+                  <span className="wb-palette-swatches" aria-hidden="true">
+                    {[1, 2, 3, 4].map((at) => (
+                      <i key={at} style={{ background: `rgb(var(--chart-series-${at}))` }} />
+                    ))}
+                  </span>
+                  {t(one.key)}
+                </button>
+              ))}
+            </div>
           </Field>
         </div>
       </Modal>
@@ -1198,11 +1875,7 @@ export function DashboardPage() {
                   onClick={() => {
                     const blob = new Blob(
                       [
-                        JSON.stringify(
-                          { grid: draft.grid, panels: draft.panels, filterRows: draft.filterRows, links: draft.links },
-                          null,
-                          2,
-                        ),
+                        JSON.stringify(bodyOf(draft), null, 2),
                       ],
                       { type: 'application/json' },
                     )

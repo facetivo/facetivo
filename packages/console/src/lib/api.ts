@@ -36,6 +36,8 @@ import type {
   DatasetKind,
   DatasetPreview,
   DatasetAnswer,
+  PanelCompareAnswer,
+  PanelCompareQuery,
   SQLRun,
   SQLRunInput,
   SQLRunPolicy,
@@ -782,6 +784,24 @@ export const workbenchApi = {
       method: 'POST',
       body: JSON.stringify({
         panel,
+        ...(conditions && conditions.length > 0 ? { conditions } : {}),
+        ...(groupId ? { groupId } : {}),
+      }),
+    }),
+
+  // The same panel over the board's period and the period before it. Year on year and period on
+  // period are computed by the server from the panel's own question.
+  comparePanel: (
+    panel: Record<string, unknown>,
+    compare: PanelCompareQuery,
+    conditions?: unknown[],
+    groupId = '',
+  ) =>
+    workbenchRequest<PanelCompareAnswer>('/panels/compare', {
+      method: 'POST',
+      body: JSON.stringify({
+        panel,
+        compare,
         ...(conditions && conditions.length > 0 ? { conditions } : {}),
         ...(groupId ? { groupId } : {}),
       }),
