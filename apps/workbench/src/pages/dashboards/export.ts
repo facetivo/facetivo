@@ -10,7 +10,7 @@ export function captureBoard(element: HTMLElement): Promise<HTMLCanvasElement | 
     hideCanvases: true,
     paintCanvases: true,
     clipCanvases: true,
-    stripAttributes: ['data-editing', 'data-filter-config'],
+    stripAttributes: ['data-editing', 'data-filter-config', 'data-active', 'data-drop', 'data-open'],
   })
 }
 

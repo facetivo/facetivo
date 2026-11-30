@@ -73,7 +73,10 @@ export async function captureElement(
   // Styles are walked before anything is removed: the two trees must still have the same children.
   await inlineStyles(element, clone, options.expand === true)
   if (options.hidden) clone.querySelectorAll(options.hidden).forEach((one) => one.remove())
-  options.stripAttributes?.forEach((name) => clone.removeAttribute(name))
+  options.stripAttributes?.forEach((name) => {
+    clone.removeAttribute(name)
+    clone.querySelectorAll(`[${name}]`).forEach((one) => one.removeAttribute(name))
+  })
   if (options.hideCanvases) {
     clone.querySelectorAll('canvas').forEach((one) => {
       one.style.visibility = 'hidden'
