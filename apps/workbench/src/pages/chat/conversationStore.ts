@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
-import { api, ApiError } from '@console/lib/api'
+import { workbenchApi as api, ApiError } from '@console/lib/api'
 import type {
   ChatMessage, ConversationSnapshot, ConversationEvent, ConversationTurn, ConversationTool, PendingQuestion,
 } from '@console/types'

@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { Combobox, EmptyState, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
-import { api, ApiError } from '@console/lib/api'
+import { adminApi as api, ApiError } from '@console/lib/api'
 
 const RANGES = [7, 30, 90] as const
 type Range = (typeof RANGES)[number]

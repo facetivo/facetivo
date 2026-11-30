@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, api } from '@console/lib/api'
+import { ApiError, workbenchApi as api } from '@console/lib/api'
 import type { Preset } from '@console/types'
 
 // `/key` installs, `/-key` takes back. Anything else — including a `/` that starts a sentence — is a

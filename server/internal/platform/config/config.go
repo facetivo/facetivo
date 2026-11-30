@@ -11,16 +11,6 @@ import (
 	"github.com/joho/godotenv"
 )
 
-// Roles a process can serve. One binary joins as many as you list in APP_ROLES;
-// listing only some of them is what keeps the admin plane out of a public
-// workbench process.
-const (
-	RoleAdmin     = "admin"
-	RoleWorkbench = "workbench"
-)
-
-var SupportedRoles = []string{RoleAdmin, RoleWorkbench}
-
 // How a caller becomes one. A process is one of these, never both: a deployment
 // either serves its own sign-in form and signs its own session, or it trusts an
 // issuer and holds no session of its own.
@@ -38,9 +28,8 @@ const DevBootstrapPassword = "facetivo-admin"
 // Config is the process-wide runtime configuration. Every field is read from
 // the environment; the tags are the documentation.
 type Config struct {
-	Env   string   `env:"APP_ENV" envDefault:"development"`
-	Addr  string   `env:"APP_ADDR" envDefault:":8080"`
-	Roles []string `env:"APP_ROLES" envDefault:"admin,workbench" envSeparator:","`
+	Env  string `env:"APP_ENV" envDefault:"development"`
+	Addr string `env:"APP_ADDR" envDefault:":8080"`
 
 	DatabaseURL string `env:"APP_DATABASE_URL,required"`
 	DBMaxConns  int    `env:"APP_DB_MAX_CONNS" envDefault:"10"`
@@ -127,27 +116,15 @@ func Load(envFile string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("parse environment: %w", err)
 	}
-	cfg.Roles = normalizeRoles(cfg.Roles)
 	cfg.Algs = normalizeAlgs(cfg.Algs, cfg.JWKSURL != "")
 	return cfg, nil
 }
 
 func (c Config) IsProduction() bool { return c.Env == "production" }
 
-func (c Config) HasRole(role string) bool { return slices.Contains(c.Roles, role) }
-
 // Validate holds the policy a parser cannot express: values that are only wrong
 // in combination, and names that must belong to a known set.
 func (c Config) Validate() error {
-	if len(c.Roles) == 0 {
-		return fmt.Errorf("APP_ROLES resolved to no roles (supported: %s)", strings.Join(SupportedRoles, ", "))
-	}
-	for _, role := range c.Roles {
-		if !slices.Contains(SupportedRoles, role) {
-			return fmt.Errorf("APP_ROLES has unknown entry %q (supported: %s)", role, strings.Join(SupportedRoles, ", "))
-		}
-	}
-
 	// Half a key pair is a typo, not a deployment. Neither of them is not a mistake: that is the SDK's
 	// own chain — the environment, the shared file, SSO, a role — which is how a deployment on AWS is
 	// meant to authenticate, endpoint or not. Whether those credentials work is answered at boot,
@@ -213,18 +190,6 @@ func (c Config) SafeDatabaseURL() string {
 		parsed.User = url.UserPassword(parsed.User.Username(), "xxxxx")
 	}
 	return parsed.String()
-}
-
-// normalizeRoles lowercases and de-duplicates the role names, so `Admin, ADMIN`
-// is one role rather than a startup failure.
-func normalizeRoles(values []string) []string {
-	roles := make([]string, 0, len(values))
-	for _, value := range values {
-		if role := strings.ToLower(strings.TrimSpace(value)); role != "" && !slices.Contains(roles, role) {
-			roles = append(roles, role)
-		}
-	}
-	return roles
 }
 
 // joseAlgs is how the algorithm names are spelled inside a token. Upper-casing an operand is a fine

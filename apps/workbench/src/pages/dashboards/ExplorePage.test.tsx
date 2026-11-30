@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), datasets: vi.fn(), shape: 
   width: 1440, observers: new Set<(entries: Array<{ contentRect: { width: number } }>) => void>(),
 }))
 vi.mock('@console/lib/analytics', () => ({ press: () => {} }))
-vi.mock('@console/lib/api', () => ({ api: {
+vi.mock('@console/lib/api', () => ({ workbenchApi: {
   dashboard: mocks.dashboard, listDatasets: mocks.datasets, datasetShape: mocks.shape,
   listColumnValues: mocks.values, askStatement: mocks.statement,
 } }))

@@ -1,4 +1,5 @@
 import { ApiError } from '@console/lib/api'
+import { WORKBENCH_API } from '@console/lib/apiPaths'
 import type { ConversationEvent } from '@console/types'
 
 export type ConnectionStatus = 'loading' | 'connected' | 'reconnecting' | 'disconnected'
@@ -85,7 +86,7 @@ export function subscribeConversation(
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
     try {
       const response = await fetch(
-        `/api/conversations/${encodeURIComponent(conversationId)}/events?after=${after}`,
+        `${WORKBENCH_API}/conversations/${encodeURIComponent(conversationId)}/events?after=${after}`,
         { credentials: 'include', headers: { Accept: 'text/event-stream' }, signal: controller.signal },
       )
       if (closed) return

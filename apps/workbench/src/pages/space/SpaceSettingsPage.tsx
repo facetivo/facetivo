@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 import type { GroupMemberRole, User } from '@console/types'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'

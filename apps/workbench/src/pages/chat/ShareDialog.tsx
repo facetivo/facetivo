@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 import type { ChatMessage } from '@console/types'
 import { useI18n } from '@console/i18n'
 import { Button, Modal, Spinner } from '@console/components/ui'

@@ -23,10 +23,10 @@ import (
 )
 
 // These requests have no credentials and must stop at authentication without calling database-backed business methods.
-func newRouteTestAPI(roles []string, mode string) *API {
+func newRouteTestAPI(mode string) *API {
 	return &API{
 		cfg: config.Config{
-			Roles: roles, AuthMode: mode, SessionName: "facetivo_session",
+			AuthMode: mode, SessionName: "facetivo_session",
 		},
 		users:            &accounts.UserService{},
 		groups:           &groups.Service{},
@@ -47,220 +47,240 @@ func newRouteTestAPI(roles []string, mode string) *API {
 	}
 }
 
-func TestRouterRoleIsolation(t *testing.T) {
-	shared := []struct{ method, path string }{
-		{"GET", "/api/users?q=invite"},
-		{"GET", "/api/providers"},
-		{"GET", "/api/tools"},
-		{"GET", "/api/agents"},
-		{"POST", "/api/agents"},
-		{"GET", "/api/agents/share-targets"},
-		{"GET", "/api/agents/123"},
-		{"PATCH", "/api/agents/123"},
-		{"DELETE", "/api/agents/123"},
-		{"GET", "/api/agents/123/grants"},
-		{"PUT", "/api/agents/123/grants"},
-		{"POST", "/api/agents/123/conversations"},
-		{"GET", "/api/groups?mine=1"},
-		{"POST", "/api/groups"},
-		{"GET", "/api/groups/123"},
-		{"GET", "/api/groups/123/access"},
-		{"PATCH", "/api/groups/123"},
-		{"DELETE", "/api/groups/123"},
-		{"GET", "/api/groups/123/members"},
-		{"POST", "/api/groups/123/members"},
-		{"PATCH", "/api/groups/123/members/456"},
-		{"DELETE", "/api/groups/123/members/456"},
-		{"GET", "/api/memories"},
-		{"POST", "/api/memories"},
-		{"PATCH", "/api/memories/123"},
-		{"DELETE", "/api/memories/123"},
-		{"GET", "/api/presets"},
-		{"GET", "/api/presets/spaces"},
-		{"GET", "/api/presets/by-key/summary"},
-		{"GET", "/api/presets/123"},
-		{"POST", "/api/presets"},
-		{"PATCH", "/api/presets/123"},
-		{"DELETE", "/api/presets/123"},
-		{"GET", "/api/conversations/123/presets"},
-		{"PUT", "/api/conversations/123/presets/summary"},
-		{"DELETE", "/api/conversations/123/presets/summary"},
-		{"POST", "/api/conversations/123/shares"},
-		{"GET", "/api/conversations/123/shares"},
-		{"DELETE", "/api/shares/token"},
-		{"GET", "/api/conversations/123/notes"},
-		{"POST", "/api/conversations/123/notes"},
-		{"DELETE", "/api/conversations/123/notes/456"},
-		{"GET", "/api/objects"},
-		{"POST", "/api/objects"},
-		{"GET", "/api/objects/123"},
-		{"GET", "/api/objects/123/body"},
-		{"DELETE", "/api/objects/123"},
-		{"GET", "/api/document-trust"},
-		{"PUT", "/api/document-trust"},
-		{"GET", "/api/documents"},
-		{"POST", "/api/documents"},
-		{"GET", "/api/documents/123"},
-		{"GET", "/api/documents/123/body"},
-		{"GET", "/api/documents/123/draft/body"},
-		{"PATCH", "/api/documents/123"},
-		{"PUT", "/api/documents/123/draft"},
-		{"DELETE", "/api/documents/123/draft"},
-		{"POST", "/api/documents/123/move"},
-		{"DELETE", "/api/documents/123"},
-		{"GET", "/api/conversations"},
-		{"POST", "/api/conversations"},
-		{"GET", "/api/conversations/123"},
-		{"PATCH", "/api/conversations/123"},
-		{"DELETE", "/api/conversations/123"},
-		{"POST", "/api/conversations/123/turns"},
-		{"GET", "/api/conversations/123/snapshot"},
-		{"GET", "/api/conversations/123/events"},
-		{"POST", "/api/turns/123/cancel"},
-		{"POST", "/api/interactions/123/respond"},
-		{"PUT", "/api/messages/123/feedback"},
-		{"GET", "/api/datasources"},
-		{"GET", "/api/datasets"},
-		{"GET", "/api/timezones"},
-		{"POST", "/api/datasets/ask"},
-		{"GET", "/api/datasets/sales/shape"},
-		{"GET", "/api/datasets/sales/reference"},
-		{"GET", "/api/datasets/123"},
-		{"GET", "/api/datasets/123/relations"},
-		{"GET", "/api/dashboards"},
-		{"POST", "/api/dashboards"},
-		{"GET", "/api/dashboards/123"},
-		{"PUT", "/api/dashboards/123"},
-		{"DELETE", "/api/dashboards/123"},
-		{"POST", "/api/dashboards/123/move"},
-		{"GET", "/api/dashboard-folders"},
-		{"POST", "/api/dashboard-folders"},
-		{"PATCH", "/api/dashboard-folders/123"},
-		{"DELETE", "/api/dashboard-folders/123"},
-		{"POST", "/api/panels/ask"},
-		{"POST", "/api/analytics/session"},
-		{"POST", "/api/events"},
-		{"GET", "/api/connectors"},
-		{"POST", "/api/connectors"},
-		{"GET", "/api/connectors/123/destinations"},
-		{"PUT", "/api/connectors/123"},
-		{"DELETE", "/api/connectors/123"},
+func TestRouterSurfaces(t *testing.T) {
+	type route struct{ method, path string }
+	shared := []route{
+		{"GET", "/auth/me"},
+		{"PATCH", "/auth/me"},
+		{"GET", "/users?q=invite"},
+		{"GET", "/providers"},
+		{"GET", "/groups?mine=1"},
+		{"POST", "/groups"},
+		{"GET", "/groups/123"},
+		{"GET", "/groups/123/access"},
+		{"PATCH", "/groups/123"},
+		{"DELETE", "/groups/123"},
+		{"GET", "/groups/123/members"},
+		{"POST", "/groups/123/members"},
+		{"PATCH", "/groups/123/members/456"},
+		{"DELETE", "/groups/123/members/456"},
+		{"GET", "/datasources"},
+		{"GET", "/datasets"},
+		{"GET", "/timezones"},
+		{"GET", "/datasets/123"},
+		{"GET", "/datasets/123/relations"},
 	}
-	management := []struct{ method, path string }{
-		{"GET", "/api/overview"},
-		{"POST", "/api/users"},
-		{"GET", "/api/users/123"},
-		{"PATCH", "/api/users/123"},
-		{"DELETE", "/api/users/123"},
-		{"GET", "/api/roles"},
-		{"POST", "/api/roles"},
-		{"PATCH", "/api/roles/member"},
-		{"DELETE", "/api/roles/member"},
-		{"GET", "/api/roles/member/permissions"},
-		{"PUT", "/api/roles/member/permissions"},
-		{"GET", "/api/roles/member/members"},
-		{"GET", "/api/permissions"},
-		{"GET", "/api/settings/title-model"},
-		{"PUT", "/api/settings/title-model"},
-		{"POST", "/api/providers"},
-		{"GET", "/api/providers/123"},
-		{"PATCH", "/api/providers/123"},
-		{"DELETE", "/api/providers/123"},
-		{"POST", "/api/providers/123/models"},
-		{"POST", "/api/providers/123/test"},
-		{"POST", "/api/providers/discover"},
-		{"POST", "/api/datasources"},
-		{"GET", "/api/datasources/dialects"},
-		{"POST", "/api/datasources/test"},
-		{"GET", "/api/datasources/source/schemas"},
-		{"GET", "/api/datasources/source/tables"},
-		{"GET", "/api/datasources/123"},
-		{"PATCH", "/api/datasources/123"},
-		{"DELETE", "/api/datasources/123"},
-		{"POST", "/api/datasources/123/test"},
-		{"POST", "/api/datasources/123/query"},
-		{"GET", "/api/datasources/123/grants"},
-		{"PUT", "/api/datasources/123/grants"},
-		{"POST", "/api/datasets"},
-		{"POST", "/api/datasets/suggest"},
-		{"POST", "/api/datasets/preview"},
-		{"PATCH", "/api/datasets/123"},
-		{"DELETE", "/api/datasets/123"},
-		{"GET", "/api/datasets/123/grants"},
-		{"PUT", "/api/datasets/123/grants"},
-		{"PUT", "/api/datasets/123/relations"},
-		{"DELETE", "/api/datasets/123/relations"},
-		{"GET", "/api/audit/entities"},
-		{"GET", "/api/audit/queries"},
-		{"GET", "/api/audit/verify"},
-		{"GET", "/api/analytics/insights"},
-		{"GET", "/api/analytics/people"},
-		{"GET", "/api/analytics/person/123"},
-		{"GET", "/api/analytics/sessions"},
-		{"GET", "/api/analytics/sessions/123"},
+	admin := []route{
+		{"GET", "/overview"},
+		{"POST", "/users"},
+		{"GET", "/users/123"},
+		{"PATCH", "/users/123"},
+		{"DELETE", "/users/123"},
+		{"GET", "/roles"},
+		{"POST", "/roles"},
+		{"PATCH", "/roles/member"},
+		{"DELETE", "/roles/member"},
+		{"GET", "/roles/member/permissions"},
+		{"PUT", "/roles/member/permissions"},
+		{"GET", "/roles/member/members"},
+		{"GET", "/permissions"},
+		{"GET", "/settings/title-model"},
+		{"PUT", "/settings/title-model"},
+		{"POST", "/providers"},
+		{"GET", "/providers/123"},
+		{"PATCH", "/providers/123"},
+		{"DELETE", "/providers/123"},
+		{"POST", "/providers/123/models"},
+		{"POST", "/providers/123/test"},
+		{"POST", "/providers/discover"},
+		{"POST", "/datasources"},
+		{"GET", "/datasources/dialects"},
+		{"POST", "/datasources/test"},
+		{"GET", "/datasources/source/schemas"},
+		{"GET", "/datasources/source/tables"},
+		{"GET", "/datasources/123"},
+		{"PATCH", "/datasources/123"},
+		{"DELETE", "/datasources/123"},
+		{"POST", "/datasources/123/test"},
+		{"POST", "/datasources/123/query"},
+		{"GET", "/datasources/123/grants"},
+		{"PUT", "/datasources/123/grants"},
+		{"POST", "/datasets"},
+		{"POST", "/datasets/suggest"},
+		{"POST", "/datasets/preview"},
+		{"PATCH", "/datasets/123"},
+		{"DELETE", "/datasets/123"},
+		{"GET", "/datasets/123/grants"},
+		{"PUT", "/datasets/123/grants"},
+		{"PUT", "/datasets/123/relations"},
+		{"DELETE", "/datasets/123/relations"},
+		{"GET", "/audit/entities"},
+		{"GET", "/audit/queries"},
+		{"GET", "/audit/verify"},
+		{"GET", "/analytics/insights"},
+		{"GET", "/analytics/people"},
+		{"GET", "/analytics/person/123"},
+		{"GET", "/analytics/sessions"},
+		{"GET", "/analytics/sessions/123"},
+	}
+	workbench := []route{
+		{"GET", "/tools"},
+		{"GET", "/agents"},
+		{"POST", "/agents"},
+		{"GET", "/agents/share-targets"},
+		{"GET", "/agents/123"},
+		{"PATCH", "/agents/123"},
+		{"DELETE", "/agents/123"},
+		{"GET", "/agents/123/grants"},
+		{"PUT", "/agents/123/grants"},
+		{"POST", "/agents/123/conversations"},
+		{"GET", "/memories"},
+		{"POST", "/memories"},
+		{"PATCH", "/memories/123"},
+		{"DELETE", "/memories/123"},
+		{"GET", "/presets"},
+		{"GET", "/presets/spaces"},
+		{"GET", "/presets/by-key/summary"},
+		{"GET", "/presets/123"},
+		{"POST", "/presets"},
+		{"PATCH", "/presets/123"},
+		{"DELETE", "/presets/123"},
+		{"GET", "/conversations/123/presets"},
+		{"PUT", "/conversations/123/presets/summary"},
+		{"DELETE", "/conversations/123/presets/summary"},
+		{"POST", "/conversations/123/shares"},
+		{"GET", "/conversations/123/shares"},
+		{"DELETE", "/shares/token"},
+		{"GET", "/conversations/123/notes"},
+		{"POST", "/conversations/123/notes"},
+		{"DELETE", "/conversations/123/notes/456"},
+		{"GET", "/objects"},
+		{"POST", "/objects"},
+		{"GET", "/objects/123"},
+		{"GET", "/objects/123/body"},
+		{"DELETE", "/objects/123"},
+		{"GET", "/document-trust"},
+		{"PUT", "/document-trust"},
+		{"GET", "/documents"},
+		{"POST", "/documents"},
+		{"GET", "/documents/123"},
+		{"GET", "/documents/123/body"},
+		{"GET", "/documents/123/draft/body"},
+		{"PATCH", "/documents/123"},
+		{"PUT", "/documents/123/draft"},
+		{"DELETE", "/documents/123/draft"},
+		{"POST", "/documents/123/move"},
+		{"DELETE", "/documents/123"},
+		{"GET", "/conversations"},
+		{"POST", "/conversations"},
+		{"GET", "/conversations/123"},
+		{"PATCH", "/conversations/123"},
+		{"DELETE", "/conversations/123"},
+		{"POST", "/conversations/123/turns"},
+		{"GET", "/conversations/123/snapshot"},
+		{"GET", "/conversations/123/events"},
+		{"POST", "/turns/123/cancel"},
+		{"POST", "/interactions/123/respond"},
+		{"PUT", "/messages/123/feedback"},
+		{"POST", "/datasets/ask"},
+		{"GET", "/datasets/sales/shape"},
+		{"GET", "/datasets/sales/reference"},
+		{"GET", "/dashboards"},
+		{"POST", "/dashboards"},
+		{"GET", "/dashboards/123"},
+		{"PUT", "/dashboards/123"},
+		{"DELETE", "/dashboards/123"},
+		{"POST", "/dashboards/123/move"},
+		{"GET", "/dashboard-folders"},
+		{"POST", "/dashboard-folders"},
+		{"PATCH", "/dashboard-folders/123"},
+		{"DELETE", "/dashboard-folders/123"},
+		{"POST", "/panels/ask"},
+		{"POST", "/analytics/session"},
+		{"POST", "/events"},
+		{"GET", "/connectors"},
+		{"POST", "/connectors"},
+		{"GET", "/connectors/123/destinations"},
+		{"PUT", "/connectors/123"},
+		{"DELETE", "/connectors/123"},
 	}
 
-	for _, deployment := range []struct {
-		name  string
-		roles []string
-		admin bool
-	}{
-		{"workbench-only", []string{config.RoleWorkbench}, false},
-		{"admin-only", []string{config.RoleAdmin}, true},
-		{"combined", []string{config.RoleAdmin, config.RoleWorkbench}, true},
-		{"without-roles", nil, false},
-	} {
-		for _, mode := range []string{config.AuthModeStandalone, config.AuthModeExternal} {
-			t.Run(deployment.name+"/"+mode, func(t *testing.T) {
-				// Combined roles also construct the real Router here, so duplicate registrations fail the test directly.
-				handler := newRouteTestAPI(deployment.roles, mode).Router()
-				for _, surface := range []struct {
-					name    string
-					routes  []struct{ method, path string }
-					present bool
-				}{
-					{"shared", shared, len(deployment.roles) > 0},
-					{"management", management, deployment.admin},
-					{"removed-catalog", []struct{ method, path string }{{"GET", "/api/document-catalog"}}, false},
-					{"reset-password", []struct{ method, path string }{{"POST", "/api/users/123/password"}}, deployment.admin && mode == config.AuthModeStandalone},
-				} {
-					t.Run(surface.name, func(t *testing.T) {
-						want := http.StatusNotFound
-						if surface.present {
-							want = http.StatusUnauthorized
-						}
-						for _, route := range surface.routes {
-							recorder := httptest.NewRecorder()
-							handler.ServeHTTP(recorder, httptest.NewRequest(route.method, route.path, nil))
-							if recorder.Code != want {
-								t.Errorf("%s %s: status %d, want %d; response %s", route.method, route.path, recorder.Code, want, recorder.Body.String())
-							}
-						}
-					})
+	for _, mode := range []string{config.AuthModeStandalone, config.AuthModeExternal} {
+		t.Run(mode, func(t *testing.T) {
+			handler := newRouteTestAPI(mode).Router()
+			check := func(base string, item route, want int) {
+				t.Helper()
+				path := base + item.path
+				recorder := httptest.NewRecorder()
+				handler.ServeHTTP(recorder, httptest.NewRequest(item.method, path, nil))
+				if recorder.Code != want {
+					t.Errorf("%s %s: status %d, want %d", item.method, path, recorder.Code, want)
 				}
-			})
-		}
+			}
+
+			for _, item := range shared {
+				for _, base := range []string{apiPath, adminPath, workbenchPath} {
+					check(base, item, http.StatusUnauthorized)
+				}
+			}
+			for _, surface := range []struct {
+				routes []route
+				base   string
+				other  string
+			}{
+				{admin, adminPath, workbenchPath},
+				{workbench, workbenchPath, adminPath},
+			} {
+				for _, item := range surface.routes {
+					check(apiPath, item, http.StatusUnauthorized)
+					check(surface.base, item, http.StatusUnauthorized)
+					check(surface.other, item, http.StatusNotFound)
+				}
+			}
+			for _, base := range []string{apiPath, adminPath, workbenchPath} {
+				check(base, route{"GET", "/health"}, http.StatusOK)
+				check(base, route{"GET", "/auth/config"}, http.StatusOK)
+				check(base, route{"GET", "/document-catalog"}, http.StatusNotFound)
+				login, logout, password := http.StatusNotFound, http.StatusNotFound, http.StatusNotFound
+				if mode == config.AuthModeStandalone {
+					login, logout, password = http.StatusUnprocessableEntity, http.StatusNoContent, http.StatusUnauthorized
+				}
+				check(base, route{"POST", "/auth/login"}, login)
+				check(base, route{"POST", "/auth/logout"}, logout)
+				check(base, route{"PATCH", "/auth/me/password"}, password)
+			}
+			reset := http.StatusNotFound
+			if mode == config.AuthModeStandalone {
+				reset = http.StatusUnauthorized
+			}
+			for _, base := range []string{apiPath, adminPath} {
+				check(base, route{"POST", "/users/123/password"}, reset)
+			}
+			check(workbenchPath, route{"POST", "/users/123/password"}, http.StatusNotFound)
+		})
 	}
 }
 
 func TestWorkbenchPublicShareRoutes(t *testing.T) {
-	api := newRouteTestAPI([]string{config.RoleWorkbench}, config.AuthModeExternal)
-	mux := http.NewServeMux()
-	api.mountWorkbench(mux)
-	mux.HandleFunc("/", api.handleNoRoute)
+	mux := newRouteTestAPI(config.AuthModeExternal).mux()
 
-	// Public reads look up share tokens; verify routes through real mux matching without invoking database-backed business methods.
 	for _, route := range []struct{ path, pattern string }{
-		{"/api/shared/token", "GET /api/shared/{token}"},
-		{"/api/shared/token/objects/123", "GET /api/shared/{token}/objects/{objectID}"},
+		{"/shared/token", "/shared/{token}"},
+		{"/shared/token/objects/123", "/shared/{token}/objects/{objectID}"},
 	} {
-		_, pattern := mux.Handler(httptest.NewRequest(http.MethodGet, route.path, nil))
-		if pattern != route.pattern {
-			t.Errorf("GET %s: matched %q, want %q", route.path, pattern, route.pattern)
+		for _, base := range []string{apiPath, workbenchPath} {
+			_, pattern := mux.Handler(httptest.NewRequest(http.MethodGet, base+route.path, nil))
+			if want := "GET " + base + route.pattern; pattern != want {
+				t.Errorf("GET %s%s: matched %q, want %q", base, route.path, pattern, want)
+			}
+			_, pattern = mux.Handler(httptest.NewRequest(http.MethodPost, base+route.path, nil))
+			if pattern != "/" {
+				t.Errorf("POST %s%s should fall through, got %q", base, route.path, pattern)
+			}
 		}
-		_, pattern = mux.Handler(httptest.NewRequest(http.MethodPost, route.path, nil))
+		_, pattern := mux.Handler(httptest.NewRequest(http.MethodGet, adminPath+route.path, nil))
 		if pattern != "/" {
-			t.Errorf("POST %s: non-read methods should not match share routes, got %q", route.path, pattern)
+			t.Errorf("GET %s%s should fall through, got %q", adminPath, route.path, pattern)
 		}
 	}
 }

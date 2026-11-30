@@ -5,7 +5,7 @@ import { Avatar, Button, Field, Input, Modal, Pagination, Spinner, Tabs, Toggle 
 import { PlusIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n/locales'
-import { ApiError, api } from '@console/lib/api'
+import { ApiError, adminApi as api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
 import { useAuth } from '@console/state/auth'
 import type { RoleInfo, UpdateRolePayload, User } from '@console/types'

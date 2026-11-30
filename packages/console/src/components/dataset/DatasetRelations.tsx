@@ -1,7 +1,7 @@
 import { Button, Combobox, Input } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
-import { api } from '@console/lib/api'
+import { adminApi as api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
 import type { Dataset, DatasetRelation } from '@console/types'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'

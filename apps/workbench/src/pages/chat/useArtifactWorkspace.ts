@@ -2,7 +2,7 @@ import { newID } from '@console/lib/id'
 import { useEffect, useRef, useState } from 'react'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { SetURLSearchParams } from 'react-router-dom'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 import type { ArtifactTab } from '../../components/artifacts/ArtifactsPanel'
 
 export interface OpenTab { id: string; docId: string | null }

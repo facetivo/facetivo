@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
-import { api } from '@console/lib/api'
+import { adminApi as api } from '@console/lib/api'
 
 /** One step of a visit: where the person was, and what they did there. */
 interface Step {

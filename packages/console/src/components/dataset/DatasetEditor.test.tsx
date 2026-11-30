@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../i18n', () => ({
   useI18n: () => ({ t: mocks.t, locale: 'en', errorText: (error: Error) => error.message, fieldText: () => ({}) }),
 }))
-vi.mock('../../lib/api', () => ({ api: mocks.api, ApiError: class extends Error { fields = {} } }))
+vi.mock('../../lib/api', () => ({ adminApi: mocks.api, ApiError: class extends Error { fields = {} } }))
 vi.mock('../../lib/analytics', () => ({ press: vi.fn() }))
 vi.mock('../../state/auth', () => ({ useAuth: () => ({ can: () => true }) }))
 vi.mock('../../state/toast', () => ({ useToast: () => ({ push: mocks.push }) }))

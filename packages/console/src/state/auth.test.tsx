@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { AuthProvider, useAuth } from './auth'
-import { api, resetReaderCache } from '../lib/api'
+import { adminApi, workbenchApi as api, resetReaderCache } from '../lib/api'
 import type { User } from '../types'
 
 const first = { id: 'first', name: 'First', role: 'member' } as User
@@ -28,7 +28,7 @@ beforeEach(() => {
 it('clears protected caches before switching readers and notifies the draft owner', async () => {
   const client = new QueryClient()
   const changed = vi.fn()
-  render(<QueryClientProvider client={client}><AuthProvider onIdentityChange={changed}><Probe /></AuthProvider></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><AuthProvider api={api} onIdentityChange={changed}><Probe /></AuthProvider></QueryClientProvider>)
   await screen.findByText('first')
   client.setQueryData(['private'], { body: 'First reader draft' })
   fireEvent.click(screen.getByRole('button', { name: 'Switch' }))
@@ -39,7 +39,7 @@ it('clears protected caches before switching readers and notifies the draft owne
 
 it('keeps same-reader caches after a profile update and preserves identity when sign-out fails', async () => {
   const client = new QueryClient()
-  render(<QueryClientProvider client={client}><AuthProvider><Probe /></AuthProvider></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><AuthProvider api={api}><Probe /></AuthProvider></QueryClientProvider>)
   await screen.findByText('first')
   client.setQueryData(['private'], 'Kept')
   fireEvent.click(screen.getByRole('button', { name: 'Rename' }))
@@ -58,4 +58,17 @@ it('rejects delayed protected responses from an old reader without invalidating 
   resetReaderCache()
   respond(new Response(JSON.stringify({ dataset: { id: 'private', rows: [['Old reader']] } }), { status: 200 }))
   await expect(protectedRead).rejects.toMatchObject({ name: 'AbortError' })
+})
+
+it('uses each app’s API prefix with the same shared dataset request', async () => {
+  const payload = { dataset: { id: 'fixture/dataset' } }
+  const fetchMock = vi.fn((_path: string, _init: RequestInit) => Promise.resolve(Response.json(payload)))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const adminRead = await adminApi.dataset('fixture/dataset', { group: 'team' })
+  const workbenchRead = await api.dataset('fixture/dataset', { group: 'team' })
+
+  expect(adminRead).toEqual(workbenchRead)
+  expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/admin/datasets/fixture%2Fdataset?group=team', expect.objectContaining({ credentials: 'include' }))
+  expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/workbench/datasets/fixture%2Fdataset?group=team', expect.objectContaining({ credentials: 'include' }))
 })

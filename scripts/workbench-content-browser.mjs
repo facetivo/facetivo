@@ -114,7 +114,7 @@ async function geometry(label, rows) {
 async function filterDatasets(value) {
   const response = page.waitForResponse(response => {
     const url = new URL(response.url())
-    return url.pathname === '/api/datasets' && url.searchParams.get('q') === value && response.status() === 200
+    return url.pathname === '/api/workbench/datasets' && url.searchParams.get('q') === value && response.status() === 200
   })
   await page.locator('.wb-dataset-directory input').first().fill(value)
   const answer = await (await response).json()
@@ -289,7 +289,7 @@ try {
     await page.locator('.wb-dataset-inspector-actions button').nth(2).click()
     await page.locator('.wb-dataset-inspector').waitFor({ state: 'hidden' })
     check('Closing details preserves directory search', await page.locator('.wb-dataset-directory input').first().inputValue() === prefix)
-    const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/datasets' && response.status() === 200)
+    const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/workbench/datasets' && response.status() === 200)
     await page.locator('.wb-main-head').getByRole('button', { name: 'Retry', exact: true }).click()
     await refreshed
     check('Manual refresh requests the API', true)
@@ -309,11 +309,11 @@ try {
     await shot('docs-edit-before-desktop')
     const title = page.locator('.wb-doc-title'), original = await title.inputValue(), draft = `${original} content verification draft`
     await title.fill(draft)
-    const requestsBefore = responses.filter(one => new URL(one.url).pathname === '/api/documents').length
+    const requestsBefore = responses.filter(one => new URL(one.url).pathname === '/api/workbench/documents').length
     await page.locator('.wb-pane-search input').fill('content-no-match')
     check('Searching loaded documents locally preserves the editing draft', await title.inputValue() === draft && await page.locator('.monaco-editor').isVisible())
     await page.locator('.wb-search-clear').click()
-    check('Clearing local search preserves edits without refetching documents', await title.inputValue() === draft && responses.filter(one => new URL(one.url).pathname === '/api/documents').length === requestsBefore)
+    check('Clearing local search preserves edits without refetching documents', await title.inputValue() === draft && responses.filter(one => new URL(one.url).pathname === '/api/workbench/documents').length === requestsBefore)
     await resizePane(title, draft)
     for (const layout of ['Source', 'Split', 'Preview']) {
       await page.locator('.wb-document-views').getByRole('button', { name: layout, exact: true }).click()
@@ -326,7 +326,7 @@ try {
     await page.locator('.wb-doc-quit').click()
     await ready('.wb-doc-mode')
     check('Exiting edit mode returns to the rendered document', await page.locator('.wb-doc-reading-text').isVisible())
-    const published = page.waitForResponse(response => response.url().includes(`/api/documents/${fixture.document.id}`) && response.request().method() === 'PATCH')
+    const published = page.waitForResponse(response => response.url().includes(`/api/workbench/documents/${fixture.document.id}`) && response.request().method() === 'PATCH')
     await page.locator('.wb-doc-save').click()
     assert.equal((await published).status(), 200)
     check('Publishing the verification document draft returns it to the saved state', true)
@@ -345,11 +345,11 @@ try {
     await ready('#preset-preview-panel h2')
     check('Preset Preview renders Markdown and hides the edit panel', await page.locator('#preset-preview-panel strong').innerText() === 'real Markdown' && await page.locator('#preset-edit-panel').isHidden())
     await page.locator('.wb-pane-search input').fill(`${prefix}-absent`)
-    await page.waitForResponse(response => response.url().includes('/api/presets?') && new URL(response.url()).searchParams.get('q') === `${prefix}-absent`)
+    await page.waitForResponse(response => response.url().includes('/api/workbench/presets?') && new URL(response.url()).searchParams.get('q') === `${prefix}-absent`)
     check('Search with no results preserves unsaved changes and the preview', await title.inputValue() === `${original} content verification` && await page.locator('#preset-preview-panel h2').isVisible())
     await page.locator('.wb-search-clear').click()
     await shot('preset-edit-after-desktop')
-    const saved = page.waitForResponse(response => response.url().includes(`/api/presets/${fixture.preset.id}`) && response.request().method() === 'PATCH')
+    const saved = page.waitForResponse(response => response.url().includes(`/api/workbench/presets/${fixture.preset.id}`) && response.request().method() === 'PATCH')
     await page.locator('.preset-actions').getByRole('button', { name: 'Save', exact: true }).click()
     assert.equal((await saved).status(), 200)
     const persisted = await get(`/presets/${fixture.preset.id}`)

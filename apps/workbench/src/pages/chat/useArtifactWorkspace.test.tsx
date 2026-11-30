@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { expect, it, vi } from 'vitest'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 import { artifactBudget, useArtifactWorkspace } from './useArtifactWorkspace'
 
 function setup(scope = 'account:home', route: string | null = 'beyond-first-page') {

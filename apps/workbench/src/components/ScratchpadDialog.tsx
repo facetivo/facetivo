@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { EmptyState, Modal, Spinner, Tabs } from '@console/components/ui'
 import { TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
 
 // A scratchpad, seen from the outside: memory (a person's, across threads) or notes (a

@@ -7,7 +7,7 @@ import { useAuth } from '@console/state/auth'
 import { useTheme } from '@console/state/theme'
 import { useToast } from '@console/state/toast'
 import { catalogs } from '@console/i18n/locales'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 
 export function AccountMenu({ flat = false }: { flat?: boolean }) {
   const { t, errorText } = useI18n()

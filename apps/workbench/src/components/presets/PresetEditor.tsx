@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, Input, Select, Modal } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 import type { Preset, PresetKind, PresetPayload } from '@console/types'
 import '../../pages/configuration.css'
 

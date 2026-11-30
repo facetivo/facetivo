@@ -1,3 +1,4 @@
+import { WORKBENCH_API } from './apiPaths'
 import { newID } from './id'
 
 /**
@@ -72,7 +73,7 @@ function describe(path: string): Entity {
   return { entity, entityId: parts[3] ? decodeURIComponent(parts[3]) : '' }
 }
 
-const ENDPOINT = '/api/events'
+const ENDPOINT = `${WORKBENCH_API}/events`
 const BATCH = 20
 // A close that gets no chance to run costs one interval, not the whole visit.
 // Half an hour on one page is a tab left open, not reading.
@@ -104,7 +105,7 @@ function ensureSession(): Promise<string> {
     sessionId = kept
     return Promise.resolve(kept)
   }
-  starting = fetch('/api/analytics/session', {
+  starting = fetch(`${WORKBENCH_API}/analytics/session`, {
     method: 'POST',
     credentials: 'same-origin',
   })

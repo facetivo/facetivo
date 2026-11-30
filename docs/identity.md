@@ -121,8 +121,8 @@ verified a moment ago keeps verifying.
 This door has no session of its own: no login route, no logout route, no call to `SetCookie`
 anywhere in it. The front door hands the token along as `Authorization: Bearer`, or in a cookie
 named by `APP_SESSION_COOKIE`, and a process that never began a session has nothing to end.
-`GET /api/auth/config` answers `{mode, loginUrl, logoutUrl}` so the console can draw the right
-door without knowing which deployment it is talking to.
+`GET /api/admin/auth/config` and `GET /api/workbench/auth/config` both return `{mode, loginUrl, logoutUrl}`.
+The original `GET /api/auth/config` also works for existing clients.
 
 ## First sight of a subject is the row
 

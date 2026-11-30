@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Avatar, Button, Field, Input, Modal, Spinner, Tabs } from '@console/components/ui'
 import { PlusIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import { ApiError, api } from '@console/lib/api'
+import { ApiError, adminApi as api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
 import type { Group, UpdateGroupPayload, User } from '@console/types'
 

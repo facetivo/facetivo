@@ -23,7 +23,7 @@ Message `status = streaming | complete | partial` is independent of Turn status;
 
 ## 2. HTTP commands and reads
 
-All paths in the table below have the `/api` prefix; POST uses JSON and returns ordinary JSON, not SSE.
+Use the `/api/workbench` prefix for the paths below. The original `/api` prefix still works. POST requests and their responses use JSON.
 
 | Method and path | Request | Success response |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ All paths in the table below have the `/api` prefix; POST uses JSON and returns 
 
 The turn-creation transaction writes only the Turn + user message, without reserving a visible empty answer; separate assistant/reasoning segments are opened when the background model produces output. A tool-only step may leave an empty assistant storage row, which the UI does not render as an answer.
 
-Implementation: `server/internal/api/router.go:208`, `server/internal/api/turn_handlers.go:15`, `server/internal/service/turns.go:52`.
+See the route registrations in `server/internal/api/workbench_routes.go` and the handlers in `server/internal/business/conversations`.
 
 ## 3. Snapshot as a consistent read baseline
 
@@ -59,7 +59,7 @@ Implementation: `server/internal/service/turns.go:75`, `server/internal/store/tu
 ## 4. SSE and replay
 
 ```text
-GET /api/conversations/{conversationId}/events?after=41
+GET /api/workbench/conversations/{conversationId}/events?after=41
 Accept: text/event-stream
 
 HTTP 200

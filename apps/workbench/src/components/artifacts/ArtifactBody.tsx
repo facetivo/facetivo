@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { Spinner } from '@console/components/ui'
 import DocumentEditor from '../documents/DocumentEditor'

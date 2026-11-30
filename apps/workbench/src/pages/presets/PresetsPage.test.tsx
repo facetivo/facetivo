@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { PresetsPage } from './PresetsPage'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 import '../../components/Markdown'
 
 vi.mock('@console/i18n', () => ({ useI18n: () => ({ t: (key: string) => key, errorText: (error: Error) => error.message }) }))

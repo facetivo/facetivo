@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { SyntheticEvent } from 'react'
-import { ApiError, api } from '@console/lib/api'
+import { ApiError, adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import { useI18n } from '@console/i18n'
 import { Button, Field, Input } from '@console/components/ui'

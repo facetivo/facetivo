@@ -1,4 +1,4 @@
-import { api } from './api'
+import { adminApi } from './api'
 
 /**
  * The zones a person may name, with the offset each one keeps right now.
@@ -20,7 +20,7 @@ export type ZoneChoice = {
 let loading: Promise<ZoneChoice[]> | null = null
 
 export function loadZones(): Promise<ZoneChoice[]> {
-  loading ??= api
+  loading ??= adminApi
     .timeZones()
     .then((answer) =>
       answer.items

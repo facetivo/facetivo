@@ -11,7 +11,7 @@ import {
 import { ArrowUpRightIcon, PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { datasetFileOf, download } from '@console/components/dataset/DatasetPort'
-import { api } from '@console/lib/api'
+import { adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import type { Dataset } from '@console/types'

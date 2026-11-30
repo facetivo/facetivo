@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import type { ChatMessage, ConversationSnapshot, ConversationTurn, ConversationTool } from '@console/types'
-import { api, ApiError } from '@console/lib/api'
+import { workbenchApi as api, ApiError } from '@console/lib/api'
 import { fromThreadMessageLike } from '@assistant-ui/core'
 import { ConversationStore, conversationReducer, conversationSpaceKey, getConversationStore, answerBlock, interactionMatchesQuestion, isVersionedQuestion, makeOptimistic } from './conversationStore'
 import { convertProjectedMessage, documentArtifactId, projectConversation, submissionText, toolMessage } from './conversationProjection'
@@ -500,7 +500,7 @@ async function runConversationApiTests(): Promise<number> {
     await test('Real API snapshot returns the full wire contract and encodes the conversation ID', async () => {
       const result = await api.conversationSnapshot('c/1')
       const request = requests.at(-1)!
-      check(request.path === '/api/conversations/c%2F1/snapshot' && !request.init.method && request.init.credentials === 'include', 'Invalid snapshot request')
+      check(request.path === '/api/workbench/conversations/c%2F1/snapshot' && !request.init.method && request.init.credentials === 'include', 'Invalid snapshot request')
       check(result.cursor === 10 && result.turn?.id === 't1' && Array.isArray(result.tools) && Array.isArray(result.items), 'Snapshot wire shape mismatch')
     })
     await test('Real API submit POST preserves clientMessageId and returns turn and message', async () => {
@@ -508,7 +508,7 @@ async function runConversationApiTests(): Promise<number> {
       const payload = { clientMessageId: 'stable-client-id', content: 'Question' }
       const result = await api.submitConversationTurn('c/1', payload)
       const request = requests.at(-1)!
-      check(request.path === '/api/conversations/c%2F1/turns' && request.init.method === 'POST', 'Invalid submission route or method')
+      check(request.path === '/api/workbench/conversations/c%2F1/turns' && request.init.method === 'POST', 'Invalid submission route or method')
       check(request.init.body === JSON.stringify(payload) && new Headers(request.init.headers).get('Content-Type') === 'application/json', 'Invalid submission ID or JSON body')
       check(result.turn.id === turn.id && result.message.id === 'u1', 'Submission ACK shape mismatch')
     })
@@ -522,21 +522,21 @@ async function runConversationApiTests(): Promise<number> {
       response = { turn: { ...turn, cancelRequestedAt: turn.updatedAt } }
       const result = await api.cancelTurn('turn/1')
       const request = requests.at(-1)!
-      check(request.path === '/api/turns/turn%2F1/cancel' && request.init.method === 'POST' && !request.init.body && result.turn.cancelRequestedAt, 'Cancellation request violated the turn contract')
+      check(request.path === '/api/workbench/turns/turn%2F1/cancel' && request.init.method === 'POST' && !request.init.body && result.turn.cancelRequestedAt, 'Cancellation request violated the turn contract')
     })
     await test('Real API interaction sends requestId, expectedVersion and action and returns a resumed turn', async () => {
       response = { turn: { ...turn, status: 'running', version: 8 } }
       const payload = { requestId: 'answer-id', expectedVersion: 7, action: 'answer' as const, content: 'Option' }
       const result = await api.respondInteraction('call/1', payload)
       const request = requests.at(-1)!
-      check(request.path === '/api/interactions/call%2F1/respond' && request.init.method === 'POST' && request.init.body === JSON.stringify(payload), 'Response contract mismatch')
+      check(request.path === '/api/workbench/interactions/call%2F1/respond' && request.init.method === 'POST' && request.init.body === JSON.stringify(payload), 'Response contract mismatch')
       check(result.turn.status === 'running' && result.turn.version === 8, 'Response did not resume the turn')
     })
     await test('Real API feedback uses the source assistant ID and rating without fabricating a message on 204', async () => {
       status = 204
       const result = await api.rateMessage('source-assistant-id', -1)
       const request = requests.at(-1)!
-      check(request.path === '/api/messages/source-assistant-id/feedback' && request.init.method === 'PUT' && request.init.body === '{"rating":-1}' && result === undefined, 'Invalid feedback request or return value')
+      check(request.path === '/api/workbench/messages/source-assistant-id/feedback' && request.init.method === 'PUT' && request.init.body === '{"rating":-1}' && result === undefined, 'Invalid feedback request or return value')
       status = 200
     })
     await test('Real API conflicts preserve status and code without treating failure as a successful ACK', async () => {

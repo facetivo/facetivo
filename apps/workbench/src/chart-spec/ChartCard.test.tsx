@@ -14,7 +14,7 @@ vi.mock('@console/i18n', async (original) => ({ ...(await original<typeof import
   useI18n: () => ({ locale: 'en', t: (key: string) => key }),
 }))
 vi.mock('@console/lib/api', async (original) => ({ ...(await original<typeof import('@console/lib/api')>()),
-  api: { askPanel: mocks.ask, askStatement: mocks.ask, datasetShape: mocks.shape, storedObjectBody: mocks.object },
+  workbenchApi: { askPanel: mocks.ask, askStatement: mocks.ask, datasetShape: mocks.shape, storedObjectBody: mocks.object },
 }))
 vi.mock('./Chart', () => ({ default: ({ drawn }: { drawn: unknown }) => <pre data-testid="drawn">{JSON.stringify(drawn)}</pre> }))
 

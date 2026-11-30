@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useParams } from 'react-router-dom'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
+import { WORKBENCH_API } from '@console/lib/apiPaths'
 import { useI18n } from '@console/i18n'
 import { Spinner } from '@console/components/ui'
 import Markdown from '../../components/Markdown'
@@ -45,7 +46,7 @@ export function SharedConversationPage() {
                         the reader has no right to the conversation's objects. */}
                     {inlineTags(item.content).some((one) => one.tag === PICTURE_TAG)
                       ? <InlineMessage content={item.content}
-                        objectUrl={(id) => `/api/shared/${encodeURIComponent(token)}/objects/${encodeURIComponent(id)}`} />
+                        objectUrl={(id) => `${WORKBENCH_API}/shared/${encodeURIComponent(token)}/objects/${encodeURIComponent(id)}`} />
                       : item.content}
                   </div>
                 </div>

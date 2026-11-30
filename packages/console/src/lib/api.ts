@@ -1,3 +1,4 @@
+import { ADMIN_API, WORKBENCH_API } from './apiPaths'
 import type {
   Agent,
   AgentGrant,
@@ -169,7 +170,7 @@ async function parsed<T>(response: Response): Promise<T> {
   return payload as T
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function requestJson<T>(base: string, path: string, init: RequestInit = {}): Promise<T> {
   const generation = readerGeneration
   const headers = new Headers(init.headers)
   if (init.body && !headers.has('Content-Type')) {
@@ -179,7 +180,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Accept-Language', acceptLanguage())
   }
 
-  const response = await fetch(`/api${path}`, {
+  const response = await fetch(`${base}${path}`, {
     ...init,
     headers,
     credentials: 'include',
@@ -226,7 +227,7 @@ async function metadataOf(ref: string): Promise<{ document: DocumentWire; draft:
   const headers = new Headers({ 'Accept-Language': acceptLanguage() })
   if (prior) headers.set('If-None-Match', prior.etag)
 
-  const response = await fetch(`/api${path}`, { credentials: 'include', headers })
+  const response = await fetch(`${WORKBENCH_API}${path}`, { credentials: 'include', headers })
   if (generation !== readerGeneration) throw new DOMException('The reader changed during this request.', 'AbortError')
   // The one thing this call does that a plain request cannot: 304 is not an error, it is the answer
   // "nothing changed", and the copy that came with the validator is what it means.
@@ -246,7 +247,7 @@ async function metadataOf(ref: string): Promise<{ document: DocumentWire; draft:
 // the server to withhold the very thing being fetched.
 async function bodyOf(path: string, sha: string, prior: HeldBody | undefined): Promise<string> {
   if (prior && prior.sha === sha) return prior.text
-  const response = await fetch(`/api${path}/body`, {
+  const response = await fetch(`${WORKBENCH_API}${path}/body`, {
     credentials: 'include',
     cache: 'no-store',
   })
@@ -305,137 +306,168 @@ function forgetMeta(ref: string): void {
   heldMeta.delete(ref)
 }
 
-export const api = {
-  // Which door this deployment shows. Public: the login page asks before anyone
-  // is signed in.
-  authConfig: () => request<AuthConfig>('/auth/config'),
+function requestFor(base: string) {
+  return <T>(path: string, init?: RequestInit) => requestJson<T>(base, path, init)
+}
 
-  // The standalone door. The session comes back as a cookie the API sets, so
-  // nothing here keeps a token: the browser already has it and scripts cannot
-  // read it.
-  // The cached copies belong to one reader, so the moment the reader changes they stop being true.
-  login: async (identifier: string, password: string) => {
-    const signed = await request<{ user: User }>('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ identifier, password }),
-    })
-    resetReaderCache()
-    return signed
-  },
+const adminRequest = requestFor(ADMIN_API)
+const workbenchRequest = requestFor(WORKBENCH_API)
 
-  logout: async () => {
-    await request<void>('/auth/logout', { method: 'POST' })
-    resetReaderCache()
-  },
+function sharedEndpoints(request: typeof adminRequest) {
+  return {
+    // Which door this deployment shows. Public: the login page asks before anyone
+    // is signed in.
+    authConfig: () => request<AuthConfig>('/auth/config'),
 
-  changePassword: (currentPassword: string, newPassword: string) =>
-    request<void>('/auth/me/password', {
-      method: 'PATCH',
-      body: JSON.stringify({ currentPassword, newPassword }),
-    }),
+    // The standalone door. The session comes back as a cookie the API sets, so
+    // nothing here keeps a token: the browser already has it and scripts cannot
+    // read it.
+    // The cached copies belong to one reader, so the moment the reader changes they stop being true.
+    login: async (identifier: string, password: string) => {
+      const signed = await request<{ user: User }>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ identifier, password }),
+      })
+      resetReaderCache()
+      return signed
+    },
+
+    logout: async () => {
+      await request<void>('/auth/logout', { method: 'POST' })
+      resetReaderCache()
+    },
+
+    changePassword: (currentPassword: string, newPassword: string) =>
+      request<void>('/auth/me/password', {
+        method: 'PATCH',
+        body: JSON.stringify({ currentPassword, newPassword }),
+      }),
+
+    updateProfile: (name: string) =>
+      request<{ user: User }>('/auth/me', { method: 'PATCH', body: JSON.stringify({ name }) }),
+
+    me: () => request<{ user: User }>('/auth/me'),
+
+    health: () => request<HealthInfo>('/health'),
+
+    listProviders: (query: { q?: string; page?: number; pageSize?: number }) =>
+      request<Paginated<Provider>>(`/providers${toQuery({ ...query })}`),
+
+    // A database the platform can reach but does not own: listed and edited here, and probed
+    // through the server, which is the only side that ever opens a socket to it.
+    listDataSources: (query: { q?: string; page?: number; pageSize?: number }) =>
+      request<Paginated<DataSource>>(`/datasources${toQuery({ ...query })}`),
+
+    // The zone names a moment may be declared in, with the offset each one keeps
+    // today. Served from the same database the statements resolve against, so a
+    // name offered here is one that works.
+    timeZones: () => request<{ items: Array<{ name: string; offset: string }> }>('/timezones'),
+
+    // The semantic layer: what a table means rather than where it is. `suggest` asks the source
+    // what columns it has, so a form starts filled in rather than typed from memory.
+    listDatasets: (query: { home?: string; group?: string; q?: string; dataSourceId?: string; page?: number; pageSize?: number }) =>
+      request<Paginated<Dataset>>(`/datasets${toQuery({ ...query, home: query.home ?? query.group, group: undefined })}`),
+
+    dataset: (id: string, query?: { group?: string; management?: '1' }) => request<{ dataset: Dataset }>(`/datasets/${encodeURIComponent(id)}${toQuery(query)}`),
+    // A join is allowed because the pair was declared related; these are that declaration.
+    datasetRelations: (id: string) =>
+      request<{ relations: DatasetRelation[] }>(`/datasets/${id}/relations`),
+
+    listUsers: (query: UserListQuery) =>
+      request<Paginated<User>>(`/users${toQuery({ ...query })}`),
+
+    listGroups: (query: GroupListQuery) =>
+      request<Paginated<Group>>(`/groups${toQuery({ ...query })}`),
+
+    createGroup: (payload: CreateGroupPayload) =>
+      request<{ group: Group }>('/groups', { method: 'POST', body: JSON.stringify(payload) }),
+
+    updateGroup: (id: string, payload: UpdateGroupPayload) =>
+      request<{ group: Group }>(`/groups/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+
+    deleteGroup: (id: string, version: number) =>
+      request<void>(`/groups/${id}${toQuery({ version })}`, { method: 'DELETE' }),
+
+    groupAccess: (id: string) =>
+      request<{ group: Group; canEnter: boolean; canEdit: boolean; canManage: boolean }>(`/groups/${encodeURIComponent(id)}/access`),
+
+    groupMembers: (id: string, query?: { page?: number; pageSize?: number }) =>
+      request<Paginated<GroupMember>>(`/groups/${id}/members${toQuery(query)}`),
+
+    setGroupMemberRole: (id: string, userId: string, role: GroupMemberRole) =>
+      request<void>(`/groups/${id}/members/${userId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ role }),
+      }),
+
+    addGroupMember: (id: string, userId: string) =>
+      request<void>(`/groups/${id}/members`, {
+        method: 'POST',
+        body: JSON.stringify({ userId }),
+      }),
+
+    removeGroupMember: (id: string, userId: string) =>
+      request<void>(`/groups/${id}/members/${userId}`, { method: 'DELETE' }),
+  }
+}
+
+export type AuthAPI = Pick<ReturnType<typeof sharedEndpoints>, 'authConfig' | 'login' | 'logout' | 'me'>
+
+export const adminApi = {
+  ...sharedEndpoints(adminRequest),
 
   resetPassword: (id: string, password: string) =>
-    request<void>(`/users/${id}/password`, {
+    adminRequest<void>(`/users/${id}/password`, {
       method: 'POST',
       body: JSON.stringify({ password }),
     }),
 
-  updateProfile: (name: string) =>
-    request<{ user: User }>('/auth/me', { method: 'PATCH', body: JSON.stringify({ name }) }),
+  overview: () => adminRequest<Overview>('/overview'),
 
-  me: () => request<{ user: User }>('/auth/me'),
-
-  health: () => request<HealthInfo>('/health'),
-
-  overview: () => request<Overview>('/overview'),
-
-  roles: () => request<{ items: RoleInfo[] }>('/roles'),
+  roles: () => adminRequest<{ items: RoleInfo[] }>('/roles'),
 
   createRole: (payload: CreateRolePayload) =>
-    request<{ role: RoleInfo }>('/roles', { method: 'POST', body: JSON.stringify(payload) }),
+    adminRequest<{ role: RoleInfo }>('/roles', { method: 'POST', body: JSON.stringify(payload) }),
 
   updateRole: (key: string, payload: UpdateRolePayload) =>
-    request<{ role: RoleInfo }>(`/roles/${key}`, {
+    adminRequest<{ role: RoleInfo }>(`/roles/${key}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
 
   deleteRole: (key: string, version: number) =>
-    request<void>(`/roles/${key}${toQuery({ version })}`, { method: 'DELETE' }),
+    adminRequest<void>(`/roles/${key}${toQuery({ version })}`, { method: 'DELETE' }),
 
-  permissions: () => request<{ items: Permission[] }>('/permissions'),
+  permissions: () => adminRequest<{ items: Permission[] }>('/permissions'),
 
-  rolePermissions: (key: string) => request<{ items: string[] }>(`/roles/${key}/permissions`),
+  rolePermissions: (key: string) => adminRequest<{ items: string[] }>(`/roles/${key}/permissions`),
 
   setRolePermissions: (key: string, payload: { permissions: string[]; expectedVersion: number }) =>
-    request<{ role: RoleInfo }>(`/roles/${key}/permissions`, {
+    adminRequest<{ role: RoleInfo }>(`/roles/${key}/permissions`, {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
 
   roleMembers: (key: string, query?: { page?: number; pageSize?: number }) =>
-    request<Paginated<User>>(`/roles/${key}/members${toQuery(query ?? { pageSize: 100 })}`),
-
-  listProviders: (query: { q?: string; page?: number; pageSize?: number }) =>
-    request<Paginated<Provider>>(`/providers${toQuery({ ...query })}`),
+    adminRequest<Paginated<User>>(`/roles/${key}/members${toQuery(query ?? { pageSize: 100 })}`),
 
   createProvider: (payload: CreateProviderPayload) =>
-    request<{ provider: Provider }>('/providers', {
+    adminRequest<{ provider: Provider }>('/providers', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   updateProvider: (id: string, payload: UpdateProviderPayload) =>
-    request<{ provider: Provider }>(`/providers/${id}`, {
+    adminRequest<{ provider: Provider }>(`/providers/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
 
   deleteProvider: (id: string, version: number) =>
-    request<void>(`/providers/${id}${toQuery({ version })}`, { method: 'DELETE' }),
-
-  // Presets live in a person's own space or their group's, and are installed into one conversation's
-  // context. No platform permission: who may write is answered by membership. `home` is one space —
-  // empty for the reader's own — and leaving it out asks for every space at once.
-  listPresets: (query?: { home?: string; q?: string; page?: number; pageSize?: number }) =>
-    request<Paginated<Preset>>(`/presets${toQuery(query)}`),
-
-  // Where this person may write one: their groups. Their own space is not a row anywhere, so it is
-  // the page that draws it.
-  presetSpaces: () => request<{ items: Group[] }>('/presets/spaces'),
-
-  getPreset: (id: string) => request<{ preset: Preset }>(`/presets/${encodeURIComponent(id)}`),
-  namedPreset: (key: string, home: string) =>
-    request<{ preset: Preset }>(`/presets/by-key/${encodeURIComponent(key)}${toQuery({ home })}`),
-
-  createPreset: (payload: PresetPayload) =>
-    request<{ preset: Preset }>('/presets', { method: 'POST', body: JSON.stringify(payload) }),
-
-  updatePreset: (id: string, payload: PresetPayload) =>
-    request<{ preset: Preset }>(`/presets/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
-
-  deletePreset: (id: string, version: number) =>
-    request<void>(`/presets/${id}${toQuery({ version })}`, { method: 'DELETE' }),
-
-  conversationPresets: (conversationID: string) =>
-    request<{ assembly: PresetAssembly; installed: Preset[] }>(
-      `/conversations/${conversationID}/presets`,
-    ),
-
-  installPreset: (conversationID: string, key: string) =>
-    request<{ assembly: PresetAssembly; preset: Preset }>(
-      `/conversations/${conversationID}/presets/${encodeURIComponent(key)}`,
-      { method: 'PUT' },
-    ),
-
-  dropPreset: (conversationID: string, key: string) =>
-    request<{ assembly: PresetAssembly }>(
-      `/conversations/${conversationID}/presets/${encodeURIComponent(key)}`,
-      { method: 'DELETE' },
-    ),
+    adminRequest<void>(`/providers/${id}${toQuery({ version })}`, { method: 'DELETE' }),
 
   discoverProviderModels: (id: string) =>
-    request<{ items: RemoteModel[] }>(`/providers/${id}/models`, { method: 'POST' }),
+    adminRequest<{ items: RemoteModel[] }>(`/providers/${id}/models`, { method: 'POST' }),
 
   discoverDraft: (payload: {
     kind: ProviderKind
@@ -444,43 +476,33 @@ export const api = {
     apiKey?: string
     providerId?: string
   }) =>
-    request<{ items: RemoteModel[] }>('/providers/discover', {
+    adminRequest<{ items: RemoteModel[] }>('/providers/discover', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   // Which model names conversations. Empty ids are a decision, not an absence:
   // they say titles are not generated.
-  titleModel: () => request<{ model: TitleModel }>('/settings/title-model'),
+  titleModel: () => adminRequest<{ model: TitleModel }>('/settings/title-model'),
 
   saveTitleModel: (payload: TitleModel) =>
-    request<{ model: TitleModel }>('/settings/title-model', {
+    adminRequest<{ model: TitleModel }>('/settings/title-model', {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
 
-  // A database the platform can reach but does not own: listed and edited here, and probed
-  // through the server, which is the only side that ever opens a socket to it.
-  listDataSources: (query: { q?: string; page?: number; pageSize?: number }) =>
-    request<Paginated<DataSource>>(`/datasources${toQuery({ ...query })}`),
-
   // What the server can open. The console draws its engine picker from this, so
   // a dialect added server-side shows up without a console change.
-  dialects: () => request<{ items: Dialect[] }>('/datasources/dialects'),
-
-  // The zone names a moment may be declared in, with the offset each one keeps
-  // today. Served from the same database the statements resolve against, so a
-  // name offered here is one that works.
-  timeZones: () => request<{ items: Array<{ name: string; offset: string }> }>('/timezones'),
+  dialects: () => adminRequest<{ items: Dialect[] }>('/datasources/dialects'),
 
   createDataSource: (payload: CreateDataSourcePayload) =>
-    request<{ dataSource: DataSource }>('/datasources', {
+    adminRequest<{ dataSource: DataSource }>('/datasources', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   updateDataSource: (id: string, payload: UpdateDataSourcePayload) =>
-    request<{ dataSource: DataSource }>(`/datasources/${id}`, {
+    adminRequest<{ dataSource: DataSource }>(`/datasources/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
@@ -488,49 +510,39 @@ export const api = {
   // The SQL workbench. A statement goes to the connection as it was written, for somebody working out
   // what a query should say — the console's tool, not the workbench's: nothing there offers it.
   debugDataSource: (id: string, payload: { statement: string; maxRows?: number }) =>
-    request<{ result: DatasetAnswer }>(`/datasources/${encodeURIComponent(id)}/query`, {
+    adminRequest<{ result: DatasetAnswer }>(`/datasources/${encodeURIComponent(id)}/query`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   deleteDataSource: (id: string, version: number) =>
-    request<void>(`/datasources/${id}${toQuery({ version })}`, { method: 'DELETE' }),
+    adminRequest<void>(`/datasources/${id}${toQuery({ version })}`, { method: 'DELETE' }),
 
   testDataSource: (id: string) =>
-    request<DataSourceProbe>(`/datasources/${id}/test`, { method: 'POST' }),
+    adminRequest<DataSourceProbe>(`/datasources/${id}/test`, { method: 'POST' }),
 
   // Who may query through this connection. PUT is the whole list: a page showing four names and
   // a request saying "these four" is one decision, not four.
   dataSourceGrants: (id: string) =>
-    request<{ grants: DatasourceGrant[] }>(`/datasources/${id}/grants`),
+    adminRequest<{ grants: DatasourceGrant[] }>(`/datasources/${id}/grants`),
 
   setDataSourceGrants: (id: string, grants: DatasourceGrant[]) =>
-    request<{ grants: DatasourceGrant[] }>(`/datasources/${id}/grants`, {
+    adminRequest<{ grants: DatasourceGrant[] }>(`/datasources/${id}/grants`, {
       method: 'PUT',
       body: JSON.stringify({ grants }),
     }),
-
-  // The semantic layer: what a table means rather than where it is. `suggest` asks the source
-  // what columns it has, so a form starts filled in rather than typed from memory.
-  listDatasets: (query: { home?: string; group?: string; q?: string; dataSourceId?: string; page?: number; pageSize?: number }) =>
-    request<Paginated<Dataset>>(`/datasets${toQuery({ ...query, home: query.home ?? query.group, group: undefined })}`),
-
-  dataset: (id: string, query?: { group?: string; management?: '1' }) => request<{ dataset: Dataset }>(`/datasets/${encodeURIComponent(id)}${toQuery(query)}`),
-  // A join is allowed because the pair was declared related; these are that declaration.
-  datasetRelations: (id: string) =>
-    request<{ relations: DatasetRelation[] }>(`/datasets/${id}/relations`),
   relateDataset: (id: string, payload: { dataset: string }) =>
-    request<{ relations: DatasetRelation[] }>(`/datasets/${id}/relations`, {
+    adminRequest<{ relations: DatasetRelation[] }>(`/datasets/${id}/relations`, {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
   unrelateDataset: (id: string, other: string) =>
-    request<{ relations: DatasetRelation[] }>(`/datasets/${id}/relations${toQuery({ dataset: other })}`, {
+    adminRequest<{ relations: DatasetRelation[] }>(`/datasets/${id}/relations${toQuery({ dataset: other })}`, {
       method: 'DELETE',
     }),
 
   createDataset: (payload: DatasetPayload) =>
-    request<{ dataset: Dataset }>('/datasets', {
+    adminRequest<{ dataset: Dataset }>('/datasets', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -538,13 +550,13 @@ export const api = {
   // The whole of a dataset: definition and, for a table, its rows. A grid sends what it holds rather
   // than a diff, so a row that disappeared is part of the same edit as the one that was typed.
   updateDataset: (id: string, payload: DatasetPayload & { expectedVersion: number }) =>
-    request<{ dataset: Dataset }>(`/datasets/${id}`, {
+    adminRequest<{ dataset: Dataset }>(`/datasets/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
 
   deleteDataset: (id: string, version: number) =>
-    request<void>(`/datasets/${id}${toQuery({ version })}`, { method: 'DELETE' }),
+    adminRequest<void>(`/datasets/${id}${toQuery({ version })}`, { method: 'DELETE' }),
 
   suggestDatasetColumns: (payload: {
     dataSourceId: string
@@ -553,7 +565,7 @@ export const api = {
     table?: string
     statement?: string
   }) =>
-    request<{ columns: DatasetColumn[] }>('/datasets/suggest', {
+    adminRequest<{ columns: DatasetColumn[] }>('/datasets/suggest', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -568,10 +580,150 @@ export const api = {
     statement?: string
     limit?: number
   }) =>
-    request<DatasetPreview>('/datasets/preview', {
+    adminRequest<DatasetPreview>('/datasets/preview', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  // The trail of changes to datasets and datasources, newest first. The database keeps the last
+  // thirty days; older rows are in the archive and are not read from here.
+  listAuditEntities: (params: {
+    entityType?: string
+    entityId?: string
+    actorId?: string
+    action?: string
+    from?: string
+    to?: string
+    pageSize?: number
+    offset?: number
+  }) => adminRequest<{ items: AuditEvent[]; total: number }>(`/audit/entities${toQuery(params)}`),
+
+  // Walks the digest chain: whether the audit still says what it said when it was written.
+  verifyAudit: () =>
+    adminRequest<{ intact: boolean; checked?: number; brokenAt?: number; why?: string }>(
+      '/audit/verify',
+    ),
+
+  // The other trail: what the platform ran, how long it took and whether it worked. Separate door,
+  // separate permission, and a much larger population than the changes above.
+  // What people do in the product, and what their conversations did. One window, two sources.
+  insights: (params: { from?: string; to?: string }) =>
+    adminRequest<Insights>(`/analytics/insights${toQuery(params)}`),
+
+  // Who used it, for the filter; then one person's visits, then one visit's trail.
+  people: (params: { from?: string; to?: string }) =>
+    adminRequest<{ items: { actorId: string; name: string; views: number }[] }>(
+      `/analytics/people${toQuery(params)}`,
+    ),
+  personDetail: (actorId: string, params: { from?: string; to?: string }) =>
+    adminRequest<PersonDetail>(`/analytics/person/${encodeURIComponent(actorId)}${toQuery(params)}`),
+  sessions: (params: { entity?: string; actor?: string; from?: string; to?: string }) =>
+    adminRequest<{ items: SessionUsage[] }>(`/analytics/sessions${toQuery(params)}`),
+  sessionSequence: (sessionId: string) =>
+    adminRequest<{ items: SessionStep[] }>(`/analytics/sessions/${encodeURIComponent(sessionId)}`),
+
+  listAuditQueries: (params: {
+    datasetId?: string
+    dataSourceId?: string
+    actorId?: string
+    status?: string
+    /** A substring of the statement, read literally: "what touched this table" starts with a name. */
+    q?: string
+    /** The floor on how long a statement took, in milliseconds: what a slow query is asked by. */
+    minElapsedMs?: number
+    /** The floor on how many rows it returned. */
+    minRows?: number
+    from?: string
+    to?: string
+    /** Which column the page is read down, and which way. */
+    sort?: string
+    dir?: 'asc' | 'desc'
+    pageSize?: number
+    offset?: number
+  }) => adminRequest<{ items: QueryRecord[]; total: number }>(`/audit/queries${toQuery(params)}`),
+
+  // What a dataset form offers instead of asking somebody to type a table name: the schemas this
+  // connection has, and the tables inside them.
+  dataSourceTables: (slug: string, schema?: string) =>
+    adminRequest<{ items: DataSourceTable[] }>(
+      `/datasources/${encodeURIComponent(slug)}/tables${schema ? `?schema=${encodeURIComponent(schema)}` : ''}`,
+    ),
+  // The first question the form asks: which databases this connection can read.
+  dataSourceSchemas: (slug: string) =>
+    adminRequest<{ items: DataSourceTable[] }>(`/datasources/${encodeURIComponent(slug)}/schemas`),
+
+  datasetGrants: (id: string) => adminRequest<{ grants: DatasourceGrant[] }>(`/datasets/${id}/grants`),
+  setDatasetGrants: (id: string, grants: DatasourceGrant[]) =>
+    adminRequest<{ grants: DatasourceGrant[] }>(`/datasets/${id}/grants`, {
+      method: 'PUT',
+      body: JSON.stringify({ grants }),
+    }),
+
+  // Probes a connection that is not saved yet, so a form can be checked first.
+  // An empty password with a dataSourceId reuses the stored one.
+  testDataSourceDraft: (payload: TestDataSourcePayload) =>
+    adminRequest<DataSourceProbe>('/datasources/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  testProvider: (id: string) =>
+    adminRequest<ProbeResult>(`/providers/${id}/test`, { method: 'POST' }),
+
+  getUser: (id: string) => adminRequest<{ user: User }>(`/users/${id}`),
+
+  createUser: (payload: CreateUserPayload) =>
+    adminRequest<{ user: User }>('/users', { method: 'POST', body: JSON.stringify(payload) }),
+
+  updateUser: (id: string, payload: UpdateUserPayload) =>
+    adminRequest<{ user: User }>(`/users/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+
+  deleteUser: (id: string, version: number) =>
+    adminRequest<void>(`/users/${id}${toQuery({ version })}`, { method: 'DELETE' }),
+}
+
+export const workbenchApi = {
+  ...sharedEndpoints(workbenchRequest),
+
+  // Presets live in a person's own space or their group's, and are installed into one conversation's
+  // context. No platform permission: who may write is answered by membership. `home` is one space —
+  // empty for the reader's own — and leaving it out asks for every space at once.
+  listPresets: (query?: { home?: string; q?: string; page?: number; pageSize?: number }) =>
+    workbenchRequest<Paginated<Preset>>(`/presets${toQuery(query)}`),
+
+  // Where this person may write one: their groups. Their own space is not a row anywhere, so it is
+  // the page that draws it.
+  presetSpaces: () => workbenchRequest<{ items: Group[] }>('/presets/spaces'),
+
+  getPreset: (id: string) => workbenchRequest<{ preset: Preset }>(`/presets/${encodeURIComponent(id)}`),
+  namedPreset: (key: string, home: string) =>
+    workbenchRequest<{ preset: Preset }>(`/presets/by-key/${encodeURIComponent(key)}${toQuery({ home })}`),
+
+  createPreset: (payload: PresetPayload) =>
+    workbenchRequest<{ preset: Preset }>('/presets', { method: 'POST', body: JSON.stringify(payload) }),
+
+  updatePreset: (id: string, payload: PresetPayload) =>
+    workbenchRequest<{ preset: Preset }>(`/presets/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+
+  deletePreset: (id: string, version: number) =>
+    workbenchRequest<void>(`/presets/${id}${toQuery({ version })}`, { method: 'DELETE' }),
+
+  conversationPresets: (conversationID: string) =>
+    workbenchRequest<{ assembly: PresetAssembly; installed: Preset[] }>(
+      `/conversations/${conversationID}/presets`,
+    ),
+
+  installPreset: (conversationID: string, key: string) =>
+    workbenchRequest<{ assembly: PresetAssembly; preset: Preset }>(
+      `/conversations/${conversationID}/presets/${encodeURIComponent(key)}`,
+      { method: 'PUT' },
+    ),
+
+  dropPreset: (conversationID: string, key: string) =>
+    workbenchRequest<{ assembly: PresetAssembly }>(
+      `/conversations/${conversationID}/presets/${encodeURIComponent(key)}`,
+      { method: 'DELETE' },
+    ),
 
   // The statement names its own datasets; no caller can inject a second source.
   // One question, asked one of two ways: a statement, or a dataset and the question over it. A chart
@@ -583,7 +735,7 @@ export const api = {
   // A statement over the datasets it names. Whoever wrote it wrote it; this side resolves, checks
   // and runs it.
   askStatement: (sql: string, groupId = '') =>
-    request<DatasetAnswer>('/datasets/ask', {
+    workbenchRequest<DatasetAnswer>('/datasets/ask', {
       method: 'POST',
       body: JSON.stringify(groupId ? { sql, groupId } : { sql }),
     }),
@@ -591,7 +743,7 @@ export const api = {
   // One panel: the dashboard side writes the statement from the panel's question, the dataset side
   // runs it. Used by a panel that is not saved to any dashboard yet.
   askPanel: (panel: Record<string, unknown>, conditions?: unknown[], groupId = '') =>
-    request<DatasetAnswer>('/panels/ask', {
+    workbenchRequest<DatasetAnswer>('/panels/ask', {
       method: 'POST',
       body: JSON.stringify({
         panel,
@@ -614,7 +766,7 @@ export const api = {
     conditions?: unknown[],
     groupId = '',
   ) =>
-    request<PanelCompareAnswer>('/panels/compare', {
+    workbenchRequest<PanelCompareAnswer>('/panels/compare', {
       method: 'POST',
       body: JSON.stringify({
         panel,
@@ -628,7 +780,7 @@ export const api = {
   // composer has to exist somewhere before the message that refers to it is written.
   uploadObject: async (file: Blob, options: { prefix?: string; name?: string } = {}) => {
     const query = options.prefix ? `?prefix=${encodeURIComponent(options.prefix)}` : ''
-    const response = await fetch(`/api/objects${query}`, {
+    const response = await fetch(`${WORKBENCH_API}/objects${query}`, {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': file.type || 'application/octet-stream', 'Accept-Language': acceptLanguage() },
@@ -641,18 +793,18 @@ export const api = {
   // The bytes of one object, as a URL a browser can draw: same origin, the session cookie travels,
   // and a response that never changes means the browser keeps it.
   storedObjectUrl: (id: string, filename?: string) =>
-    `/api/objects/${encodeURIComponent(id)}/body${toQuery({ download: filename })}`,
+    `${WORKBENCH_API}/objects/${encodeURIComponent(id)}/body${toQuery({ download: filename })}`,
 
   // An object that was put away: where it sits, what its bytes are, and how many. Not the bytes
   // themselves — those are a resource of their own, for the same reason a page's text is.
   storedObject: (id: string) =>
-    request<{ object: StoredObject }>(`/objects/${encodeURIComponent(id)}`),
+    workbenchRequest<{ object: StoredObject }>(`/objects/${encodeURIComponent(id)}`),
 
   // What it holds, exactly as it was put away. The row said what its bytes were when it was written,
   // so the response says so too and nothing here guesses from the shape of them: JSON is read as
   // JSON, text as text, and anything else is the bytes it is.
   storedObjectBody: async <T>(id: string): Promise<T> => {
-    const response = await fetch(`/api/objects/${encodeURIComponent(id)}/body`, {
+    const response = await fetch(`${WORKBENCH_API}/objects/${encodeURIComponent(id)}/body`, {
       credentials: 'include',
     })
     // A refusal is the same envelope every other call answers with, and `parsed` throws it as the
@@ -687,13 +839,13 @@ export const api = {
     if (filter.limit) search.set('limit', String(filter.limit))
     if (filter.before) search.set('before', filter.before)
     const query = search.toString()
-    return request<{ items: StoredObject[]; more: boolean }>(`/objects${query ? `?${query}` : ''}`)
+    return workbenchRequest<{ items: StoredObject[]; more: boolean }>(`/objects${query ? `?${query}` : ''}`)
   },
 
   // The values a column actually holds, which is what a filter's list is made of: a panel that
   // selects nothing but that column's distinct values.
   listColumnValues: (slug: string, field: string, groupId = '') =>
-    request<DatasetAnswer>('/panels/ask', {
+    workbenchRequest<DatasetAnswer>('/panels/ask', {
       method: 'POST',
       body: JSON.stringify({
         groupId,
@@ -709,168 +861,86 @@ export const api = {
       }),
     }),
 
-  // The trail of changes to datasets and datasources, newest first. The database keeps the last
-  // thirty days; older rows are in the archive and are not read from here.
-  listAuditEntities: (params: {
-    entityType?: string
-    entityId?: string
-    actorId?: string
-    action?: string
-    from?: string
-    to?: string
-    pageSize?: number
-    offset?: number
-  }) => request<{ items: AuditEvent[]; total: number }>(`/audit/entities${toQuery(params)}`),
-
-  // Walks the digest chain: whether the audit still says what it said when it was written.
-  verifyAudit: () =>
-    request<{ intact: boolean; checked?: number; brokenAt?: number; why?: string }>(
-      '/audit/verify',
-    ),
-
-  // The other trail: what the platform ran, how long it took and whether it worked. Separate door,
-  // separate permission, and a much larger population than the changes above.
-  // What people do in the product, and what their conversations did. One window, two sources.
-  insights: (params: { from?: string; to?: string }) =>
-    request<Insights>(`/analytics/insights${toQuery(params)}`),
-
-  // Who used it, for the filter; then one person's visits, then one visit's trail.
-  people: (params: { from?: string; to?: string }) =>
-    request<{ items: { actorId: string; name: string; views: number }[] }>(
-      `/analytics/people${toQuery(params)}`,
-    ),
-  personDetail: (actorId: string, params: { from?: string; to?: string }) =>
-    request<PersonDetail>(`/analytics/person/${encodeURIComponent(actorId)}${toQuery(params)}`),
-  sessions: (params: { entity?: string; actor?: string; from?: string; to?: string }) =>
-    request<{ items: SessionUsage[] }>(`/analytics/sessions${toQuery(params)}`),
-  sessionSequence: (sessionId: string) =>
-    request<{ items: SessionStep[] }>(`/analytics/sessions/${encodeURIComponent(sessionId)}`),
-
-  listAuditQueries: (params: {
-    datasetId?: string
-    dataSourceId?: string
-    actorId?: string
-    status?: string
-    /** A substring of the statement, read literally: "what touched this table" starts with a name. */
-    q?: string
-    /** The floor on how long a statement took, in milliseconds: what a slow query is asked by. */
-    minElapsedMs?: number
-    /** The floor on how many rows it returned. */
-    minRows?: number
-    from?: string
-    to?: string
-    /** Which column the page is read down, and which way. */
-    sort?: string
-    dir?: 'asc' | 'desc'
-    pageSize?: number
-    offset?: number
-  }) => request<{ items: QueryRecord[]; total: number }>(`/audit/queries${toQuery(params)}`),
-
   // What a drawing reads before it knows what to put over a column: the columns by the name a
   // question writes, and the display name each carries. The answer only carries keys.
   // What a panel's field list reads before it knows what to offer: the columns by the name a
   // question writes, what each may be used for, and the display name it carries.
   datasetShape: (slug: string, query?: { group?: string }) =>
-    request<{ dataset: DatasetShape }>(`/datasets/${encodeURIComponent(slug)}/shape${toQuery(query)}`),
-
-  // What a dataset form offers instead of asking somebody to type a table name: the schemas this
-  // connection has, and the tables inside them.
-  dataSourceTables: (slug: string, schema?: string) =>
-    request<{ items: DataSourceTable[] }>(
-      `/datasources/${encodeURIComponent(slug)}/tables${schema ? `?schema=${encodeURIComponent(schema)}` : ''}`,
-    ),
-  // The first question the form asks: which databases this connection can read.
-  dataSourceSchemas: (slug: string) =>
-    request<{ items: DataSourceTable[] }>(`/datasources/${encodeURIComponent(slug)}/schemas`),
-
-  datasetGrants: (id: string) => request<{ grants: DatasourceGrant[] }>(`/datasets/${id}/grants`),
-  setDatasetGrants: (id: string, grants: DatasourceGrant[]) =>
-    request<{ grants: DatasourceGrant[] }>(`/datasets/${id}/grants`, {
-      method: 'PUT',
-      body: JSON.stringify({ grants }),
-    }),
-
-  // Probes a connection that is not saved yet, so a form can be checked first.
-  // An empty password with a dataSourceId reuses the stored one.
-  testDataSourceDraft: (payload: TestDataSourcePayload) =>
-    request<DataSourceProbe>('/datasources/test', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    workbenchRequest<{ dataset: DatasetShape }>(`/datasets/${encodeURIComponent(slug)}/shape${toQuery(query)}`),
 
   // Memory is the caller's own: nothing here takes an owner, because the owner is who asks.
   listMemories: (query?: string, page?: { page?: number; pageSize?: number }) =>
-    request<Paginated<Memory>>(`/memories${toQuery({ query, ...page })}`),
+    workbenchRequest<Paginated<Memory>>(`/memories${toQuery({ query, ...page })}`),
 
   createMemory: (content: string) =>
-    request<{ memory: Memory }>('/memories', {
+    workbenchRequest<{ memory: Memory }>('/memories', {
       method: 'POST',
       body: JSON.stringify({ content }),
     }),
 
-  deleteMemory: (id: string) => request<void>(`/memories/${id}`, { method: 'DELETE' }),
+  deleteMemory: (id: string) => workbenchRequest<void>(`/memories/${id}`, { method: 'DELETE' }),
 
   // Notes belong to a thread: same shape as memory, different owner and lifetime.
   listNotes: (conversationId: string, query?: string, page?: { page?: number; pageSize?: number }) =>
-    request<Paginated<Note>>(
+    workbenchRequest<Paginated<Note>>(
       `/conversations/${conversationId}/notes${toQuery({ query, ...page })}`,
     ),
 
   createNote: (conversationId: string, content: string) =>
-    request<{ note: Note }>(`/conversations/${conversationId}/notes`, {
+    workbenchRequest<{ note: Note }>(`/conversations/${conversationId}/notes`, {
       method: 'POST',
       body: JSON.stringify({ content }),
     }),
 
   deleteNote: (conversationId: string, id: string) =>
-    request<void>(`/conversations/${conversationId}/notes/${id}`, { method: 'DELETE' }),
+    workbenchRequest<void>(`/conversations/${conversationId}/notes/${id}`, { method: 'DELETE' }),
 
-  listConnectors: () => request<{ items: Connector[] }>('/connectors'),
-  listConnectorDestinations: (id: string) => request<{ items: ConnectorDestination[] }>(`/connectors/${id}/destinations`),
+  listConnectors: () => workbenchRequest<{ items: Connector[] }>('/connectors'),
+  listConnectorDestinations: (id: string) => workbenchRequest<{ items: ConnectorDestination[] }>(`/connectors/${id}/destinations`),
   createConnector: (payload: ConnectorInput) =>
-    request<{ connector: Connector }>('/connectors', { method: 'POST', body: JSON.stringify(payload) }),
+    workbenchRequest<{ connector: Connector }>('/connectors', { method: 'POST', body: JSON.stringify(payload) }),
   updateConnector: (id: string, payload: ConnectorInput) =>
-    request<{ connector: Connector }>(`/connectors/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
-  deleteConnector: (id: string) => request<void>(`/connectors/${id}`, { method: 'DELETE' }),
+    workbenchRequest<{ connector: Connector }>(`/connectors/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteConnector: (id: string) => workbenchRequest<void>(`/connectors/${id}`, { method: 'DELETE' }),
 
   // A saved way of working. The tool catalogue comes from the registry rather than a table kept
   // in this page: a page's copy of what a tool does would be somebody else's knowledge, and the
   // one place that knows what a tool means is the domain that wrote it.
-  listTools: () => request<{ items: ToolInfo[] }>('/tools'),
+  listTools: () => workbenchRequest<{ items: ToolInfo[] }>('/tools'),
 
   listAgents: (query?: { home?: string; q?: string; page?: number; pageSize?: number }) =>
-    request<Paginated<Agent>>(`/agents${toQuery(query)}`),
+    workbenchRequest<Paginated<Agent>>(`/agents${toQuery(query)}`),
 
-  getAgent: (id: string) => request<{ agent: Agent }>(`/agents/${id}`),
+  getAgent: (id: string) => workbenchRequest<{ agent: Agent }>(`/agents/${id}`),
 
   createAgent: (payload: AgentPayload) =>
-    request<{ agent: Agent }>('/agents', {
+    workbenchRequest<{ agent: Agent }>('/agents', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   updateAgent: (id: string, payload: AgentPayload & { expectedVersion: number }) =>
-    request<{ agent: Agent }>(`/agents/${id}`, {
+    workbenchRequest<{ agent: Agent }>(`/agents/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
 
   deleteAgent: (id: string, version: number) =>
-    request<void>(`/agents/${id}${toQuery({ version })}`, { method: 'DELETE' }),
+    workbenchRequest<void>(`/agents/${id}${toQuery({ version })}`, { method: 'DELETE' }),
 
   // The thread copies the agent's configuration on the server: the page cannot be the place that
   // decides what a thread was made from.
   startAgentConversation: (id: string) =>
-    request<{ conversation: Conversation }>(`/agents/${id}/conversations`, { method: 'POST' }),
+    workbenchRequest<{ conversation: Conversation }>(`/agents/${id}/conversations`, { method: 'POST' }),
 
   agentShareTargets: (query: string) =>
-    request<AgentShareTargets>(`/agents/share-targets?q=${encodeURIComponent(query)}`),
+    workbenchRequest<AgentShareTargets>(`/agents/share-targets?q=${encodeURIComponent(query)}`),
 
   listAgentGrants: (id: string) =>
-    request<{ grants: AgentGrant[] }>(`/agents/${id}/grants`),
+    workbenchRequest<{ grants: AgentGrant[] }>(`/agents/${id}/grants`),
 
   setAgentGrants: (id: string, grants: AgentGrant[]) =>
-    request<{ grants: AgentGrant[] }>(`/agents/${id}/grants`, {
+    workbenchRequest<{ grants: AgentGrant[] }>(`/agents/${id}/grants`, {
       method: 'PUT',
       body: JSON.stringify({ grants }),
     }),
@@ -880,16 +950,16 @@ export const api = {
   // A page holds top-level pages and everything filed under them, so a page of the tree is never
   // half a branch.
   listDocuments: (query?: { group?: string; page?: number; pageSize?: number }) =>
-    request<Paginated<DocumentNode>>(`/documents${toQuery(query)}`),
+    workbenchRequest<Paginated<DocumentNode>>(`/documents${toQuery(query)}`),
 
   // Which documents run as written without asking: one document as it is, one writer's, one space's.
   // Kept by the server, so the answer is the same in every browser this person signs in from.
   documentTrusts: () =>
-    request<{ items: { type: 'user' | 'group' | 'document'; id: string; bodySha256?: string }[] }>(
+    workbenchRequest<{ items: { type: 'user' | 'group' | 'document'; id: string; bodySha256?: string }[] }>(
       '/document-trust',
     ),
   setDocumentTrust: (type: 'user' | 'group' | 'document', id: string, trusted: boolean) =>
-    request<void>('/document-trust', {
+    workbenchRequest<void>('/document-trust', {
       method: 'PUT',
       body: JSON.stringify({ type, id, trusted }),
     }),
@@ -900,7 +970,7 @@ export const api = {
 
   // Written every couple of seconds while typing. No version check: it is one writer's own row.
   saveDraft: async (id: string, payload: { title: string; body: string }) => {
-    const saved = await request<{ draft: DocumentDraft }>(
+    const saved = await workbenchRequest<{ draft: DocumentDraft }>(
       `/documents/${encodeURIComponent(id)}/draft`,
       { method: 'PUT', body: JSON.stringify(payload) },
     )
@@ -910,7 +980,7 @@ export const api = {
   },
 
   discardDraft: (id: string) =>
-    request<void>(`/documents/${encodeURIComponent(id)}/draft`, { method: 'DELETE' }),
+    workbenchRequest<void>(`/documents/${encodeURIComponent(id)}/draft`, { method: 'DELETE' }),
 
   // A page may be created with its first draft in the same request; a body left out starts it empty.
   createDocument: (payload: {
@@ -921,7 +991,7 @@ export const api = {
     /** The group whose tree the page is created in; null or absent is the caller's own. */
     groupId?: string | null
   }) =>
-    request<{ document: Document }>('/documents', {
+    workbenchRequest<{ document: Document }>('/documents', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -929,7 +999,7 @@ export const api = {
   // One save, and the version it was made against: a second tab that saves on top of an edit it
   // never saw is told so rather than silently winning.
   updateDocument: async (id: string, payload: DocumentPayload) => {
-    const saved = await request<{ document: Document }>(`/documents/${encodeURIComponent(id)}`, {
+    const saved = await workbenchRequest<{ document: Document }>(`/documents/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     })
@@ -947,18 +1017,18 @@ export const api = {
     id: string,
     payload: { groupId?: string; parentId: string | null; beforeId: string | null },
   ) =>
-    request<{ document: Document }>(`/documents/${encodeURIComponent(id)}/move`, {
+    workbenchRequest<{ document: Document }>(`/documents/${encodeURIComponent(id)}/move`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   deleteDocument: (id: string, version: number) =>
-    request<void>(`/documents/${encodeURIComponent(id)}${toQuery({ version })}`, {
+    workbenchRequest<void>(`/documents/${encodeURIComponent(id)}${toQuery({ version })}`, {
       method: 'DELETE',
     }),
 
   listConversations: (params?: { cursor?: string; limit?: number; group?: string }) =>
-    request<{ items: Conversation[]; nextCursor: string }>(
+    workbenchRequest<{ items: Conversation[]; nextCursor: string }>(
       `/conversations${toQuery({
         cursor: params?.cursor,
         limit: params?.limit,
@@ -969,160 +1039,110 @@ export const api = {
   // One conversation on its own. The list is paged, so a link can point at a thread the
   // first page does not carry.
   getConversation: (id: string) =>
-    request<{ conversation: Conversation }>(`/conversations/${id}`),
+    workbenchRequest<{ conversation: Conversation }>(`/conversations/${id}`),
 
   conversationSnapshot: (id: string) =>
-    request<ConversationSnapshot>(`/conversations/${encodeURIComponent(id)}/snapshot`),
+    workbenchRequest<ConversationSnapshot>(`/conversations/${encodeURIComponent(id)}/snapshot`),
 
   submitConversationTurn: (id: string, payload: { clientMessageId: string; content: string }) =>
-    request<{ turn: ConversationTurn; message: ChatMessage }>(`/conversations/${encodeURIComponent(id)}/turns`, {
+    workbenchRequest<{ turn: ConversationTurn; message: ChatMessage }>(`/conversations/${encodeURIComponent(id)}/turns`, {
       method: 'POST', body: JSON.stringify(payload),
     }),
 
   cancelTurn: (id: string) =>
-    request<{ turn: ConversationTurn }>(`/turns/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+    workbenchRequest<{ turn: ConversationTurn }>(`/turns/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
 
   respondInteraction: (id: string, payload: { requestId: string; expectedVersion: number; action: 'answer' | 'skip'; content?: string }) =>
-    request<{ turn: ConversationTurn }>(`/interactions/${encodeURIComponent(id)}/respond`, {
+    workbenchRequest<{ turn: ConversationTurn }>(`/interactions/${encodeURIComponent(id)}/respond`, {
       method: 'POST', body: JSON.stringify(payload),
     }),
 
   createConversation: (payload: CreateConversationPayload) =>
-    request<{ conversation: Conversation }>('/conversations', {
+    workbenchRequest<{ conversation: Conversation }>('/conversations', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   updateConversation: (id: string, payload: Partial<CreateConversationPayload> & { expectedVersion?: number }) =>
-    request<{ conversation: Conversation }>(`/conversations/${id}`, {
+    workbenchRequest<{ conversation: Conversation }>(`/conversations/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
 
   deleteConversation: (id: string, version: number) =>
-    request<void>(`/conversations/${id}${toQuery({ version })}`, { method: 'DELETE' }),
+    workbenchRequest<void>(`/conversations/${id}${toQuery({ version })}`, { method: 'DELETE' }),
 
   // 1 up, -1 down, 0 withdrawn. The response is empty: the page already drew the choice.
   rateMessage: (id: string, rating: number) =>
-    request<void>(`/messages/${id}/feedback`, {
+    workbenchRequest<void>(`/messages/${id}/feedback`, {
       method: 'PUT',
       body: JSON.stringify({ rating }),
     }),
 
-  testProvider: (id: string) =>
-    request<ProbeResult>(`/providers/${id}/test`, { method: 'POST' }),
-
-  listUsers: (query: UserListQuery) =>
-    request<Paginated<User>>(`/users${toQuery({ ...query })}`),
-
-  getUser: (id: string) => request<{ user: User }>(`/users/${id}`),
-
-  createUser: (payload: CreateUserPayload) =>
-    request<{ user: User }>('/users', { method: 'POST', body: JSON.stringify(payload) }),
-
-  updateUser: (id: string, payload: UpdateUserPayload) =>
-    request<{ user: User }>(`/users/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
-
-  deleteUser: (id: string, version: number) =>
-    request<void>(`/users/${id}${toQuery({ version })}`, { method: 'DELETE' }),
-
-  listGroups: (query: GroupListQuery) =>
-    request<Paginated<Group>>(`/groups${toQuery({ ...query })}`),
-
-  createGroup: (payload: CreateGroupPayload) =>
-    request<{ group: Group }>('/groups', { method: 'POST', body: JSON.stringify(payload) }),
-
-  updateGroup: (id: string, payload: UpdateGroupPayload) =>
-    request<{ group: Group }>(`/groups/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
-
-  deleteGroup: (id: string, version: number) =>
-    request<void>(`/groups/${id}${toQuery({ version })}`, { method: 'DELETE' }),
-
   createConversationShare: (id: string, payload: { messageIds: string[]; includeTools: boolean; includeImages: boolean; expiresInDays: number; title?: string }) =>
-    request<{ share: SharedConversation }>(`/conversations/${id}/shares`, {
+    workbenchRequest<{ share: SharedConversation }>(`/conversations/${id}/shares`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   conversationShares: (id: string) =>
-    request<{ shares: ConversationShareSummary[] }>(`/conversations/${id}/shares`),
+    workbenchRequest<{ shares: ConversationShareSummary[] }>(`/conversations/${id}/shares`),
 
   revokeConversationShare: (token: string) =>
-    request<void>(`/shares/${token}`, { method: 'DELETE' }),
+    workbenchRequest<void>(`/shares/${token}`, { method: 'DELETE' }),
 
   /** The public side: no account, the token is the whole authorization. */
   sharedConversation: (token: string) =>
-    request<{ share: SharedConversation }>(`/shared/${token}`),
-
-  groupAccess: (id: string) =>
-    request<{ group: Group; canEnter: boolean; canEdit: boolean; canManage: boolean }>(`/groups/${encodeURIComponent(id)}/access`),
-
-  groupMembers: (id: string, query?: { page?: number; pageSize?: number }) =>
-    request<Paginated<GroupMember>>(`/groups/${id}/members${toQuery(query)}`),
-
-  setGroupMemberRole: (id: string, userId: string, role: GroupMemberRole) =>
-    request<void>(`/groups/${id}/members/${userId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ role }),
-    }),
-
-  addGroupMember: (id: string, userId: string) =>
-    request<void>(`/groups/${id}/members`, {
-      method: 'POST',
-      body: JSON.stringify({ userId }),
-    }),
-
-  removeGroupMember: (id: string, userId: string) =>
-    request<void>(`/groups/${id}/members/${userId}`, { method: 'DELETE' }),
+    workbenchRequest<{ share: SharedConversation }>(`/shared/${token}`),
 
   listDashboards: (query?: { group?: string; page?: number; pageSize?: number }) =>
-    request<Paginated<DashboardSummary>>(`/dashboards${toQuery(query)}`),
+    workbenchRequest<Paginated<DashboardSummary>>(`/dashboards${toQuery(query)}`),
 
   dashboard: (id: string) =>
-    request<{ dashboard: Dashboard }>(`/dashboards/${encodeURIComponent(id)}`),
+    workbenchRequest<{ dashboard: Dashboard }>(`/dashboards/${encodeURIComponent(id)}`),
 
   // Where dashboards can be put. The page builds one tree from this and the list above. `total` is
   // what the tree would hold if it were not cut at the ceiling.
   listFolders: (query?: { group?: string }) =>
-    request<{ items: DashboardFolder[]; total: number }>(`/dashboard-folders${toQuery(query)}`),
+    workbenchRequest<{ items: DashboardFolder[]; total: number }>(`/dashboard-folders${toQuery(query)}`),
 
   createFolder: (payload: { name: string; parentId?: string | null; groupId?: string | null }) =>
-    request<{ folder: DashboardFolder }>('/dashboard-folders', {
+    workbenchRequest<{ folder: DashboardFolder }>('/dashboard-folders', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   renameFolder: (id: string, name: string) =>
-    request<{ folder: DashboardFolder }>(`/dashboard-folders/${encodeURIComponent(id)}`, {
+    workbenchRequest<{ folder: DashboardFolder }>(`/dashboard-folders/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify({ name }),
     }),
 
   deleteFolder: (id: string) =>
-    request<void>(`/dashboard-folders/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    workbenchRequest<void>(`/dashboard-folders/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   // Moving a dashboard changes where it sits and nothing else: its body and its version are untouched.
   moveDashboard: (id: string, folderId: string | null) =>
-    request<{ dashboard: Dashboard }>(`/dashboards/${encodeURIComponent(id)}/move`, {
+    workbenchRequest<{ dashboard: Dashboard }>(`/dashboards/${encodeURIComponent(id)}/move`, {
       method: 'POST',
       body: JSON.stringify({ folderId }),
     }),
 
   createDashboard: (payload: DashboardInput) =>
-    request<{ dashboard: Dashboard }>('/dashboards', {
+    workbenchRequest<{ dashboard: Dashboard }>('/dashboards', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   // A whole body, so the verb is PUT: sending the same one twice leaves the same dashboard.
   updateDashboard: (id: string, payload: DashboardInput) =>
-    request<{ dashboard: Dashboard }>(`/dashboards/${encodeURIComponent(id)}`, {
+    workbenchRequest<{ dashboard: Dashboard }>(`/dashboards/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
 
   deleteDashboard: (id: string, version: number) =>
-    request<void>(`/dashboards/${encodeURIComponent(id)}${toQuery({ version })}`, {
+    workbenchRequest<void>(`/dashboards/${encodeURIComponent(id)}${toQuery({ version })}`, {
       method: 'DELETE',
     }),
 }

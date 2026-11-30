@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { Button, Spinner } from '@console/components/ui'
 import { KeyIcon, PlusIcon } from '@console/components/icons'

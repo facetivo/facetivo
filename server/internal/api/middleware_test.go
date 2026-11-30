@@ -17,7 +17,7 @@ import (
 // The carrier decides what a stale token means: a browser that dropped its cookie and a script that
 // sent the wrong header are two different afternoons.
 func TestConnectorRoutesUseSharedResourceName(t *testing.T) {
-	api := &API{cfg: config.Config{Roles: []string{config.RoleWorkbench}}, connectors: &connectors.ConnectorService{}}
+	api := &API{cfg: config.Config{AuthMode: config.AuthModeStandalone}, connectors: &connectors.ConnectorService{}}
 	handler := api.Router()
 	for _, route := range []struct{ method, path string }{
 		{http.MethodGet, "/api/connectors"},

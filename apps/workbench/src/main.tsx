@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App } from './App'
 import { dashboardDrafts } from './state/dashboardDraft'
 import { I18nProvider } from '@console/i18n'
+import { workbenchApi } from '@console/lib/api'
 import { AuthProvider } from '@console/state/auth'
 import { ToastProvider } from '@console/state/toast'
 import { applyTheme, storedThemeChoice, ThemeProvider } from '@console/state/theme'
@@ -27,7 +28,7 @@ createRoot(document.getElementById('root')!).render(
       <I18nProvider>
         <ThemeProvider>
           <ToastProvider>
-            <AuthProvider onIdentityChange={dashboardDrafts.setReader}>
+            <AuthProvider api={workbenchApi} onIdentityChange={dashboardDrafts.setReader}>
               <RouterProvider router={router} />
             </AuthProvider>
           </ToastProvider>

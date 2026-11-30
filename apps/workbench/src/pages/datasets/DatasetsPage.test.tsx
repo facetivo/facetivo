@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { Dataset, DatasetColumn } from '@console/types'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 import { I18nProvider } from '@console/i18n'
 import { DatasetsPage } from './DatasetsPage'
 

@@ -98,14 +98,21 @@ to guarantee, `service` for policy.
 
 ## HTTP API
 
-A session lives in an `HttpOnly`, `SameSite=Lax` cookie; `Authorization: Bearer` is accepted too.
-Everything needs one except `health` and `auth/config`. Routes are grouped by domain — `auth`, `overview`,
-`users`, `groups`, `roles`, `providers`, `datasources`, `memories`, `conversations` — and
-`server/internal/api/router.go` is the list of them; this file does not keep a second copy.
-`APP_ROLES=admin|workbench` (both by default) decides which plane a process serves — one that does
-not include `admin` does not mount the management routes at all, rather than guarding them.
-`APP_AUTH_MODE=standalone|external` decides which door exists: the password routes are mounted only
-in `standalone`, and an `external` process only ever verifies. See `docs/identity.md`.
+One API process serves `/api/admin/*` and `/api/workbench/*`. It runs database migrations, bootstraps
+the owner and starts the workers. The former `APP_ROLES` setting has no effect.
+
+The two route lists are in `server/internal/api/admin_routes.go` and
+`server/internal/api/workbench_routes.go`. `router.go` registers shared handlers under both prefixes.
+Both apps use their own paths and the same session, account roles and business authorization.
+Original `/api/*` URLs continue to work as aliases, including existing links to stored objects.
+
+A session lives in an `HttpOnly`, `SameSite=Lax` cookie. The API also accepts `Authorization: Bearer`.
+Health, auth config and share-token reads are available without a session. Sign-in, sign-out and
+password changes are available in `APP_AUTH_MODE=standalone`. See `docs/identity.md` for external auth.
+
+When migrating a split deployment, point both apps at the unified process. If the public Workbench
+proxy previously relied on the backend role for path isolation, restrict that proxy to
+`/api/workbench/*` and any explicit legacy paths required by existing clients or links.
 
 ## Console
 

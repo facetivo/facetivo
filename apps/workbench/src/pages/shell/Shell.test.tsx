@@ -6,7 +6,7 @@ import { Shell, safeReturnTo, sectionFor, spaceSectionPath, useShell } from './S
 import { SpaceProvider } from '../../state/space'
 import { I18nProvider } from '@console/i18n'
 import { ToastProvider } from '@console/state/toast'
-import { api } from '@console/lib/api'
+import { workbenchApi as api } from '@console/lib/api'
 import type { Group } from '@console/types'
 
 vi.mock('@console/state/auth', () => ({ useAuth: () => ({ user: { id: 'reader', name: 'Reader', username: 'reader' } }) }))
