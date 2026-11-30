@@ -120,29 +120,10 @@ export function DashboardGrid({
           ? { background: header.fill, color: headerInk(header) }
           : undefined
         return (
-          // A right-click shortcut on the whole card; the chart has its own keyboard-reachable
-          // menu, so this pointer-only convenience is deliberately not a tab stop.
-          // eslint-disable-next-line jsx-a11y/no-static-element-interactions
           <section
             key={panel.id}
             className="wb-dashboard-card"
             data-active={preview?.id === panel.id ? '' : undefined}
-            // A picture is copied from anywhere on the card: the chart itself handles its own
-            // context menu, and a right-click on the title bar is handed to the same chart.
-            onContextMenu={(event) => {
-              if ((event.target as HTMLElement).closest('.wb-chart')) return
-              const chart = event.currentTarget.querySelector('.wb-chart')
-              if (!chart) return
-              event.preventDefault()
-              chart.dispatchEvent(
-                new MouseEvent('contextmenu', {
-                  bubbles: true,
-                  cancelable: true,
-                  clientX: event.clientX,
-                  clientY: event.clientY,
-                }),
-              )
-            }}
             style={{
               gridColumn: `${shown.x + 1} / span ${shown.w}`,
               gridRow: `${shown.y + 1} / span ${shown.h}`,
