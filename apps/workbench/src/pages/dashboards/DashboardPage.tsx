@@ -139,35 +139,6 @@ function newID(): string {
   return Math.random().toString(36).slice(2, 10)
 }
 
-function pad2(value: number): string {
-  return `${value}`.padStart(2, '0')
-}
-
-/** The date interval a time bucket names, when its label is unambiguous. A week/hour label is not
- *  parsed here: a wrong range is worse than no drill. */
-function bucketRange(label: string, grain: string | undefined): [string, string] | null {
-  if (grain === 'day' && /^\d{4}-\d{2}-\d{2}$/.test(label)) return [label, label]
-  if (grain === 'month') {
-    const match = /^(\d{4})-(\d{2})$/.exec(label)
-    if (!match) return null
-    const year = Number(match[1])
-    const month = Number(match[2])
-    const last = new Date(year, month, 0).getDate()
-    return [`${year}-${pad2(month)}-01`, `${year}-${pad2(month)}-${pad2(last)}`]
-  }
-  if (grain === 'quarter') {
-    const match = /^(\d{4})-Q([1-4])$/.exec(label)
-    if (!match) return null
-    const year = Number(match[1])
-    const start = (Number(match[2]) - 1) * 3 + 1
-    const end = start + 2
-    const last = new Date(year, end, 0).getDate()
-    return [`${year}-${pad2(start)}-01`, `${year}-${pad2(end)}-${pad2(last)}`]
-  }
-  if (grain === 'year' && /^\d{4}$/.test(label)) return [`${label}-01-01`, `${label}-12-31`]
-  return null
-}
-
 /**
  * One dashboard, as a page.
  *
@@ -423,9 +394,7 @@ export function DashboardPage() {
 
   // A drill is a condition somebody clicked their way into. It is deliberately not in the address:
   // looking one level deeper is a thing one reader is doing, and a link somebody sent is not that.
-  // `date` says the clicked value is a day bucket: the underlying column is a datetime, and the
-  // condition is a half-open day range rather than an equality on the bucket's display alias.
-  const [drill, setDrill] = useState<{ id: string; field: string; value: string; range: [string, string] | null }[]>([])
+  const [drill, setDrill] = useState<{ id: string; field: string; value: string }[]>([])
 
   // The drill is folded in as one more filter for the length of one render, so there is one
   // compiler: what narrows a panel is a list of conditions, and where they came from is not the
@@ -433,8 +402,8 @@ export function DashboardPage() {
   const drillFilters: DashboardFilter[] = drill.map((one) => ({
     id: one.id,
     slot: { field: one.field },
-    kind: one.range ? 'date' : 'text',
-    op: one.range ? 'range' : 'eq',
+    kind: 'text',
+    op: 'eq',
   }))
 
   // What the address says, with the dashboard's own defaults underneath it. The address wins because a
@@ -442,7 +411,7 @@ export function DashboardPage() {
   const values = useMemo(() => {
     const declared = readFilters(params, filters)
     const merged = { ...defaultsOf(filters), ...declared }
-    for (const one of drill) merged[one.id] = one.range ?? [one.value]
+    for (const one of drill) merged[one.id] = [one.value]
     return merged
   }, [params, filters, drill])
 
@@ -563,24 +532,12 @@ export function DashboardPage() {
       return
     }
     // A drill reads the axis: pointing at a bar is pointing at one value of the column the bars are
-    // named after. A time bucket is named by a key derived from its column (`ordered_at_day`), not
-    // by a column the dataset can filter on, so resolve the key back to the column and drill the
-    // whole day rather than an alias the backend would silently drop.
-    const axis = typeof panel.viz.x === 'string' ? panel.viz.x : ''
-    if (!axis) return
-    const select = Array.isArray(panel.question?.select)
-      ? (panel.question.select as { key?: string; expr?: { kind?: string; name?: string; grain?: string } }[])
-      : []
-    const entry = select.find((one) => one.key === axis)
-    const field = entry?.expr?.kind === 'column' ? entry.expr.name ?? axis : axis
-    const grain = entry?.expr?.grain
-    const range = grain ? bucketRange(label, grain) : null
-    // A time bucket this build cannot turn into a range must not become an equality on its
-    // display label: that was the original bug, and a silently empty answer is worse than no drill.
-    if (grain && !range) return
+    // named after.
+    const field = typeof panel.viz.x === 'string' ? panel.viz.x : ''
+    if (!field) return
     setDrill((current) => [
       ...current.filter((one) => one.field !== field),
-      { id: `drill-${current.length}-${Date.now().toString(36)}`, field, value: label, range },
+      { id: `drill-${current.length}-${Date.now().toString(36)}`, field, value: label },
     ])
   }
 
