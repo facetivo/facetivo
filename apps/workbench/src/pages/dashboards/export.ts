@@ -1,121 +1,17 @@
 // One board, as one file: an image, a PDF or a self-contained HTML page. The page is drawn from its
-// own DOM — canvases are replaced by the pictures they hold — so tables, figures and charts all end
-// up in the same export.
+// own DOM, with the board's canvases painted over that layer.
 
-const HIDDEN = [
-  '.wb-dashboard-card-tools',
-  '.wb-dashboard-card-grip',
-  '.wb-chart-menu',
-  '.wb-chart-toast',
-  '.wb-chart-refresh',
-  '.wb-chart-sql-toggle',
-  '.wb-chart-icon-button',
-  '.wb-dashboard-filter-add',
-  '.wb-dashboard-filter-newrow',
-  '.wb-dashboard-filter-row-drop',
-  '.wb-dashboard-layout-tools',
-  '.wb-dashboard-undo',
-  '.wb-dashboard-inline-status',
-].join(',')
+import { BOARD_HIDDEN, captureElement } from '../../chart-spec/capture'
 
 /** The board as a canvas, at twice the page's resolution where the board is small enough. */
-export async function captureBoard(element: HTMLElement): Promise<HTMLCanvasElement | null> {
-  const width = Math.ceil(element.scrollWidth || element.getBoundingClientRect().width)
-  const height = Math.ceil(element.scrollHeight || element.getBoundingClientRect().height)
-  if (width < 1 || height < 1) return null
-  // A foreignObject cannot be trusted to decode pictures inside it before the outer SVG loads, so
-  // canvases are hidden in the DOM layer and painted directly onto the result afterwards.
-  const canvases = [...element.querySelectorAll('canvas')].map((canvas) => ({
-    canvas,
-    rect: canvas.getBoundingClientRect(),
-  }))
-  const clone = element.cloneNode(true) as HTMLElement
-  // Styles are walked before anything is removed: the two trees must still have the same children.
-  await inlineStyles(element, clone)
-  clone.querySelectorAll(HIDDEN).forEach((one) => one.remove())
-  clone.querySelectorAll('canvas').forEach((one) => {
-    one.style.visibility = 'hidden'
+export function captureBoard(element: HTMLElement): Promise<HTMLCanvasElement | null> {
+  return captureElement(element, {
+    hidden: BOARD_HIDDEN,
+    hideCanvases: true,
+    paintCanvases: true,
+    clipCanvases: true,
+    stripAttributes: ['data-editing', 'data-filter-config'],
   })
-  clone.style.width = `${width}px`
-  clone.style.height = `${height}px`
-  clone.style.overflow = 'hidden'
-
-  const markup = new XMLSerializer().serializeToString(clone)
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml">${markup}</div></foreignObject></svg>`
-  const image = new Image()
-  const loaded = new Promise<void>((resolve, reject) => {
-    image.onload = () => resolve()
-    image.onerror = () => reject(new Error('The board could not be drawn.'))
-  })
-  image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
-  try {
-    await loaded
-  } catch {
-    return null
-  }
-
-  const scale = Math.min(2, 16000 / width, 16000 / height)
-  const out = document.createElement('canvas')
-  out.width = Math.max(1, Math.round(width * scale))
-  out.height = Math.max(1, Math.round(height * scale))
-  const ctx = out.getContext('2d')
-  if (!ctx) return null
-  ctx.scale(scale, scale)
-  const page = getComputedStyle(element).backgroundColor
-  ctx.fillStyle = page === 'rgba(0, 0, 0, 0)' ? '#ffffff' : page
-  ctx.fillRect(0, 0, width, height)
-  ctx.drawImage(image, 0, 0, width, height)
-  // The charts over the DOM layer, at the place they occupy in the board's own scroll content.
-  const origin = element.getBoundingClientRect()
-  const offsetX = element.scrollLeft
-  const offsetY = element.scrollTop
-  for (const { canvas, rect } of canvases) {
-    if (rect.width < 1 || rect.height < 1 || canvas.width < 1 || canvas.height < 1) continue
-    // A canvas can be taller than the card that clips it; without the same clip its axis labels
-    // would be painted over the card below it.
-    const card = canvas.closest('.wb-dashboard-card')?.getBoundingClientRect()
-    ctx.save()
-    if (card) {
-      ctx.beginPath()
-      ctx.rect(
-        card.left - origin.left + offsetX,
-        card.top - origin.top + offsetY,
-        card.width,
-        card.height,
-      )
-      ctx.clip()
-    }
-    ctx.drawImage(
-      canvas,
-      rect.left - origin.left + offsetX,
-      rect.top - origin.top + offsetY,
-      rect.width,
-      rect.height,
-    )
-    ctx.restore()
-  }
-  return out
-}
-
-/** Every element's computed style, inline: the clone must not depend on the page it came from. */
-async function inlineStyles(source: Element, target: HTMLElement): Promise<void> {
-  const pairs: [Element, HTMLElement][] = [[source, target]]
-  while (pairs.length > 0) {
-    const [from, to] = pairs.pop() as [Element, HTMLElement]
-    const style = getComputedStyle(from)
-    let css = ''
-    for (let at = 0; at < style.length; at += 1) {
-      const name = style[at]
-      css += `${name}:${style.getPropertyValue(name)};`
-    }
-    to.setAttribute('style', css)
-    if (from.classList.contains('wb-chart-scroll')) to.style.overflow = 'hidden'
-    for (let at = 0; at < from.children.length; at += 1) {
-      const child = from.children[at]
-      const copy = to.children[at]
-      if (child && copy) pairs.push([child, copy as HTMLElement])
-    }
-  }
 }
 
 function download(blob: Blob, name: string): void {

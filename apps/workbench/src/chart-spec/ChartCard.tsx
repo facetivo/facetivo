@@ -17,6 +17,7 @@ import { fieldLabelsOf, pickLanguage, pickText, type Localized } from './text'
 import { lookColumn, ruleFor, signLook } from './conditional'
 import { headerInk } from './header'
 import { changesAt, compareActive, comparedColumns, compareRequest, pointsScale, type Change } from './compare'
+import { CARD_HIDDEN, captureElement } from './capture'
 
 // The charting library arrives with the first chart and not before. A conversation is mostly
 // text, and a table and a single number are drawn by this app rather than by a library.
@@ -151,7 +152,7 @@ export default function ChartCard({
     } else {
       // A table or a figure is DOM rather than a canvas: the card is serialized with its computed
       // styles into an SVG and drawn as one picture, title bar included.
-      out = await domPicture(card ?? figure)
+      out = await captureElement(card ?? figure, { hidden: CARD_HIDDEN, expand: true })
     }
     if (!out) return
     const blob = await new Promise<Blob | null>((resolve) => out!.toBlob(resolve, 'image/png'))
@@ -480,66 +481,6 @@ export default function ChartCard({
       ) : null}
     </figure>
   )
-}
-
-/** A DOM card drawn as one picture: computed styles inlined into an SVG, then onto a canvas. */
-async function domPicture(element: HTMLElement): Promise<HTMLCanvasElement | null> {
-  const rect = element.getBoundingClientRect()
-  if (rect.width < 1 || rect.height < 1) return null
-  const clone = element.cloneNode(true) as HTMLElement
-  const pairs: [Element, HTMLElement][] = [[element, clone]]
-  while (pairs.length > 0) {
-    const [source, target] = pairs.pop() as [Element, HTMLElement]
-    const style = getComputedStyle(source)
-    let css = ''
-    for (let at = 0; at < style.length; at += 1) {
-      const name = style[at]
-      css += `${name}:${style.getPropertyValue(name)};`
-    }
-    target.setAttribute('style', css)
-    // A picture has no scrollbars and hides no columns: the card is widened to the table's own
-    // width, so what is copied is the whole table rather than the viewport over it.
-    if (source.classList.contains('wb-chart-scroll')) {
-      target.style.overflow = 'hidden'
-      target.style.maxHeight = 'none'
-    }
-    for (let at = 0; at < source.children.length; at += 1) {
-      const from = source.children[at]
-      const to = target.children[at]
-      if (from && to) pairs.push([from, to as HTMLElement])
-    }
-  }
-  clone
-    .querySelectorAll('.wb-dashboard-card-tools, .wb-dashboard-card-grip, .wb-chart-menu, .wb-chart-toast, .wb-chart-refresh, .wb-chart-sql-toggle, .wb-chart-icon-button')
-    .forEach((one) => one.remove())
-  const scrollers = [...element.querySelectorAll<HTMLElement>('.wb-chart-scroll')]
-  const extraWidth = Math.min(1600, Math.max(0, ...scrollers.map((one) => one.scrollWidth - one.clientWidth)))
-  const extraHeight = Math.min(1600, Math.max(0, ...scrollers.map((one) => one.scrollHeight - one.clientHeight)))
-  clone.style.width = `${rect.width + extraWidth}px`
-  clone.style.height = `${rect.height + extraHeight}px`
-  clone.style.overflow = 'hidden'
-  const markup = new XMLSerializer().serializeToString(clone)
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${rect.width}" height="${rect.height}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml">${markup}</div></foreignObject></svg>`
-  const image = new Image()
-  const loaded = new Promise<void>((resolve, reject) => {
-    image.onload = () => resolve()
-    image.onerror = () => reject(new Error('The card could not be drawn.'))
-  })
-  image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
-  try {
-    await loaded
-  } catch {
-    return null
-  }
-  const scale = 2
-  const out = document.createElement('canvas')
-  out.width = Math.max(1, Math.round(rect.width * scale))
-  out.height = Math.max(1, Math.round(rect.height * scale))
-  const ctx = out.getContext('2d')
-  if (!ctx) return null
-  ctx.scale(scale, scale)
-  ctx.drawImage(image, 0, 0, rect.width, rect.height)
-  return out
 }
 
 /** A text panel's body: the author's own words, on the surface and in the ink they chose. */
