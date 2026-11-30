@@ -357,7 +357,7 @@ export function DashboardPage() {
     commit({ ...draft, panels: [...draft.panels, duplicate] })
   }
 
-  const copyPanelToClipboard = (panel: DashboardPanel) => {
+  const copyPanelToAnotherBoard = (panel: DashboardPanel) => {
     storePanel(panel)
     press('panel.copy')
   }
@@ -1448,7 +1448,7 @@ export function DashboardPage() {
               onOpen={openPanel}
               onRemove={drop}
               onDuplicate={copyPanel}
-              onCopy={copyPanelToClipboard}
+              onCopy={copyPanelToAnotherBoard}
               renderPanel={(panel, report) => (
                 <ChartCard
                   panel={asChartPanel(panel)}

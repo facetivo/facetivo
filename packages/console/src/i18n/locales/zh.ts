@@ -1469,7 +1469,7 @@ export const zh: Record<MessageKey, string> = {
   'dashboards.panelCopySuffix': '副本',
   'dashboards.copyPanel': '复制面板',
   'dashboards.duplicatePanelHere': '在当前看板创建副本',
-  'dashboards.copyPanelToClipboard': '复制到剪贴板',
+  'dashboards.copyPanelToAnotherBoard': '复制到其他看板',
   'dashboards.addPanel': '添加面板',
   'dashboards.addPanelHint': '一个面板是一个问题加一张图。',
   'dashboards.addFilter': '添加筛选器',

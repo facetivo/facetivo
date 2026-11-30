@@ -213,7 +213,7 @@ export function DashboardGrid({
                     }
                     items={[
                       { label: t('dashboards.duplicatePanelHere'), onSelect: () => onDuplicate(panel) },
-                      { label: t('dashboards.copyPanelToClipboard'), onSelect: () => onCopy(panel) },
+                      { label: t('dashboards.copyPanelToAnotherBoard'), onSelect: () => onCopy(panel) },
                     ]}
                   />
                 ) : null}
