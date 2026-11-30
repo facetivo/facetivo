@@ -119,6 +119,11 @@ func (s *SourceService) DebugSQL(ctx context.Context, actor *domain.User, dataSo
 // Only the checked plan can enter the dataset execution path; arbitrary SQL must use Query.
 func (s *SourceService) queryChecked(ctx context.Context, actor *domain.User,
 	plan *askedQuestion) (*domain.QueryResult, error) {
+	return s.executeChecked(ctx, actor, plan, sourceDataset, datasource.Limits{MaxRows: queryRows})
+}
+
+func (s *SourceService) executeChecked(ctx context.Context, actor *domain.User, plan *askedQuestion,
+	origin string, limits datasource.Limits) (*domain.QueryResult, error) {
 	if actor == nil || plan == nil || plan.source == nil || plan.read == nil || len(plan.read.bound) == 0 {
 		return nil, httpx.NewError(http.StatusForbidden, "unchecked_query", "A dataset query needs a checked plan.")
 	}
@@ -127,7 +132,7 @@ func (s *SourceService) queryChecked(ctx context.Context, actor *domain.User,
 		return nil, err
 	}
 	if plan.local {
-		return s.localQuery(ctx, actor, plan)
+		return s.localQuery(ctx, actor, plan, origin)
 	}
 	opened, db, err := s.open(ctx, actor, plan.source.Slug)
 	if err != nil {
@@ -136,10 +141,10 @@ func (s *SourceService) queryChecked(ctx context.Context, actor *domain.User,
 	if opened.ID != plan.source.ID || opened.Version != plan.source.Version {
 		return nil, httpx.NewError(http.StatusConflict, "query_binding_changed", "The connection changed after this query was checked; ask again.")
 	}
-	return s.executeFor(ctx, actor, "", sourceDataset, opened, plan.read, db, statement, datasource.Limits{
-		MaxRows: queryRows,
-		Timeout: plan.read.timeoutOf(),
-	})
+	if limits.Timeout == 0 {
+		limits.Timeout = plan.read.timeoutOf()
+	}
+	return s.executeFor(ctx, actor, "", origin, opened, plan.read, db, statement, limits)
 }
 
 // localQuery answers a question about rows the platform keeps.
@@ -148,14 +153,14 @@ func (s *SourceService) queryChecked(ctx context.Context, actor *domain.User,
 // the way a dataframe would be — filter, group, project, order. Nothing is opened, nothing is sent,
 // and the answer never leaves this process.
 func (s *SourceService) localQuery(ctx context.Context, actor *domain.User,
-	plan *askedQuestion) (*domain.QueryResult, error) {
+	plan *askedQuestion, origin string) (*domain.QueryResult, error) {
 	item := plan.read.singleDataset()
 	if item == nil {
 		return nil, httpx.NewError(422, "local_query_refused", "A query over multiple local datasets needs an external connection.")
 	}
 	record := domain.Query{
 		ActorID:   actor.ID,
-		Source:    sourceDataset,
+		Source:    origin,
 		Statement: fmt.Sprintf("read in process: %d rows of %s", len(item.Rows), item.Slug),
 	}
 	plan.read.recordDatasets(&record)
@@ -246,6 +251,10 @@ func (s *SourceService) TableColumns(ctx context.Context, actor *domain.User, sl
 	if err != nil {
 		return nil, err
 	}
+	return s.tableColumnsOn(ctx, actor, item, db, table)
+}
+
+func (s *SourceService) tableColumnsOn(ctx context.Context, actor *domain.User, item *domain.DataSource, db *sql.DB, table string) ([]datasource.Column, error) {
 	statement, err := namespaceOf(item).Columns(datasource.Engine(item.Engine), table)
 	if err != nil {
 		return nil, incomplete(err)
@@ -293,6 +302,10 @@ func (s *SourceService) Tables(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return nil, err
 	}
+	return s.tablesOn(ctx, actor, item, db, schema)
+}
+
+func (s *SourceService) tablesOn(ctx context.Context, actor *domain.User, item *domain.DataSource, db *sql.DB, schema string) ([]datasource.Table, error) {
 	// The schema in the request wins over the connection's own, and none at all means the
 	// connection's: a form picks a schema first, and then asks for what is inside it.
 	where := namespaceOf(item)
@@ -323,6 +336,10 @@ func (s *SourceService) Schemas(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return nil, err
 	}
+	return s.schemasOn(ctx, actor, item, db)
+}
+
+func (s *SourceService) schemasOn(ctx context.Context, actor *domain.User, item *domain.DataSource, db *sql.DB) ([]datasource.Table, error) {
 	where := namespaceOf(item)
 	statement, err := where.Schemas(datasource.Engine(item.Engine))
 	if err != nil {
@@ -457,21 +474,9 @@ func (s *SourceService) openConnection(ctx context.Context, who principal,
 // switched on, and, when the connection is restricted, that this side has a grant for it.
 func (s *SourceService) openFor(ctx context.Context, who principal, item *domain.DataSource,
 	granted bool) (*domain.DataSource, *sql.DB, error) {
-	if !item.Enabled {
-		return nil, nil, httpx.NewError(409, "datasource_disabled",
-			fmt.Sprintf("data source %q is turned off", item.Slug))
+	if err := s.checkSourceAccess(ctx, who, item, granted); err != nil {
+		return nil, nil, err
 	}
-	if granted && item.Restricted {
-		allowed, err := s.repo.CanQueryDatasourceFor(ctx, item.ID, who.kind, who.id)
-		if err != nil {
-			return nil, nil, err
-		}
-		if !allowed {
-			return nil, nil, httpx.NewError(403, "forbidden",
-				fmt.Sprintf("you do not have access to data source %q", item.Slug))
-		}
-	}
-
 	password, err := s.password(ctx, item.ID)
 	if err != nil {
 		return nil, nil, err
@@ -481,6 +486,25 @@ func (s *SourceService) openFor(ctx context.Context, who principal, item *domain
 		return nil, nil, err
 	}
 	return item, db, nil
+}
+
+func (s *SourceService) checkSourceAccess(ctx context.Context, who principal, item *domain.DataSource, granted bool) error {
+	if !item.Enabled {
+		return httpx.NewError(409, "datasource_disabled",
+			fmt.Sprintf("data source %q is turned off", item.Slug))
+	}
+	if granted && item.Restricted {
+		allowed, err := s.repo.CanQueryDatasourceFor(ctx, item.ID, who.kind, who.id)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return httpx.NewError(403, "forbidden",
+				fmt.Sprintf("you do not have access to data source %q", item.Slug))
+		}
+	}
+
+	return nil
 }
 
 // execute runs one statement on an open connection and records it, whichever face asked.
@@ -513,6 +537,9 @@ func (s *SourceService) executeFor(ctx context.Context, actor *domain.User, conv
 	start := time.Now()
 	result, runErr := datasource.Query(ctx, db, statement, limits)
 	elapsed := time.Since(start)
+	if limits.CancelStarRocks && datasource.StarRocksQueryTimedOut(runErr) {
+		runErr = errors.Join(runErr, context.DeadlineExceeded)
+	}
 
 	status, failure := domain.QueryOK, ""
 	if runErr != nil {

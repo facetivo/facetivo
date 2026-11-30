@@ -36,6 +36,10 @@ import type {
   DatasetKind,
   DatasetPreview,
   DatasetAnswer,
+  SQLRun,
+  SQLRunInput,
+  SQLRunPolicy,
+  SQLResultPage,
   DatasetPayload,
   DatasourceGrant,
   Dialect,
@@ -412,7 +416,30 @@ function sharedEndpoints<DatasetView>(request: typeof adminRequest) {
 
 export type AuthAPI = Pick<ReturnType<typeof sharedEndpoints>, 'authConfig' | 'login' | 'logout' | 'me'>
 
+function sqlRunEndpoints(request: typeof adminRequest) {
+  return {
+    listSQLRuns: (scope: { groupId?: string; dataSourceId?: string }) =>
+      request<{ items: SQLRun[] }>(`/sql/runs${toQuery(scope)}`),
+    sqlRun: (id: string) => request<{ run: SQLRun }>(`/sql/runs/${encodeURIComponent(id)}`),
+    sqlResult: (id: string, position: number, offset = 0, limit = 100) =>
+      request<SQLResultPage>(`/sql/runs/${encodeURIComponent(id)}/results/${position}${toQuery({ offset, limit })}`),
+    cancelSQLRun: (id: string) =>
+      request<void>(`/sql/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+  }
+}
+
 export const adminApi = {
+  ...sqlRunEndpoints(adminRequest),
+  dataSource: (id: string) => adminRequest<{ dataSource: DataSource }>(`/datasources/${encodeURIComponent(id)}`),
+  sqlCatalog: <T>(id: string, scope?: { schema?: string; table?: string }) =>
+    adminRequest<{ items: T[] }>(`/datasources/${encodeURIComponent(id)}/sql/catalog${toQuery(scope)}`),
+  sqlPolicy: (id: string) => adminRequest<{ policy: SQLRunPolicy }>(`/datasources/${encodeURIComponent(id)}/sql/policy`),
+  saveSQLPolicy: (id: string, policy: SQLRunPolicy) =>
+    adminRequest<{ policy: SQLRunPolicy }>(`/datasources/${encodeURIComponent(id)}/sql/policy`, { method: 'PUT', body: JSON.stringify(policy) }),
+  submitSQLRun: (id: string, input: SQLRunInput) =>
+    adminRequest<{ run: SQLRun }>(`/datasources/${encodeURIComponent(id)}/sql/runs`, {
+      method: 'POST', body: JSON.stringify(input),
+    }),
   ...sharedEndpoints<Dataset>(adminRequest),
 
   listDatasetDomains: () => adminRequest<DatasetDomainList>('/dataset-domains'),
@@ -684,6 +711,10 @@ export const adminApi = {
 }
 
 export const workbenchApi = {
+  ...sqlRunEndpoints(workbenchRequest),
+  submitSQLRun: (input: SQLRunInput) => workbenchRequest<{ run: SQLRun }>('/datasets/sql/runs', {
+    method: 'POST', body: JSON.stringify(input),
+  }),
   ...sharedEndpoints<WorkbenchDataset>(workbenchRequest),
 
   listDatasetDomains: (home: string) => workbenchRequest<DatasetDomainList>(`/dataset-domains${toQuery({ home })}`),
@@ -846,7 +877,7 @@ export const workbenchApi = {
   // question writes, and the display name each carries. The answer only carries keys.
   // What a panel's field list reads before it knows what to offer: the columns by the name a
   // question writes, what each may be used for, and the display name it carries.
-  datasetShape: (slug: string, query?: { group?: string }) =>
+  datasetShape: (slug: string, query?: { group?: string; expressions?: boolean }) =>
     workbenchRequest<{ dataset: DatasetShape }>(`/datasets/${encodeURIComponent(slug)}/shape${toQuery(query)}`),
 
   // Memory is the caller's own: nothing here takes an owner, because the owner is who asks.

@@ -346,6 +346,64 @@ export interface ProbeResult {
   error?: string
 }
 
+export interface SQLRunPolicy {
+  concurrency: number
+  queueTimeoutSeconds: number
+  executionTimeoutSeconds: number
+}
+
+export interface SQLRunInput {
+  sql: string
+  groupId?: string
+  domainId?: string
+  script?: boolean
+  maxRows?: number
+  submitKey: string
+}
+
+export type SQLRunStatus = 'queued' | 'running' | 'cancelling' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out' | 'interrupted'
+
+export interface SQLRunError {
+  code: string
+  message: string
+  fields?: Record<string, string>
+}
+
+export interface SQLRunResult {
+  position: number
+  kind: 'table' | 'command' | 'error'
+  columns?: string[]
+  rowCount: number
+  truncated: boolean
+  command?: string
+  affectedRows?: number
+  error?: SQLRunError
+}
+
+export interface SQLRun {
+  id: string
+  sql: string
+  groupId?: string
+  domainId?: string
+  script: boolean
+  maxRows: number
+  timeoutSeconds: number
+  status: SQLRunStatus
+  queuedAt: string
+  startedAt?: string
+  finishedAt?: string
+  expiresAt?: string
+  error?: SQLRunError
+  resultsTruncated: boolean
+  results?: SQLRunResult[]
+}
+
+export interface SQLResultPage {
+  rows: unknown[][]
+  total: number
+  offset: number
+}
+
 /** One entry in a connection's catalogue: the schema it lives in, its name, and its kind. */
 export interface DataSourceTable {
   schema: string
@@ -1116,6 +1174,7 @@ export interface DatasetPayload {
 export interface DatasetColumnShape {
   name: string
   type: string
+  expression?: string
   show: boolean
   filter: boolean
   aggregate: boolean
@@ -1129,6 +1188,7 @@ export interface DatasetColumnShape {
 /** A measure as a question author sees it. */
 export interface DatasetMeasureShape {
   name: string
+  expression?: string
   description?: string
   labels?: Record<string, string>
   tags?: string[]

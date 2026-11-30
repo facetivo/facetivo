@@ -110,7 +110,9 @@ func (h *Handler) getDataset(w http.ResponseWriter, r *http.Request, workbench b
 // Addressed by slug, because a chart fence has one: a panel names its dataset the way a question
 // does, and the uuid is the editor's address for the row rather than a name anybody writes down.
 func (h *Handler) DatasetShape(w http.ResponseWriter, r *http.Request) {
-	shape, err := h.datasets.Shape(r.Context(), httpx.Actor(r.Context()), r.PathValue("slug"), strings.TrimSpace(r.URL.Query().Get("group")))
+	query := r.URL.Query()
+	shape, err := h.datasets.describeShape(r.Context(), httpx.Actor(r.Context()), r.PathValue("slug"),
+		strings.TrimSpace(query.Get("group")), query.Get("expressions") == "true")
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

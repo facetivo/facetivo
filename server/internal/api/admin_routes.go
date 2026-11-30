@@ -1,6 +1,15 @@
 package api
 
 func (a *API) mountAdmin(routes surfaceRoutes) {
+	routes.scoped("GET /datasources/{dataSourceID}/sql/catalog", a.requireAuth(a.dataHandler.SQLCatalog))
+	routes.scoped("GET /datasources/{dataSourceID}/sql/policy", a.requireAuth(a.dataHandler.SQLPolicy))
+	routes.scoped("PUT /datasources/{dataSourceID}/sql/policy", a.requireAuth(a.dataHandler.SQLPolicy))
+	routes.scoped("POST /datasources/{dataSourceID}/sql/runs", a.requireAuth(a.dataHandler.SQLRuns("admin", "submit")))
+	routes.scoped("GET /sql/runs", a.requireAuth(a.dataHandler.SQLRuns("admin", "list")))
+	routes.scoped("GET /sql/runs/{runID}", a.requireAuth(a.dataHandler.SQLRuns("admin", "get")))
+	routes.scoped("POST /sql/runs/{runID}/cancel", a.requireAuth(a.dataHandler.SQLRuns("admin", "cancel")))
+	routes.scoped("GET /sql/runs/{runID}/results/{position}", a.requireAuth(a.dataHandler.SQLRuns("admin", "result")))
+
 	routes.handle("GET /datasets", a.requireAuth(a.dataHandler.ListDatasets))
 	routes.handle("GET /datasets/{datasetID}", a.requireAuth(a.dataHandler.GetDataset))
 	routes.scoped("GET /dataset-domains", a.requireAuth(a.dataHandler.ListManagedDatasetDomains))

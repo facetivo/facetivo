@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { matchPath, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { cn, Avatar, IconButton, Menu } from '@console/components/ui'
 import { RoleBadge } from '../components/RoleBadge'
@@ -120,7 +120,7 @@ export function AppLayout() {
     items: group.items.filter((item) => !item.needs || can(item.needs)),
   }))
   const active = navItems.find((item) => location.pathname.startsWith(item.to))
-  const title = t(active?.key ?? 'nav.overview')
+  const title = t(matchPath('/datasources/:dataSourceId/sql', location.pathname) ? 'sql.adminTitle' : active?.key ?? 'nav.overview')
   const nextLocale = locales[(locales.indexOf(locale) + 1) % locales.length]
 
   const signOut = () => {

@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { AppLayout } from './layouts/AppLayout'
 import { AccessPage } from './pages/AccessPage'
@@ -14,6 +15,8 @@ import { ProvidersPage } from './pages/ProvidersPage'
 import { UsersPage } from './pages/UsersPage'
 import { useAuth } from '@console/state/auth'
 import { Spinner } from '@console/components/ui'
+
+const DataSourceSQLPage = lazy(() => import('./pages/DataSourceSQLPage').then((module) => ({ default: module.DataSourceSQLPage })))
 
 function RequireAuth() {
   const { user, ready, config } = useAuth()
@@ -60,6 +63,7 @@ export function App() {
         <Route path="/access" element={<AccessPage />} />
         <Route path="/providers" element={<ProvidersPage />} />
         <Route path="/datasources" element={<DataSourcesPage />} />
+        <Route path="/datasources/:dataSourceId/sql" element={<Suspense fallback={<Spinner />}><DataSourceSQLPage /></Suspense>} />
         <Route path="/datasets" element={<DatasetsPage />} />
         <Route path="/audit" element={<AuditPage />} />
         <Route path="/query-log" element={<QueryLogPage />} />

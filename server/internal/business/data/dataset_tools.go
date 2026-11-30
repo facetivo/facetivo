@@ -96,8 +96,9 @@ type datasetShape struct {
 
 // columnShape says what a column may be used for, in the words of the thing a question does with it.
 type columnShape struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
+	Name       string `json:"name"`
+	Type       string `json:"type"`
+	Expression string `json:"expression,omitempty"`
 	// Containers must not grant permissions to child fields.
 	Show        bool          `json:"show"`
 	Filter      bool          `json:"filter"`
@@ -118,6 +119,7 @@ type columnShape struct {
 // measureShape is a number the dataset declares, already aggregated.
 type measureShape struct {
 	Name        string            `json:"name"`
+	Expression  string            `json:"expression,omitempty"`
 	Description string            `json:"description,omitempty"`
 	Labels      map[string]string `json:"labels,omitempty"`
 	Tags        []string          `json:"tags,omitempty"`
@@ -202,6 +204,11 @@ func columnShapeOf(column domain.DatasetColumn, defaultLocale string) columnShap
 // of a dataset the question would refuse.
 func (s *DatasetService) Shape(ctx context.Context, actor *domain.User,
 	slug, groupID string) (datasetShape, error) {
+	return s.describeShape(ctx, actor, slug, groupID, false)
+}
+
+func (s *DatasetService) describeShape(ctx context.Context, actor *domain.User,
+	slug, groupID string, expressions bool) (datasetShape, error) {
 	if err := s.requireQueryGroup(ctx, actor, groupID); err != nil {
 		return datasetShape{}, err
 	}
@@ -209,7 +216,16 @@ func (s *DatasetService) Shape(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return datasetShape{}, err
 	}
-	return shapeOf(item), nil
+	shape := shapeOf(item)
+	if expressions {
+		for i, column := range item.Columns {
+			shape.Columns[i].Expression = column.Expression
+		}
+		for i, measure := range item.Measures {
+			shape.Measures[i].Expression = measure.Expression
+		}
+	}
+	return shape, nil
 }
 
 // tableReference is one table's own definition, as its engine states it, and the dataset that led

@@ -104,7 +104,10 @@ export function DatasetsPage() {
 
   return <main ref={rootRef} className="wb-main wb-datasets-workspace" data-resizing={resize.resizing || undefined} data-compact={compact || undefined}
     style={{ '--dataset-directory-width': `${resize.width}px` } as CSSProperties}>
-    <PageHead toggle={id ? <button type="button" className="wb-pane-switch" aria-label={toggleLabel} title={toggleLabel} aria-expanded={directoryVisible} aria-controls={directoryId} onClick={toggleDirectory}><PanelLeftIcon size={17} /></button> : undefined} action={<IconButton label={t('common.retry')} onClick={() => { void listQuery.refetch(); void domainsQuery.refetch(); if (id) void detailQuery.refetch() }} disabled={listQuery.isFetching}><RefreshIcon size={15} /></IconButton>}>
+    <PageHead toggle={id ? <button type="button" className="wb-pane-switch" aria-label={toggleLabel} title={toggleLabel} aria-expanded={directoryVisible} aria-controls={directoryId} onClick={toggleDirectory}><PanelLeftIcon size={17} /></button> : undefined} action={<><Button size="sm" onClick={() => {
+      const path = space.href('/datasets/sql')
+      navigate(domainId ? `${path}?${new URLSearchParams({ domainId })}` : path)
+    }}>{t('sql.open')}</Button><IconButton label={t('common.retry')} onClick={() => { void listQuery.refetch(); void domainsQuery.refetch(); if (id) void detailQuery.refetch() }} disabled={listQuery.isFetching}><RefreshIcon size={15} /></IconButton></>}>
       <h1 className="wb-page-title">{t('nav.datasets')}</h1>
       <span className="wb-dataset-total" aria-live="polite">{listQuery.isPending ? '—' : total}</span>
     </PageHead>
@@ -144,6 +147,11 @@ export function DatasetsPage() {
           <div className="wb-dataset-inspector-actions">
             <IconButton label={t('datasets.content.previous')} disabled={activeIndex <= 0} onClick={() => select(loaded[activeIndex - 1].id)}><ChevronLeftIcon size={15} /></IconButton>
             <IconButton label={t('datasets.content.next')} disabled={activeIndex < 0 || activeIndex >= loaded.length - 1} onClick={() => select(loaded[activeIndex + 1].id)}><ChevronRightIcon size={15} /></IconButton>
+            {detail?.canQuery ? <Button size="sm" onClick={() => {
+              const params = new URLSearchParams({ dataset: detail.slug })
+              if (detail.domainId) params.set('domainId', detail.domainId)
+              navigate(`${space.href('/datasets/sql')}?${params}`)
+            }}>{t('sql.open')}</Button> : null}
             <IconButton label={t('common.close')} onClick={close}><CloseIcon size={16} /></IconButton>
           </div>
         </header>

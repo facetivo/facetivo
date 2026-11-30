@@ -1,5 +1,44 @@
 # Query
 
+## SQL workbenches
+
+The Admin datasource page opens a SQL editor with the connection's schemas, tables and columns.
+**Run** uses the selection or the statement at the cursor. PostgreSQL also offers **Run script**,
+which sends the editor contents to one native session. The Results pane presents each completed
+table or command in execution order, including headers for empty tables. If a statement fails,
+its error appears in its own result tab and any earlier responses remain available. Transaction
+outcome and whether later statements ran follow the engine's rules. Other
+engines currently offer **Run** for the selection or current statement.
+
+The Workbench SQL catalogue lists standalone datasets and datasets in the selected domain in
+separate scopes. Opening SQL from a domain dataset starts in its domain.
+The Workbench Dataset editor accepts one query in the platform's SQL dialect. Without a data domain
+it can read a single published dataset, including a standalone dataset. With a domain, it can read
+and join datasets in that domain on its one physical connection. The same semantic checks and
+dataset access rules as Ask apply. Each submission executes afresh and has its own result.
+
+| Operation | Admin | Workbench |
+| --- | --- | --- |
+| Submit | `POST /api/admin/datasources/{id}/sql/runs` | `POST /api/workbench/datasets/sql/runs` |
+| List, status, cancel, paged rows | `/api/admin/sql/runs` | `/api/workbench/sql/runs` |
+
+Submit includes a client-generated UUID `submitKey` and returns HTTP 202 with a run ID. Repeating a
+submission with the same key and inputs returns that run. Poll `GET /sql/runs/{id}` on the
+corresponding surface. Read result rows at `GET /sql/runs/{id}/results/{position}?offset=0&limit=100`
+and request cancellation at `POST /sql/runs/{id}/cancel`. A result has a zero-based position and
+a kind of `table`, `command`, or `error`. Error details are in the run response beside the result's
+position. Table rows can be read as soon as their result appears. Run history belongs to the submitting user and can be
+reopened after leaving the editor. Stored previews are available for one hour after the run ends.
+The server checks access again when serving results.
+
+Previews retain up to 2,000 rows and 2 MiB per result, with a total of 32 table or command previews
+and 4 MiB per run. A statement error can still be viewed after the preview limit is reached.
+Connection administrators can set concurrency, queue timeout and execution timeout for the two
+workbenches. The default execution timeout is 30 seconds for PostgreSQL and MySQL and 30 minutes
+for StarRocks, ClickHouse and Doris. A tighter dataset timeout still applies. StarRocks 3.4 and
+later support cancellation by query ID. A worker whose lease expires leaves the run interrupted
+and does not replay its SQL.
+
 One statement against a database the platform does not own, and what it cost.
 
 ## What it is
@@ -8,13 +47,13 @@ A **query** is one statement, one connection, one answer. It is not a dataset, n
 and not a transaction: the platform opens a connection it already had, asks one question, reads at
 most a page of the answer, and records that it happened.
 
-Three callers share it, and that is the point of describing it as one thing:
+These callers share the synchronous execution path.
 
 | Caller | Rows | Asked by |
 | --- | --- | --- |
 | `datasource_query`, the domain tool | 50 | the model, on somebody's behalf |
 | `datasource_schema`, the domain tool | 200 | the model, before it writes a statement |
-| the workbench editor | a page | a person |
+| the legacy synchronous Admin query endpoint | a page | an API client |
 | a dataset's saved SQL, later | a page | whoever is reading the dataset |
 
 ## What it owns
