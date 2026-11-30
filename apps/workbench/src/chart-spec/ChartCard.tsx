@@ -15,7 +15,7 @@ import type { ChartPanel, ChartViz } from './spec'
 import { binsOf, type Drawn, type DrawnReference, type DrawnSeries, type Slice, type TreeNode } from './option'
 import { fieldLabelsOf, pickLanguage, pickText, type Localized } from './text'
 import { lookColumn, ruleFor, signLook } from './conditional'
-import { headerInk } from './header'
+import { headerInk, tableHeadProps } from './header'
 import { changesAt, compareActive, comparedColumns, compareRequest, pointsScale, type Change } from './compare'
 import { CARD_HIDDEN, captureElement } from './capture'
 
@@ -1197,15 +1197,7 @@ function Pivot({
         data-borders={style.borders}
         data-header={style.header}
         data-align={style.align}
-        data-head-fill={style.headerFill ? '' : undefined}
-        style={
-          style.headerFill
-            ? ({
-                '--wb-table-head': style.headerFill,
-                '--wb-table-head-ink': headerInk({ fill: style.headerFill }),
-              } as CSSProperties)
-            : undefined
-        }
+        {...tableHeadProps(style.headerFill)}
       >
         <thead>
           {many ? (

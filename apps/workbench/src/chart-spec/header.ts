@@ -1,6 +1,7 @@
 // A card's title bar can be given a fill and an ink of its own. The ink is chosen by the author; when
 // they only chose a fill, it is chosen here so the title never disappears into its own background.
 
+import type { CSSProperties } from 'react'
 import type { PanelHeaderStyle } from '@console/types'
 
 /** The RGB of a colour a browser wrote — `#rgb`, `#rrggbb` or `rgb(...)` — or nothing. */
@@ -39,3 +40,19 @@ export const HEADER_FILLS = ['', '#f3f4f6', '#e0e7ff', '#dcfce7', '#fef3c7', '#f
 
 /** The inks a title bar offers, in the order the swatches read. */
 export const HEADER_INKS = ['', '#111827', '#ffffff', '#1d4ed8', '#047857', '#b45309', '#b91c1c'] as const
+
+
+/** The attributes a table's header row carries when an author gave it a fill. */
+export function tableHeadProps(fill?: string): {
+  'data-head-fill'?: string
+  style?: CSSProperties
+} {
+  if (!fill) return {}
+  return {
+    'data-head-fill': '',
+    style: {
+      '--wb-table-head': fill,
+      '--wb-table-head-ink': headerInk({ fill }),
+    } as CSSProperties,
+  }
+}
