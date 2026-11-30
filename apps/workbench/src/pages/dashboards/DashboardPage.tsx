@@ -305,12 +305,12 @@ export function DashboardPage() {
       }
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
       await new Promise((resolve) => setTimeout(resolve, 250))
-      const board = await captureBoard(element)
-      if (!board) throw new Error('The board could not be drawn.')
       const title = draft?.name.trim() || 'dashboard'
+      const board = await captureBoard(element, draft?.name.trim() ?? '')
+      if (!board) throw new Error('The board could not be drawn.')
       const base = title.replace(/[\\/:*?"<>|]+/g, '-')
       if (format === 'png') savePng(board, `${base}.png`)
-      else if (format === 'pdf') savePdf(board, `${base}.pdf`, element.scrollWidth, element.scrollHeight)
+      else if (format === 'pdf') savePdf(board, `${base}.pdf`, element.scrollWidth)
       else saveHtml(board, `${base}.html`, title)
     } catch {
       setExportProblem(t('dashboards.exportFailed'))
