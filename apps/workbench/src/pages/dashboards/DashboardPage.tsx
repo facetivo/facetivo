@@ -46,6 +46,7 @@ import {
   filtersOf,
   panelFilters,
   nextRow,
+  packBlocks,
   repack,
   readFilters,
   settle,
@@ -348,28 +349,24 @@ export function DashboardPage() {
 
   const deleteSection = (section: DashboardSection) => {
     if (!draft) return
-    commit({
-      ...draft,
-      sections: (draft.sections ?? []).filter((one) => one.id !== section.id),
-      panels: draft.panels.map((panel) =>
-        panel.section === section.id ? { ...panel, section: undefined } : panel,
-      ),
-    })
+    const sections = (draft.sections ?? []).filter((one) => one.id !== section.id)
+    const panels = draft.panels.map((panel) =>
+      panel.section === section.id ? { ...panel, section: undefined } : panel,
+    )
+    commit({ ...draft, sections, panels: packBlocks(panels, sections, GRID.columns) })
   }
 
   const moveToSection = (panel: DashboardPanel, sectionId: string) => {
     if (!draft) return
     const target = draft.sections?.find((one) => one.id === sectionId)
     const firstInTarget = target && !draft.panels.some((one) => one.id !== panel.id && one.section === sectionId)
-    commit({
-      ...draft,
-      sections: firstInTarget
-        ? (draft.sections ?? []).map((one) => (one.id === sectionId ? { ...one, y: panel.y } : one))
-        : draft.sections,
-      panels: draft.panels.map((one) =>
-        one.id === panel.id ? { ...one, section: sectionId || undefined } : one,
-      ),
-    })
+    const panels = draft.panels.map((one) =>
+      one.id === panel.id ? { ...one, section: sectionId || undefined } : one,
+    )
+    const sections = firstInTarget
+      ? (draft.sections ?? []).map((one) => (one.id === sectionId ? { ...one, y: panel.y } : one))
+      : draft.sections
+    commit({ ...draft, sections, panels: packBlocks(panels, sections, GRID.columns) })
   }
 
   // Copying a panel has two meanings, and the author picks one: a duplicate here, or a definition

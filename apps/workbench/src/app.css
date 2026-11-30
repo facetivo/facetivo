@@ -10691,6 +10691,21 @@ body {
   margin: 1.25rem 0;
 }
 
+/* A section ends with a hairline that fades out at both edges, not a box. */
+.wb-dashboard-section:not([data-collapsed])::after {
+  content: '';
+  display: block;
+  height: 1px;
+  margin-top: 1.25rem;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgb(var(--border-medium)) 12%,
+    rgb(var(--border-medium)) 88%,
+    transparent
+  );
+}
+
 .wb-dashboard-section-head {
   display: flex;
   align-items: center;

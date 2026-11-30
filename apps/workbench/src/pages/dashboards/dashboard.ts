@@ -545,6 +545,53 @@ export function repack(panels: DashboardPanel[], columns = GRID.columns): Dashbo
   return panels.map((one) => byID.get(one.id) ?? one)
 }
 
+/**
+ * Pack one block's panels from the top-left. The order is the order they already read in; widths are
+ * kept, heights decide the next row. This is what closes the hole a panel left when it moved into a
+ * section, without asking the author to drag every card again.
+ */
+export function packPanels(panels: DashboardPanel[], columns = GRID.columns): DashboardPanel[] {
+  const ordered = [...panels].sort((a, b) => a.y - b.y || a.x - b.x)
+  const placed = new Map<string, DashboardPanel>()
+  let x = 0
+  let y = 0
+  let rowHeight = 0
+  for (const panel of ordered) {
+    const next = clampPlacement(panel, columns)
+    if (x > 0 && x + next.w > columns) {
+      y += rowHeight
+      x = 0
+      rowHeight = 0
+    }
+    placed.set(next.id, { ...next, x, y })
+    x += next.w
+    rowHeight = Math.max(rowHeight, next.h)
+    if (x >= columns) {
+      y += rowHeight
+      x = 0
+      rowHeight = 0
+    }
+  }
+  return panels.map((panel) => placed.get(panel.id) ?? panel)
+}
+
+/** Pack every block — ungrouped first, then each section — in one pass. */
+export function packBlocks(
+  panels: DashboardPanel[],
+  sections: { id: string }[] | undefined,
+  columns = GRID.columns,
+): DashboardPanel[] {
+  const byID = new Map<string, DashboardPanel>()
+  const remember = (members: DashboardPanel[]) => {
+    for (const panel of packPanels(members, columns)) byID.set(panel.id, panel)
+  }
+  remember(panels.filter((panel) => !panel.section || !sections?.some((one) => one.id === panel.section)))
+  for (const section of sections ?? []) {
+    remember(panels.filter((panel) => panel.section === section.id))
+  }
+  return panels.map((panel) => byID.get(panel.id) ?? panel)
+}
+
 /** The first row nothing occupies — where a panel added to the end of a dashboard goes. */
 export function nextRow(panels: DashboardPanel[]): number {
   return panels.reduce((low, one) => Math.max(low, one.y + one.h), 0)
