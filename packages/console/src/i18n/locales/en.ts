@@ -1497,6 +1497,7 @@ export const en = {
   'dashboards.panelCopySuffix': 'copy',
   'dashboards.copyPanel': 'Copy panel',
   'dashboards.duplicatePanelHere': 'Duplicate on this board',
+  'dashboards.panelCopiedForBoard': 'Copied. Paste it from another board.',
   'dashboards.copyPanelToAnotherBoard': 'Copy to another board',
   'dashboards.addPanel': 'Add panel',
   'dashboards.addPanelHint': 'A panel is one question and one drawing.',

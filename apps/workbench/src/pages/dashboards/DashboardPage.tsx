@@ -30,6 +30,7 @@ import { JsonEditor } from '../../components/JsonEditor'
 import { dashboardDrafts } from '../../state/dashboardDraft'
 import { DashboardGrid } from './DashboardGrid'
 import { captureBoard, saveHtml, savePdf, savePng } from './export'
+import { clonePanelForBoard, readPanelClipboard, writePanelClipboard } from './panelClipboard'
 import DashboardsPanel from './DashboardsPanel'
 import {
   DEFAULT_RULES,
@@ -84,19 +85,6 @@ const OPS: Record<DashboardFilter['kind'], { value: FilterOp; key: MessageKey }[
 
 /** How many dashboards the column holds before its bottom asks for the next page. */
 const PAGE_SIZE = 20
-const PANEL_CLIPBOARD = 'facetivo.panel.clipboard'
-
-function readPanelClipboard(): DashboardPanel | null {
-  try {
-    if (typeof localStorage === 'undefined') return null
-    const raw = localStorage.getItem(PANEL_CLIPBOARD)
-    const value = raw ? (JSON.parse(raw) as unknown) : null
-    return value && typeof value === 'object' ? (value as DashboardPanel) : null
-  } catch {
-    return null
-  }
-}
-
 /** One column a dashboard filter may start on. */
 type FilterColumn = DatasetShape['columns'][number]
 
@@ -327,51 +315,27 @@ export function DashboardPage() {
 
   // Copying a panel has two meanings, and the author picks one: a duplicate here, or a definition
   // kept in this browser for another board to paste.
-  const storePanel = (panel: DashboardPanel) => {
-    const source = JSON.parse(JSON.stringify(panel)) as DashboardPanel
-    setPanelClipboard(source)
-    try {
-      localStorage.setItem(PANEL_CLIPBOARD, JSON.stringify(source))
-    } catch {
-      /* The in-memory clipboard still works when storage is unavailable. */
-    }
-  }
-
   const copyPanel = (panel: DashboardPanel) => {
     if (!draft || draft.panels.length >= 60) return
-    storePanel(panel)
     press('panel.copy')
-    const suffix = t('dashboards.panelCopySuffix')
-    const title =
-      panel.title === undefined
-        ? undefined
-        : typeof panel.title === 'string'
-          ? `${panel.title} ${suffix}`
-          : Object.fromEntries(Object.entries(panel.title).map(([language, text]) => [language, `${text} ${suffix}`]))
-    const duplicate: DashboardPanel = {
-      ...(JSON.parse(JSON.stringify(panel)) as DashboardPanel),
-      id: newID(),
-      y: nextRow(draft.panels),
-      ...(title ? { title } : {}),
-    }
+    const duplicate = clonePanelForBoard(panel, nextRow(draft.panels), t('dashboards.panelCopySuffix'))
     commit({ ...draft, panels: [...draft.panels, duplicate] })
   }
 
   const copyPanelToAnotherBoard = (panel: DashboardPanel) => {
-    storePanel(panel)
+    const stored = writePanelClipboard(panel)
+    if (!stored) return
+    setPanelClipboard(stored)
     press('panel.copy')
+    setPanelNote(t('dashboards.panelCopiedForBoard'))
+    window.setTimeout(() => setPanelNote(''), 2400)
   }
 
   const pastePanel = () => {
     const source = panelClipboard ?? readPanelClipboard()
     if (!draft || !source || draft.panels.length >= 60) return
     press('panel.paste')
-    const next: DashboardPanel = {
-      ...(JSON.parse(JSON.stringify(source)) as DashboardPanel),
-      id: newID(),
-      y: nextRow(draft.panels),
-    }
-    commit({ ...draft, panels: [...draft.panels, next] })
+    commit({ ...draft, panels: [...draft.panels, clonePanelForBoard(source, nextRow(draft.panels))] })
   }
 
   // An edit is an edit, not a request. The draft lives in this tab until somebody presses Save, so a
@@ -760,6 +724,7 @@ export function DashboardPage() {
   })
   const [textSizeText, setTextSizeText] = useState('16')
   const [panelClipboard, setPanelClipboard] = useState<DashboardPanel | null>(readPanelClipboard)
+  const [panelNote, setPanelNote] = useState('')
   // The body as text, for editing somewhere else and pasting back. Held here rather than derived so
   // that a half-typed document survives re-renders.
   const [jsonOpen, setJsonOpen] = useState(false)
@@ -1119,6 +1084,7 @@ export function DashboardPage() {
       >
 
       <div className="wb-dashboard-flow" data-editing={editingLayout || undefined} data-filter-config={configuringFilters || undefined}>
+      {panelNote ? <div className="wb-dashboard-inline-status" role="status">{panelNote}</div> : null}
       {exporting || exportProblem ? <div className="wb-dashboard-inline-status" role="status">
         {exportProblem || t('dashboards.exporting')}
       </div> : null}
