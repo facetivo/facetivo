@@ -1,32 +1,20 @@
-import { useState } from 'react'
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Combobox, IconButton, Modal, Spinner } from '@console/components/ui'
+import { useId, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Button, IconButton, Modal, Spinner } from '@console/components/ui'
 import { CloseIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { ApiError, adminApi as api } from '@console/lib/api'
-import type { DatasetDomain, DatasetDomainAccess, DatasourceGrant, Paginated } from '@console/types'
-
-function nextPage(page: Pick<Paginated<unknown>, 'page' | 'pageSize' | 'total'>) {
-  return page.page * page.pageSize < page.total ? page.page + 1 : undefined
-}
+import type { DatasetDomain, DatasetDomainAccess, DatasourceGrant } from '@console/types'
+import { DatasetDomainPrincipalPicker, principalKey } from './DatasetDomainPrincipalPicker'
 
 export function DatasetDomainAccessDialog({ domain, onClose }: { domain: DatasetDomain; onClose: () => void }) {
   const { t, errorText, fieldText } = useI18n()
+  const grantLabelId = useId()
   const client = useQueryClient()
   const accessKey = ['dataset-domain-access', domain.id]
   const access = useQuery({ queryKey: accessKey, queryFn: () => api.datasetDomainAccess(domain.id) })
   const [draft, setDraft] = useState<DatasetDomainAccess>()
   const grants = draft?.grants ?? access.data?.grants ?? []
-  const users = useInfiniteQuery({
-    queryKey: ['users', 'domain-access'],
-    queryFn: ({ pageParam }) => api.listUsers({ page: pageParam, pageSize: 100 }),
-    initialPageParam: 1, getNextPageParam: nextPage,
-  })
-  const groups = useInfiniteQuery({
-    queryKey: ['groups', 'domain-access'],
-    queryFn: ({ pageParam }) => api.listGroups({ page: pageParam, pageSize: 100 }),
-    initialPageParam: 1, getNextPageParam: nextPage,
-  })
   const save = useMutation({
     mutationFn: (value: DatasetDomainAccess) => api.setDatasetDomainAccess(domain.id, value.grants, value.version),
     onSuccess: (updated) => {
@@ -35,18 +23,7 @@ export function DatasetDomainAccessDialog({ domain, onClose }: { domain: Dataset
       onClose()
     },
   })
-  const principalKey = (grant: Pick<DatasourceGrant, 'principalId' | 'principalType'>) => grant.principalType + ':' + grant.principalId
   const chosen = new Set(grants.map(principalKey))
-  const options = [
-    ...(users.data?.pages.flatMap((page) => page.items) ?? []).map((user) => ({
-      principal: { principalType: 'user' as const, principalId: user.id, name: user.name },
-      group: t('datasource.grantsPeople'), keywords: user.username,
-    })),
-    ...(groups.data?.pages.flatMap((page) => page.items) ?? []).map((group) => ({
-      principal: { principalType: 'group' as const, principalId: group.id, name: group.name },
-      group: t('datasource.grantsGroups'), keywords: undefined,
-    })),
-  ].filter(({ principal }) => !chosen.has(principalKey(principal)))
   const change = (next: DatasourceGrant[]) => {
     const current = draft ?? access.data
     if (!current) return
@@ -56,7 +33,6 @@ export function DatasetDomainAccessDialog({ domain, onClose }: { domain: Dataset
   const different = draft && access.data && (draft.grants.length !== access.data.grants.length ||
     access.data.grants.some((previous) => !chosen.has(principalKey(previous))))
   const conflict = save.error instanceof ApiError && save.error.status === 409
-  const pickerError = users.error ?? groups.error
 
   return <Modal open size="md" title={t('datasets.domainAccess')} onClose={() => { if (!save.isPending) onClose() }}
     description={domain.name} busy={save.isPending}
@@ -66,39 +42,30 @@ export function DatasetDomainAccessDialog({ domain, onClose }: { domain: Dataset
         {t('common.saveChanges')}
       </Button>
     </>}>
-    <div className="form-stack">
+    <div className="form-stack domain-access-form">
       <p className="field-hint">{t('datasets.domainAccessHint')}</p>
       {access.isPending ? <Spinner /> : null}
       {access.isError ? <div><p role="alert" className="field-error">{errorText(access.error)}</p>
         <Button size="sm" onClick={() => void access.refetch()}>{t('common.retry')}</Button></div> : null}
       {access.data ? <>
-        {grants.length ? <ul className="grant-list">
-          {grants.map((grant) => <li className="grant-chip" key={principalKey(grant)}>
-            <span className="grant-kind">{t(grant.principalType === 'group' ? 'datasource.grantsGroups' : 'datasource.grantsPeople')}</span>
-            <span className="grant-name" title={grant.name}>{grant.name || grant.principalId}</span>
-            <IconButton className="grant-remove" label={t('datasource.grantRemove', { name: grant.name || grant.principalId })}
-              disabled={save.isPending} onClick={() => change(grants.filter((item) => principalKey(item) !== principalKey(grant)))}>
-              <CloseIcon size={12} />
-            </IconButton>
-          </li>)}
-        </ul> : <p className="muted">{t('datasets.domainAccessEmpty')}</p>}
-        <Combobox aria-label={t('datasets.domainAccessAdd')} placeholder={t('datasets.domainAccessAdd')} value=""
-          disabled={save.isPending || users.isPending || groups.isPending}
-          options={options.map(({ principal, group, keywords }) => ({
-            value: principalKey(principal), label: `${principal.name} · ${group}`, keywords,
-          }))}
-          onChange={(value) => {
-            const selected = options.find(({ principal }) => principalKey(principal) === value)
-            if (selected) change([...grants, selected.principal])
-          }} />
-        {users.hasNextPage || groups.hasNextPage ? <Button size="sm" disabled={save.isPending || users.isFetching || groups.isFetching}
-          onClick={() => { if (users.hasNextPage) void users.fetchNextPage(); if (groups.hasNextPage) void groups.fetchNextPage() }}>
-          {t('common.loadMore')}
-        </Button> : null}
-        {pickerError ? <div><p role="alert" className="field-error">{errorText(pickerError)}</p>
-          <Button size="sm" onClick={() => { if (users.isError) void users.refetch(); if (groups.isError) void groups.refetch() }}>
-            {t('common.retry')}
-          </Button></div> : null}
+        {grants.length ? <section className="domain-access-selection" aria-labelledby={grantLabelId}>
+          <h3 id={grantLabelId}>{t('datasets.domainAccessSelected')} <span>{grants.length}</span></h3>
+          <ul className="grant-list domain-access-grants" aria-label={t('datasets.domainAccessSelected')}>
+            {grants.map((grant) => <li className="grant-chip" key={principalKey(grant)}>
+              <span className="grant-kind">{t(grant.principalType === 'group' ? 'datasource.grantsGroups' : 'datasource.grantsPeople')}</span>
+              <span className="grant-name" title={grant.name}>{grant.name || grant.principalId}</span>
+              <IconButton className="grant-remove" label={t('datasource.grantRemove', { name: grant.name || grant.principalId })}
+                disabled={save.isPending} onClick={() => change(grants.filter((item) => principalKey(item) !== principalKey(grant)))}>
+                <CloseIcon size={12} />
+              </IconButton>
+            </li>)}
+          </ul>
+        </section> : <p className="muted">{t('datasets.domainAccessEmpty')}</p>}
+        <DatasetDomainPrincipalPicker
+          chosen={chosen}
+          disabled={save.isPending}
+          onSelect={(principal) => change([...grants, principal])}
+        />
       </> : null}
       {save.error ? <div><p role="alert" className="field-error">
         {Object.values(fieldText(save.error)).join(' ') || errorText(save.error)}
