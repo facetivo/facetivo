@@ -42,8 +42,8 @@ export function DashboardGrid({
   onPlace: (panel: DashboardPanel) => void
   onOpen: (panel: DashboardPanel) => void
   onRemove: (panel: DashboardPanel) => void
-  onDuplicate?: (panel: DashboardPanel) => void
-  onCopy?: (panel: DashboardPanel) => void
+  onDuplicate: (panel: DashboardPanel) => void
+  onCopy: (panel: DashboardPanel) => void
   /**
    * The body, and a way for it to hand back what it knows: how many rows, how long it took, and
    * what to do about it. Those belong in the header, which is this component's row.
@@ -197,7 +197,7 @@ export function DashboardGrid({
                     <RefreshIcon size={13} />
                   </button>
                 ) : null}
-                {editable && onDuplicate && onCopy ? (
+                {editable ? (
                   <Menu
                     label={t('dashboards.copyPanel')}
                     panelWidth={200}
