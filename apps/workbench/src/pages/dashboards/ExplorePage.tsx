@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { useBeforeUnload, useNavigate, useParams } from 'react-router-dom'
@@ -559,8 +559,11 @@ export function ExplorePage() {
   // A field is read under its display name, in the reader's language, then the dataset's, then
   // whichever language wrote one — the same order a chart's header uses. A field nobody named is
   // printed under the machine name it is asked with.
-  const label = (one?: { labels?: Record<string, string>; name: string }) =>
-    pickText(one?.labels, locale, shape?.defaultLocale) ?? one?.name ?? ''
+  const label = useCallback(
+    (one?: { labels?: Record<string, string>; name: string }) =>
+      pickText(one?.labels, locale, shape?.defaultLocale) ?? one?.name ?? '',
+    [locale, shape?.defaultLocale],
+  )
 
   // A chip's menu closes on a click elsewhere or on Escape, like any other menu: the only way out
   // of one should not be picking something from it.
@@ -863,8 +866,7 @@ export function ExplorePage() {
         return values.length > 0 && values.every((one) => /^\d{4}-\d{2}-\d{2}/.test(String(one)))
       })
       .map((name) => ({ value: name, text: name }))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form?.mode, shape, answerQuery.data])
+  }, [form, label, shape, answerQuery.data])
   const patchDisplay = (next: Partial<PanelForm['display']>) =>
     setForm((current) => (current ? { ...current, display: { ...current.display, ...next } } : current))
 
@@ -898,7 +900,7 @@ export function ExplorePage() {
           ...(form.timezone ? { timezone: form.timezone } : {}),
         }
       : null,
-    [form, ready, question, applied],
+    [form, ready, question, applied, locale],
   )
 
   // The narrowing the preview asks with, in the same shape the card expects, built once per panel

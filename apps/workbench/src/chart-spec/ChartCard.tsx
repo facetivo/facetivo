@@ -200,7 +200,7 @@ export default function ChartCard({
         // asked, and the only thing on `viz` that is.
         compare: compareActive(panel.viz.compare) ? compareRequest(panel) : null,
       }),
-    [panel.sql, panel.dataset, panel.question, panel.timezone, filters, panel.viz.compare],
+    [panel, filters],
   )
   // An answer that was put away, when the fence named one. This is the whole point of storing it: the
   // card draws bytes instead of asking the dataset, so a reply that is scrolled past a hundred times
@@ -1198,9 +1198,10 @@ function Pivot({
   const style = panel.viz.style ?? {}
   const comparing = compare && compareActive(panel.viz.compare) ? panel.viz.compare : undefined
   const blank = style.empty === 'blank' ? '' : '—'
-  const at = (ri: number, ci: number, mi: number) => (ri * width + ci) * measures + mi
+  const at = useCallback((ri: number, ci: number, mi: number) => (ri * width + ci) * measures + mi, [width, measures])
   // A rule reads one number's values across the whole grid, so a bar is measured against the
   // largest of that number wherever it appears.
+  const conditional = panel.viz.conditional
   const looks = useMemo(
     () =>
       drawn.keys.map((key, mi) => {
@@ -1208,10 +1209,9 @@ function Pivot({
         drawn.rows.forEach((_, ri) =>
           drawn.columns.forEach((__, ci) => values.push(drawn.cells[at(ri, ci, mi)])),
         )
-        return lookColumn(values, ruleFor(panel.viz.conditional, key))
+        return lookColumn(values, ruleFor(conditional, key))
       }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [drawn, panel.viz.conditional],
+    [drawn, conditional, at],
   )
   const scales = drawn.keys.map((key) => {
     const rule = ruleFor(panel.viz.conditional, key)

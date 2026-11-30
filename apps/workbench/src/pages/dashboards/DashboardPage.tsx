@@ -455,13 +455,13 @@ export function DashboardPage() {
   // link somebody copies a minute later is this period, not a rule that means a different week to
   // whoever opens it next week.
   const defaultsPrint = JSON.stringify(filters.map((one) => [one.id, one.kind, one.default ?? null]))
+  const hasDraft = Boolean(draft)
   useEffect(() => {
-    if (!draft) return
+    if (!hasDraft) return
     const next = addressWithDefaults(params, filters)
     if (next) setParams(next, { replace: true })
     // Only when the board or its defaults change: a reader clearing a value is not undone here.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dashboard?.id, defaultsPrint, Boolean(draft)])
+  }, [dashboard?.id, defaultsPrint, hasDraft, params, filters, setParams])
 
   // What a filter can offer, and what an enum filter can list, both come from the declarations the
   // panels ask through. A statement has no declaration, so a dashboard of statements offers no columns

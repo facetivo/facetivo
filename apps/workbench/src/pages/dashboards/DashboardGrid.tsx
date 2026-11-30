@@ -120,6 +120,9 @@ export function DashboardGrid({
           ? { background: header.fill, color: headerInk(header) }
           : undefined
         return (
+          // A right-click shortcut on the whole card; the chart has its own keyboard-reachable
+          // menu, so this pointer-only convenience is deliberately not a tab stop.
+          // eslint-disable-next-line jsx-a11y/no-static-element-interactions
           <section
             key={panel.id}
             className="wb-dashboard-card"
