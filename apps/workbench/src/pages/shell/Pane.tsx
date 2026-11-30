@@ -172,6 +172,8 @@ export interface WorkPaneProps {
   label: string
   listHref: string
   detailSelected?: boolean
+  /** Use the directory as the main view of the collection index. */
+  directoryIndex?: boolean
   onShowList?: () => void
   className?: string
   open: boolean
@@ -181,6 +183,8 @@ export interface WorkPaneProps {
   headSlot?: HeadSlot
   /** What the page does to the whole of itself: saving, settings, the rest of it. */
   action?: ReactNode
+  /** Collection-wide actions available on the index and while its directory is visible. */
+  listAction?: ReactNode
   children: ReactNode
   auxiliary?: ReactNode
   expanded?: boolean
@@ -195,8 +199,8 @@ export function paneVisibility(phone: boolean, detailSelected: boolean, open: bo
 }
 
 export function WorkPane({
-  label, listHref, detailSelected: selected, onShowList, className,
-  open, onOpenChange, panel, head, headSlot, action, children, auxiliary, expanded = false,
+  label, listHref, detailSelected: selected, directoryIndex, onShowList, className,
+  open, onOpenChange, panel, head, headSlot, action, listAction, children, auxiliary, expanded = false,
 }: WorkPaneProps) {
   const { phone } = useShell()
   const { t } = useI18n()
@@ -210,8 +214,10 @@ export function WorkPane({
   const switchRef = useRef<HTMLButtonElement>(null)
   const compact = phone || width < 720
   const detailSelected = selected ?? pathname.replace(/\/+$/, '') !== listHref.replace(/\/+$/, '')
+  const directory = directoryIndex && !detailSelected
   const listSelected = compact && detailSelected && location.state?.workPaneList === listHref
-  const visible = paneVisibility(compact, detailSelected && !listSelected, open)
+  const visible = paneVisibility(compact || Boolean(directory), detailSelected && !listSelected, open)
+  const showListAction = !expanded && (!detailSelected || visible.list)
   const panelResize = usePanelResize({ storageKey: `wb.pane.width:${listHref.replace(/^\/s\/[^/]+/, '')}`, availableWidth: width })
 
   useEffect(() => {
@@ -232,9 +238,13 @@ export function WorkPane({
 
   return (
     <main ref={mainRef} className={`wb-main${className ? ` ${className}` : ''}`} data-pane={visible.list ? 'open' : 'closed'} data-compact={compact || undefined} data-expanded={expanded || undefined} data-resizing={panelResize.resizing || undefined} data-list-view={compact && !visible.detail || undefined}
+      data-directory-index={directory || undefined}
       style={{ '--pane-width': `${panelResize.width}px` } as CSSProperties}>
       <PageHead
-        action={listSelected ? undefined : action}
+        action={<>
+          {showListAction && listAction ? <div className="wb-main-list-actions">{listAction}</div> : null}
+          {listSelected ? null : action}
+        </>}
         slotRef={headSlot?.ref}
         slotHidden={listSelected}
         toggle={visible.switch || listSelected ? (<>
@@ -252,26 +262,24 @@ export function WorkPane({
         <aside id={panelId} ref={panelRef} tabIndex={-1} className={`wb-pane${expanded || compact && !visible.list ? ' wb-step-aside' : ''}`} aria-label={label} inert={expanded || !visible.list}>
           <div className="wb-pane-inner">{panel}</div>
         </aside>
-        {!compact && visible.list && !expanded ? <PanelResize resize={panelResize} label={label} /> : null}
-        <div ref={detailRef} tabIndex={-1} className={`wb-view${expanded || compact && !visible.detail ? ' wb-step-aside' : ''}`} inert={expanded || !visible.detail}>{children}</div>
+        {!directory && !compact && visible.list && !expanded ? <PanelResize resize={panelResize} label={label} /> : null}
+        {directory ? null : <div ref={detailRef} tabIndex={-1} className={`wb-view${expanded || compact && !visible.detail ? ' wb-step-aside' : ''}`} inert={expanded || !visible.detail}>{children}</div>}
         {auxiliary}
       </div>
     </main>
   )
 }
 
-export function ResourceLanding({ icon, title, description, action, children }: {
+export function ResourceLanding({ icon, title, description, children }: {
   icon?: ReactNode
   title: string
   description?: string
-  action?: ReactNode
   children?: ReactNode
 }) {
   return <section className="wb-resource-landing">
     <header className="wb-resource-landing-head">
       {icon ? <span className="wb-resource-landing-icon" aria-hidden="true">{icon}</span> : null}
       <div><h2>{title}</h2>{description ? <p>{description}</p> : null}</div>
-      {action ? <div className="wb-resource-landing-action">{action}</div> : null}
     </header>
     {children ? <div className="wb-resource-landing-body">{children}</div> : null}
   </section>
@@ -285,16 +293,14 @@ export function UnsavedDialog({ navigation }: { navigation: ReturnType<typeof us
   </Modal>
 }
 
-export function PanelBar({ label, count, action }: {
+export function PanelBar({ label, count }: {
   label: string
   count?: number
-  action?: ReactNode
 }) {
   return (
     <div className="wb-pane-bar">
       <span className="wb-pane-label">{label}</span>
       {count ? <span className="wb-pane-count">{count}</span> : null}
-      {action ? <span className="wb-pane-action">{action}</span> : null}
     </div>
   )
 }

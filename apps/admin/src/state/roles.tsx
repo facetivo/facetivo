@@ -9,6 +9,8 @@ import type { RoleInfo } from '@console/types'
 interface RolesContextValue {
   roles: RoleInfo[]
   isPending: boolean
+  error: Error | null
+  retry: () => void
   name: (key: string) => string
   description: (key: string) => string
 }
@@ -24,7 +26,7 @@ export function RolesProvider({ children }: { children: ReactNode }) {
   const { locale } = useI18n()
   const { user } = useAuth()
 
-  const query = useQuery({
+  const { data, isPending, error, refetch } = useQuery({
     queryKey: ['roles'],
     queryFn: api.roles,
     enabled: Boolean(user),
@@ -32,16 +34,18 @@ export function RolesProvider({ children }: { children: ReactNode }) {
   })
 
   const value = useMemo<RolesContextValue>(() => {
-    const roles = query.data?.items ?? []
+    const roles = data?.items ?? []
     const pick = (key: string) => roles.find((role) => role.key === key)
     return {
       roles,
-      isPending: query.isPending,
+      isPending,
+      error,
+      retry: () => { void refetch() },
       name: (key) => pick(key)?.translations?.[locale]?.name || pick(key)?.name || key,
       description: (key) =>
         pick(key)?.translations?.[locale]?.description || pick(key)?.description || '',
     }
-  }, [query.data, query.isPending, locale])
+  }, [data, error, isPending, refetch, locale])
 
   return <RolesContext.Provider value={value}>{children}</RolesContext.Provider>
 }

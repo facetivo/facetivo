@@ -15,6 +15,7 @@ import { ProvidersPage } from './pages/ProvidersPage'
 import { UsersPage } from './pages/UsersPage'
 import { useAuth } from '@console/state/auth'
 import { Spinner } from '@console/components/ui'
+import { authDestination } from './lib/auth-navigation'
 
 const DataSourceSQLPage = lazy(() => import('./pages/DataSourceSQLPage').then((module) => ({ default: module.DataSourceSQLPage })))
 
@@ -30,14 +31,14 @@ function RequireAuth() {
     )
   }
   if (!user) {
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />
+    return <Navigate to={authDestination('/login', location)} replace />
   }
   // A password somebody else typed has to be replaced before anything else, which
   // is also what the API insists on. Where there is no form to replace it on,
   // there is nowhere to send anybody, so the mark is ignored rather than turned
   // into a dead end.
   if (user.mustChangePassword && config?.mode === 'standalone') {
-    return <Navigate to="/password" replace />
+    return <Navigate to={authDestination('/password', location)} replace />
   }
   return <AppLayout />
 }

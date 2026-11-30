@@ -15,8 +15,8 @@ export function DatasetDomainPicker({ catalog, selected, onSelect }: {
   ]
   return <nav className="dataset-domain-picker" aria-label={t('datasets.catalogFilters')}>
     <button type="button" aria-pressed={selected === undefined} onClick={() => onSelect(undefined)}>{t('datasets.catalogAll')}</button>
-    {entries.map(({ id, name, count }) => <button key={id} type="button" aria-pressed={selected === id} onClick={() => onSelect(id)}>
-      <span>{name}</span><span className="dataset-domain-count">{count}</span>
+    {entries.map(({ id, name, count }) => <button key={id} type="button" title={name} aria-pressed={selected === id} onClick={() => onSelect(id)}>
+      <span className="dataset-domain-name">{name}</span><span className="dataset-domain-count">{count}</span>
     </button>)}
   </nav>
 }

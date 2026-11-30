@@ -28,7 +28,7 @@ vi.mock('../shell/Pane', async () => {
   return {
     usePaneOpen: () => useState(false),
     WorkPane: ({ head, panel, children, open }: { head: ReactNode; panel: ReactNode; children: ReactNode; open: boolean }) => <main data-history-open={open}>{head}<aside>{panel}</aside>{children}</main>,
-    PanelBar: ({ label, action }: { label: string; action: ReactNode }) => <div>{label}{action}</div>,
+    PanelBar: ({ label }: { label: string }) => <div>{label}</div>,
   }
 })
 vi.mock('./conversationStore', async (original) => {

@@ -34,13 +34,13 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-function mount(id = 'c1', seedList = true) {
+function mount(id = 'c1', seedList = true, state?: { workPaneList: string }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   if (seedList) client.setQueryData(['connectors', 'list'], { items: [connector, other] })
   const router = createMemoryRouter([
     { path: '/s/me/connectors/:connectorId?', element: <ConnectorsPage /> },
     { path: '/s/me/agents/new', element: <p>Agent creation</p> },
-  ], { initialEntries: [`/s/me/connectors/${id}`] })
+  ], { initialEntries: [{ pathname: `/s/me/connectors${id ? `/${id}` : ''}`, state }] })
   render(<I18nProvider><QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider></I18nProvider>)
   return { client, router }
 }
@@ -66,7 +66,6 @@ it('loads details independently, distinguishes failures and missing resources fr
   vi.mocked(api.listConnectors).mockReturnValueOnce(pending.promise)
   mount()
   expect(screen.getByText('Loading…')).toBeVisible()
-  expect(screen.queryByText('Connect your channels')).not.toBeInTheDocument()
   await act(async () => pending.resolve({ items: [] }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Resource not found.')
   expect(screen.queryByRole('textbox', { name: 'Connector name' })).not.toBeInTheDocument()
@@ -80,7 +79,24 @@ it('failed list requests show errors and retries instead of a successful empty l
   expect(await screen.findByRole('alert')).toBeVisible()
   expect(screen.queryByText('No connectors yet.')).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Retry loading' }))
-  expect(await screen.findByRole('button', { name: /Other connector/ })).toBeVisible()
+  expect(await screen.findByRole('link', { name: /Other connector/ })).toBeVisible()
+})
+
+it('shows every connector in one searchable directory and closes list mode when reselecting the current connector', async () => {
+  const many = Array.from({ length: 8 }, (_, index) => ({ ...connector, id: `c${index + 1}`, name: `Team ${index + 1}` }))
+  vi.mocked(api.listConnectors).mockResolvedValue({ items: many })
+  const user = userEvent.setup()
+  const { router } = mount('c8', false, { workPaneList: '/s/me/connectors' })
+  await screen.findByRole('link', { name: /^Team 1 / })
+  expect(screen.getAllByRole('link', { name: /^Team \d / })).toHaveLength(8)
+  const search = screen.getByRole('textbox', { name: 'Search connectors' })
+  await user.type(search, 'TEAM 8')
+  const active = screen.getByRole('link', { name: /^Team 8 / })
+  expect(active).toHaveAttribute('aria-current', 'page')
+  expect(screen.queryByRole('link', { name: /^Team 1 / })).toBeNull()
+  await user.click(active)
+  expect(router.state.location.state?.workPaneList).toBeUndefined()
+  expect(search).toHaveValue('TEAM 8')
 })
 
 it('detail polling updates status without overwriting dirty drafts, and restoring the baseline allows navigation without confirmation', async () => {
@@ -95,7 +111,7 @@ it('detail polling updates status without overwriting dirty drafts, and restorin
   expect(await screen.findByText('Offline')).toBeVisible()
   await user.clear(name)
   await user.type(name, 'Original')
-  await user.click(screen.getByRole('button', { name: /Other connector/ }))
+  await user.click(screen.getByRole('link', { name: /Other connector/ }))
   await waitFor(() => expect(router.state.location.pathname).toBe('/s/me/connectors/c2'))
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
@@ -104,12 +120,12 @@ it('creation choices count as unsaved drafts and switching targets uses the shar
   const user = userEvent.setup()
   const { router } = mount('new')
   await user.click(screen.getByRole('button', { name: 'Custom webhook' }))
-  await user.click(screen.getByRole('button', { name: /Other connector/ }))
+  await user.click(screen.getByRole('link', { name: /Other connector/ }))
   const dialog = await screen.findByRole('dialog')
   expect(router.state.location.pathname).toBe('/s/me/connectors/new')
   await user.click(within(dialog).getByRole('button', { name: 'Keep editing' }))
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: /Other connector/ }))
+  await user.click(screen.getByRole('link', { name: /Other connector/ }))
   await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Discard' }))
   await waitFor(() => expect(router.state.location.pathname).toBe('/s/me/connectors/c2'))
 })
@@ -127,12 +143,12 @@ it('edits made during saving remain dirty and are not overwritten; only subseque
   await user.type(name, 'Newer draft')
   await act(async () => pending.resolve({ connector: { ...connector, name: 'Submitted' } }))
   expect(name).toHaveValue('Newer draft')
-  await user.click(screen.getByRole('button', { name: /Other connector/ }))
+  await user.click(screen.getByRole('link', { name: /Other connector/ }))
   await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Keep editing' }))
   await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(api.updateConnector).toHaveBeenCalledTimes(2))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
-  await user.click(screen.getByRole('button', { name: /Other connector/ }))
+  await user.click(screen.getByRole('link', { name: /Other connector/ }))
   await waitFor(() => expect(router.state.location.pathname).toBe('/s/me/connectors/c2'))
 })
 

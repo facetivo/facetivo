@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useBeforeUnload, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { workbenchApi as api, ApiError } from '@console/lib/api'
@@ -26,11 +25,12 @@ import { pickText } from '../../chart-spec/text'
 import { press } from '@console/lib/analytics'
 import { useSpace } from '../../state/space'
 import { nextPage, useLoaded } from '../../paging'
-import { PageHead, ResourceLanding, WorkPane } from '../shell/Pane'
+import { PageHead, ResourceLanding, useHeadSlot, WorkPane } from '../shell/Pane'
 import './dashboard-content.css'
 import { JsonEditor } from '../../components/JsonEditor'
 import { dashboardDrafts } from '../../state/dashboardDraft'
 import { DashboardGrid } from './DashboardGrid'
+import { DashboardFilterValues } from './DashboardFilterValues'
 import { captureBoard, saveHtml, savePdf, savePng } from './export'
 import { clonePanelForBoard, readPanelClipboard, writePanelClipboard } from './panelClipboard'
 import DashboardsPanel from './DashboardsPanel'
@@ -179,6 +179,8 @@ export function DashboardPage() {
 
   const [draft, setDraft] = useState<Draft | null>(null)
   const [editingLayout, setEditingLayout] = useState(false)
+  const [readingSections, setReadingSections] = useState<Record<string, boolean>>({})
+  const [openPicker, setOpenPicker] = useState('')
   // Editing a board is what makes its filters editable: one mode, no second switch inside it.
   const configuringFilters = editingLayout
   const [conflict, setConflict] = useState(false)
@@ -215,6 +217,8 @@ export function DashboardPage() {
   useEffect(() => {
     setDraft(null)
     setEditingLayout(false)
+    setReadingSections({})
+    setOpenPicker('')
     setDirty(false)
     setConflict(false)
     setRemote(null)
@@ -328,6 +332,7 @@ export function DashboardPage() {
     const title = sectionTitle.trim()
     if (!title) return
     const sections = draft.sections ?? []
+    if (sectionEditing === 'new' && sections.length >= 20) return
     const next =
       sectionEditing === 'new'
         ? [...sections, { id: `sec-${newID()}`, title, y: nextRow(panels) }]
@@ -338,6 +343,14 @@ export function DashboardPage() {
 
   const toggleSection = (section: DashboardSection) => {
     if (!draft) return
+    if (!editingLayout) {
+      setReadingSections((current) => ({
+        ...current,
+        [section.id]: !(current[section.id] ?? section.collapsed),
+      }))
+      return
+    }
+    setReadingSections(({ [section.id]: _previous, ...rest }) => rest)
     commit({
       ...draft,
       sections: (draft.sections ?? []).map((one) =>
@@ -467,8 +480,6 @@ export function DashboardPage() {
           section: null as DashboardSection | null,
           panels: ungrouped,
           minY: Math.min(...ungrouped.map((panel) => panel.y)),
-          minX: Math.min(...ungrouped.map((panel) => panel.x)),
-          maxX: Math.max(...ungrouped.map((panel) => panel.x + panel.w - 1)),
         }]
       : []),
     ...boardSections.map((section) => {
@@ -478,8 +489,6 @@ export function DashboardPage() {
         section,
         panels,
         minY: section.y ?? (panels.length > 0 ? Math.min(...panels.map((panel) => panel.y)) : Number.POSITIVE_INFINITY),
-        minX: panels.length > 0 ? Math.min(...panels.map((panel) => panel.x)) : 0,
-        maxX: panels.length > 0 ? Math.max(...panels.map((panel) => panel.x + panel.w - 1)) : 11,
       }
     }),
   ].sort((left, right) => left.minY - right.minY || (left.section ? (right.section ? 0 : -1) : right.section ? 1 : 0))
@@ -552,69 +561,22 @@ export function DashboardPage() {
   // the column. A filter names a column, not a dataset; this is only where its choices come from.
   const holderOf = (field: string) => {
     for (const [slug, shape] of shapes) {
-      if (shape.columns.some((one) => one.name === field)) return slug
+      if (shape.columns.some((one) => one.name === field && one.filter && one.show)) return slug
     }
     return ''
   }
 
-  // A list of values needs a column whose values may be shown: `order_id` is filterable and not a
-  // dimension, so grouping by it is a question the server refuses — and asking it would leave a 422
-  // in the log for a dropdown that has nothing to list anyway.
-  const listable = (field: string) =>
-    [...shapes.values()].some((shape) =>
-      shape.columns.some((one) => one.name === field && one.filter && one.show),
-    )
-  const enumFilters = filters.filter(
-    (one) => one.kind === 'enum' && holderOf(one.slot.field) && listable(one.slot.field),
-  )
-  const enumQueries = useQueries({
-    queries: enumFilters.map((one) => {
-      const slug = holderOf(one.slot.field)
-      return {
-        queryKey: ['dataset-values', space.homeKey, slug, one.slot.field],
-        queryFn: () => api.listColumnValues(slug, one.slot.field, space.homeKey),
-        staleTime: 60_000,
-      }
-    }),
+  const activeFilter = filters.find((filter) => filter.id === openPicker && filter.kind === 'enum')
+  const activeField = activeFilter?.slot.field ?? ''
+  const activeDataset = activeField ? holderOf(activeField) : ''
+  const enumQuery = useQuery({
+    queryKey: ['dataset-values', space.homeKey, activeDataset, activeField],
+    queryFn: () => api.listColumnValues(activeDataset, activeField, space.homeKey),
+    enabled: Boolean(activeDataset),
+    staleTime: 60_000,
   })
-  const enumValues = new Map<string, string[]>()
-  enumFilters.forEach((one, at) => {
-    enumValues.set(
-      one.id,
-      (enumQueries[at]?.data?.rows ?? [])
-        .map((row) => (row[0] === null ? '' : String(row[0])))
-        .filter((value) => value !== ''),
-    )
-  })
-
-  // Which dropdown is open, by filter id: one at a time, and only ever one.
-  const [openPicker, setOpenPicker] = useState('')
-  // Where the open list hangs. A line scrolls sideways, and anything absolutely positioned inside a
-  // scroller is clipped by it — the list is drawn at the window instead, from the trigger's corner.
-  const [anchor, setAnchor] = useState<{ left: number; top: number } | null>(null)
   // Which condition is in the air: the line it is dropped on is the line it moves to.
   const [moving, setMoving] = useState('')
-
-  // A dropdown closes when the pointer goes elsewhere or the keyboard says so. Picking a value is
-  // not the only way out of one: "none" is a legitimate answer, and a panel that only closes on a
-  // choice is a panel you cannot back out of.
-  useEffect(() => {
-    if (!openPicker) return
-    const away = (event: MouseEvent) => {
-      const target = event.target as HTMLElement | null
-      if (target?.closest('.wb-dashboard-picker, .wb-dashboard-picker-panel')) return
-      setOpenPicker('')
-    }
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpenPicker('')
-    }
-    document.addEventListener('mousedown', away)
-    document.addEventListener('keydown', escape)
-    return () => {
-      document.removeEventListener('mousedown', away)
-      document.removeEventListener('keydown', escape)
-    }
-  }, [openPicker])
 
   const putValue = (id: string, next: string[]) => {
     setParams(writeFilters({ ...values, [id]: next }, filters), { replace: true })
@@ -831,6 +793,7 @@ export function DashboardPage() {
   const [sectionEditing, setSectionEditing] = useState<DashboardSection | 'new' | null>(null)
   const [sectionDeleting, setSectionDeleting] = useState<DashboardSection | null>(null)
   const [sectionTitle, setSectionTitle] = useState('')
+  const newSectionButton = useRef<HTMLButtonElement>(null)
   const [panelClipboard, setPanelClipboard] = useState<DashboardPanel | null>(readPanelClipboard)
   const [panelNote, setPanelNote] = useState('')
   // The body as text, for editing somewhere else and pasting back. Held here rather than derived so
@@ -850,8 +813,7 @@ export function DashboardPage() {
   }, [jsonOpen])
   const [confirming, setConfirming] = useState(false)
   const [paneOpen, setPaneOpen] = useState(true)
-  const [creatingDashboard, setCreatingDashboard] = useState(false)
-  const [createProblem, setCreateProblem] = useState('')
+  const createSlot = useHeadSlot()
   const listQuery = useInfiniteQuery({
     queryKey: ['dashboards', space.homeKey],
     queryFn: ({ pageParam }) => api.listDashboards({ group: space.homeKey, page: pageParam, pageSize: PAGE_SIZE }),
@@ -1007,7 +969,7 @@ export function DashboardPage() {
       folders={foldersQuery.data?.items ?? []}
       loading={listQuery.isPending || foldersQuery.isPending}
       error={listQuery.error ?? foldersQuery.error}
-      onRetry={() => { void listQuery.refetch(); void foldersQuery.refetch() }}
+      createSlot={createSlot.node}
       fetching={listQuery.isFetchingNextPage}
       hasMore={Boolean(listQuery.hasNextPage)}
       onLoadMore={() => void listQuery.fetchNextPage()}
@@ -1019,6 +981,13 @@ export function DashboardPage() {
       onMove={moveDashboard}
     />
   )
+  const listAction = <>
+    {listQuery.isError || foldersQuery.isError ? <Button size="sm" onClick={() => {
+      if (listQuery.isError) void listQuery.refetch()
+      if (foldersQuery.isError) void foldersQuery.refetch()
+    }}>{t('common.retry')}</Button> : null}
+    <div ref={createSlot.ref} />
+  </>
 
   if (id === '') {
     return (
@@ -1029,20 +998,12 @@ export function DashboardPage() {
         onOpenChange={setPaneOpen}
         className="wb-dashboard wb-dashboard-content wb-dashboard-index"
         head={<h1 className="wb-page-title">{t('dashboards.title')}</h1>}
+        listAction={listAction}
         panel={panelNode}
       >
-        <ResourceLanding title={t('dashboards.title')} description={t('dashboards.newHint')}
-          action={<Button size="sm" variant="primary" loading={creatingDashboard} disabled={creatingDashboard} onClick={async () => {
-            setCreateProblem('')
-            setCreatingDashboard(true)
-            try { await createDashboard(null) }
-            catch (error) { setCreateProblem(error instanceof Error ? error.message : String(error)) }
-            finally { setCreatingDashboard(false) }
-          }}>{t('dashboards.new')}</Button>}>
-          {createProblem ? <p className="field-error" role="alert">{createProblem}</p> : null}
+        <ResourceLanding title={t('dashboards.title')} description={t('dashboards.newHint')}>
           {listQuery.isPending ? <div className="panel-loading"><Spinner /></div> : listQuery.isError ? (
-            <div><p className="field-error" role="alert">{listQuery.error.message}</p>
-              <Button size="sm" onClick={() => void listQuery.refetch()}>{t('common.retry')}</Button></div>
+            <p className="field-error" role="alert">{listQuery.error.message}</p>
           ) : boards.length === 0 ? (
             <EmptyState title={t('dashboards.emptyTitle')} description={t('dashboards.emptyHint')} />
           ) : (
@@ -1093,6 +1054,7 @@ export function DashboardPage() {
       onOpenChange={setPaneOpen}
       className="wb-dashboard wb-dashboard-content"
       panel={panelNode}
+      listAction={listAction}
       head={
         <div className="wb-dashboard-heading">
           {editingLayout ? <input
@@ -1201,7 +1163,7 @@ export function DashboardPage() {
       {panels.some((panel) => panel.sql) ? <p className="field-hint">{t('dashboards.sqlFiltersUnavailable')}</p> : null}
       {editingLayout ? <div className="wb-dashboard-layout-tools">
         <span>{t('dashboards.panelCount', { count: panels.length })}</span>
-        <Button size="sm" variant="ghost" onClick={() => openSection()}>
+        <Button ref={newSectionButton} size="sm" variant="ghost" disabled={boardSections.length >= 20} onClick={() => openSection()}>
           <PlusIcon size={13} /> {t('dashboards.newSection')}
         </Button>
       </div> : null}
@@ -1240,6 +1202,9 @@ export function DashboardPage() {
           const held = values[filter.id] ?? []
           const named = columns.find((one) => one.name === filter.slot.field)
           const op = ops.find((one) => one.value === (filter.op ?? ops[0]?.value)) ?? ops[0]
+          const filterName = pickText(filter.name, locale) ?? pickText(named?.labels, locale) ?? filter.slot.field
+          const selection = held.length === 1 || (op?.value === 'eq' && held.length > 0) ? held[0] : held.length > 1
+            ? t('dashboards.filterPicked', { count: held.length }) : t('dashboards.filterAll')
           return (
               <div
                 className="wb-dashboard-filter"
@@ -1252,7 +1217,7 @@ export function DashboardPage() {
               >
               <div className="wb-dashboard-filter-top">
                 {!configuringFilters ? <span className="wb-dashboard-filter-label" title={filter.slot.field}>
-                  {pickText(filter.name, locale) ?? pickText(named?.labels, locale) ?? filter.slot.field}
+                  <span className="wb-dashboard-filter-name-text" title={filterName}>{filterName}</span>
                   {op ? <span className="wb-dashboard-filter-comparison">{t(op.key)}</span> : null}
                 </span> : columns.length > 0 ? (
                   <Menu
@@ -1312,7 +1277,7 @@ export function DashboardPage() {
                 ) : null}
                 {/* What the board opens with. The trigger is the default itself once there is one;
                     a rule is resolved on every open, a value is kept as it was chosen. */}
-                <Menu
+                {configuringFilters ? <Menu
                   label={t('dashboards.filterDefault')}
                   panelWidth={180}
                   panelClassName="wb-filter-menu"
@@ -1345,7 +1310,7 @@ export function DashboardPage() {
                       onSelect: () => setDefault(filter, undefined),
                     },
                   ]}
-                />
+                /> : null}
               </div>
               <div className="wb-dashboard-filter-value-row">
                 {filter.kind === 'date' ? (
@@ -1375,69 +1340,19 @@ export function DashboardPage() {
                     onChange={(event) => putValue(filter.id, [event.target.value])}
                   />
                 ) : filter.kind === 'enum' ? (
-                  // A list of what the column actually holds. Nothing picked and everything picked
-                  // mean the same thing — no condition — so the address is allowed to say neither.
-                  <div className="wb-dashboard-picker">
-                    <button
-                      type="button"
-                      className="wb-dashboard-filter-input wb-dashboard-picker-open"
-                      aria-expanded={openPicker === filter.id}
-                      onClick={(event) => {
-                        if (openPicker === filter.id) {
-                          setOpenPicker('')
-                          return
-                        }
-                        const rect = event.currentTarget.getBoundingClientRect()
-                        setAnchor({ left: rect.left, top: rect.bottom + 4 })
-                        setOpenPicker(filter.id)
-                      }}
-                      // Pointing at the value is asking what it holds: the list opens where the click
-                      // would have opened it, so a reader can look without committing to a click.
-                      onMouseEnter={(event) => {
-                        if (openPicker === filter.id) return
-                        const rect = event.currentTarget.getBoundingClientRect()
-                        setAnchor({ left: rect.left, top: rect.bottom + 4 })
-                        setOpenPicker(filter.id)
-                      }}
-                    >
-                      {held.length === 1
-                        ? held[0]
-                        : held.length > 1
-                          ? t('dashboards.filterPicked', { count: held.length })
-                          : t('dashboards.filterAll')}
-                    </button>
-                    {openPicker === filter.id && anchor
-                      ? createPortal(
-                      <div
-                        className="wb-dashboard-picker-panel"
-                        style={{ left: anchor.left, top: anchor.top }}
-                      >
-                        {(enumValues.get(filter.id) ?? []).length === 0 ? (
-                          <p className="field-hint">{t('dashboards.filterNoValues')}</p>
-                        ) : null}
-                        {(enumValues.get(filter.id) ?? []).map((value) => {
-                          const on = held.includes(value)
-                          return (
-                            <label className="dashboard-field" key={value}>
-                              <input
-                                type="checkbox"
-                                checked={on}
-                                onChange={() =>
-                                  putValue(
-                                    filter.id,
-                                    on ? held.filter((one) => one !== value) : [...held, value],
-                                  )
-                                }
-                              />
-                              {value}
-                            </label>
-                          )
-                        })}
-                      </div>,
-                      document.body,
-                    )
-                      : null}
-                  </div>
+                  <button
+                    type="button"
+                    className="wb-dashboard-filter-input wb-dashboard-picker-open"
+                    aria-haspopup="dialog"
+                    aria-label={`${filterName}: ${selection}`}
+                    title={selection}
+                    onClick={(event) => {
+                      event.currentTarget.focus({ preventScroll: true })
+                      setOpenPicker(filter.id)
+                    }}
+                  >
+                    <span>{selection}</span><ChevronDownIcon size={12} />
+                  </button>
                 ) : (
                   <input
                     type="text"
@@ -1502,82 +1417,16 @@ export function DashboardPage() {
         </div>
       ) : null}
 
-      {panels.length === 0 ? (
+      {sectionBlocks.length === 0 ? (
         <p className="wb-dashboard-empty">{t('dashboards.emptyBoardHint')}</p>
       ) : (
         // The board's palette is set on the board, so every chart on it reads the same colours and
         // nothing outside it changes.
         <div className="wb-dashboard-board" data-palette={palette}>
           <BoardPalette.Provider value={palette}>
-            {sectionBlocks.map((block) =>
-              block.section ? (
-                <section
-                  key={block.key}
-                  className="wb-dashboard-section"
-                  data-collapsed={block.section.collapsed ? '' : undefined}
-                >
-                  <header
-                    className="wb-dashboard-section-head"
-                    style={{
-                      marginLeft: `${(block.minX / 12) * 100}%`,
-                      width: `${((block.maxX - block.minX + 1) / 12) * 100}%`,
-                    }}
-                  >
-                    <button
-                      type="button"
-                      className="wb-dashboard-section-toggle"
-                      aria-expanded={!block.section.collapsed}
-                      aria-label={block.section.collapsed ? t('dashboards.expandSection') : t('dashboards.collapseSection')}
-                      onClick={() => toggleSection(block.section as DashboardSection)}
-                    >
-                      <ChevronDownIcon size={14} />
-                    </button>
-                    <span className="wb-dashboard-section-title">{block.section.title}</span>
-                    <span className="wb-dashboard-section-count">{block.panels.length}</span>
-                    {editingLayout ? (
-                      <>
-                        <button
-                          type="button"
-                          className="wb-dashboard-card-act"
-                          aria-label={t('dashboards.renameSection')}
-                          title={t('dashboards.renameSection')}
-                          onClick={() => openSection(block.section as DashboardSection)}
-                        >
-                          <PencilIcon size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          className="wb-dashboard-card-act"
-                          aria-label={t('dashboards.deleteSection')}
-                          title={t('dashboards.deleteSection')}
-                          onClick={() => setSectionDeleting(block.section as DashboardSection)}
-                        >
-                          <TrashIcon size={13} />
-                        </button>
-                      </>
-                    ) : null}
-                  </header>
-                  {!block.section.collapsed ? (
-                    <>
-                      <DashboardGrid
-                        panels={block.panels}
-                        grid={draft.grid}
-                        editable={editingLayout}
-                        yOffset={block.minY}
-                        sections={boardSections}
-                        onPlace={place}
-                        onOpen={openPanel}
-                        onRemove={drop}
-                        onDuplicate={copyPanel}
-                        onCopy={copyPanelToAnotherBoard}
-                        onMoveToSection={moveToSection}
-                        renderPanel={renderBoardPanel}
-                      />
-                      <span className="wb-dashboard-section-rule" aria-hidden="true" />
-                    </>
-                  ) : null}
-                </section>
-              ) : (
+            {sectionBlocks.map((block) => {
+              const section = block.section
+              if (!section) return (
                 <DashboardGrid
                   key={block.key}
                   panels={block.panels}
@@ -1593,8 +1442,74 @@ export function DashboardPage() {
                   onMoveToSection={moveToSection}
                   renderPanel={renderBoardPanel}
                 />
-              ),
-            )}
+              )
+
+              const collapsed = (editingLayout ? section.collapsed : readingSections[section.id] ?? section.collapsed) ?? false
+              const contentId = `dashboard-section-${section.id}`
+              return (
+                <section
+                  key={block.key}
+                  className="wb-dashboard-section"
+                  data-collapsed={collapsed || undefined}
+                >
+                  <header className="wb-dashboard-section-head">
+                    <button
+                      type="button"
+                      className="wb-dashboard-section-toggle"
+                      aria-expanded={!collapsed}
+                      aria-controls={contentId}
+                      title={section.title}
+                      onClick={() => toggleSection(section)}
+                    >
+                      <ChevronDownIcon size={14} />
+                      <span className="wb-dashboard-section-title">{section.title}</span>
+                    </button>
+                    <span className="wb-dashboard-section-count" aria-label={t('dashboards.panelCount', { count: block.panels.length })}>{block.panels.length}</span>
+                    {editingLayout ? (
+                      <>
+                        <button
+                          type="button"
+                          className="wb-dashboard-section-action icon-btn"
+                          aria-label={t('dashboards.renameSection')}
+                          title={t('dashboards.renameSection')}
+                          onClick={() => openSection(section)}
+                        >
+                          <PencilIcon size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="wb-dashboard-section-action icon-btn"
+                          aria-label={t('dashboards.deleteSection')}
+                          title={t('dashboards.deleteSection')}
+                          onClick={() => setSectionDeleting(section)}
+                        >
+                          <TrashIcon size={13} />
+                        </button>
+                      </>
+                    ) : null}
+                  </header>
+                  <div id={contentId} hidden={collapsed}>
+                    {!collapsed ? <>
+                      {block.panels.length ? <DashboardGrid
+                        panels={block.panels}
+                        grid={draft.grid}
+                        editable={editingLayout}
+                        yOffset={block.minY}
+                        sections={boardSections}
+                        onPlace={place}
+                        onOpen={openPanel}
+                        onRemove={drop}
+                        onDuplicate={copyPanel}
+                        onCopy={copyPanelToAnotherBoard}
+                        onMoveToSection={moveToSection}
+                        renderPanel={renderBoardPanel}
+                      /> : <p className="wb-dashboard-section-empty">{t('dashboards.emptySection')}</p>}
+                      <span className="wb-dashboard-section-rule" aria-hidden="true" />
+                    </> : null}
+                  </div>
+                </section>
+              )
+            })}
           </BoardPalette.Provider>
         </div>
       )}
@@ -1612,6 +1527,25 @@ export function DashboardPage() {
 
       </div>
 
+      {activeFilter ? <DashboardFilterValues
+        key={activeFilter.id}
+        name={pickText(activeFilter.name, locale) ??
+          pickText(shapes.get(activeDataset)?.columns.find((column) => column.name === activeField)?.labels, locale) ?? activeField}
+        values={(enumQuery.data?.rows ?? []).flatMap(([value]) => value == null || value === '' ? [] : [String(value)])}
+        selected={values[activeFilter.id] ?? []}
+        multiple={activeFilter.op !== 'eq'}
+        loading={activeDataset ? enumQuery.isPending : shapeQueries.some((query) => query.isPending && !query.isError)}
+        error={activeDataset ? enumQuery.error?.message : shapeQueries.find((query) => query.isError)?.error?.message}
+        onRetry={() => {
+          if (activeDataset) void enumQuery.refetch()
+          else shapeQueries.filter((query) => query.isError).forEach((query) => { void query.refetch() })
+        }}
+        onApply={(next) => {
+          putValue(activeFilter.id, next)
+          setOpenPicker('')
+        }}
+        onClose={() => setOpenPicker('')}
+      /> : null}
       <Modal open={reloadOpen} busy={reloading} onClose={() => { if (!reloading) setReloadOpen(false) }} title={t('dashboards.discardConfirm')} size="sm"
         footer={<><Button disabled={reloading} onClick={() => setReloadOpen(false)}>{t('dashboards.keepEditing')}</Button><Button variant="danger" loading={reloading} onClick={() => void reload()}>{t('common.retry')}</Button></>}>
         <p>{draft?.name}</p>{saveProblem ? <p className="field-error" role="alert">{saveProblem}</p> : null}
@@ -1634,7 +1568,10 @@ export function DashboardPage() {
             <Button
               variant="danger"
               onClick={() => {
-                if (sectionDeleting) deleteSection(sectionDeleting)
+                if (sectionDeleting) {
+                  deleteSection(sectionDeleting)
+                  requestAnimationFrame(() => newSectionButton.current?.focus({ preventScroll: true }))
+                }
                 setSectionDeleting(null)
               }}
             >
@@ -1653,18 +1590,15 @@ export function DashboardPage() {
         footer={
           <>
             <Button onClick={() => setSectionEditing(null)}>{t('common.cancel')}</Button>
-            <Button variant="primary" onClick={saveSection}>{t('common.save')}</Button>
+            <Button variant="primary" type="submit" form="dashboard-section-form" disabled={!sectionTitle.trim()}>{t('common.save')}</Button>
           </>
         }
       >
-        <Field label={t('dashboards.sectionName')}>
-          <Input
-            value={sectionTitle}
-            maxLength={120}
-            autoFocus
-            onChange={(event) => setSectionTitle(event.target.value)}
-          />
-        </Field>
+        <form id="dashboard-section-form" onSubmit={(event) => { event.preventDefault(); saveSection() }}>
+          <Field label={t('dashboards.sectionName')}>
+            <Input value={sectionTitle} maxLength={120} data-autofocus onChange={(event) => setSectionTitle(event.target.value)} />
+          </Field>
+        </form>
       </Modal>
       <Modal
         open={textEditing !== null}

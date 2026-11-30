@@ -1,7 +1,9 @@
 import { Fragment, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronDownIcon, DashboardIcon, FolderIcon, PlusIcon } from '@console/components/icons'
 import { Button, Field, Input, Menu, Modal, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
+import { useToast } from '@console/state/toast'
 import type { DashboardFolder, DashboardSummary } from '@console/types'
 import LoadMore from '../../components/LoadMore'
 import { PanelBar } from '../shell/Pane'
@@ -19,7 +21,7 @@ export default function DashboardsPanel({
   folders,
   loading,
   error,
-  onRetry,
+  createSlot,
   fetching,
   hasMore,
   onLoadMore,
@@ -36,7 +38,7 @@ export default function DashboardsPanel({
   folders: DashboardFolder[]
   loading: boolean
   error?: unknown
-  onRetry: () => void
+  createSlot: HTMLElement | null
   fetching: boolean
   hasMore: boolean
   onLoadMore: () => void
@@ -47,19 +49,24 @@ export default function DashboardsPanel({
   onDeleteFolder: (id: string) => Promise<void>
   onMove: (id: string, folderId: string | null) => Promise<void>
 }) {
-  const { t } = useI18n()
+  const { t, errorText } = useI18n()
+  const { push } = useToast()
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [naming, setNaming] = useState<{ parentId: string | null } | null>(null)
   const [name, setName] = useState('')
   const [pending, setPending] = useState(false)
   const [problem, setProblem] = useState('')
   const [deleting, setDeleting] = useState<DashboardFolder | null>(null)
-  const run = async (action: () => Promise<void>): Promise<boolean> => {
+  const run = async (action: () => Promise<void>, errorTitle?: string): Promise<boolean> => {
     if (pending) return false
     setPending(true)
     setProblem('')
     try { await action(); return true }
-    catch (error) { setProblem(error instanceof Error ? error.message : String(error)); return false }
+    catch (error) {
+      if (errorTitle) push('error', errorTitle, errorText(error))
+      else setProblem(errorText(error))
+      return false
+    }
     finally { setPending(false) }
   }
   // What is being dragged, and what it is currently over: the second one is drawn, the first is only
@@ -184,27 +191,19 @@ export default function DashboardsPanel({
 
   return (
     <>
-      <PanelBar
-        label={t('dashboards.title')}
-        count={total}
-        action={
-          <Menu
-            label={t('dashboards.new')}
-            panelWidth={176}
-            trigger={
-              <span className="btn btn-ghost btn-sm" title={t('dashboards.new')}><PlusIcon size={14} /></span>
-            }
-            items={[
-              { label: t('dashboards.new'), onSelect: () => { void run(() => onNew(null)) } },
-              { label: t('dashboards.newFolder'), onSelect: () => setNaming({ parentId: null }) },
-            ]}
-          />
-        }
-      />
-      {problem && !naming && !deleting ? <p className="field-error" role="alert">{problem}</p> : null}
+      <PanelBar label={t('dashboards.title')} count={total} />
+      {createSlot ? createPortal(
+        <Menu label={t('dashboards.create')} panelWidth={176}
+          trigger={<Button variant="primary" size="sm" loading={pending} icon={<PlusIcon size={14} />}>{t('dashboards.create')}</Button>}
+          items={[
+            { label: t('dashboards.new'), onSelect: () => { void run(() => onNew(null), t('dashboards.new')) } },
+            { label: t('dashboards.newFolder'), onSelect: () => { setProblem(''); setNaming({ parentId: null }) } },
+          ]} />,
+        createSlot
+      ) : null}
       {pending ? <p className="field-hint" role="status">{t('dashboards.saving')}</p> : null}
-      {error ? <div className="content"><p className="field-error">{error instanceof Error ? error.message : String(error)}</p>
-        <Button onClick={onRetry}>{t('common.retry')}</Button></div> : loading ? (
+      {problem && !naming && !deleting ? <p className="field-error" role="alert">{problem}</p> : null}
+      {error ? <div className="content"><p className="field-error">{error instanceof Error ? error.message : String(error)}</p></div> : loading ? (
         <div className="panel-loading">
           <Spinner />
         </div>

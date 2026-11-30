@@ -1,5 +1,5 @@
 import { Button, Spinner } from '@console/components/ui'
-import { PlusIcon, SearchIcon } from '@console/components/icons'
+import { SearchIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { localizedText } from '@console/lib/text'
 import type { Agent } from '@console/types'
@@ -26,7 +26,6 @@ interface Props {
   activeId: string | null
   creating: boolean
   onSelect: (id: string) => void
-  onNew: () => void
 }
 
 /**
@@ -49,7 +48,6 @@ export default function AgentsPanel({
   activeId,
   creating,
   onSelect,
-  onNew,
 }: Props) {
   const { t, locale } = useI18n()
 
@@ -58,17 +56,6 @@ export default function AgentsPanel({
       <PanelBar
         label={t('agents.title')}
         count={total}
-        action={
-          <button
-            type="button"
-            className="wb-pane-btn"
-            aria-label={t('agents.new')}
-            title={t('agents.new')}
-            onClick={onNew}
-          >
-            <PlusIcon size={15} />
-          </button>
-        }
       />
 
       <PanelSearch

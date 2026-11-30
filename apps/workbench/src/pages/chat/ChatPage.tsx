@@ -5,7 +5,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { AssistantRuntimeProvider, SelectionToolbarPrimitive, SuggestionPrimitive, ThreadPrimitive, useExternalStoreRuntime } from '@assistant-ui/react'
 import { Button, IconButton, Modal, Spinner } from '@console/components/ui'
-import { ChevronDownIcon, PanelRightIcon, PlusIcon, RobotIcon, ShareIcon, TrashIcon } from '@console/components/icons'
+import { ChevronDownIcon, PanelRightIcon, RobotIcon, ShareIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { Agent, ChatMessage } from '@console/types'
 import { press } from '@console/lib/analytics'
@@ -578,10 +578,7 @@ function ConversationPage({ scope, activeId, store, state }: {
           }}
         ><PanelRightIcon size={16} /></IconButton> : null}
       </header>}
-      panel={<><PanelBar label={t('workbench.history')} count={threads.length} action={
-        <button type="button" className="wb-pane-btn" aria-label={t('workbench.new')} title={t('workbench.new')}
-          onClick={() => navigate(space.href())}><PlusIcon size={16} /></button>
-      } />
+      panel={<><PanelBar label={t('workbench.history')} count={threads.length} />
         <div className="wb-pane-scroll" onScroll={(event) => {
           const node = event.currentTarget
           if (node.scrollHeight - node.scrollTop - node.clientHeight < 240 && conversations.hasNextPage && !conversations.isFetching && !conversations.isError) void conversations.fetchNextPage()

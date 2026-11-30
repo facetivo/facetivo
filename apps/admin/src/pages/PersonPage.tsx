@@ -43,6 +43,7 @@ export function PersonPage({ actorId, name }: { actorId: string; name: string })
   }
 
   const facts = detail.data
+  const personName = facts?.name || name || actorId.slice(0, 8)
   const entities = facts?.entities ?? []
   const rows = visits.data?.items ?? []
 
@@ -54,7 +55,7 @@ export function PersonPage({ actorId, name }: { actorId: string; name: string })
       <div className="insight-bar">
         <div className="insight-stat">
           <span className="insight-stat-label">{t('insights.who')}</span>
-          <span className="insight-stat-value">{facts?.name || name || actorId.slice(0, 8)}</span>
+          <span className="insight-stat-value" title={personName}>{personName}</span>
         </div>
         <div className="insight-stat">
           <span className="insight-stat-label">{t('insights.visitsCount')}</span>
@@ -79,35 +80,37 @@ export function PersonPage({ actorId, name }: { actorId: string; name: string })
         <EmptyState title={t('insights.noEntities')} description={t('insights.noEntitiesHint')} />
       ) : (
         <>
-          <table className="data-table">
-            <colgroup>
-              <col />
-              <col style={{ width: '7rem' }} />
-              <col style={{ width: '7rem' }} />
-              <col style={{ width: '7rem' }} />
-              <col style={{ width: '7rem' }} />
-            </colgroup>
-            <thead>
-              <tr>
-                <th>{t('insights.entity')}</th>
-                <th className="num">{t('insights.views')}</th>
-                <th className="num">{t('insights.visitsCount')}</th>
-                <th className="num">{t('insights.median')}</th>
-                <th className="num">{t('insights.p90')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {entities.map((one) => (
-                <tr key={one.entity}>
-                  <td>{one.entity}</td>
-                  <td className="num">{one.views}</td>
-                  <td className="num">{one.visits}</td>
-                  <td className="num">{seconds(one.dwellP50Ms)}</td>
-                  <td className="num">{seconds(one.dwellP90Ms)}</td>
+          <div className="table-scroll insight-table-scroll" role="region" aria-label={t('insights.entity')} tabIndex={0}>
+            <table className="data-table" style={{ minWidth: '36rem' }}>
+              <colgroup>
+                <col />
+                <col style={{ width: '7rem' }} />
+                <col style={{ width: '7rem' }} />
+                <col style={{ width: '7rem' }} />
+                <col style={{ width: '7rem' }} />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th scope="col">{t('insights.entity')}</th>
+                  <th scope="col" className="num">{t('insights.views')}</th>
+                  <th scope="col" className="num">{t('insights.visitsCount')}</th>
+                  <th scope="col" className="num">{t('insights.median')}</th>
+                  <th scope="col" className="num">{t('insights.p90')}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {entities.map((one) => (
+                  <tr key={one.entity}>
+                    <td>{one.entity}</td>
+                    <td className="num">{one.views}</td>
+                    <td className="num">{one.visits}</td>
+                    <td className="num">{seconds(one.dwellP50Ms)}</td>
+                    <td className="num">{seconds(one.dwellP90Ms)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
 
@@ -120,41 +123,43 @@ export function PersonPage({ actorId, name }: { actorId: string; name: string })
       ) : rows.length === 0 ? (
         <EmptyState title={t('insights.noVisits')} description={t('insights.noVisitsHint')} />
       ) : (
-        <table className="data-table">
-          <colgroup>
-            <col style={{ width: '7rem' }} />
-            <col style={{ width: '6rem' }} />
-            <col style={{ width: '6rem' }} />
-            <col style={{ width: '7rem' }} />
-            <col />
-          </colgroup>
-          <thead>
-            <tr>
-              <th>{t('insights.session')}</th>
-              <th className="num">{t('insights.events')}</th>
-              <th className="num">{t('insights.views')}</th>
-              <th className="num">{t('insights.read')}</th>
-              <th className="num">{t('insights.started')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((one) => (
-              <tr
-                key={one.sessionId}
-                className="row-link"
-                tabIndex={0}
-                onClick={() => setSession(one.sessionId)}
-                onKeyDown={(event) => { if (event.key === 'Enter') setSession(one.sessionId) }}
-              >
-                <td className="mono">{one.sessionId.slice(0, 8)}</td>
-                <td className="num">{one.events}</td>
-                <td className="num">{one.views}</td>
-                <td className="num">{seconds(one.visibleMs)}</td>
-                <td className="num">{dateTime(one.startedAt)}</td>
+        <div className="table-scroll insight-table-scroll" role="region" aria-label={t('insights.visitsCount')} tabIndex={0}>
+          <table className="data-table" style={{ minWidth: '38rem' }}>
+            <colgroup>
+              <col style={{ width: '7rem' }} />
+              <col style={{ width: '6rem' }} />
+              <col style={{ width: '6rem' }} />
+              <col style={{ width: '7rem' }} />
+              <col />
+            </colgroup>
+            <thead>
+              <tr>
+                <th scope="col">{t('insights.session')}</th>
+                <th scope="col" className="num">{t('insights.events')}</th>
+                <th scope="col" className="num">{t('insights.views')}</th>
+                <th scope="col" className="num">{t('insights.read')}</th>
+                <th scope="col" className="num">{t('insights.started')}</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {rows.map((one) => (
+                <tr
+                  key={one.sessionId}
+                  className="row-link"
+                  onClick={() => setSession(one.sessionId)}
+                >
+                  <td className="mono">
+                    <button type="button" className="link-quiet" title={one.sessionId}>{one.sessionId.slice(0, 8)}</button>
+                  </td>
+                  <td className="num">{one.events}</td>
+                  <td className="num">{one.views}</td>
+                  <td className="num">{seconds(one.visibleMs)}</td>
+                  <td className="num">{dateTime(one.startedAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
 
       <Modal

@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import type { SyntheticEvent } from 'react'
 import { ApiError, adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import { useI18n } from '@console/i18n'
-import { Button, Field, Input } from '@console/components/ui'
+import { Button, Field, Input, Spinner } from '@console/components/ui'
 import { AlertIcon, BrandMark } from '@console/components/icons'
+import { adminReturnTo } from '../lib/auth-navigation'
 
 /**
  * A password is changed with the one it replaces, not with the session that
@@ -19,6 +20,8 @@ export function ChangePasswordPage() {
   const { user, ready, refresh, config } = useAuth()
   const { t, errorText, fieldText } = useI18n()
   const navigate = useNavigate()
+  const location = useLocation()
+  const destination = adminReturnTo(location.search)
 
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
@@ -29,10 +32,9 @@ export function ChangePasswordPage() {
 
   const forced = Boolean(user?.mustChangePassword) && config?.mode === 'standalone'
 
-  if (ready && !user) {
-    navigate('/login', { replace: true })
-    return null
-  }
+  if (!ready) return <div className="boot-screen"><Spinner size={20} /></div>
+  if (!user) return <Navigate to={`/login${location.search}`} replace />
+  if (config?.mode === 'external') return <Navigate to={destination} replace />
 
   const onSubmit = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -53,7 +55,7 @@ export function ChangePasswordPage() {
       // was cleared, not the cookie — so the console has to refetch to see that
       // and to be let past the guard that sent it here.
       await refresh()
-      navigate('/overview', { replace: true })
+      navigate(destination, { replace: true })
     } catch (err) {
       if (err instanceof ApiError) {
         setError(errorText(err))
@@ -138,6 +140,7 @@ export function ChangePasswordPage() {
           <Button type="submit" variant="primary" loading={submitting} className="btn-block">
             {t('password.submit')}
           </Button>
+          {!forced ? <Link className="link-quiet" to={destination} replace>{t('common.cancel')}</Link> : null}
         </form>
       </div>
     </div>

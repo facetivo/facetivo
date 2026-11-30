@@ -1,0 +1,42 @@
+import '@testing-library/jest-dom/vitest'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { expect, it, vi } from 'vitest'
+import { I18nProvider } from '@console/i18n'
+import { adminApi as api } from '@console/lib/api'
+import { ToastProvider } from '@console/state/toast'
+import { QueryLogPage } from './QueryLogPage'
+
+it('keeps filters available when the minimum row count leaves an empty query log', async () => {
+  localStorage.setItem('facetivo.locale', 'en')
+  const list = vi.spyOn(api, 'listAuditQueries').mockImplementation(async ({ minRows }) => minRows ? { items: [], total: 0 } : {
+    items: [{
+      id: 'query', dataSourceId: 'source', source: 'sql', statement: 'SELECT 1', status: 'ok',
+      rowCount: 1, truncated: false, elapsedMs: 5, createdAt: '2026-01-01T00:00:00Z',
+    }],
+    total: 1,
+  })
+  const options = { items: [], total: 0, page: 1, pageSize: 200 }
+  vi.spyOn(api, 'listDatasets').mockResolvedValue(options)
+  vi.spyOn(api, 'listDataSources').mockResolvedValue(options)
+  vi.spyOn(api, 'listUsers').mockResolvedValue(options)
+  const user = userEvent.setup()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><I18nProvider><ToastProvider><QueryLogPage /></ToastProvider></I18nProvider></QueryClientProvider>)
+
+  expect(await screen.findByText('SELECT 1')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Filters' }))
+  const dialog = screen.getByRole('dialog', { name: 'Filters' })
+  await user.type(within(dialog).getByRole('spinbutton', { name: 'Min rows' }), '10')
+  expect(list.mock.calls.every(([query]) => !query.minRows)).toBe(true)
+  await user.click(within(dialog).getByRole('button', { name: 'Apply filters' }))
+  expect(await screen.findByText('Nothing matches these filters')).toBeVisible()
+  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ minRows: 10, offset: 0 }))
+
+  await user.click(screen.getByRole('button', { name: 'Filters (1)' }))
+  expect(within(screen.getByRole('dialog')).getByRole('spinbutton', { name: 'Min rows' })).toHaveValue(10)
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('button', { name: 'Clear filters' }))
+  expect(await screen.findByText('SELECT 1')).toBeVisible()
+})

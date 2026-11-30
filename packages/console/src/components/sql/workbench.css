@@ -44,6 +44,7 @@
 .sql-workbench-center { display: flex; flex: 1; min-width: 0; flex-direction: column; }
 .sql-workbench-catalog, .sql-workbench-history {
   flex: 0 0 clamp(175px, 18vw, 256px);
+  min-width: 0;
   max-height: calc(100dvh - 8rem);
   overflow: auto;
   padding: 10px;
@@ -61,8 +62,11 @@
 .sql-workbench-catalog li button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .sql-workbench-history > button {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   width: 100%;
-  gap: 3px;
+  min-height: 2.25rem;
+  gap: 8px;
   padding: 8px 4px;
   overflow: hidden;
   text-align: start;
@@ -109,6 +113,7 @@
   white-space: normal;
   background: var(--cui-color-background-default);
 }
+.sql-workbench-run-details > p { margin: 0 0 0.375rem; }
 .sql-workbench-submitted pre { max-height: 9rem; overflow: auto; }
 .sql-workbench-result-list .tabs { overflow: auto; padding: 2px; white-space: nowrap; }
 .sql-workbench-result-list[data-has-error] .tab:last-child { color: var(--cui-color-text-danger); }
@@ -132,12 +137,17 @@
 }
 .sql-workbench-grid thead { position: sticky; top: 0; background: var(--cui-color-background-secondary); }
 .sql-workbench-grid th:first-child { width: 3rem; }
+.sql-workbench-column-label {
+  display: block;
+  max-inline-size: min(16rem, 55vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .sql-workbench-null { color: var(--cui-color-text-muted); font-style: italic; }
 @media (max-width: 900px) {
   .wb-main.sql-workbench-page { padding: 12px; }
-  .sql-workbench-body { flex-wrap: wrap; }
-  .sql-workbench-center { flex-basis: 100%; }
-  .sql-workbench-catalog, .sql-workbench-history { flex: 1 1 45%; max-height: 14rem; }
+  .sql-workbench-body { flex-direction: column; }
+  .sql-workbench-catalog, .sql-workbench-history { flex: none; max-height: 14rem; }
   .sql-workbench-catalog .sql-workbench-object-list { max-height: 7rem; }
 }
 

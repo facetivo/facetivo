@@ -554,6 +554,14 @@ body {
   gap: 0.5rem;
 }
 
+.wb-main-list-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
+  margin-inline-start: auto;
+}
+
 /* An editor's header, carried into the band. It keeps its name — its own rules hang off it — and
    gives up the band it used to draw, because a page has one. */
 /* A page that has no editor above it still says what it is, in the same row and at the same weight
@@ -701,7 +709,7 @@ body {
 }
 
 .wb-main-head .icon-btn,
-.wb-main-head .menu-trigger {
+.wb-main-head .menu-trigger:not(.btn) {
   width: 1.75rem;
   height: 1.75rem;
   flex: none;
@@ -818,16 +826,6 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-.wb-pane-action {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 0.25rem;
-  margin-left: auto;
-}
-
-/* A list with nothing in it says so in one quiet line: the way to make the first thing is the bar
-   above, and saying it twice in a 320px column is saying it twice. */
 .wb-pane-empty {
   margin: 0;
   padding: 0.375rem 0.5rem;
@@ -882,27 +880,6 @@ body {
 
 .wb-pane-search input::placeholder {
   color: rgb(var(--text-tertiary));
-}
-
-/* A 24px square for an action taken on a whole list: new, in the section's own words. */
-.wb-pane-btn {
-  display: flex;
-  width: 1.5rem;
-  height: 1.5rem;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  border-radius: 0.375rem;
-  background: transparent;
-  color: rgb(var(--text-secondary));
-  cursor: pointer;
-  transition: background-color var(--theme-motion-fast, 150ms) ease;
-}
-
-.wb-pane-btn:hover {
-  background: rgb(var(--surface-nav-hover));
-  color: rgb(var(--text-primary));
 }
 
 /* The one field a list may have: a filter, inset like the rows it filters. */
@@ -1545,23 +1522,6 @@ body {
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* The list's "+" is sometimes a menu (a page is created in a format) and sometimes a button. The
-   square belongs to the bar, not to the control, so both sit in the same place at the same size. */
-.wb-pane-bar .menu-trigger {
-  width: 1.5rem;
-  height: 1.5rem;
-  flex: none;
-  padding: 0;
-  border-radius: 0.375rem;
-  color: rgb(var(--text-secondary));
-}
-
-.wb-pane-bar .menu-trigger:hover,
-.wb-pane-bar .menu-trigger[aria-expanded='true'] {
-  background: rgb(var(--surface-nav-hover));
-  color: rgb(var(--text-primary));
 }
 
 /* A row whose title did not fit shows the rest of it above the row: sideways it would cover the
@@ -6684,7 +6644,7 @@ body {
   }
 
   .wb-main-head .icon-btn,
-  .wb-main-head .menu-trigger,
+  .wb-main-head .menu-trigger:not(.btn),
   .wb-main-head .wb-pane-switch {
     width: 2rem;
     height: 2rem;
@@ -6967,7 +6927,6 @@ body {
 .connector-choice-check { position: absolute; top: 0.6rem; right: 0.6rem; display: grid; place-items: center; width: 1.1rem; height: 1.1rem; border-radius: 50%; color: rgb(var(--surface-primary)); background: rgb(var(--link)); }
 @media (max-width: 640px) { .automation-row { grid-template-columns: 1fr; } .automation-content { padding-bottom: 3rem; } .connector-channel-grid, .connector-type-grid { grid-template-columns: 1fr; } }
 .wb-pane-switch:focus-visible,
-.wb-pane-btn:focus-visible,
 .wb-call-head:focus-visible,
 .wb-steps-head:focus-visible,
 .wb-reasoning-head:focus-visible,
@@ -7391,50 +7350,24 @@ body {
   min-width: 12rem;
 }
 
-/* A picker is a button and a list under it: the list is drawn over the row rather than pushing the
-   grid down, because opening a filter must not move what is being filtered. */
-.wb-dashboard-picker {
-  position: relative;
-  display: inline-flex;
-  flex: 0 1 auto;
-}
-
 .wb-dashboard-picker-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem;
   cursor: pointer;
-  text-align: left;
+  text-align: start;
   min-width: 6rem;
 }
 
-/* Fixed, not absolute: a filter line scrolls sideways, and a scroller clips whatever leans out of
-   it. The page places this at the trigger's corner instead. */
-.wb-dashboard-picker-panel {
-  position: fixed;
-  z-index: 60;
-  display: flex;
-  flex-direction: column;
-  gap: 0.375rem;
-  /* Not `100%`: fixed positioning measures against the viewport, so a percentage here is the whole
-     window. The list is as wide as its values and no wider. */
-  min-width: 9rem;
-  max-height: 16rem;
-  overflow-y: auto;
-  padding: 0.375rem;
-  border: 1px solid rgb(var(--border-light));
-  border-radius: 0.625rem;
-  background: rgb(var(--surface-popover));
-  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+.wb-dashboard-picker-open span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* One value per line inside a list: the shared field row is for a wrap of chips, not for this. */
-.wb-dashboard-picker-panel .dashboard-field {
-  display: flex;
-  padding: 0.25rem 0.375rem;
-  border-radius: 0.375rem;
-  cursor: pointer;
-}
-
-.wb-dashboard-picker-panel .dashboard-field:hover {
-  background: rgb(var(--surface-secondary));
+.wb-dashboard-picker-open svg {
+  flex: none;
 }
 
 /* What a click drilled into, said out loud: a narrowed dashboard that does not say why is a dashboard
@@ -7967,8 +7900,13 @@ body {
   cursor: pointer;
 }
 
-.wb-explore-add:hover {
+.wb-explore-add:not(:disabled):hover {
   color: rgb(var(--text-primary));
+}
+
+.wb-explore-add:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* The editor sits under the row it belongs to, and its first control starts where that row's chips
@@ -8347,6 +8285,8 @@ body {
    inside it. Four bordered boxes in a row read as four things to fill in, not as one condition. */
 .wb-explore-condition-row {
   display: flex;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   align-items: center;
   gap: 0.125rem;
   align-self: flex-start;
@@ -8358,6 +8298,10 @@ body {
   border: 1px solid rgb(var(--border-medium));
   border-radius: 0.5rem;
   background: rgb(var(--surface-primary));
+}
+
+.wb-explore-condition-row .wb-explore-chip-drop {
+  flex: none;
 }
 
 /* The capsule's inner height, not a form field's: the parts are bare, so the row stays a chip. */
@@ -8644,8 +8588,7 @@ body {
   width: 4rem;
 }
 
-/* The condition is one line, always: what it says is the whole of it, and clicking it opens the box
-   that writes it. A row that grew controls would push every condition below it out of place. */
+/* Long conditions stay on one line, with room for the remove button. */
 .wb-explore-condition-summary {
   flex: 1 1 auto;
   min-width: 0;
@@ -8665,47 +8608,6 @@ body {
 .wb-explore-condition-row:hover .wb-explore-condition-summary {
   background: rgb(var(--surface-secondary));
   border-radius: 0.25rem;
-}
-
-/* The box hangs under the row, in the page's own layer: the column of conditions never reflows
-   around an open one. */
-.wb-explore-condition-box {
-  position: fixed;
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  gap: 0.625rem;
-  width: 16rem;
-  padding: 0.75rem;
-  border: 1px solid rgb(var(--border-light));
-  border-radius: var(--theme-control-radius);
-  background: rgb(var(--surface-popover));
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
-}
-
-.wb-explore-condition-box-span {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-}
-
-.wb-explore-condition-box-span input {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.wb-explore-condition-box-dash {
-  color: rgb(var(--text-tertiary));
-  padding: 0 0.125rem;
-}
-
-/* Delete on the left, where taking a thing away lives; the box itself needs no other way out. */
-.wb-explore-condition-box-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.375rem;
-  margin-top: 0.125rem;
 }
 
 /* Two buttons that answer the same question are the same size: `Cancel` and `Save` side by side at
@@ -10717,10 +10619,12 @@ body {
 
 .wb-dashboard-section-toggle {
   display: inline-flex;
+  flex: 0 1 auto;
+  min-inline-size: 0;
   align-items: center;
-  justify-content: center;
-  width: 1.5rem;
-  height: 1.5rem;
+  gap: 0.375rem;
+  min-height: 2rem;
+  padding-inline: 0.25rem;
   border: 0;
   border-radius: 0.375rem;
   background: transparent;
@@ -10729,6 +10633,7 @@ body {
 }
 
 .wb-dashboard-section-toggle svg {
+  flex: none;
   transition: transform 120ms ease;
 }
 
@@ -10737,6 +10642,10 @@ body {
 }
 
 .wb-dashboard-section-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: start;
   font-size: 1rem;
   font-weight: 600;
   line-height: 1.4;
@@ -10744,17 +10653,15 @@ body {
 }
 
 .wb-dashboard-section-count {
+  flex: none;
   color: rgb(var(--text-tertiary));
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
 }
 
-.wb-dashboard-section-head .wb-dashboard-card-act {
-  margin-left: 0;
-}
-
-.wb-dashboard-section-head .wb-dashboard-card-act:first-of-type {
-  margin-left: 0.25rem;
+.wb-dashboard-section-head .wb-dashboard-section-action {
+  flex: none;
+  color: rgb(var(--text-secondary));
 }
 
 .wb-dashboard-section .wb-dashboard-grid {
@@ -10763,6 +10670,13 @@ body {
 
 .wb-dashboard-section[data-collapsed] .wb-dashboard-section-head {
   padding-bottom: 0;
+}
+
+.wb-dashboard-section-empty {
+  margin: 0;
+  padding: 0.5rem 0.25rem;
+  color: rgb(var(--text-secondary));
+  font-size: 0.8125rem;
 }
 
 /* The card under the pointer stays above the cards that are making room for it. */

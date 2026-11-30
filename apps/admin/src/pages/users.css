@@ -1,0 +1,81 @@
+.users-toolbar .select-wrap {
+  min-width: 0;
+  width: 9rem;
+}
+
+.users-toolbar .select {
+  text-overflow: ellipsis;
+}
+
+.users-detail-feedback {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.users-table-state {
+  padding: 0.75rem;
+}
+
+.users-toolbar .select-wrap > .select {
+  width: 100%;
+}
+
+.table-users {
+  table-layout: fixed;
+  min-width: 65rem;
+}
+
+.table-users col:nth-child(1) { width: 14rem; }
+.table-users col:nth-child(2) { width: 9rem; }
+.table-users col:nth-child(4) { width: 7rem; }
+.table-users col:nth-child(5) { width: 7rem; }
+.table-users col:nth-child(6) { width: 8rem; }
+.table-users col:nth-child(7) { width: 8rem; }
+.table-users col:last-child { width: 3rem; }
+
+.table-users td:not(.table-state),
+.table-users .cell-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.table-users .users-actions-column {
+  position: sticky;
+  inset-inline-end: 0;
+  border-inline-start: 1px solid var(--cui-color-stroke-default);
+}
+
+.table-users th.users-actions-column {
+  background: var(--cui-color-background-muted);
+}
+
+.table-users td.users-actions-column {
+  padding-inline-start: 0.5rem;
+}
+
+.users-user-link {
+  min-width: 0;
+  color: inherit;
+}
+
+.users-user-link:hover .cell-name {
+  text-decoration: underline;
+}
+
+.users-user-link .cell-name {
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .users-toolbar .search-box {
+    flex-basis: 100%;
+  }
+
+  .users-toolbar .select-wrap {
+    width: auto;
+    flex: 1;
+  }
+}

@@ -160,7 +160,7 @@ export function Shell() {
 
   return <ShellContext.Provider value={value}>
     <div className="wb-app-frame">
-      <header className="wb-global-head">
+      <header className="wb-global-head" inert={phone && navigationOpen}>
         {phone ? <button ref={menuRef} type="button" className="wb-pane-switch" aria-label={t('workbench.layout.navigation')} aria-expanded={navigationOpen} aria-controls="wb-navigation"
           onClick={() => setNavigationOpen(!navigationOpen)}><MenuIcon size={18} /></button> : null}
         <Link className="wb-brand" to={spaceHref(rememberedSpace(user?.id))}>facetivo</Link>

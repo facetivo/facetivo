@@ -1,33 +1,40 @@
 import { useState } from 'react'
-import { Button, IconButton, Input, Select } from '@console/components/ui'
-import { ChevronDownIcon, PlusIcon } from '@console/components/icons'
+import { IconButton, Input, Menu } from '@console/components/ui'
+import { ChevronDownIcon, FunnelIcon, PlusIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { localizedText } from '@console/lib/text'
 import type { DatasetShape } from '@console/types'
 import './dataset-sql-fields.css'
 
-const filters = [
-  ['all', 'sql.allFields'],
-  ['dimension', 'datasets.dimension'],
-  ['aggregate', 'datasets.aggregatable'],
-  ['computed', 'sql.computedColumns'],
-  ['measure', 'datasets.tabMeasures'],
-] as const
+const fieldRoles = {
+  dimension: 'datasets.dimension',
+  filter: 'datasets.filterable',
+  aggregate: 'datasets.aggregatable',
+  temporal: 'datasets.temporal',
+  computed: 'sql.computedColumns',
+  measure: 'datasets.tabMeasures',
+} as const
 
-type Filter = (typeof filters)[number][0]
+type FieldRole = keyof typeof fieldRoles
+type Filter = 'all' | FieldRole
+const filters: Filter[] = ['all', ...Object.keys(fieldRoles) as FieldRole[]]
 
 export function DatasetSQLFields({ dataset, insertName }: { dataset: DatasetShape; insertName: (name: string) => void }) {
   const { t, locale } = useI18n()
   const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
   const [expanded, setExpanded] = useState('')
+  const roleLabel = (role: Filter) => t(role === 'all' ? 'sql.allFields' : fieldRoles[role])
+  const filterLabel = `${t('sql.fieldKind')} · ${roleLabel(filter)}`
   const fields = [
     ...dataset.columns.map((column) => ({
       ...column,
       key: `column:${column.name}`,
       roles: [
         ...(column.show ? ['dimension' as const] : []),
+        ...(column.filter ? ['filter' as const] : []),
         ...(column.aggregate ? ['aggregate' as const] : []),
+        ...(column.time ? ['temporal' as const] : []),
         ...(column.expression ? ['computed' as const] : []),
       ],
     })),
@@ -46,34 +53,35 @@ export function DatasetSQLFields({ dataset, insertName }: { dataset: DatasetShap
   return <section className="dataset-sql-fields" aria-label={t('sql.datasetFields', { name: dataset.name })}>
     <header>
       <h3 title={dataset.name}>{dataset.name}</h3>
-      <Button size="sm" onClick={() => insertName(dataset.slug)}>{t('sql.insertReference')}</Button>
+      <IconButton type="button" label={t('sql.insertReference')} onClick={() => insertName(dataset.slug)}><PlusIcon size={15} /></IconButton>
     </header>
     <div className="dataset-sql-field-filters">
       <Input aria-label={t('datasets.content.searchFields')} placeholder={t('datasets.content.searchFields')}
         value={search} onChange={(event) => setSearch(event.target.value)} />
-      <Select aria-label={t('sql.fieldKind')} value={filter} onChange={(event) => setFilter(event.target.value as Filter)}>
-        {filters.map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
-      </Select>
+      <Menu label={t('sql.fieldKind')} panelWidth={176}
+        trigger={<IconButton label={filterLabel} aria-label={filterLabel} data-filter-active={filter !== 'all' || undefined}>
+          <FunnelIcon size={15} />
+        </IconButton>}
+        items={filters.map((value) => ({ label: roleLabel(value), checked: filter === value, onSelect: () => setFilter(value) }))} />
     </div>
     <ul>
       {matching.map((field) => {
         const isOpen = expanded === field.key
-        const roles = filters.filter(([value]) => field.roles.some((role) => role === value)).map(([, label]) => t(label))
         return <li key={field.key}>
           <div className="dataset-sql-field-row">
             <button type="button" className="btn btn-ghost btn-sm" aria-expanded={isOpen} title={field.name}
               onClick={() => setExpanded(isOpen ? '' : field.key)}>
               <ChevronDownIcon size={12} />
-              <span>{field.label}</span>
-              {roles.length ? <small title={roles.join(' · ')}>{roles.join(' · ')}</small> : null}
+              <span className="dataset-sql-field-label" title={field.label}>{field.label}</span>
             </button>
             <IconButton type="button" label={t('sql.insertField', { name: field.name })} onClick={() => insertName(field.name)}>
               <PlusIcon size={13} />
             </IconButton>
           </div>
           {isOpen ? <div className="dataset-sql-field-detail">
+            {field.label !== field.name ? <p className="dataset-sql-field-detail-label">{field.label}</p> : null}
             <p><code>{field.name}</code>{field.type ? <span className="muted"> · {field.type}</span> : null}</p>
-            {roles.length ? <p className="muted">{roles.join(' · ')}</p> : null}
+            {field.roles.length ? <p className="muted">{field.roles.map(roleLabel).join(' · ')}</p> : null}
             {field.description ? <p>{field.description}</p> : null}
             {field.expression ? <pre aria-label={t('datasets.measureExpression')}>{field.expression}</pre> : null}
           </div> : null}

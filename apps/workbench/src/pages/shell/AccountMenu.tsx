@@ -63,7 +63,7 @@ function Preferences({ onClose }: { onClose: () => void }) {
   const close = () => { if (!saving) { if (dirty) setConfirming(true); else onClose() } }
   return <><Modal open busy={saving} onClose={close}
     title={t('account.preferences')} size="md"
-    footer={<><Button disabled={saving} onClick={close}>{t('common.close')}</Button><Button loading={saving} disabled={!dirty || !name.trim()} variant="primary" onClick={() => void save()}>{t('common.save')}</Button></>}>
+    footer={<Button loading={saving} disabled={!dirty || !name.trim()} variant="primary" onClick={() => void save()}>{t('common.save')}</Button>}>
     <div className="dialog-stack">
       <Field label={t('account.name')}><Input value={name} disabled={saving} onChange={(event) => { setName(event.target.value); setSaved(false) }} /></Field>
       <Field label={t('layout.language')}><Select value={locale} onChange={(event) => { const next = event.target.value; if (next === 'en' || next === 'zh') setLocale(next) }}>

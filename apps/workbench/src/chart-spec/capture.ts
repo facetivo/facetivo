@@ -22,6 +22,7 @@ export const BOARD_HIDDEN = [
   '.wb-dashboard-filter-row-drop',
   '.wb-dashboard-filter-drop',
   '.wb-dashboard-layout-tools',
+  '.wb-dashboard-section-action',
   '.wb-dashboard-undo',
   '.wb-dashboard-inline-status',
   '.wb-dashboard-section-head .wb-dashboard-card-act',

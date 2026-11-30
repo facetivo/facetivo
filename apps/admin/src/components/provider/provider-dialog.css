@@ -1,0 +1,45 @@
+.provider-model-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.provider-model-toolbar > .input {
+  min-width: 0;
+  flex: 1 1 12rem;
+}
+
+.provider-model-toolbar > .btn {
+  flex: none;
+}
+
+.model-card .model-field > .chip-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.model-card .model-field > .field-hint {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .provider-model-toolbar > .input {
+    flex-basis: 100%;
+  }
+
+  .model-card .model-card-head {
+    flex-wrap: wrap;
+  }
+
+  .model-card .model-card-id {
+    flex: 1 0 100%;
+  }
+}
+.provider-dialog-fields {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}

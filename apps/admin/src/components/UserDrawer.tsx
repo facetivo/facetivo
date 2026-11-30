@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { SyntheticEvent } from 'react'
 import { useI18n } from '@console/i18n'
 import { ApiError } from '@console/lib/api'
@@ -15,7 +15,6 @@ import type {
 } from '@console/types'
 
 interface UserDrawerProps {
-  open: boolean
   mode: 'create' | 'edit'
   user?: User
   roles: RoleInfo[]
@@ -31,9 +30,8 @@ const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const handlePattern = /^[a-z0-9][a-z0-9._-]{2,31}$/
 
 export function UserDrawer({
-  open,
   mode,
-  user,
+  user: currentUser,
   roles,
   actorRole,
   actorId,
@@ -48,33 +46,18 @@ export function UserDrawer({
   // asking the operator to guess.
   const { config } = useAuth()
   const standalone = config?.mode === 'standalone'
-  const [name, setName] = useState('')
-  const [username, setUsername] = useState('')
-  const [email, setEmail] = useState('')
-  const [subject, setSubject] = useState('')
+  const [user] = useState(currentUser)
+  const [name, setName] = useState(user?.name ?? '')
+  const [username, setUsername] = useState(user?.username ?? '')
+  const [email, setEmail] = useState(user?.email ?? '')
+  const [subject, setSubject] = useState(user?.subject ?? '')
   const [password, setPassword] = useState('')
-  const [role, setRole] = useState<RoleKey>('member')
-  const [status, setStatus] = useState<UserStatus>('active')
+  const [pickedRole, setRole] = useState<RoleKey | undefined>(user?.role)
+  const role = pickedRole ?? roles.find((item) => item.isDefault)?.key ?? 'member'
+  const [status, setStatus] = useState<UserStatus>(user?.status ?? 'active')
   const [fields, setFields] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-
-  useEffect(() => {
-    if (!open) return
-    // A new account starts on whichever role is marked default, so the form and
-    // the server agree on what "no choice" means.
-    const fallback = roles.find((item) => item.isDefault)?.key ?? 'member'
-    setName(user?.name ?? '')
-    setUsername(user?.username ?? '')
-    setEmail(user?.email ?? '')
-    setSubject(user?.subject ?? '')
-    setPassword('')
-    setRole(user?.role ?? fallback)
-    setStatus(user?.status ?? 'active')
-    setFields({})
-    setError(null)
-    setSaving(false)
-  }, [open, user, roles])
 
   const canGrantOwner = actorRole === 'owner'
   const isSelf = mode === 'edit' && user?.id === actorId
@@ -141,7 +124,8 @@ export function UserDrawer({
 
   return (
     <Drawer
-      open={open}
+      open
+      busy={saving}
       onClose={onClose}
       title={mode === 'create' ? t('drawer.newTitle') : t('drawer.editTitle')}
       description={

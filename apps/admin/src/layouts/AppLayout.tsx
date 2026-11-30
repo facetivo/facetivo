@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { matchPath, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { cn, Avatar, IconButton, Menu } from '@console/components/ui'
@@ -16,6 +16,7 @@ import {
   PulseIcon,
   ProviderIcon,
   BrandMark,
+  CloseIcon,
   DatabaseIcon,
   SunIcon,
   UsersIcon,
@@ -27,6 +28,8 @@ import { catalogs, locales } from '@console/i18n/locales'
 import { useTheme } from '../lib/theme'
 import { adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
+import { useToast } from '@console/state/toast'
+import { authDestination } from '../lib/auth-navigation'
 
 // Grouped by domain, matching the permission prefixes: what the console shows and
 // what the API authorizes use the same words.
@@ -75,11 +78,13 @@ const navigation: { label: MessageKey | null; items: NavEntry[] }[] = [
 const navItems = navigation.flatMap((group) => group.items)
 
 const STORAGE_KEY = 'facetivo.sidebar-collapsed'
+const MOBILE_NAV = '(max-width: 900px)'
 
 export function AppLayout() {
   const { user, logout, config, can } = useAuth()
   const { theme, toggle } = useTheme()
-  const { t, locale, setLocale } = useI18n()
+  const { t, locale, setLocale, errorText } = useI18n()
+  const { push } = useToast()
   const location = useLocation()
   const navigate = useNavigate()
   const health = useQuery({ queryKey: ['health'], queryFn: api.health, staleTime: 60_000 })
@@ -89,7 +94,14 @@ export function AppLayout() {
     const stored = localStorage.getItem(STORAGE_KEY)
     return stored === null ? true : stored === 'true'
   })
-  const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [mobile, setMobile] = useState(() => window.matchMedia(MOBILE_NAV).matches)
+  const [navigationOpen, setNavigationOpen] = useState(false)
+  const [signingOut, setSigningOut] = useState(false)
+  const navRef = useRef<HTMLElement>(null)
+  const navTrigger = useRef<HTMLButtonElement>(null)
+  const navClose = useRef<HTMLButtonElement>(null)
+  const mobileNavOpen = mobile && navigationOpen
+  const desktopCollapsed = !mobile && collapsed
 
   const toggleSidebar = useCallback(() => {
     setCollapsed((value) => {
@@ -99,7 +111,18 @@ export function AppLayout() {
   }, [])
 
   useEffect(() => {
+    const media = window.matchMedia(MOBILE_NAV)
+    const resized = () => {
+      setMobile(media.matches)
+      if (!media.matches) setNavigationOpen(false)
+    }
+    media.addEventListener('change', resized)
+    return () => media.removeEventListener('change', resized)
+  }, [])
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || mobile) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'b') {
         event.preventDefault()
         toggleSidebar()
@@ -107,11 +130,37 @@ export function AppLayout() {
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [toggleSidebar])
+  }, [mobile, toggleSidebar])
 
   useEffect(() => {
-    setMobileNavOpen(false)
+    setNavigationOpen(false)
   }, [location.pathname])
+
+  useEffect(() => {
+    if (!mobileNavOpen) return
+    const nav = navRef.current
+    const trigger = navTrigger.current
+    navClose.current?.focus()
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !nav?.contains(document.activeElement)) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setNavigationOpen(false)
+      } else if (event.key === 'Tab') {
+        const controls = nav.querySelectorAll<HTMLElement>('button:not([hidden]):not(:disabled), a[href]')
+        const boundary = event.shiftKey ? controls[0] : controls[controls.length - 1]
+        if (document.activeElement === boundary) {
+          event.preventDefault()
+          ;(event.shiftKey ? controls[controls.length - 1] : controls[0])?.focus()
+        }
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      if (trigger?.getClientRects().length) trigger.focus()
+    }
+  }, [mobileNavOpen])
 
   if (!user) return null
 
@@ -123,15 +172,29 @@ export function AppLayout() {
   const title = t(matchPath('/datasources/:dataSourceId/sql', location.pathname) ? 'sql.adminTitle' : active?.key ?? 'nav.overview')
   const nextLocale = locales[(locales.indexOf(locale) + 1) % locales.length]
 
-  const signOut = () => {
-    logout()
-    navigate('/login', { replace: true })
+  const signOut = async () => {
+    if (signingOut) return
+    setSigningOut(true)
+    try {
+      await logout()
+      if (config?.mode === 'standalone' || !config?.logoutUrl) navigate('/login', { replace: true })
+    } catch (error) {
+      push('error', t('common.failed'), errorText(error))
+    } finally {
+      setSigningOut(false)
+    }
   }
 
   return (
     <div className="app-shell">
       <aside
-        className={cn('sidebar', collapsed && 'sidebar-collapsed', mobileNavOpen && 'sidebar-open')}
+        id="admin-navigation"
+        ref={navRef}
+        className={cn('sidebar', desktopCollapsed && 'sidebar-collapsed', mobileNavOpen && 'sidebar-open')}
+        role={mobileNavOpen ? 'dialog' : undefined}
+        aria-modal={mobileNavOpen || undefined}
+        aria-hidden={mobile && !mobileNavOpen || undefined}
+        inert={mobile && !mobileNavOpen}
         aria-label={t('app.panel')}
       >
         <div className="brand">
@@ -141,9 +204,11 @@ export function AppLayout() {
           <span className="brand-text">
             <span className="brand-name">Facetivo</span>
           </span>
+          {mobile ? <IconButton ref={navClose} type="button" className="sidebar-mobile-close" label={t('common.close')}
+            onClick={() => setNavigationOpen(false)}><CloseIcon size={16} /></IconButton> : null}
         </div>
 
-        <nav className="nav" aria-label={t('nav.overview')}>
+        <nav className="nav" aria-label={t('app.primaryNav')}>
           {groups.map((group) => (
             <div className="nav-group" key={group.label ?? 'root'}>
               {group.label ? <span className="nav-group-label">{t(group.label)}</span> : null}
@@ -154,10 +219,12 @@ export function AppLayout() {
                     key={item.to}
                     to={item.to}
                     className={cn('nav-item', isActive && 'nav-item-active')}
-                    title={collapsed ? t(item.key) : undefined}
+                    aria-label={desktopCollapsed ? t(item.key) : undefined}
+                    title={desktopCollapsed ? t(item.key) : undefined}
+                    onClick={() => setNavigationOpen(false)}
                   >
                     <span className="nav-icon">{item.icon}</span>
-                    {collapsed ? null : <span className="nav-label">{t(item.key)}</span>}
+                    {desktopCollapsed ? null : <span className="nav-label">{t(item.key)}</span>}
                   </NavLink>
                 )
               })}
@@ -165,7 +232,7 @@ export function AppLayout() {
           ))}
         </nav>
 
-        <button
+        {!mobile ? <button
           type="button"
           className="sidebar-collapse"
           onClick={toggleSidebar}
@@ -173,25 +240,30 @@ export function AppLayout() {
           title={collapsed ? t('layout.expandSidebarHint') : t('layout.collapseSidebarHint')}
         >
           {collapsed ? <ArrowRightIcon size={15} /> : <ArrowLeftIcon size={15} />}
-        </button>
+        </button> : null}
       </aside>
 
       {mobileNavOpen ? (
         <button
           type="button"
           className="sidebar-scrim"
-          aria-label={t('app.toggleNav')}
-          onClick={() => setMobileNavOpen(false)}
+          tabIndex={-1}
+          aria-hidden="true"
+          onClick={() => setNavigationOpen(false)}
         />
       ) : null}
 
-      <div className="main">
+      <div className="main" inert={mobileNavOpen}>
         <header className="topbar">
           <div className="topbar-left">
             <button
+              ref={navTrigger}
+              type="button"
               className="mobile-nav-toggle"
               aria-label={t('app.toggleNav')}
-              onClick={() => setMobileNavOpen((value) => !value)}
+              aria-expanded={mobileNavOpen}
+              aria-controls="admin-navigation"
+              onClick={() => setNavigationOpen(true)}
             >
               <span />
               <span />
@@ -236,14 +308,15 @@ export function AppLayout() {
                       {
                         label: t('layout.changePassword'),
                         icon: <KeyIcon size={14} />,
-                        onSelect: () => navigate('/password'),
+                        onSelect: () => navigate(authDestination('/password', location)),
                       },
                     ]
                   : []),
                 {
                   label: t('layout.signOut'),
                   icon: <LogOutIcon size={14} />,
-                  onSelect: signOut,
+                  disabled: signingOut,
+                  onSelect: () => { void signOut() },
                 },
               ]}
             />

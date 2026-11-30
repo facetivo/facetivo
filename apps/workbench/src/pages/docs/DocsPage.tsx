@@ -7,9 +7,9 @@ import type { DocumentFormat, DocumentNode } from '@console/types'
 import { useAuth } from '@console/state/auth'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
-import { Button } from '@console/components/ui'
+import { Button, Menu } from '@console/components/ui'
 import { CodeIcon, NotePenIcon, PlusIcon } from '@console/components/icons'
-import DocumentsPanel from '../../components/documents/DocumentsPanel'
+import DocumentsPanel, { documentCreateItems } from '../../components/documents/DocumentsPanel'
 import DocumentEditor from '../../components/documents/DocumentEditor'
 import { nextPage, useLoaded } from '../../paging'
 import { spaceHref, spaceKeyOf, useSpace } from '../../state/space'
@@ -135,13 +135,17 @@ export function DocsPage() {
       onOpenChange={setOpen}
       headSlot={head}
       head={id ? null : <h1 className="wb-page-title">{t('docs.title')}</h1>}
+      listAction={<>
+        {documentsQuery.isError ? <Button size="sm" onClick={() => void documentsQuery.refetch()}>{t('docs.reload')}</Button> : null}
+        <Menu label={t('docs.new')} panelWidth={180} items={documentCreateItems(t, creating, (format) => void createDocument(null, format))}
+          trigger={<Button variant="primary" size="sm" loading={creating} icon={<PlusIcon size={14} />}>{t('docs.new')}</Button>} />
+      </>}
       panel={
         <DocumentsPanel
           items={items}
           total={total}
           loading={documentsQuery.isPending}
           error={documentsQuery.isError ? errorText(documentsQuery.error) : undefined}
-          onRetry={() => void documentsQuery.refetch()}
           creating={creating}
           fetching={documentsQuery.isFetchingNextPage}
           hasMore={Boolean(documentsQuery.hasNextPage)}
@@ -165,13 +169,9 @@ export function DocsPage() {
       {id ? (
         <DocumentEditor key={id} id={id} headSlot={head.node} onSaved={() => undefined} />
       ) : (
-        <ResourceLanding title={t('docs.recentLoaded')} action={
-          <Button variant="primary" loading={creating} icon={<PlusIcon size={14} />} onClick={() => void createDocument(null, 'markdown')}>
-            {t('docs.new')}
-          </Button>
-        }>
+        <ResourceLanding title={t('docs.recentLoaded')}>
           {documentsQuery.isPending ? <p role="status">{t('docs.loading')}</p> : null}
-          {documentsQuery.isError ? <p role="alert">{errorText(documentsQuery.error)} <Button onClick={() => void documentsQuery.refetch()}>{t('docs.reload')}</Button></p> : null}
+          {documentsQuery.isError ? <p role="alert">{errorText(documentsQuery.error)}</p> : null}
           {!documentsQuery.isPending && !documentsQuery.isError && !recent.length ? <p>{t('docs.empty')}</p> : null}
           <ul className="wb-document-recent">
             {recent.map((node) => <li key={node.id}>

@@ -180,7 +180,7 @@
   background: rgb(var(--surface-secondary));
 }
 
-.wb-resource-landing-head > div:not(.wb-resource-landing-action) {
+.wb-resource-landing-head > div {
   flex: 1;
   min-width: 0;
 }
@@ -199,10 +199,6 @@
   font-size: 0.875rem;
   max-width: 38rem;
   line-height: 1.6;
-}
-
-.wb-resource-landing-action {
-  flex: none;
 }
 
 .wb-resource-landing-body {
@@ -278,11 +274,6 @@
   .wb-resource-landing-head {
     flex-wrap: wrap;
     gap: 0.75rem;
-  }
-
-  .wb-resource-landing-action {
-    width: 100%;
-    padding-left: 3.375rem;
   }
 
   .wb-page-host .wb-settings {

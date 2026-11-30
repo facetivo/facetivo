@@ -58,11 +58,16 @@ it('keeps the list width preference while hiding desktop resize controls on phon
 
 it('keeps the current editor mounted while visiting its list on narrow screens', () => {
   display.phone = true
-  render(wrap(<WorkPane label="Documents" listHref="/s/me/doc" detailSelected open onOpenChange={vi.fn()} panel={<p>Document list</p>} head={<h1>Page title</h1>}><input aria-label="Draft" defaultValue="Unsaved draft" /></WorkPane>))
+  render(wrap(<WorkPane label="Documents" listHref="/s/me/doc" detailSelected open onOpenChange={vi.fn()} panel={<p>Document list</p>} head={<h1>Page title</h1>}
+    listAction={<button>New page</button>} action={<button>Save page</button>}><input aria-label="Draft" defaultValue="Unsaved draft" /></WorkPane>))
   const editor = screen.getByRole('textbox', { name: 'Draft' })
+  expect(screen.queryByRole('button', { name: 'New page' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Save page' })).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: 'Back to Documents' }))
   expect(editor.closest('.wb-view')).toHaveAttribute('inert')
   expect(screen.getByRole('heading', { name: 'Documents' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'New page' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Save page' })).toBeNull()
   expect(editor).toHaveValue('Unsaved draft')
   fireEvent.click(screen.getByRole('button', { name: 'Back to content' }))
   expect(screen.getByRole('textbox', { name: 'Draft' })).toBe(editor)
@@ -113,8 +118,8 @@ it('uses the same keyboard separator contract for a right-hand panel', () => {
   expect(handle).toHaveAttribute('aria-valuenow', '280')
 })
 
-it('presents a compact actionable resource introduction without another page header', () => {
-  render(wrap(<ResourceLanding title="Recent documents" description="In this space" action={<button>Create</button>}><button>Existing document</button></ResourceLanding>))
+it('presents a compact resource introduction without another page header', () => {
+  render(wrap(<ResourceLanding title="Recent documents" description="In this space"><button>Existing document</button></ResourceLanding>))
   expect(screen.getByRole('heading', { name: 'Recent documents', level: 2 })).toBeVisible()
   expect(screen.getByRole('button', { name: 'Existing document' })).toBeVisible()
   expect(document.querySelector('.wb-main-head')).toBeNull()

@@ -1091,16 +1091,44 @@ export function Tabs<T extends string>({
   items: { value: T; label: string }[]
   label: string
 }) {
+  const activeIndex = Math.max(0, items.findIndex((item) => item.value === value))
+  const move = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    let next: number
+    switch (event.key) {
+      case 'ArrowLeft':
+        next = (index - 1 + items.length) % items.length
+        break
+      case 'ArrowRight':
+        next = (index + 1) % items.length
+        break
+      case 'Home':
+        next = 0
+        break
+      case 'End':
+        next = items.length - 1
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+    const buttons = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+    buttons?.[next]?.focus()
+    if (items[next].value !== value) onChange(items[next].value)
+  }
   return (
     <div className="tabs" role="tablist" aria-label={label}>
-      {items.map((item) => (
+      {items.map((item, index) => (
         <button
           key={item.value}
           type="button"
           role="tab"
           aria-selected={value === item.value}
+          tabIndex={index === activeIndex ? 0 : -1}
           className={cn('tab', value === item.value && 'tab-active')}
-          onClick={() => onChange(item.value)}
+          onClick={() => {
+            if (value !== item.value) onChange(item.value)
+          }}
+          onKeyDown={(event) => move(event, index)}
         >
           {item.label}
         </button>

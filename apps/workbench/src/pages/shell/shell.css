@@ -148,6 +148,17 @@ body:has(.wb-app-frame) ::selection {
   transition: none;
 }
 
+.wb-main[data-directory-index] .wb-pane {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: rgb(var(--surface-primary));
+}
+
+.wb-main[data-directory-index] .wb-pane-inner {
+  width: 100%;
+}
+
 .wb-doc-preview-wrap[data-solo] {
   position: absolute;
   inset: 0;

@@ -1,29 +1,27 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
-  Card,
-  Combobox,
   EmptyState,
-  Field,
   IconButton,
   Modal,
   Pagination,
-  Select,
   Spinner,
 } from '@console/components/ui'
 import { PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import { ApiError, adminApi as api } from '@console/lib/api'
+import { adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
-import type { Provider, TitleModel } from '@console/types'
+import type { Provider } from '@console/types'
 import { ProviderDialog } from '../components/provider/ProviderDialog'
+import { TitleModelSettings } from '../components/provider/TitleModelSettings'
+import '../components/resource-list.css'
 
 const PAGE_SIZE = 20
 
 export function ProvidersPage() {
-  const { t, errorText, fieldText } = useI18n()
+  const { t, errorText } = useI18n()
   const { can } = useAuth()
   const { push } = useToast()
   const queryClient = useQueryClient()
@@ -34,14 +32,6 @@ export function ProvidersPage() {
   const [creating, setCreating] = useState(false)
   const [editTarget, setEditTarget] = useState<Provider | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Provider | null>(null)
-
-  const [titleProvider, setTitleProvider] = useState('')
-  const [titleModelId, setTitleModelId] = useState('')
-  const [titleVersion, setTitleVersion] = useState(0)
-  const [titleFields, setTitleFields] = useState<Record<string, string>>({})
-  const [titleError, setTitleError] = useState('')
-  const [titleSaved, setTitleSaved] = useState(false)
-  const titleLoaded = useRef(false)
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -57,14 +47,6 @@ export function ProvidersPage() {
     placeholderData: keepPreviousData,
   })
 
-  // The conversation-title picker names a provider, so it needs every one of them rather than the
-  // page the table is on. Its own key: the same rows read for a different question.
-  const allQuery = useQuery({
-    queryKey: ['providers', 'all'],
-    queryFn: () => api.listProviders({ pageSize: 100 }),
-    staleTime: 60_000,
-  })
-
   const deleteMutation = useMutation({
     mutationFn: (target: Provider) => api.deleteProvider(target.id, target.version),
     onSuccess: (_data, target) => {
@@ -77,49 +59,6 @@ export function ProvidersPage() {
 
   const providers = listQuery.data?.items ?? []
   const total = listQuery.data?.total ?? 0
-  const everyProvider = allQuery.data?.items ?? []
-
-  const titleQuery = useQuery({ queryKey: ['title-model'], queryFn: api.titleModel })
-
-  // Loaded once: a background refetch must not overwrite a pick that has not
-  // been saved yet.
-  useEffect(() => {
-    const saved = titleQuery.data?.model
-    if (!saved || titleLoaded.current) return
-    titleLoaded.current = true
-    setTitleProvider(saved.providerId)
-    setTitleModelId(saved.modelId)
-    setTitleVersion(saved.version)
-  }, [titleQuery.data])
-
-  const titleMutation = useMutation({
-    mutationFn: (payload: TitleModel) => api.saveTitleModel(payload),
-    onSuccess: (data) => {
-      setTitleProvider(data.model.providerId)
-      setTitleModelId(data.model.modelId)
-      setTitleVersion(data.model.version)
-      setTitleFields({})
-      setTitleError('')
-      setTitleSaved(true)
-      queryClient.invalidateQueries({ queryKey: ['title-model'] })
-    },
-    onError: (err) => {
-      setTitleSaved(false)
-      setTitleError(err instanceof ApiError ? errorText(err) : t('admin.titleModel.saveFailed'))
-      setTitleFields(fieldText(err))
-    },
-  })
-
-  const titleModels = everyProvider.find((provider) => provider.id === titleProvider)?.models ?? []
-
-  const saveTitle = () => {
-    setTitleSaved(false)
-    titleMutation.mutate({
-      providerId: titleProvider,
-      modelId: titleProvider ? titleModelId : '',
-      version: titleVersion,
-    })
-  }
 
   const closeDialog = () => {
     setCreating(false)
@@ -128,87 +67,7 @@ export function ProvidersPage() {
 
   return (
     <>
-      <Card className="panel">
-        <div className="form-stack">
-          <div className="panel-header">
-            <div>
-              <h2 className="panel-title">{t('admin.titleModel.title')}</h2>
-              <p className="panel-subtitle">{t('admin.titleModel.description')}</p>
-            </div>
-          </div>
-
-          <div className="form-row">
-            <Field
-              label={t('admin.titleModel.selectProvider')}
-              htmlFor="title-provider"
-              error={titleFields.providerId}
-            >
-              <Select
-                id="title-provider"
-                value={titleProvider}
-                disabled={titleQuery.isPending || !can('platform:settings:update')}
-                onChange={(event) => {
-                  setTitleProvider(event.target.value)
-                  setTitleModelId('')
-                  setTitleSaved(false)
-                }}
-              >
-                <option value="">{t('admin.titleModel.none')}</option>
-                {everyProvider.map((provider) => (
-                  <option key={provider.id} value={provider.id}>
-                    {provider.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-
-            <Field
-              label={t('admin.titleModel.selectModel')}
-              htmlFor="title-model"
-              error={titleFields.modelId}
-            >
-              <Combobox
-                id="title-model"
-                value={titleModelId}
-                disabled={
-                  !titleProvider || titleQuery.isPending || !can('platform:settings:update')
-                }
-                onChange={(next) => {
-                  setTitleModelId(next)
-                  setTitleSaved(false)
-                }}
-                options={[
-                  { value: '', label: '—' },
-                  ...titleModels.map((model) => ({
-                    value: model.id,
-                    label: model.displayName || model.id,
-                    keywords: model.id,
-                  })),
-                ]}
-              />
-            </Field>
-          </div>
-
-          {titleError ? (
-            <p className="field-error" role="alert">
-              {titleError}
-            </p>
-          ) : null}
-
-          <div className="panel-actions">
-            <span className="muted">{titleSaved ? t('admin.titleModel.saved') : ''}</span>
-            <Button
-              variant="primary"
-              size="sm"
-              loading={titleMutation.isPending}
-              disabled={!can('platform:settings:update') || titleQuery.isPending}
-              onClick={saveTitle}
-            >
-              {t('admin.titleModel.save')}
-            </Button>
-          </div>
-        </div>
-      </Card>
+      <TitleModelSettings />
 
       <div className="section">
         <div className="toolbar">
@@ -240,6 +99,10 @@ export function ProvidersPage() {
           <div className="panel-loading">
             <Spinner />
           </div>
+        ) : listQuery.isError ? (
+          <p className="field-error" role="alert">
+            {errorText(listQuery.error)} <Button size="sm" onClick={() => void listQuery.refetch()}>{t('common.retry')}</Button>
+          </p>
         ) : providers.length === 0 ? (
           <EmptyState
             title={debounced ? t('providers.emptyFilteredTitle') : t('providers.emptyTitle')}
@@ -248,19 +111,12 @@ export function ProvidersPage() {
                 ? t('providers.emptyFilteredDescription')
                 : t('providers.emptyDescription')
             }
-            action={
-              debounced || !can('ai:providers:create') ? undefined : (
-                <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
-                  {t('providers.new')}
-                </Button>
-              )
-            }
           />
         ) : (
-          <div className="access-list">
+          <div className="access-list admin-resource-list">
             {providers.map((provider) => (
               <div
-                className="access-row access-row-clickable"
+                className="access-row access-row-clickable admin-resource-row"
                 key={provider.id}
               >
                 <button
@@ -272,22 +128,20 @@ export function ProvidersPage() {
                     setEditTarget(provider)
                   }}
                 >
-                  <span className="access-row-name">
-                    {provider.name}
-                    <span className="access-chip">{provider.slug}</span>
-                    {provider.enabled ? null : (
-                      <span className="access-chip">{t('providers.disabled')}</span>
-                    )}
+                  <span className="admin-resource-identity">
+                    <span className="access-row-name admin-resource-name" title={provider.name}>{provider.name}</span>
+                    {provider.slug !== provider.name ? <code className="admin-resource-slug" title={provider.slug}>{provider.slug}</code> : null}
                   </span>
-                  <span className="access-row-meta">
+                  {!provider.enabled ? <span className="access-chip">{t('providers.disabled')}</span> : null}
+                  <span className="access-row-meta admin-resource-kind">
+                    {t('providers.modelsCount', { count: provider.models.length })}
+                  </span>
+                  <span className="access-row-meta admin-resource-endpoint" title={provider.kind === 'bedrock' ? provider.region : provider.baseUrl}>
                     {provider.kind === 'bedrock'
                       ? provider.region
                       : provider.baseUrl}
                   </span>
                 </button>
-                <span className="access-row-meta">
-                  {t('providers.modelsCount', { count: provider.models.length })}
-                </span>
                 {can('ai:providers:delete') ? (
                   <IconButton
                     label={`${t('common.delete')} ${provider.name}`}
@@ -308,8 +162,7 @@ export function ProvidersPage() {
         ) : null}
       </div>
 
-      <ProviderDialog
-        open={creating || Boolean(editTarget)}
+      {creating || editTarget ? <ProviderDialog
         provider={editTarget}
         onClose={closeDialog}
         onSaved={() => {
@@ -320,7 +173,7 @@ export function ProvidersPage() {
           closeDialog()
           setDeleteTarget(target)
         }}
-      />
+      /> : null}
 
       <Modal
         open={Boolean(deleteTarget)}

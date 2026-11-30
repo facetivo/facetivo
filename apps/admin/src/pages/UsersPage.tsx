@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { UserDrawer } from '../components/UserDrawer'
 import {
   Avatar,
@@ -12,6 +12,7 @@ import {
   Modal,
   Pagination,
   Select,
+  Spinner,
   StatusBadge,
   TableSkeleton,
   cn,
@@ -23,15 +24,17 @@ import { ApiError, adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import type { CreateUserPayload, UpdateUserPayload, User } from '@console/types'
+import './users.css'
 
 const PAGE_SIZE = 20
 
 export function UsersPage() {
   const { user: actor, applyUser, can, config } = useAuth()
   const { push } = useToast()
-  const { t, date, relative, errorText } = useI18n()
+  const { t, date, relative, errorText, locale } = useI18n()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  const location = useLocation()
   const [searchParams] = useSearchParams()
   const routeUserId = useParams().userId
   // A password can only be handed out where a password is how people get in.
@@ -45,8 +48,7 @@ export function UsersPage() {
   const [sort, setSort] = useState<string>('created_at')
   const [order, setOrder] = useState<'asc' | 'desc'>('desc')
 
-  const [creating, setCreating] = useState(searchParams.get('new') === '1')
-  const [editing, setEditing] = useState<User | null>(null)
+  const creating = !routeUserId && searchParams.get('new') === '1'
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null)
   const [resetTarget, setResetTarget] = useState<User | null>(null)
   const [newPassword, setNewPassword] = useState('')
@@ -58,10 +60,6 @@ export function UsersPage() {
     }, 280)
     return () => window.clearTimeout(timer)
   }, [search])
-
-  useEffect(() => {
-    if (searchParams.get('new') === '1') setCreating(true)
-  }, [searchParams])
 
   const usersQuery = useQuery({
     queryKey: ['users', { debouncedSearch, roleFilter, statusFilter, page, sort, order }],
@@ -86,22 +84,18 @@ export function UsersPage() {
     enabled: Boolean(routeUserId),
   })
 
-  const lastRouteId = useRef<string | null>(null)
+  const editing = routeUserId ? routeUser.data?.user : undefined
 
-  useEffect(() => {
-    if (!routeUserId) {
-      lastRouteId.current = null
-      return
-    }
-    if (!routeUser.data || lastRouteId.current === routeUserId) return
-    lastRouteId.current = routeUserId
-    setEditing(routeUser.data.user)
-  }, [routeUserId, routeUser.data])
-
+  const userPath = (id: string) => `/users/${encodeURIComponent(id)}${location.search}${location.hash}`
+  const openCreate = () => {
+    const params = new URLSearchParams(searchParams)
+    params.set('new', '1')
+    navigate({ pathname: '/users', search: params.toString(), hash: location.hash })
+  }
   const closeDrawer = () => {
-    setCreating(false)
-    setEditing(null)
-    if (routeUserId || searchParams.get('new') === '1') navigate('/users', { replace: true })
+    const params = new URLSearchParams(searchParams)
+    params.delete('new')
+    navigate({ pathname: '/users', search: params.toString(), hash: location.hash }, { replace: true })
   }
 
   const invalidate = () => {
@@ -173,10 +167,13 @@ export function UsersPage() {
     }
     setPage(1)
   }
+  const sortDirection = (column: string) =>
+    sort === column ? (order === 'asc' ? 'ascending' : 'descending') : undefined
 
   const filtersActive = roleFilter !== 'all' || statusFilter !== 'all' || search.trim() !== ''
   const clearFilters = () => {
     setSearch('')
+    setDebouncedSearch('')
     setRoleFilter('all')
     setStatusFilter('all')
     setPage(1)
@@ -196,7 +193,7 @@ export function UsersPage() {
   return (
     <>
       <div className="section">
-        <div className="toolbar">
+        <div className="toolbar users-toolbar">
           <div className="toolbar-filters">
             <div className="search-box">
               <SearchIcon size={15} className="search-icon" />
@@ -209,31 +206,13 @@ export function UsersPage() {
               />
             </div>
 
-            <div className="segmented" role="group" aria-label={t('users.filterByRole')}>
-              <button
-                type="button"
-                aria-pressed={roleFilter === 'all'}
-                onClick={() => {
-                  setRoleFilter('all')
-                  setPage(1)
-                }}
-              >
-                {t('common.all')}
-              </button>
-              {(rolesQuery.data?.items ?? []).map((role) => (
-                <button
-                  key={role.key}
-                  type="button"
-                  aria-pressed={roleFilter === role.key}
-                  onClick={() => {
-                    setRoleFilter(role.key)
-                    setPage(1)
-                  }}
-                >
-                  {role.name}
-                </button>
-              ))}
-            </div>
+            <Select aria-label={t('users.filterByRole')} value={roleFilter}
+              onChange={(event) => { setRoleFilter(event.target.value); setPage(1) }}>
+              <option value="all">{t('users.allRoles')}</option>
+              {(rolesQuery.data?.items ?? []).map((role) => <option key={role.key} value={role.key}>
+                {role.translations?.[locale]?.name || role.name}
+              </option>)}
+            </Select>
 
             <Select
               aria-label={t('users.filterByStatus')}
@@ -250,8 +229,8 @@ export function UsersPage() {
             </Select>
 
             {filtersActive ? (
-              <button className="link-quiet" onClick={clearFilters}>
-                {t('common.clear')}
+              <button type="button" className="link-quiet" onClick={clearFilters}>
+                {t('common.clearFilters')}
               </button>
             ) : null}
           </div>
@@ -261,111 +240,99 @@ export function UsersPage() {
               variant="primary"
               icon={<PlusIcon size={15} />}
               disabled={!can('platform:users:create')}
-              onClick={() => setCreating(true)}
+              onClick={openCreate}
             >
               {t('users.add')}
             </Button>
           </div>
         </div>
 
+        {routeUserId && !editing ? <div className="users-detail-feedback" role={routeUser.isError ? 'alert' : 'status'}>
+          {routeUser.isError ? <>
+            <span>{errorText(routeUser.error)}</span>
+            <Button size="sm" onClick={() => void routeUser.refetch()}>{t('common.retry')}</Button>
+            <Button size="sm" variant="ghost" onClick={closeDrawer}>{t('common.back')}</Button>
+          </> : <Spinner />}
+        </div> : null}
         <div className="table-card">
-          <div className="table-scroll">
-            <table className="table table-users">
-              <thead>
-                <tr>
-                  <th>
-                    <SortButton
-                      label={t('users.colUser')}
-                      column="name"
-                      sort={sort}
-                      order={order}
-                      onSort={toggleSort}
-                    />
-                  </th>
-                  <th>
-                    <SortButton
-                      label={t('users.colUsername')}
-                      column="username"
-                      sort={sort}
-                      order={order}
-                      onSort={toggleSort}
-                    />
-                  </th>
-                  <th>{t('users.colEmail')}</th>
-                  <th>{t('users.colRole')}</th>
-                  <th>{t('users.colStatus')}</th>
-                  <th>
-                    <SortButton
-                      label={t('users.colLastSignIn')}
-                      column="last_login_at"
-                      sort={sort}
-                      order={order}
-                      onSort={toggleSort}
-                    />
-                  </th>
-                  <th>
-                    <SortButton
-                      label={t('users.colCreated')}
-                      column="created_at"
-                      sort={sort}
-                      order={order}
-                      onSort={toggleSort}
-                    />
-                  </th>
-                  <th aria-label={t('common.actions')} />
-                </tr>
-              </thead>
-              <tbody>
-                {usersQuery.isPending ? (
+          {usersQuery.isPending ? (
+            <div className="users-table-state"><TableSkeleton rows={6} columns={5} /></div>
+          ) : usersQuery.isError ? (
+            <div className="users-table-state" role="alert">
+              <p className="field-error">{errorText(usersQuery.error)}</p>
+              <Button size="sm" onClick={() => void usersQuery.refetch()}>{t('common.retry')}</Button>
+            </div>
+          ) : rows.length === 0 ? (
+            <EmptyState
+              title={t(filtersActive ? 'users.emptyFilteredTitle' : 'users.emptyTitle')}
+              description={t(filtersActive ? 'users.emptyFilteredDescription' : 'users.emptyDescription')}
+            />
+          ) : (
+            <div className="table-scroll" role="region" aria-label={t('nav.users')} tabIndex={0}>
+              <table className="table table-users">
+                <colgroup><col /><col /><col /><col /><col /><col /><col /><col /></colgroup>
+                <thead>
                   <tr>
-                    <td colSpan={8} className="table-state">
-                      <TableSkeleton rows={6} columns={5} />
-                    </td>
-                  </tr>
-                ) : rows.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="table-state">
-                      <EmptyState
-                        title={
-                          filtersActive ? t('users.emptyFilteredTitle') : t('users.emptyTitle')
-                        }
-                        description={
-                          filtersActive
-                            ? t('users.emptyFilteredDescription')
-                            : t('users.emptyDescription')
-                        }
-                        action={
-                          filtersActive ? (
-                            <button className="link-quiet" onClick={clearFilters}>
-                              {t('common.clearFilters')}
-                            </button>
-                          ) : (
-                            <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
-                              {t('users.add')}
-                            </Button>
-                          )
-                        }
+                    <th scope="col" aria-sort={sortDirection('name')}>
+                      <SortButton
+                        label={t('users.colUser')}
+                        column="name"
+                        sort={sort}
+                        order={order}
+                        onSort={toggleSort}
                       />
-                    </td>
+                    </th>
+                    <th scope="col" aria-sort={sortDirection('username')}>
+                      <SortButton
+                        label={t('users.colUsername')}
+                        column="username"
+                        sort={sort}
+                        order={order}
+                        onSort={toggleSort}
+                      />
+                    </th>
+                    <th scope="col">{t('users.colEmail')}</th>
+                    <th scope="col">{t('users.colRole')}</th>
+                    <th scope="col">{t('users.colStatus')}</th>
+                    <th scope="col" aria-sort={sortDirection('last_login_at')}>
+                      <SortButton
+                        label={t('users.colLastSignIn')}
+                        column="last_login_at"
+                        sort={sort}
+                        order={order}
+                        onSort={toggleSort}
+                      />
+                    </th>
+                    <th scope="col" aria-sort={sortDirection('created_at')}>
+                      <SortButton
+                        label={t('users.colCreated')}
+                        column="created_at"
+                        sort={sort}
+                        order={order}
+                        onSort={toggleSort}
+                      />
+                    </th>
+                    <th scope="col" className="users-actions-column" aria-label={t('common.actions')} />
                   </tr>
-                ) : (
-                  rows.map((row) => {
+                </thead>
+                <tbody>
+                  {rows.map((row) => {
                     const isSelf = row.id === actor?.id
                     return (
                       <tr
                         key={row.id}
                         className="row-clickable"
-                        onClick={() => navigate(`/users/${row.id}`)}
+                        onClick={() => navigate(userPath(row.id))}
                       >
                         <td>
-                          <span className="cell-user">
+                          <Link className="cell-user users-user-link" to={userPath(row.id)} onClick={(event) => event.stopPropagation()}>
                             <Avatar name={row.name} size={26} />
-                            <span className="cell-name">{row.name}</span>
+                            <span className="cell-name" title={row.name}>{row.name}</span>
                             {isSelf ? <span className="self-chip">{t('users.you')}</span> : null}
-                          </span>
+                          </Link>
                         </td>
-                        <td className="cell-handle">@{row.username}</td>
-                        <td className="cell-muted">{row.email || '—'}</td>
+                        <td className="cell-handle" title={row.username}>@{row.username}</td>
+                        <td className="cell-muted" title={row.email}>{row.email || '—'}</td>
                         <td>
                           <RoleBadge role={row.role} />
                         </td>
@@ -374,13 +341,13 @@ export function UsersPage() {
                         </td>
                         <td className="cell-muted">{relative(row.lastLoginAt)}</td>
                         <td className="cell-muted">{date(row.createdAt)}</td>
-                        <td className="cell-actions" onClick={(event) => event.stopPropagation()}>
+                        <td className="cell-actions users-actions-column" onClick={(event) => event.stopPropagation()}>
                           <Menu
                             label={t('users.actionsFor', { name: row.name })}
                             items={[
                               {
                                 label: t('users.editAccount'),
-                                onSelect: () => navigate(`/users/${row.id}`),
+                                onSelect: () => navigate(userPath(row.id)),
                               },
                               ...(standalone
                                 ? [
@@ -406,11 +373,11 @@ export function UsersPage() {
                         </td>
                       </tr>
                     )
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
 
         {total > 0 ? (
@@ -418,10 +385,10 @@ export function UsersPage() {
         ) : null}
       </div>
 
-      <UserDrawer
-        open={creating || Boolean(editing)}
+      {creating || editing ? <UserDrawer
+        key={editing?.id ?? 'new'}
         mode={creating ? 'create' : 'edit'}
-        user={editing ?? undefined}
+        user={editing}
         roles={rolesQuery.data?.items ?? []}
         actorRole={actor?.role ?? 'member'}
         actorId={actor?.id ?? ''}
@@ -429,7 +396,7 @@ export function UsersPage() {
         onCreate={handleCreate}
         onUpdate={handleUpdate}
         onDelete={setDeleteTarget}
-      />
+      /> : null}
 
       <Modal
         open={Boolean(deleteTarget)}

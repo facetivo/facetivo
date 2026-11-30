@@ -1,5 +1,5 @@
 import { Spinner } from '@console/components/ui'
-import { KeyIcon, PlusIcon, SearchIcon } from '@console/components/icons'
+import { KeyIcon, SearchIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { Preset } from '@console/types'
 import LoadMore from '../LoadMore'
@@ -20,7 +20,6 @@ interface Props {
   searching: boolean
   activeKey: string | null
   onSelect: (preset: Preset) => void
-  onNew: () => void
 }
 
 /**
@@ -39,7 +38,6 @@ export default function PresetsPanel({
   searching,
   activeKey,
   onSelect,
-  onNew,
 }: Props) {
   const { t } = useI18n()
 
@@ -48,17 +46,6 @@ export default function PresetsPanel({
       <PanelBar
         label={t('presets.title')}
         count={total}
-        action={
-          <button
-            type="button"
-            className="wb-pane-btn"
-            aria-label={t('presets.new')}
-            title={t('presets.new')}
-            onClick={onNew}
-          >
-            <PlusIcon size={15} />
-          </button>
-        }
       />
 
       <PanelSearch

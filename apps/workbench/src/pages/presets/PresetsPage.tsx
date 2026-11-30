@@ -74,6 +74,7 @@ export function PresetsPage() {
         onOpenChange={setOpen}
         headSlot={head}
         head={creating || editing ? null : <h1 className="wb-page-title">{t('presets.title')}</h1>}
+        listAction={!creating ? <Button variant="primary" size="sm" icon={<PlusIcon size={14} />} onClick={openNewPreset}>{t('presets.new')}</Button> : null}
         panel={
           <><PresetsPanel
             items={items}
@@ -89,7 +90,6 @@ export function PresetsPage() {
             onSelect={(one) => {
               navigate(space.href(`/presets/${encodeURIComponent(one.key)}`), { replace: !creating && one.key === routedKey })
             }}
-            onNew={openNewPreset}
           />
           {presetsQuery.isError ? <div className="wb-pane-empty" role="alert"><p>{t('common.loadFailed')}</p><Button onClick={() => void presetsQuery.refetch()}>{t('common.retry')}</Button></div> : null}
           </>
@@ -117,7 +117,6 @@ export function PresetsPage() {
               <KeyIcon size={22} />
               <div><h2 id="presets-overview-title">{t('presets.landingTitle')}</h2>
                 <p>{t('presets.landingText')}</p></div>
-              <Button variant="primary" size="sm" icon={<PlusIcon size={14} />} onClick={openNewPreset}>{t('presets.new')}</Button>
             </header>
             <div className="configuration-overview-meta"><span>{t('presets.title')}</span><span>{total}</span></div>
             {presetsQuery.isPending ? <Spinner /> : items.length ? (

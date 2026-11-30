@@ -25,7 +25,6 @@ interface Props {
   total: number
   loading: boolean
   error?: string
-  onRetry?: () => void
   /** Another page of branches is on its way. */
   fetching: boolean
   hasMore: boolean
@@ -58,6 +57,15 @@ type Zone = 'before' | 'inside' | 'after'
 // that needs modes is a tree nobody reorders.
 const EDGE = 0.3
 
+export function documentCreateItems(
+  t: ReturnType<typeof useI18n>['t'], creating: boolean, onCreate: (format: DocumentFormat) => void,
+) {
+  return [
+    { label: t('docs.newMarkdown'), disabled: creating, onSelect: () => onCreate('markdown') },
+    { label: t('docs.newHtml'), disabled: creating, onSelect: () => onCreate('html') },
+  ].map((item) => ({ ...item, icon: <PlusIcon size={13} /> }))
+}
+
 // The column beside the page: the tree, in the order somebody put it in.
 //
 // Nesting is a rendering decision, not a server one — the list arrives flat and one walk turns it
@@ -68,7 +76,6 @@ export default function DocumentsPanel({
   total,
   loading,
   error,
-  onRetry,
   fetching,
   hasMore,
   onLoadMore,
@@ -216,23 +223,6 @@ export default function DocumentsPanel({
       (total, kid) => total + 1 + countInside(kid),
       0,
     )
-
-  // A page's format is decided once, when it is made, so the new-page control has to ask before it
-  // creates anything. Two items, because there are two answers.
-  const newMenu = (parentId: string | null) => [
-    {
-      label: t('docs.newMarkdown'),
-      disabled: creating,
-      icon: <PlusIcon size={13} />,
-      onSelect: () => onNew(parentId, 'markdown'),
-    },
-    {
-      label: t('docs.newHtml'),
-      disabled: creating,
-      icon: <PlusIcon size={13} />,
-      onSelect: () => onNew(parentId, 'html'),
-    },
-  ]
 
   // One item, whatever the deployment has in it: where a page goes is a question, and a question is
   // asked in a dialog, not spelled out as one line per possible answer in a menu.
@@ -384,7 +374,7 @@ export default function DocumentsPanel({
               panelClassName="doc-menu"
               side="right"
               items={[
-                ...newMenu(node.id),
+                ...documentCreateItems(t, creating, (format) => onNew(node.id, format)),
                 ...homeMenu(node),
                 // Ending a page is its owner's decision, the same as taking it out of a group:
                 // writing one is the group's, and that is not the same thing.
@@ -409,18 +399,7 @@ export default function DocumentsPanel({
 
   return (
     <div className="wb-doc-workspace wb-document-list">
-      <PanelBar
-        label={t('docs.title')}
-        count={total}
-        action={
-          <Menu
-            label={t('docs.new')}
-            panelWidth={180}
-            trigger={<PlusIcon size={15} />}
-            items={newMenu(null)}
-          />
-        }
-      />
+      <PanelBar label={t('docs.title')} count={total} />
       <PanelSearch value={search} onChange={setSearch} placeholder={t('docs.searchLoaded')} icon={<SearchIcon size={14} />} />
       <p className="wb-document-loaded" role="status">{t('docs.loadedBranches', { n: children.get('')?.length ?? 0 })}</p>
       {peek
@@ -438,7 +417,7 @@ export default function DocumentsPanel({
         : null}
       <div className="wb-pane-scroll">
         {loading ? <p className="wb-pane-empty">{t('docs.loading')}</p> : null}
-        {error ? <p role="alert" className="wb-pane-empty">{error} <Button onClick={onRetry}>{t('docs.reload')}</Button></p> : null}
+        {error ? <p role="alert" className="wb-pane-empty">{error}</p> : null}
         {!loading && !error && items.length === 0 ? (
           <p className="wb-pane-empty">{t('docs.empty')}</p>
         ) : null}

@@ -6,8 +6,13 @@ import type { Dataset, DatasetColumn } from '@console/types'
 import { workbenchApi as api } from '@console/lib/api'
 import { I18nProvider } from '@console/i18n'
 import { DatasetsPage } from './DatasetsPage'
+import { DatasetSQLPage } from './DatasetSQLPage'
 
 vi.mock('../../state/space', () => ({ useSpace: () => ({ homeKey: 'team', href: (path: string) => `/s/team${path}` }) }))
+vi.mock('@console/components/sql/SQLWorkbench', () => ({
+  SQLWorkbench: ({ target, openRun }: { target: React.ReactNode; openRun: (id: string) => void }) =>
+    <><h1>SQL workspace</h1>{target}<button type="button" onClick={() => openRun('run-1')}>Open a run</button></>,
+}))
 const column = (name: string): DatasetColumn => ({ name, labels: { en: name }, description: { en: `${name} description` }, dataType: 'number', nativeType: 'numeric', expression: '', dimension: true, filterable: true, aggregatable: true, temporal: false, format: {}, position: 0 })
 const dataset: Dataset = {
   id: 'orders', slug: 'orders', name: 'Orders', groupId: 'team', dataSourceId: 'source', dataSourceSlug: 'source', dataSourceName: 'Warehouse',
@@ -24,10 +29,17 @@ beforeEach(() => {
   vi.spyOn(api, 'listDatasetDomains').mockResolvedValue({ items: [], standaloneCount: 2 })
   vi.spyOn(api, 'listDatasets').mockImplementation(async ({ q }) => ({ items: q ? [] : [dataset, second], total: q ? 0 : 2, page: 1, pageSize: 20 }))
   vi.spyOn(api, 'dataset').mockImplementation(async (id) => ({ dataset: id === second.id ? second : dataset }))
+  vi.spyOn(api, 'datasetShape').mockResolvedValue({ dataset: {
+    name: 'Orders', slug: 'orders', defaultLocale: 'en', columns: [], measures: [],
+  } })
 })
 
 function mount(path = '/s/team/datasets') {
-  const router = createMemoryRouter([{ path: '/s/team/datasets', element: <DatasetsPage /> }, { path: '/s/team/datasets/:id', element: <DatasetsPage /> }], { initialEntries: [path] })
+  const router = createMemoryRouter([
+    { path: '/s/team/datasets', element: <DatasetsPage /> },
+    { path: '/s/team/datasets/:id', element: <DatasetsPage /> },
+    { path: '/s/team/datasets/sql', element: <DatasetSQLPage /> },
+  ], { initialEntries: [path] })
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><I18nProvider><RouterProvider router={router} /></I18nProvider></QueryClientProvider>)
   return router
 }
@@ -72,8 +84,10 @@ it('filters declared fields locally and expands their meaning without issuing da
   await within(inspector).findByRole('tab', { name: 'Columns 2' })
   fireEvent.change(within(inspector).getByRole('textbox', { name: 'Find a field…' }), { target: { value: 'Amount' } })
   expect(within(inspector).queryByRole('button', { name: 'Cost' })).toBeNull()
+  expect(within(inspector).queryByText('Filterable', { exact: false })).toBeNull()
   fireEvent.click(within(inspector).getByRole('button', { name: 'Amount' }))
   expect(within(inspector).getByText('Amount description')).toBeVisible()
+  expect(within(inspector).getByText('dimension · Filterable · aggregatable')).toBeVisible()
   within(inspector).getByRole('button', { name: 'Clear' }).focus()
   fireEvent.click(within(inspector).getByRole('button', { name: 'Clear' }))
   expect(within(inspector).getByRole('textbox', { name: 'Find a field…' })).toHaveFocus()
@@ -81,6 +95,51 @@ it('filters declared fields locally and expands their meaning without issuing da
   fireEvent.click(within(inspector).getByRole('tab', { name: 'Measures 1' }))
   expect(within(inspector).getByText('SUM(amount)')).toBeVisible()
   expect(api.dataset).toHaveBeenCalledTimes(1)
+})
+
+it('finds a measure by its displayed label', async () => {
+  vi.mocked(api.dataset).mockResolvedValue({ dataset: {
+    ...dataset, measures: [{ ...dataset.measures[0], labels: { en: 'Gross sales' } }],
+  } })
+  mount('/s/team/datasets/orders')
+  const inspector = await screen.findByRole('region', { name: 'Dataset' })
+  fireEvent.click(await within(inspector).findByRole('tab', { name: 'Measures 1' }))
+  fireEvent.change(within(inspector).getByRole('textbox', { name: 'Find a field…' }), { target: { value: 'gross sales' } })
+  expect(within(inspector).getByRole('button', { name: 'Gross sales' })).toBeVisible()
+})
+
+it.each([
+  { width: 1440, useDirectory: false, expected: { dataset: 'orders', domainId: 'commerce' } },
+  { width: 390, useDirectory: true, expected: { domainId: 'commerce' } },
+])('opens SQL once with the visible dataset context at $width pixels', async ({ width, useDirectory, expected }) => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+  vi.mocked(api.dataset).mockResolvedValue({ dataset: { ...dataset, domainId: 'commerce', domainName: 'Commerce' } })
+  vi.mocked(api.listDatasetDomains).mockResolvedValue({ items: [{ id: 'commerce', name: 'Commerce', datasetCount: 1, description: '' }], standaloneCount: 1 })
+  const router = mount('/s/team/datasets/orders')
+  await screen.findByRole('heading', { name: 'Orders' })
+  if (useDirectory) {
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Datasets' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Commerce/ }))
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'SQL query' }))
+  await screen.findByRole('heading', { name: 'SQL workspace' })
+  expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual(expected)
+})
+
+it('returns from a SQL run to the same dataset and directory filters', async () => {
+  vi.mocked(api.listDatasetDomains).mockResolvedValue({ items: [{ id: 'commerce', name: 'Commerce', datasetCount: 1, description: '' }], standaloneCount: 1 })
+  const router = mount('/s/team/datasets/orders')
+  await screen.findByRole('heading', { name: 'Orders' })
+  fireEvent.click(await screen.findByRole('button', { name: /^Commerce/ }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search datasets' }), { target: { value: 'today' } })
+  fireEvent.click(screen.getByRole('button', { name: 'SQL query' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Open a run' }))
+  expect(new URLSearchParams(router.state.location.search).get('run')).toBe('run-1')
+  fireEvent.click(screen.getByRole('link', { name: 'Back to datasets' }))
+  expect(await screen.findByRole('heading', { name: 'Orders' })).toBeVisible()
+  expect(screen.getByRole('textbox', { name: 'Search datasets' })).toHaveValue('today')
+  expect(await screen.findByRole('button', { name: /^Commerce/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: 'SQL query' })).toHaveFocus()
 })
 
 it('server-side directory search does not unmount the selected dataset inspector', async () => {

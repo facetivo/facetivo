@@ -9,21 +9,20 @@ import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import type {
   DataSource,
-  DataSourceProbe,
   DatasourceGrant,
   Dialect,
+  TestDataSourcePayload,
   UpdateDataSourcePayload,
 } from '@console/types'
+import { DataSourceProbeResult } from './DataSourceProbeResult'
 
 export function DataSourceDialog({
-  open,
   source,
   dialects,
   onClose,
   onSaved,
   onDelete,
 }: {
-  open: boolean
   source: DataSource | null
   dialects: Dialect[]
   onClose: () => void
@@ -35,54 +34,31 @@ export function DataSourceDialog({
   const { push } = useToast()
   const queryClient = useQueryClient()
 
-  const [name, setName] = useState('')
-  const [slug, setSlug] = useState('')
-  const [engine, setEngine] = useState('mysql')
-  const [host, setHost] = useState('')
-  const [port, setPort] = useState('')
-  const [database, setDatabase] = useState('')
-  const [catalog, setCatalog] = useState('')
-  const [username, setUsername] = useState('')
+  const [name, setName] = useState(source?.name ?? '')
+  const [slug, setSlug] = useState(source?.slug ?? '')
+  const [chosenEngine, setEngine] = useState(source?.engine)
+  const [host, setHost] = useState(source?.host ?? '')
+  const [port, setPort] = useState(source ? String(source.port) : '')
+  const [database, setDatabase] = useState(source?.database ?? '')
+  const [catalog, setCatalog] = useState(source?.catalog ?? '')
+  const [username, setUsername] = useState(source?.username ?? '')
   const [password, setPassword] = useState('')
   const [clearPassword, setClearPassword] = useState(false)
-  const [enabled, setEnabled] = useState(true)
+  const [enabled, setEnabled] = useState(source?.enabled ?? true)
   // Who may query: the switch, and the list that only means anything when it is on.
   // Two questions, two tabs: where the connection points, and who may query through it. They
   // are answered at different times by different people, and one column of both is a form
   // nobody reads to the end.
   const [tab, setTab] = useState<'connection' | 'access'>('connection')
-  const [restricted, setRestricted] = useState(false)
+  const [restricted, setRestricted] = useState(source?.restricted ?? false)
   const [grants, setGrants] = useState<DatasourceGrant[]>([])
   const [grantsTouched, setGrantsTouched] = useState(false)
-  const [probe, setProbe] = useState<DataSourceProbe | null>(null)
   const [fields, setFields] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
+  const engine = chosenEngine ?? dialects[0]?.key ?? 'mysql'
   const selected = dialects.find((item) => item.key === engine)
-
-  useEffect(() => {
-    if (!open) return
-    setName(source?.name ?? '')
-    setSlug(source?.slug ?? '')
-    setEngine(source?.engine ?? dialects[0]?.key ?? 'mysql')
-    setHost(source?.host ?? '')
-    setPort(source ? String(source.port) : '')
-    setDatabase(source?.database ?? '')
-    setCatalog(source?.catalog ?? '')
-    setUsername(source?.username ?? '')
-    setPassword('')
-    setClearPassword(false)
-    setEnabled(source?.enabled ?? true)
-    setTab('connection')
-    setRestricted(source?.restricted ?? false)
-    setGrants([])
-    setGrantsTouched(false)
-    setProbe(null)
-    setFields({})
-    setError('')
-    setSaving(false)
-  }, [open, source, dialects])
 
   // The port follows the engine only while it still holds one engine's default:
   // a port somebody typed is theirs, and silently rewriting it would break the
@@ -96,32 +72,27 @@ export function DataSourceDialog({
     }
   }
 
-  // Tests what is on screen rather than what is stored, so a connection can be
-  // checked before it exists. Editing with an empty password reuses the stored
-  // one, because the form never echoes it back.
-  const testMutation = useMutation({
-    mutationFn: () =>
-      api.testDataSourceDraft({
-        engine,
-        host: host.trim(),
-        port: Number(port) || 0,
-        database: database.trim(),
-        catalog: catalog.trim(),
-        username: username.trim(),
-        password: password.trim() || undefined,
-        dataSourceId: source?.id,
-      }),
-    onSuccess: setProbe,
-    onError: (err) =>
-      setProbe({ ok: false, latencyMs: 0, server: '', error: errorText(err) }),
-  })
+  const testInput: TestDataSourcePayload = {
+    engine,
+    host: host.trim(),
+    port: Number(port) || 0,
+    database: database.trim(),
+    catalog: catalog.trim(),
+    username: username.trim(),
+    params: source?.params,
+    password: clearPassword ? undefined : password.trim() || undefined,
+    dataSourceId: clearPassword ? undefined : source?.id,
+  }
+  const testMutation = useMutation({ mutationFn: api.testDataSourceDraft })
+  // A completed probe describes the submitted connection settings.
+  const matchesProbe = JSON.stringify(testMutation.variables) === JSON.stringify(testInput)
 
   // Who may query it, read only while the switch is on: an editor nobody opened is a request
   // nobody needed.
   const grantQuery = useQuery({
     queryKey: ['datasource-grants', source?.id],
     queryFn: () => api.dataSourceGrants(source!.id),
-    enabled: open && Boolean(source) && restricted,
+    enabled: Boolean(source) && restricted,
   })
   useEffect(() => {
     if (!grantQuery.data) return
@@ -132,12 +103,12 @@ export function DataSourceDialog({
   const peopleQuery = useQuery({
     queryKey: ['users', 'grant-picker'],
     queryFn: () => api.listUsers({ pageSize: 100 }),
-    enabled: open && restricted && Boolean(source),
+    enabled: restricted && Boolean(source),
   })
   const groupQuery = useQuery({
     queryKey: ['groups', 'grant-picker'],
     queryFn: () => api.listGroups({ pageSize: 100 }),
-    enabled: open && restricted && Boolean(source),
+    enabled: restricted && Boolean(source),
   })
 
   const granted = new Set(grants.map((grant) => `${grant.principalType}:${grant.principalId}`))
@@ -252,7 +223,8 @@ export function DataSourceDialog({
 
   return (
     <Modal
-      open={open}
+      open
+      busy={saving}
       onClose={onClose}
       size="lg"
       title={source ? source.name : t('datasources.new')}
@@ -260,7 +232,7 @@ export function DataSourceDialog({
       footer={
         <>
           {source && can('data:datasources:delete') ? (
-            <Button variant="ghost" className="btn-danger-text" onClick={() => onDelete(source)}>
+            <Button variant="ghost" className="btn-danger-text" disabled={saving} onClick={() => onDelete(source)}>
               {t('common.delete')}
             </Button>
           ) : (
@@ -445,20 +417,12 @@ export function DataSourceDialog({
             variant="secondary"
             loading={testMutation.isPending}
             disabled={!can('data:datasources:test')}
-            onClick={() => testMutation.mutate()}
+            onClick={() => testMutation.mutate(testInput)}
           >
             {testMutation.isPending ? t('datasource.testing') : t('datasource.test')}
           </Button>
-          {probe ? (
-            probe.ok ? (
-              <span className="probe-ok">
-                ✓ {t('datasource.testOk', { ms: probe.latencyMs })}
-                {probe.server ? ` · ${probe.server}` : ''}
-              </span>
-            ) : (
-              <span className="probe-fail">{probe.error}</span>
-            )
-          ) : null}
+          {matchesProbe && !testMutation.isPending ? <DataSourceProbeResult probe={testMutation.data}
+            error={testMutation.isError ? errorText(testMutation.error) : undefined} /> : null}
         </div>
           </>
         ) : (

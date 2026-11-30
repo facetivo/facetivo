@@ -11,19 +11,21 @@ import { ApiError } from '@console/lib/api'
 import { DashboardPage } from './DashboardPage'
 import { dashboardDrafts } from '../../state/dashboardDraft'
 
-const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), update: vi.fn(), list: vi.fn(), folders: vi.fn() }))
+const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), update: vi.fn(), list: vi.fn(), folders: vi.fn(), shape: vi.fn(), values: vi.fn() }))
 vi.mock('@console/lib/analytics', () => ({ press: () => {} }))
 vi.mock('@console/lib/api', async (original) => ({ ...(await original<typeof import('@console/lib/api')>()), workbenchApi: {
   dashboard: mocks.dashboard, updateDashboard: mocks.update, listDashboards: mocks.list, listFolders: mocks.folders,
+  datasetShape: mocks.shape, listColumnValues: mocks.values,
 } }))
 vi.mock('../../state/space', () => ({ useSpace: () => ({ homeKey: '', href: (path: string) => `/s/me${path}` }) }))
 vi.mock('@console/i18n', async (original) => ({ ...(await original<typeof import('@console/i18n')>()),
   useI18n: () => ({ locale: 'en', t: (key: string, args?: { count?: number }) => key === 'dashboards.panelCount' ? `${args?.count} panels` : key }),
 }))
-vi.mock('../shell/Pane', () => ({
-  WorkPane: ({ head, action, panel, children }: Record<string, React.ReactNode>) => <main>{head}{action}{panel}{children}</main>,
+vi.mock('../shell/Pane', async (original) => ({
+  ...(await original<typeof import('../shell/Pane')>()),
+  WorkPane: ({ head, action, listAction, panel, children }: Record<string, React.ReactNode>) => <main>{head}{action}{listAction}{panel}{children}</main>,
   PageHead: ({ children }: { children: React.ReactNode }) => <header>{children}</header>,
-  ResourceLanding: ({ title, action, children }: { title: string; action: React.ReactNode; children: React.ReactNode }) => <section><h2>{title}</h2>{action}{children}</section>,
+  ResourceLanding: ({ title, children }: { title: string; children: React.ReactNode }) => <section><h2>{title}</h2>{children}</section>,
 }))
 vi.mock('./DashboardsPanel', () => ({ default: () => <aside /> }))
 vi.mock('../../chart-spec/ChartCard', () => ({ default: () => <div>Chart body</div> }))
@@ -63,6 +65,8 @@ beforeEach(() => {
   mocks.list.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
   mocks.folders.mockResolvedValue({ items: [], total: 0 })
   mocks.update.mockResolvedValue({ dashboard: { ...board, version: 4 } })
+  mocks.shape.mockResolvedValue({ dataset: { slug: 'orders', columns: [{ name: 'region', filter: true, show: true }] } })
+  mocks.values.mockResolvedValue({ rows: [['east'], ['west']] })
 })
 
 it('preserves name/description/body/baseVersion when returning from Explore to Dashboard editing', async () => {
@@ -156,6 +160,7 @@ it('keeps filter values in reading mode and preserves dirty drafts and saving af
   const value = await screen.findByRole('textbox', { name: 'region' })
   expect(screen.queryByRole('button', { name: 'dashboards.removePanel' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'dashboards.removeFilter' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'dashboards.filterDefault' })).toBeNull()
   expect(screen.queryByRole('textbox', { name: 'dashboards.filterField' })).toBeNull()
   expect(document.querySelectorAll('.wb-dashboard-filter-row')).toHaveLength(1)
   await user.type(value, 'east')
@@ -164,6 +169,7 @@ it('keeps filter values in reading mode and preserves dirty drafts and saving af
   await user.click(screen.getByRole('button', { name: 'common.edit' }))
   expect(screen.getByRole('button', { name: 'dashboards.editPanel' })).toBeTruthy()
   expect(screen.getByRole('button', { name: 'dashboards.removeFilter' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'dashboards.filterDefault' })).toBeTruthy()
   const field = screen.getByRole('textbox', { name: 'dashboards.filterField' })
   expect(document.querySelectorAll('.wb-dashboard-filter-row')).toHaveLength(2)
   await user.clear(field)
@@ -176,6 +182,61 @@ it('keeps filter values in reading mode and preserves dirty drafts and saving af
   expect((screen.getByRole('button', { name: 'dashboards.save' }) as HTMLButtonElement).disabled).toBe(false)
   expect(dashboardDrafts.get('', 'test')?.body.panels).toEqual([panel])
   expect(mocks.update).not.toHaveBeenCalled()
+})
+
+it('applies enum values on confirmation and keeps an explicitly cleared default in the URL', async () => {
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, panels: [{
+    ...panel, sql: undefined, dataset: 'orders', question: { select: [{ key: 'region', expr: { kind: 'column', name: 'region' } }] },
+  }],
+    filterRows: [{ filters: [{ id: 'region', name: 'Region', slot: { field: 'region' }, kind: 'enum', op: 'in', default: ['east'] }] }],
+  } } })
+  const user = userEvent.setup()
+  const router = mount()
+  const trigger = await screen.findByRole('button', { name: 'Region: east' })
+  await user.hover(trigger)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  trigger.focus()
+  await user.keyboard('{Enter}')
+  const dialog = screen.getByRole('dialog', { name: 'Region' })
+  const west = await within(dialog).findByRole('checkbox', { name: 'west' })
+  await user.click(west)
+  expect(new URLSearchParams(router.state.location.search).getAll('f.region')).toEqual(['east'])
+  await user.keyboard('{Escape}')
+  expect(trigger).toHaveFocus()
+
+  await user.click(trigger)
+  const reopened = screen.getByRole('dialog', { name: 'Region' })
+  expect(within(reopened).getByRole('checkbox', { name: 'west' })).not.toBeChecked()
+  await user.click(within(reopened).getByRole('button', { name: 'common.clear' }))
+  await user.click(within(reopened).getByRole('button', { name: 'dashboards.apply' }))
+  expect(trigger).toHaveAccessibleName('Region: dashboards.filterAll')
+  expect(new URLSearchParams(router.state.location.search).getAll('f.region')).toEqual([''])
+})
+
+it('shows empty sections and keeps reading-mode collapse out of the saved layout', async () => {
+  const section = { id: 'quarterly', title: 'Quarterly planning', y: 0 }
+  const withSection: Dashboard = { ...board, body: { ...board.body, sections: [section] } }
+  mocks.dashboard.mockResolvedValue({ dashboard: withSection })
+  mocks.update.mockImplementation(async (_, payload) => ({ dashboard: { ...withSection, body: payload.body, version: 4 } }))
+  const user = userEvent.setup()
+  mount()
+  const toggle = await screen.findByRole('button', { name: section.title })
+  expect(screen.getByText('dashboards.emptySection')).toBeVisible()
+  await user.click(toggle)
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByText('dashboards.emptySection')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'dashboards.save' })).toBeNull()
+  expect(dashboardDrafts.get('', board.id)).toBeNull()
+
+  await user.click(screen.getByRole('button', { name: 'common.edit' }))
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await user.click(toggle)
+  expect(dashboardDrafts.get('', board.id)?.body.sections).toEqual([{ ...section, collapsed: true }])
+  await user.click(screen.getByRole('button', { name: 'dashboards.save' }))
+  await waitFor(() => expect(dashboardDrafts.get('', board.id)).toBeNull())
+  expect(mocks.update).toHaveBeenCalledWith(board.id, expect.objectContaining({
+    body: expect.objectContaining({ sections: [{ ...section, collapsed: true }] }),
+  }))
 })
 
 function ChromeProbe({ report, refresh }: { report: (chrome: ChartChrome | null) => void; refresh: () => void }) {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Button, Field, Input, Modal, Select, Tabs, Toggle, cn } from '@console/components/ui'
 import { PlusIcon, TrashIcon } from '@console/components/icons'
@@ -9,13 +9,13 @@ import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import { YamlEditor } from './YamlEditor'
 import type {
-  ProbeResult,
   Provider,
   ProviderKind,
   ProviderModel,
   ReasoningEffort,
   UpdateProviderPayload,
 } from '@console/types'
+import './provider-dialog.css'
 
 type Tab = 'connection' | 'models'
 
@@ -64,13 +64,11 @@ function blankModel(id: string): ProviderModel {
 }
 
 export function ProviderDialog({
-  open,
   provider,
   onClose,
   onSaved,
   onDelete,
 }: {
-  open: boolean
   provider: Provider | null
   onClose: () => void
   onSaved: () => void
@@ -81,72 +79,56 @@ export function ProviderDialog({
   const { push } = useToast()
 
   const [tab, setTab] = useState<Tab>('connection')
-  const [slug, setSlug] = useState('')
-  const [name, setName] = useState('')
-  const [kind, setKind] = useState<ProviderKind>('openai')
-  const [reasoning, setReasoning] = useState('')
-  const [cache, setCache] = useState(false)
-  const [region, setRegion] = useState('')
-  const [baseUrl, setBaseUrl] = useState('')
+  const [slug, setSlug] = useState(provider?.slug ?? '')
+  const [name, setName] = useState(provider?.name ?? '')
+  const [kind, setKind] = useState<ProviderKind>(provider?.kind ?? 'openai')
+  const [reasoning, setReasoning] = useState(provider?.reasoning ?? '')
+  const [cache, setCache] = useState(provider?.cache ?? false)
+  const [region, setRegion] = useState(provider?.region ?? '')
+  const [baseUrl, setBaseUrl] = useState(provider?.baseUrl ?? '')
   const [apiKey, setApiKey] = useState('')
   const [clearCredential, setClearCredential] = useState(false)
-  const [models, setModels] = useState<ProviderModel[]>([])
-  const [enabled, setEnabled] = useState(true)
+  const [models, setModels] = useState<ProviderModel[]>(provider?.models ?? [])
+  const [enabled, setEnabled] = useState(provider?.enabled ?? true)
   const [modelDraft, setModelDraft] = useState('')
-  const [probe, setProbe] = useState<ProbeResult | null>(null)
   const [fields, setFields] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
-  useEffect(() => {
-    if (!open) return
-    setTab('connection')
-    setSlug(provider?.slug ?? '')
-    setName(provider?.name ?? '')
-    setKind(provider?.kind ?? 'openai')
-    setReasoning(provider?.reasoning ?? '')
-    setCache(provider?.cache ?? false)
-    setRegion(provider?.region ?? '')
-    setBaseUrl(provider?.baseUrl ?? '')
-    setApiKey('')
-    setClearCredential(false)
-    setModels(provider?.models ?? [])
-    setEnabled(provider?.enabled ?? true)
-    setModelDraft('')
-    setFields({})
-    setError('')
-    setSaving(false)
-    setProbe(null)
-  }, [open, provider])
-
-  const testMutation = useMutation({
-    mutationFn: () => api.testProvider(provider!.id),
-    onSuccess: setProbe,
-    onError: (err) =>
-      setProbe({ ok: false, model: '', reply: '', latencyMs: 0, error: errorText(err) }),
-  })
+  const testMutation = useMutation({ mutationFn: api.testProvider })
+  const probe = testMutation.data
 
   // Works before the provider exists: it probes with what is on screen, so a new
   // endpoint can be configured in one pass instead of save → reopen → discover.
-  const discoverMutation = useMutation({
-    mutationFn: () =>
-      api.discoverDraft({
-        kind,
-        baseUrl: baseUrl.trim(),
-        region: region.trim() || undefined,
-        apiKey: apiKey.trim() || undefined,
-        providerId: provider?.id,
-      }),
-    onSuccess: (result) => {
-      const existing = new Set(models.map((model) => model.id))
-      const additions = result.items
-        .filter((item) => !existing.has(item.id))
-        .map((item) => blankModel(item.id))
-      setModels((current) => [...current, ...additions])
-      push('success', t('provider.discover'), t('providers.modelsCount', { count: additions.length }))
-    },
-    onError: (err) => setError(errorText(err)),
-  })
+  const discoveryInput: Parameters<typeof api.discoverDraft>[0] = {
+    kind,
+    baseUrl: baseUrl.trim(),
+    region: region.trim() || undefined,
+    apiKey: clearCredential ? undefined : apiKey.trim() || undefined,
+    providerId: clearCredential ? undefined : provider?.id,
+  }
+  const discoveryKey = JSON.stringify(discoveryInput)
+  const currentDiscovery = useRef(discoveryKey)
+  currentDiscovery.current = discoveryKey
+  const discoverMutation = useMutation({ mutationFn: api.discoverDraft })
+  const [discoveryCount, setDiscoveryCount] = useState<number>()
+  const matchesDiscovery = JSON.stringify(discoverMutation.variables) === discoveryKey
+  const discoveryError = discoverMutation.isError && matchesDiscovery
+    ? errorText(discoverMutation.error) : undefined
+  const discover = () => {
+    setDiscoveryCount(undefined)
+    discoverMutation.mutate(discoveryInput, {
+      onSuccess: ({ items }) => {
+        if (currentDiscovery.current !== discoveryKey) return
+        const discovered = [...new Set(items.map((item) => item.id))]
+        setModels((current) => {
+          const existing = new Set(current.map((model) => model.id))
+          return [...current, ...discovered.filter((id) => !existing.has(id)).map(blankModel)]
+        })
+        setDiscoveryCount(discovered.length)
+      },
+    })
+  }
 
   const updateModel = (id: string, patch: Partial<ProviderModel>) => {
     setModels((current) => current.map((model) => (model.id === id ? { ...model, ...patch } : model)))
@@ -234,7 +216,8 @@ export function ProviderDialog({
 
   return (
     <Modal
-      open={open}
+      open
+      busy={saving}
       onClose={onClose}
       size="lg"
       title={provider ? provider.name : t('providers.new')}
@@ -242,7 +225,7 @@ export function ProviderDialog({
       footer={
         <>
           {provider && can('ai:providers:delete') ? (
-            <Button variant="ghost" className="btn-danger-text" onClick={() => onDelete(provider)}>
+            <Button variant="ghost" className="btn-danger-text" disabled={saving} onClick={() => onDelete(provider)}>
               {t('common.delete')}
             </Button>
           ) : (
@@ -251,13 +234,13 @@ export function ProviderDialog({
           <Button variant="ghost" onClick={onClose} disabled={saving}>
             {t('common.cancel')}
           </Button>
-          <Button variant="primary" loading={saving} disabled={!canWrite} onClick={save}>
+          <Button variant="primary" loading={saving} disabled={!canWrite || (matchesDiscovery && discoverMutation.isPending)} onClick={save}>
             {provider ? t('common.saveChanges') : t('provider.create')}
           </Button>
         </>
       }
     >
-      <div className="dialog-stack">
+      <fieldset className="dialog-stack provider-dialog-fields" disabled={saving}>
         <Tabs
           value={tab}
           onChange={(value) => setTab(value)}
@@ -413,26 +396,27 @@ export function ProviderDialog({
               />
             </div>
 
-            {provider ? (
+            {provider && can('ai:providers:update') ? (
               <div className="probe-row">
                 <Button
                   size="sm"
                   variant="secondary"
                   loading={testMutation.isPending}
-                  onClick={() => testMutation.mutate()}
+                  onClick={() => testMutation.mutate(provider.id)}
                 >
-                  {testMutation.isPending ? t('provider.testing') : t('provider.test')}
+                  {testMutation.isPending ? t('provider.testing') : t('provider.testSaved')}
                 </Button>
-                {probe ? (
+                {!testMutation.isPending && probe ? (
                   probe.ok ? (
-                    <span className="probe-ok">
+                    <span className="probe-ok" role="status">
                       ✓ {t('provider.testOk', { ms: probe.latencyMs })}
                       {probe.reply ? ` · ${probe.reply}` : ''}
                     </span>
                   ) : (
-                    <span className="probe-fail">{probe.error}</span>
+                    <span className="probe-fail" role="alert">{probe.error || t('provider.testFailed')}</span>
                   )
                 ) : null}
+                {testMutation.isError ? <span className="probe-fail" role="alert">{errorText(testMutation.error)}</span> : null}
               </div>
             ) : null}
           </>
@@ -440,8 +424,9 @@ export function ProviderDialog({
 
         {tab === 'models' ? (
           <>
-            <div className="input-with-action">
+            <div className="provider-model-toolbar">
               <Input
+                aria-label={t('provider.modelId')}
                 value={modelDraft}
                 placeholder={t('provider.modelPlaceholder')}
                 onChange={(event) => setModelDraft(event.target.value)}
@@ -454,18 +439,23 @@ export function ProviderDialog({
                 autoComplete="off"
                 spellCheck={false}
               />
-              <Button size="sm" variant="secondary" icon={<PlusIcon size={13} />} onClick={addModel}>
+              <Button size="sm" variant="secondary" icon={<PlusIcon size={13} />} onClick={addModel}
+                disabled={!modelDraft.trim() || models.some((model) => model.id === modelDraft.trim())}>
                 {t('provider.addModel')}
               </Button>
-              <Button
+              {can('ai:providers:update') ? <Button
                 size="sm"
                 variant="secondary"
                 loading={discoverMutation.isPending}
-                onClick={() => discoverMutation.mutate()}
+                onClick={discover}
               >
                 {discoverMutation.isPending ? t('provider.discovering') : t('provider.discover')}
-              </Button>
+              </Button> : null}
             </div>
+            {discoveryError ? <p className="field-error" role="alert">{discoveryError}</p> : null}
+            {matchesDiscovery && discoveryCount !== undefined ? <p className="field-hint" role="status">
+              {discoveryCount ? t('provider.discoverComplete', { count: discoveryCount }) : t('provider.discoverEmpty')}
+            </p> : null}
 
             {models.length === 0 ? (
               <p className="field-hint">{t('provider.modelsEmpty')}</p>
@@ -629,7 +619,7 @@ export function ProviderDialog({
             {error}
           </p>
         ) : null}
-      </div>
+      </fieldset>
     </Modal>
   )
 }

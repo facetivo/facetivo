@@ -71,35 +71,38 @@ export function InsightsPage() {
           <span className="insight-stat-value">{facts?.failed ?? 0}</span>
           <span className="insight-stat-note">{failedRate.toFixed(1)}%</span>
         </div>
-        {maySeePeople ? (
-        <Combobox
-          editable
-          className="insight-filter"
-          aria-label={t('insights.filterPerson')}
-          placeholder={t('insights.filterPerson')}
-          value=""
-          onChange={(actorId) => {
-            const picked = (people.data?.items ?? []).find((one) => one.actorId === actorId)
-            if (picked) navigate(`/insights/person/${picked.actorId}?name=${encodeURIComponent(picked.name)}`)
-          }}
-          options={(people.data?.items ?? []).map((one) => ({
-            value: one.actorId,
-            label: one.name || one.actorId.slice(0, 8),
-            keywords: `${one.views}`,
-          }))}
-        />
-        ) : null}
-        <div className="insight-range">
-          {RANGES.map((days) => (
-            <button
-              key={days}
-              type="button"
-              className={days === range ? 'insight-range-on' : undefined}
-              onClick={() => setRange(days)}
-            >
-              {days}d
-            </button>
-          ))}
+        <div className="insight-controls">
+          {maySeePeople ? (
+            <Combobox
+              editable
+              className="insight-filter"
+              aria-label={t('insights.filterPerson')}
+              placeholder={t('insights.filterPerson')}
+              value=""
+              onChange={(actorId) => {
+                const picked = (people.data?.items ?? []).find((one) => one.actorId === actorId)
+                if (picked) navigate(`/insights/person/${picked.actorId}?name=${encodeURIComponent(picked.name)}`)
+              }}
+              options={(people.data?.items ?? []).map((one) => ({
+                value: one.actorId,
+                label: one.name || one.actorId.slice(0, 8),
+                keywords: `${one.views}`,
+              }))}
+            />
+          ) : null}
+          <div className="insight-range">
+            {RANGES.map((days) => (
+              <button
+                key={days}
+                type="button"
+                aria-pressed={days === range}
+                className={days === range ? 'insight-range-on' : undefined}
+                onClick={() => setRange(days)}
+              >
+                {days}d
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -112,99 +115,105 @@ export function InsightsPage() {
           {entities.length === 0 ? (
             <EmptyState title={t('insights.noEntities')} description={t('insights.noEntitiesHint')} />
           ) : (
-            <table className="data-table">
-              <colgroup>
-                <col />
-                <col style={{ width: '7rem' }} />
-                <col style={{ width: '7rem' }} />
-                <col style={{ width: '7rem' }} />
-                <col style={{ width: '7rem' }} />
-                <col style={{ width: '7rem' }} />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th>{t('insights.entity')}</th>
-                  <th className="num">{t('insights.views')}</th>
-                  <th className="num">{t('insights.visitsCount')}</th>
-                  <th className="num">{t('insights.peopleCount')}</th>
-                  <th className="num">{t('insights.median')}</th>
-                  <th className="num">{t('insights.p90')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {entities.map((one) => (
-                  <tr key={one.entity}>
-                    <td>{one.entity}</td>
-                    <td className="num">{one.views}</td>
-                    <td className="num">{one.visits}</td>
-                    <td className="num">{one.people}</td>
-                    <td className="num">{seconds(one.dwellP50Ms)}</td>
-                    <td className="num">{seconds(one.dwellP90Ms)}</td>
+            <div className="table-scroll insight-table-scroll" role="region" aria-label={t('insights.entity')} tabIndex={0}>
+              <table className="data-table" style={{ minWidth: '43rem' }}>
+                <colgroup>
+                  <col />
+                  <col style={{ width: '7rem' }} />
+                  <col style={{ width: '7rem' }} />
+                  <col style={{ width: '7rem' }} />
+                  <col style={{ width: '7rem' }} />
+                  <col style={{ width: '7rem' }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th scope="col">{t('insights.entity')}</th>
+                    <th scope="col" className="num">{t('insights.views')}</th>
+                    <th scope="col" className="num">{t('insights.visitsCount')}</th>
+                    <th scope="col" className="num">{t('insights.peopleCount')}</th>
+                    <th scope="col" className="num">{t('insights.median')}</th>
+                    <th scope="col" className="num">{t('insights.p90')}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {entities.map((one) => (
+                    <tr key={one.entity}>
+                      <td>{one.entity}</td>
+                      <td className="num">{one.views}</td>
+                      <td className="num">{one.visits}</td>
+                      <td className="num">{one.people}</td>
+                      <td className="num">{seconds(one.dwellP50Ms)}</td>
+                      <td className="num">{seconds(one.dwellP90Ms)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
 
           <h2 className="insight-heading">{t('insights.actions')}</h2>
           {actions.length === 0 ? (
             <p className="insight-empty">{t('insights.noActions')}</p>
           ) : (
-            <table className="data-table">
-              <colgroup>
-                <col />
-                <col style={{ width: '7rem' }} />
-                <col style={{ width: '7rem' }} />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th>{t('insights.action')}</th>
-                  <th className="num">{t('insights.count')}</th>
-                  <th className="num">{t('insights.peopleCount')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {actions.map((one) => (
-                  <tr key={one.target}>
-                    <td className="mono">{one.target}</td>
-                    <td className="num">{one.count}</td>
-                    <td className="num">{one.people}</td>
+            <div className="table-scroll insight-table-scroll" role="region" aria-label={t('insights.actions')} tabIndex={0}>
+              <table className="data-table" style={{ minWidth: '26rem' }}>
+                <colgroup>
+                  <col />
+                  <col style={{ width: '7rem' }} />
+                  <col style={{ width: '7rem' }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th scope="col">{t('insights.action')}</th>
+                    <th scope="col" className="num">{t('insights.count')}</th>
+                    <th scope="col" className="num">{t('insights.peopleCount')}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {actions.map((one) => (
+                    <tr key={one.target}>
+                      <td className="mono">{one.target}</td>
+                      <td className="num">{one.count}</td>
+                      <td className="num">{one.people}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
 
           <h2 className="insight-heading">{t('insights.failures')}</h2>
           {failures.length === 0 ? (
             <p className="insight-empty">{t('insights.noFailures')}</p>
           ) : (
-            <table className="data-table">
-              <colgroup>
-                <col />
-                <col style={{ width: '7rem' }} />
-                <col style={{ width: '7rem' }} />
-                <col style={{ width: '7rem' }} />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th>{t('insights.dataset')}</th>
-                  <th className="num">{t('insights.failedCount')}</th>
-                  <th className="num">{t('insights.total')}</th>
-                  <th className="num">{t('insights.rate')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {failures.map((one) => (
-                  <tr key={one.dataset}>
-                    <td>{one.dataset}</td>
-                    <td className="num">{one.failed}</td>
-                    <td className="num">{one.total}</td>
-                    <td className="num">{one.total ? Math.round((one.failed / one.total) * 100) : 0}%</td>
+            <div className="table-scroll insight-table-scroll" role="region" aria-label={t('insights.failures')} tabIndex={0}>
+              <table className="data-table" style={{ minWidth: '29rem' }}>
+                <colgroup>
+                  <col />
+                  <col style={{ width: '7rem' }} />
+                  <col style={{ width: '7rem' }} />
+                  <col style={{ width: '7rem' }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th scope="col">{t('insights.dataset')}</th>
+                    <th scope="col" className="num">{t('insights.failedCount')}</th>
+                    <th scope="col" className="num">{t('insights.total')}</th>
+                    <th scope="col" className="num">{t('insights.rate')}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {failures.map((one) => (
+                    <tr key={one.dataset}>
+                      <td>{one.dataset}</td>
+                      <td className="num">{one.failed}</td>
+                      <td className="num">{one.total}</td>
+                      <td className="num">{one.total ? Math.round((one.failed / one.total) * 100) : 0}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </>
       )}

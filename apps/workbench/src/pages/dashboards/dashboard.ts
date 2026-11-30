@@ -233,7 +233,7 @@ export function readFilters(params: URLSearchParams, filters: DashboardFilter[])
       continue
     }
     const kept = raw.filter((one) => one !== '')
-    if (kept.length > 0) values[filter.id] = kept
+    if (kept.length > 0 || (filter.kind === 'enum' && filter.default)) values[filter.id] = kept
   }
   return values
 }
@@ -243,7 +243,12 @@ export function writeFilters(values: FilterValues, filters: DashboardFilter[]): 
   const params = new URLSearchParams()
   for (const filter of filters) {
     const held = values[filter.id]
-    if (!held || held.every((one) => one === '')) continue
+    if (!held) continue
+    if (held.every((one) => one === '')) {
+      // An empty enum value in the address explicitly clears a saved default.
+      if (filter.kind === 'enum' && filter.default) params.set(filterKey(filter.id), '')
+      continue
+    }
     if (filter.kind === 'date') {
       params.set(filterKey(filter.id), `${held[0] ?? ''}..${held[1] ?? ''}`)
       continue

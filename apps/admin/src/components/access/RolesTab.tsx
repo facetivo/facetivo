@@ -9,10 +9,11 @@ import { useRoles } from '../../state/roles'
 import { useToast } from '@console/state/toast'
 import type { RoleInfo } from '@console/types'
 import { RoleDialog } from './RoleDialog'
+import '../resource-list.css'
 
 export function RolesTab() {
   const { t, errorText } = useI18n()
-  const { roles, isPending, name, description } = useRoles()
+  const { roles, isPending, error, retry, name, description } = useRoles()
   const { can } = useAuth()
   const { push } = useToast()
   const queryClient = useQueryClient()
@@ -44,10 +45,10 @@ export function RolesTab() {
     return all.filter(
       (role) =>
         role.key.includes(query) ||
-        role.name.toLowerCase().includes(query) ||
-        role.description.toLowerCase().includes(query),
+        name(role.key).toLowerCase().includes(query) || role.name.toLowerCase().includes(query) ||
+        description(role.key).toLowerCase().includes(query) || role.description.toLowerCase().includes(query),
     )
-  }, [roles, search])
+  }, [description, name, roles, search])
 
   return (
     <div className="access-tab">
@@ -77,16 +78,20 @@ export function RolesTab() {
         <div className="panel-loading">
           <Spinner />
         </div>
+      ) : error ? (
+        <p className="field-error" role="alert">
+          {errorText(error)} <Button size="sm" onClick={retry}>{t('common.retry')}</Button>
+        </p>
       ) : filtered.length === 0 ? (
         <EmptyState
           title={search ? t('access.noResults') : t('access.rolesEmpty')}
           description={search ? '' : t('access.roleRankHint')}
         />
       ) : (
-        <div className="access-list">
+        <div className="access-list admin-resource-list">
           {filtered.map((role) => (
             <div
-              className="access-row access-row-clickable"
+              className="access-row access-row-clickable admin-resource-row"
               key={role.key}
             >
               <button
@@ -98,8 +103,10 @@ export function RolesTab() {
                   setEditTarget(role)
                 }}
               >
-                <span className="access-row-name">
-                  {name(role.key)}
+                <span className="admin-resource-identity">
+                  <span className="access-row-name admin-resource-name" title={name(role.key)}>{name(role.key)}</span>
+                </span>
+                <span className="admin-resource-states">
                   {role.isDefault ? (
                     <span className="access-chip access-chip-accent">
                       {t('access.defaultBadge')}
@@ -107,7 +114,7 @@ export function RolesTab() {
                   ) : null}
                   {role.builtin ? <span className="access-chip">{t('access.systemRole')}</span> : null}
                 </span>
-                <span className="access-row-meta">
+                <span className="access-row-meta admin-resource-description" title={description(role.key) || role.key}>
                   {description(role.key) || role.key}
                 </span>
               </button>

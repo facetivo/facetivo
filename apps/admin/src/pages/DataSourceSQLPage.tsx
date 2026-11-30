@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { Button, Field, Input, Modal, Select, Spinner } from '@console/components/ui'
+import { ChevronLeftIcon } from '@console/components/icons'
 import { SQLWorkbench } from '@console/components/sql/SQLWorkbench'
 import type { SQLDialect } from '@console/components/sql/statement'
 import { useI18n, type MessageKey } from '@console/i18n'
@@ -18,6 +19,9 @@ function quote(engine: string, name: string) {
 export function DataSourceSQLPage() {
   const { dataSourceId = '' } = useParams()
   const [params, setParams] = useSearchParams()
+  const location = useLocation()
+  const listSearch = location.state?.dataSourceListSearch
+  const list = { pathname: '/datasources', search: typeof listSearch === 'string' ? listSearch : '' }
   const { t, errorText } = useI18n()
   const { can } = useAuth()
   const allowed = can('data:datasources:query')
@@ -29,11 +33,13 @@ export function DataSourceSQLPage() {
   if (!allowed) return <p role="alert">{t('error.forbidden')}</p>
   if (source.isPending) return <Spinner />
   if (source.isError) return <p role="alert">{errorText(source.error)}</p>
-  return <DataSourceSQL key={dataSourceId} source={source.data.dataSource} runID={params.get('run') ?? ''}
-    onRun={(id) => setParams({ run: id })} />
+  return <DataSourceSQL key={dataSourceId} source={source.data.dataSource} runID={params.get('run') ?? ''} list={list}
+    onRun={(id) => setParams({ run: id }, { state: location.state })} />
 }
 
-function DataSourceSQL({ source, runID, onRun }: { source: DataSource; runID: string; onRun: (id: string) => void }) {
+function DataSourceSQL({ source, runID, list, onRun }: {
+  source: DataSource; runID: string; list: { pathname: string; search: string }; onRun: (id: string) => void
+}) {
   const { t, errorText } = useI18n()
   const { can } = useAuth()
   const [schema, setSchema] = useState('')
@@ -60,7 +66,8 @@ function DataSourceSQL({ source, runID, onRun }: { source: DataSource; runID: st
   ]
   return <>
     <SQLWorkbench title={t('sql.adminTitle')} showTitle={false} scopeKey={`admin:${source.id}`} runID={runID} openRun={onRun}
-      target={<><Link to="/datasources" title={source.name}>{source.name}</Link>
+      target={<><Link to={list} className="icon-btn" title={t('datasources.backToList')} aria-label={t('datasources.backToList')}><ChevronLeftIcon size={16} /></Link>
+        <strong className="sql-workbench-source" title={source.name}>{source.name}</strong>
         <span className="muted sql-workbench-source" title={source.catalog || undefined}>{t(`dialect.${source.engine}` as MessageKey)}{source.catalog ? ` · ${source.catalog}` : ''}</span>
         {can('data:datasources:update') ? <Button size="sm" onClick={() => setPolicyOpen(true)}>{t('sql.policy')}</Button> : null}
       </>}

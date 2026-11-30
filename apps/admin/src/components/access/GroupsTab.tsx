@@ -14,6 +14,7 @@ import { adminApi as api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
 import type { Group } from '@console/types'
 import { GroupDialog } from './GroupDialog'
+import '../resource-list.css'
 
 const PAGE_SIZE = 20
 
@@ -81,15 +82,19 @@ export function GroupsTab({ onCreate }: { onCreate: () => void }) {
 
       {listQuery.isPending ? (
         <TableSkeleton rows={4} columns={2} />
+      ) : listQuery.isError ? (
+        <p className="field-error" role="alert">
+          {errorText(listQuery.error)} <Button size="sm" onClick={() => void listQuery.refetch()}>{t('common.retry')}</Button>
+        </p>
       ) : groups.length === 0 ? (
         <EmptyState
           title={debounced ? t('access.noResults') : t('access.groupsEmpty')}
           description={debounced ? '' : t('groups.emptyDescription')}
         />
       ) : (
-        <div className="access-list">
+        <div className="access-list admin-resource-list">
           {groups.map((group) => (
-            <div className="access-row access-row-clickable" key={group.id}>
+            <div className="access-row access-row-clickable admin-resource-row" key={group.id}>
               <button
                 type="button"
                 className="access-row-main"
@@ -98,13 +103,11 @@ export function GroupsTab({ onCreate }: { onCreate: () => void }) {
                   setEditTarget(group)
                 }}
               >
-                <span className="access-row-name">{group.name}</span>
-                {group.everyone || group.description ? (
-                  <span className="access-row-meta">
-                    {group.everyone ? `${t('access.everyoneBadge')} · ` : ''}
-                    {group.description}
-                  </span>
-                ) : null}
+                <span className="admin-resource-identity">
+                  <span className="access-row-name admin-resource-name" title={group.name}>{group.name}</span>
+                </span>
+                {group.everyone ? <span className="access-chip">{t('access.everyoneBadge')}</span> : null}
+                {group.description ? <span className="access-row-meta admin-resource-description" title={group.description}>{group.description}</span> : null}
               </button>
               <IconButton
                 label={`${t('common.delete')} ${group.name}`}

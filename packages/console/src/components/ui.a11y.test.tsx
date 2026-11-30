@@ -9,7 +9,7 @@ import { createRef, StrictMode, useRef, useState } from 'react'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { Button, Combobox, Drawer, Field, Input, Menu, Modal, Select } from './ui'
+import { Button, Combobox, Drawer, Field, Input, Menu, Modal, Select, Tabs } from './ui'
 
 vi.mock('../i18n', () => ({
   useI18n: () => ({ t: (key: string) => key === 'common.close' ? 'Close' : key }),
@@ -20,6 +20,27 @@ const items = [
   { label: 'Unavailable', disabled: true, onSelect: vi.fn() },
   { label: 'Last', onSelect: vi.fn() },
 ]
+
+it('keeps one tab stop and switches tabs with arrow and boundary keys', async () => {
+  const user = userEvent.setup()
+  function Example() {
+    const [value, setValue] = useState('one')
+    return <><Tabs label="Sections" value={value} onChange={setValue} items={[
+      { value: 'one', label: 'First' }, { value: 'two', label: 'Second' }, { value: 'three', label: 'Last' },
+    ]} /><button type="button">Continue</button></>
+  }
+  render(<Example />)
+  await user.tab()
+  expect(screen.getByRole('tab', { name: 'First', selected: true })).toHaveFocus()
+  await user.keyboard('{ArrowLeft}')
+  expect(screen.getByRole('tab', { name: 'Last', selected: true })).toHaveFocus()
+  await user.keyboard('{Home}{ArrowRight}')
+  expect(screen.getByRole('tab', { name: 'Second', selected: true })).toHaveFocus()
+  await user.keyboard('{End}')
+  expect(screen.getByRole('tab', { name: 'Last', selected: true })).toHaveFocus()
+  await user.tab()
+  expect(screen.getByRole('button', { name: 'Continue' })).toHaveFocus()
+})
 
 describe('shared menus', () => {
   it('reuses existing buttons, merges styles, events and refs, and skips disabled items', async () => {

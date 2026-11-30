@@ -7,6 +7,7 @@ import { useAuth } from '@console/state/auth'
 import { useTheme } from '../lib/theme'
 import { Button, Field, IconButton, Input, Spinner } from '@console/components/ui'
 import { AlertIcon, BrandMark, MoonIcon, SunIcon } from '@console/components/icons'
+import { adminReturnTo } from '../lib/auth-navigation'
 
 // Which of the two doors to draw is the deployment's decision, not this page's:
 // a standalone process owns the form, an external one only says where it is.
@@ -22,7 +23,7 @@ export function LoginPage() {
   const [fields, setFields] = useState<Record<string, string>>({})
   const [submitting, setSubmitting] = useState(false)
 
-  const from = (location.state as { from?: string } | null)?.from ?? '/overview'
+  const from = adminReturnTo(location.search)
   const standalone = config?.mode === 'standalone'
 
   useEffect(() => {
@@ -61,7 +62,6 @@ export function LoginPage() {
     setSubmitting(true)
     try {
       await login(identifier, password)
-      navigate(from, { replace: true })
     } catch (err) {
       if (err instanceof ApiError) {
         setError(errorText(err))

@@ -67,6 +67,7 @@ export function AgentsPage() {
         onOpenChange={setOpen}
         headSlot={head}
         head={agentId ? null : <h1 className="wb-page-title">{t('agents.title')}</h1>}
+        listAction={!creating ? <Button variant="primary" size="sm" icon={<PlusIcon size={14} />} onClick={openNewAgent}>{t('agents.new')}</Button> : null}
         panel={
           <AgentsPanel
             items={agents}
@@ -83,7 +84,6 @@ export function AgentsPage() {
             activeId={agentId ?? null}
             creating={creating}
             onSelect={(id) => navigate(space.href(`/agents/${id}`), { replace: id === agentId })}
-            onNew={openNewAgent}
           />
         }
       >
@@ -114,7 +114,6 @@ export function AgentsPage() {
               <RobotIcon size={22} />
               <div><h2 id="agents-overview-title">{t('agents.landingTitle')}</h2>
                 <p>{t('agents.landingDescription')}</p></div>
-              <Button variant="primary" size="sm" icon={<PlusIcon size={14} />} onClick={openNewAgent}>{t('agents.new')}</Button>
             </header>
             <div className="configuration-overview-meta"><span>{homeName}</span><span>{total} {t('agents.title')}</span></div>
             {agentsQuery.isPending ? <Spinner /> : agents.length ? (

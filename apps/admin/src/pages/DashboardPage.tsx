@@ -185,16 +185,6 @@ export function DashboardPage() {
           <EmptyState
             title={t('users.emptyTitle')}
             description={t('users.emptyDescription')}
-            action={
-              <Button
-                size="sm"
-                variant="primary"
-                icon={<PlusIcon size={14} />}
-                onClick={() => navigate('/users?new=1')}
-              >
-                {t('users.add')}
-              </Button>
-            }
           />
         )}
       </Card>

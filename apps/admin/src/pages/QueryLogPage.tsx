@@ -1,11 +1,11 @@
 import { FunnelIcon } from '@console/components/icons'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useId, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   Button,
   Combobox,
   EmptyState,
+  Field,
   Input,
   Modal,
   Pagination,
@@ -22,14 +22,34 @@ const PAGE_SIZE = 20
 // The narrower questions this page can be asked: this dataset, this connection, this person, since
 // this morning, touching this table. The endpoint has taken all of them since it was written; the
 // page asked about status and nothing else, which is a log nobody can search.
-const SPANS = ['', 'hour', 'day', 'week', 'month'] as const
-type Span = (typeof SPANS)[number]
+type Span = '' | 'hour' | 'day' | 'week' | 'month'
 
 const SPAN_HOURS: Record<Exclude<Span, ''>, number> = {
   hour: 1,
   day: 24,
   week: 24 * 7,
   month: 24 * 30,
+}
+
+const queryStatuses = {
+  ok: 'audit.statusOk',
+  failed: 'audit.statusFailed',
+  cancelled: 'audit.statusCancelled',
+  running: 'audit.statusRunning',
+} as const
+
+type QueryFilters = {
+  status: string
+  datasetId: string
+  dataSourceId: string
+  actorId: string
+  span: Span
+  floor: string
+  rowsFloor: string
+}
+
+const emptyFilters: QueryFilters = {
+  status: '', datasetId: '', dataSourceId: '', actorId: '', span: '', floor: '', rowsFloor: '',
 }
 
 // The columns of the log, in the order the eye reads them. Each one says what it sorts by, so the
@@ -45,69 +65,6 @@ const COLUMNS = [
   { key: 'statement', label: 'audit.colStatement', numeric: false },
 ] as const
 
-/**
- * The filter for one column, in that column's header: an icon that opens a panel under it.
- *
- * Not a second row of controls — a table with a filter row is a table with two headers, and the one
- * people read is the first. The icon is small, sits at the end of the header, and says whether it is
- * narrowing anything.
- */
-function HeaderFilter({ active, label, children }: { active: boolean; label: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false)
-  const [at, setAt] = useState({ left: 0, top: 0 })
-  const button = useRef<HTMLButtonElement>(null)
-  const panel = useRef<HTMLDivElement>(null)
-  const closing = useRef<number | undefined>(undefined)
-
-  const show = () => {
-    window.clearTimeout(closing.current)
-    const box = button.current?.getBoundingClientRect()
-    if (!box) return
-    setAt({ left: box.left, top: box.bottom + 6 })
-    setOpen(true)
-  }
-  // A pointer on its way from the icon to the panel crosses a few pixels of table; leaving without
-  // that grace closes the panel before it can be reached.
-  const hide = () => {
-    closing.current = window.setTimeout(() => setOpen(false), 140)
-  }
-
-  return (
-    <>
-      <button
-        ref={button}
-        type="button"
-        className={active ? 'audit-filter is-on' : 'audit-filter'}
-        aria-label={label}
-        aria-expanded={open}
-        onMouseEnter={show}
-        onMouseLeave={hide}
-        onFocus={show}
-        onBlur={hide}
-        onClick={() => (open ? setOpen(false) : show())}
-      >
-        <FunnelIcon size={12} />
-      </button>
-      {open
-        ? createPortal(
-            <div
-              ref={panel}
-              className="audit-filter-panel"
-              role="group"
-              aria-label={label}
-              style={{ left: at.left, top: at.top }}
-              onMouseEnter={() => window.clearTimeout(closing.current)}
-              onMouseLeave={hide}
-            >
-              {children}
-            </div>,
-            document.body,
-          )
-        : null}
-    </>
-  )
-}
-
 const statusChip = (status: string) =>
   status === 'ok' ? 'access-chip' : 'access-chip access-chip-bad'
 
@@ -122,17 +79,10 @@ function since(span: Span): string | undefined {
 // an audit answers "who changed the definition", this answers "what touched the table". Same
 // evidence, different question, different retention.
 export function QueryLogPage() {
-  const { t, dateTime, relative } = useI18n()
+  const { t, dateTime, relative, errorText } = useI18n()
   const { push } = useToast()
-  const [status, setStatus] = useState('')
-  const [datasetId, setDatasetId] = useState('')
-  const [dataSourceId, setDataSourceId] = useState('')
-  const [actorId, setActorId] = useState('')
-  const [span, setSpan] = useState<Span>('')
-  // A floor in milliseconds, typed: any number, not the four somebody guessed when this page was
-  // written. '' is no floor.
-  const [floor, setFloor] = useState('')
-  const [rowsFloor, setRowsFloor] = useState('')
+  const [filters, setFilters] = useState(emptyFilters)
+  const [filtersOpen, setFiltersOpen] = useState(false)
   // Which column the list is read down, and which way. The log is a table, so its header says so.
   const [sort, setSort] = useState('time')
   const [desc, setDesc] = useState(true)
@@ -144,29 +94,27 @@ export function QueryLogPage() {
   // A filter being typed is not a question, and this is the only one that arrives a character at a
   // time: it waits for the typing to stop before the log is asked again.
   useEffect(() => {
-    const timer = setTimeout(() => setAsked(keyword.trim()), 300)
+    const term = keyword.trim()
+    if (term === asked) return
+    const timer = setTimeout(() => {
+      setAsked(term)
+      setPage(1)
+    }, 300)
     return () => clearTimeout(timer)
-  }, [keyword])
-
-  // Every filter starts the log again at the first page: page four of a different question is a
-  // page nobody asked for.
-  const narrow = <T,>(set: (value: T) => void) => (value: T) => {
-    set(value)
-    setPage(1)
-  }
+  }, [asked, keyword])
 
   const trail = useQuery({
-    queryKey: ['queryLog', { status, datasetId, dataSourceId, actorId, span, floor, rowsFloor, asked, sort, desc, page }],
+    queryKey: ['queryLog', filters, { asked, sort, desc, page }],
     queryFn: () =>
       api.listAuditQueries({
-        status: status || undefined,
-        datasetId: datasetId || undefined,
-        dataSourceId: dataSourceId || undefined,
-        actorId: actorId || undefined,
+        status: filters.status || undefined,
+        datasetId: filters.datasetId || undefined,
+        dataSourceId: filters.dataSourceId || undefined,
+        actorId: filters.actorId || undefined,
         q: asked || undefined,
-        minElapsedMs: floor ? Number(floor) : undefined,
-        minRows: rowsFloor ? Number(rowsFloor) : undefined,
-        from: since(span),
+        minElapsedMs: filters.floor ? Number(filters.floor) : undefined,
+        minRows: filters.rowsFloor ? Number(filters.rowsFloor) : undefined,
+        from: since(filters.span),
         sort: sort === 'time' ? undefined : sort,
         dir: desc ? 'desc' : 'asc',
         pageSize: PAGE_SIZE,
@@ -175,28 +123,17 @@ export function QueryLogPage() {
     placeholderData: keepPreviousData,
   })
 
-  // What the three pickers offer. A log page that loaded every dataset before it could be read
-  // would cost more than the log; the pickers' own filter is what narrows a list longer than this.
-  const datasets = useQuery({
-    queryKey: ['datasets', 'query-log-picker'],
-    queryFn: () => api.listDatasets({ pageSize: 200 }),
-    staleTime: 5 * 60_000,
-  })
-  const sources = useQuery({
-    queryKey: ['datasources', 'query-log-picker'],
-    queryFn: () => api.listDataSources({ pageSize: 200 }),
-    staleTime: 5 * 60_000,
-  })
-  const people = useQuery({
-    queryKey: ['users', 'query-log-picker'],
-    queryFn: () => api.listUsers({ pageSize: 200 }),
-    staleTime: 5 * 60_000,
-  })
-
   const items = trail.data?.items ?? []
   const chosen = items.find((one: QueryRecord) => one.id === open)
   const total = trail.data?.total ?? 0
-  const narrowed = Boolean(asked || status || datasetId || dataSourceId || actorId || span || floor)
+  const activeFilterCount = Object.values(filters).filter(Boolean).length
+  const narrowed = Boolean(asked || activeFilterCount)
+  const clearFilters = () => {
+    setFilters(emptyFilters)
+    setKeyword('')
+    setAsked('')
+    setPage(1)
+  }
 
   // A header toggles its own column: first press sorts by it, the next turns it around.
   const sortBy = (key: string) => {
@@ -208,147 +145,6 @@ export function QueryLogPage() {
     setPage(1)
   }
 
-  // Each column's filter, as the header asks for it: the control itself, not a row of them.
-  const filterFor = (key: string) => {
-    if (key === 'time') {
-      return (
-        <HeaderFilter active={Boolean(span)} label={t('audit.anyTime')}>
-          <Select
-            aria-label={t('audit.anyTime')}
-            value={span}
-            onChange={(event) => narrow(setSpan)(event.target.value as Span)}
-          >
-            <option value="">{t('audit.anyTime')}</option>
-            <option value="hour">{t('audit.spanHour')}</option>
-            <option value="day">{t('audit.spanDay')}</option>
-            <option value="week">{t('audit.spanWeek')}</option>
-            <option value="month">{t('audit.spanMonth')}</option>
-          </Select>
-        </HeaderFilter>
-      )
-    }
-    if (key === 'dataset') {
-      return (
-        <HeaderFilter active={Boolean(datasetId)} label={t('audit.anyDataset')}>
-          <Combobox
-            editable
-            aria-label={t('audit.anyDataset')}
-            placeholder={t('audit.anyDataset')}
-            value={datasetId}
-            onChange={narrow(setDatasetId)}
-            options={[
-              { value: '', label: t('audit.anyDataset') },
-              ...(datasets.data?.items ?? []).map((one) => ({
-                value: one.id, label: one.name || one.slug, keywords: one.slug,
-              })),
-            ]}
-          />
-        </HeaderFilter>
-      )
-    }
-    if (key === 'source') {
-      return (
-        <HeaderFilter active={Boolean(dataSourceId)} label={t('audit.anySource')}>
-          <Combobox
-            editable
-            aria-label={t('audit.anySource')}
-            placeholder={t('audit.anySource')}
-            value={dataSourceId}
-            onChange={narrow(setDataSourceId)}
-            options={[
-              { value: '', label: t('audit.anySource') },
-              ...(sources.data?.items ?? []).map((one) => ({
-                value: one.id, label: one.name || one.slug, keywords: one.slug,
-              })),
-            ]}
-          />
-        </HeaderFilter>
-      )
-    }
-    if (key === 'status') {
-      return (
-        <HeaderFilter active={Boolean(status)} label={t('audit.anyStatus')}>
-          <Select
-            aria-label={t('audit.anyStatus')}
-            value={status}
-            onChange={(event) => narrow(setStatus)(event.target.value)}
-          >
-            <option value="">{t('audit.anyStatus')}</option>
-            <option value="ok">{t('audit.statusOk')}</option>
-            <option value="failed">{t('audit.statusFailed')}</option>
-            <option value="cancelled">{t('audit.statusCancelled')}</option>
-            <option value="running">{t('audit.statusRunning')}</option>
-          </Select>
-        </HeaderFilter>
-      )
-    }
-    if (key === 'actor') {
-      return (
-        <HeaderFilter active={Boolean(actorId)} label={t('audit.anyActor')}>
-          <Combobox
-            editable
-            aria-label={t('audit.anyActor')}
-            placeholder={t('audit.anyActor')}
-            value={actorId}
-            onChange={narrow(setActorId)}
-            options={[
-              { value: '', label: t('audit.anyActor') },
-              ...(people.data?.items ?? []).map((one) => ({
-                value: one.id, label: one.name || one.username, keywords: `${one.username} ${one.email}`,
-              })),
-            ]}
-          />
-        </HeaderFilter>
-      )
-    }
-    if (key === 'rows') {
-      return (
-        <HeaderFilter active={Boolean(rowsFloor)} label={t('audit.rowsFloor')}>
-          <Input
-            type="number"
-            min={0}
-            inputMode="numeric"
-            aria-label={t('audit.rowsFloor')}
-            placeholder={t('audit.rowsFloor')}
-            value={rowsFloor}
-            onChange={(event) => narrow(setRowsFloor)(event.target.value)}
-          />
-        </HeaderFilter>
-      )
-    }
-    if (key === 'rows') {
-      return (
-        <HeaderFilter active={Boolean(rowsFloor)} label={t('audit.rowsFloor')}>
-          <Input
-            type="number"
-            min={0}
-            inputMode="numeric"
-            aria-label={t('audit.rowsFloor')}
-            placeholder={t('audit.rowsFloor')}
-            value={rowsFloor}
-            onChange={(event) => narrow(setRowsFloor)(event.target.value)}
-          />
-        </HeaderFilter>
-      )
-    }
-    if (key === 'elapsed') {
-      return (
-        <HeaderFilter active={Boolean(floor)} label={t('audit.anySpeed')}>
-          <Input
-            type="number"
-            min={0}
-            inputMode="numeric"
-            aria-label={t('audit.anySpeed')}
-            placeholder={t('audit.slowPlaceholder')}
-            value={floor}
-            onChange={(event) => narrow(setFloor)(event.target.value)}
-          />
-        </HeaderFilter>
-      )
-    }
-    return null
-  }
-
   const copy = (record: QueryRecord) => {
     void navigator.clipboard.writeText(record.statement).then(
       () => push('success', t('audit.statementCopied')),
@@ -358,101 +154,114 @@ export function QueryLogPage() {
 
   return (
     <div className="section">
-      {/* The one control that is a text box, on a line of its own: a search field squeezed between
-          two pickers is a field nobody sees. */}
       <div className="audit-search-row">
         <Input
           className="audit-search"
           value={keyword}
           placeholder={t('audit.searchStatement')}
           aria-label={t('audit.searchStatement')}
-          onChange={(event) => {
-            setKeyword(event.target.value)
-            setPage(1)
-          }}
+          onChange={(event) => setKeyword(event.target.value)}
         />
+        <Button type="button" aria-haspopup="dialog" icon={<FunnelIcon size={14} />} onClick={() => setFiltersOpen(true)}>
+          {t('audit.filters')}{activeFilterCount ? ` (${activeFilterCount})` : ''}
+        </Button>
       </div>
       {trail.isPending ? (
         <div className="panel-loading">
           <Spinner />
         </div>
+      ) : trail.isError && !trail.data ? (
+        <div className="content">
+          <p className="field-error" role="alert">{errorText(trail.error)}</p>
+          <Button type="button" size="sm" onClick={() => void trail.refetch()}>{t('common.retry')}</Button>
+        </div>
       ) : items.length === 0 ? (
         <EmptyState
           title={narrowed ? t('audit.noMatchingQueries') : t('audit.noQueries')}
-          description={t('audit.noQueriesHint')}
+          description={narrowed ? '' : t('audit.noQueriesHint')}
+          action={narrowed ? <Button type="button" size="sm" onClick={clearFilters}>{t('common.clearFilters')}</Button> : undefined}
         />
       ) : (
-        <table className="audit-table">
-          {/* Widths are the filters' widths: a column is as wide as the control somebody types in,
-              not just as the value it prints. */}
-          <colgroup>
-            <col style={{ width: '11rem' }} />
-            <col style={{ width: '11rem' }} />
-            <col style={{ width: '10rem' }} />
-            <col style={{ width: '8rem' }} />
-            <col style={{ width: '7rem' }} />
-            <col style={{ width: '7rem' }} />
-            <col style={{ width: '4rem' }} />
-            <col />
-          </colgroup>
-          <thead>
-            <tr>
-              {COLUMNS.map((column) => {
-                const active = sort === column.key
-                const sortable = column.key !== 'statement'
-                return (
-                  <th
-                    key={column.key}
-                    className={column.numeric ? 'audit-th audit-th-num' : 'audit-th'}
-                    aria-sort={active ? (desc ? 'descending' : 'ascending') : undefined}
-                  >
-                    <span className="audit-th-inner">
-                      {sortable ? (
-                        <button type="button" className="audit-sort" onClick={() => sortBy(column.key)}>
-                          {t(column.label)}
-                          <span className="audit-sort-mark">{active ? (desc ? '↓' : '↑') : ''}</span>
-                        </button>
-                      ) : (
-                        <span className="audit-th-label">{t(column.label)}</span>
-                      )}
-                      {filterFor(column.key)}
-                    </span>
-                  </th>
-                )
-              })}
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((record: QueryRecord) => (
-              // The whole line opens the statement: it is written to look like one row of a table,
-              // and a row that only responds on three characters is a row people click twice.
-              <tr
-                key={record.id}
-                className="audit-tr"
-                tabIndex={0}
-                onClick={() => setOpen(record.id)}
-                onKeyDown={(event) => { if (event.key === 'Enter') setOpen(record.id) }}
-              >
-                <td className="audit-td-when">{dateTime(record.createdAt)}</td>
-                <td className="audit-td-name">{record.datasetSlugs?.join(', ') || record.datasetSlug || '—'}</td>
-                <td className="audit-td-name">{record.dataSourceSlug || '—'}</td>
-                <td>
-                  <span className={statusChip(record.status)}>{record.status}</span>
-                </td>
-                <td className="audit-td-name">{record.actorName || '—'}</td>
-                <td className="audit-td-num">{record.elapsedMs}ms</td>
-                <td className="audit-td-num">{record.rowCount}</td>
-                <td className="audit-td-sql">{record.statement}</td>
+        <div className="table-scroll audit-table-scroll" role="region" aria-label={t('nav.queryLog')} tabIndex={0}>
+          <table className="audit-table">
+            <colgroup>
+              <col style={{ width: '11rem' }} />
+              <col style={{ width: '11rem' }} />
+              <col style={{ width: '10rem' }} />
+              <col style={{ width: '8rem' }} />
+              <col style={{ width: '7rem' }} />
+              <col style={{ width: '7rem' }} />
+              <col style={{ width: '4rem' }} />
+              <col />
+            </colgroup>
+            <thead>
+              <tr>
+                {COLUMNS.map((column) => {
+                  const active = sort === column.key
+                  const sortable = column.key !== 'statement'
+                  return (
+                    <th
+                      key={column.key}
+                      scope="col"
+                      className={column.numeric ? 'audit-th audit-th-num' : 'audit-th'}
+                      aria-sort={active ? (desc ? 'descending' : 'ascending') : undefined}
+                    >
+                      <span className="audit-th-inner">
+                        {sortable ? (
+                          <button type="button" className="audit-sort" onClick={() => sortBy(column.key)}>
+                            {t(column.label)}
+                            <span className="audit-sort-mark">{active ? (desc ? '↓' : '↑') : ''}</span>
+                          </button>
+                        ) : (
+                          <span className="audit-th-label">{t(column.label)}</span>
+                        )}
+                      </span>
+                    </th>
+                  )
+                })}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {items.map((record: QueryRecord) => (
+                // The whole line opens the statement: it is written to look like one row of a table,
+                // and a row that only responds on three characters is a row people click twice.
+                <tr
+                  key={record.id}
+                  className="audit-tr"
+                  tabIndex={0}
+                  onClick={() => setOpen(record.id)}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter' && event.key !== ' ') return
+                    event.preventDefault()
+                    setOpen(record.id)
+                  }}
+                >
+                  <td className="audit-td-when">{dateTime(record.createdAt)}</td>
+                  <td className="audit-td-name">{record.datasetSlugs?.join(', ') || record.datasetSlug || '—'}</td>
+                  <td className="audit-td-name">{record.dataSourceSlug || '—'}</td>
+                  <td>
+                    <span className={statusChip(record.status)}>{t(queryStatuses[record.status])}</span>
+                  </td>
+                  <td className="audit-td-name">{record.actorName || '—'}</td>
+                  <td className="audit-td-num">{record.elapsedMs}ms</td>
+                  <td className="audit-td-num">{record.rowCount}</td>
+                  <td className="audit-td-sql">{record.statement}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
 
+      {filtersOpen ? <QueryFilterDialog value={filters} onClose={() => setFiltersOpen(false)} onApply={(next) => {
+        setFilters(next)
+        setPage(1)
+        setFiltersOpen(false)
+      }} /> : null}
       <Modal
         open={Boolean(chosen)}
         onClose={() => setOpen('')}
-        title={chosen ? `${chosen.datasetSlugs?.join(', ') || chosen.datasetSlug || chosen.dataSourceSlug || '—'} · ${chosen.status}` : ''}
+        title={chosen ? `${chosen.datasetSlugs?.join(', ') || chosen.datasetSlug || chosen.dataSourceSlug || '—'} · ${t(queryStatuses[chosen.status])}` : ''}
         size="lg"
         footer={
           <Button variant="secondary" size="sm" onClick={() => chosen && copy(chosen)}>
@@ -474,8 +283,6 @@ export function QueryLogPage() {
           </div>
         ) : null}
       </Modal>
-      {/* Where the trail is and how far back it goes, on one line: both are about the list, and two
-          muted lines under a list read as an unfinished page. */}
       {total > 0 ? (
         <Pagination
           page={page}
@@ -488,5 +295,94 @@ export function QueryLogPage() {
         <p className="audit-foot-note">{t('audit.windowQueries')}</p>
       )}
     </div>
+  )
+}
+
+function QueryFilterDialog({ value, onApply, onClose }: {
+  value: QueryFilters
+  onApply: (filters: QueryFilters) => void
+  onClose: () => void
+}) {
+  const { t } = useI18n()
+  const [draft, setDraft] = useState(value)
+  const formId = useId()
+  const update = <K extends keyof QueryFilters>(key: K, next: QueryFilters[K]) => {
+    setDraft((current) => ({ ...current, [key]: next }))
+  }
+  const datasets = useQuery({
+    queryKey: ['datasets', 'query-log-picker'],
+    queryFn: () => api.listDatasets({ pageSize: 200 }),
+    staleTime: 5 * 60_000,
+  })
+  const sources = useQuery({
+    queryKey: ['datasources', 'query-log-picker'],
+    queryFn: () => api.listDataSources({ pageSize: 200 }),
+    staleTime: 5 * 60_000,
+  })
+  const people = useQuery({
+    queryKey: ['users', 'query-log-picker'],
+    queryFn: () => api.listUsers({ pageSize: 200 }),
+    staleTime: 5 * 60_000,
+  })
+
+  return (
+    <Modal open title={t('audit.filters')} onClose={onClose} footer={
+      <>
+        <Button type="button" variant="ghost" disabled={!Object.values(draft).some(Boolean)}
+          onClick={() => setDraft(emptyFilters)}>{t('common.clearFilters')}</Button>
+        <Button type="submit" variant="primary" form={formId}>{t('audit.applyFilters')}</Button>
+      </>
+    }>
+      <form id={formId} className="audit-filter-form" onSubmit={(event) => {
+        event.preventDefault()
+        onApply(draft)
+      }}>
+        <Field label={t('audit.colTime')}>
+          <Select value={draft.span} onChange={(event) => update('span', event.target.value as Span)}>
+            <option value="">{t('audit.anyTime')}</option>
+            <option value="hour">{t('audit.spanHour')}</option>
+            <option value="day">{t('audit.spanDay')}</option>
+            <option value="week">{t('audit.spanWeek')}</option>
+            <option value="month">{t('audit.spanMonth')}</option>
+          </Select>
+        </Field>
+        <Field label={t('audit.colStatus')}>
+          <Select value={draft.status} onChange={(event) => update('status', event.target.value)}>
+            <option value="">{t('audit.anyStatus')}</option>
+            {Object.entries(queryStatuses).map(([status, label]) => <option key={status} value={status}>{t(label)}</option>)}
+          </Select>
+        </Field>
+        <Field label={t('audit.colDataset')}>
+          <Combobox editable placeholder={t('audit.anyDataset')} value={draft.datasetId}
+            onChange={(next) => update('datasetId', next)}
+            options={[
+              { value: '', label: t('audit.anyDataset') },
+              ...(datasets.data?.items ?? []).map((item) => ({ value: item.id, label: item.name || item.slug, keywords: item.slug })),
+            ]} />
+        </Field>
+        <Field label={t('audit.colSource')}>
+          <Combobox editable placeholder={t('audit.anySource')} value={draft.dataSourceId}
+            onChange={(next) => update('dataSourceId', next)}
+            options={[
+              { value: '', label: t('audit.anySource') },
+              ...(sources.data?.items ?? []).map((item) => ({ value: item.id, label: item.name || item.slug, keywords: item.slug })),
+            ]} />
+        </Field>
+        <Field label={t('audit.colActor')}>
+          <Combobox editable placeholder={t('audit.anyActor')} value={draft.actorId}
+            onChange={(next) => update('actorId', next)}
+            options={[
+              { value: '', label: t('audit.anyActor') },
+              ...(people.data?.items ?? []).map((item) => ({ value: item.id, label: item.name || item.username, keywords: `${item.username} ${item.email}` })),
+            ]} />
+        </Field>
+        <Field label={t('audit.minElapsed')}>
+          <Input type="number" min={0} inputMode="numeric" value={draft.floor} onChange={(event) => update('floor', event.target.value)} />
+        </Field>
+        <Field label={t('audit.rowsFloor')}>
+          <Input type="number" min={0} inputMode="numeric" value={draft.rowsFloor} onChange={(event) => update('rowsFloor', event.target.value)} />
+        </Field>
+      </form>
+    </Modal>
   )
 }

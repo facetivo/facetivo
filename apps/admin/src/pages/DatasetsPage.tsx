@@ -145,19 +145,12 @@ export function DatasetsPage() {
               <EmptyState
                 title={debounced ? t('datasets.emptyFilteredTitle') : t('datasets.emptyTitle')}
                 description={debounced ? t('datasets.emptyFilteredDescription') : t('datasets.emptyDescription')}
-                action={
-                  debounced || !canCreate ? undefined : (
-                    <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
-                      {t('datasets.new')}
-                    </Button>
-                  )
-                }
               />
             ) : (
               <div className="dataset-domain-groups">
                 {grouped.map((section) => (
                   <section key={section.id}>
-                    {domainId === undefined ? <h2>{section.name || t('datasets.standaloneDatasets')}</h2> : null}
+                    {domainId === undefined ? <h2 title={section.name}>{section.name || t('datasets.standaloneDatasets')}</h2> : null}
                     <div className="dataset-admin-rows">
                       {section.items.map((dataset) => (
                         <div className="access-row access-row-clickable" key={dataset.id}>
@@ -167,11 +160,11 @@ export function DatasetsPage() {
                             disabled={!canUpdate}
                             onClick={() => setEditTarget(dataset)}
                           >
-                            <span className="access-row-name">
-                              {dataset.name}
-                              <span className="access-row-meta">
-                                {t(dataset.kind === 'virtual' ? 'datasets.kindVirtual' : dataset.kind === 'table' ? 'datasets.kindTable' : 'datasets.kindPhysical')}
-                              </span>
+                            <span className="dataset-row-identity">
+                              <span className="dataset-row-name" title={dataset.name}>{dataset.name}</span>
+                              {dataset.slug !== dataset.name ? <code className="dataset-row-slug" title={dataset.slug}>{dataset.slug}</code> : null}
+                            </span>
+                            <span className="dataset-admin-state">
                               {dataset.enabled ? null : (
                                 <span className="access-chip">{t('datasets.disabled')}</span>
                               )}
@@ -179,13 +172,15 @@ export function DatasetsPage() {
                                 <span className="access-chip">{t('datasets.tabAccess')}</span>
                               ) : null}
                             </span>
-                            <span className="access-row-meta">
+                            <span className="access-row-meta dataset-admin-kind">
+                              {t(dataset.kind === 'virtual' ? 'datasets.kindVirtual' : dataset.kind === 'table' ? 'datasets.kindTable' : 'datasets.kindPhysical')}
+                            </span>
+                            <span className="access-row-meta dataset-admin-counts">
                               {dataset.columnCount} {t('datasets.columns')}
                               {' · '}
                               {dataset.measureCount} {t('datasets.measures')}
                             </span>
                           </button>
-                          <span className="access-row-meta">{dataset.slug}</span>
                           <IconButton
                             label={`${t('datasets.export')} ${dataset.name}`}
                             onClick={() => {

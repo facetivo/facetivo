@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { workbenchApi as api, ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
@@ -9,10 +9,10 @@ import { press } from '@console/lib/analytics'
 import type { MessageKey } from '@console/i18n/locales'
 import { localizedText } from '@console/lib/text'
 import { Button, Field, Input, Modal, Select } from '@console/components/ui'
-import { CheckIcon, ChevronDownIcon, ConnectorIcon, PlusIcon, SendIcon, WeComIcon, WebhookIcon, WorkbenchIcon } from '@console/components/icons'
+import { CheckIcon, ChevronDownIcon, ConnectorIcon, PlusIcon, SearchIcon, SendIcon, WeComIcon, WebhookIcon, WorkbenchIcon } from '@console/components/icons'
 import type { Connector, ConnectorInput, IMConnectorSettings } from '@console/types'
 import { useSpace } from '../../state/space'
-import { PanelBar, UnsavedDialog, useHeadSlot, usePaneOpen, useUnsavedNavigation, WorkPane } from '../shell/Pane'
+import { PanelSearch, UnsavedDialog, useHeadSlot, usePaneOpen, useUnsavedNavigation, WorkPane } from '../shell/Pane'
 import '../configuration.css'
 
 type ConnectorKind = ConnectorInput['kind']
@@ -79,50 +79,50 @@ function QueryFeedback({ pending, error, onRetry }: {
 }
 
 export function ConnectorsPage() {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const { connectorId } = useParams()
   const navigate = useNavigate()
+  const location = useLocation()
   const space = useSpace()
   const [open, setOpen] = usePaneOpen('connectors')
+  const [search, setSearch] = useState('')
   const head = useHeadSlot()
   const connectors = useQuery({ queryKey: ['connectors', 'list'], queryFn: api.listConnectors, refetchInterval: 10000 })
-  const select = (id: string) => {
-    if (id !== connectorId) navigate(space.href(`/connectors/${encodeURIComponent(id)}`))
-  }
+  const items = connectors.data?.items ?? []
+  const term = search.trim().toLocaleLowerCase(locale)
+  const matches = items.filter((connector) => connector.name.toLocaleLowerCase(locale).includes(term))
 
-  return <WorkPane className="configuration-page configuration-connectors" label={t('connector.title')} listHref={space.href('/connectors')} open={open} onOpenChange={setOpen}
+  return <WorkPane directoryIndex className="configuration-page configuration-connectors" label={t('connector.title')}
+    listHref={space.href('/connectors')} open={open} onOpenChange={setOpen}
     headSlot={head} head={connectorId ? null : <h1 className="wb-page-title">{t('connector.title')}</h1>}
+    listAction={connectorId !== 'new' ? <Button variant="primary" size="sm" icon={<PlusIcon size={14} />}
+      onClick={() => navigate(space.href('/connectors/new'))}>{t('connector.new')}</Button> : null}
     panel={<>
-      <PanelBar label={t('connector.title')} count={connectors.data?.items.length}
-        action={<button className="wb-pane-btn" type="button" aria-label={t('connector.new')} onClick={() => select('new')}><PlusIcon size={16} /></button>} />
-      <div className="wb-pane-scroll configuration-list">
+      {items.length ? <PanelSearch value={search} onChange={setSearch} placeholder={t('connector.search')} icon={<SearchIcon size={15} />} /> : null}
+      <div className="wb-pane-scroll configuration-list connector-directory">
         <QueryFeedback pending={connectors.isPending} error={connectors.error} onRetry={() => void connectors.refetch()} />
-        {(connectors.data?.items ?? []).map((c) => <button key={c.id} type="button" className={`wb-row${c.id === connectorId ? ' wb-row-on' : ''}`} onClick={() => select(c.id)}
-          aria-current={c.id === connectorId ? 'page' : undefined} title={`${c.name} · ${t(`connector.status.${c.status}`)}`}>
-          <span className="wb-row-icon"><ConnectorIcon size={16} /></span>
-          <span className="wb-row-text"><span className="wb-row-title"><span className="wb-row-name">{c.name}</span>
-            <span className={`configuration-status-dot configuration-status-${c.status}`} aria-label={t(`connector.status.${c.status}`)} /></span></span>
-        </button>)}
-        {connectors.isSuccess && !connectors.data.items.length && <p className="wb-pane-empty">{t('connector.empty')}</p>}
+        {matches.map((connector) => {
+          const current = connector.id === connectorId
+          const kind = connectionTypes.find((item) => item.kind === connector.kind)
+          const Icon = kind?.icon ?? ConnectorIcon
+          const status = t(`connector.status.${connector.status}`)
+          return <Link key={connector.id}
+            to={current ? location.pathname + location.search + location.hash : space.href(`/connectors/${encodeURIComponent(connector.id)}`)}
+            replace={current} state={current ? { ...location.state, workPaneList: undefined } : undefined}
+            className={`wb-row${current ? ' wb-row-on' : ''}`} aria-current={current ? 'page' : undefined}
+            aria-label={`${connector.name} · ${status}`}
+            title={`${connector.name} · ${t(kind?.title ?? 'connector.kind')}`}>
+            <span className="wb-row-icon"><Icon size={16} /></span>
+            <span className="wb-row-name">{connector.name}</span>
+            <span className="connector-directory-status" data-status={connector.status}>{status}</span>
+          </Link>
+        })}
+        {connectors.isSuccess && !matches.length ? <p className="wb-pane-empty" role="status">{t(items.length ? 'common.nothingMatches' : 'connector.empty')}</p> : null}
       </div>
     </>}>
-    <div className="automation-main">
-      {connectorId ? <ConnectorEditor key={`${space.key}:${connectorId}`} connectorId={connectorId} headSlot={head.node} /> :
-        <section className="configuration-overview" aria-labelledby="connectors-overview-title">
-          <header className="configuration-overview-head"><ConnectorIcon size={22} />
-            <div><h2 id="connectors-overview-title">{t('connector.landing')}</h2></div>
-            <Button variant="primary" size="sm" icon={<PlusIcon size={14} />} onClick={() => select('new')}>{t('connector.new')}</Button>
-          </header>
-          <div className="configuration-overview-rows">
-            {(connectors.data?.items ?? []).slice(0, 6).map((c) => <button type="button" key={c.id} className="configuration-overview-row" onClick={() => select(c.id)}>
-              <ConnectorIcon size={16} /><span className="configuration-row-name">{c.name}</span>
-              <span className="configuration-row-meta">{t(connectionTypes.find((kind) => kind.kind === c.kind)?.title ?? 'connector.kind')}</span>
-              <span className="configuration-inline-meta">{t(`connector.status.${c.status}`)}</span>
-            </button>)}
-          </div>
-          {connectors.isSuccess && !connectors.data.items.length ? <p className="configuration-overview-empty">{t('connector.empty')}</p> : null}
-        </section>}
-    </div>
+    {connectorId ? <div className="automation-main">
+      <ConnectorEditor key={`${space.key}:${connectorId}`} connectorId={connectorId} headSlot={head.node} />
+    </div> : null}
   </WorkPane>
 }
 

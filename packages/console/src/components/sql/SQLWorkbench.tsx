@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { lazy, Suspense, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, IconButton, Select, Spinner, Tabs } from '../ui'
 import { ChevronLeftIcon, ChevronRightIcon, ClockIcon, CopyIcon, DownloadIcon, PanelLeftIcon, PlayIcon } from '../icons'
@@ -11,6 +11,16 @@ import './workbench.css'
 const Editor = lazy(() => import('./SQLEditor'))
 const PAGE_SIZE = 100
 const active = (run?: SQLRun) => run?.status === 'queued' || run?.status === 'running' || run?.status === 'cancelling'
+const COMPACT_PANELS = '(max-width: 900px)'
+
+function subscribeToPanelWidth(change: () => void) {
+  const media = window.matchMedia(COMPACT_PANELS)
+  media.addEventListener('change', change)
+  return () => media.removeEventListener('change', change)
+}
+
+const compactPanels = () => window.matchMedia(COMPACT_PANELS).matches
+type Panel = 'catalog' | 'history'
 
 export interface SQLWorkbenchAPI {
   submit: (input: SQLRunInput) => Promise<{ run: SQLRun }>
@@ -46,8 +56,26 @@ export function SQLWorkbench({
   const [sql, setSQL] = useState(initialSQL)
   const [rows, setRows] = useState(500)
   const [editorSize, setEditorSize] = useState(42)
-  const [catalogOpen, setCatalogOpen] = useState(() => !window.matchMedia('(max-width: 900px)').matches)
-  const [history, setHistory] = useState(false)
+  const compact = useSyncExternalStore(subscribeToPanelWidth, compactPanels)
+  const [desktopPanels, setDesktopPanels] = useState({ catalog: true, history: false })
+  const [compactPanel, setCompactPanel] = useState<Panel | null>(null)
+  const catalogOpen = compact ? compactPanel === 'catalog' : desktopPanels.catalog
+  const historyOpen = compact ? compactPanel === 'history' : desktopPanels.history
+  const catalogId = useId()
+  const historyId = useId()
+  const catalogPanel = useRef<HTMLElement>(null)
+  const historyPanel = useRef<HTMLElement>(null)
+  const catalogTrigger = useRef<HTMLButtonElement>(null)
+  const historyTrigger = useRef<HTMLButtonElement>(null)
+  const resultsHead = useRef<HTMLDivElement>(null)
+  const focusAfterPanelChange = useRef<Panel | 'results' | null>(null)
+  useLayoutEffect(() => {
+    const target = focusAfterPanelChange.current
+    focusAfterPanelChange.current = null
+    if (target === 'results') resultsHead.current?.focus()
+    if (target === 'catalog' && catalogOpen) catalogPanel.current?.focus({ preventScroll: true })
+    if (target === 'history' && historyOpen) historyPanel.current?.focus({ preventScroll: true })
+  }, [catalogOpen, historyOpen])
   const [submitted, setSubmitted] = useState<{ run: string; draft: string; offset: number }>()
   const [previous, setPrevious] = useState<string>()
   const editor = useRef<SQLEditorHandle | null>(null)
@@ -72,7 +100,7 @@ export function SQLWorkbench({
   })
   const run = runQuery.isError ? undefined : runQuery.data?.run
   const historyQuery = useQuery({
-    queryKey: listKey, queryFn: api.list, enabled: history,
+    queryKey: listKey, queryFn: api.list, enabled: historyOpen,
     refetchInterval: (query) => query.state.data?.items.some(active) ? 2000 : false,
   })
   const submit = useMutation({
@@ -152,17 +180,57 @@ export function SQLWorkbench({
     </div>
   }
 
+  const showPanel = (panel: Panel, show: boolean) => {
+    if (compact) setCompactPanel(show ? panel : null)
+    else setDesktopPanels((current) => ({ ...current, [panel]: show }))
+  }
+  const togglePanel = (panel: Panel, shown: boolean) => {
+    if (!shown) focusAfterPanelChange.current = panel
+    showPanel(panel, !shown)
+  }
+  const closePanelOnEscape = (event: KeyboardEvent<HTMLElement>, panel: Panel) => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return
+    event.preventDefault()
+    showPanel(panel, false)
+    ;(panel === 'catalog' ? catalogTrigger : historyTrigger).current?.focus()
+  }
+  const selectHistory = (id: string) => {
+    openRun(id)
+    if (!compact) return
+    focusAfterPanelChange.current = 'results'
+    setCompactPanel(null)
+  }
+
+  const historyPane = (
+    <aside ref={historyPanel} id={historyId} className="sql-workbench-history" aria-label={t('sql.history')}
+      tabIndex={-1} hidden={!historyOpen} onKeyDown={(event) => closePanelOnEscape(event, 'history')}>
+      <h2>{t('sql.history')}</h2>
+      {historyQuery.isPending ? <Spinner /> : historyQuery.isError ? <p className="field-error" role="alert">
+        {errorText(historyQuery.error)} <Button type="button" size="sm" onClick={() => void historyQuery.refetch()}>{t('common.retry')}</Button>
+      </p> : null}
+      {historyQuery.data?.items.length === 0 ? <p className="muted">{t('sql.noHistory')}</p> : null}
+      {historyQuery.data?.items.map((item) => <button type="button" key={item.id} aria-current={item.id === runID ? 'true' : undefined}
+        onClick={() => selectHistory(item.id)} title={`${item.sql}\n${dateTime(item.queuedAt)}`}>
+        <code>{item.sql}</code><span>{t(`sql.status.${item.status}`)}</span>
+      </button>)}
+    </aside>
+  )
+
   return <section className="sql-workbench" aria-label={title}>
     <header className="sql-workbench-head" data-has-title={showTitle || undefined}>
       {showTitle ? <h1>{title}</h1> : null}
       <div className="sql-workbench-target">{target}</div>
       <div className="sql-workbench-actions" role="group" aria-label={t('sql.panels')}>
-        <IconButton type="button" label={t('sql.catalog')} aria-pressed={catalogOpen} onClick={() => setCatalogOpen(!catalogOpen)}><PanelLeftIcon size={16} /></IconButton>
-        <IconButton type="button" label={t('sql.history')} aria-pressed={history} onClick={() => setHistory(!history)}><ClockIcon size={16} /></IconButton>
+        <IconButton ref={catalogTrigger} type="button" label={t('sql.catalog')} aria-pressed={catalogOpen}
+          aria-controls={catalogId} onClick={() => togglePanel('catalog', catalogOpen)}><PanelLeftIcon size={16} /></IconButton>
+        <IconButton ref={historyTrigger} type="button" label={t('sql.history')} aria-pressed={historyOpen}
+          aria-controls={historyId} onClick={() => togglePanel('history', historyOpen)}><ClockIcon size={16} /></IconButton>
       </div>
     </header>
     <div className="sql-workbench-body">
-      {catalogOpen ? <aside className="sql-workbench-catalog" aria-label={t('sql.catalog')}>{catalog(insert)}</aside> : null}
+      <aside ref={catalogPanel} id={catalogId} className="sql-workbench-catalog" aria-label={t('sql.catalog')}
+        tabIndex={-1} hidden={!catalogOpen} onKeyDown={(event) => closePanelOnEscape(event, 'catalog')}>{catalog(insert)}</aside>
+      {compact ? historyPane : null}
       <div className="sql-workbench-center">
         <div className="sql-workbench-toolbar">
           <Button variant="primary" size="sm" icon={<PlayIcon size={14} />} loading={submit.isPending}
@@ -192,19 +260,20 @@ export function SQLWorkbench({
             onChange={(event) => setEditorSize(Number(event.target.value))} />
         </div>
         <section className="sql-workbench-output" aria-label={t('sql.results')}>
-          <div className="sql-workbench-results-head">
+          <div ref={resultsHead} className="sql-workbench-results-head" tabIndex={-1}>
             <h2>{t('sql.results')}</h2>
             {run ? <>
-              {draftDiffers || run.expiresAt && resultEntries.length > 0 ? <details key={run.id} className="sql-workbench-submitted">
+              <details key={run.id} className="sql-workbench-submitted">
                 <summary title={t(draftDiffers ? 'sql.submitted' : 'sql.runDetails')}>{t('sql.runDetails')}</summary>
                 <div className="sql-workbench-run-details">
+                  <p className="muted">{t('sql.submittedAt', { time: dateTime(run.queuedAt) })}</p>
                   {run.expiresAt && resultEntries.length > 0 ? <p className="muted">{t('sql.expires', { time: dateTime(run.expiresAt) })}</p> : null}
                   {draftDiffers ? <>
                     <pre aria-label={t('sql.submitted')}>{run.sql}</pre>
                     <Button size="sm" onClick={() => { setSQL(run.sql); onLoadRun?.(run) }}>{t('sql.useStatement')}</Button>
                   </> : null}
                 </div>
-              </details> : null}
+              </details>
               {elapsed !== undefined ? <span className="muted">{elapsed.toFixed(run.finishedAt ? 2 : 0)} s</span> : null}
               <span className="sql-workbench-status" data-status={scriptStopped ? 'stopped' : run.status} role="status">
                 {t(scriptStopped ? 'sql.scriptStopped' : `sql.status.${run.status}`)}
@@ -227,15 +296,7 @@ export function SQLWorkbench({
           ) : null}
         </section>
       </div>
-      {history ? <aside className="sql-workbench-history" aria-label={t('sql.history')}>
-        <h2>{t('sql.history')}</h2>
-        {historyQuery.isPending ? <Spinner /> : historyQuery.isError ? <p className="field-error">{errorText(historyQuery.error)}</p> : null}
-        {historyQuery.data?.items.length === 0 ? <p className="muted">{t('sql.noHistory')}</p> : null}
-        {historyQuery.data?.items.map((item) => <button type="button" key={item.id} aria-current={item.id === runID ? 'true' : undefined}
-          onClick={() => openRun(item.id)} title={item.sql}>
-          <code>{item.sql}</code><span>{t(`sql.status.${item.status}`)} · {dateTime(item.queuedAt)}</span>
-        </button>)}
-      </aside> : null}
+      {!compact ? historyPane : null}
     </div>
   </section>
 }
@@ -310,7 +371,9 @@ function SQLResults({ run, api, scopeKey, multiple, showFailure }: {
       {query.isError ? <p className="sql-workbench-error" role="alert">{errorText(query.error)} <Button size="sm" onClick={() => void query.refetch()}>{t('common.retry')}</Button></p> : null}
       <div className="sql-workbench-grid" tabIndex={0} aria-label={t('sql.resultTable')}>
         <table>
-          <thead><tr><th scope="col">#</th>{columns.map((column, index) => <th scope="col" key={index}>{column}</th>)}</tr></thead>
+          <thead><tr><th scope="col">#</th>{columns.map((column, index) => <th scope="col" key={index}>
+            <span className="sql-workbench-column-label" title={column}>{column}</span>
+          </th>)}</tr></thead>
           <tbody>{rows.map((row, index) => <tr key={index}><th scope="row">{offset + index + 1}</th>{row.map((value, column) => (
             <td key={column} className={value === null ? 'sql-workbench-null' : undefined} title={value === null ? 'NULL' : cell(value)}>
               {value === null ? 'NULL' : cell(value)}

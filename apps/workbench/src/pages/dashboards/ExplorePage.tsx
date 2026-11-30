@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import { createPortal } from 'react-dom'
 import { useBeforeUnload, useNavigate, useParams } from 'react-router-dom'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { workbenchApi as api } from '@console/lib/api'
@@ -104,16 +103,8 @@ function momentInput(type?: string) {
   return 'date'
 }
 
-/**
- * The box one condition is edited in. It hangs under the row instead of growing out of it: the row is
- * one line among lines, and the controls are three fields — the two are not the same amount of room,
- * and a row that changes width when it is opened moves everything beside it.
- */
-function ConditionBox({
-  at,
+function ConditionEditor({
   one,
-  left,
-  top,
   columns,
   choices,
   label,
@@ -122,10 +113,7 @@ function ConditionBox({
   onRemove,
   onClose,
 }: {
-  at: number
   one: PanelFilter
-  left: number
-  top: number
   columns: DatasetShape['columns']
   choices: string[]
   label: (one?: { labels?: Record<string, string>; name: string }) => string
@@ -134,63 +122,35 @@ function ConditionBox({
   onRemove: () => void
   onClose: () => void
 }) {
+  const valuesId = useId()
+  const columnSelect = useRef<HTMLSelectElement>(null)
   const field = columns.find((two) => two.name === one.field)
-  // A moment compared with a typed string is a string comparison: the value for a time is a date, and
-  // a span of them is two.
-  const value = field?.time ? (
-    one.op === 'last' ? (
-      <Select
-        aria-label={t('dashboards.lastSpan')}
-        value={one.values[0] ?? 'now-7d'}
-        onChange={(event) => onChange({ values: [event.target.value] })}
-      >
-        {LAST_SPANS.map((span) => (
-          <option key={span} value={`now-${span}`}>
-            {t(LAST_SPAN_TEXT[span] ?? 'dashboards.lastDays')}
-          </option>
-        ))}
-      </Select>
-    ) : (
-      <div className="wb-explore-condition-box-span">
-        <input
-          type={momentInput(field.type)}
-          aria-label={t('dashboards.from')}
-          value={one.values[0] ?? ''}
-          onChange={(event) => onChange({ values: [event.target.value, one.values[1] ?? ''] })}
-        />
-        {/* A span has two ends; `less than` has one, and a second box beside it would be a box with
-            nothing to say. */}
-        {one.op === 'range' ? (
-          <>
-            <span className="wb-explore-condition-box-dash">–</span>
-            <input
-              type={momentInput(field.type)}
-              aria-label={t('dashboards.to')}
-              value={one.values[1] ?? ''}
-              onChange={(event) => onChange({ values: [one.values[0] ?? '', event.target.value] })}
-            />
-          </>
-        ) : null}
-      </div>
-    )
+  const range = field?.time && one.op === 'range'
+  const relative = field?.time && one.op === 'last'
+  const value = relative ? (
+    <Select value={one.values[0] ?? 'now-7d'} onChange={(event) => onChange({ values: [event.target.value] })}>
+      {LAST_SPANS.map((span) => (
+        <option key={span} value={`now-${span}`}>{t(LAST_SPAN_TEXT[span] ?? 'dashboards.lastDays')}</option>
+      ))}
+    </Select>
+  ) : field?.time ? (
+    <Input type={momentInput(field.type)} value={one.values[0] ?? ''}
+      onChange={(event) => onChange({ values: [event.target.value, one.values[1] ?? ''] })} />
   ) : (
-    <Input
-      type={field?.type === 'number' ? 'number' : 'text'}
-      value={one.values[0] ?? ''}
-      placeholder={t('dashboards.conditionValue')}
-      list={choices.length > 0 ? `wb-cond-${at}` : undefined}
-      onChange={(event) => onChange({ values: [event.target.value] })}
-    />
+    <Input type={field?.type === 'number' ? 'number' : 'text'} value={one.values[0] ?? ''}
+      placeholder={t('dashboards.conditionValue')} list={choices.length ? valuesId : undefined}
+      onChange={(event) => onChange({ values: [event.target.value] })} />
   )
 
-  return createPortal(
-    <div
-      className="wb-explore-condition-box"
-      style={{ left: Math.max(8, Math.min(left, window.innerWidth - 16 * 16 - 12)), top }}
-      role="dialog"
-    >
+  return <Modal open onClose={onClose} title={t('dashboards.editCondition')} initialFocusRef={columnSelect}
+    footer={<>
+      <Button size="sm" variant="ghost" onClick={onRemove}>{t('dashboards.removeCondition')}</Button>
+      <Button size="sm" variant="primary" onClick={onClose}>{t('dashboards.done')}</Button>
+    </>}>
+    <div className="dialog-stack">
       <Field label={t('dashboards.filterColumn')}>
         <Select
+          ref={columnSelect}
           value={one.field}
           onChange={(event) => {
             const next = event.target.value
@@ -221,25 +181,22 @@ function ConditionBox({
           ))}
         </Select>
       </Field>
-      <Field label={t('dashboards.conditionValue')}>{value}</Field>
+      {range ? <div className="wb-explore-condition-range">
+        <Field label={t('dashboards.from')}>{value}</Field>
+        <Field label={t('dashboards.to')}>
+          <Input type={momentInput(field.type)} value={one.values[1] ?? ''}
+            onChange={(event) => onChange({ values: [one.values[0] ?? '', event.target.value] })} />
+        </Field>
+      </div> : <Field label={t(relative ? 'dashboards.lastSpan' : 'dashboards.conditionValue')}>{value}</Field>}
       {choices.length > 0 ? (
-        <datalist id={`wb-cond-${at}`}>
+        <datalist id={valuesId}>
           {choices.map((one) => (
             <option key={one} value={one} />
           ))}
         </datalist>
       ) : null}
-      <div className="wb-explore-condition-box-actions">
-        <Button size="sm" variant="ghost" onClick={onRemove}>
-          {t('dashboards.remove')}
-        </Button>
-        <Button size="sm" variant="primary" onClick={onClose}>
-          {t('dashboards.done')}
-        </Button>
-      </div>
-    </div>,
-    document.body,
-  )
+    </div>
+  </Modal>
 }
 
 /**
@@ -424,6 +381,7 @@ export function ExplorePage() {
   // Dataset panels use declared columns. SQL panels offer fields inferred from the query result.
   const shape: DatasetShape | undefined =
     form?.mode === 'sql' ? shapeOfAnswer(answerQuery.data) : shapeQuery.data?.dataset
+  const filterableColumns = (shape?.columns ?? []).filter((column) => column.filter)
 
   // A column can be offered as both a dimension and an aggregate, such as Group by quantity and Sum of quantity.
   const dimensions = (shape?.columns ?? []).filter((one) => one.show)
@@ -471,15 +429,8 @@ export function ExplorePage() {
     patch({ [where]: next })
   }
 
-  // Which condition is open for editing, and where its box hangs. A condition reads as one line —
-  // `created_at last 7 days` — and the controls that change it live in a dropdown under that line:
-  // the row keeps the room a reader needs, the box takes the room an editor needs, and neither one
-  // pushes the other out of place.
-  const [editingCondition, setEditingCondition] = useState<{ at: number; left: number; top: number } | null>(
-    null,
-  )
-  const conditionSlot = useRef<HTMLDivElement>(null)
-  const [openingNew, setOpeningNew] = useState(false)
+  const [editingCondition, setEditingCondition] = useState<number | null>(null)
+  const addConditionButton = useRef<HTMLButtonElement>(null)
 
   // The conditions the preview is actually asking with. Editing a condition changes the draft, not
   // this — a filter typed into a box is not a request, and a query per keystroke is how a warehouse
@@ -533,17 +484,14 @@ export function ExplorePage() {
     // A column dropped here has to be one the dataset lets a condition read: the others cannot be
     // compared, and a condition nobody can fill in is worse than not dropping it.
     const chosen = field
-      ? (shape?.columns ?? []).find((one) => one.name === field && one.filter)?.name
-      : (shape?.columns ?? []).find((one) => one.filter)?.name
+      ? filterableColumns.find((one) => one.name === field)
+      : filterableColumns[0]
     if (!chosen) return
     // A moment is a span: arriving with `=` would ask for one instant and hide the second date.
-    const op = fieldOf(chosen)?.time ? 'range' : 'eq'
-    patch({ filters: [...form.filters, { field: chosen, op, values: [] }] })
-    // Nothing about it has been chosen yet, so its box opens: a row reading `created_at between —`
-    // claims a condition somebody has not written.
-    // The row does not exist until this renders, so the box is placed on the frame after it: a box
-    // hung from a row nobody has measured opens in the wrong place, or over the row it edits.
-    setOpeningNew(true)
+    const op = opsFor(chosen)[0]
+    patch({ filters: [...form.filters, { field: chosen.name, op, values: [] }] })
+    addConditionButton.current?.focus({ preventScroll: true })
+    setEditingCondition(form.filters.length)
   }
 
   const fieldOf = (name: string) => (shape?.columns ?? []).find((one) => one.name === name)
@@ -551,6 +499,13 @@ export function ExplorePage() {
   const setCondition = (at: number, next: Partial<PanelFilter>) => {
     if (!form) return
     patch({ filters: form.filters.map((one, index) => (index === at ? { ...one, ...next } : one)) })
+  }
+
+  const removeCondition = (at: number) => {
+    if (!form) return
+    setEditingCondition(null)
+    patch({ filters: form.filters.filter((_, index) => index !== at) })
+    requestAnimationFrame(() => addConditionButton.current?.focus({ preventScroll: true }))
   }
 
   // A field is read under its display name, in the reader's language, then the dataset's, then
@@ -590,43 +545,6 @@ export function ExplorePage() {
       document.removeEventListener('keydown', escape)
     }
   }, [menu, adding])
-
-  // A condition somebody just added opens its box under the row it now has.
-  useEffect(() => {
-    if (!openingNew) return
-    setOpeningNew(false)
-    const rows = conditionSlot.current?.querySelectorAll('.wb-explore-condition-row') ?? []
-    const last = rows[rows.length - 1]?.getBoundingClientRect()
-    if (!last) return
-    setEditingCondition({ at: rows.length - 1, left: last.left, top: last.bottom + 4 })
-  }, [openingNew])
-
-  // The box under a condition closes the same way, and also when the page moves under it: it is
-  // placed where the row was when it opened, and a row that scrolled away is not the row it edits.
-  useEffect(() => {
-    if (!editingCondition) return
-    const close = () => setEditingCondition(null)
-    const away = (event: MouseEvent) => {
-      const target = event.target as HTMLElement | null
-      if (target?.closest('.wb-explore-condition-box') || target?.closest('.wb-explore-condition-row')) {
-        return
-      }
-      close()
-    }
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close()
-    }
-    document.addEventListener('mousedown', away)
-    document.addEventListener('keydown', escape)
-    document.addEventListener('scroll', close, true)
-    window.addEventListener('resize', close)
-    return () => {
-      document.removeEventListener('mousedown', away)
-      document.removeEventListener('keydown', escape)
-      document.removeEventListener('scroll', close, true)
-      window.removeEventListener('resize', close)
-    }
-  }, [editingCondition])
 
   const patch = (next: Partial<PanelForm>) => setForm((current) => (current ? { ...current, ...next } : current))
 
@@ -1657,7 +1575,6 @@ export function ExplorePage() {
             <div
               className="wb-explore-slot wb-explore-slot-rows"
               role="group"
-              ref={conditionSlot}
               data-drop={dragging?.kind === 'dimension' ? '' : undefined}
               onDragOver={(event) => {
                 if (dragging?.kind !== 'dimension') return
@@ -1672,66 +1589,53 @@ export function ExplorePage() {
             >
               <span className="wb-explore-slot-name">{t('dashboards.conditions')}</span>
               <div className="wb-explore-condition-list">
-                {form.filters.map((one, at) => (
-                  <div className="wb-explore-condition-row" key={at}>
+                {form.filters.map((one, at) => {
+                  const summary = conditionSummary(one)
+                  return <div className="wb-explore-condition-row" key={at}>
                     <button
                       type="button"
                       className="wb-explore-condition-summary"
-                      aria-expanded={editingCondition?.at === at}
+                      aria-haspopup="dialog"
+                      title={summary}
                       onClick={(event) => {
-                        if (editingCondition?.at === at) return setEditingCondition(null)
-                        // The box hangs where the row is now: the rows below it must not move.
-                        const rect = event.currentTarget.parentElement?.getBoundingClientRect()
-                        setEditingCondition({
-                          at,
-                          left: rect?.left ?? 0,
-                          top: (rect?.bottom ?? 0) + 4,
-                        })
+                        event.currentTarget.focus({ preventScroll: true })
+                        setEditingCondition(at)
                       }}
                     >
-                      {conditionSummary(one)}
+                      {summary}
                     </button>
                     <button
                       type="button"
                       className="wb-explore-chip-drop"
-                      aria-label={t('dashboards.remove')}
-                      onClick={() => {
-                        // The open row is an index, and removing one shifts every index after it.
-                        setEditingCondition(null)
-                        patch({ filters: form.filters.filter((_, index) => index !== at) })
-                      }}
+                      aria-label={t('dashboards.removeCondition')}
+                      onClick={() => removeCondition(at)}
                     >
                       ×
                     </button>
                   </div>
-                ))}
+                })}
               </div>
-              {editingCondition && form.filters[editingCondition.at] ? (
-                <ConditionBox
-                  at={editingCondition.at}
-                  one={form.filters[editingCondition.at]}
-                  left={editingCondition.left}
-                  top={editingCondition.top}
+              {editingCondition !== null && form.filters[editingCondition] ? (
+                <ConditionEditor
+                  one={form.filters[editingCondition]}
                   columns={shape?.columns ?? []}
-                  choices={choicesFor(editingCondition.at)}
+                  choices={choicesFor(editingCondition)}
                   label={label}
                   t={t}
-                  onChange={(next) => setCondition(editingCondition.at, next)}
-                  onRemove={() => {
-                    setEditingCondition(null)
-                    patch({
-                      filters: form.filters.filter((_, index) => index !== editingCondition.at),
-                    })
-                  }}
+                  onChange={(next) => setCondition(editingCondition, next)}
+                  onRemove={() => removeCondition(editingCondition)}
                   onClose={() => setEditingCondition(null)}
                 />
               ) : null}
 
               {/* Beside the conditions, not under them: on its own line it reads as one more. */}
               <button
+                ref={addConditionButton}
                 type="button"
                 className="wb-explore-add"
                 aria-label={t('dashboards.addCondition')}
+                aria-haspopup="dialog"
+                disabled={filterableColumns.length === 0}
                 title={t('dashboards.addCondition')}
                 onClick={() => addCondition()}
               >

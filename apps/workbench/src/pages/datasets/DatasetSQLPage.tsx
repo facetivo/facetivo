@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { Button, Field, Input, Select, Spinner } from '@console/components/ui'
 import { ChevronLeftIcon } from '@console/components/icons'
 import { SQLWorkbench } from '@console/components/sql/SQLWorkbench'
 import { useI18n } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
 import { DatasetSQLFields } from './DatasetSQLFields'
+import type { DirectoryView } from './DatasetsPage'
 import { useSpace } from '../../state/space'
 import { nextPage, useLoaded } from '../../paging'
 
@@ -19,6 +20,8 @@ export function DatasetSQLPage() {
 
 function DatasetSQL({ home, directory }: { home: string; directory: string }) {
   const { t, errorText } = useI18n()
+  const location = useLocation()
+  const back = (location.state as { datasetReturn?: { id?: string; directory: DirectoryView } } | null)?.datasetReturn
   const [params, setParams] = useSearchParams()
   const slug = params.get('dataset') ?? ''
   const [domainId, setDomain] = useState(params.get('domainId') ?? '')
@@ -63,14 +66,16 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
       if (id) next.set('domainId', id)
       else next.delete('domainId')
       return next
-    }, { replace: true })
+    }, { replace: true, state: location.state })
   }
   if (slug && seed.isPending) return <div className="wb-main"><Spinner /></div>
 
   return <div className="wb-main sql-workbench-page">
     <SQLWorkbench title={t('sql.datasetTitle')} scopeKey={`workbench:${home}`} runID={params.get('run') ?? ''}
-      openRun={(run) => setParams((old) => { const next = new URLSearchParams(old); next.set('run', run); return next })}
-      target={<><Link to={directory} className="icon-btn" aria-label={t('sql.backToDatasets')} title={t('sql.backToDatasets')}><ChevronLeftIcon size={16} /></Link>
+      openRun={(run) => setParams((old) => { const next = new URLSearchParams(old); next.set('run', run); return next }, { state: location.state })}
+      target={<><Link to={back?.id ? `${directory}/${encodeURIComponent(back.id)}` : directory}
+        state={back ? { datasetDirectory: back.directory } : undefined}
+        className="icon-btn" aria-label={t('sql.backToDatasets')} title={t('sql.backToDatasets')}><ChevronLeftIcon size={16} /></Link>
         <Field label={t('sql.scope')}><Select value={domainId} onChange={(event) => chooseDomain(event.target.value)}>
           <option value="">{t('datasets.standaloneDatasets')}</option>
           {domainId && !domains.data?.items.some((one) => one.id === domainId) ? <option value={domainId}>{domainId}</option> : null}
