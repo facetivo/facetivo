@@ -18,6 +18,6 @@ export function useLoaded<T>(data?: InfiniteData<Paginated<T>>): T[] {
  * rows it returns: a page of documents is a page of top-level pages, each arriving with everything
  * filed under it.
  */
-export function nextPage<T>(last: Paginated<T>): number | undefined {
+export function nextPage(last: Pick<Paginated<unknown>, 'page' | 'pageSize' | 'total'>): number | undefined {
   return last.page * last.pageSize < last.total ? last.page + 1 : undefined
 }

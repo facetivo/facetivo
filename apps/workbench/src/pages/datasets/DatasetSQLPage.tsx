@@ -3,6 +3,7 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { Button, Field, Input, Select, Spinner } from '@console/components/ui'
 import { ChevronLeftIcon } from '@console/components/icons'
+import { matchesDatasetDomain } from '@console/components/dataset/DatasetDomainPicker'
 import { SQLWorkbench } from '@console/components/sql/SQLWorkbench'
 import { useI18n } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
@@ -24,46 +25,50 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
   const back = (location.state as { datasetReturn?: { id?: string; directory: DirectoryView } } | null)?.datasetReturn
   const [params, setParams] = useSearchParams()
   const slug = params.get('dataset') ?? ''
-  const [domainId, setDomain] = useState(params.get('domainId') ?? '')
+  const requestedDomain = params.get('domainId')
   const [filter, setFilter] = useState('')
-  const [selected, setSelected] = useState(slug)
+  const [selection, setSelected] = useState<string>()
   const domains = useQuery({ queryKey: ['dataset-domains', 'workbench', home],
     queryFn: () => api.listDatasetDomains(home), staleTime: 60_000 })
-  const catalog = useInfiniteQuery({
-    queryKey: ['sql-datasets', home, domainId, filter],
-    queryFn: ({ pageParam }) => api.listDatasets({
-      home, domainId, q: filter, page: pageParam, pageSize: 40,
-    }),
-    initialPageParam: 1, getNextPageParam: nextPage,
-  })
-  const datasets = useLoaded(catalog.data).filter((one) => one.canQuery)
   const seed = useQuery({
     queryKey: ['dataset-sql-shape', home, slug],
     queryFn: () => api.datasetShape(slug, { group: home, expressions: true }),
     enabled: Boolean(slug),
     staleTime: 60_000,
   })
+  const domainId = requestedDomain ?? seed.data?.dataset.domainId ?? ''
+  const starter = seed.data?.dataset && matchesDatasetDomain(seed.data.dataset, domainId) ? seed.data.dataset : undefined
+  const selected = selection ?? starter?.slug ?? ''
+  const catalog = useInfiniteQuery({
+    queryKey: ['sql-datasets', home, domainId, filter],
+    queryFn: ({ pageParam }) => api.listDatasets({
+      home, domainId, q: filter, page: pageParam, pageSize: 40,
+    }),
+    enabled: !slug || requestedDomain !== null || !seed.isPending,
+    initialPageParam: 1, getNextPageParam: nextPage,
+  })
+  const datasets = useLoaded(catalog.data).filter((one) => one.canQuery)
   const shape = useQuery({
     queryKey: ['dataset-sql-shape', home, selected],
     queryFn: () => api.datasetShape(selected, { group: home, expressions: true }),
     enabled: Boolean(selected),
     staleTime: 60_000,
   })
+  const inspected = shape.data?.dataset && matchesDatasetDomain(shape.data.dataset, domainId) ? shape.data.dataset : undefined
   const completions = [
     ...datasets.map((one) => ({ label: one.slug, text: quote(one.slug), detail: one.name })),
-    ...(shape.data?.dataset.columns ?? []).map((one) => ({ label: one.name, text: quote(one.name), detail: one.type })),
-    ...(shape.data?.dataset.measures ?? []).map((one) => ({ label: one.name, text: quote(one.name) })),
+    ...(inspected?.columns ?? []).map((one) => ({ label: one.name, text: quote(one.name), detail: one.type })),
+    ...(inspected?.measures ?? []).map((one) => ({ label: one.name, text: quote(one.name) })),
   ]
-  const starterFields = seed.data?.dataset.columns.filter((column) => column.show).slice(0, 6).map((column) => quote(column.name)) ?? []
-  const initialSQL = slug
-    ? `SELECT ${starterFields.join(', ') || 'COUNT(*) AS row_count'}\nFROM ${quote(slug)}\nLIMIT 100`
+  const starterFields = starter?.columns.filter((column) => column.show).slice(0, 6).map((column) => quote(column.name)) ?? []
+  const initialSQL = starter
+    ? `SELECT ${starterFields.join(', ') || 'COUNT(*) AS row_count'}\nFROM ${quote(starter.slug)}\nLIMIT 100`
     : ''
   const chooseDomain = (id: string) => {
-    setDomain(id)
     setSelected('')
     setParams((old) => {
       const next = new URLSearchParams(old)
-      if (id) next.set('domainId', id)
+      if (id || slug) next.set('domainId', id)
       else next.delete('domainId')
       return next
     }, { replace: true, state: location.state })
@@ -100,7 +105,7 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
         </li>)}</ul>
         {catalog.hasNextPage ? <Button size="sm" disabled={catalog.isFetchingNextPage} onClick={() => void catalog.fetchNextPage()}>{t('common.loadMore')}</Button> : null}
         {shape.isFetching ? <Spinner /> : shape.isError ? <p role="alert" className="field-error">{errorText(shape.error)}</p> : null}
-        {shape.data && selected ? <DatasetSQLFields key={selected} dataset={shape.data.dataset}
+        {inspected && selected ? <DatasetSQLFields key={selected} dataset={inspected}
           insertName={(name) => insert(quote(name))} /> : null}
       </>} />
   </div>

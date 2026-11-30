@@ -4,6 +4,7 @@ import type {
   AgentGrant,
   DatasetDomain,
   DatasetDomainList,
+  DatasetCatalogPage,
   WorkbenchDataset,
   Insights,
   PersonDetail,
@@ -376,6 +377,9 @@ function sharedEndpoints<DatasetView>(request: typeof adminRequest) {
     // what columns it has, so a form starts filled in rather than typed from memory.
     listDatasets: (query: DatasetCatalogQuery) =>
       request<Paginated<DatasetView>>(`/datasets${toQuery({ ...query, home: query.home ?? query.group, group: undefined })}`),
+
+    listDatasetCatalog: (query: DatasetCatalogQuery) =>
+      request<DatasetCatalogPage<DatasetView>>(`/datasets${toQuery({ ...query, home: query.home ?? query.group, group: undefined, groupBy: 'domain' })}`),
 
     dataset: (id: string, query?: { group?: string; management?: '1' }) => request<{ dataset: DatasetView }>(`/datasets/${encodeURIComponent(id)}${toQuery(query)}`),
     listUsers: (query: UserListQuery) =>

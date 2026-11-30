@@ -21,13 +21,6 @@ export function DatasetDomainPicker({ catalog, selected, onSelect }: {
   </nav>
 }
 
-export function groupDatasets<T extends Pick<Dataset, 'domainId' | 'domainName'>>(items: T[]) {
-  const groups = new Map<string, { id: string; name: string; items: T[] }>()
-  for (const item of items) {
-    const id = item.domainId ?? ''
-    const found = groups.get(id)
-    if (found) found.items.push(item)
-    else groups.set(id, { id, name: item.domainName ?? '', items: [item] })
-  }
-  return [...groups.values()]
+export function matchesDatasetDomain(dataset: Pick<Dataset, 'domainId'>, domainId: string | undefined) {
+  return domainId === undefined || (dataset.domainId ?? '') === domainId
 }

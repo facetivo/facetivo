@@ -16,7 +16,7 @@ import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import type { Dataset, DatasetDomain } from '@console/types'
 import { DatasetEditor } from '@console/components/dataset/DatasetEditor'
-import { DatasetDomainPicker, groupDatasets } from '@console/components/dataset/DatasetDomainPicker'
+import { DatasetDomainPicker } from '@console/components/dataset/DatasetDomainPicker'
 import { DatasetDomainDialog } from './DatasetDomainDialog'
 
 const PAGE_SIZE = 20
@@ -57,8 +57,8 @@ export function DatasetsPage() {
   }, [search])
 
   const listQuery = useQuery({
-    queryKey: ['datasets', { debounced, page, domainId }],
-    queryFn: () => api.listDatasets({ q: debounced || undefined, domainId, page, pageSize: PAGE_SIZE }),
+    queryKey: ['datasets', 'catalog', { debounced, page, domainId }],
+    queryFn: () => api.listDatasetCatalog({ q: debounced || undefined, domainId, page, pageSize: PAGE_SIZE }),
   })
 
   const deleteMutation = useMutation({
@@ -72,8 +72,7 @@ export function DatasetsPage() {
     onError: (err) => push('error', t('datasets.saveFailed'), errorText(err)),
   })
 
-  const datasets = listQuery.data?.items ?? []
-  const grouped = groupDatasets(datasets)
+  const sections = listQuery.data?.sections ?? []
   const total = listQuery.data?.total ?? 0
 
   // The connection picker needs the connections, under a key of its own so the rows it holds are
@@ -141,16 +140,16 @@ export function DatasetsPage() {
               </div>
             ) : listQuery.isError ? (
               <p className="field-error" role="alert">{errorText(listQuery.error)}</p>
-            ) : datasets.length === 0 ? (
+            ) : sections.length === 0 ? (
               <EmptyState
                 title={debounced ? t('datasets.emptyFilteredTitle') : t('datasets.emptyTitle')}
                 description={debounced ? t('datasets.emptyFilteredDescription') : t('datasets.emptyDescription')}
               />
             ) : (
               <div className="dataset-domain-groups">
-                {grouped.map((section) => (
-                  <section key={section.id}>
-                    {domainId === undefined ? <h2 title={section.name}>{section.name || t('datasets.standaloneDatasets')}</h2> : null}
+                {sections.map((section) => (
+                  <section key={section.domainId}>
+                    {domainId === undefined ? <h2 title={section.domainName}>{section.domainId ? section.domainName : t('datasets.standaloneDatasets')}</h2> : null}
                     <div className="dataset-admin-rows">
                       {section.items.map((dataset) => (
                         <div className="access-row access-row-clickable" key={dataset.id}>

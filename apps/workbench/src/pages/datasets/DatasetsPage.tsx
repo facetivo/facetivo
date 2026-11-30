@@ -10,10 +10,10 @@ import type { WorkbenchDataset, DatasetColumn, DatasetMeasure } from '@console/t
 import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, CopyIcon, PanelLeftIcon, RefreshIcon, SchemaIcon, SearchIcon } from '@console/components/icons'
 import LoadMore from '../../components/LoadMore'
 import { copyText } from '../../clipboard'
-import { nextPage, useLoaded } from '../../paging'
+import { nextPage } from '../../paging'
 import { PageHead, PanelResize, useContainerWidth, usePanelResize, usePaneOpen } from '../shell/Pane'
 import { useSpace } from '../../state/space'
-import { DatasetDomainPicker, groupDatasets } from '@console/components/dataset/DatasetDomainPicker'
+import { DatasetDomainPicker, matchesDatasetDomain } from '@console/components/dataset/DatasetDomainPicker'
 import './datasets-content.css'
 
 const PAGE_SIZE = 20
@@ -46,7 +46,6 @@ export function DatasetsPage() {
   const listSelected = Boolean(view?.listSelected)
   const compact = width < 820
   const directoryVisible = !id || (compact ? listSelected : open)
-  const inspectorVisible = Boolean(id) && (!compact || !listSelected)
   const resize = usePanelResize({ storageKey: 'wb.pane.width:/datasets', availableWidth: width, initialWidth: 320, minWidth: 260, maxWidth: 520, contentMinWidth: 540 })
   useEffect(() => {
     if (id && compact) {
@@ -64,7 +63,6 @@ export function DatasetsPage() {
     if (view?.returnFocus) sqlRef.current?.focus({ preventScroll: true })
   }, [view?.returnFocus])
 
-  const setDomainId = (nextDomain: string | undefined) => navigateDirectory({ search: filter, domainId: nextDomain, listSelected })
   const setFilter = (search: string) => navigateDirectory({ search, domainId, listSelected })
 
   useEffect(() => {
@@ -78,21 +76,28 @@ export function DatasetsPage() {
     staleTime: 60_000,
   })
   const listQuery = useInfiniteQuery({
-    queryKey: ['datasets', 'workbench', home, domainId, query],
-    queryFn: ({ pageParam }) => api.listDatasets({ home, q: query, domainId, page: pageParam, pageSize: PAGE_SIZE }),
+    queryKey: ['datasets', 'catalog', 'workbench', home, domainId, query],
+    queryFn: ({ pageParam }) => api.listDatasetCatalog({ home, q: query, domainId, page: pageParam, pageSize: PAGE_SIZE }),
     initialPageParam: 1,
     getNextPageParam: nextPage,
   })
-  const loaded = useLoaded(listQuery.data)
+  const sections = listQuery.data?.pages.flatMap((page) => page.sections) ?? []
+  const loaded = sections.flatMap((section) => section.items)
   const total = listQuery.data?.pages.at(-1)?.total ?? 0
-  const grouped = groupDatasets(loaded)
   const selectedDomain = domainsQuery.data?.items.find((item) => item.id === domainId)
   const detailQuery = useQuery({
     queryKey: ['dataset', 'catalog', id, home],
     queryFn: () => api.dataset(id!, { group: home }),
     enabled: Boolean(id),
   })
-  const detail = detailQuery.data?.dataset ?? null
+  const selectedDataset = detailQuery.data?.dataset
+  const detail = selectedDataset && matchesDatasetDomain(selectedDataset, domainId) ? selectedDataset : undefined
+  const inspectorVisible = Boolean(id) && (!compact || !listSelected) && (!selectedDataset || Boolean(detail))
+  const setDomainId = (nextDomain: string | undefined) => {
+    const selected = selectedDataset ?? loaded.find((dataset) => dataset.id === id)
+    const keepSelection = nextDomain === undefined || (selected && matchesDatasetDomain(selected, nextDomain))
+    navigateDirectory({ search: filter, domainId: nextDomain, listSelected }, keepSelection ? id : '')
+  }
   const close = () => { restoreRef.current = id ?? null; navigateDirectory({ search: filter, domainId }, '', false) }
   const select = (selected: string) => navigateDirectory({ search: filter, domainId }, selected, selected === id)
   const toggleDirectory = () => {
@@ -167,8 +172,9 @@ export function DatasetsPage() {
               description={t(query || domainId !== undefined ? 'datasets.emptyFilteredHint' : 'datasets.workbenchEmptyDescription')} />{query || domainId !== undefined ? <Button onClick={() => {
                 navigateDirectory({ search: '', listSelected })
               }}>{t('common.clearFilters')}</Button> : null}</div> : <>
-              {grouped.map((section) => <section key={section.id} className="wb-dataset-directory-group">
-                {domainId === undefined ? <h2 title={section.name}>{section.name || t('datasets.standaloneDatasets')}</h2> : null}
+              {sections.map((section, index) => <section key={section.items[0].id} className="wb-dataset-directory-group">
+                {domainId === undefined && sections[index - 1]?.domainId !== section.domainId
+                  ? <h2 title={section.domainName}>{section.domainId ? section.domainName : t('datasets.standaloneDatasets')}</h2> : null}
                 {rows(section.items)}
               </section>)}
               {listQuery.isError ? <p className="wb-dataset-notice field-error" role="alert">{errorText(listQuery.error)}</p> : listQuery.hasNextPage ? <>
@@ -214,6 +220,7 @@ function isColumn(value: DatasetColumn | DatasetMeasure): value is DatasetColumn
 
 function DatasetInspector({ dataset, origin }: { dataset: WorkbenchDataset; origin: string }) {
   const { t, locale } = useI18n()
+  const domainName = dataset.domainId ? dataset.domainName || dataset.domainId : t('datasets.standalone')
   const [pane, setPane] = useState<'columns' | 'measures' | 'about'>('columns')
   const [filter, setFilter] = useState('')
   const [expanded, setExpanded] = useState<string | null>(null)
@@ -249,7 +256,7 @@ function DatasetInspector({ dataset, origin }: { dataset: WorkbenchDataset; orig
 
   return <>
     <div className="wb-dataset-identity"><code>{dataset.slug}</code><CopyValue value={dataset.slug} label={t('datasets.content.copyReference')} />
-      <span>{dataset.domainName || t('datasets.standalone')}</span></div>
+      <span>{domainName}</span></div>
     {!dataset.canQuery ? <p className="wb-dataset-access-note">{t('datasets.notQueryableHere')}</p> : null}
     <Tabs value={pane} onChange={(next) => { setPane(next); setFilter(''); setExpanded(null) }} label={t('datasets.tabs')} items={[
       { value: 'columns', label: `${t('datasets.tabColumns')} ${dataset.columnCount}` },
@@ -265,7 +272,7 @@ function DatasetInspector({ dataset, origin }: { dataset: WorkbenchDataset; orig
       {pane === 'about' ? <div className="wb-dataset-about">
         {dataset.description ? <p>{dataset.description}</p> : null}
         {!dataset.domainId ? <p>{t('datasets.standaloneHint')}</p> : null}
-        <dl><dt>{t('datasets.group')}</dt><dd>{origin}</dd><dt>{t('datasets.domain')}</dt><dd>{dataset.domainName || t('datasets.standalone')}</dd><dt>{t('datasets.kind')}</dt><dd>{t(`datasets.kind${dataset.kind === 'table' ? 'Table' : dataset.kind === 'virtual' ? 'Virtual' : 'Physical'}`)}</dd><dt>{t('datasets.tabAccess')}</dt><dd>{t(dataset.restricted ? 'datasets.content.restricted' : 'datasets.content.unrestricted')}</dd></dl>
+        <dl><dt>{t('datasets.group')}</dt><dd>{origin}</dd><dt>{t('datasets.domain')}</dt><dd>{domainName}</dd><dt>{t('datasets.kind')}</dt><dd>{t(`datasets.kind${dataset.kind === 'table' ? 'Table' : dataset.kind === 'virtual' ? 'Virtual' : 'Physical'}`)}</dd><dt>{t('datasets.tabAccess')}</dt><dd>{t(dataset.restricted ? 'datasets.content.restricted' : 'datasets.content.unrestricted')}</dd></dl>
         <details><summary>{t('datasets.content.queryLimits')}</summary><dl><dt>{t('datasets.queryTimeout')}</dt><dd>{bound(dataset.queryTimeoutSeconds)}</dd><dt>{t('datasets.answerTtl')}</dt><dd>{bound(dataset.answerTtlSeconds)}</dd><dt>{t('datasets.refresh')}</dt><dd>{bound(dataset.refreshSeconds)}</dd></dl></details>
       </div> : (pane === 'columns' ? columns : measures).length ? <table className="wb-dataset-fields-table">
         <thead><tr><th>{t(pane === 'columns' ? 'datasets.columnName' : 'datasets.measureName')}</th><th>{t(pane === 'columns' ? 'datasets.columnType' : 'datasets.measureExpression')}</th><th><span className="wb-visually-hidden">{t('common.actions')}</span></th></tr></thead>

@@ -10,8 +10,9 @@ import { DatasetSQLPage } from './DatasetSQLPage'
 
 vi.mock('../../state/space', () => ({ useSpace: () => ({ homeKey: 'team', href: (path: string) => `/s/team${path}` }) }))
 vi.mock('@console/components/sql/SQLWorkbench', () => ({
-  SQLWorkbench: ({ target, openRun }: { target: React.ReactNode; openRun: (id: string) => void }) =>
-    <><h1>SQL workspace</h1>{target}<button type="button" onClick={() => openRun('run-1')}>Open a run</button></>,
+  SQLWorkbench: ({ target, openRun, catalog }: { target: React.ReactNode; openRun: (id: string) => void; catalog: (insert: (text: string) => void) => React.ReactNode }) =>
+    <><h1>SQL workspace</h1>{target}<button type="button" onClick={() => openRun('run-1')}>Open a run</button>
+      <aside aria-label="SQL catalog">{catalog(() => {})}</aside></>,
 }))
 const column = (name: string): DatasetColumn => ({ name, labels: { en: name }, description: { en: `${name} description` }, dataType: 'number', nativeType: 'numeric', expression: '', dimension: true, filterable: true, aggregatable: true, temporal: false, format: {}, position: 0 })
 const dataset: Dataset = {
@@ -27,6 +28,9 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
   vi.spyOn(api, 'listDatasetDomains').mockResolvedValue({ items: [], standaloneCount: 2 })
+  vi.spyOn(api, 'listDatasetCatalog').mockImplementation(async ({ q }) => ({
+    sections: q ? [] : [{ domainId: '', domainName: '', items: [dataset, second] }], total: q ? 0 : 2, page: 1, pageSize: 20,
+  }))
   vi.spyOn(api, 'listDatasets').mockImplementation(async ({ q }) => ({ items: q ? [] : [dataset, second], total: q ? 0 : 2, page: 1, pageSize: 20 }))
   vi.spyOn(api, 'dataset').mockImplementation(async (id) => ({ dataset: id === second.id ? second : dataset }))
   vi.spyOn(api, 'datasetShape').mockResolvedValue({ dataset: {
@@ -44,23 +48,70 @@ function mount(path = '/s/team/datasets') {
   return router
 }
 
-it('includes standalone datasets in the full catalog and offers a standalone filter', async () => {
-  const inCommerce = { ...second, domainId: 'commerce', domainName: 'Commerce' }
-  vi.mocked(api.listDatasetDomains).mockResolvedValue({ items: [{ id: 'commerce', name: 'Commerce', datasetCount: 1, description: '' }], standaloneCount: 1 })
-  vi.mocked(api.listDatasets).mockImplementation(async ({ domainId }) => {
-    const items = domainId === '' ? [dataset] : domainId === 'commerce' ? [inCommerce] : [inCommerce, dataset]
-    return { items, total: items.length, page: 1, pageSize: 20 }
+function mockMixedCatalog() {
+  const standalone = Array.from({ length: 5 }, (_, index) => ({ ...dataset, id: `wide-${index}`, slug: `wide_${index}`, name: `Wide table ${index}` }))
+  const commerce = Array.from({ length: 10 }, (_, index) => ({ ...second, id: `commerce-${index}`, slug: `commerce_${index}`, name: `Commerce table ${index}`, domainId: 'commerce' }))
+  const sections = [
+    { domainId: 'commerce', domainName: 'Commerce', items: commerce },
+    { domainId: '', domainName: '', items: standalone },
+  ]
+  const forScope = (domainId?: string) => domainId === undefined ? sections : sections.filter((section) => section.domainId === domainId)
+  vi.mocked(api.listDatasetDomains).mockResolvedValue({ items: [{ id: 'commerce', name: 'Commerce', datasetCount: 10, description: '' }], standaloneCount: 5 })
+  vi.mocked(api.listDatasetCatalog).mockImplementation(async ({ domainId }) => {
+    const scoped = forScope(domainId)
+    return { sections: scoped, total: scoped.reduce((total, section) => total + section.items.length, 0), page: 1, pageSize: 20 }
   })
+  vi.mocked(api.listDatasets).mockImplementation(async ({ domainId }) => {
+    const items = forScope(domainId).flatMap((section) => section.items)
+    return { items, total: items.length, page: 1, pageSize: 40 }
+  })
+  vi.mocked(api.dataset).mockImplementation(async (id) => ({ dataset: [...commerce, ...standalone].find((item) => item.id === id)! }))
+}
+
+it('shows only unassigned datasets in Standalone and closes an out-of-scope inspector', async () => {
+  mockMixedCatalog()
   mount()
   const filters = await screen.findByRole('navigation', { name: 'Dataset filters' })
+  const directory = screen.getByRole('region', { name: 'Dataset directory' })
   expect(within(filters).getByRole('button', { name: 'All datasets' })).toHaveAttribute('aria-pressed', 'true')
-  expect(await screen.findByRole('button', { name: /^Orders/ })).toBeVisible()
-  expect(screen.getByRole('button', { name: /^Customers/ })).toBeVisible()
+  const standaloneGroup = (await within(directory).findByRole('heading', { name: 'Standalone datasets' })).closest('section')!
+  expect(within(standaloneGroup).getAllByRole('button', { name: /^Wide table/ })).toHaveLength(5)
+  expect(within(standaloneGroup).queryAllByRole('button', { name: /^Commerce table/ })).toHaveLength(0)
+  expect(within(directory).getAllByRole('button', { name: /^Commerce table/ })).toHaveLength(10)
 
-  fireEvent.click(within(filters).getByRole('button', { name: /^Standalone datasets/ }))
+  fireEvent.click(within(directory).getByRole('button', { name: /^Commerce table 0/ }))
+  const inspector = await screen.findByRole('region', { name: 'Dataset' })
+  expect(await within(inspector).findByRole('heading', { name: 'Commerce table 0' })).toBeVisible()
+
+  fireEvent.click(within(filters).getByRole('button', { name: /^Standalone datasets\s*5$/ }))
+  await waitFor(() => expect(api.listDatasetCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ domainId: '' })))
+  expect(await within(directory).findAllByRole('button', { name: /^Wide table/ })).toHaveLength(5)
+  expect(within(directory).queryAllByRole('button', { name: /^Commerce table/ })).toHaveLength(0)
+  expect(screen.queryByRole('region', { name: 'Dataset' })).toBeNull()
+
+  fireEvent.click(within(filters).getByRole('button', { name: /^Commerce\s*10$/ }))
+  expect(await within(directory).findAllByRole('button', { name: /^Commerce table/ })).toHaveLength(10)
+  expect(within(directory).queryAllByRole('button', { name: /^Wide table/ })).toHaveLength(0)
+})
+
+it('keeps the SQL catalog and field inspector inside the selected scope', async () => {
+  mockMixedCatalog()
+  vi.mocked(api.datasetShape).mockResolvedValue({ dataset: {
+    name: 'Commerce table 0', slug: 'commerce_0', domainId: 'commerce', defaultLocale: 'en', columns: [], measures: [],
+  } })
+  const router = mount('/s/team/datasets/sql?dataset=commerce_0')
+  const scope = await screen.findByRole('combobox', { name: 'Query scope' })
+  const catalog = screen.getByRole('complementary', { name: 'SQL catalog' })
+  expect(scope).toHaveValue('commerce')
+  expect(await within(catalog).findAllByRole('button', { name: /^Commerce table/ })).toHaveLength(10)
+  expect(within(catalog).getByRole('heading', { name: 'Commerce table 0' })).toBeVisible()
+
+  fireEvent.change(scope, { target: { value: '' } })
+  expect(new URLSearchParams(router.state.location.search).get('domainId')).toBe('')
   await waitFor(() => expect(api.listDatasets).toHaveBeenLastCalledWith(expect.objectContaining({ domainId: '' })))
-  expect(await screen.findByRole('button', { name: /^Orders/ })).toBeVisible()
-  expect(screen.queryByRole('button', { name: /^Customers/ })).toBeNull()
+  expect(await within(catalog).findAllByRole('button', { name: /^Wide table/ })).toHaveLength(5)
+  expect(within(catalog).queryAllByRole('button', { name: /^Commerce table/ })).toHaveLength(0)
+  expect(within(catalog).queryByRole('heading', { name: 'Commerce table 0' })).toBeNull()
 })
 
 it('opens an inline inspector instead of a blocking modal and keeps the directory usable', async () => {
@@ -127,6 +178,8 @@ it.each([
 })
 
 it('returns from a SQL run to the same dataset and directory filters', async () => {
+  vi.mocked(api.dataset).mockResolvedValue({ dataset: { ...dataset, domainId: 'commerce', domainName: 'Commerce' } })
+  vi.mocked(api.datasetShape).mockResolvedValue({ dataset: { name: 'Orders', slug: 'orders', domainId: 'commerce', defaultLocale: 'en', columns: [], measures: [] } })
   vi.mocked(api.listDatasetDomains).mockResolvedValue({ items: [{ id: 'commerce', name: 'Commerce', datasetCount: 1, description: '' }], standaloneCount: 1 })
   const router = mount('/s/team/datasets/orders')
   await screen.findByRole('heading', { name: 'Orders' })
@@ -147,7 +200,7 @@ it('server-side directory search does not unmount the selected dataset inspector
   const inspector = await screen.findByRole('region', { name: 'Dataset' })
   await within(inspector).findByRole('heading', { name: 'Orders' })
   fireEvent.change(screen.getByRole('textbox', { name: 'Search datasets' }), { target: { value: 'missing' } })
-  await waitFor(() => expect(api.listDatasets).toHaveBeenLastCalledWith(expect.objectContaining({ home: 'team', q: 'missing' })))
+  await waitFor(() => expect(api.listDatasetCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ home: 'team', q: 'missing' })))
   expect(within(inspector).getByRole('heading', { name: 'Orders' })).toBeVisible()
   expect(within(inspector).getByRole('button', { name: 'Next dataset' })).toBeDisabled()
 })

@@ -217,7 +217,7 @@ func (r *Repo) ListDatasets(ctx context.Context, p DatasetListParams) (DatasetLi
 	page, pageSize := platformdb.ClampPage(p.Page, p.PageSize)
 	rows, err := r.db.QueryContext(ctx, platformdb.Parametrize(
 		`SELECT `+datasetMetadataColumns+` `+datasetFrom+
-			clause+` ORDER BY d.domain_id IS NULL, lower(COALESCE(dd.name, '')), lower(d.name), d.id LIMIT ? OFFSET ?`),
+			clause+` ORDER BY d.domain_id IS NULL, lower(COALESCE(dd.name, '')), d.domain_id, lower(d.name), d.id LIMIT ? OFFSET ?`),
 		append(args, pageSize, (page-1)*pageSize)...)
 	if err != nil {
 		return DatasetListResult{}, fmt.Errorf("list datasets: %w", err)

@@ -1045,6 +1045,16 @@ export interface DatasetDomainList {
   standaloneCount: number
 }
 
+export interface DatasetCatalogSection<T> {
+  domainId: string
+  domainName: string
+  items: T[]
+}
+
+export interface DatasetCatalogPage<T> extends Omit<Paginated<T>, 'items'> {
+  sections: DatasetCatalogSection<T>[]
+}
+
 export interface Dataset {
   domainId?: string
   domainName?: string
@@ -1201,6 +1211,7 @@ export interface DatasetMeasureShape {
 export interface DatasetShape {
   slug: string
   name: string
+  domainId?: string
   description?: string
   defaultLocale: string
   columns: DatasetColumnShape[]

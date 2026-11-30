@@ -16,6 +16,37 @@ type datasetListResponse[T any] struct {
 	PageSize int `json:"pageSize"`
 }
 
+type datasetCatalogSection[T any] struct {
+	DomainID   string `json:"domainId"`
+	DomainName string `json:"domainName"`
+	Items      []T    `json:"items"`
+}
+
+type datasetCatalogResponse[T any] struct {
+	Sections []datasetCatalogSection[T] `json:"sections"`
+	Total    int                        `json:"total"`
+	Page     int                        `json:"page"`
+	PageSize int                        `json:"pageSize"`
+}
+
+func datasetListView[T any](result DatasetListResult, items []T, grouped bool) any {
+	if !grouped {
+		return datasetListResponse[T]{items, result.Total, result.Page, result.PageSize}
+	}
+	sections := make([]datasetCatalogSection[T], 0)
+	// The repository orders each page by domain before ordering rows within it.
+	for start := 0; start < len(result.Items); {
+		first := result.Items[start]
+		end := start + 1
+		for end < len(result.Items) && result.Items[end].DomainID == first.DomainID {
+			end++
+		}
+		sections = append(sections, datasetCatalogSection[T]{first.DomainID, first.DomainName, items[start:end]})
+		start = end
+	}
+	return datasetCatalogResponse[T]{sections, result.Total, result.Page, result.PageSize}
+}
+
 // Hide physical bindings from the workspace projection while keeping the legacy wire format.
 type workbenchDataset struct {
 	*domain.Dataset
@@ -69,15 +100,16 @@ func (h *Handler) listDatasets(w http.ResponseWriter, r *http.Request, workbench
 		httpx.Fail(w, r, err)
 		return
 	}
+	grouped := query.Get("groupBy") == "domain"
 	if workbench {
 		items := make([]workbenchDataset, 0, len(result.Items))
 		for i := range result.Items {
 			items = append(items, workbenchDataset{Dataset: &result.Items[i]})
 		}
-		httpx.JSON(w, http.StatusOK, datasetListResponse[workbenchDataset]{items, result.Total, result.Page, result.PageSize})
+		httpx.JSON(w, http.StatusOK, datasetListView(result, items, grouped))
 		return
 	}
-	httpx.JSON(w, http.StatusOK, datasetListResponse[domain.Dataset](result))
+	httpx.JSON(w, http.StatusOK, datasetListView(result, result.Items, grouped))
 }
 
 func (h *Handler) GetDataset(w http.ResponseWriter, r *http.Request) {

@@ -42,6 +42,40 @@ func TestDatasetCatalogScopePredicates(t *testing.T) {
 	}
 }
 
+func TestDatasetHTTPGroupedCatalogKeepsPageAndProjection(t *testing.T) {
+	result := DatasetListResult{
+		Items: []domain.Dataset{
+			{Slug: "orders", DomainID: "commerce", DomainName: "Commerce", DataSourceName: "Warehouse"},
+			{Slug: "customers", DomainID: "commerce", DomainName: "Commerce"},
+			{Slug: "wide"},
+		},
+		Total: 15, Page: 2, PageSize: 3,
+	}
+	items := make([]workbenchDataset, 0, len(result.Items))
+	for i := range result.Items {
+		items = append(items, workbenchDataset{Dataset: &result.Items[i]})
+	}
+	view := datasetListView(result, items, true).(datasetCatalogResponse[workbenchDataset])
+	if view.Total != 15 || view.Page != 2 || view.PageSize != 3 || len(view.Sections) != 2 {
+		t.Fatalf("wrong catalog pagination or groups: %+v", view)
+	}
+	commerce, standalone := view.Sections[0], view.Sections[1]
+	if commerce.DomainID != "commerce" || commerce.DomainName != "Commerce" || len(commerce.Items) != 2 || commerce.Items[0].Slug != "orders" {
+		t.Fatalf("wrong domain section: %+v", commerce)
+	}
+	if standalone.DomainID != "" || standalone.DomainName != "" || len(standalone.Items) != 1 || standalone.Items[0].Slug != "wide" {
+		t.Fatalf("wrong standalone section: %+v", standalone)
+	}
+	body, err := json.Marshal(view)
+	if err != nil || strings.Contains(string(body), "Warehouse") {
+		t.Fatalf("grouped workspace response exposed a binding: %s, %v", body, err)
+	}
+	flat := datasetListView(result, result.Items, false).(datasetListResponse[domain.Dataset])
+	if len(flat.Items) != 3 || flat.Items[0].DataSourceName != "Warehouse" || flat.Total != view.Total {
+		t.Fatalf("ungrouped admin response changed: %+v", flat)
+	}
+}
+
 func TestDatasetCatalogHomeIsFilteredBeforePagination(t *testing.T) {
 	for _, home := range []*string{nil, new(string), new("team")} {
 		s, state := newDatasetGroupService(t)
