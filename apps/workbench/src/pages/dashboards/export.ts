@@ -1,17 +1,95 @@
-// One board, as one file: an image, a PDF or a self-contained HTML page. The page is drawn from its
-// own DOM, with the board's canvases painted over that layer.
+// One board, as one file: an image, a PDF or a self-contained HTML page.
+//
+// The board is not re-laid-out. Every visible piece — the filter bar, a section heading, a divider,
+// a card — is drawn on its own at its own size and placed where it sits on the page, so nothing can
+// drift: a chart is always painted inside the card it is in on screen.
 
 import { BOARD_HIDDEN, captureElement } from '../../chart-spec/capture'
 
+const PIECES = [
+  '.wb-dashboard-description',
+  '.wb-dashboard-flow > .field-hint',
+  '.wb-dashboard-filters',
+  '.wb-dashboard-drill',
+  '.wb-dashboard-empty',
+  '.wb-dashboard-section-head',
+  '.wb-dashboard-section-rule',
+  '.wb-dashboard-card',
+].join(',')
+
+const STRIP = ['data-editing', 'data-filter-config', 'data-active', 'data-drop', 'data-open', 'data-dragging']
+
+/** The band above the board that names it: a file passed around has no page title to sit under. */
+const TITLE_BAND = 56
+
 /** The board as a canvas, at twice the page's resolution where the board is small enough. */
-export function captureBoard(element: HTMLElement): Promise<HTMLCanvasElement | null> {
-  return captureElement(element, {
-    hidden: BOARD_HIDDEN,
-    hideCanvases: true,
-    paintCanvases: true,
-    clipCanvases: true,
-    stripAttributes: ['data-editing', 'data-filter-config', 'data-active', 'data-drop', 'data-open'],
-  })
+export async function captureBoard(element: HTMLElement, title = ''): Promise<HTMLCanvasElement | null> {
+  const origin = element.getBoundingClientRect()
+  const found = [...element.querySelectorAll<HTMLElement>(PIECES)]
+  // A piece inside another piece is drawn by its parent; anything the export hides is skipped.
+  const pieces = found.filter(
+    (one) => !found.some((other) => other !== one && other.contains(one)) && !one.closest(BOARD_HIDDEN),
+  )
+  const width = Math.ceil(element.scrollWidth || origin.width)
+  // The picture ends where the content does, not where a tall window happens to end.
+  const bottom = pieces.reduce((low, one) => {
+    const rect = one.getBoundingClientRect()
+    return rect.height > 0 ? Math.max(low, rect.bottom - origin.top + element.scrollTop) : low
+  }, 0)
+  const band = title ? TITLE_BAND : 0
+  const height = Math.ceil(Math.min(element.scrollHeight || origin.height, bottom + 24)) + band
+  if (width < 1 || height <= band) return null
+
+  const scale = Math.min(2, 16000 / width, 16000 / height)
+  const out = document.createElement('canvas')
+  out.width = Math.max(1, Math.round(width * scale))
+  out.height = Math.max(1, Math.round(height * scale))
+  const ctx = out.getContext('2d')
+  if (!ctx) return null
+  ctx.scale(scale, scale)
+  const page = getComputedStyle(element).backgroundColor
+  ctx.fillStyle = page === 'rgba(0, 0, 0, 0)' ? '#ffffff' : page
+  ctx.fillRect(0, 0, width, height)
+
+  if (title) {
+    // The name starts where the content does, so it lines up with the filter bar and the cards.
+    const left = pieces.reduce(
+      (low, one) => Math.min(low, one.getBoundingClientRect().left - origin.left + element.scrollLeft),
+      Number.POSITIVE_INFINITY,
+    )
+    const x = Number.isFinite(left) ? Math.max(0, left) : 16
+    const style = getComputedStyle(element)
+    ctx.fillStyle = style.color || '#111827'
+    ctx.font = `600 20px ${style.fontFamily || 'system-ui, -apple-system, "Segoe UI", sans-serif'}`
+    ctx.textBaseline = 'middle'
+    const room = width - x * 2
+    let text = title
+    while (text.length > 1 && ctx.measureText(text).width > room) text = text.slice(0, -1)
+    ctx.fillText(text === title ? title : `${text.slice(0, -1)}…`, x, band / 2 + 4)
+  }
+
+  for (const piece of pieces) {
+    const rect = piece.getBoundingClientRect()
+    if (rect.width < 1 || rect.height < 1) continue
+    const picture = await captureElement(piece, {
+      hidden: BOARD_HIDDEN,
+      hideCanvases: true,
+      paintCanvases: true,
+      clipCanvases: true,
+      stripAttributes: STRIP,
+      fitRect: true,
+      transparent: true,
+    })
+    if (!picture) continue
+    ctx.drawImage(
+      picture,
+      rect.left - origin.left + element.scrollLeft,
+      rect.top - origin.top + element.scrollTop + band,
+      rect.width,
+      rect.height,
+    )
+  }
+  return out
 }
 
 function download(blob: Blob, name: string): void {
@@ -32,12 +110,15 @@ export function savePng(board: HTMLCanvasElement, name: string): void {
 export function saveHtml(board: HTMLCanvasElement, name: string, title: string): void {
   const image = board.toDataURL('image/png')
   const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
-<style>body{margin:0;padding:24px;background:#f3f4f6;font:14px system-ui,-apple-system,"Segoe UI",sans-serif;color:#111827}h1{margin:0 0 16px;font-size:18px}img{display:block;max-width:100%;height:auto;background:#fff;border-radius:12px;box-shadow:0 1px 3px rgb(0 0 0 / 12%)}</style>
-</head><body><h1>${escapeHtml(title)}</h1><img src="${image}" alt="${escapeHtml(title)}"></body></html>`
+<style>body{margin:0;padding:24px;background:#f3f4f6;font:14px system-ui,-apple-system,"Segoe UI",sans-serif;color:#111827}img{display:block;max-width:100%;height:auto;background:#fff;border-radius:12px;box-shadow:0 1px 3px rgb(0 0 0 / 12%)}</style>
+</head><body><img src="${image}" alt="${escapeHtml(title)}"></body></html>`
   download(new Blob([html], { type: 'text/html;charset=utf-8' }), name)
 }
 
-export function savePdf(board: HTMLCanvasElement, name: string, cssWidth: number, cssHeight: number): void {
+export function savePdf(board: HTMLCanvasElement, name: string, cssWidth: number): void {
+  // The page follows the picture's own proportions: it may carry a title band and end before the
+  // board's scroll height, so the board's size is not the picture's.
+  const cssHeight = (cssWidth * board.height) / board.width
   // A PDF page sized to the picture, with the picture as one JPEG — a board is read whole, not
   // paginated, and every viewer can print a single page that is as large as the board.
   const image = board.toDataURL('image/jpeg', 0.92)

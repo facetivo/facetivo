@@ -305,12 +305,12 @@ export function DashboardPage() {
       }
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
       await new Promise((resolve) => setTimeout(resolve, 250))
-      const board = await captureBoard(element)
-      if (!board) throw new Error('The board could not be drawn.')
       const title = draft?.name.trim() || 'dashboard'
+      const board = await captureBoard(element, draft?.name.trim() ?? '')
+      if (!board) throw new Error('The board could not be drawn.')
       const base = title.replace(/[\\/:*?"<>|]+/g, '-')
       if (format === 'png') savePng(board, `${base}.png`)
-      else if (format === 'pdf') savePdf(board, `${base}.pdf`, element.scrollWidth, element.scrollHeight)
+      else if (format === 'pdf') savePdf(board, `${base}.pdf`, element.scrollWidth)
       else saveHtml(board, `${base}.html`, title)
     } catch {
       setExportProblem(t('dashboards.exportFailed'))
@@ -1165,7 +1165,9 @@ export function DashboardPage() {
           <Menu
             label={t('dashboards.export')}
             triggerClassName="wb-dashboard-export"
-            trigger={<Button size="sm" variant="ghost">{t('dashboards.export')}</Button>}
+            // The progress is said on the button, not as a line in the board: a line would push the
+            // board down while it is being captured and put a gap at the top of the picture.
+            trigger={<Button size="sm" variant="ghost">{t(exporting ? 'dashboards.exporting' : 'dashboards.export')}</Button>}
             items={[
               { label: t('dashboards.exportImage'), disabled: exporting !== '', onSelect: () => void exportBoard('png') },
               { label: t('dashboards.exportPdf'), disabled: exporting !== '', onSelect: () => void exportBoard('pdf') },
@@ -1193,9 +1195,7 @@ export function DashboardPage() {
 
       <div className="wb-dashboard-flow" data-editing={editingLayout || undefined} data-filter-config={configuringFilters || undefined}>
       {panelNote ? <div className="wb-dashboard-inline-status" role="status">{panelNote}</div> : null}
-      {exporting || exportProblem ? <div className="wb-dashboard-inline-status" role="status">
-        {exportProblem || t('dashboards.exporting')}
-      </div> : null}
+      {exportProblem ? <div className="wb-dashboard-inline-status" role="status">{exportProblem}</div> : null}
       {conflict || saving ? <div className="wb-dashboard-inline-status" role="status">
         {conflict ? <button type="button" className="wb-dashboard-reload" onClick={() => { if (dirty) setReloadOpen(true); else void reload() }}>{t('dashboards.conflict')}</button> : t('dashboards.saving')}
       </div> : null}
