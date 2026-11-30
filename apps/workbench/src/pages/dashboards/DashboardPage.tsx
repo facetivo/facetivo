@@ -456,12 +456,15 @@ export function DashboardPage() {
   // whoever opens it next week.
   const defaultsPrint = JSON.stringify(filters.map((one) => [one.id, one.kind, one.default ?? null]))
   const hasDraft = Boolean(draft)
+  // The address is read when defaults change, not when a reader changes a value: putting params in
+  // the effect's dependencies would write the defaults back over a value somebody just cleared.
+  const address = useRef({ params, filters })
+  address.current = { params, filters }
   useEffect(() => {
     if (!hasDraft) return
-    const next = addressWithDefaults(params, filters)
+    const next = addressWithDefaults(address.current.params, address.current.filters)
     if (next) setParams(next, { replace: true })
-    // Only when the board or its defaults change: a reader clearing a value is not undone here.
-  }, [dashboard?.id, defaultsPrint, hasDraft, params, filters, setParams])
+  }, [dashboard?.id, defaultsPrint, hasDraft, setParams])
 
   // What a filter can offer, and what an enum filter can list, both come from the declarations the
   // panels ask through. A statement has no declaration, so a dashboard of statements offers no columns
