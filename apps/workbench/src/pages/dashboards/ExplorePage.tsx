@@ -1774,10 +1774,23 @@ export function ExplorePage() {
           </div>
         </section>
 
-        <aside className="wb-explore-config">
+        {!compact && configVisible ? <PanelResize resize={configResize} label={t('dashboards.mobileConfig')} /> : null}
+
+        <aside id="wb-explore-config" className="wb-explore-config" role={singlePane ? 'tabpanel' : undefined}
+          aria-label={singlePane ? undefined : t('dashboards.mobileConfig')} aria-labelledby={singlePane ? 'wb-explore-mobile-config' : undefined}
+          hidden={!configVisible} inert={!configVisible}>
           {/* Three kinds of setting, named rather than drawn: what the picture is, what it is
               called and compared with, and how it is dressed. */}
-          <div className="wb-explore-tabs" role="tablist">
+          <div className="wb-explore-tabs" role="tablist" aria-label={t('dashboards.mobileConfig')}
+            onKeyDown={(event) => {
+              const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'))
+              const at = tabs.indexOf(event.target as HTMLButtonElement)
+              const next = event.key === 'ArrowRight' ? (at + 1) % tabs.length : event.key === 'ArrowLeft' ? (at - 1 + tabs.length) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1
+              if (next < 0 || at < 0) return
+              event.preventDefault()
+              tabs[next].focus()
+              tabs[next].click()
+            }}>
             {(
               [
                 ['chart', 'dashboards.tabChart'],

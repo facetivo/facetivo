@@ -2,6 +2,7 @@
 // and the form that writes a panel. Every function here is pure, so each case is a value in and a
 // value out.
 
+import { it } from 'vitest'
 import type { DashboardPanel, PanelCompareAnswer } from '@console/types'
 import { axisText, change, figure, formatFor, pointsText } from './format'
 import { contrast, lookColumn, meets, readable } from './conditional'
@@ -354,3 +355,5 @@ export function runDisplayTests(): number {
 
   return count
 }
+
+it('runs the display layer cases', () => { runDisplayTests() })

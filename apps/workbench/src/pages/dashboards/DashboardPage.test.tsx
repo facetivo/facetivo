@@ -47,7 +47,11 @@ function mount(path = '/s/me/dashboard/test') {
 }
 
 async function nameEditor(user: ReturnType<typeof userEvent.setup>) {
-  await screen.findByRole('button', { name: 'dashboards.addPanel' })
+  await waitFor(() => {
+    const edit = screen.queryByRole('button', { name: 'common.edit' })
+    const name = screen.queryByRole('textbox', { name: 'dashboards.name' })
+    expect(Boolean(edit || name)).toBe(true)
+  })
   const edit = screen.queryByRole('button', { name: 'common.edit' })
   if (edit) await user.click(edit)
   return screen.findByRole('textbox', { name: 'dashboards.name' })
@@ -70,6 +74,7 @@ it('preserves name/description/body/baseVersion when returning from Explore to D
   await user.clear(name)
   await user.type(name, 'Edited')
   await user.click(screen.getByRole('button', { name: 'dashboards.addPanel' }))
+  await user.click(await screen.findByRole('menuitem', { name: 'dashboards.addDataPanel' }))
   await user.click(await screen.findByRole('button', { name: 'Return' }))
   expect((await screen.findByRole('textbox', { name: 'dashboards.name' }) as HTMLInputElement).value).toBe('Edited')
   expect(dashboardDrafts.get('', 'test')).toMatchObject({ name: 'Edited', description: 'Planned description', baseVersion: 2, body: board.body })
@@ -158,8 +163,7 @@ it('keeps filter values in reading mode and preserves dirty drafts and saving af
   expect(dashboardDrafts.get('', 'test')).toBeNull()
   await user.click(screen.getByRole('button', { name: 'common.edit' }))
   expect(screen.getByRole('button', { name: 'dashboards.editPanel' })).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'dashboards.removeFilter' })).toBeNull()
-  await user.click(screen.getByRole('button', { name: 'dashboards.mobileConfig' }))
+  expect(screen.getByRole('button', { name: 'dashboards.removeFilter' })).toBeTruthy()
   const field = screen.getByRole('textbox', { name: 'dashboards.filterField' })
   expect(document.querySelectorAll('.wb-dashboard-filter-row')).toHaveLength(2)
   await user.clear(field)
