@@ -71,9 +71,6 @@ func (a *API) mountWorkbench(routes surfaceRoutes) {
 	// A panel is a question this side writes and the dataset side runs: one door for the panel as it
 	// is being edited, before it is saved to any dashboard.
 	routes.handle("POST /panels/ask", a.requireAuth(a.dashboards.AskPanel))
-	// The same panel over the board's period and the period before it: year on year and period on
-	// period are computed from the panel's own question, not read from a column somebody stored.
-	routes.handle("POST /panels/compare", a.requireAuth(a.dashboards.ComparePanel))
 	routes.handle("GET /dashboards/{id}", a.requireAuth(a.dashboards.GetDashboard))
 	routes.handle("PUT /dashboards/{id}", a.requireAuth(a.dashboards.UpdateDashboard))
 	routes.handle("DELETE /dashboards/{id}", a.requireAuth(a.dashboards.DeleteDashboard))
