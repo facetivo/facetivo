@@ -93,7 +93,9 @@ func (r *Repo) ConversationFacts(ctx context.Context, from, to time.Time) (Conve
 // DatasetFailures is where statements break, worst first.
 func (r *Repo) DatasetFailures(ctx context.Context, from, to time.Time) ([]DatasetFailure, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT coalesce(dataset_slug, datasource_slug, '—') AS name,
+		SELECT coalesce(NULLIF(dataset_slug, ''),
+		       (SELECT string_agg(slug, ', ' ORDER BY slug) FROM jsonb_array_elements_text(dataset_slugs) AS slug),
+		       NULLIF(datasource_slug, ''), '—') AS name,
 		       count(*) FILTER (WHERE status = 'failed') AS failed,
 		       count(*) AS total
 		FROM queries

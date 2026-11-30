@@ -40,6 +40,7 @@ type dashboardPanel struct {
 	Title    string          `json:"title,omitempty"`
 	Dataset  string          `json:"dataset,omitempty"`
 	SQL      string          `json:"sql,omitempty"`
+	DomainID string          `json:"domainId,omitempty"`
 	Question json.RawMessage `json:"question,omitempty"`
 	Viz      json.RawMessage `json:"viz,omitempty"`
 }
@@ -130,6 +131,7 @@ func NewDashboardReadTool(service *Service) tooling.Tool {
 					Title:    titleOf(one.Title),
 					Dataset:  one.Dataset,
 					SQL:      one.SQL,
+					DomainID: one.DomainID,
 					Question: one.Question,
 					Viz:      one.Viz,
 				})

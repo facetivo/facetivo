@@ -1,11 +1,49 @@
 package data
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
+
+func TestQueryDomainAndTimeoutAreIndependentOfSourceOrder(t *testing.T) {
+	first, second := 30, 10
+	sets := map[string]*domain.Dataset{
+		"orders":    {ID: "orders-id", Slug: "orders", DomainID: "sales", DataSourceID: "warehouse", QueryTimeoutSeconds: &first},
+		"customers": {ID: "customers-id", Slug: "customers", DomainID: "sales", DataSourceID: "warehouse", QueryTimeoutSeconds: &second},
+	}
+	for _, sources := range [][2]string{{"orders", "customers"}, {"customers", "orders"}} {
+		question := domain.Question{
+			From: domain.Source{Dataset: sources[0]},
+			Joins: []domain.Join{{Source: domain.Source{Query: &domain.Question{
+				From: domain.Source{Dataset: sources[1]},
+			}}}},
+		}
+		scope, fields := bindQuestion(&question, sets)
+		if len(fields) > 0 {
+			t.Fatalf("failed to bind %v: %v", sources, fields)
+		}
+		if connection, message := scope.connection("sales"); connection != "warehouse" || message != "" {
+			t.Fatalf("same domain %v: connection %q, refusal %q", sources, connection, message)
+		}
+		if _, message := scope.connection(""); !strings.Contains(message, "Select a data domain") {
+			t.Fatalf("expected explicit domain selection for %v, got %q", sources, message)
+		}
+		if _, message := scope.connection("growth"); !strings.Contains(message, "selected data domain") {
+			t.Fatalf("expected selected domain refusal for %v, got %q", sources, message)
+		}
+		if got := scope.timeoutOf(); got != 10*time.Second {
+			t.Fatalf("timeout for %v = %v, want 10 seconds", sources, got)
+		}
+		var record domain.Query
+		scope.recordDatasets(&record)
+		if record.DatasetID != "" || strings.Join(record.DatasetSlugs, ",") != "customers,orders" {
+			t.Fatalf("log for %v does not list both datasets: %+v", sources, record)
+		}
+	}
+}
 
 // The strictest dataset a question read decides the lifetime: a join against a table allowed to be a
 // minute stale cannot make the answer outlive the one that may not be stale at all.

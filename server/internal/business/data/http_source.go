@@ -19,10 +19,11 @@ type dataSourceListResponse struct {
 type Handler struct {
 	sources  *SourceService
 	datasets *DatasetService
+	sqlRuns  *SQLRunService
 }
 
-func NewHandler(sources *SourceService, datasets *DatasetService) *Handler {
-	return &Handler{sources: sources, datasets: datasets}
+func NewHandler(sources *SourceService, datasets *DatasetService, sqlRuns *SQLRunService) *Handler {
+	return &Handler{sources: sources, datasets: datasets, sqlRuns: sqlRuns}
 }
 
 func (h *Handler) ListDataSources(w http.ResponseWriter, r *http.Request) {

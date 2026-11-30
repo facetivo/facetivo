@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
 var ErrDataSourceSlugTaken = errors.New("data source slug already in use")
@@ -205,6 +207,9 @@ func (r *Repo) DeleteDataSource(ctx context.Context, id string, expectedVersion 
 	result, err := r.db.ExecContext(ctx,
 		`DELETE FROM datasources WHERE id = $1 AND version = $2`, id, expectedVersion)
 	if err != nil {
+		if platformdb.IsForeignKeyViolation(err) {
+			return httpx.NewError(http.StatusConflict, "datasource_in_use", "A dataset domain still uses this connection.")
+		}
 		return fmt.Errorf("delete data source: %w", err)
 	}
 	affected, err := result.RowsAffected()

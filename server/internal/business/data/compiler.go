@@ -1,7 +1,6 @@
 package data
 
 import (
-	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -55,9 +54,6 @@ type name struct {
 }
 
 type resolver struct {
-	service *DatasetService
-	ctx     context.Context
-	actor   *domain.User
 	dialect dialect.Dialect
 	fields  map[string]string
 	depth   int
@@ -75,26 +71,7 @@ type compiledQuestion struct {
 	outputs map[string]expression
 }
 
-// Keep the entry point without outer correlation; compile subqueries independently and bind outputs.
-func (s *DatasetService) resolveQuestion(ctx context.Context, actor *domain.User, question *domain.Question,
-	item *domain.Dataset, written dialect.Dialect, depth int, _ *resolver, scope *scopeSet) (dialect.Asked, map[string]string) {
-	if scope == nil {
-		scope = newScope()
-	}
-	if item != nil {
-		if mismatch := scope.accepts("from.dataset", item); len(mismatch) > 0 {
-			return dialect.Asked{}, mismatch
-		}
-		if err := scope.add(item); err != nil {
-			return dialect.Asked{}, map[string]string{"from.dataset": err.Error()}
-		}
-	}
-	compiled, fields := s.compileQuestion(ctx, actor, question, written, depth, scope)
-	return compiled.asked, fields
-}
-
-func (s *DatasetService) compileQuestion(ctx context.Context, actor *domain.User, q *domain.Question,
-	written dialect.Dialect, depth int, scope *scopeSet) (compiledQuestion, map[string]string) {
+func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, scope *scopeSet) (compiledQuestion, map[string]string) {
 	out := compiledQuestion{outputs: map[string]expression{}}
 	fields := map[string]string{}
 	fail := func(path, message string) (compiledQuestion, map[string]string) {
@@ -114,7 +91,7 @@ func (s *DatasetService) compileQuestion(ctx context.Context, actor *domain.User
 	if len(q.Joins) > 0 && own == "" {
 		return fail("from.as", "a question with a join has to name its own source too")
 	}
-	r := &resolver{service: s, ctx: ctx, actor: actor, dialect: written, fields: fields, depth: depth,
+	r := &resolver{dialect: written, fields: fields, depth: depth,
 		own: own, sources: map[string]map[string]name{}, scope: scope}
 	base, _, names, sourceFields := r.source(q.From, own)
 	if len(sourceFields) != 0 {
@@ -122,15 +99,13 @@ func (s *DatasetService) compileQuestion(ctx context.Context, actor *domain.User
 	}
 	r.sources[own] = names
 	out.asked.From, out.asked.FromAlias = base, own
-	if q.From.CTE != "" && q.From.CTE == own {
+	if q.From.CTE != "" && base.Table == own {
 		// `from recent` reads a table called recent: writing `as recent` again says nothing and is
 		// one more name for a reader to reconcile.
 		out.asked.FromAlias = ""
 	}
 	if depth == 1 {
 		out.asked.Limit, out.asked.Offset = clampLimit(q.Limit), clampOffset(q.Offset)
-		// Whatever the statement named belongs to the statement, not to the question inside it.
-		out.asked.With = scope.withs
 	}
 	for i, join := range q.Joins {
 		alias := strings.TrimSpace(join.As)
@@ -186,10 +161,6 @@ func (s *DatasetService) compileQuestion(ctx context.Context, actor *domain.User
 			if message := statisticsIn(condition.refs); message != "" {
 				fields[path] = message
 				return fail("joins", path+": the condition could not be written")
-			}
-			if message := r.related(condition.refs); message != "" {
-				fields[path] = message
-				return fail("joins", path+": these datasets are not related")
 			}
 			rendered.On = condition.sql
 		}
@@ -358,6 +329,10 @@ func (s *DatasetService) compileQuestion(ctx context.Context, actor *domain.User
 				fields[fmt.Sprintf("order[%d]", i)] = "order reads a value that is not grouped by"
 			}
 		}
+	}
+	if depth == 1 {
+		// Include the names registered by every source, including those reached through JOIN.
+		out.asked.With = scope.withs
 	}
 	return out, fields
 }
@@ -604,7 +579,7 @@ func (r *resolver) source(source domain.Source, alias string) (dialect.Base, *di
 		return sql
 	}
 	if source.Query != nil {
-		inner, fields := r.service.compileQuestion(r.ctx, r.actor, source.Query, r.dialect, r.depth+1, r.scope)
+		inner, fields := compileQuestion(source.Query, r.dialect, r.depth+1, r.scope)
 		if len(fields) != 0 {
 			return dialect.Base{}, nil, nil, prefixedFields("query", fields)
 		}
@@ -617,8 +592,12 @@ func (r *resolver) source(source domain.Source, alias string) (dialect.Base, *di
 				return bad(err.Error())
 			}
 			cte := r.scope.keepWith(source.CTE, written, inner.asked)
+			qualifier := alias
+			if qualifier == "" {
+				qualifier = cte
+			}
 			qualified := func(field string) string {
-				return r.dialect.Quote(cte) + "." + r.dialect.Quote(field)
+				return r.dialect.Quote(qualifier) + "." + r.dialect.Quote(field)
 			}
 			for key, value := range inner.outputs {
 				value.sql, value.aggregate, value.row, value.children, value.precedence = qualified(key), false, true, nil, 100
@@ -639,17 +618,7 @@ func (r *resolver) source(source domain.Source, alias string) (dialect.Base, *di
 	}
 	item := r.scope.bound[source.Dataset]
 	if item == nil {
-		var err error
-		item, err = r.service.reach(r.ctx, r.actor, source.Dataset)
-		if err != nil {
-			return bad(err.Error())
-		}
-	}
-	if mismatch := r.scope.accepts("dataset", item); len(mismatch) != 0 {
-		return dialect.Base{}, nil, nil, mismatch
-	}
-	if err := r.scope.add(item); err != nil {
-		return bad(err.Error())
+		return bad("The SQL names a dataset outside its authorized binding.")
 	}
 	for _, declared := range item.Columns {
 		column := declared
@@ -675,39 +644,6 @@ func (r *resolver) source(source domain.Source, alias string) (dialect.Base, *di
 		names[measure.Name] = name{value: expression{sql: measure.Expression, returns: datasource.TypeNumber, aggregate: true, precedence: 0}}
 	}
 	return baseOf(item), nil, names, nil
-}
-
-// related reports what is wrong with putting these sources together, or nothing.
-//
-// A join is a decision about two datasets, so it is asked once for the pair and not per column: two
-// datasets that were never declared joinable cannot be joined through columns that happen to have
-// the same name. A condition that reads one dataset only is a self-join across aliases and needs no
-// decision of its own.
-func (r *resolver) related(refs []reference) string {
-	names := make([]string, 0, 2)
-	seen := map[string]bool{}
-	for _, ref := range refs {
-		if ref.dataset == "" || seen[ref.dataset] {
-			continue
-		}
-		seen[ref.dataset] = true
-		names = append(names, ref.dataset)
-	}
-	if len(names) < 2 || r.service == nil || r.service.related == nil {
-		return ""
-	}
-	for i := 0; i < len(names); i++ {
-		for j := i + 1; j < len(names); j++ {
-			ok, err := r.service.related(r.ctx, r.actor, names[i], names[j])
-			if err != nil {
-				return "the relation between these datasets could not be read"
-			}
-			if !ok {
-				return "these datasets are not related; a join is declared between two datasets, not on a column"
-			}
-		}
-	}
-	return ""
 }
 
 // statisticsIn applies the aggregate rule to the statistics a condition contains, and to nothing

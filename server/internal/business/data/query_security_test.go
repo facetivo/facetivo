@@ -1,7 +1,6 @@
 package data
 
 import (
-	"context"
 	"fmt"
 	"regexp"
 	"strings"
@@ -26,7 +25,7 @@ func securityFixture() map[string]*domain.Dataset {
 			Dimension: true, Filterable: true},
 	)
 	datasets["security_bits"] = &domain.Dataset{
-		Slug: "security_bits", Kind: domain.DatasetPhysical, Schema: "public", Table: "security_bits",
+		Slug: "security_bits", DomainID: testDomainID, Kind: domain.DatasetPhysical, Schema: "public", Table: "security_bits",
 		Columns: []domain.DatasetColumn{
 			{Name: "allowed", DataType: datasource.TypeBitmap},
 			{Name: "blocked", DataType: datasource.TypeBitmap},
@@ -393,7 +392,7 @@ func securityPermissionFixture(mask int) map[string]*domain.Dataset {
 		}
 	}
 	datasets["security_grid"] = &domain.Dataset{
-		Slug: "security_grid", Kind: domain.DatasetPhysical, Schema: "public", Table: "security_grid",
+		Slug: "security_grid", DomainID: testDomainID, Kind: domain.DatasetPhysical, Schema: "public", Table: "security_grid",
 		Columns: []domain.DatasetColumn{
 			columnWithFlags("value", datasource.TypeNumber),
 			columnWithFlags("bitmap", datasource.TypeBitmap),
@@ -709,25 +708,22 @@ func TestSecurityTypesAndSQLGrouping(t *testing.T) {
 func securityCompiled(t *testing.T, datasets map[string]*domain.Dataset, q domain.Question) *askedQuestion {
 	t.Helper()
 	written, _ := dialect.For(datasource.PostgreSQL)
-	loads := map[string]int{}
-	service := &DatasetService{reach: func(_ context.Context, _ *domain.User, slug string) (*domain.Dataset, error) {
-		loads[slug]++
-		if item := datasets[slug]; item != nil {
-			return item, nil
-		}
-		return nil, fmt.Errorf("unknown dataset %s", slug)
-	}}
-	scope := newScope()
-	compiled, fields := service.resolveQuestion(context.Background(), &domain.User{}, &q, nil, written, 1, nil, scope)
+	scope, fields := bindQuestion(&q, datasets)
+	if len(fields) != 0 {
+		t.Fatalf("binding failed: %v", fields)
+	}
+	domainID := ""
+	if len(scope.versions) > 1 {
+		domainID = testDomainID
+	}
+	if _, message := scope.connection(domainID); message != "" {
+		t.Fatalf("scope invalid: %s", message)
+	}
+	compiled, fields := compileQuestion(&q, written, 1, scope)
 	if len(fields) != 0 {
 		t.Fatalf("compilation failed: %v", fields)
 	}
-	for slug, count := range loads {
-		if count != 1 {
-			t.Fatalf("%s was read %d times", slug, count)
-		}
-	}
-	return &askedQuestion{query: compiled, written: written, read: scope,
+	return &askedQuestion{query: compiled.asked, written: written, read: scope,
 		question: q, source: &domain.DataSource{ID: "source-id"}}
 }
 
@@ -858,7 +854,7 @@ func TestSecuritySameFieldNameDoesNotMergeDeclarations(t *testing.T) {
 		t.Run(deniedSide, func(t *testing.T) {
 			datasets := securityFixture()
 			for _, slug := range []string{"left", "right"} {
-				datasets[slug] = &domain.Dataset{Slug: slug, Schema: "public", Table: slug, Columns: []domain.DatasetColumn{{Name: "value", DataType: datasource.TypeNumber, Aggregatable: slug != deniedSide}}}
+				datasets[slug] = &domain.Dataset{Slug: slug, DomainID: testDomainID, Schema: "public", Table: slug, Columns: []domain.DatasetColumn{{Name: "value", DataType: datasource.TypeNumber, Aggregatable: slug != deniedSide}}}
 			}
 			left := over("left", column("value"), "a")
 			right := over("right", column("value"), "b")

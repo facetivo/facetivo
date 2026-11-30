@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
@@ -18,6 +19,8 @@ type datasetListIn struct{}
 // it. Not the kind or the connection — a question may name neither, and a list that carries them is
 // a list a model copies back into `from` as though the question had to repeat them.
 type datasetBrief struct {
+	DomainID     string `json:"domainId,omitempty"`
+	DomainName   string `json:"domainName,omitempty"`
 	Slug         string `json:"slug"`
 	Name         string `json:"name"`
 	Description  string `json:"description,omitempty"`
@@ -27,6 +30,8 @@ type datasetBrief struct {
 
 func briefOf(one domain.DatasetSummary) datasetBrief {
 	return datasetBrief{
+		DomainID:     one.DomainID,
+		DomainName:   one.DomainName,
 		Slug:         one.Slug,
 		Name:         one.Name,
 		Description:  one.Description,
@@ -40,7 +45,7 @@ func briefOf(one domain.DatasetSummary) datasetBrief {
 func NewDatasetListTool(datasets *DatasetService) tooling.Tool {
 	return tooling.Define("dataset_list",
 		"List the datasets this conversation may ask: a slug to call each one by, what it is for, and "+
-			"how many columns and numbers it declares. A dataset is a table described by what its "+
+			"its data domain if it has one, and how many columns and numbers it declares. A dataset is a table described by what its "+
 			"columns mean, and a business question should be asked of one rather than of a table.",
 		func(ctx context.Context, in datasetListIn) (any, error) {
 			rt, ok := tooling.RuntimeFrom(ctx)
@@ -74,6 +79,8 @@ type datasetDescribeIn struct {
 // Not the dataset itself. Where the rows live — a table, a statement — is not something a question
 // may name, and handing it over would invite a question to reason about storage instead of meaning.
 type datasetShape struct {
+	DomainID    string         `json:"domainId,omitempty"`
+	DomainName  string         `json:"domainName,omitempty"`
 	Slug        string         `json:"slug"`
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
@@ -89,8 +96,9 @@ type datasetShape struct {
 
 // columnShape says what a column may be used for, in the words of the thing a question does with it.
 type columnShape struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
+	Name       string `json:"name"`
+	Type       string `json:"type"`
+	Expression string `json:"expression,omitempty"`
 	// Containers must not grant permissions to child fields.
 	Show        bool          `json:"show"`
 	Filter      bool          `json:"filter"`
@@ -111,6 +119,7 @@ type columnShape struct {
 // measureShape is a number the dataset declares, already aggregated.
 type measureShape struct {
 	Name        string            `json:"name"`
+	Expression  string            `json:"expression,omitempty"`
 	Description string            `json:"description,omitempty"`
 	Labels      map[string]string `json:"labels,omitempty"`
 	Tags        []string          `json:"tags,omitempty"`
@@ -133,6 +142,8 @@ func oneDescription(text map[string]string, defaultLocale string) string {
 
 func shapeOf(item *domain.Dataset) datasetShape {
 	shape := datasetShape{
+		DomainID:      item.DomainID,
+		DomainName:    item.DomainName,
 		Slug:          item.Slug,
 		Name:          item.Name,
 		Description:   item.Description,
@@ -193,6 +204,11 @@ func columnShapeOf(column domain.DatasetColumn, defaultLocale string) columnShap
 // of a dataset the question would refuse.
 func (s *DatasetService) Shape(ctx context.Context, actor *domain.User,
 	slug, groupID string) (datasetShape, error) {
+	return s.describeShape(ctx, actor, slug, groupID, false)
+}
+
+func (s *DatasetService) describeShape(ctx context.Context, actor *domain.User,
+	slug, groupID string, expressions bool) (datasetShape, error) {
 	if err := s.requireQueryGroup(ctx, actor, groupID); err != nil {
 		return datasetShape{}, err
 	}
@@ -200,7 +216,16 @@ func (s *DatasetService) Shape(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return datasetShape{}, err
 	}
-	return shapeOf(item), nil
+	shape := shapeOf(item)
+	if expressions {
+		for i, column := range item.Columns {
+			shape.Columns[i].Expression = column.Expression
+		}
+		for i, measure := range item.Measures {
+			shape.Measures[i].Expression = measure.Expression
+		}
+	}
+	return shape, nil
 }
 
 // tableReference is one table's own definition, as its engine states it, and the dataset that led
@@ -326,15 +351,15 @@ func NewDatasetDescribeTool(datasets *DatasetService) tooling.Tool {
 		tooling.Appearance{Icon: "schema", Summary: []string{"dataset"}})
 }
 
-// NewDatasetAskTool answers one question about one dataset, written as SQL.
+// NewDatasetAskTool answers a SQL question over published datasets.
 //
 // The statement is the platform's SQL rather than the database's: `from` names a dataset, `*` means
 // the columns that dataset declares, and a measure is used by name instead of being aggregated again.
-// That is why the dataset is read first — every name in the statement has to come from it.
+
 func NewDatasetAskTool(datasets *DatasetService) tooling.Tool {
 	return tooling.Define("dataset_ask",
-		"Ask one dataset a question, written as SQL. Read the dataset first with dataset_describe: "+
-			"every name in the statement — column or measure — has to come from it. The statement is "+
+		"Run a SELECT over published datasets. Use dataset_list to choose a domain before composing a "+
+			"multi-dataset statement, pass its domainId, and read each schema with dataset_describe. The statement is "+
 			"the platform's SQL, not the database's: from names a dataset, * means the columns the "+
 			"dataset declares, a declared measure is used by its own name rather than aggregated "+
 			"again, `with` names a step the statement then reads by that name, and a column typed "+
@@ -351,17 +376,17 @@ func NewDatasetAskTool(datasets *DatasetService) tooling.Tool {
 			if !ok {
 				return nil, fmt.Errorf("datasets are not reachable from this run")
 			}
-			return datasets.AskSQL(ctx, rt.Actor, rt.GroupID, in.SQL)
+			return datasets.AskSQLInDomain(ctx, rt.Actor, rt.GroupID, strings.TrimSpace(in.DomainID), in.SQL)
 		},
 		// The slug is the call's subject in a list of calls; the statement is a paragraph nobody
 		// reads at a glance.
 		tooling.Appearance{Icon: "schema", Summary: []string{"sql"}})
 }
 
-// askInput is one statement. There is no second input: a window, a filter, a grouping are all in the
-// text, which is the point of taking text.
+// askInput is a SELECT with an optional preselected domain.
 type askInput struct {
-	SQL string `json:"sql" desc:"One SELECT over a dataset, in the platform's SQL."`
+	SQL      string `json:"sql" desc:"One SELECT over published datasets, in the platform's SQL."`
+	DomainID string `json:"domainId,omitempty" desc:"The domain ID selected from dataset_list for a query over multiple datasets."`
 	// Put is what says this answer is going to be referred to later. What happens then is not this
 	// tool's business — the run stores it and hands back an id — but the word has to be part of what
 	// the tool accepts, or a model has no way to say it.
@@ -406,13 +431,13 @@ What that statement is not, and each of these is refused rather than guessed at:
   while the other three are anonymous nodes. Container and child permissions are independent.
   Key declares only its type; listing keys depends on the map container's keys declaration.
   Final values and GROUP/ORDER at any level require source show; WHERE requires filter;
-  ON checks the dataset relation or the target dataset's openToJoin. There is no column-level
-  join permission.
-  Internal projections may carry any declared field from an accessible dataset, but aliases and
+  internal projections may carry any declared field from an accessible dataset, but aliases and
   nested queries preserve all unreleased sources. sum/avg/min/max/percentile check input aggregate
   before releasing only their own statistic. count(*) reads no field; direct count/count_distinct
   may count presence, while computed inputs require source filter. A CASE condition inside a
   statistic also requires filter. Declared measures are fixed, approved statistical expressions.
+- When a statement reads multiple distinct datasets, supply the selected domainId. Every dataset
+  must be accessible and belong to that domain. You may read a standalone dataset multiple times in one statement.
 - * is the columns the dataset declares. A column that may not be shown makes * fail, which answers
   "which columns may I print" rather than inviting a guess: name what you need.
 - group by takes a column, or its position in the select list. A column that is grouped and not
@@ -440,7 +465,7 @@ What that statement is not, and each of these is refused rather than guessed at:
   Merging and combining collections preserves every source declaration and grants no permission.
   Every size asks nothing of the column it measures: bitmap_count, hll_cardinality and map_size all
   say how many, never which, so none of them needs a declaration. Showing a value, or reading one
-  out of a map, still does. WHERE checks source filter; ON checks the dataset relation.
+  out of a map, still does. WHERE checks source filter; joins stay within the data domain.
   bitmap_contains takes a bitmap and a numeric UID; array_contains takes an array and a value.
 - A column typed map<key,value> is a lookup table, not a value: it cannot be printed or grouped, and
   a question asks three things of it, and only these three:
@@ -529,7 +554,8 @@ An answer worth looking at is drawn, not listed: a series over time, a compariso
 groups, and a handful of numbers that belong together — three numbers side by side are a row of
 three panels, not a sentence with three numbers in it. Write it as a fence named ` + "`chart`" + ` whose
 body is the statement and how to draw its answer, never the rows themselves — the answer is read
-when the reply is read, so the drawing stays the size of the sentence that introduces it:
+when the reply is read, so the drawing stays the size of the sentence that introduces it.
+Include the selected domainId beside sql on any live panel that reads multiple datasets:
 
 ` + "```chart" + `
 {"sql": "select ordered_on as day, sum(amount) as revenue from \"shop-orders-pg\" group by 1",

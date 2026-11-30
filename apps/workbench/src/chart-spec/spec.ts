@@ -216,6 +216,7 @@ export interface ChartPanel {
    * one panel is an ordinary join somebody wrote, not a special kind of panel.
    */
   sql?: string
+  domainId?: string
   /**
    * The dataset a panel asks, when it asks through the semantic layer instead of writing a statement.
    *
@@ -359,6 +360,13 @@ function parsePanel(
   // how a settled figure quietly becomes today's figure.
   const objectId = typeof value.objectId === 'string' ? value.objectId.trim() : ''
   const sql = typeof value.sql === 'string' ? value.sql.trim() : ''
+  if (value.domainId !== undefined && typeof value.domainId !== 'string') {
+    return { problem: `${where}\`domainId\` is a data domain ID` }
+  }
+  const domainId = typeof value.domainId === 'string' ? value.domainId.trim() : ''
+  if (domainId && !sql) {
+    return { problem: `${where}\`domainId\` applies to panels with SQL` }
+  }
   const data = readData(value.data, where)
   if ('problem' in data) return { problem: data.problem }
   const given = [Boolean(data.data), objectId !== '', sql !== ''].filter(Boolean).length
@@ -397,6 +405,7 @@ function parsePanel(
   return {
     panel: {
       sql: sql || undefined,
+      ...(domainId ? { domainId } : {}),
       objectId: objectId || undefined,
       data: data.data,
       viz: viz.viz,

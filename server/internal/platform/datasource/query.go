@@ -3,6 +3,8 @@ package datasource
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -15,9 +17,13 @@ type Limits struct {
 	// statement's own limit and the clock below; a cap here would be a second answer to a question the
 	// caller already answered.
 	MaxRows int
+	// MaxBytes limits the JSON size of the rows retained by the caller. Zero leaves it unrestricted.
+	MaxBytes int
 	// Timeout is the wall clock. It travels as a context deadline rather than as a statement
 	// timeout because the drivers agree on cancelling a context and disagree on everything else.
 	Timeout time.Duration
+	// CancelStarRocks uses StarRocks query IDs to stop a cancelled console query at the engine.
+	CancelStarRocks bool
 }
 
 // Result is what one statement produced.
@@ -49,7 +55,22 @@ func Query(ctx context.Context, db *sql.DB, statement string, limits Limits) (Re
 	}
 
 	start := time.Now()
-	rows, err := db.QueryContext(ctx, prepared)
+	query := db.QueryContext
+	if limits.CancelStarRocks {
+		conn, err := db.Conn(ctx)
+		if err != nil {
+			return Result{}, err
+		}
+		defer conn.Close()
+		defer func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }()
+		stop, err := registerStarRocksQuery(ctx, db, conn)
+		if err != nil {
+			return Result{}, err
+		}
+		defer stop()
+		query = conn.QueryContext
+	}
+	rows, err := query(ctx, prepared)
 	if err != nil {
 		return Result{}, err
 	}
@@ -61,6 +82,7 @@ func Query(ctx context.Context, db *sql.DB, statement string, limits Limits) (Re
 	}
 
 	result := Result{Columns: columns, Rows: make([][]any, 0, 64)}
+	size := 2
 	for rows.Next() {
 		if limits.MaxRows > 0 && len(result.Rows) == limits.MaxRows {
 			// One row past the cap: the answer had more in it, and reading the rest to find out
@@ -78,6 +100,17 @@ func Query(ctx context.Context, db *sql.DB, statement string, limits Limits) (Re
 		}
 		for index, value := range values {
 			values[index] = portable(value)
+		}
+		if limits.MaxBytes > 0 {
+			encoded, err := json.Marshal(values)
+			if err != nil {
+				return Result{}, err
+			}
+			size += len(encoded) + 1
+			if size > limits.MaxBytes {
+				result.Truncated = true
+				break
+			}
 		}
 		result.Rows = append(result.Rows, values)
 	}

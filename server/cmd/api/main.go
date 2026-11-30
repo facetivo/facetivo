@@ -136,6 +136,13 @@ func main() {
 	dataRepo := data.NewRepo(conn)
 	sources := data.NewSources(dataRepo, accountsRepo, groupsService, cipher, sourcePool)
 	datasets := data.NewDatasets(dataRepo, accountsRepo, groupsService, sources)
+	sqlRuns := data.NewSQLRuns(dataRepo, sources, datasets, accountsRepo.GetByID)
+	sqlRunContext, stopSQLRuns := context.WithCancel(ctx)
+	waitSQLRuns := sqlRuns.Start(sqlRunContext)
+	defer func() {
+		stopSQLRuns()
+		waitSQLRuns()
+	}()
 
 	// The catalogue: the harness's own two tools, then whatever the domains offer. A domain that
 	// is not listed here simply does not exist to a run — which is the whole point of the
@@ -282,7 +289,7 @@ func main() {
 	server := &http.Server{
 		Addr: cfg.Addr,
 		Handler: api.New(cfg, users, groupsService, roles, providers.NewHandler(providersService),
-			data.NewHandler(sources, datasets), dashboards.NewHandler(dashboardsService),
+			data.NewHandler(sources, datasets, sqlRuns), dashboards.NewHandler(dashboardsService),
 			agents.NewHandler(agentsService, threads),
 			documents.NewHandler(documentsService), threads, presetsService, titles.NewHandler(titlesService),
 			memories.NewHandler(memory), notes.NewHandler(notesService),

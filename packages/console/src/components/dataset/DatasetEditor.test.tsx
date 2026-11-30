@@ -47,7 +47,7 @@ const dataset = {
   kind: 'table', rows: [[5]], columns: [column], columnCount: 1,
   measures: [{ name: 'revenue', expression: 'SUM(amount)', description: {}, position: 0 }],
   defaultLocale: 'en', description: '', statement: '', schema: '', table: '', enabled: true,
-  restricted: false, openToJoin: false, version: 3,
+  restricted: false, version: 3,
 } as Dataset
 
 beforeEach(() => {

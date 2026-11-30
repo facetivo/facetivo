@@ -74,7 +74,7 @@ export default function ChartCard({
   // right to ask one. What such a page shows is what the fence carried with it.
   const space = useSpaceOrNull()
   const homeKey = space?.homeKey ?? ''
-  const { t, locale } = useI18n()
+  const { t, locale, fieldText } = useI18n()
   // The statement is folded away by default: a picture is read at a glance, and the SQL is what
   // somebody opens when the picture and the numbers disagree.
   const [sqlOpen, setSqlOpen] = useState(false)
@@ -193,7 +193,9 @@ export default function ChartCard({
   const asked = useMemo(
     () =>
       JSON.stringify({
-        panel: panel.sql ? { sql: panel.sql } : { dataset: panel.dataset, question: panel.question, timezone: panel.timezone },
+        panel: panel.sql
+          ? { sql: panel.sql, domainId: panel.domainId || undefined }
+          : { dataset: panel.dataset, question: panel.question, timezone: panel.timezone, domainId: panel.domainId || undefined },
         // A statement carries its own narrowing; a dashboard's filters fold into a question, not
         // into the statement. A comparison is the exception: its period is a condition.
         filters: panel.sql && !compareActive(panel.viz.compare) ? [] : filters ?? [],
@@ -225,12 +227,13 @@ export default function ChartCard({
     queryKey: ['chart', homeKey, asked],
     queryFn: async (): Promise<{ answer: DatasetAnswer; compare: PanelCompareAnswer | null }> => {
       const narrowed = filters && filters.length > 0 ? filters : undefined
+      const domainId = panel.domainId || undefined
       const plain = async () =>
         validateAnswer(
           panel.sql
-            ? await api.askStatement(panel.sql, homeKey)
+            ? await api.askStatement(panel.sql, homeKey, domainId)
             : await api.askPanel(
-                { dataset: panel.dataset, question: panel.question, timezone: panel.timezone },
+                { dataset: panel.dataset, question: panel.question, timezone: panel.timezone, domainId },
                 narrowed,
                 homeKey,
               ),
@@ -241,8 +244,8 @@ export default function ChartCard({
         try {
           const compared = await api.comparePanel(
             panel.sql
-              ? { sql: panel.sql, timezone: panel.timezone }
-              : { dataset: panel.dataset, question: panel.question, timezone: panel.timezone },
+              ? { sql: panel.sql, timezone: panel.timezone, domainId }
+              : { dataset: panel.dataset, question: panel.question, timezone: panel.timezone, domainId },
             compareRequest(panel),
             narrowed,
             homeKey,
@@ -442,7 +445,7 @@ export default function ChartCard({
       </Modal>
       {unavailable ? <p className="wb-chart-note">{t('workbench.chartUnavailable')}</p> : null}
       {reading ? <p className="wb-chart-note" data-reading>{t('workbench.chartReading')}</p> : null}
-      {failed ? <p className="wb-chart-note wb-chart-bad">{reason(failure)}</p> : null}
+      {failed ? <p className="wb-chart-note wb-chart-bad">{reason(failure, fieldText)}</p> : null}
       {drawn ? (
         <Body
           panel={panel}
@@ -527,9 +530,9 @@ export function validateAnswer(value: unknown): DatasetAnswer {
 
 // A refused question comes back as the answer to a form: a sentence meant for a form, with the
 // reasons in `fields`. There is no form here, so the reasons are what gets said.
-function reason(error: unknown): string {
+function reason(error: unknown, fieldText: (error: unknown) => Record<string, string>): string {
   if (error instanceof ApiError) {
-    const reasons = Object.values(error.fields)
+    const reasons = Object.values(fieldText(error))
     if (reasons.length > 0) return reasons.join('; ')
   }
   return error instanceof Error ? error.message : String(error)

@@ -127,6 +127,11 @@ func (routes surfaceRoutes) handle(pattern string, handler http.Handler) {
 	}
 }
 
+func (routes surfaceRoutes) scoped(pattern string, handler http.Handler) {
+	routes.legacy = false
+	routes.handle(pattern, handler)
+}
+
 func (routes surfaceRoutes) handleFunc(pattern string, handler http.HandlerFunc) {
 	routes.handle(pattern, handler)
 }
@@ -154,13 +159,9 @@ func (a *API) mountShared(routes surfaceRoutes) {
 	// The data catalog depends on this list, which returns a public projection without passwords.
 	routes.handle("GET /datasources", a.requireAuth(a.dataHandler.ListDataSources))
 
-	routes.handle("GET /datasets", a.requireAuth(a.dataHandler.ListDatasets))
 	// The zone names a column may declare, read from the same database the statements resolve
 	// against. A form offers them; nothing is stored here.
 	routes.handle("GET /timezones", a.requireAuth(a.dataHandler.ListTimeZones))
-	routes.handle("GET /datasets/{datasetID}", a.requireAuth(a.dataHandler.GetDataset))
-	// A join is decided for the pair, so the relation is stored once and read from either side.
-	routes.handle("GET /datasets/{datasetID}/relations", a.requireAuth(a.dataHandler.ListDatasetRelations))
 
 	routes.handle("GET /groups", a.requireAuth(a.handleListGroups))
 	routes.handle("POST /groups", a.requireAuth(a.handleCreateGroup))

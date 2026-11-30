@@ -1,0 +1,324 @@
+import { lazy, Suspense, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Button, IconButton, Select, Spinner, Tabs } from '../ui'
+import { ChevronLeftIcon, ChevronRightIcon, ClockIcon, CopyIcon, DownloadIcon, PanelLeftIcon, PlayIcon } from '../icons'
+import { useI18n } from '../../i18n'
+import type { SQLResultPage, SQLRun, SQLRunError, SQLRunInput } from '../../types'
+import type { SQLEditorHandle, SQLCompletion } from './SQLEditor'
+import { statementAt, type SQLDialect } from './statement'
+import './workbench.css'
+
+const Editor = lazy(() => import('./SQLEditor'))
+const PAGE_SIZE = 100
+const active = (run?: SQLRun) => run?.status === 'queued' || run?.status === 'running' || run?.status === 'cancelling'
+
+export interface SQLWorkbenchAPI {
+  submit: (input: SQLRunInput) => Promise<{ run: SQLRun }>
+  list: () => Promise<{ items: SQLRun[] }>
+  run: (id: string) => Promise<{ run: SQLRun }>
+  result: (id: string, position: number, offset: number, limit: number) => Promise<SQLResultPage>
+  cancel: (id: string) => Promise<void>
+}
+
+export function SQLWorkbench({
+  title, scopeKey, runID, openRun, api, dialect, initialSQL = '', canRun = true, script = false, catalog,
+  target, domainId, completions, actions, onLoadRun, showTitle = true,
+}: {
+  title: string
+  showTitle?: boolean
+  scopeKey: string
+  runID: string
+  openRun: (id: string) => void
+  api: SQLWorkbenchAPI
+  dialect: SQLDialect
+  initialSQL?: string
+  canRun?: boolean
+  script?: boolean
+  target: ReactNode
+  domainId?: string
+  catalog: (insert: (text: string) => void) => ReactNode
+  completions: SQLCompletion[]
+  actions?: (statement: () => string, empty: boolean) => ReactNode
+  onLoadRun?: (run: SQLRun) => void
+}) {
+  const { t, dateTime, errorText, fieldText } = useI18n()
+  const queryClient = useQueryClient()
+  const [sql, setSQL] = useState(initialSQL)
+  const [rows, setRows] = useState(500)
+  const [editorSize, setEditorSize] = useState(42)
+  const [catalogOpen, setCatalogOpen] = useState(() => !window.matchMedia('(max-width: 900px)').matches)
+  const [history, setHistory] = useState(false)
+  const [submitted, setSubmitted] = useState<{ run: string; draft: string; offset: number }>()
+  const [previous, setPrevious] = useState<string>()
+  const editor = useRef<SQLEditorHandle | null>(null)
+  const fallback = useRef<HTMLTextAreaElement>(null)
+  const runRequest = useRef<{ signature: string; key: string }>(null)
+  const submitting = useRef(false)
+  const runKey = ['sql-run', scopeKey, runID]
+  const listKey = ['sql-run-history', scopeKey]
+  const runQuery = useQuery({
+    queryKey: runKey,
+    queryFn: () => api.run(runID),
+    enabled: Boolean(runID),
+    refetchInterval: (query) => {
+      const run = query.state.data?.run
+      if (!run) return false
+      if (!active(run)) return false
+      const seconds = (Date.now() - Date.parse(run.queuedAt)) / 1000
+      return seconds < 5 ? 250 : seconds < 30 ? 750 : 2000
+    },
+    staleTime: 0,
+    retry: 1,
+  })
+  const run = runQuery.isError ? undefined : runQuery.data?.run
+  const historyQuery = useQuery({
+    queryKey: listKey, queryFn: api.list, enabled: history,
+    refetchInterval: (query) => query.state.data?.items.some(active) ? 2000 : false,
+  })
+  const submit = useMutation({
+    mutationFn: ({ input }: { input: SQLRunInput; offset: number; draft: string }) => api.submit(input),
+    onSuccess: ({ run: next }, { offset, draft }) => {
+      if (run?.results?.length) setPrevious(run.id)
+      runRequest.current = null
+      queryClient.setQueryData(['sql-run', scopeKey, next.id], { run: next })
+      setSubmitted({ run: next.id, offset, draft })
+      openRun(next.id)
+      void queryClient.invalidateQueries({ queryKey: listKey })
+    },
+    onSettled: () => { submitting.current = false },
+  })
+  const cancel = useMutation({
+    mutationFn: api.cancel,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: runKey })
+      void queryClient.invalidateQueries({ queryKey: listKey })
+    },
+  })
+
+  const selection = () => editor.current?.selection() ?? {
+    from: fallback.current?.selectionStart ?? 0, to: fallback.current?.selectionEnd ?? 0,
+  }
+  const current = () => {
+    const { from, to } = selection()
+    return to > from ? { from, to } : statementAt(sql, from, dialect)
+  }
+  const selectedSQL = () => {
+    const { from, to } = current()
+    return sql.slice(from, to).trim()
+  }
+  const insert = (text: string) => {
+    if (editor.current) editor.current.insert(text)
+    else {
+      const { from, to } = selection()
+      setSQL(sql.slice(0, from) + text + sql.slice(to))
+    }
+  }
+  const execute = (wholeScript: boolean) => {
+    if (!canRun || submitting.current) return
+    const { from, to } = wholeScript ? { from: 0, to: sql.length } : current()
+    const raw = sql.slice(from, to)
+    const statement = raw.trim()
+    if (!statement) return
+    const signature = JSON.stringify([statement, domainId, wholeScript, rows])
+    if (runRequest.current?.signature !== signature) {
+      runRequest.current = { signature, key: crypto.randomUUID() }
+    }
+    submitting.current = true
+    submit.mutate({
+      input: { sql: statement, script: wholeScript, maxRows: rows, domainId, submitKey: runRequest.current.key },
+      offset: from + raw.length - raw.trimStart().length,
+      draft: sql,
+    })
+  }
+
+  const issue = submit.error ? Object.values(fieldText(submit.error)).join(' · ') || errorText(submit.error) : ''
+  const resultEntries = run?.results ?? []
+  const hasResultError = resultEntries.some((result) => result.kind === 'error')
+  const scriptStopped = run?.status === 'failed' && hasResultError && resultEntries.length > 1
+  const draftDiffers = run && (run.sql.trim() !== sql.trim() || run.domainId !== domainId)
+  const expired = Boolean(run?.expiresAt && Date.parse(run.expiresAt) <= Date.now())
+  const elapsed = run?.startedAt
+    ? Math.max(0, ((run.finishedAt ? Date.parse(run.finishedAt) : Date.now()) - Date.parse(run.startedAt)) / 1000)
+    : undefined
+  const showFailure = (error: SQLRunError) => {
+    const position = Number(error.fields?.position)
+    const details = Object.entries(error.fields ?? {}).filter(([key]) => key !== 'position').map(([, value]) => value)
+    const canReveal = position > 0 && run && submitted?.run === run.id && submitted.draft === sql
+    return <div className="sql-workbench-error">
+      <p role="alert">{details.join(' · ') || error.message}</p>
+      {canReveal ? <Button size="sm" onClick={() => {
+        editor.current?.reveal([...run.sql].slice(0, position - 1).join('').length + submitted.offset)
+      }}>{t('sql.errorLocation')}</Button> : null}
+    </div>
+  }
+
+  return <section className="sql-workbench" aria-label={title}>
+    <header className="sql-workbench-head" data-has-title={showTitle || undefined}>
+      {showTitle ? <h1>{title}</h1> : null}
+      <div className="sql-workbench-target">{target}</div>
+      <div className="sql-workbench-actions" role="group" aria-label={t('sql.panels')}>
+        <IconButton type="button" label={t('sql.catalog')} aria-pressed={catalogOpen} onClick={() => setCatalogOpen(!catalogOpen)}><PanelLeftIcon size={16} /></IconButton>
+        <IconButton type="button" label={t('sql.history')} aria-pressed={history} onClick={() => setHistory(!history)}><ClockIcon size={16} /></IconButton>
+      </div>
+    </header>
+    <div className="sql-workbench-body">
+      {catalogOpen ? <aside className="sql-workbench-catalog" aria-label={t('sql.catalog')}>{catalog(insert)}</aside> : null}
+      <div className="sql-workbench-center">
+        <div className="sql-workbench-toolbar">
+          <Button variant="primary" size="sm" icon={<PlayIcon size={14} />} loading={submit.isPending}
+            disabled={!canRun || !sql.trim()} onClick={() => execute(false)} title={t('sql.runHint')}>
+            {t('sql.run')}
+          </Button>
+          {script ? <Button size="sm" disabled={!canRun || !sql.trim() || submit.isPending} onClick={() => execute(true)}>{t('sql.runScript')}</Button> : null}
+          <div className="sql-workbench-limit"><span aria-hidden="true">{t('sql.maxRows')}</span>
+            <Select aria-label={t('sql.maxRows')} title={t('sql.maxRows')} value={rows} onChange={(event) => setRows(Number(event.target.value))}>
+              {[100, 500, 1000, 2000].map((count) => <option key={count} value={count}>{t('sql.rowCount', { count })}</option>)}
+            </Select>
+          </div>
+          {actions && canRun ? actions(selectedSQL, !sql.trim()) : null}
+        </div>
+        {issue ? <p className="sql-workbench-error" role="alert">{issue}</p> : null}
+        <div className="sql-workbench-editor" style={{ '--editor-height': `${editorSize}vh` } as CSSProperties}>
+          <Suspense fallback={<textarea ref={fallback} aria-label={t('sql.editor')} value={sql}
+            onChange={(event) => setSQL(event.target.value)} onKeyDown={(event) => {
+              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); execute(false) }
+            }} />}>
+            <Editor label={t('sql.editor')} value={sql} onChange={setSQL} onRun={() => execute(false)} onReady={(value) => { editor.current = value }}
+              dark={document.documentElement.dataset.theme === 'dark'} completions={completions} />
+          </Suspense>
+        </div>
+        <div className="sql-workbench-divider">
+          <input type="range" min="20" max="64" value={editorSize} aria-label={t('sql.editorHeight')}
+            onChange={(event) => setEditorSize(Number(event.target.value))} />
+        </div>
+        <section className="sql-workbench-output" aria-label={t('sql.results')}>
+          <div className="sql-workbench-results-head">
+            <h2>{t('sql.results')}</h2>
+            {run ? <>
+              {draftDiffers || run.expiresAt && resultEntries.length > 0 ? <details key={run.id} className="sql-workbench-submitted">
+                <summary title={t(draftDiffers ? 'sql.submitted' : 'sql.runDetails')}>{t('sql.runDetails')}</summary>
+                <div className="sql-workbench-run-details">
+                  {run.expiresAt && resultEntries.length > 0 ? <p className="muted">{t('sql.expires', { time: dateTime(run.expiresAt) })}</p> : null}
+                  {draftDiffers ? <>
+                    <pre aria-label={t('sql.submitted')}>{run.sql}</pre>
+                    <Button size="sm" onClick={() => { setSQL(run.sql); onLoadRun?.(run) }}>{t('sql.useStatement')}</Button>
+                  </> : null}
+                </div>
+              </details> : null}
+              {elapsed !== undefined ? <span className="muted">{elapsed.toFixed(run.finishedAt ? 2 : 0)} s</span> : null}
+              <span className="sql-workbench-status" data-status={scriptStopped ? 'stopped' : run.status} role="status">
+                {t(scriptStopped ? 'sql.scriptStopped' : `sql.status.${run.status}`)}
+              </span>
+              {active(run) ? <Button size="sm" disabled={run.status === 'cancelling'} loading={cancel.isPending} onClick={() => cancel.mutate(run.id)}>{t('sql.cancel')}</Button> : null}
+            </> : null}
+          </div>
+          {runQuery.isError ? <p className="sql-workbench-error" role="alert">{errorText(runQuery.error)} <Button size="sm" onClick={() => void runQuery.refetch()}>{t('common.retry')}</Button></p> : null}
+          {cancel.isError ? <p className="sql-workbench-error" role="alert">{errorText(cancel.error)}</p> : null}
+          {run?.error && !hasResultError ? showFailure(run.error) : null}
+          {run?.resultsTruncated ? <p className="muted">{t('sql.runTruncated')}</p> : null}
+          {expired ? <p className="muted">{t('sql.expired')}</p> : run && resultEntries.length ? (
+            <SQLResults key={run.id} run={run} api={api} scopeKey={scopeKey}
+              multiple={run.script || resultEntries.length > 1} showFailure={showFailure} />
+          ) : active(run) || runID && runQuery.isPending ? <Spinner /> : !runID && !submit.isPending ? (
+            <p className="sql-workbench-empty">{t('sql.awaiting')}</p>
+          ) : null}
+          {previous && previous !== runID && run && !active(run) && !resultEntries.length ? (
+            <Button size="sm" onClick={() => openRun(previous)}>{t('sql.previous')}</Button>
+          ) : null}
+        </section>
+      </div>
+      {history ? <aside className="sql-workbench-history" aria-label={t('sql.history')}>
+        <h2>{t('sql.history')}</h2>
+        {historyQuery.isPending ? <Spinner /> : historyQuery.isError ? <p className="field-error">{errorText(historyQuery.error)}</p> : null}
+        {historyQuery.data?.items.length === 0 ? <p className="muted">{t('sql.noHistory')}</p> : null}
+        {historyQuery.data?.items.map((item) => <button type="button" key={item.id} aria-current={item.id === runID ? 'true' : undefined}
+          onClick={() => openRun(item.id)} title={item.sql}>
+          <code>{item.sql}</code><span>{t(`sql.status.${item.status}`)} · {dateTime(item.queuedAt)}</span>
+        </button>)}
+      </aside> : null}
+    </div>
+  </section>
+}
+
+function SQLResults({ run, api, scopeKey, multiple, showFailure }: {
+  run: SQLRun
+  api: SQLWorkbenchAPI
+  scopeKey: string
+  multiple: boolean
+  showFailure: (error: SQLRunError) => ReactNode
+}) {
+  const { t, errorText } = useI18n()
+  const [position, setPosition] = useState(0)
+  const [offset, setOffset] = useState(0)
+  const [copyState, setCopyState] = useState('')
+  const entries = run.results ?? []
+  const result = entries.find((entry) => entry.position === position) ?? entries[0]
+  const query = useQuery({
+    queryKey: ['sql-result', scopeKey, run.id, result.position, offset],
+    queryFn: () => api.result(run.id, result.position, offset, PAGE_SIZE),
+    enabled: result.kind === 'table' && result.rowCount > 0,
+    gcTime: 0,
+  })
+  const rows = query.isError ? [] : query.data?.rows ?? []
+  const columns = result.columns ?? []
+  const cell = (value: unknown) => value === null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value)
+  const line = (values: unknown[], separator: string) => values.map((value) => {
+    const content = cell(value)
+    return content.includes(separator) || /["\r\n]/.test(content) ? `"${content.replaceAll('"', '""')}"` : content
+  }).join(separator)
+  return <>
+    {multiple ? <div className="sql-workbench-result-list" data-has-error={entries.at(-1)?.kind === 'error' || undefined}>
+      <Tabs label={t('sql.results')} value={String(result.position)}
+        onChange={(value) => { setPosition(Number(value)); setOffset(0); setCopyState('') }}
+        items={entries.map((entry) => ({
+          value: String(entry.position),
+          label: t(entry.kind === 'error' ? 'sql.errorResult' : entry.kind === 'command' ? 'sql.commandNumber' : 'sql.resultNumber',
+            { number: entry.position + 1 }),
+        }))} />
+    </div> : null}
+    {result.kind === 'error' ? <>
+      {result.error && showFailure(result.error)}
+      <p className="muted">{t('sql.scriptAborted')}</p>
+    </> : result.kind === 'command' ? <p className="sql-workbench-command">
+      {result.command || t('sql.commandCompleted')}
+      {result.affectedRows !== undefined ? ` · ${t('sql.affected', { count: result.affectedRows })}` : ''}
+    </p> : <>
+      <div className="sql-workbench-table-tools">
+        <span>{t(result.truncated ? 'sql.truncated' : 'sql.rowCount', { count: result.rowCount })}</span>
+        <IconButton type="button" label={t('sql.copyPage')} disabled={!rows.length} onClick={async () => {
+          try {
+            await navigator.clipboard.writeText([columns, ...rows].map((row) => line(row, '\t')).join('\n'))
+            setCopyState(t('shared.copied'))
+          } catch (error) { setCopyState(errorText(error)) }
+        }}><CopyIcon size={15} /></IconButton>
+        <IconButton type="button" label={t('sql.downloadPage')} disabled={!rows.length} onClick={() => {
+          const csv = [columns, ...rows].map((row) => line(row, ',')).join('\r\n')
+          const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+          const link = document.createElement('a')
+          link.href = url
+          link.download = `query-${run.id.slice(0, 8)}-${result.position + 1}.csv`
+          link.click()
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+        }}><DownloadIcon size={15} /></IconButton>
+        {result.rowCount > PAGE_SIZE ? <div className="sql-workbench-pagination">
+          <IconButton type="button" label={t('sql.previousPage')} disabled={offset === 0} onClick={() => setOffset(offset - PAGE_SIZE)}><ChevronLeftIcon size={15} /></IconButton>
+          <span>{offset + 1}–{Math.min(offset + PAGE_SIZE, result.rowCount)}</span>
+          <IconButton type="button" label={t('sql.nextPage')} disabled={offset + PAGE_SIZE >= result.rowCount} onClick={() => setOffset(offset + PAGE_SIZE)}><ChevronRightIcon size={15} /></IconButton>
+        </div> : null}
+      </div>
+      <div className="sql-workbench-copy-feedback" aria-live="polite">{copyState}</div>
+      {query.isError ? <p className="sql-workbench-error" role="alert">{errorText(query.error)} <Button size="sm" onClick={() => void query.refetch()}>{t('common.retry')}</Button></p> : null}
+      <div className="sql-workbench-grid" tabIndex={0} aria-label={t('sql.resultTable')}>
+        <table>
+          <thead><tr><th scope="col">#</th>{columns.map((column, index) => <th scope="col" key={index}>{column}</th>)}</tr></thead>
+          <tbody>{rows.map((row, index) => <tr key={index}><th scope="row">{offset + index + 1}</th>{row.map((value, column) => (
+            <td key={column} className={value === null ? 'sql-workbench-null' : undefined} title={value === null ? 'NULL' : cell(value)}>
+              {value === null ? 'NULL' : cell(value)}
+            </td>
+          ))}</tr>)}</tbody>
+        </table>
+      </div>
+      {result.rowCount === 0 ? <p className="sql-workbench-empty">{t('sql.zeroRows')}</p> : query.isPending ? <Spinner /> : null}
+    </>}
+  </>
+}

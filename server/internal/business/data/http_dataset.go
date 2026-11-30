@@ -6,25 +6,61 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/google/uuid"
 )
 
-type datasetListResponse struct {
-	Items    []domain.Dataset `json:"items"`
-	Total    int              `json:"total"`
-	Page     int              `json:"page"`
-	PageSize int              `json:"pageSize"`
+type datasetListResponse[T any] struct {
+	Items    []T `json:"items"`
+	Total    int `json:"total"`
+	Page     int `json:"page"`
+	PageSize int `json:"pageSize"`
+}
+
+// Hide physical bindings from the workspace projection while keeping the legacy wire format.
+type workbenchDataset struct {
+	*domain.Dataset
+	DataSourceID   string `json:"dataSourceId,omitempty"`
+	DataSourceName string `json:"dataSourceName,omitempty"`
+	DataSourceSlug string `json:"dataSourceSlug,omitempty"`
+	SourceEngine   string `json:"sourceEngine,omitempty"`
+	SourceCatalog  string `json:"sourceCatalog,omitempty"`
+	Schema         string `json:"schema,omitempty"`
+	Table          string `json:"table,omitempty"`
+	Statement      string `json:"statement,omitempty"`
 }
 
 func (h *Handler) ListDatasets(w http.ResponseWriter, r *http.Request) {
+	h.listDatasets(w, r, false)
+}
+
+func (h *Handler) ListWorkbenchDatasets(w http.ResponseWriter, r *http.Request) {
+	h.listDatasets(w, r, true)
+}
+
+func (h *Handler) listDatasets(w http.ResponseWriter, r *http.Request, workbench bool) {
 	query := r.URL.Query()
 	var home *string
-	if query.Has("home") {
+	if workbench || query.Has("home") {
 		value := query.Get("home")
 		home = &value
+	}
+	var domainID *string
+	if query.Has("domainId") {
+		value := query.Get("domainId")
+		if value != "" {
+			id, err := uuid.Parse(value)
+			if err != nil {
+				httpx.Fail(w, r, httpx.ValidationError(map[string]string{"domainId": "Select a dataset domain."}))
+				return
+			}
+			value = id.String()
+		}
+		domainID = &value
 	}
 	result, err := h.datasets.List(r.Context(), httpx.Actor(r.Context()), DatasetListParams{
 		Query:        query.Get("q"),
 		DataSourceID: query.Get("dataSourceId"),
+		DomainID:     domainID,
 		Home:         home,
 		Page:         httpx.IntQuery(query.Get("page"), 1),
 		PageSize:     httpx.IntQuery(query.Get("pageSize"), 20),
@@ -33,16 +69,36 @@ func (h *Handler) ListDatasets(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, datasetListResponse(result))
+	if workbench {
+		items := make([]workbenchDataset, 0, len(result.Items))
+		for i := range result.Items {
+			items = append(items, workbenchDataset{Dataset: &result.Items[i]})
+		}
+		httpx.JSON(w, http.StatusOK, datasetListResponse[workbenchDataset]{items, result.Total, result.Page, result.PageSize})
+		return
+	}
+	httpx.JSON(w, http.StatusOK, datasetListResponse[domain.Dataset](result))
 }
 
 func (h *Handler) GetDataset(w http.ResponseWriter, r *http.Request) {
+	h.getDataset(w, r, false)
+}
+
+func (h *Handler) GetWorkbenchDataset(w http.ResponseWriter, r *http.Request) {
+	h.getDataset(w, r, true)
+}
+
+func (h *Handler) getDataset(w http.ResponseWriter, r *http.Request, workbench bool) {
 	query := r.URL.Query()
 	management := query.Get("management") == "1" || query.Get("management") == "true"
 	item, err := h.datasets.Read(r.Context(), httpx.Actor(r.Context()), r.PathValue("datasetID"),
-		strings.TrimSpace(query.Get("group")), management)
+		strings.TrimSpace(query.Get("group")), management && !workbench)
 	if err != nil {
 		httpx.Fail(w, r, err)
+		return
+	}
+	if workbench {
+		httpx.JSON(w, http.StatusOK, map[string]any{"dataset": workbenchDataset{Dataset: item}})
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"dataset": item})
@@ -54,7 +110,9 @@ func (h *Handler) GetDataset(w http.ResponseWriter, r *http.Request) {
 // Addressed by slug, because a chart fence has one: a panel names its dataset the way a question
 // does, and the uuid is the editor's address for the row rather than a name anybody writes down.
 func (h *Handler) DatasetShape(w http.ResponseWriter, r *http.Request) {
-	shape, err := h.datasets.Shape(r.Context(), httpx.Actor(r.Context()), r.PathValue("slug"), strings.TrimSpace(r.URL.Query().Get("group")))
+	query := r.URL.Query()
+	shape, err := h.datasets.describeShape(r.Context(), httpx.Actor(r.Context()), r.PathValue("slug"),
+		strings.TrimSpace(query.Get("group")), query.Get("expressions") == "true")
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -114,7 +172,8 @@ type askBody struct {
 	SQL string `json:"sql"`
 	// GroupID is the workspace the question is asked in, which decides which grant counts: a grant
 	// to that group inside one, or a grant to the asker in their own space.
-	GroupID string `json:"groupId"`
+	GroupID  string `json:"groupId"`
+	DomainID string `json:"domainId"`
 }
 
 // AskDataset runs a statement. The datasets it names are resolved from FROM, each field it touches is
@@ -132,8 +191,8 @@ func (h *Handler) AskDataset(w http.ResponseWriter, r *http.Request) {
 		}))
 		return
 	}
-	result, err := h.datasets.AskSQL(r.Context(), httpx.Actor(r.Context()),
-		strings.TrimSpace(body.GroupID), statement)
+	result, err := h.datasets.AskSQLInDomain(r.Context(), httpx.Actor(r.Context()),
+		strings.TrimSpace(body.GroupID), strings.TrimSpace(body.DomainID), statement)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -191,53 +250,6 @@ func (h *Handler) ListDatasetGrants(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"grants": grants})
-}
-
-// ListDatasetRelations is what this dataset may be joined with, in either direction.
-func (h *Handler) ListDatasetRelations(w http.ResponseWriter, r *http.Request) {
-	relations, err := h.datasets.Relations(r.Context(), httpx.Actor(r.Context()), r.PathValue("datasetID"))
-	if err != nil {
-		httpx.Fail(w, r, err)
-		return
-	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"relations": relations})
-}
-
-// SetDatasetRelation declares that two datasets may be joined.
-func (h *Handler) SetDatasetRelation(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Dataset string `json:"dataset"`
-	}
-	if err := httpx.DecodeJSON(r, &body); err != nil {
-		httpx.Fail(w, r, err)
-		return
-	}
-	if err := h.datasets.Relate(r.Context(), httpx.Actor(r.Context()),
-		r.PathValue("datasetID"), body.Dataset); err != nil {
-		httpx.Fail(w, r, err)
-		return
-	}
-	relations, err := h.datasets.Relations(r.Context(), httpx.Actor(r.Context()), r.PathValue("datasetID"))
-	if err != nil {
-		httpx.Fail(w, r, err)
-		return
-	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"relations": relations})
-}
-
-// RemoveDatasetRelation is the other half: nothing else revokes a join.
-func (h *Handler) RemoveDatasetRelation(w http.ResponseWriter, r *http.Request) {
-	if err := h.datasets.Unrelate(r.Context(), httpx.Actor(r.Context()),
-		r.PathValue("datasetID"), r.URL.Query().Get("dataset")); err != nil {
-		httpx.Fail(w, r, err)
-		return
-	}
-	relations, err := h.datasets.Relations(r.Context(), httpx.Actor(r.Context()), r.PathValue("datasetID"))
-	if err != nil {
-		httpx.Fail(w, r, err)
-		return
-	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"relations": relations})
 }
 
 func (h *Handler) SetDatasetGrants(w http.ResponseWriter, r *http.Request) {

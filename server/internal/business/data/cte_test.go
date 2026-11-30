@@ -43,7 +43,16 @@ func TestCTESurvivesIntoTheStatement(t *testing.T) {
 			sql:  "with b as (select id from orders) select l.id from b l cross join b r",
 			want: []string{
 				"WITH b AS (SELECT",
+				"SELECT l.id AS id FROM b AS l",
 				`FROM b AS l CROSS JOIN b AS r`,
+			},
+		},
+		{
+			name: "a CTE first referenced by a join",
+			sql:  "with b as (select id from orders) select r.id from orders l cross join b r",
+			want: []string{
+				"WITH b AS (SELECT",
+				"SELECT r.id AS id FROM public.orders AS l CROSS JOIN b AS r",
 			},
 		},
 	}

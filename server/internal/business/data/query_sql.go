@@ -7,28 +7,49 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 	"github.com/facetivo/facetivo/server/internal/platform/sqlparse"
+	"github.com/google/uuid"
 )
 
 // AskSQL runs a statement in one space: empty is the person's own, a group id is that space, and
 // which dataset grants count follows from it.
 func (s *DatasetService) AskSQL(ctx context.Context, actor *domain.User, groupID,
 	text string) (*domain.QueryResult, error) {
-	if err := s.requireQueryGroup(ctx, actor, groupID); err != nil {
+	return s.AskSQLInDomain(ctx, actor, groupID, "", text)
+}
+
+// AskSQLInDomain runs a statement within the selected domain, using the caller's dataset grants.
+func (s *DatasetService) AskSQLInDomain(ctx context.Context, actor *domain.User, groupID, domainID, text string) (*domain.QueryResult, error) {
+	question, declared, domainID, err := s.resolveSQL(ctx, actor, groupID, domainID, text)
+	if err != nil {
 		return nil, err
+	}
+	return s.askBound(ctx, actor, *question, declared, domainID)
+}
+
+func (s *DatasetService) resolveSQL(ctx context.Context, actor *domain.User, groupID, domainID, text string) (*domain.Question, map[string]*domain.Dataset, string, error) {
+	if err := s.requireQueryGroup(ctx, actor, groupID); err != nil {
+		return nil, nil, "", err
+	}
+	if domainID != "" {
+		id, err := uuid.Parse(domainID)
+		if err != nil {
+			return nil, nil, "", httpx.ValidationError(map[string]string{"domainId": "Select a dataset domain."})
+		}
+		domainID = id.String()
 	}
 	query, err := sqlparse.Parse(text)
 	if err != nil {
-		return nil, sqlRefusal(err)
+		return nil, nil, "", sqlRefusal(err)
 	}
 	declared, err := s.declarations(ctx, actor, groupID, query)
 	if err != nil {
-		return nil, err
+		return nil, nil, "", err
 	}
 	question, err := sqlparse.ToQuestion(query, declared)
 	if err != nil {
-		return nil, sqlRefusal(err)
+		return nil, nil, "", sqlRefusal(err)
 	}
-	return s.askBound(ctx, actor, *question, declared)
+	return question, declared, domainID, nil
 }
 
 // Group membership is independent of role, ownership, dataset grants and management capabilities.

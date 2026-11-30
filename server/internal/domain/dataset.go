@@ -18,6 +18,16 @@ const (
 	DatasetTable DatasetKind = "table"
 )
 
+// DatasetDomain names a business query boundary bound to a single connection.
+type DatasetDomain struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Description  string `json:"description"`
+	DataSourceID string `json:"dataSourceId,omitempty"`
+	Version      int64  `json:"version,omitempty"`
+	DatasetCount int    `json:"datasetCount"`
+}
+
 // Dataset is one table, or one query, described well enough to be asked about.
 //
 // It is not a copy of the data and not a saved result: it is the meaning of a table — which of its
@@ -31,6 +41,8 @@ type Dataset struct {
 	GroupID      *string `json:"groupId"`
 	Name         string  `json:"name"`
 	DataSourceID string  `json:"dataSourceId"`
+	DomainID     string  `json:"domainId,omitempty"`
+	DomainName   string  `json:"domainName,omitempty"`
 	// CreatedBy is who made it, which is worth knowing and never decides access on its own.
 	CreatedBy string `json:"createdBy,omitempty"`
 	// GrantedToMe and GrantedToGroup say how this dataset reached the reader — granted to them as
@@ -64,11 +76,7 @@ type Dataset struct {
 	DefaultLocale string `json:"defaultLocale"`
 	Enabled       bool   `json:"enabled"`
 	// Restricted decides who may query this dataset, on top of who may reach the connection.
-	Restricted bool `json:"restricted"`
-	// OpenToJoin says any dataset may be joined with this one without a relation of its own. A
-	// dimension table is the case: its owner cannot name every fact table that will ever read it.
-	// One-sided — it makes this dataset reachable, not able to reach others.
-	OpenToJoin bool  `json:"openToJoin"`
+	Restricted bool  `json:"restricted"`
 	Version    int64 `json:"version"`
 
 	// QueryTimeoutSeconds and AnswerTTLSeconds are this dataset's own bounds, because it is the only
@@ -177,19 +185,6 @@ type DatasetColumn struct {
 	Position int      `json:"position"`
 }
 
-// DatasetRelation is permission for two datasets to be joined, recorded once for the pair.
-//
-// The pair is stored in id order — Low is the smaller id — because a join may be written from either
-// side and a decision stored twice is a decision that can disagree with itself. The names travel with
-// it so a panel can say which pair this is.
-type DatasetRelation struct {
-	Low       string `json:"lowDatasetId"`
-	High      string `json:"highDatasetId"`
-	LowName   string `json:"lowName,omitempty"`
-	HighName  string `json:"highName,omitempty"`
-	CreatedAt string `json:"createdAt,omitempty"`
-}
-
 // DatasetMeasure is an aggregation over the dataset's own columns — SUM(amount * fx_rate), not a
 // column. The name is what a question calls it; the expression is what the engine runs.
 type DatasetMeasure struct {
@@ -212,6 +207,8 @@ type DatasetMeasure struct {
 // the rows' location is absent because a person choosing a dataset is choosing a meaning, not a
 // table.
 type DatasetSummary struct {
+	DomainID    string      `json:"domainId,omitempty"`
+	DomainName  string      `json:"domainName,omitempty"`
 	Slug        string      `json:"slug"`
 	Name        string      `json:"name"`
 	Description string      `json:"description,omitempty"`

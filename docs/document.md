@@ -247,6 +247,9 @@ that have to agree. The second argument names what is being read, in the page's 
 it is what a refusal is reported under, because "some fields need attention" does not say which
 part of the page is broken.
 
+Pass `{ domainId }` to ask across multiple datasets in one data domain. Use the domain ID reported by the
+dataset catalog. Live Markdown chart fences carry the same `domainId` field beside `sql`.
+
 It also says how long the page is willing to wait, in `timeoutMs`:
 
 ```js

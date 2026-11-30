@@ -11,6 +11,7 @@ import { LegacyRedirect, SpaceHome, SpaceProvider, rememberedSpace, useSpace } f
 const ChatPage = lazy(() => import('./pages/chat/ChatPage').then((module) => ({ default: module.ChatPage })))
 const DocsPage = lazy(() => import('./pages/docs/DocsPage').then((module) => ({ default: module.DocsPage })))
 const PresetsPage = lazy(() => import('./pages/presets/PresetsPage').then((module) => ({ default: module.PresetsPage })))
+const DatasetSQLPage = lazy(() => import('./pages/datasets/DatasetSQLPage').then((module) => ({ default: module.DatasetSQLPage })))
 const DatasetsPage = lazy(() => import('./pages/datasets/DatasetsPage').then((module) => ({ default: module.DatasetsPage })))
 const DashboardPage = lazy(() => import('./pages/dashboards/DashboardPage').then((module) => ({ default: module.DashboardPage })))
 const ExplorePage = lazy(() => import('./pages/dashboards/ExplorePage').then((module) => ({ default: module.ExplorePage })))
@@ -78,6 +79,7 @@ export function App() {
           <Route path="doc/:id" element={page(<DocsPage />)} />
           {/* The datasets this space may ask. */}
           <Route path="datasets" element={page(<DatasetsPage />)} />
+          <Route path="datasets/sql" element={page(<DatasetSQLPage />)} />
           <Route path="datasets/:id" element={page(<DatasetsPage />)} />
           {/* A dashboard is a page of answers: the list, then one dashboard with its own address, then the
               workspace a panel is made in — a statement and the drawing it becomes. */}

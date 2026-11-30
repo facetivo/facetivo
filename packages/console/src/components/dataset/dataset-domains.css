@@ -1,0 +1,99 @@
+.dataset-domain-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 4px;
+  padding-block: 8px;
+}
+
+.dataset-domain-picker button {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  max-width: 100%;
+  padding: 5px 8px;
+  color: var(--cui-color-text-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--cui-radii-sm);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.dataset-domain-picker button[aria-pressed='true'] {
+  color: var(--cui-color-text-default);
+  border-color: var(--cui-color-stroke-default);
+  background: var(--cui-color-background-secondary);
+}
+
+.dataset-domain-count {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+
+.dataset-domain-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.dataset-domain-layout:has(> .dataset-domain-picker) {
+  grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr);
+}
+
+.dataset-domain-layout > .dataset-domain-picker {
+  flex-direction: column;
+  align-content: stretch;
+}
+
+.dataset-domain-layout > .dataset-domain-picker button {
+  justify-content: space-between;
+}
+
+.dataset-domain-results h2 {
+  margin: 0;
+  font-size: 0.9375rem;
+}
+
+.dataset-domain-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  padding-block: 8px;
+}
+
+.dataset-domain-heading p {
+  margin: 4px 0;
+}
+
+.dataset-domain-groups {
+  display: grid;
+  gap: 16px;
+  margin-block: 8px;
+}
+
+.dataset-domain-groups h2 {
+  margin-block-end: 6px;
+}
+
+.dataset-admin-rows > .access-row {
+  border: 0;
+  border-bottom: 1px solid var(--cui-color-stroke-default);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+@media (max-width: 700px) {
+  .dataset-domain-layout:has(> .dataset-domain-picker) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .dataset-domain-layout > .dataset-domain-picker {
+    flex-direction: row;
+  }
+}

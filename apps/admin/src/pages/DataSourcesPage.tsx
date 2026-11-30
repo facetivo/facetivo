@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
@@ -16,11 +17,11 @@ import { useAuth } from '@console/state/auth'
 import { useToast } from '@console/state/toast'
 import type { DataSource } from '@console/types'
 import { DataSourceDialog } from '../components/datasource/DataSourceDialog'
-import { SqlWorkbench } from '../components/datasource/SqlWorkbench'
 
 const PAGE_SIZE = 20
 
 export function DataSourcesPage() {
+  const navigate = useNavigate()
   const { t, errorText } = useI18n()
   const { can } = useAuth()
   const { push } = useToast()
@@ -32,10 +33,6 @@ export function DataSourcesPage() {
   const [creating, setCreating] = useState(false)
   const [editTarget, setEditTarget] = useState<DataSource | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<DataSource | null>(null)
-  // The connection whose statement box is open. Not a dialog over a row: a workbench is a place to
-  // stay while a statement is rewritten, and a dialog would be dismissed by the first stray click.
-  const [sqlTarget, setSqlTarget] = useState<DataSource | null>(null)
-
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebounced(search.trim())
@@ -175,7 +172,7 @@ export function DataSourcesPage() {
                     label={`${t('datasources.sqlAction')} · ${source.name}`}
                     onClick={(event) => {
                       event.stopPropagation()
-                      setSqlTarget(source)
+                      navigate(`/datasources/${encodeURIComponent(source.id)}/sql`)
                     }}
                   >
                     <PlayIcon size={14} />
@@ -215,8 +212,6 @@ export function DataSourcesPage() {
           setDeleteTarget(target)
         }}
       />
-
-      <SqlWorkbench source={sqlTarget} onClose={() => setSqlTarget(null)} />
 
       <Modal
         open={Boolean(deleteTarget)}

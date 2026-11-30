@@ -346,6 +346,64 @@ export interface ProbeResult {
   error?: string
 }
 
+export interface SQLRunPolicy {
+  concurrency: number
+  queueTimeoutSeconds: number
+  executionTimeoutSeconds: number
+}
+
+export interface SQLRunInput {
+  sql: string
+  groupId?: string
+  domainId?: string
+  script?: boolean
+  maxRows?: number
+  submitKey: string
+}
+
+export type SQLRunStatus = 'queued' | 'running' | 'cancelling' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out' | 'interrupted'
+
+export interface SQLRunError {
+  code: string
+  message: string
+  fields?: Record<string, string>
+}
+
+export interface SQLRunResult {
+  position: number
+  kind: 'table' | 'command' | 'error'
+  columns?: string[]
+  rowCount: number
+  truncated: boolean
+  command?: string
+  affectedRows?: number
+  error?: SQLRunError
+}
+
+export interface SQLRun {
+  id: string
+  sql: string
+  groupId?: string
+  domainId?: string
+  script: boolean
+  maxRows: number
+  timeoutSeconds: number
+  status: SQLRunStatus
+  queuedAt: string
+  startedAt?: string
+  finishedAt?: string
+  expiresAt?: string
+  error?: SQLRunError
+  resultsTruncated: boolean
+  results?: SQLRunResult[]
+}
+
+export interface SQLResultPage {
+  rows: unknown[][]
+  total: number
+  offset: number
+}
+
 /** One entry in a connection's catalogue: the schema it lives in, its name, and its kind. */
 export interface DataSourceTable {
   schema: string
@@ -973,17 +1031,23 @@ export interface Insights {
   failures: DatasetFailure[]
 }
 
-/** One decision about a pair: the two datasets that may be joined. Stored once per pair, in id
- *  order, so a join written from either side reads the same record. */
-export interface DatasetRelation {
-  lowDatasetId: string
-  highDatasetId: string
-  lowName?: string
-  highName?: string
-  createdAt?: string
+export interface DatasetDomain {
+  id: string
+  name: string
+  description: string
+  dataSourceId?: string
+  version?: number
+  datasetCount: number
+}
+
+export interface DatasetDomainList {
+  items: DatasetDomain[]
+  standaloneCount: number
 }
 
 export interface Dataset {
+  domainId?: string
+  domainName?: string
   id: string
   slug: string
   name: string
@@ -1010,7 +1074,6 @@ export interface Dataset {
   enabled: boolean
   restricted: boolean
   /** Any dataset may be joined with this one without a relation of its own: a dimension table. */
-  openToJoin?: boolean
   /**
    * This dataset's own bounds: how long one statement may run, and how long an answer may be reused
    * before the source is asked again. Absent means the platform's default.
@@ -1030,6 +1093,9 @@ export interface Dataset {
   createdAt: string
   updatedAt: string
 }
+
+export type WorkbenchDataset = Omit<Dataset,
+  'dataSourceId' | 'dataSourceName' | 'dataSourceSlug' | 'schema' | 'table' | 'statement' | 'rows'>
 
 /** What a dataset returns when it is looked at: columns, the first rows, and whether more existed. */
 export interface DatasetPreview {
@@ -1081,6 +1147,7 @@ export interface DatasetAnswer extends DatasetPreview {
 }
 
 export interface DatasetPayload {
+  domainId?: string
   slug: string
   name: string
   dataSourceId: string
@@ -1107,6 +1174,7 @@ export interface DatasetPayload {
 export interface DatasetColumnShape {
   name: string
   type: string
+  expression?: string
   show: boolean
   filter: boolean
   aggregate: boolean
@@ -1120,6 +1188,7 @@ export interface DatasetColumnShape {
 /** A measure as a question author sees it. */
 export interface DatasetMeasureShape {
   name: string
+  expression?: string
   description?: string
   labels?: Record<string, string>
   tags?: string[]
@@ -1206,6 +1275,7 @@ export interface QueryRecord {
   dataSourceSlug?: string
   datasetId?: string
   datasetSlug?: string
+  datasetSlugs?: string[]
   actorId?: string
   /** Who ran it, as a name. Absent when the account is gone; the id stays either way. */
   actorName?: string
@@ -1449,6 +1519,7 @@ export interface DashboardPanel {
   as?: string
   /** A statement the panel runs instead of a declared dataset's question. */
   sql?: string
+  domainId?: string
   viz: DashboardViz
   title?: string | Record<string, string>
   labels?: Record<string, string | Record<string, string>>
