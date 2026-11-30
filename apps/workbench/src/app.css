@@ -10688,7 +10688,7 @@ body {
 
 /* A named, collapsible row of panels, like a Grafana row. */
 .wb-dashboard-section {
-  margin-top: 1.25rem;
+  margin: 1.25rem 0;
 }
 
 .wb-dashboard-section-head {

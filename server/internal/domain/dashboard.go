@@ -51,6 +51,9 @@ type DashboardSection struct {
 	ID        string `json:"id"`
 	Title     string `json:"title"`
 	Collapsed bool   `json:"collapsed,omitempty"`
+	// Y is where the section sits. It is fixed when its first panel arrives, so adding a panel
+	// later does not move the whole group around the board.
+	Y *int `json:"y,omitempty"`
 }
 
 // DashboardTheme is the palette a board draws its series in. Light and dark are not part of it:

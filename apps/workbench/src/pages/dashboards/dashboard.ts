@@ -140,7 +140,8 @@ export function isDashboardBody(value: unknown): value is ExternalDashboardBody 
     for (const one of value.sections) {
       if (!object(one) || typeof one.id !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(one.id) ||
         sectionIds.has(one.id) || typeof one.title !== 'string' || one.title.trim() === '' ||
-        [...one.title].length > 120 || (one.collapsed !== undefined && typeof one.collapsed !== 'boolean')) return false
+        [...one.title].length > 120 || (one.collapsed !== undefined && typeof one.collapsed !== 'boolean') ||
+        (one.y !== undefined && !integer(one.y, 0, 400))) return false
       sectionIds.add(one.id)
     }
   }

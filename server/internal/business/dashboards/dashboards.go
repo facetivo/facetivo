@@ -260,6 +260,9 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 		if strings.TrimSpace(section.Title) == "" || utf8.RuneCountInString(section.Title) > 120 {
 			fields[path+".title"] = "A section needs a name under 120 characters."
 		}
+		if section.Y != nil && (*section.Y < 0 || *section.Y > dashboardMaxRows) {
+			fields[path+".y"] = "A section sits inside the dashboard."
+		}
 	}
 	if len(body.Sections) > 20 {
 		fields["body.sections"] = "A dashboard keeps at most 20 sections."

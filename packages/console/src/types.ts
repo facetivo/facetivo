@@ -1602,6 +1602,8 @@ export interface DashboardSection {
   id: string
   title: string
   collapsed?: boolean
+  /** Where the section sits, fixed when its first panel arrives; absent is derived from members. */
+  y?: number
 }
 
 export interface DashboardBody {

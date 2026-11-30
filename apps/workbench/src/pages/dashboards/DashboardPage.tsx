@@ -330,7 +330,7 @@ export function DashboardPage() {
     const sections = draft.sections ?? []
     const next =
       sectionEditing === 'new'
-        ? [...sections, { id: `sec-${newID()}`, title }]
+        ? [...sections, { id: `sec-${newID()}`, title, y: nextRow(panels) }]
         : sections.map((one) => (one.id === sectionEditing.id ? { ...one, title } : one))
     commit({ ...draft, sections: next })
     setSectionEditing(null)
@@ -359,8 +359,13 @@ export function DashboardPage() {
 
   const moveToSection = (panel: DashboardPanel, sectionId: string) => {
     if (!draft) return
+    const target = draft.sections?.find((one) => one.id === sectionId)
+    const firstInTarget = target && !draft.panels.some((one) => one.id !== panel.id && one.section === sectionId)
     commit({
       ...draft,
+      sections: firstInTarget
+        ? (draft.sections ?? []).map((one) => (one.id === sectionId ? { ...one, y: panel.y } : one))
+        : draft.sections,
       panels: draft.panels.map((one) =>
         one.id === panel.id ? { ...one, section: sectionId || undefined } : one,
       ),
@@ -474,7 +479,7 @@ export function DashboardPage() {
         key: section.id,
         section,
         panels,
-        minY: panels.length > 0 ? Math.min(...panels.map((panel) => panel.y)) : Number.POSITIVE_INFINITY,
+        minY: section.y ?? (panels.length > 0 ? Math.min(...panels.map((panel) => panel.y)) : Number.POSITIVE_INFINITY),
       }
     }),
   ].sort((left, right) => left.minY - right.minY || (left.section ? (right.section ? 0 : -1) : right.section ? 1 : 0))
