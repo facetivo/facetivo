@@ -13,13 +13,14 @@ const fieldRoles = {
   temporal: 'datasets.temporal',
   computed: 'sql.computedColumns',
   measure: 'datasets.tabMeasures',
+  definition: 'datasets.dataDefinitions',
 } as const
 
 type FieldRole = keyof typeof fieldRoles
 type Filter = 'all' | FieldRole
 const filters: Filter[] = ['all', ...Object.keys(fieldRoles) as FieldRole[]]
 
-export function DatasetSQLFields({ dataset, insertName }: { dataset: DatasetShape; insertName: (name: string) => void }) {
+export function DatasetSQLFields({ dataset, insertName }: { dataset: DatasetShape; insertName: (name: string, literal?: boolean) => void }) {
   const { t, locale } = useI18n()
   const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
@@ -40,6 +41,11 @@ export function DatasetSQLFields({ dataset, insertName }: { dataset: DatasetShap
     })),
     ...dataset.measures.map((measure) => ({
       ...measure, key: `measure:${measure.name}`, roles: ['measure' as const], type: '',
+    })),
+    ...(dataset.dataDefinitions ?? []).map((one) => ({
+      ...one, name: '@' + one.name, key: `definition:${one.name}`, roles: ['definition' as const],
+      type: t(one.kind === 'metric' ? 'datasets.dataDefinitionMetric' : 'datasets.dataDefinitionFilter'),
+      labels: undefined,
     })),
   ].map((field) => ({
     ...field,
@@ -74,7 +80,8 @@ export function DatasetSQLFields({ dataset, insertName }: { dataset: DatasetShap
               <ChevronDownIcon size={12} />
               <span className="dataset-sql-field-label" title={field.label}>{field.label}</span>
             </button>
-            <IconButton type="button" label={t('sql.insertField', { name: field.name })} onClick={() => insertName(field.name)}>
+            <IconButton type="button" label={t('sql.insertField', { name: field.name })}
+              onClick={() => field.key.startsWith('definition:') ? insertName(field.name, true) : insertName(field.name)}>
               <PlusIcon size={13} />
             </IconButton>
           </div>

@@ -450,6 +450,14 @@ func (s *Service) statementFor(ctx context.Context, actor *domain.User, body pan
 // ComparePanel answers a panel for the period on the board and for the periods it is compared with.
 func (s *Service) ComparePanel(ctx context.Context, actor *domain.User, body panelCompareBody,
 	now time.Time) (*compareResult, error) {
+	if strings.Contains(body.Panel.SQL, "@") {
+		pinned, err := s.declarations.PinDataDefinitions(ctx, actor, strings.TrimSpace(body.GroupID),
+			strings.TrimSpace(body.Panel.DomainID), body.Panel.SQL)
+		if err != nil {
+			return nil, err
+		}
+		body.Panel.SQL = pinned
+	}
 	loc := time.UTC
 	if zone := strings.TrimSpace(body.Panel.TimeZone); zone != "" {
 		if found, err := time.LoadLocation(zone); err == nil {

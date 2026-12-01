@@ -35,6 +35,7 @@ import type {
   DocumentPayload,
   Dataset,
   DatasetShape,
+  DatasetDefinition,
   DatasetColumn,
   DatasetKind,
   DatasetPreview,
@@ -325,6 +326,11 @@ function requestFor(base: string) {
 
 const adminRequest = requestFor(ADMIN_API)
 const workbenchRequest = requestFor(WORKBENCH_API)
+
+function datasetDefinitionsPath(groupId: string, datasetId: string) {
+  const prefix = groupId ? `/groups/${encodeURIComponent(groupId)}` : ''
+  return `${prefix}/datasets/${encodeURIComponent(datasetId)}/definitions`
+}
 
 type DatasetCatalogQuery = { domainId?: string; home?: string; group?: string; q?: string; dataSourceId?: string; page?: number; pageSize?: number }
 
@@ -948,6 +954,21 @@ export const workbenchApi = {
   datasetShape: (slug: string, query?: { group?: string; expressions?: boolean }, conversationId?: string) =>
     workbenchRequest<{ dataset: DatasetShape }>(`/datasets/${encodeURIComponent(slug)}/shape${toQuery(query)}`, {
       headers: conversationHeaders(conversationId),
+    }),
+
+  datasetDefinitions: (groupId: string, datasetId: string) =>
+    workbenchRequest<{ items: DatasetDefinition[] }>(datasetDefinitionsPath(groupId, datasetId)),
+
+  saveDatasetDefinition: (groupId: string, datasetId: string, item: DatasetDefinition) =>
+    workbenchRequest<DatasetDefinition>(`${datasetDefinitionsPath(groupId, datasetId)}/${encodeURIComponent(item.name)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ kind: item.kind, description: item.description, expression: item.expression, expectedVersion: item.version }),
+    }),
+
+  deleteDatasetDefinition: (groupId: string, datasetId: string, item: Pick<DatasetDefinition, 'name' | 'version'>) =>
+    workbenchRequest<void>(`${datasetDefinitionsPath(groupId, datasetId)}/${encodeURIComponent(item.name)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ expectedVersion: item.version }),
     }),
 
   // Memory is the caller's own: nothing here takes an owner, because the owner is who asks.

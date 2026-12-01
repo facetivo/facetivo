@@ -14,6 +14,7 @@ import { nextPage } from '../../paging'
 import { PageHead, PanelResize, useContainerWidth, usePanelResize, usePaneOpen } from '../shell/Pane'
 import { useSpace } from '../../state/space'
 import { DatasetDomainPicker, matchesDatasetDomain } from '@console/components/dataset/DatasetDomainPicker'
+import { DatasetDefinitions } from './DatasetDefinitions'
 import './datasets-content.css'
 
 const PAGE_SIZE = 20
@@ -192,7 +193,7 @@ export function DatasetsPage() {
             <IconButton label={t('common.close')} onClick={close}><CloseIcon size={16} /></IconButton>
           </div>
         </header>
-        {detailQuery.isPending ? <div className="panel-loading"><Spinner /></div> : detailQuery.isError ? <div className="wb-dataset-notice" role="alert"><EmptyState title={t('datasets.detailLoadError')} description={errorText(detailQuery.error)} /></div> : detail ? <DatasetInspector key={detail.id} dataset={detail} /> : null}
+        {detailQuery.isPending ? <div className="panel-loading"><Spinner /></div> : detailQuery.isError ? <div className="wb-dataset-notice" role="alert"><EmptyState title={t('datasets.detailLoadError')} description={errorText(detailQuery.error)} /></div> : detail ? <DatasetInspector key={`${home}:${detail.id}`} dataset={detail} /> : null}
       </section> : null}
     </div>
   </main>
@@ -218,8 +219,10 @@ function isColumn(value: DatasetColumn | DatasetMeasure): value is DatasetColumn
 
 function DatasetInspector({ dataset }: { dataset: WorkbenchDataset }) {
   const { t, locale } = useI18n()
+  const space = useSpace()
   const domainName = dataset.domainId ? dataset.domainName || dataset.domainId : t('datasets.standalone')
-  const [pane, setPane] = useState<'columns' | 'measures' | 'about'>('columns')
+  const [selectedPane, setPane] = useState<'columns' | 'measures' | 'about' | 'definitions'>('columns')
+  const pane = selectedPane === 'definitions' && !dataset.canQuery ? 'columns' : selectedPane
   const [filter, setFilter] = useState('')
   const [expanded, setExpanded] = useState<string | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -258,15 +261,17 @@ function DatasetInspector({ dataset }: { dataset: WorkbenchDataset }) {
     <Tabs value={pane} onChange={(next) => { setPane(next); setFilter(''); setExpanded(null) }} label={t('datasets.tabs')} items={[
       { value: 'columns', label: `${t('datasets.tabColumns')} ${dataset.columnCount}` },
       { value: 'measures', label: `${t('datasets.tabMeasures')} ${dataset.measureCount}` },
+      ...(dataset.canQuery ? [{ value: 'definitions' as const, label: t('datasets.dataDefinitions') }] : []),
       { value: 'about', label: t('datasets.domainAbout') },
     ]} />
-    {pane !== 'about' ? <div className="wb-dataset-field-toolbar"><div className="wb-dataset-search"><SearchIcon size={13} />
+    {pane === 'columns' || pane === 'measures' ? <div className="wb-dataset-field-toolbar"><div className="wb-dataset-search"><SearchIcon size={13} />
       <input ref={searchRef} value={filter} aria-label={t('datasets.content.searchFields')} placeholder={t('datasets.content.searchFields')} onChange={(event) => setFilter(event.target.value)}
         onKeyDown={(event) => { if (event.key === 'Escape' && filter) { setFilter(''); event.stopPropagation() } }} />
       {filter ? <button type="button" aria-label={t('common.clear')} onClick={() => { setFilter(''); searchRef.current?.focus() }}><CloseIcon size={12} /></button> : null}
     </div><span>{(pane === 'columns' ? columns.length : measures.length)} / {count}</span></div> : null}
     <div className="wb-dataset-inspector-scroll">
-      {pane === 'about' ? <div className="wb-dataset-about">
+      {pane === 'definitions' ? <DatasetDefinitions home={space.homeKey} dataset={dataset.id} canEdit={space.canEdit} />
+        : pane === 'about' ? <div className="wb-dataset-about">
         {dataset.description ? <p>{dataset.description}</p> : null}
         {!dataset.domainId ? <p>{t('datasets.standaloneHint')}</p> : null}
         <dl><dt>{t('datasets.domain')}</dt><dd>{domainName}</dd><dt>{t('datasets.kind')}</dt><dd>{t(`datasets.kind${dataset.kind === 'table' ? 'Table' : dataset.kind === 'virtual' ? 'Virtual' : 'Physical'}`)}</dd><dt>{t('datasets.tabAccess')}</dt><dd>{t(dataset.restricted ? 'datasets.content.restricted' : 'datasets.content.unrestricted')}</dd></dl>

@@ -2,6 +2,7 @@ package data
 
 import (
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -49,8 +50,10 @@ type fieldOrigin struct {
 }
 
 type name struct {
-	value  expression
-	column *domain.DatasetColumn
+	value        expression
+	column       *domain.DatasetColumn
+	measureError string
+	boundMeasure bool
 }
 
 type resolver struct {
@@ -60,6 +63,8 @@ type resolver struct {
 	own     string
 	sources map[string]map[string]name
 	scope   *scopeSet
+	// A published measure may use private inputs inside its approved statistic.
+	publishingMeasure bool
 	// momentOn is the column the expression being read is compared with, carried so `now` can be
 	// written in that column's own clock and shape. Nil everywhere else: a clock with no column to
 	// agree with is written the engine's way.
@@ -93,7 +98,8 @@ func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, sco
 	}
 	r := &resolver{dialect: written, fields: fields, depth: depth,
 		own: own, sources: map[string]map[string]name{}, scope: scope}
-	base, _, names, sourceFields := r.source(q.From, own)
+	joined := len(q.Joins) != 0
+	base, _, names, sourceFields := r.source(q.From, own, joined)
 	if len(sourceFields) != 0 {
 		return out, prefixedFields("from", sourceFields)
 	}
@@ -125,7 +131,7 @@ func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, sco
 		if kind != "" && kind != domain.JoinLeft && kind != domain.JoinInner && kind != domain.JoinCross {
 			return fail("joins", fmt.Sprintf("%q is not a kind of join", join.Kind))
 		}
-		rightBase, right, names, bad := r.source(join.Source, alias)
+		rightBase, right, names, bad := r.source(join.Source, alias, joined)
 		if len(bad) != 0 {
 			for path, message := range bad {
 				fields[fmt.Sprintf("joins[%d].source", i)+"."+path] = message
@@ -563,7 +569,7 @@ func groupCompatible(value expression, groups map[string]bool) bool {
 	return true
 }
 
-func (r *resolver) source(source domain.Source, alias string) (dialect.Base, *dialect.Asked, map[string]name, map[string]string) {
+func (r *resolver) source(source domain.Source, alias string, joined bool) (dialect.Base, *dialect.Asked, map[string]name, map[string]string) {
 	bad := func(message string) (dialect.Base, *dialect.Asked, map[string]name, map[string]string) {
 		return dialect.Base{}, nil, nil, map[string]string{"": message}
 	}
@@ -637,11 +643,25 @@ func (r *resolver) source(source domain.Source, alias string) (dialect.Base, *di
 		}
 		names[column.Name] = name{value: value, column: &column}
 	}
+	if len(item.Measures) == 0 {
+		return baseOf(item), nil, names, nil
+	}
+	measureColumns := names
+	names = maps.Clone(names)
+	if joined {
+		measureColumns = maps.Clone(measureColumns)
+		for key, entry := range measureColumns {
+			if entry.column.Expression != "" {
+				entry.measureError = fmt.Sprintf("Calculated column %q uses native SQL that cannot be bound to a JOIN alias in this measure.", key)
+				measureColumns[key] = entry
+			}
+		}
+	}
 	for _, measure := range item.Measures {
 		if _, exists := names[measure.Name]; exists {
 			return bad("a dataset declares duplicate field names")
 		}
-		names[measure.Name] = name{value: expression{sql: measure.Expression, returns: datasource.TypeNumber, aggregate: true, precedence: 0}}
+		names[measure.Name] = resolveMeasure(r.dialect, item, measureColumns, alias, joined, measure)
 	}
 	return baseOf(item), nil, names, nil
 }
@@ -758,6 +778,13 @@ func opaqueOutput(value expression) bool {
 func (r *resolver) error(path, message string) (expression, bool) {
 	r.fields[path] = message
 	return expression{}, false
+}
+
+func (r *resolver) expressionAccess(refs []reference, use string) string {
+	if r.publishingMeasure {
+		return ""
+	}
+	return checkReferences(refs, use)
 }
 
 func combine(values ...expression) expression {
@@ -879,7 +906,7 @@ func (r *resolver) analyzeAccess(e domain.Expr, path string, inside bool) (expre
 		if selector.returns != keyType || selector.aggregate {
 			return r.error(path+".args[1]", "the selector must match the declared key type and may not aggregate")
 		}
-		if message := checkReferences(selector.refs, "filter"); message != "" {
+		if message := r.expressionAccess(selector.refs, "filter"); message != "" {
 			return r.error(path+".args[1]", message)
 		}
 		for _, ref := range selector.refs {
@@ -919,6 +946,12 @@ func (r *resolver) analyze(e domain.Expr, path string, insideAggregate bool) (ex
 		found, ok := table[e.Name]
 		if !ok {
 			return r.error(path, fmt.Sprintf("no column or measure named %q", e.Name))
+		}
+		if found.measureError != "" {
+			return r.error(path, found.measureError)
+		}
+		if found.boundMeasure {
+			r.scope.boundMeasureUsed = true
 		}
 		value := found.value
 		if insideAggregate && value.aggregate {
@@ -1358,7 +1391,7 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	out.returns = datasource.TypeNumber
 	// Release authorization only at this statistical node, never for sibling sources.
 	if discharge {
-		if message := checkReferences(out.refs, "aggregate"); message != "" {
+		if message := r.expressionAccess(out.refs, "aggregate"); message != "" {
 			return r.error(path, message)
 		}
 	}
@@ -1453,7 +1486,7 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	case "count", "count_distinct":
 		// Direct fields may count presence; computed inputs require filter access to every source.
 		if len(values) != 0 && !values[0].countable {
-			if message := checkReferences(out.refs, "filter"); message != "" {
+			if message := r.expressionAccess(out.refs, "filter"); message != "" {
 				return r.error(path, message)
 			}
 		}

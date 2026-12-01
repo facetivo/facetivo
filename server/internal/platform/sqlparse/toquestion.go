@@ -15,14 +15,23 @@ import (
 // where SQL is wider than this tree are refused here, by name, rather than flattened into something
 // that looks the same and means less.
 func ToQuestion(q *Query, declared map[string]*domain.Dataset) (*domain.Question, error) {
-	c := &converter{declared: declared}
+	return ToQuestionWithDataDefinitions(q, declared, nil)
+}
+
+type DataDefinitionLookup func(dataset *domain.Dataset, name string, version int64, insertion int) (domain.Expr, bool, error)
+
+func ToQuestionWithDataDefinitions(q *Query, declared map[string]*domain.Dataset, lookup DataDefinitionLookup) (*domain.Question, error) {
+	c := &converter{declared: declared, dataDefinition: lookup}
 	return c.question(q)
 }
 
 // Keep source disambiguation local; type and permission checks belong to the compiler.
 type converter struct {
-	declared map[string]*domain.Dataset
-	scope    []Relation
+	declared          map[string]*domain.Dataset
+	scope             []Relation
+	dataDefinition    DataDefinitionLookup
+	definitionUses    int
+	definitionDataset *domain.Dataset
 }
 
 func (c *converter) question(q *Query) (*domain.Question, error) {
@@ -56,7 +65,11 @@ func (c *converter) question(q *Query) (*domain.Question, error) {
 		}
 		var on domain.Expr
 		if kind != domain.JoinCross {
+			// The current join cannot refer to a source introduced by a later JOIN.
+			sources := c.scope
+			c.scope = sources[:len(out.Joins)+2]
 			on, err = c.expr(one.On)
+			c.scope = sources
 			if err != nil {
 				return nil, err
 			}
@@ -77,6 +90,9 @@ func (c *converter) question(q *Query) (*domain.Question, error) {
 			return nil, err
 		}
 		key := one.As
+		if key == "" && one.Expr.Kind == exprDataDefinition {
+			key = one.Expr.Name
+		}
 		if key == "" {
 			key = expr.OutputName()
 		}
@@ -165,6 +181,9 @@ func (c *converter) source(one Relation) (domain.Source, error) {
 
 // expr converts supported expressions; IR fields do not enable expression subqueries.
 func (c *converter) expr(e Expr) (domain.Expr, error) {
+	if e.Kind == exprDataDefinition {
+		return c.expandDataDefinition(e)
+	}
 	if e.Kind == domain.ExprExists || e.Query != nil {
 		return domain.Expr{}, &Error{Message: "expression subqueries (`exists` / `in (select …)`) are not read here"}
 	}
@@ -237,6 +256,9 @@ func (c *converter) sourceNamed(name string) bool {
 
 // Missing declarations must not turn unknown names into valid sources.
 func (c *converter) declaredRoot(name string) bool {
+	if c.definitionDataset != nil {
+		return datasetDeclaresName(c.definitionDataset, name)
+	}
 	for _, one := range c.scope {
 		if one.Query != nil {
 			expanded, err := Expand(one.Query, c.declared)
@@ -257,15 +279,22 @@ func (c *converter) declaredRoot(name string) bool {
 		if item == nil {
 			return true
 		}
-		for _, column := range item.Columns {
-			if column.Name == name {
-				return true
-			}
+		if datasetDeclaresName(item, name) {
+			return true
 		}
-		for _, measure := range item.Measures {
-			if measure.Name == name {
-				return true
-			}
+	}
+	return false
+}
+
+func datasetDeclaresName(dataset *domain.Dataset, name string) bool {
+	for _, column := range dataset.Columns {
+		if column.Name == name {
+			return true
+		}
+	}
+	for _, measure := range dataset.Measures {
+		if measure.Name == name {
+			return true
 		}
 	}
 	return false
@@ -274,7 +303,8 @@ func (c *converter) declaredRoot(name string) bool {
 func emptyExpr(e Expr) bool {
 	return e.Kind == "" && e.Name == "" && e.Field == "" && e.From == "" && e.Grain == "" &&
 		e.Zone == "" && e.Type == "" && e.Value == "" && e.Fn == "" && e.Op == "" &&
-		len(e.Args) == 0 && len(e.Whens) == 0 && e.Else == nil && e.Query == nil
+		len(e.Args) == 0 && len(e.Whens) == 0 && e.Else == nil && e.Query == nil &&
+		e.At == (Position{}) && e.Version == 0 && e.End == 0 && e.Clause == ""
 }
 
 // Reject extra fields and wrong arity so handcrafted nodes are not silently truncated.

@@ -251,6 +251,9 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 	if err := s.bindConnection(ctx, write.DataSourceID, actor); err != nil {
 		return nil, err
 	}
+	if err := s.bindPublishedMeasures(ctx, write, nil); err != nil {
+		return nil, err
+	}
 	item, err := s.repo.CreateDataset(ctx, write)
 	if err != nil {
 		return nil, translateDataset(err)
@@ -288,6 +291,9 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 		return nil, err
 	}
 	if err := s.bindConnection(ctx, write.DataSourceID, actor); err != nil {
+		return nil, err
+	}
+	if err := s.bindPublishedMeasures(ctx, write, existing); err != nil {
 		return nil, err
 	}
 	item, err := s.repo.UpdateDataset(ctx, id, write, in.ExpectedVersion)

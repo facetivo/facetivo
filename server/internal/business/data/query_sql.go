@@ -2,7 +2,13 @@ package data
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"maps"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
@@ -28,6 +34,10 @@ func (s *DatasetService) AskSQLInDomain(ctx context.Context, actor *domain.User,
 }
 
 func (s *DatasetService) resolveSQL(ctx context.Context, actor *domain.User, groupID, domainID, text string) (*domain.Question, map[string]*domain.Dataset, string, error) {
+	return s.resolveSQLWithPins(ctx, actor, groupID, domainID, text, nil)
+}
+
+func (s *DatasetService) resolveSQLWithPins(ctx context.Context, actor *domain.User, groupID, domainID, text string, pins map[int]int64) (*domain.Question, map[string]*domain.Dataset, string, error) {
 	if err := s.requireQueryGroup(ctx, actor, groupID); err != nil {
 		return nil, nil, "", err
 	}
@@ -46,11 +56,82 @@ func (s *DatasetService) resolveSQL(ctx context.Context, actor *domain.User, gro
 	if err != nil {
 		return nil, nil, "", err
 	}
-	question, err := sqlparse.ToQuestion(query, declared)
+	question, err := sqlparse.ToQuestionWithDataDefinitions(query, declared, s.definitionLookup(ctx, workspaceDefinitionScope(actor, groupID), pins))
 	if err != nil {
+		var parseError *sqlparse.Error
+		if !errors.As(err, &parseError) {
+			return nil, nil, "", err
+		}
 		return nil, nil, "", sqlRefusal(err)
 	}
 	return question, declared, domainID, nil
+}
+
+func (s *DatasetService) definitionLookup(ctx context.Context, scope definitionScope, pins map[int]int64) sqlparse.DataDefinitionLookup {
+	type key struct {
+		dataset, name string
+		version       int64
+	}
+	type resolved struct {
+		body    domain.Expr
+		version int64
+	}
+	seen := map[key]resolved{}
+	return func(dataset *domain.Dataset, name string, version int64, insertion int) (domain.Expr, bool, error) {
+		k := key{dataset.ID, name, version}
+		value, found := seen[k]
+		if !found {
+			item, err := s.repo.dataDefinition(ctx, scope, dataset.ID, name, version)
+			if errors.Is(err, sql.ErrNoRows) {
+				return domain.Expr{}, false, nil
+			}
+			if err != nil {
+				return domain.Expr{}, false, err
+			}
+			body, err := dataDefinitionBody(item, dataset)
+			if err != nil {
+				return domain.Expr{}, false, err
+			}
+			value = resolved{body, item.Version}
+			seen[k] = value
+		}
+		if pins != nil && version == 0 {
+			pins[insertion] = value.version
+		}
+		return value.body, true, nil
+	}
+}
+
+// PinDataDefinitions returns platform SQL with the versions of the current workspace's definitions.
+// SQL without data definition references retains its original save behavior.
+func (s *DatasetService) PinDataDefinitions(ctx context.Context, actor *domain.User, groupID, domainID, text string) (string, error) {
+	if !strings.Contains(text, "@") || !sqlparse.HasDataDefinitionToken(text) {
+		return text, nil
+	}
+	pins := map[int]int64{}
+	question, declared, domainID, err := s.resolveSQLWithPins(ctx, actor, groupID, domainID, text, pins)
+	if err != nil {
+		return "", err
+	}
+	if _, err := s.prepareBound(ctx, actor, *question, declared, domainID); err != nil {
+		return "", err
+	}
+	return pinDefinitions(text, pins), nil
+}
+
+func pinDefinitions(text string, pins map[int]int64) string {
+	if len(pins) == 0 {
+		return text
+	}
+	var out strings.Builder
+	last := 0
+	for _, at := range slices.Sorted(maps.Keys(pins)) {
+		out.WriteString(text[last:at])
+		fmt.Fprintf(&out, "#%d", pins[at])
+		last = at
+	}
+	out.WriteString(text[last:])
+	return out.String()
 }
 
 // Group membership is independent of role, ownership, dataset grants and management capabilities.
@@ -58,7 +139,7 @@ func (s *DatasetService) requireQueryGroup(ctx context.Context, actor *domain.Us
 	if actor == nil {
 		return httpx.NewError(http.StatusForbidden, "forbidden", "A dataset query needs an authenticated user.")
 	}
-	if run, ok := tooling.RuntimeFrom(ctx); ok && run.DataScopeAgentID != "" &&
+	if run, ok := tooling.RuntimeFrom(ctx); ok && (run.ConversationID != "" || run.DataScopeAgentID != "") &&
 		(run.Actor == nil || run.Actor.ID != actor.ID || run.GroupID != groupID) {
 		return httpx.ErrForbidden
 	}

@@ -9,12 +9,18 @@ func (a *API) mountWorkbench(routes surfaceRoutes) {
 
 	routes.scoped("GET /datasets", a.requireAuth(a.dataHandler.ListWorkbenchDatasets))
 	routes.scoped("GET /datasets/{datasetID}", a.requireAuth(a.dataHandler.GetWorkbenchDataset))
+	routes.scoped("GET /datasets/{datasetID}/definitions", a.requireAuth(a.withConversationDataScope(a.dataHandler.DatasetDefinitions)))
+	routes.scoped("PUT /datasets/{datasetID}/definitions/{name}", a.requireAuth(a.dataHandler.DatasetDefinitions))
+	routes.scoped("DELETE /datasets/{datasetID}/definitions/{name}", a.requireAuth(a.dataHandler.DatasetDefinitions))
 	routes.scoped("GET /dataset-domains", a.requireAuth(a.dataHandler.ListDatasetDomains))
 	routes.scoped("GET /groups/{groupID}/data-admission", a.requireAuth(a.requireGroupDataEditor(a.dataHandler.GroupDataAdmission)))
 	routes.scoped("PUT /groups/{groupID}/data-admission", a.requireAuth(a.requireGroupDataEditor(a.dataHandler.GroupDataAdmission)))
 	routes.scoped("GET /groups/{groupID}/data-admission/catalog", a.requireAuth(a.requireGroupDataEditor(a.dataHandler.GroupAdmissionCatalog)))
 	routes.scoped("GET /groups/{groupID}/agents/{agentID}/data-scope", a.requireAuth(a.requireGroupDataEditor(a.dataHandler.AgentDataScope)))
 	routes.scoped("PUT /groups/{groupID}/agents/{agentID}/data-scope", a.requireAuth(a.requireGroupDataEditor(a.dataHandler.AgentDataScope)))
+	routes.scoped("GET /groups/{groupID}/datasets/{datasetID}/definitions", a.requireAuth(a.withConversationDataScope(a.dataHandler.DatasetDefinitions)))
+	routes.scoped("PUT /groups/{groupID}/datasets/{datasetID}/definitions/{name}", a.requireAuth(a.requireGroupDataEditor(a.dataHandler.DatasetDefinitions)))
+	routes.scoped("DELETE /groups/{groupID}/datasets/{datasetID}/definitions/{name}", a.requireAuth(a.requireGroupDataEditor(a.dataHandler.DatasetDefinitions)))
 
 	// One person's notes, not a shared workspace: the owner is the caller, never a parameter.
 	routes.handle("GET /memories", a.requireAuth(a.memories.ListMemories))

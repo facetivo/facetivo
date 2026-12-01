@@ -108,6 +108,9 @@ func projectedNames(inner *Query, star Projection) ([]string, error) {
 					"columns are: name them there"}
 		}
 		name := one.As
+		if name == "" && one.Expr.Kind == exprDataDefinition {
+			name = one.Expr.Name
+		}
 		if name == "" {
 			c := &converter{scope: inner.From}
 			expr, err := c.expr(one.Expr)

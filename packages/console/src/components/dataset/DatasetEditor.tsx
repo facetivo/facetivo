@@ -975,6 +975,7 @@ export function DatasetEditor({
           {tab === 'measures' ? (
             <MeasureTable
               measures={measures}
+              legacyMeasures={(detailQuery.data?.dataset ?? dataset)?.measures?.filter((one) => one.bindExpression === false)}
               disabled={formDisabled}
               expanded={measureExpanded}
               contentLocale={contentLocale}

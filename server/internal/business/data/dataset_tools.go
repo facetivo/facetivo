@@ -79,13 +79,14 @@ type datasetDescribeIn struct {
 // Not the dataset itself. Where the rows live — a table, a statement — is not something a question
 // may name, and handing it over would invite a question to reason about storage instead of meaning.
 type datasetShape struct {
-	DomainID    string         `json:"domainId,omitempty"`
-	DomainName  string         `json:"domainName,omitempty"`
-	Slug        string         `json:"slug"`
-	Name        string         `json:"name"`
-	Description string         `json:"description,omitempty"`
-	Columns     []columnShape  `json:"columns"`
-	Measures    []measureShape `json:"measures"`
+	DataDefinitions []domain.DataDefinition `json:"dataDefinitions,omitempty"`
+	DomainID        string                  `json:"domainId,omitempty"`
+	DomainName      string                  `json:"domainName,omitempty"`
+	Slug            string                  `json:"slug"`
+	Name            string                  `json:"name"`
+	Description     string                  `json:"description,omitempty"`
+	Columns         []columnShape           `json:"columns"`
+	Measures        []measureShape          `json:"measures"`
 	// DefaultLocale is the language the labels are written in, which is what a reader falls back to
 	// when their own language has none. A drawing needs it for the same reason a reader does.
 	DefaultLocale string `json:"defaultLocale"`
@@ -217,6 +218,13 @@ func (s *DatasetService) describeShape(ctx context.Context, actor *domain.User,
 		return datasetShape{}, err
 	}
 	shape := shapeOf(item)
+	definitions, err := s.repo.dataDefinitions(ctx, workspaceDefinitionScope(actor, groupID), item.ID)
+	if err != nil {
+		return datasetShape{}, err
+	}
+	if len(definitions) != 0 {
+		shape.DataDefinitions = definitions
+	}
 	if expressions {
 		for i, column := range item.Columns {
 			shape.Columns[i].Expression = column.Expression
@@ -337,7 +345,8 @@ func NewDatasetReferenceTool(datasets *DatasetService) tooling.Tool {
 func NewDatasetDescribeTool(datasets *DatasetService) tooling.Tool {
 	return tooling.Define("dataset_describe",
 		"Describe one dataset: every column with what it may be used for (shown in an answer, named "+
-			"in a condition, aggregated, read at a grain) and the numbers it declares. Read this "+
+			"in a condition, aggregated, read at a grain), its published measures, and any dataDefinitions "+
+			"available in the current personal or group workspace with their name, kind, expression and version. Read this "+
 			"before asking a dataset anything. Take every name in a question from here. "+
 			"Fields, array elements and map values carry their own declarations. Use original field paths "+
 			"such as profile.spending.total, orders[1].amount or metrics['key'].amount; array indices start at 1.",
@@ -358,11 +367,13 @@ func NewDatasetDescribeTool(datasets *DatasetService) tooling.Tool {
 
 func NewDatasetAskTool(datasets *DatasetService) tooling.Tool {
 	return tooling.Define("dataset_ask",
-		"Run a SELECT over published datasets. Use dataset_list to choose a domain before composing a "+
-			"multi-dataset statement, pass its domainId, and read each schema with dataset_describe. The statement is "+
+		"Run a SELECT over published datasets. When reading multiple distinct datasets, choose their shared "+
+			"domain from dataset_list, pass its domainId, and read each schema with dataset_describe. The statement is "+
 			"the platform's SQL, not the database's: from names a dataset, * means the columns the "+
-			"dataset declares, a declared measure is used by its own name rather than aggregated "+
-			"again, `with` names a step the statement then reads by that name, and a column typed "+
+			"dataset declares. Use @name for the latest data definition or @name#2 for version 2; "+
+			"qualify it as o.@name or o.@name#2 when there are multiple sources. Reference published measures "+
+			"directly (revenue or o.revenue in a join), without aggregating them again. "+
+			"If a legacy measure cannot bind in a JOIN, project it in a single-source CTE first. A column typed "+
 			"bitmap is a set: build it with bitmap_union, combine two with "+
 			"bitmap_and, bitmap_or, bitmap_andnot or bitmap_xor, size it with bitmap_count, "+
 			"ask about a member with bitmap_contains (or array_contains, for an array); a column typed "+
@@ -424,8 +435,26 @@ A question is a SELECT over a dataset, written as SQL:
 What that statement is not, and each of these is refused rather than guessed at:
 
 - from names a dataset, not a table: from "orders". A slug with a dash in it needs the quotes.
-- A measure is a name, not an expression: total, never sum(total). What it is made of is the
-  dataset's business. Every name — column or measure — comes from dataset_describe.
+- Reference a published measure directly by its name from dataset_describe, such as revenue.
+  In a JOIN, use o.revenue to bind its inputs to source o. The measure already aggregates at the
+  current SELECT level. If the compiler says a legacy measure cannot bind in a JOIN, compute it
+  at the needed grain in a single-source CTE, for example:
+
+      WITH totals AS (SELECT region, revenue FROM orders GROUP BY 1)
+
+  In the outer query, join that CTE and reference its projected result, such as t.revenue.
+  The statement decides whether and how to aggregate before a join.
+- The dataDefinitions field in dataset_describe lists reusable metrics and filters for this dataset
+  in the current workspace (personal or group). Use the current workspace's definitions when
+  composing a statement. With one source, use @name for its current version. With multiple sources, qualify
+  it as o.@name. To reproduce a known version, write @name#2 or o.@name#2. Use the version returned
+  by dataset_describe or one explicitly supplied by the user. For example:
+
+      SELECT @net_revenue#2 AS net_revenue FROM orders WHERE @valid_order
+
+  Expanded expressions follow normal field permissions and aggregation rules. If the query uses
+  a CTE, reference the definition inside the SELECT that reads its published dataset, then use the
+  projected result in the outer query.
 - show, filter, aggregate, time and keys are declarations, not permissions granted by types.
   Explicit schemas recursively carry fields, element, key and value; fields have local names,
   while the other three are anonymous nodes. Container and child permissions are independent.

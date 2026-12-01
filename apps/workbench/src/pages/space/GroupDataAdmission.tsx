@@ -51,7 +51,7 @@ function AdmissionDialog({ groupId, initial, onClose, onReload }: {
     }),
     onSuccess: (saved) => {
       client.setQueryData(['groups', groupId, 'data-admission'], saved)
-      for (const key of ['datasets', 'dataset-domains', 'dataset', 'dataset-shape', 'dataset-sql-shape', 'dataset-values',
+      for (const key of ['datasets', 'dataset-domains', 'dataset', 'dataset-shape', 'dataset-sql-shape', 'dataset-definitions', 'dataset-values',
         'sql-datasets', 'sql-run', 'sql-result', 'chart', 'chart-compare']) {
         void client.resetQueries({ queryKey: [key] })
       }

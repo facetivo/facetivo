@@ -117,6 +117,9 @@ func (s *Service) Create(ctx context.Context, actor *domain.User,
 	if len(fields) > 0 {
 		return nil, httpx.ValidationError(fields)
 	}
+	if err := s.pinPanelDefinitions(ctx, actor, home, &in.Body, nil); err != nil {
+		return nil, err
+	}
 
 	// The id is the address: a dashboard nobody has to name twice, and a name that can change
 	// without breaking a link somebody sent.
@@ -174,6 +177,9 @@ func (s *Service) Update(ctx context.Context, actor *domain.User, id string,
 	if current.GroupID != nil {
 		home = *current.GroupID
 	}
+	if err := s.pinPanelDefinitions(ctx, actor, home, &in.Body, current.Body.Panels); err != nil {
+		return nil, err
+	}
 	item, err := s.repo.UpdateDashboard(ctx, current.ID, DashboardWrite{
 		OwnerID: current.CreatedBy, GroupID: home, Name: name, Description: description,
 		Body: in.Body,
@@ -182,6 +188,26 @@ func (s *Service) Update(ctx context.Context, actor *domain.User, id string,
 		return nil, dashboardFailure(err)
 	}
 	return item, nil
+}
+
+func (s *Service) pinPanelDefinitions(ctx context.Context, actor *domain.User, groupID string, body *domain.DashboardBody, previous []domain.DashboardPanel) error {
+	byID := make(map[string]domain.DashboardPanel, len(previous))
+	for _, panel := range previous {
+		byID[panel.ID] = panel
+	}
+	for i := range body.Panels {
+		panel := &body.Panels[i]
+		old := byID[panel.ID]
+		if !strings.Contains(panel.SQL, "@") || old.SQL == panel.SQL && old.DomainID == panel.DomainID {
+			continue
+		}
+		pinned, err := s.declarations.PinDataDefinitions(ctx, actor, groupID, panel.DomainID, panel.SQL)
+		if err != nil {
+			return err
+		}
+		panel.SQL = pinned
+	}
+	return nil
 }
 
 func (s *Service) Delete(ctx context.Context, actor *domain.User, id string,

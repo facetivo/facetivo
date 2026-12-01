@@ -403,7 +403,7 @@ func datasetColumnsIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.Data
 
 func datasetMeasuresIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.DatasetMeasure, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT name, expression, description, labels, tags, position
+		SELECT name, expression, description, labels, tags, position, bound_expression
 		FROM dataset_measures WHERE dataset_id = $1 ORDER BY position, name`, id)
 	if err != nil {
 		return nil, fmt.Errorf("list dataset measures: %w", err)
@@ -415,11 +415,17 @@ func datasetMeasuresIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.Dat
 		var measure domain.DatasetMeasure
 		var description []byte
 		var labels []byte
-		var tags []byte
+		var tags, bound []byte
 		if err := rows.Scan(&measure.Name, &measure.Expression, &description,
-			&labels, &tags, &measure.Position); err != nil {
+			&labels, &tags, &measure.Position, &bound); err != nil {
 			return nil, fmt.Errorf("scan dataset measure: %w", err)
 		}
+		if len(bound) != 0 {
+			if err := json.Unmarshal(bound, &measure.Bound); err != nil {
+				return nil, fmt.Errorf("read bound dataset measure: %w", err)
+			}
+		}
+		measure.BindExpression = measure.Bound != nil
 		measure.Description = decodeContent(description)
 		measure.Labels = decodeContent(labels)
 		measure.Tags = decodeTags(tags)
@@ -656,12 +662,20 @@ func writeDatasetChildren(ctx context.Context, tx *sql.Tx, id string, in Dataset
 		}
 	}
 	for position, measure := range measures {
+		var bound []byte
+		if measure.Bound != nil {
+			var err error
+			bound, err = json.Marshal(measure.Bound)
+			if err != nil {
+				return fmt.Errorf("encode bound dataset measure %s: %w", measure.Name, err)
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO dataset_measures (dataset_id, name, expression, description, labels, tags,
-				position)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+				position, bound_expression)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 			id, measure.Name, measure.Expression, contentOf(measure.Description),
-			contentOf(measure.Labels), tagsOf(measure.Tags), position); err != nil {
+			contentOf(measure.Labels), tagsOf(measure.Tags), position, bound); err != nil {
 			return fmt.Errorf("write dataset measure %s: %w", measure.Name, err)
 		}
 	}

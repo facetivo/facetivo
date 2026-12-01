@@ -1049,7 +1049,7 @@ func TestJoins(t *testing.T) {
 	}
 
 	t.Run("an answer looked up from this one", func(t *testing.T) {
-		want := "SELECT o.status AS status, c.cohort AS cohort, sum(amount) AS revenue " +
+		want := "SELECT o.status AS status, c.cohort AS cohort, sum(o.amount) AS revenue " +
 			"FROM public.orders AS o " +
 			"LEFT JOIN (SELECT user_id AS user_id, cohort AS cohort FROM public.cohorts GROUP BY 1, 2) AS c " +
 			"ON o.id = c.user_id GROUP BY 1, 2 LIMIT 1000"

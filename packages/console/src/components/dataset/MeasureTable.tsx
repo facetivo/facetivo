@@ -15,6 +15,7 @@ import { ContentLanguageTabs } from './ContentLanguageTabs'
  */
 export function MeasureTable({
   measures,
+  legacyMeasures,
   disabled = false,
   expanded,
   contentLocale,
@@ -26,6 +27,7 @@ export function MeasureTable({
   onRemove,
 }: {
   measures: DatasetMeasure[]
+  legacyMeasures?: DatasetMeasure[]
   disabled?: boolean
   expanded: number | null
   contentLocale: Locale
@@ -45,7 +47,7 @@ export function MeasureTable({
           <thead>
             <tr>
               <th>{t('datasets.measureName')}</th>
-              <th>{t('datasets.measureExpression')}</th>
+              <th title={t('datasets.measureBindingHint')}>{t('datasets.measureExpression')}</th>
               <th className="col-action" />
             </tr>
           </thead>
@@ -113,6 +115,14 @@ export function MeasureTable({
                 <tr key={`detail-${index}`} className="row-detail">
                   <td colSpan={3}>
                     <div className="row-detail-grid">
+                      {legacyMeasures?.some((one) => one.name === measure.name) ? <div className="span-2">
+                        <label className="settings-check">
+                          <input type="checkbox" checked={Boolean(measure.bindExpression)} disabled={disabled}
+                            onChange={(event) => onChange(index, { bindExpression: event.target.checked })} />
+                          {t('datasets.measureBindLegacy')}
+                        </label>
+                        <p className="field-hint">{t('datasets.measureBindingHint')}</p>
+                      </div> : null}
                       <Field label={t('datasets.tags')} htmlFor={`measure-tags-${index}`}>
                         <Input disabled={disabled}
                           id={`measure-tags-${index}`}

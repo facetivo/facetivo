@@ -181,6 +181,10 @@ type DatasetColumn struct {
 type DatasetMeasure struct {
 	Name       string `json:"name"`
 	Expression string `json:"expression"`
+	// Bound is the published semantic expression. Legacy measures have only engine SQL.
+	Bound *Expr `json:"-"`
+	// BindExpression allows an administrator to explicitly republish an unchanged legacy formula.
+	BindExpression bool `json:"bindExpression"`
 	// Labels is the display name per language, for the same reason a column has one: an answer
 	// carries `sum_amount` and a reader should read "Revenue".
 	Labels map[string]string `json:"labels,omitempty"`

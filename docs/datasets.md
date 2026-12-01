@@ -201,6 +201,15 @@ A declared measure is an administrator-approved fixed expression: `SUM(amount * 
 used by name. It cannot be grouped or aggregated again in the same SQL level. Once projected into a
 subquery, its approved result is a row value of that relation and may be used by an outer query.
 
+Admin publishes new or changed formulas in Dataset SQL expression syntax against the dataset's own
+fields. A qualified reference such as `o.revenue` binds the formula's fields to `o`. Each side of a
+self-join binds independently. The statement's author decides JOIN cardinality and aggregation grain.
+Existing native formulas retain their single-source behavior. JOIN can bind simple legacy aggregates
+on physical columns. Other native formulas need to be republished in Dataset SQL before use in a
+join, or projected in a single-source CTE. Admin can select **Publish as a dataset expression** in
+the Measure's details to rebind an unchanged formula. Formulas using native calculated columns can also be
+evaluated in a single-source CTE when the application cannot bind their underlying SQL to an alias.
+
 Ad-hoc sum, average, minimum, maximum and percentile operations first check the statistical
 permission of their inputs. Only their own authorized sources are discharged; a sibling expression
 is not authorized merely because another part of the expression computes a statistic.
@@ -218,6 +227,36 @@ Opaque state values cannot be returned or grouped.
 
 The distinction in one line: a calculated column remains governed by its declaration; a measure is
 an explicitly approved statistical result.
+
+## Data definitions
+
+Use the **Data definitions** tab on a queryable dataset in Workbench. Definitions belong to a
+workspace and a dataset. A person manages their own definitions in their personal workspace. Group
+editors manage definitions in a group workspace. The same dataset can have an independent definition
+with the same name in each workspace. Metrics are numeric expressions, and filters are boolean
+row predicates. Each body is one Dataset SQL expression over published fields and approved Measures.
+
+```sql
+SELECT @net_revenue AS net_revenue
+FROM orders
+WHERE @valid_order
+```
+
+Use `o.@net_revenue` for a particular source instance when the current SELECT has multiple sources.
+A reference in a CTE binds where the published dataset is actually read. The outer statement can use
+the CTE's projected column by name.
+
+The compiler expands definitions as expression nodes after authorizing source datasets and before
+validating the query. Each expanded expression follows the same field, aggregation and scope rules
+as an inline expression. Dataset Access, group data admission and an Agent's analysis scope are
+checked at invocation, including before a cache hit. Lookups use only the current workspace.
+Discover its definitions in `dataset_describe` and the Workbench SQL sidebar.
+
+Temporary queries use the latest version by default. `@net_revenue#2` selects a specific published
+version. Saving SQL to a dashboard or submitting a background Dataset SQL run pins any unversioned
+references. To update a dashboard formula, edit its SQL and remove the suffix or select the intended
+version explicitly. Retiring a definition removes its unversioned reference from discovery. Pinned
+references can still use that version while the underlying dataset and expression remain authorized.
 
 ## Two names, and they are not the same word
 

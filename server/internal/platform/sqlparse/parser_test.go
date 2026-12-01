@@ -364,7 +364,7 @@ func TestRefuses(t *testing.T) {
 		{"a negated column", "select a from t where -a = 1", "where", "a negated value is not read here"},
 		{"a string never closed", "select 'x from t", "", "a string is never closed"},
 		// The reader refuses this before the parser runs, so there is no clause to name.
-		{"a character that is not SQL", "select a from t where a = @x", "", "is not part of a statement"},
+		{"a character that is not SQL", "select a from t where a = !x", "", "is not part of a statement"},
 	}
 	for _, one := range cases {
 		t.Run(one.name, func(t *testing.T) {

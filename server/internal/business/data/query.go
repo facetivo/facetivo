@@ -193,6 +193,10 @@ func digestAnswer(value any) string {
 // question with a different statement — keyed by the statement it would never read its own answer.
 // The conditions are part of the question: a narrowed answer and a whole one are two answers.
 func (q *askedQuestion) answerKey() string {
+	version := queryCompilerVersion
+	if q.read.boundMeasureUsed {
+		version = "lineage-v5-bound-measures"
+	}
 	return digestAnswer(struct {
 		Compiler      string
 		Question      domain.Question
@@ -200,7 +204,7 @@ func (q *askedQuestion) answerKey() string {
 		SourceVersion int64
 		Engine        string
 		Versions      map[string]int64
-	}{queryCompilerVersion, q.question, q.source.ID, q.source.Version, q.written.Name, q.read.versions})
+	}{version, q.question, q.source.ID, q.source.Version, q.written.Name, q.read.versions})
 }
 
 type scopeSet struct {
@@ -209,14 +213,15 @@ type scopeSet struct {
 	withs []dialect.With
 	// named is the statement each name stands for, written out: the same name written twice with one
 	// body is one entry, and a name standing for a different body is given a name of its own.
-	named      map[string]string
-	versions   map[string]int64
-	bound      map[string]*domain.Dataset
-	timeout    time.Duration
-	ttl        time.Duration
-	ttlSet     bool
-	refresh    time.Duration
-	refreshSet bool
+	named            map[string]string
+	versions         map[string]int64
+	bound            map[string]*domain.Dataset
+	timeout          time.Duration
+	ttl              time.Duration
+	ttlSet           bool
+	refresh          time.Duration
+	refreshSet       bool
+	boundMeasureUsed bool
 }
 
 func newScope() *scopeSet {

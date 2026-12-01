@@ -947,6 +947,7 @@ export interface DatasetColumn {
 export interface DatasetMeasure {
   name: string
   expression: string
+  bindExpression?: boolean
   /** What the number is made of, per interface language. */
   description: Record<string, string>
   /** The measure's display name per language, for the same reason a column has one. */
@@ -1229,6 +1230,14 @@ export interface DatasetMeasureShape {
   tags?: string[]
 }
 
+export interface DatasetDefinition {
+  name: string
+  kind: 'metric' | 'filter'
+  description: string
+  expression: string
+  version: number
+}
+
 /**
  * A dataset without its rows' location: the columns by the name a question writes, and the display
  * name each carries. It is what a panel's field list reads before it knows what to offer.
@@ -1241,6 +1250,7 @@ export interface DatasetShape {
   defaultLocale: string
   columns: DatasetColumnShape[]
   measures: DatasetMeasureShape[]
+  dataDefinitions?: DatasetDefinition[]
 }
 
 export interface ConnectorInput {

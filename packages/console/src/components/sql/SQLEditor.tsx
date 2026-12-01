@@ -42,11 +42,13 @@ export default function SQLEditor({ value, onChange, onRun, onReady, dark, label
     if (!model) return
     instance.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => run.current())
     subscription.current = monaco.languages.registerCompletionItemProvider('sql', {
+      triggerCharacters: ['@'],
       provideCompletionItems: (candidate: editor.ITextModel, position: IPosition) => {
         if (candidate !== model) return { suggestions: [] }
         const word = candidate.getWordUntilPosition(position)
-        const range = new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn)
-        return { suggestions: choices.current.map((choice) => ({
+        const symbol = candidate.getLineContent(position.lineNumber)[word.startColumn - 2] === '@'
+        const range = new monaco.Range(position.lineNumber, word.startColumn - Number(symbol), position.lineNumber, word.endColumn)
+        return { suggestions: choices.current.filter((choice) => !symbol || choice.text.startsWith('@')).map((choice) => ({
           label: choice.label, detail: choice.detail, insertText: choice.text,
           kind: monaco.languages.CompletionItemKind.Field, range,
         })) }

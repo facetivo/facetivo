@@ -3,6 +3,37 @@
   container-type: inline-size;
 }
 
+.wb-dataset-definitions {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+}
+
+.wb-dataset-definition-toolbar,
+.wb-dataset-definition-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.wb-dataset-definition-toolbar {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.wb-dataset-definition-actions {
+  justify-content: flex-end;
+}
+
+.wb-dataset-definition-table th:last-child {
+  width: 6.75rem;
+}
+
+.wb-dataset-definition-table td:last-child {
+  min-width: 6.75rem;
+}
+
 .wb-dataset-total {
   font-size: 0.75rem;
   color: rgb(var(--text-secondary));

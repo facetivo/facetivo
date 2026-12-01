@@ -61,6 +61,28 @@ func TestDatasetToolsAreNotOfferedBeforeTheyAreRead(t *testing.T) {
 	}
 }
 
+func TestDatasetQueryInstructionsReachTheAgent(t *testing.T) {
+	registry := testRegistry(t).For([]string{"dataset_describe", "dataset_ask"}, false)
+	instructions := strings.Join(registry.Instructions(), "\n")
+	for _, text := range []string{"dataDefinitions", "@name#2", "o.@name#2", "o.revenue", "single-source CTE"} {
+		if !strings.Contains(instructions, text) {
+			t.Errorf("dataset instructions are missing %q", text)
+		}
+	}
+	descriptions := map[string]string{}
+	for _, tool := range registry.Catalogue() {
+		descriptions[tool.Name] = tool.Description
+	}
+	for _, text := range []string{"@name#2", "o.revenue", "single-source CTE"} {
+		if !strings.Contains(descriptions["dataset_ask"], text) {
+			t.Errorf("dataset_ask description is missing %q", text)
+		}
+	}
+	if !strings.Contains(descriptions["dataset_describe"], "dataDefinitions") {
+		t.Error("dataset_describe description does not tell the agent where to discover data definitions")
+	}
+}
+
 // TestTheAskSchemaAsksForAStatement pins the one input a statement needs. The vocabulary a tree was
 // written against belongs to the parser now, so there is no second list here to drift from.
 func TestTheAskSchemaAsksForAStatement(t *testing.T) {
@@ -559,6 +581,7 @@ type datasetGroupConnector struct {
 	personalGrants map[string]bool
 	groupGrants    map[string]bool
 	domainGrants   map[string]bool
+	definitions    map[definitionScope]map[string]domain.DataDefinition
 	admission      map[string]map[string]bool
 	reads          map[string]int
 	permissions    map[string]bool
@@ -734,7 +757,14 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 		}
 		return rows, nil
 	case strings.Contains(query, "FROM dataset_measures WHERE dataset_id = $1"):
-		return &datasetGroupRows{count: 6}, nil
+		return &datasetGroupRows{count: 7}, nil
+	case strings.Contains(query, "FROM dataset_definitions d JOIN"):
+		if item, ok := state.definitions[definitionScope{kind: domain.PrincipalType(arg(0)), id: arg(1)}][arg(2)]; ok {
+			if arg(3) == "" || arg(3) == item.Name {
+				return datasetGroupRow(item.Name, item.Kind, item.Description, item.Expression, item.Version), nil
+			}
+		}
+		return &datasetGroupRows{count: 5}, nil
 	case strings.Contains(query, "SELECT EXISTS (SELECT 1 FROM datasets d WHERE d.enabled"):
 		id := arg(len(args) - 2)
 		group := ""

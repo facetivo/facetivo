@@ -1,6 +1,7 @@
 package sqlparse
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -280,6 +281,16 @@ func (p *parser) postfix() (Expr, error) {
 	for {
 		switch {
 		case p.eat("."):
+			if p.isPunct("@") {
+				if base.Kind != domain.ExprColumn || base.From != "" {
+					return Expr{}, p.fail("qualify a data definition with a dataset alias")
+				}
+				base, err = p.dataDefinition(base.Name)
+				if err != nil {
+					return Expr{}, err
+				}
+				continue
+			}
 			field, err := p.name("a field after `.`")
 			if err != nil {
 				return Expr{}, err
@@ -300,6 +311,32 @@ func (p *parser) postfix() (Expr, error) {
 	}
 }
 
+func (p *parser) dataDefinition(from string) (Expr, error) {
+	at := p.peek().at
+	p.at++
+	name, err := p.name("a data definition name after `@`")
+	if err != nil {
+		return Expr{}, err
+	}
+	if name.quoted || !ValidDataDefinitionName(name.ident()) {
+		return Expr{}, p.failAt(name.at, "use an unquoted data definition name with letters, digits and underscores")
+	}
+	result := Expr{
+		Kind: exprDataDefinition, Name: name.ident(), From: from, At: positionIn(p.src, at),
+		End: name.at + len(name.text), Clause: p.clause,
+	}
+	if p.eat("#") {
+		number := p.peek()
+		n, err := strconv.ParseInt(number.text, 10, 64)
+		if number.kind != kindNumber || err != nil || n < 1 {
+			return Expr{}, p.fail("expected a positive data definition version after `#`")
+		}
+		p.at++
+		result.Version = n
+	}
+	return result, nil
+}
+
 func (p *parser) primary() (Expr, error) {
 	t := p.peek()
 	switch t.kind {
@@ -310,6 +347,9 @@ func (p *parser) primary() (Expr, error) {
 		p.at++
 		return Expr{Kind: domain.ExprLiteral, Type: datasource.TypeText, Value: t.text}, nil
 	case kindPunct:
+		if t.text == "@" {
+			return p.dataDefinition("")
+		}
 		if t.text == "(" {
 			p.at++
 			if p.isWord("select") {

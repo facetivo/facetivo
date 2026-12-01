@@ -59,6 +59,7 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
     ...datasets.map((one) => ({ label: one.slug, text: quote(one.slug), detail: one.name })),
     ...(inspected?.columns ?? []).map((one) => ({ label: one.name, text: quote(one.name), detail: one.type })),
     ...(inspected?.measures ?? []).map((one) => ({ label: one.name, text: quote(one.name) })),
+    ...(inspected?.dataDefinitions ?? []).map((one) => ({ label: '@' + one.name, text: '@' + one.name, detail: t('datasets.dataDefinitions') })),
   ]
   const starterFields = starter?.columns.filter((column) => column.show).slice(0, 6).map((column) => quote(column.name)) ?? []
   const initialSQL = starter
@@ -106,7 +107,7 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
         {catalog.hasNextPage ? <Button size="sm" disabled={catalog.isFetchingNextPage} onClick={() => void catalog.fetchNextPage()}>{t('common.loadMore')}</Button> : null}
         {shape.isFetching ? <Spinner /> : shape.isError ? <p role="alert" className="field-error">{errorText(shape.error)}</p> : null}
         {inspected && selected ? <DatasetSQLFields key={selected} dataset={inspected}
-          insertName={(name) => insert(quote(name))} /> : null}
+          insertName={(name, literal) => insert(literal ? name : quote(name))} /> : null}
       </>} />
   </div>
 }

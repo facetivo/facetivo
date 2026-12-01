@@ -61,6 +61,7 @@ type SQLRun struct {
 	actorID      string
 	surface      string
 	binding      string
+	boundSQL     string
 	queueTimeout int
 }
 
@@ -146,13 +147,17 @@ func (s *SQLRunService) submit(ctx context.Context, actor *domain.User, surface,
 		if in.Script {
 			return nil, httpx.ValidationError(map[string]string{"sql": "Submit one dataset statement at a time."})
 		}
-		plan, d, err := s.datasetPlan(ctx, actor, &run)
+		pins := map[int]int64{}
+		plan, d, err := s.datasetPlanWithPins(ctx, actor, &run, pins)
 		if err != nil {
 			return nil, err
 		}
 		run.DomainID = d
 		run.SourceID, run.Engine = plan.source.ID, plan.source.Engine
 		run.binding = plan.answerKey()
+		if len(pins) != 0 {
+			run.boundSQL = pinDefinitions(run.SQL, pins)
+		}
 		datasetTimeout = plan.read.timeout
 	}
 	policy, err := s.repo.sqlRunPolicy(ctx, run.SourceID, run.Engine)
@@ -202,7 +207,15 @@ func (s *SQLRunService) adminSource(ctx context.Context, actor *domain.User, sou
 }
 
 func (s *SQLRunService) datasetPlan(ctx context.Context, actor *domain.User, run *SQLRun) (*askedQuestion, string, error) {
-	question, declared, domainID, err := s.datasets.resolveSQL(ctx, actor, run.GroupID, run.DomainID, run.SQL)
+	return s.datasetPlanWithPins(ctx, actor, run, nil)
+}
+
+func (s *SQLRunService) datasetPlanWithPins(ctx context.Context, actor *domain.User, run *SQLRun, pins map[int]int64) (*askedQuestion, string, error) {
+	statement := run.boundSQL
+	if statement == "" {
+		statement = run.SQL
+	}
+	question, declared, domainID, err := s.datasets.resolveSQLWithPins(ctx, actor, run.GroupID, run.DomainID, statement, pins)
 	if err != nil {
 		return nil, "", err
 	}
