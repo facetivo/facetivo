@@ -349,7 +349,9 @@ func NewDatasetDescribeTool(datasets *DatasetService) tooling.Tool {
 			"available in the current personal or group workspace with their name, kind, expression and version. Read this "+
 			"before asking a dataset anything. Take every name in a question from here. "+
 			"Fields, array elements and map values carry their own declarations. Use original field paths "+
-			"such as profile.spending.total, orders[1].amount or metrics['key'].amount; array indices start at 1.",
+			"such as profile.spending.total, orders[1].amount or metrics['key'].amount. Array indices start at 1. "+
+			"Published array fields support row expansion on engines starrocks and postgresql. "+
+			"Read element and its fields for their usage permissions. Without an element declaration, use expansion to count rows.",
 		func(ctx context.Context, in datasetDescribeIn) (any, error) {
 			rt, ok := tooling.RuntimeFrom(ctx)
 			if !ok {
@@ -373,8 +375,10 @@ func NewDatasetAskTool(datasets *DatasetService) tooling.Tool {
 			"dataset declares. Use @name for the latest data definition or @name#2 for version 2; "+
 			"qualify it as o.@name or o.@name#2 when there are multiple sources. Reference published measures "+
 			"directly (revenue or o.revenue in a join), without aggregating them again. "+
-			"If a legacy measure cannot bind in a JOIN, project it in a single-source CTE first. A column typed "+
-			"bitmap is a set: build it with bitmap_union, combine two with "+
+			"If a legacy measure cannot bind in a JOIN, project it in a single-source CTE first. "+
+			"Expand a published array field using CROSS JOIN UNNEST(o.items) AS i(item). "+
+			"Each UNNEST takes one array and keeps the element field permissions. Multiple expansions multiply rows. "+
+			"A column typed bitmap is a set: build it with bitmap_union, combine two with "+
 			"bitmap_and, bitmap_or, bitmap_andnot or bitmap_xor, size it with bitmap_count, "+
 			"ask about a member with bitmap_contains (or array_contains, for an array); a column typed "+
 			"map<key,value> is a lookup table: element_at(map, key) for the value under one key, "+
@@ -432,7 +436,7 @@ A question is a SELECT over a dataset, written as SQL:
 
     select region, total from "orders" where region = 'east' group by 1 order by total desc
 
-What that statement is not, and each of these is refused rather than guessed at:
+Use these rules when writing a statement:
 
 - from names a dataset, not a table: from "orders". A slug with a dash in it needs the quotes.
 - Reference a published measure directly by its name from dataset_describe, such as revenue.
@@ -465,6 +469,26 @@ What that statement is not, and each of these is refused rather than guessed at:
   before releasing only their own statistic. count(*) reads no field; direct count/count_distinct
   may count presence, while computed inputs require source filter. A CASE condition inside a
   statistic also requires filter. Declared measures are fixed, approved statistical expressions.
+- On StarRocks and PostgreSQL, use UNNEST on an array field found in dataset_describe. For example:
+
+      SELECT i.item.sku AS sku, count(*) AS lines
+      FROM orders AS o CROSS JOIN UNNEST(o.items) AS i(item)
+      GROUP BY 1
+
+  Use one declared array path per UNNEST, with a source alias and an element column name.
+  Read scalar elements as i.item and declared struct fields as i.item.sku. If element metadata
+  is absent, the rows still count but the element is opaque. NULL and empty arrays produce
+  zero rows. A NULL element still contributes one row.
+  Expansion stays within the parent dataset, so a standalone dataset can expand without domainId.
+  Two expansions over the same order with 2 items and 3 payments produce 6 rows.
+  count(*) counts those expanded rows. For order-level totals or separate item and payment totals,
+  calculate each at its intended grain before combining the results.
+  Element permissions carry through aliases and CTEs. SELECT, GROUP BY and ORDER BY require
+  show for element values. WHERE and ON require filter on expanded fields. HAVING checks both
+  show and filter on any remaining expanded field references. Counting uses the same rules as
+  ordinary fields. For example, count(i.item.sku) counts non-NULL values and
+  count(distinct i.item.sku) counts distinct non-NULL values. Sum, average, minimum, maximum
+  and percentile still check aggregate.
 - When a statement reads multiple distinct datasets, supply the selected domainId. Every dataset
   must be accessible and belong to that domain. You may read a standalone dataset multiple times in one statement.
 - * is the columns the dataset declares. A column that may not be shown makes * fail, which answers

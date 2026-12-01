@@ -59,6 +59,9 @@ func sourceOf(q *Query, star Projection, declared map[string]*domain.Dataset) (R
 	if err != nil {
 		return Relation{}, nil, err
 	}
+	if rel.Unnest != nil {
+		return rel, []string{rel.Element}, nil
+	}
 	if rel.Query != nil {
 		names, err := projectedNames(rel.Query, star)
 		if err != nil {
@@ -84,7 +87,7 @@ func relationNamed(q *Query, star Projection) (Relation, error) {
 	if star.From == "" {
 		if len(q.From) != 1 {
 			return Relation{}, &Error{Clause: "select", Position: star.At,
-				Message: "`*` is not one list here: this statement reads more than one dataset, so write " +
+				Message: "`*` is not one list here: this statement reads more than one source, so write " +
 					"`name.*` for the one meant"}
 		}
 		return q.From[0], nil

@@ -65,17 +65,17 @@ type Projection struct {
 	As string
 }
 
-// Relation is one dataset read, and how it was joined to the ones before it.
+// Relation is a dataset, derived query or lateral expansion and how it joins the preceding rows.
 //
 // It is a dataset and never a table. A physical coordinate is written down in exactly one place —
 // the dataset row — so a statement that named `schema.table` would be a second way to reach a
 // table, and the one the platform never granted is the one that would matter.
 type Relation struct {
-	// Dataset is the name of a dataset, and Query is a question standing where one would. Exactly
-	// one of them is set: a derived table is not a second kind of statement, it is the same one
-	// nested, which is why it needs no node of its own.
+	// Dataset, Query and Unnest are mutually exclusive. Element names the expansion's output column.
 	Dataset string
 	Query   *Query
+	Unnest  *Expr
+	Element string
 	// CTE is set when the name is one the statement gave a question. Query is still filled — it is
 	// the body, and every check on the way here reads it — but what the engine is handed is
 	// `from CTE`, so the body is written once and materialized at the engine's discretion.

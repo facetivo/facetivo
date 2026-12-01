@@ -167,6 +167,9 @@ func (s *DatasetService) declarations(ctx context.Context, actor *domain.User, g
 			return httpx.ValidationError(map[string]string{"sql": "This query has too many nested sources."})
 		}
 		for _, source := range q.From {
+			if source.Unnest != nil {
+				continue
+			}
 			if source.Query != nil {
 				if err := walk(source.Query, depth+1); err != nil {
 					return err

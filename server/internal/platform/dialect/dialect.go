@@ -66,9 +66,10 @@ type Dialect struct {
 	// some engines — and the difference between a statement that runs and one that does not is two
 	// characters. Names are validated as plain identifiers before they get here, so this is a wrap
 	// rather than an escape.
-	Quote func(name string) string
-	Field func(base, field string) (string, bool)
-	Index func(base, selector, kind string) (string, bool)
+	Quote  func(name string) string
+	Field  func(base, field string) (string, bool)
+	Index  func(base, selector, kind string) (string, bool)
+	Unnest func(array, alias, element string) string
 }
 
 // quoteDouble and quoteBacktick are the two ways an engine says "this is a name, not a word".
@@ -368,9 +369,10 @@ type Base struct {
 
 // Join connects a bare dataset or resolved derived query on the given condition.
 type Join struct {
-	// Exactly one of Base and Right is required; bare datasets need no query rendering or grouping.
-	Base  *Base
-	Right *Asked
+	// Exactly one of Base, Right and Unnest is required.
+	Base   *Base
+	Right  *Asked
+	Unnest string
 	// Alias is what the joined answer is called in the statement, and what the question used to say
 	// which side a column came from.
 	Alias string
@@ -416,15 +418,17 @@ func Render(asked Asked, written Dialect) (string, error) {
 		return "", err
 	}
 	for _, join := range asked.Joins {
-		if (join.Base == nil) == (join.Right == nil) {
-			return "", fmt.Errorf("JOIN requires exactly one of Base and Right")
-		}
 		var right string
-		if join.Base != nil {
+		switch {
+		case join.Unnest != "" && join.Base == nil && join.Right == nil:
+			right = join.Unnest
+		case join.Base != nil && join.Right == nil && join.Unnest == "":
 			right, err = baseOf(*join.Base, join.Alias, written)
-		} else {
+		case join.Right != nil && join.Base == nil && join.Unnest == "":
 			right, err = Render(*join.Right, written)
 			right = "(" + right + ") AS " + written.Quote(join.Alias)
+		default:
+			return "", fmt.Errorf("JOIN requires exactly one source")
 		}
 		if err != nil {
 			return "", err

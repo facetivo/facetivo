@@ -64,7 +64,11 @@ func TestDatasetToolsAreNotOfferedBeforeTheyAreRead(t *testing.T) {
 func TestDatasetQueryInstructionsReachTheAgent(t *testing.T) {
 	registry := testRegistry(t).For([]string{"dataset_describe", "dataset_ask"}, false)
 	instructions := strings.Join(registry.Instructions(), "\n")
-	for _, text := range []string{"dataDefinitions", "@name#2", "o.@name#2", "o.revenue", "single-source CTE"} {
+	for _, text := range []string{
+		"dataDefinitions", "@name#2", "o.@name#2", "o.revenue", "single-source CTE",
+		"CROSS JOIN UNNEST(o.items) AS i(item)", "2 items and 3 payments produce 6 rows",
+		"count(distinct i.item.sku)",
+	} {
 		if !strings.Contains(instructions, text) {
 			t.Errorf("dataset instructions are missing %q", text)
 		}
@@ -73,13 +77,15 @@ func TestDatasetQueryInstructionsReachTheAgent(t *testing.T) {
 	for _, tool := range registry.Catalogue() {
 		descriptions[tool.Name] = tool.Description
 	}
-	for _, text := range []string{"@name#2", "o.revenue", "single-source CTE"} {
+	for _, text := range []string{"@name#2", "o.revenue", "single-source CTE", "CROSS JOIN UNNEST(o.items) AS i(item)"} {
 		if !strings.Contains(descriptions["dataset_ask"], text) {
 			t.Errorf("dataset_ask description is missing %q", text)
 		}
 	}
-	if !strings.Contains(descriptions["dataset_describe"], "dataDefinitions") {
-		t.Error("dataset_describe description does not tell the agent where to discover data definitions")
+	for _, text := range []string{"dataDefinitions", "Published array fields support row expansion"} {
+		if !strings.Contains(descriptions["dataset_describe"], text) {
+			t.Errorf("dataset_describe description is missing %q", text)
+		}
 	}
 }
 

@@ -54,8 +54,17 @@ func (c *converter) question(q *Query) (*domain.Question, error) {
 		return nil, err
 	}
 	out.From = base
-	for _, one := range expanded.From[1:] {
-		source, err := c.source(one)
+	for i, one := range expanded.From[1:] {
+		var source domain.Source
+		if one.Unnest == nil {
+			source, err = c.source(one)
+		} else {
+			c.scope = expanded.From[:i+1]
+			var array domain.Expr
+			array, err = c.expr(*one.Unnest)
+			c.scope = expanded.From
+			source = domain.Source{Unnest: &array, Element: one.Element}
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -260,6 +269,9 @@ func (c *converter) declaredRoot(name string) bool {
 		return datasetDeclaresName(c.definitionDataset, name)
 	}
 	for _, one := range c.scope {
+		if one.Unnest != nil {
+			continue // The element is addressed through its expansion alias.
+		}
 		if one.Query != nil {
 			expanded, err := Expand(one.Query, c.declared)
 			if err != nil {

@@ -4,7 +4,7 @@ import "strings"
 
 // Question is a query tree, not SQL fragments or caller-granted permissions.
 // Compilation preserves field lineage and declarations independently of SQL aggregation.
-// FROM/JOIN accept bare datasets or derived queries with fully analyzed outputs.
+// Sources are datasets or analyzed derived queries. Cross joins can also expand an array field.
 // EXISTS, IN subqueries and unknown functions or expressions are rejected.
 type Question struct {
 	// Select is what the answer carries, in the order it carries it. Each entry is an expression
@@ -13,7 +13,7 @@ type Question struct {
 	// From is where the rows come from: a dataset, or another question read as a subquery.
 	From Source `json:"from" desc:"Where the rows come from: a dataset, or a question nested under query."`
 	// Joins preserve input order and multiplicity, without automatic grouping or deduplication.
-	Joins []Join `json:"joins,omitempty" desc:"Bare datasets or derived queries joined in order, without a count limit or automatic grouping."`
+	Joins []Join `json:"joins,omitempty" desc:"Datasets, derived queries or array expansions joined in order, without automatic grouping."`
 	// Where narrows rows. It may not contain an aggregate: what has not been aggregated yet cannot be
 	// compared as if it had been.
 	Where []Expr `json:"where,omitempty" desc:"Conditions on rows, combined with AND. It cannot hold an aggregate."`
@@ -46,7 +46,7 @@ type Select struct {
 	As string `json:"as,omitempty" desc:"The old spelling of key. Write key instead."`
 }
 
-// Source is a dataset, or a question whose answer stands in for one. At most one of the two is set.
+// Source is a dataset, a derived question, or a lateral array expansion on the right of a cross join.
 //
 // As is the name this source is written under, and the name an expression uses to say it means a
 // column of *this* source rather than of another. A single source needs none; a joined one must have
@@ -58,14 +58,16 @@ type Source struct {
 	// CTE is the name the statement gave this question, when it gave it one. The compiler writes the
 	// body into a `with` clause and reads it by this name, so the engine may materialize it once
 	// instead of running it at every place it is read.
-	CTE string `json:"cte,omitempty" desc:"The name a WITH clause gave this nested question; the engine reads it by this name."`
-	As  string `json:"as,omitempty" desc:"Local source alias; optional for one source, required with JOIN. Outer correlation is unsupported."`
+	CTE     string `json:"cte,omitempty" desc:"The name a WITH clause gave this nested question; the engine reads it by this name."`
+	Unnest  *Expr  `json:"unnest,omitempty" desc:"Array field to expand, bound to an earlier source. Only valid with a cross join."`
+	Element string `json:"element,omitempty" desc:"Output column name for the array element when unnest is set."`
+	As      string `json:"as,omitempty" desc:"Local source alias; optional for one source, required with JOIN. Outer correlation is unsupported."`
 }
 
 // Join is a second source read with this one, on a condition that answers whether a row here has
 // something to look up.
 type Join struct {
-	Source Source `json:"source" desc:"The bare dataset or derived query to join."`
+	Source Source `json:"source" desc:"The dataset, derived query or array expansion to join."`
 	// As is what the joined answer is called. It is required: an expression inside the joined answer
 	// says which source it means by this name, and a name the platform invented would be one a
 	// question could not have known to write.

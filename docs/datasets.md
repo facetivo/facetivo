@@ -148,6 +148,31 @@ These flags are declared because the type is the engine's opinion and the permit
 platform's. A numeric `status_code` may be a label, and a `varchar` date may be temporal.
 A temporal column implies filterable, dimension and aggregatable. The query chooses its grain.
 
+### Array expansion
+
+Readers can expand any published array field on StarRocks and PostgreSQL. Expansion exposes the
+number of elements per parent row. An array with no element declaration still contributes rows
+for counting, with its element value kept opaque.
+
+```sql
+SELECT i.item.sku AS sku, count(*) AS lines
+FROM orders AS o
+CROSS JOIN UNNEST(o.items) AS i(item)
+GROUP BY 1
+```
+
+Each `UNNEST` takes one declared array field and introduces an element column. Use `i.item` for a
+scalar element and `i.item.sku` for a declared struct field. NULL and empty arrays produce zero rows.
+A NULL element still takes one row. StarRocks and PostgreSQL support this Dataset SQL operation.
+Expansion stays within the parent dataset, including when the dataset is standalone. A join to
+another dataset still requires the same data domain and physical connection.
+
+Element permissions carry through aliases, subqueries and CTEs. `ON` and `HAVING` also check
+filter permission on expanded fields. Counts and collection sizes follow the ordinary field rules.
+`COUNT(*)` counts all rows after expansion.
+Each additional expansion multiplies rows. The query author chooses the aggregation grain and
+accounts for repeated parent values in sums and measures.
+
 ## Time stored in something that is not a time
 
 A column's type answers "is this a time" when it can. It cannot for the shapes that are common in

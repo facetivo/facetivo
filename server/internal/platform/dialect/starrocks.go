@@ -19,6 +19,9 @@ func starRocksDialect(name string) Dialect {
 		Call:  starRocksCall,
 	}
 	if name == "starrocks" {
+		written.Unnest = func(array, alias, element string) string {
+			return "LATERAL UNNEST(" + array + ") AS " + quoteBacktick(alias) + "(" + quoteBacktick(element) + ")"
+		}
 		written.Field = func(base, field string) (string, bool) {
 			return "(" + base + ")." + written.Quote(field), true
 		}

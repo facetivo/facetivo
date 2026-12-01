@@ -13,6 +13,10 @@ var postgres = Dialect{
 
 	Quote: quoteDouble,
 	Call:  pgCall,
+	Unnest: func(array, alias, element string) string {
+		// Selecting the function result keeps a composite element in one column.
+		return "LATERAL (SELECT unnest(" + array + ") AS " + quoteDouble(element) + ") AS " + quoteDouble(alias)
+	},
 	Field: func(base, field string) (string, bool) {
 		return "(" + base + ")." + quoteDouble(field), true
 	},

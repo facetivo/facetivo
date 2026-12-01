@@ -19,6 +19,7 @@ type reference struct {
 	statistic bool // Collection counts need aggregate permission; WHERE/ON use the original F/J.
 	condition bool // CASE conditions retain Filterable requirements across aliases.
 	selector  bool
+	expanded  bool
 }
 
 // Each analysis returns an independent result; SQL grouping stays separate from unreleased sources.
@@ -43,10 +44,11 @@ type expression struct {
 }
 
 type fieldOrigin struct {
-	dataset string
-	path    string
-	column  domain.DatasetColumn
-	deps    []reference
+	dataset  string
+	path     string
+	column   domain.DatasetColumn
+	deps     []reference
+	expanded bool
 }
 
 type name struct {
@@ -131,6 +133,18 @@ func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, sco
 		if kind != "" && kind != domain.JoinLeft && kind != domain.JoinInner && kind != domain.JoinCross {
 			return fail("joins", fmt.Sprintf("%q is not a kind of join", join.Kind))
 		}
+		if join.Source.Unnest != nil {
+			path := fmt.Sprintf("joins[%d].source.unnest", i)
+			if kind != domain.JoinCross || join.On.Kind != "" || join.On.Query != nil {
+				return fail(path, "an array expansion requires a cross join without a condition")
+			}
+			rendered, ok := r.unnest(join.Source, alias, path)
+			if !ok {
+				return out, fields
+			}
+			out.asked.Joins = append(out.asked.Joins, rendered)
+			continue
+		}
 		rightBase, right, names, bad := r.source(join.Source, alias, joined)
 		if len(bad) != 0 {
 			for path, message := range bad {
@@ -167,6 +181,9 @@ func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, sco
 			if message := statisticsIn(condition.refs); message != "" {
 				fields[path] = message
 				return fail("joins", path+": the condition could not be written")
+			}
+			if message := checkExpandedFilters(condition.refs); message != "" {
+				return fail(path, message)
 			}
 			rendered.On = condition.sql
 		}
@@ -269,6 +286,10 @@ func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, sco
 			continue
 		}
 		if message := checkReferences(value.refs, "show"); message != "" {
+			fields[path] = message
+			continue
+		}
+		if message := checkExpandedFilters(value.refs); message != "" {
 			fields[path] = message
 			continue
 		}
@@ -573,6 +594,9 @@ func (r *resolver) source(source domain.Source, alias string, joined bool) (dial
 	bad := func(message string) (dialect.Base, *dialect.Asked, map[string]name, map[string]string) {
 		return dialect.Base{}, nil, nil, map[string]string{"": message}
 	}
+	if source.Unnest != nil || source.Element != "" {
+		return bad("an array expansion is only valid on the right of a cross join")
+	}
 	if (source.Dataset == "") == (source.Query == nil) {
 		return bad("a source is a dataset or a question, not both or neither")
 	}
@@ -666,6 +690,39 @@ func (r *resolver) source(source domain.Source, alias string, joined bool) (dial
 	return baseOf(item), nil, names, nil
 }
 
+func (r *resolver) unnest(source domain.Source, alias, path string) (dialect.Join, bool) {
+	refuse := func(message string) (dialect.Join, bool) {
+		r.fields[path] = message
+		return dialect.Join{}, false
+	}
+	if source.Dataset != "" || source.Query != nil || source.CTE != "" || source.As != "" || !dialect.PlainName(source.Element) {
+		return refuse("an array expansion takes an array field and one element column name")
+	}
+	array, ok := r.analyze(*source.Unnest, path, false)
+	if !ok {
+		return dialect.Join{}, false
+	}
+	if array.field == nil || array.returns != datasource.TypeArray || array.aggregate {
+		return refuse("UNNEST requires a declared array field")
+	}
+	if r.dialect.Unnest == nil {
+		return refuse("this database does not support dataset array expansion")
+	}
+	parent := array.field
+	// Legacy arrays can contribute rows for counting, but their undeclared elements stay opaque.
+	element := domain.DatasetColumn{DataType: datasource.TypeOther}
+	if parent.column.Element != nil {
+		element = *parent.column.Element
+	}
+	origin := &fieldOrigin{dataset: parent.dataset, path: parent.path + "[]",
+		column: element, deps: parent.deps, expanded: true}
+	value := expression{sql: r.dialect.Quote(alias) + "." + r.dialect.Quote(source.Element),
+		returns: origin.column.DataType, refs: fieldReferences(origin), row: true, precedence: 100,
+		countable: true, moment: momentOf(origin.column), field: origin}
+	r.sources[alias] = map[string]name{source.Element: {value: value}}
+	return dialect.Join{Kind: domain.JoinCross, Unnest: r.dialect.Unnest(array.sql, alias, source.Element)}, true
+}
+
 // statisticsIn applies the aggregate rule to the statistics a condition contains, and to nothing
 // else in it: a plain comparison between two keys is the pair's business.
 func statisticsIn(refs []reference) string {
@@ -721,6 +778,17 @@ func checkReferences(refs []reference, use string) string {
 			}
 		default:
 			return "unknown field-use check"
+		}
+	}
+	return ""
+}
+
+func checkExpandedFilters(refs []reference) string {
+	for _, ref := range refs {
+		if ref.expanded {
+			if message := checkReferences([]reference{ref}, "filter"); message != "" {
+				return message
+			}
 		}
 	}
 	return ""
@@ -815,7 +883,7 @@ func fieldReferences(origin *fieldOrigin) []reference {
 	visit = func(column domain.DatasetColumn, path string) {
 		declared := column
 		declared.Name = path
-		out = append(out, reference{dataset: origin.dataset, column: declared})
+		out = append(out, reference{dataset: origin.dataset, column: declared, expanded: origin.expanded})
 		for _, field := range column.Fields {
 			visit(field, path+"."+field.Name)
 		}
@@ -848,7 +916,8 @@ func (r *resolver) analyzeAccess(e domain.Expr, path string, inside bool) (expre
 		return r.error(path, "this value has no declared field structure")
 	}
 	parent := base.field
-	origin := &fieldOrigin{dataset: parent.dataset, path: parent.path, deps: append([]reference(nil), parent.deps...)}
+	origin := &fieldOrigin{dataset: parent.dataset, path: parent.path,
+		deps: append([]reference(nil), parent.deps...), expanded: parent.expanded}
 	var sql string
 	if e.Kind == domain.ExprField {
 		if base.returns != datasource.TypeStruct {
