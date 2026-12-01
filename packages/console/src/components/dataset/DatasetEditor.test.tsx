@@ -122,7 +122,10 @@ describe('dataset editing permissions and saving', () => {
     expect(mocks.api.suggestDatasetColumns).not.toHaveBeenCalled()
   })
 
-  it('keeps the map key in the type and saves a nested numeric time with its displayed unit', async () => {
+  it.each([
+    { kind: 'epoch', unit: 's' },
+    { kind: 'layout', layout: '20060102' },
+  ])('saves the selected $kind encoding on a nested numeric time field', async (format) => {
     const user = userEvent.setup()
     const node = { ...column, name: '', dimension: false, filterable: false, aggregatable: false }
     const eventTime = { ...node, name: 'received_at' }
@@ -156,6 +159,7 @@ describe('dataset editing permissions and saving', () => {
     expect(table.getAllByRole('row', { hidden: true })).toEqual(rows)
     expect(table.queryByLabelText('datasets.displayName')).toBeNull()
     expect(properties.queryByRole('checkbox', { name: 'datasets.flagTemporal' })).toBeNull()
+    expect(properties.getByLabelText('datasets.timeEncoding')).toHaveValue('epoch')
     expect(properties.getByLabelText('datasets.timeEpochUnit')).toHaveValue('s')
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog', { name: 'received_at' })).toBeNull()
@@ -167,6 +171,11 @@ describe('dataset editing permissions and saving', () => {
     await user.click(within(table.getByText('received_at').closest('tr')!).getByRole('button', { name: 'datasets.openColumnProperties' }))
     const reopened = within(screen.getByRole('dialog', { name: 'received_at' }))
     expect(reopened.queryByLabelText('datasets.timeLayout')).toBeNull()
+    if (format.kind === 'layout') {
+      await user.selectOptions(reopened.getByLabelText('datasets.timeEncoding'), 'layout')
+      expect(reopened.queryByLabelText('datasets.timeEpochUnit')).toBeNull()
+      await user.type(reopened.getByLabelText('datasets.timeLayout'), format.layout!)
+    }
     await user.type(reopened.getByLabelText('datasets.displayName'), 'Received time')
     await user.type(reopened.getByLabelText('datasets.tags'), 'event, delivery')
     await user.click(reopened.getByRole('button', { name: 'common.close' }))
@@ -176,7 +185,7 @@ describe('dataset editing permissions and saving', () => {
         key: expect.objectContaining({ name: '', dataType: 'text' }),
         value: expect.objectContaining({ fields: [expect.objectContaining({
           name: 'received_at', temporal: true, labels: { en: 'Received time' }, tags: ['event', 'delivery'],
-          dimension: false, filterable: false, aggregatable: true, format: { kind: 'epoch', unit: 's' },
+          dimension: false, filterable: false, aggregatable: true, format,
         })] }),
       })],
     }))

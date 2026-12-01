@@ -6,7 +6,7 @@ import type { MessageKey } from '@console/i18n'
 import type { Locale } from '@console/i18n/locales'
 import type { DatasetColumn } from '@console/types'
 import { ContentLanguageTabs } from './ContentLanguageTabs'
-import { epochUnits, fieldPath, fieldType, timeFormat } from './fieldMetadata'
+import { epochUnits, fieldPath, fieldType, timeEncoding, timeFormat } from './fieldMetadata'
 import { ZonePicker } from './ZonePicker'
 import { nameProblem, timeProblem } from '../../lib/validation'
 import './column-table.css'
@@ -317,7 +317,7 @@ function ColumnFlags({ row, disabled, change, openProperties }: {
           }
           const temporal = !column.temporal
           const format = temporal && !impliedTime
-            ? timeFormat(column, column.dataType === 'number' ? 'epoch' : 'layout')
+            ? timeFormat(column, timeEncoding(column))
             : column.format
           change(!schema && temporal
             ? { temporal, format, filterable: true, dimension: true, aggregatable: true }
@@ -345,9 +345,7 @@ function ColumnProperties({ row, columns, disabled, contentLocale, defaultLocale
   const unknownShape = missingSchema(column)
   const container = column.dataType === 'struct' || column.dataType === 'array' || column.dataType === 'map'
   const impliedTime = isMomentType(column.dataType)
-  const timeKind = column.format?.kind === 'epoch' || column.format?.kind === 'layout'
-    ? column.format.kind
-    : column.dataType === 'number' ? 'epoch' : 'layout'
+  const timeKind = timeEncoding(column)
   const timeInput = column.temporal && !impliedTime && !container
   const timeIssue = timeProblem(column)
   const nameIssue = column.derived && column.name.trim()
@@ -411,6 +409,16 @@ function ColumnProperties({ row, columns, disabled, contentLocale, defaultLocale
 
       <ColumnTags tags={column.tags} disabled={disabled} id={`tags-${id}`}
         onChange={(tags) => change({ tags })} />
+
+      {timeInput ? (
+        <Field label={t('datasets.timeEncoding')} htmlFor={`time-kind-${id}`}>
+          <Select disabled={disabled} id={`time-kind-${id}`} value={timeKind}
+            onChange={(event) => change({ format: timeFormat(column, event.target.value === 'layout' ? 'layout' : 'epoch') })}>
+            <option value="layout">{t('datasets.timeKindLayout')}</option>
+            <option value="epoch">{t('datasets.timeKindEpoch')}</option>
+          </Select>
+        </Field>
+      ) : null}
 
       {timeInput && timeKind === 'epoch' ? (
         <Field label={t('datasets.timeEpochUnit')} htmlFor={`unit-${id}`}

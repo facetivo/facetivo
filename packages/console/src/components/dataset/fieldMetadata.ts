@@ -21,6 +21,12 @@ export function fieldPath(parent: string, name: string): string {
   return `${parent}[${JSON.stringify(name)}]`
 }
 
+export function timeEncoding(column: DatasetColumn): 'layout' | 'epoch' {
+  const kind = column.format?.kind
+  if (kind === 'layout' || kind === 'epoch') return kind
+  return column.dataType === 'number' ? 'epoch' : 'layout'
+}
+
 export function timeFormat(column: DatasetColumn, kind: 'layout' | 'epoch'): DatasetColumn['format'] {
   const { layout, unit, ...rest } = column.format ?? {}
   return kind === 'epoch'
