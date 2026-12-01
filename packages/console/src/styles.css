@@ -1922,6 +1922,21 @@ select:focus-visible {
   grid-template-rows: minmax(0, 1fr);
 }
 
+.modal:has(> .overlay-in-dialog),
+.drawer:has(> .overlay-in-dialog) {
+  position: relative;
+  /* Focusing a sliding drawer must not scroll its parent surface. */
+  overflow: clip;
+}
+
+.overlay-in-dialog {
+  position: absolute;
+}
+
+.overlay-in-dialog > .drawer {
+  width: min(23rem, 100%);
+}
+
 @keyframes overlay-fade-in {
   from {
     opacity: 0;

@@ -23,6 +23,7 @@ import Editor from '@monaco-editor/react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ColumnTable } from './ColumnTable'
+import { timeFormat } from './fieldMetadata'
 import { TableGrid } from './TableGrid'
 import { MeasureTable } from './MeasureTable'
 
@@ -54,9 +55,7 @@ const loadEditor = () => (editorReady ??= import('../../lib/monaco'))
  * read down a column at a glance. What does not fit in a row (the query, which can be pages long)
  * opens in a drawer instead of stretching the form around it.
  */
-// A time column says how it is stored: that is what every filter on it is written in. The dropdown
-// shows "layout" for a column that has not said yet, so it is written down when the column enters the
-// form — a chooser that displays a value it has not stored is showing something untrue.
+// Initialize time interpretation when it is missing without overwriting published formats.
 function withTimeKind<T extends DatasetColumn & { derived?: boolean }>(column: T): T {
   const node = {
     ...column,
@@ -68,7 +67,7 @@ function withTimeKind<T extends DatasetColumn & { derived?: boolean }>(column: T
   if (!node.temporal || node.format?.kind) return node
   // Native temporal types carry their encoding; only text and numeric times need a format.
   if (['date', 'time', 'datetime', 'instant'].includes(node.dataType)) return node
-  return { ...node, format: { ...node.format, kind: 'layout' } }
+  return { ...node, format: timeFormat(node, node.dataType === 'number' ? 'epoch' : 'layout') }
 }
 
 function columnForSave({ derived, ...column }: DatasetColumn & { derived?: boolean }): DatasetColumn {
@@ -191,7 +190,6 @@ export function DatasetEditor({
   const [saving, setSaving] = useState(false)
   const [reading, setReading] = useState(false)
   const [editorLoaded, setEditorLoaded] = useState(false)
-  const [expanded, setExpanded] = useState<number | null>(null)
   const [measureExpanded, setMeasureExpanded] = useState<number | null>(null)
   const [preview, setPreview] = useState<DatasetPreview | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
@@ -327,7 +325,6 @@ export function DatasetEditor({
     setGrants([])
     setGrantsTouched(false)
     setTab('source')
-    setExpanded(null)
     setMeasureExpanded(null)
     setFields({})
     setError('')
@@ -935,14 +932,12 @@ export function DatasetEditor({
               hint={kind === 'table' ? t('datasets.columnsFromFile') : undefined}
               columns={columns}
               disabled={formDisabled}
-              expanded={expanded}
               reading={reading}
               canReadSource={canReadSource}
               contentLocale={contentLocale}
               defaultLocale={defaultLocale}
               onChange={updateColumn}
               onContentLocale={setContentLocale}
-              onExpand={setExpanded}
               onRead={readColumns}
               onAdd={() =>
                 setColumns((current) => [

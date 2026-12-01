@@ -521,6 +521,7 @@ export function EmptyState({
 }
 
 const OverlayContext = createContext<string | undefined>(undefined)
+const DialogSurfaceContext = createContext<RefObject<HTMLElement | null> | null>(null)
 
 interface Layer {
   id: string
@@ -608,7 +609,7 @@ function onLayerFocus(event: FocusEvent) {
   ;(focusableElements(layer.dialog)[0] ?? layer.dialog).focus()
 }
 
-function useLayer({ open, rootRef, dialogRef, onClose, initialFocusRef, restoreFocusRef }: {
+export function useLayer({ open, rootRef, dialogRef, onClose, initialFocusRef, restoreFocusRef }: {
   open: boolean
   rootRef: RefObject<HTMLElement | null>
   dialogRef?: RefObject<HTMLElement | null>
@@ -703,11 +704,15 @@ interface OverlayProps {
 // styles.css); a dialog that needs more than `xl` is a different surface, not a bigger dialog.
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl'
 
+type DrawerProps = OverlayProps & { insideDialog?: boolean }
+
 function OverlaySurface({
   open, onClose, title, description, children, footer, wide, busy = false, closeDisabled = false,
-  onBeforeClose, initialFocusRef, size = 'md', side = false,
-}: OverlayProps & { size?: ModalSize; side?: boolean }) {
+  onBeforeClose, initialFocusRef, size = 'md', side = false, insideDialog = false,
+}: DrawerProps & { size?: ModalSize; side?: boolean }) {
   const { t } = useI18n()
+  const parentSurface = useContext(DialogSurfaceContext)
+  const host = insideDialog ? parentSurface?.current : null
   const rootRef = useRef<HTMLDivElement>(null)
   const dialogRef = useRef<HTMLElement>(null)
   const titleId = useId()
@@ -722,7 +727,7 @@ function OverlaySurface({
   if (!open) return null
   return createPortal(
     <OverlayContext.Provider value={layerId}>
-      <div ref={rootRef} className={cn('overlay', side && 'overlay-side')} role="presentation"
+      <div ref={rootRef} className={cn('overlay', side && 'overlay-side', host && 'overlay-in-dialog')} role="presentation"
         onKeyDown={(event) => {
           if (event.key !== 'Escape' || event.defaultPrevented) return
           event.preventDefault()
@@ -754,12 +759,14 @@ function OverlaySurface({
               <CloseIcon size={15} />
             </IconButton>
           </header>
-          <div className={`${prefix}-body`}>{children}</div>
+          <DialogSurfaceContext.Provider value={dialogRef}>
+            <div className={`${prefix}-body`}>{children}</div>
+          </DialogSurfaceContext.Provider>
           {footer ? <footer className={`${prefix}-footer`}>{footer}</footer> : null}
         </Surface>
       </div>
     </OverlayContext.Provider>,
-    document.body,
+    host ?? document.body,
   )
 }
 
@@ -767,7 +774,7 @@ export function Modal(props: OverlayProps & { size?: ModalSize }) {
   return <OverlaySurface {...props} />
 }
 
-export function Drawer(props: OverlayProps) {
+export function Drawer(props: DrawerProps) {
   return <OverlaySurface {...props} side />
 }
 

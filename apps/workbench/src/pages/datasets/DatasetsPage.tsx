@@ -14,6 +14,7 @@ import { nextPage } from '../../paging'
 import { PageHead, PanelResize, useContainerWidth, usePanelResize, usePaneOpen } from '../shell/Pane'
 import { useSpace } from '../../state/space'
 import { DatasetDomainPicker, matchesDatasetDomain } from '@console/components/dataset/DatasetDomainPicker'
+import { fieldPath, fieldType } from '@console/components/dataset/fieldMetadata'
 import { DatasetDefinitions } from './DatasetDefinitions'
 import './datasets-content.css'
 
@@ -225,6 +226,7 @@ function DatasetInspector({ dataset }: { dataset: WorkbenchDataset }) {
   const pane = selectedPane === 'definitions' && !dataset.canQuery ? 'columns' : selectedPane
   const [filter, setFilter] = useState('')
   const [expanded, setExpanded] = useState<string | null>(null)
+  const [field, setField] = useState<{ column: DatasetColumn; path: string } | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const fieldLabel = (one: DatasetColumn | DatasetMeasure) => localizedText(one.labels, dataset.defaultLocale, locale) || one.name
   const count = pane === 'columns' ? dataset.columnCount : dataset.measureCount
@@ -234,31 +236,71 @@ function DatasetInspector({ dataset }: { dataset: WorkbenchDataset }) {
       .some((value) => value.toLocaleLowerCase(locale).includes(term))
   const columns = dataset.columns.filter((one) => matches(one, one.dataType))
   const measures = dataset.measures.filter((one) => matches(one, one.expression))
+  const fieldRoot = columns.find((column) => column.name === expanded)
   const flags = (one: DatasetColumn) => [one.dimension ? t('datasets.dimension') : '', one.filterable ? t('datasets.filterable') : '', one.aggregatable ? t('datasets.aggregatable') : '', one.temporal ? t('datasets.temporal') : ''].filter(Boolean)
   const bound = (value: number | null | undefined) => value ? `${value} s` : t('datasets.defaultBound')
-  const shapeOf = (one: DatasetColumn, path = one.name): string => [
-    `${path || 'value'}: ${one.nativeType || one.dataType}`,
-    ...one.fields?.flatMap((field) => shapeOf(field, path ? `${path}.${field.name}` : field.name).split('\n')) ?? [],
-    ...one.element ? shapeOf(one.element, `${path}[]`).split('\n') : [],
-    ...one.key ? shapeOf(one.key, `${path}{key}`).split('\n') : [],
-    ...one.value ? shapeOf(one.value, `${path}{value}`).split('\n') : [],
-  ].join('\n')
+  function columnDetails(column: DatasetColumn, path: string, referenceLabel: 'datasets.sqlFieldName' | 'datasets.schemaPath') {
+    const label = localizedText(column.labels, dataset.defaultLocale, locale)
+    const description = localizedText(column.description, dataset.defaultLocale, locale)
+    const usage = flags(column)
+    const format = column.format
+    return <>
+      <dl>
+        <dt>{t(referenceLabel)}</dt><dd><code>{path}</code></dd>
+        {label && label !== column.name ? <><dt>{t('datasets.displayName')}</dt><dd>{label}</dd></> : null}
+        {column.nativeType && column.nativeType !== fieldType(column) ? <>
+          <dt>{t('datasets.nativeType')}</dt><dd><code>{column.nativeType}</code></dd>
+        </> : null}
+        {column.temporal && format?.kind === 'layout' && typeof format.layout === 'string' && format.layout ? <>
+          <dt>{t('datasets.timeLayout')}</dt><dd><code>{format.layout}</code></dd>
+        </> : null}
+        {column.temporal && format?.kind === 'epoch' && typeof format.unit === 'string' && format.unit ? <>
+          <dt>{t('datasets.timeEpochUnit')}</dt><dd>{format.unit}</dd>
+        </> : null}
+        {column.dataType === 'datetime' && typeof format?.tz === 'string' && format.tz ? <>
+          <dt>{t('datasets.timeZone')}</dt><dd>{format.tz}</dd>
+        </> : null}
+      </dl>
+      {description ? <p>{description}</p> : null}
+      {usage.length ? <p>{usage.join(' · ')}</p> : null}
+      {column.allowMapKeys ? <p>{t('datasets.allowMapKeysLabel')}</p> : null}
+      {column.expression ? <pre>{column.expression}</pre> : null}
+      {column.tags?.length ? <p className="wb-dataset-tags">{column.tags.join(' · ')}</p> : null}
+    </>
+  }
+
+  function fieldTree(column: DatasetColumn, path: string) {
+    const children = (column.fields ?? []).map((child) => ({ column: child, name: child.name, path: fieldPath(path, child.name) }))
+    if (column.element) children.push({ column: column.element, name: t('datasets.schemaElement'), path: `${path}[]` })
+    if (column.value) children.push({ column: column.value, name: t('datasets.schemaValue'), path: `${path}{value}` })
+    if (!children.length) return null
+    return <ul className="wb-dataset-nested-fields">
+      {children.map((child) => {
+        const branch = fieldTree(child.column, child.path)
+        return <li key={child.path}>
+          {branch ? <details><summary title={child.name} onClick={() => setField({ column: child.column, path: child.path })}>
+            {child.name}
+          </summary>{branch}</details> : <button type="button" aria-pressed={field?.path === child.path} title={child.name}
+            onClick={() => setField({ column: child.column, path: child.path })}>{child.name}</button>}
+        </li>
+      })}
+    </ul>
+  }
+
   const detailOf = (one: DatasetColumn | DatasetMeasure, label: string) => <div className="wb-dataset-field-detail">
-    {label !== one.name ? <p><strong>{label}</strong></p> : null}
-    <dl><dt>{t(isColumn(one) ? 'datasets.columnName' : 'datasets.measureName')}</dt><dd><code>{one.name}</code></dd></dl>
-    {localizedText(one.description, dataset.defaultLocale, locale) ? <p>{localizedText(one.description, dataset.defaultLocale, locale)}</p> : null}
-    {isColumn(one) && flags(one).length ? <p>{flags(one).join(' · ')}</p> : null}
-    {one.expression ? <pre>{one.expression}</pre> : null}
-    {'nativeType' in one && one.nativeType ? <dl><dt>{t('datasets.columnType')}</dt><dd>{one.nativeType}</dd></dl> : null}
-    {'format' in one && Object.keys(one.format).length ? <pre>{JSON.stringify(one.format, null, 2)}</pre> : null}
-    {isColumn(one) && (one.fields?.length || one.element || one.key || one.value) ? <pre>{shapeOf(one)}</pre> : null}
-    {one.tags?.length ? <p className="wb-dataset-tags">{one.tags.join(' · ')}</p> : null}
+    {isColumn(one) ? columnDetails(one, fieldPath('', one.name), 'datasets.sqlFieldName') : <>
+      {label !== one.name ? <p><strong>{label}</strong></p> : null}
+      <dl><dt>{t('datasets.measureName')}</dt><dd><code>{one.name}</code></dd></dl>
+      {localizedText(one.description, dataset.defaultLocale, locale) ? <p>{localizedText(one.description, dataset.defaultLocale, locale)}</p> : null}
+      {one.expression ? <pre>{one.expression}</pre> : null}
+      {one.tags?.length ? <p className="wb-dataset-tags">{one.tags.join(' · ')}</p> : null}
+    </>}
   </div>
 
   return <>
     <div className="wb-dataset-identity"><code>{dataset.slug}</code><CopyValue value={dataset.slug} label={t('datasets.content.copyReference')} />
       <span>{domainName}</span></div>
-    <Tabs value={pane} onChange={(next) => { setPane(next); setFilter(''); setExpanded(null) }} label={t('datasets.tabs')} items={[
+    <Tabs value={pane} onChange={(next) => { setPane(next); setFilter(''); setExpanded(null); setField(null) }} label={t('datasets.tabs')} items={[
       { value: 'columns', label: `${t('datasets.tabColumns')} ${dataset.columnCount}` },
       { value: 'measures', label: `${t('datasets.tabMeasures')} ${dataset.measureCount}` },
       ...(dataset.canQuery ? [{ value: 'definitions' as const, label: t('datasets.dataDefinitions') }] : []),
@@ -283,14 +325,19 @@ function DatasetInspector({ dataset }: { dataset: WorkbenchDataset }) {
           return <Fragment key={one.name}>
             <tr data-expanded={expanded === one.name || undefined}>
               <td><button className="wb-dataset-field-name" type="button" aria-expanded={expanded === one.name}
-                onClick={() => setExpanded(expanded === one.name ? null : one.name)}><ChevronDownIcon size={11} /><span title={label}>{label}</span></button></td>
-              <td><code title={isColumn(one) ? one.nativeType || one.dataType : one.expression}>{isColumn(one) ? one.dataType : one.expression}</code></td>
+                onClick={() => { setExpanded(expanded === one.name ? null : one.name); setField(null) }}><ChevronDownIcon size={11} /><span title={label}>{label}</span></button></td>
+              <td><code title={isColumn(one) ? fieldType(one) : one.expression}>{isColumn(one) ? fieldType(one) : one.expression}</code></td>
               <td><CopyValue value={one.name} label={t('datasets.content.copyField', { name: one.name })} /></td>
             </tr>
-            {expanded === one.name ? <tr><td colSpan={3}>{detailOf(one, label)}</td></tr> : null}
+            {pane === 'measures' && expanded === one.name ? <tr><td colSpan={3}>{detailOf(one, label)}</td></tr> : null}
           </Fragment>
         })}</tbody>
       </table> : <div className="wb-dataset-notice"><p>{t(filter ? 'common.nothingMatches' : pane === 'columns' ? 'datasets.content.noColumns' : 'datasets.content.noMeasures')}</p></div>}
     </div>
+    {pane === 'columns' && fieldRoot ? <section className="wb-dataset-column-properties" aria-label={t('datasets.columnProperties')}>
+      {fieldTree(fieldRoot, fieldPath('', fieldRoot.name))}
+      {field ? <div className="wb-dataset-field-detail">{columnDetails(field.column, field.path, 'datasets.schemaPath')}</div>
+        : detailOf(fieldRoot, fieldLabel(fieldRoot))}
+    </section> : null}
   </>
 }

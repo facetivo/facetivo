@@ -90,9 +90,11 @@ describe('dataset editing permissions and saving', () => {
     await user.click(screen.getByRole('tab', { name: /datasets.tabColumns/ }))
     expect(screen.getByRole('button', { name: 'datasets.addCalculated' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'datasets.remove' })).toBeDisabled()
-    for (const input of screen.getAllByRole('checkbox')) expect(input).toBeDisabled()
-    await user.click(screen.getByRole('button', { name: 'datasets.columnProperties' }))
-    expect(screen.getByLabelText('datasets.displayName')).toBeDisabled()
+    for (const input of within(screen.getByRole('table')).getAllByRole('checkbox')) expect(input).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'datasets.openColumnProperties' }))
+    const drawer = within(screen.getByRole('dialog', { name: 'amount' }))
+    expect(drawer.getByLabelText('datasets.displayName')).toBeDisabled()
+    await user.click(drawer.getByRole('button', { name: 'common.close' }))
     await user.click(screen.getByRole('tab', { name: /datasets.tabMeasures/ }))
     expect(screen.getByDisplayValue('revenue')).toBeDisabled()
     expect(screen.getByDisplayValue('SUM(amount)')).toBeDisabled()
@@ -118,6 +120,66 @@ describe('dataset editing permissions and saving', () => {
     expect(screen.getByRole('button', { name: 'datasets.readColumns' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'datasets.readColumns' }))
     expect(mocks.api.suggestDatasetColumns).not.toHaveBeenCalled()
+  })
+
+  it('keeps the map key in the type and saves a nested numeric time with its displayed unit', async () => {
+    const user = userEvent.setup()
+    const node = { ...column, name: '', dimension: false, filterable: false, aggregatable: false }
+    const eventTime = { ...node, name: 'received_at' }
+    const payload = { ...node, name: 'events', dataType: 'map',
+      key: { ...node, dataType: 'text', nativeType: 'varchar' },
+      value: { ...node, dataType: 'struct', fields: [eventTime] },
+    }
+    const fixture = { ...dataset, kind: 'virtual' as const, dataSourceId: 'warehouse',
+      statement: 'SELECT events FROM source_events', columns: [payload] }
+    mocks.api.dataset.mockResolvedValue({ dataset: fixture })
+    mount({ dataset: fixture })
+    await user.click(await screen.findByRole('tab', { name: /datasets.tabColumns/ }))
+    expect(screen.getByText('map<text, struct>')).toBeVisible()
+    expect(screen.queryByText('datasets.schemaKey')).toBeNull()
+    const table = within(screen.getByRole('table'))
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(table.queryByText('received_at')).toBeNull()
+    const branch = table.getByRole('button', { name: 'datasets.toggleFieldChildren' })
+    await user.click(branch)
+    expect(branch).toHaveAttribute('aria-expanded', 'true')
+    await user.click(table.getAllByRole('button', { name: 'datasets.toggleFieldChildren' })[1])
+    const rows = table.getAllByRole('row')
+    const timeRow = within(table.getByText('received_at').closest('tr')!)
+    await user.click(timeRow.getByRole('checkbox', { name: 'datasets.flagTemporal' }))
+    await user.click(timeRow.getByRole('checkbox', { name: 'datasets.flagAggregatable' }))
+    expect(screen.queryByRole('dialog', { name: 'received_at' })).toBeNull()
+    const trigger = timeRow.getByRole('button', { name: 'datasets.openColumnProperties' })
+    const editor = screen.getByRole('dialog', { name: fixture.name })
+    await user.click(trigger)
+    const properties = within(within(editor).getByRole('dialog', { name: 'received_at' }))
+    expect(table.getAllByRole('row', { hidden: true })).toEqual(rows)
+    expect(table.queryByLabelText('datasets.displayName')).toBeNull()
+    expect(properties.queryByRole('checkbox', { name: 'datasets.flagTemporal' })).toBeNull()
+    expect(properties.getByLabelText('datasets.timeEpochUnit')).toHaveValue('s')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog', { name: 'received_at' })).toBeNull()
+    expect(trigger).toHaveFocus()
+    await user.click(branch)
+    expect(branch).toHaveAttribute('aria-expanded', 'false')
+    expect(table.queryByText('received_at')).toBeNull()
+    await user.click(branch)
+    await user.click(within(table.getByText('received_at').closest('tr')!).getByRole('button', { name: 'datasets.openColumnProperties' }))
+    const reopened = within(screen.getByRole('dialog', { name: 'received_at' }))
+    expect(reopened.queryByLabelText('datasets.timeLayout')).toBeNull()
+    await user.type(reopened.getByLabelText('datasets.displayName'), 'Received time')
+    await user.type(reopened.getByLabelText('datasets.tags'), 'event, delivery')
+    await user.click(reopened.getByRole('button', { name: 'common.close' }))
+    await user.click(screen.getByRole('button', { name: 'common.saveChanges' }))
+    expect(mocks.api.updateDataset).toHaveBeenCalledWith(fixture.id, expect.objectContaining({
+      columns: [expect.objectContaining({
+        key: expect.objectContaining({ name: '', dataType: 'text' }),
+        value: expect.objectContaining({ fields: [expect.objectContaining({
+          name: 'received_at', temporal: true, labels: { en: 'Received time' }, tags: ['event', 'delivery'],
+          dimension: false, filterable: false, aggregatable: true, format: { kind: 'epoch', unit: 's' },
+        })] }),
+      })],
+    }))
   })
 
   it('management detail cache refreshes do not overwrite content being edited', async () => {

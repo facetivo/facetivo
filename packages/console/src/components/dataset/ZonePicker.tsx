@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Input } from '@console/components/ui'
+import { Input, useLayer } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { loadZones, matchZones } from '@console/lib/zones'
 import type { ZoneChoice } from '@console/lib/zones'
@@ -37,6 +37,7 @@ export function ZonePicker({
   const boxRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const activeRef = useRef<HTMLButtonElement>(null)
+  useLayer({ open: open && catalogue.length > 0, rootRef: panelRef, onClose: () => setOpen(false) })
 
   // One request for the whole session, shared by every picker on the page.
   useEffect(() => {
@@ -63,6 +64,7 @@ export function ZonePicker({
 
   useEffect(() => {
     if (!open) return
+    const dialog = boxRef.current?.closest('[role="dialog"]')
     const place = () => {
       const field = boxRef.current?.querySelector('input') ?? boxRef.current
       const rect = field?.getBoundingClientRect()
@@ -83,10 +85,12 @@ export function ZonePicker({
     }
     window.addEventListener('scroll', place, true)
     window.addEventListener('resize', place)
+    dialog?.addEventListener('animationend', place)
     document.addEventListener('mousedown', onPointerDown)
     return () => {
       window.removeEventListener('scroll', place, true)
       window.removeEventListener('resize', place)
+      dialog?.removeEventListener('animationend', place)
       document.removeEventListener('mousedown', onPointerDown)
     }
   }, [open])
@@ -107,6 +111,7 @@ export function ZonePicker({
       if (!open) return
       // The field sits in a dialog, and closing the list must not close the dialog with it.
       event.stopPropagation()
+      event.preventDefault()
       setOpen(false)
       return
     }

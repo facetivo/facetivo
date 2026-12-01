@@ -148,6 +148,27 @@ it('filters declared fields locally and expands their meaning without issuing da
   expect(api.dataset).toHaveBeenCalledTimes(1)
 })
 
+it('shows nested field identity and time metadata without a schema or format dump', async () => {
+  const value = { ...column('received_at'), labels: { en: 'Received time' }, temporal: true,
+    format: { kind: 'epoch', unit: 'ms' } }
+  const payload = { ...column('events'), dataType: 'map', nativeType: 'MAP<VARCHAR, STRUCT<received_at BIGINT>>',
+    key: { ...column(''), dataType: 'text' },
+    value: { ...column(''), dataType: 'struct', fields: [value] },
+  }
+  vi.mocked(api.dataset).mockResolvedValue({ dataset: { ...dataset, columns: [payload], columnCount: 1 } })
+  mount('/s/team/datasets/orders')
+  const inspector = await screen.findByRole('region', { name: 'Dataset' })
+  fireEvent.click(await within(inspector).findByRole('button', { name: 'events' }))
+  expect(within(inspector).getByText('map<text, struct>')).toBeVisible()
+  fireEvent.click(within(inspector).getByText('Value', { selector: 'summary' }))
+  fireEvent.click(within(inspector).getByRole('button', { name: 'received_at' }))
+  expect(within(inspector).getByText('events{value}.received_at')).toBeVisible()
+  expect(within(inspector).getByText('Received time')).toBeVisible()
+  expect(within(inspector).getByText('Timestamp unit')).toBeVisible()
+  expect(within(inspector).getByText('ms')).toBeVisible()
+  expect(inspector.querySelector('pre')).toBeNull()
+})
+
 it('finds a measure by its displayed label', async () => {
   vi.mocked(api.dataset).mockResolvedValue({ dataset: {
     ...dataset, measures: [{ ...dataset.measures[0], labels: { en: 'Gross sales' } }],
