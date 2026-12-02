@@ -7,7 +7,7 @@ import { useSpaceOrNull } from '../../state/space'
 import { useI18n } from '@console/i18n'
 import { Modal } from '@console/components/ui'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
-import type { DatasetAnswer, PanelCompareAnswer, QueryFilter } from '@console/types'
+import type { DatasetAnswer, PanelCompareAnswer, PanelFilter, QueryFilter } from '@console/types'
 import { change, figure, formatFor, label, pointsText } from '../model/format'
 import { Number as NumberView } from './Number'
 import { Cell, ChangeText, KIND_TEXT, scaleVars, Table, TOTALS_TEXT } from './Table'
@@ -38,11 +38,13 @@ export interface ChartChrome {
   canRefresh: boolean
   refresh: () => void
   toggleSql: () => void
+  exportPicture?: (download: boolean) => void
 }
 
 export default function ChartCard({
   panel,
   filters,
+  fixedFilters,
   onPick,
   bare = false,
   captionless = false,
@@ -59,6 +61,8 @@ export default function ChartCard({
    * checked against the declarations like every other one.
    */
   filters?: QueryFilter[]
+  /** Structured conditions saved on the panel itself. */
+  fixedFilters?: PanelFilter[]
   /** What clicking a point means. A reply has no use for it; a dashboard wires it to a filter. */
   onPick?: (label: string) => void
   /**
@@ -103,7 +107,10 @@ export default function ChartCard({
     }
   }, [menu])
 
-  const copyPicture = async (download: boolean) => {
+  const translate = useRef(t)
+  translate.current = t
+  const copyPicture = useCallback(async (download: boolean) => {
+    const t = translate.current
     setMenu(null)
     const figure = figureRef.current
     if (!figure) return
@@ -182,7 +189,7 @@ export default function ChartCard({
       setNote(t('workbench.chartCopyFailed'))
     }
     window.setTimeout(() => setNote(''), 2200)
-  }
+  }, [])
 
   // The panel's own title, in the reader's language: a fence written once reads the same everywhere,
   // one written per language says what this reader calls it.
@@ -198,7 +205,7 @@ export default function ChartCard({
       JSON.stringify({
         panel: panel.sql
           ? { sql: panel.sql, domainId: panel.domainId || undefined }
-          : { dataset: panel.dataset, question: panel.question, timezone: panel.timezone, domainId: panel.domainId || undefined },
+          : { dataset: panel.dataset, question: panel.question, timezone: panel.timezone, filters: fixedFilters },
         // A statement carries its own narrowing; a dashboard's filters fold into a question, not
         // into the statement. A comparison is the exception: its period is a condition.
         filters: panel.sql && !compareActive(panel.viz.compare) ? [] : filters ?? [],
@@ -206,7 +213,7 @@ export default function ChartCard({
         // asked, and the only thing on `viz` that is.
         compare: compareActive(panel.viz.compare) ? compareRequest(panel) : null,
       }),
-    [panel, filters],
+    [panel, filters, fixedFilters],
   )
   // An answer that was put away, when the fence named one. This is the whole point of storing it: the
   // card draws bytes instead of asking the dataset, so a reply that is scrolled past a hundred times
@@ -231,7 +238,7 @@ export default function ChartCard({
     queryFn: async (): Promise<{ answer: DatasetAnswer; compare: PanelCompareAnswer | null }> => {
       const narrowed = filters && filters.length > 0 ? filters : undefined
       const domainId = panel.domainId || undefined
-      const datasetPanel = { dataset: panel.dataset, question: panel.question, timezone: panel.timezone, domainId }
+      const datasetPanel = { dataset: panel.dataset, question: panel.question, timezone: panel.timezone, filters: fixedFilters }
       const plain = async () =>
         validateAnswer(
           panel.sql
@@ -316,7 +323,7 @@ export default function ChartCard({
   // Reported upwards rather than drawn here: the card's header is somebody else's row.
   const chrome = useMemo<ChartChrome | null>(
     () =>
-      drawn || askLive
+      drawn || askLive || panel.viz.kind === 'text'
         ? {
             rowCount: drawn?.rowCount ?? 0,
             elapsedMs: askLive ? drawn?.elapsedMs : undefined,
@@ -326,9 +333,10 @@ export default function ChartCard({
             canRefresh: askLive,
             refresh,
             toggleSql,
+            exportPicture: drawn || panel.viz.kind === 'text' ? copyPicture : undefined,
           }
         : null,
-    [drawn, chromeRefreshing, sqlOpen, askLive, refresh, toggleSql, panel.sql],
+    [drawn, chromeRefreshing, sqlOpen, askLive, refresh, toggleSql, panel.sql, panel.viz.kind, copyPicture],
   )
   // The callback is read at report time: a header that re-renders must not re-report.
   const report = useRef(onChrome)

@@ -11,9 +11,7 @@ export interface DashboardDraft {
 
 export interface PanelDraft {
   form: PanelForm
-  link: string
   baseVersion?: number
-  source?: { mode: 'choose' | 'dataset' | 'sql'; sql: string; dataset: string; domainId?: string }
 }
 
 const planned = new Map<string, DashboardDraft>()
@@ -93,18 +91,9 @@ export const dashboardDrafts = {
     const value = read(key)
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
     const draft = value as Record<string, unknown>
-    if (!isPanelForm(draft.form) || typeof draft.link !== 'string') return null
-    let source: PanelDraft['source']
-    if (draft.source !== undefined) {
-      if (typeof draft.source !== 'object' || draft.source === null || Array.isArray(draft.source)) return null
-      const raw = draft.source as Record<string, unknown>
-      if ((raw.mode !== 'choose' && raw.mode !== 'dataset' && raw.mode !== 'sql') || typeof raw.sql !== 'string' || typeof raw.dataset !== 'string') return null
-      source = { mode: raw.mode, sql: raw.sql, dataset: raw.dataset,
-        ...(typeof raw.domainId === 'string' ? { domainId: raw.domainId } : {}) }
-    }
+    if (!isPanelForm(draft.form)) return null
     if (draft.baseVersion !== undefined && (typeof draft.baseVersion !== 'number' || !Number.isInteger(draft.baseVersion) || draft.baseVersion < 1)) return null
-    const loaded = { form: draft.form, link: draft.link,
-      ...(typeof draft.baseVersion === 'number' ? { baseVersion: draft.baseVersion } : {}), ...(source ? { source } : {}) }
+    const loaded = { form: draft.form, ...(typeof draft.baseVersion === 'number' ? { baseVersion: draft.baseVersion } : {}) }
     panels.set(key, loaded)
     return loaded
   },

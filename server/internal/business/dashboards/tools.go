@@ -36,21 +36,22 @@ type dashboardReadIn struct {
 // dashboardPanel is one answer on the page, as a reader needs to know it: what it asks, of which
 // dataset, and how it is drawn. The question is passed through as it is stored.
 type dashboardPanel struct {
-	ID       string          `json:"panelId"`
-	Title    string          `json:"title,omitempty"`
-	Dataset  string          `json:"dataset,omitempty"`
-	SQL      string          `json:"sql,omitempty"`
-	DomainID string          `json:"domainId,omitempty"`
-	Question json.RawMessage `json:"question,omitempty"`
-	Viz      json.RawMessage `json:"viz,omitempty"`
+	ID       string                        `json:"panelId"`
+	Title    string                        `json:"title,omitempty"`
+	Dataset  string                        `json:"dataset,omitempty"`
+	Section  string                        `json:"section,omitempty"`
+	Question json.RawMessage               `json:"question,omitempty"`
+	Filters  []domain.DashboardPanelFilter `json:"filters,omitempty"`
+	Viz      json.RawMessage               `json:"viz,omitempty"`
 }
 
 // dashboardReadOut is the dashboard itself.
 type dashboardReadOut struct {
-	DashboardID string           `json:"dashboardId"`
-	Name        string           `json:"name"`
-	Description string           `json:"description,omitempty"`
-	Panels      []dashboardPanel `json:"panels"`
+	DashboardID string                    `json:"dashboardId"`
+	Name        string                    `json:"name"`
+	Description string                    `json:"description,omitempty"`
+	Panels      []dashboardPanel          `json:"panels"`
+	Sections    []domain.DashboardSection `json:"sections,omitempty"`
 }
 
 // dashboardCreateIn is a name and, optionally, what it is for. The body is empty: a dashboard is
@@ -123,16 +124,21 @@ func NewDashboardReadTool(service *Service) tooling.Tool {
 				DashboardID: item.ID,
 				Name:        item.Name,
 				Description: item.Description,
+				Sections:    item.Body.Sections,
 				Panels:      make([]dashboardPanel, 0, len(item.Body.Panels)),
 			}
 			for _, one := range item.Body.Panels {
+				dataset := ""
+				if !isTextPanel(&one) {
+					dataset = item.Body.DatasetOf(one)
+				}
 				out.Panels = append(out.Panels, dashboardPanel{
 					ID:       one.ID,
 					Title:    titleOf(one.Title),
-					Dataset:  one.Dataset,
-					SQL:      one.SQL,
-					DomainID: one.DomainID,
+					Dataset:  dataset,
+					Section:  one.Section,
 					Question: one.Question,
+					Filters:  one.Filters,
 					Viz:      one.Viz,
 				})
 			}
@@ -200,7 +206,7 @@ func folderOf(id string) *string {
 
 const dashboardInstructions = `## Dashboards
 
-A dashboard is a page of answers, arranged to be read together — not a dataset and not a question. A panel on it names a dataset and asks a question of it; several panels may read the same dataset.
+A dashboard is a page of answers, arranged to be read together — not a dataset and not a question. A data panel asks a structured question of one published dataset. Panels in a group inherit the group dataset and filters. Fixed conditions apply to their own panel. Multi-dataset queries belong in Dataset SQL.
 
 Use ` + "`dashboard_list`" + ` to see what exists and ` + "`dashboard_read`" + ` before saying what one shows: a dashboard's panels are not in the list, since forty dashboards carrying every panel is a list nobody reads.
 

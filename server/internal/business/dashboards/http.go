@@ -18,14 +18,12 @@ type Handler struct {
 
 func NewHandler(service *Service) *Handler { return &Handler{service: service} }
 
-// panelAskBody is one panel and what narrows it: the board's values by filter id, and the filters
-// themselves so a condition can be written the way its column is declared.
+// panelAskBody runs one published dataset with resolved filter values.
 type panelAskBody struct {
-	Panel domain.DashboardPanel `json:"panel"`
+	Panel structuredPanelQuery `json:"panel"`
 	// GroupID identifies the workspace whose dataset grants apply.
 	GroupID string `json:"groupId"`
-	// Conditions are what narrows the panel, already resolved: a board's filter value and a condition
-	// the panel carries are the same thing by the time they reach here.
+	// Conditions are the current group filter values. Panel.Filters holds the panel's fixed conditions.
 	Conditions []panelCondition `json:"conditions,omitempty"`
 }
 

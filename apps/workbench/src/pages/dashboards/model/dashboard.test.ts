@@ -1,18 +1,18 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { DashboardBody, DashboardFilter, DashboardPanel } from '@console/types'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
-import { buildQuestion, DISTINCT_COUNT, emptyForm, figure, isDashboardBody, panelFilters, parseDashboardBody, readPanelForm } from './dashboard'
+import { buildQuestion, datasetOf, DISTINCT_COUNT, emptyForm, figure, isDashboardBody, groupConditions, parseDashboardBody, readPanelForm } from './dashboard'
 
 const panel: DashboardPanel = { id: 'one', x: 0, y: 0, w: 6, h: 7, dataset: 'orders',
   question: { select: [{ key: 'amount', expr: { kind: 'column', name: 'amount' } }] }, viz: { kind: 'number' } }
-const body: DashboardBody = { grid: { columns: 12, rowHeight: 32, gap: 12 }, panels: [panel], filterRows: [{ filters: [] }], links: [] }
+const body: DashboardBody = { grid: { columns: 12, rowHeight: 32, gap: 12 }, panels: [panel] }
 
 beforeEach(() => { dashboardDrafts.setReader(''); sessionStorage.clear(); dashboardDrafts.clear('', 'test'); dashboardDrafts.clear('group', 'test') })
 
 describe('dashboard external input validation', () => {
-  it('accepts the complete internal shape and fills optional grid, filters and links', () => {
+  it('accepts the complete internal shape and fills the default grid', () => {
     expect(isDashboardBody(body)).toBe(true)
-    expect(parseDashboardBody({ panels: [] })).toMatchObject({ grid: { columns: 12 }, links: [], filterRows: [{ filters: [] }] })
+    expect(parseDashboardBody({ panels: [] })).toMatchObject({ grid: { columns: 12 } })
   })
 
   it.each([
@@ -31,30 +31,27 @@ describe('dashboard external input validation', () => {
     expect(() => parseDashboardBody(bad)).toThrow()
   })
 
-  it('normalizes server viz.type and null names on unnamed filters', () => {
-    const external = { panels: [{ ...panel, viz: { type: 'table' } }], filters: [{ id: 'abcd', slot: { field: 'amount' }, kind: 'number', name: null }] }
-    const loaded = parseDashboardBody(external)
-    expect(loaded.panels[0].viz.kind).toBe('table')
-    expect(loaded.filterRows?.[0].filters[0].name).toBeUndefined()
-  })
-
-  it('validates numeric filter operators and link endpoints', () => {
+  it('resolves grouped panels from their group and validates group filter operators', () => {
     const filter: DashboardFilter = { id: 'abcd', kind: 'number', slot: { field: 'amount' }, op: 'gte' }
-    expect(isDashboardBody({ ...body, filters: [filter] })).toBe(true)
-    expect(isDashboardBody({ ...body, filters: [{ ...filter, op: 'contains' }] })).toBe(false)
+    const group = { id: 'group', title: 'Sales', dataset: 'orders', filters: [filter] }
+    const grouped = { ...panel, dataset: undefined, section: group.id }
+    const source = { ...body, panels: [grouped], sections: [group] }
+    expect(isDashboardBody(source)).toBe(true)
+    expect(datasetOf(grouped, [group])).toBe('orders')
+    expect(isDashboardBody({ ...source, panels: [{ ...grouped, dataset: 'another' }] })).toBe(false)
+    expect(isDashboardBody({ ...source, sections: [{ ...group, filters: [{ ...filter, op: 'contains' }] }] })).toBe(false)
   })
 })
 
 describe('filter and chart editing semantics', () => {
-  it('numeric and text operators do not silently become in, and SQL does not receive ineffective global conditions', () => {
+  it('compiles numeric and text group conditions against their declared operators', () => {
     const filters: DashboardFilter[] = [
       { id: 'abcd', kind: 'number', slot: { field: 'amount' }, op: 'gte' },
       { id: 'efgh', kind: 'text', slot: { field: 'region' }, op: 'not_in' },
     ]
-    expect(panelFilters(panel, filters, { abcd: ['12'], efgh: ['A', 'B'] })).toEqual([
+    expect(groupConditions(filters, { abcd: ['12'], efgh: ['A', 'B'] })).toEqual([
       { field: 'amount', op: 'gte', values: ['12'] }, { field: 'region', op: 'not_in', values: ['A', 'B'] },
     ])
-    expect(panelFilters({ ...panel, sql: 'select 1' }, filters, { abcd: ['12'] })).toEqual([])
   })
 
   it('scatter axes use the same keys after saving and reopening while questions retain raw columns', () => {
@@ -91,7 +88,7 @@ describe('complete cross-page drafts', () => {
   it('isolates dashboard and panel drafts across account changes and restores only the returning reader', () => {
     dashboardDrafts.setReader('first')
     dashboardDrafts.set('group', 'private', { name: 'Private draft', description: '', body, baseVersion: 1 })
-    dashboardDrafts.setPanel('group', 'private', 'one', { form: emptyForm('orders'), link: '' })
+    dashboardDrafts.setPanel('group', 'private', 'one', { form: emptyForm('orders') })
     dashboardDrafts.setReader('second')
     expect(dashboardDrafts.get('group', 'private')).toBeNull()
     expect(dashboardDrafts.getPanel('group', 'private', 'one')).toBeNull()
@@ -115,16 +112,16 @@ describe('complete cross-page drafts', () => {
     expect(dashboardDrafts.get('', 'test')).toBeNull()
   })
 
-  it('unapplied Explore forms and links can also be restored across navigation', () => {
-    const draft = { form: { ...emptyForm('orders'), title: 'Unsaved panel' }, link: 'abcd' }
+  it('unapplied Explore forms can also be restored across navigation', () => {
+    const draft = { form: { ...emptyForm('orders'), title: 'Unsaved panel' } }
     dashboardDrafts.setPanel('', 'test', 'one', draft)
     expect(dashboardDrafts.getPanel('', 'test', 'one')).toEqual(draft)
     dashboardDrafts.clearPanel('', 'test', 'one')
     expect(dashboardDrafts.getPanel('', 'test', 'one')).toBeNull()
   })
 
-  it('restores unapplied Explore SQL source text after refresh', () => {
-    const draft = { form: emptyForm('orders'), link: '', source: { mode: 'sql', sql: 'select incomplete', dataset: 'orders' } }
+  it('restores an unapplied dataset panel after refresh', () => {
+    const draft = { form: emptyForm('orders'), baseVersion: 1 }
     sessionStorage.setItem('facetivo.dashboard.draft:::test:panel:restored', JSON.stringify(draft))
     expect(dashboardDrafts.getPanel('', 'test', 'restored')).toEqual(draft)
     dashboardDrafts.clearPanel('', 'test', 'restored')

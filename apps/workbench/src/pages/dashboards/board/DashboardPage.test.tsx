@@ -11,11 +11,11 @@ import { ApiError } from '@console/lib/api'
 import { DashboardPage } from './DashboardPage'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 
-const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), update: vi.fn(), list: vi.fn(), folders: vi.fn(), shape: vi.fn(), values: vi.fn() }))
+const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), update: vi.fn(), list: vi.fn(), folders: vi.fn(), shape: vi.fn(), values: vi.fn(), datasets: vi.fn(), chart: vi.fn() }))
 vi.mock('@console/lib/analytics', () => ({ press: () => {} }))
 vi.mock('@console/lib/api', async (original) => ({ ...(await original<typeof import('@console/lib/api')>()), workbenchApi: {
   dashboard: mocks.dashboard, updateDashboard: mocks.update, listDashboards: mocks.list, listFolders: mocks.folders,
-  datasetShape: mocks.shape, listColumnValues: mocks.values,
+  datasetShape: mocks.shape, listColumnValues: mocks.values, listDatasets: mocks.datasets,
 } }))
 vi.mock('../../../state/space', () => ({ useSpace: () => ({ homeKey: '', href: (path: string) => `/s/me${path}` }) }))
 vi.mock('@console/i18n', async (original) => ({ ...(await original<typeof import('@console/i18n')>()),
@@ -28,11 +28,11 @@ vi.mock('../../shell/Pane', async (original) => ({
   ResourceLanding: ({ title, children }: { title: string; children: React.ReactNode }) => <section><h2>{title}</h2>{children}</section>,
 }))
 vi.mock('./DashboardsPanel', () => ({ default: () => <aside /> }))
-vi.mock('../../../chart-spec/render/ChartCard', () => ({ default: () => <div>Chart body</div> }))
+vi.mock('../../../chart-spec/render/ChartCard', () => ({ default: (props: unknown) => { mocks.chart(props); return <div>Chart body</div> } }))
 
 const board: Dashboard = { id: 'test', slug: 'test', name: 'Original', description: 'Original description',
   version: 3, createdBy: 'owner', createdAt: '2026-11-01', updatedAt: '2026-11-01',
-  body: { grid: { columns: 12, rowHeight: 32, gap: 12 }, panels: [], filterRows: [{ filters: [] }], links: [] } }
+  body: { grid: { columns: 12, rowHeight: 32, gap: 12 }, panels: [] } }
 
 function ExploreProbe() {
   const navigate = useNavigate()
@@ -66,6 +66,7 @@ beforeEach(() => {
   mocks.folders.mockResolvedValue({ items: [], total: 0 })
   mocks.update.mockResolvedValue({ dashboard: { ...board, version: 4 } })
   mocks.shape.mockResolvedValue({ dataset: { slug: 'orders', columns: [{ name: 'region', filter: true, show: true }] } })
+  mocks.datasets.mockResolvedValue({ items: [{ slug: 'orders', name: 'Orders' }], total: 1 })
   mocks.values.mockResolvedValue({ rows: [['east'], ['west']] })
 })
 
@@ -132,7 +133,8 @@ it('failed loading preserves PageHead and provides retry instead of remaining pe
   expect(screen.getByRole('heading', { name: 'dashboards.title' })).toBeTruthy()
 })
 
-const panel: DashboardPanel = { id: 'panel', title: 'Actual panel', sql: 'select 1',
+const panel: DashboardPanel = { id: 'panel', title: 'Actual panel', dataset: 'orders',
+  question: { select: [{ key: 'region', expr: { kind: 'column', name: 'region' } }] },
   x: 0, y: 0, w: 6, h: 7, viz: { kind: 'number' } }
 
 it('shows names, panel counts and timestamps from the current space and opens the selected dashboard', async () => {
@@ -150,75 +152,24 @@ it('shows names, panel counts and timestamps from the current space and opens th
   expect(await screen.findByRole('heading', { name: board.name })).toBeTruthy()
 })
 
-it('keeps filter values in reading mode and preserves dirty drafts and saving after leaving configuration', async () => {
-  const withFilters: Dashboard = { ...board, body: { ...board.body, panels: [panel], filterRows: [
-    { filters: [{ id: 'region', slot: { field: 'region' }, kind: 'text', op: 'eq' }] }, { filters: [] },
-  ] } }
-  mocks.dashboard.mockResolvedValue({ dashboard: withFilters })
+it('resolves enum values from the group dataset and applies them only to that group', async () => {
+  const group = { id: 'sales', title: 'Sales', dataset: 'orders', filters: [
+    { id: 'region', name: 'Region', slot: { field: 'region' }, kind: 'enum' as const, default: ['east'] },
+  ] }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, sections: [group], panels: [
+    { ...panel, id: 'grouped', dataset: undefined, section: group.id },
+    { ...panel, id: 'standalone', dataset: 'returns' },
+  ] } } })
   const user = userEvent.setup()
   const router = mount()
-  const value = await screen.findByRole('textbox', { name: 'region' })
-  expect(screen.queryByRole('button', { name: 'dashboards.removePanel' })).toBeNull()
-  expect(screen.queryByRole('button', { name: 'dashboards.removeFilter' })).toBeNull()
-  expect(screen.queryByRole('button', { name: 'dashboards.filterDefault' })).toBeNull()
-  expect(screen.queryByRole('textbox', { name: 'dashboards.filterField' })).toBeNull()
-  expect(document.querySelectorAll('.wb-dashboard-filter-row')).toHaveLength(1)
-  await user.type(value, 'east')
-  expect(router.state.location.search).toContain('east')
-  expect(dashboardDrafts.get('', 'test')).toBeNull()
-  await user.click(screen.getByRole('button', { name: 'common.edit' }))
-  expect(screen.getByRole('button', { name: 'dashboards.editPanel' })).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'dashboards.removeFilter' })).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'dashboards.filterDefault' })).toBeTruthy()
-  const field = screen.getByRole('textbox', { name: 'dashboards.filterField' })
-  expect(document.querySelectorAll('.wb-dashboard-filter-row')).toHaveLength(2)
-  await user.clear(field)
-  await user.type(field, 'country')
-  expect(dashboardDrafts.get('', 'test')?.body.filterRows?.[0].filters[0].slot.field).toBe('country')
-  await user.click(screen.getByRole('button', { name: 'dashboards.done' }))
-  expect(screen.queryByRole('button', { name: 'dashboards.removePanel' })).toBeNull()
-  expect(screen.queryByRole('button', { name: 'dashboards.removeFilter' })).toBeNull()
-  expect(screen.getByText('dashboards.unsaved')).toBeTruthy()
-  expect((screen.getByRole('button', { name: 'dashboards.save' }) as HTMLButtonElement).disabled).toBe(false)
-  expect(dashboardDrafts.get('', 'test')?.body.panels).toEqual([panel])
-  expect(mocks.update).not.toHaveBeenCalled()
-})
-
-it('preserves the translations of a new dataset filter and keeps existing names', async () => {
-  const labels = { en: 'Region', zh: '区域' }
-  mocks.shape.mockResolvedValue({ dataset: { slug: 'orders', defaultLocale: 'zh',
-    columns: [{ name: 'region', type: 'text', filter: true, show: true, labels }],
-  } })
-  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, panels: [{
-    ...panel, sql: undefined, dataset: 'orders', question: { select: [{ key: 'region', expr: { kind: 'column', name: 'region' } }] },
-  }], filterRows: [{ filters: [{ id: 'existing', name: 'Business area', slot: { field: 'region' }, kind: 'text' }] }] } } })
-  const user = userEvent.setup()
-  mount()
-  await user.click(await screen.findByRole('button', { name: 'common.edit' }))
-  await user.click(screen.getByRole('button', { name: 'dashboards.addFilter' }))
-  await user.click(await screen.findByRole('menuitem', { name: 'Region' }))
-  const filters = dashboardDrafts.get('', 'test')?.body.filterRows?.[0].filters
-  expect(filters?.map(filter => filter.name)).toEqual(['Business area', labels])
-  await user.click(screen.getByRole('button', { name: 'dashboards.done' }))
-  expect(screen.getByRole('textbox', { name: 'Business area' })).toBeVisible()
-})
-
-it('applies enum values on confirmation and keeps an explicitly cleared default in the URL', async () => {
-  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, panels: [{
-    ...panel, sql: undefined, dataset: 'orders', question: { select: [{ key: 'region', expr: { kind: 'column', name: 'region' } }] },
-  }],
-    filterRows: [{ filters: [{ id: 'region', name: 'Region', slot: { field: 'region' }, kind: 'enum', op: 'in', default: ['east'] }] }],
-  } } })
-  const user = userEvent.setup()
-  const router = mount()
-  const trigger = await screen.findByRole('button', { name: 'Region: east' })
+  const trigger = await screen.findByRole('button', { name: 'Region · east' })
   await user.hover(trigger)
   expect(screen.queryByRole('dialog')).toBeNull()
   trigger.focus()
   await user.keyboard('{Enter}')
   const dialog = screen.getByRole('dialog', { name: 'Region' })
-  const west = await within(dialog).findByRole('checkbox', { name: 'west' })
-  await user.click(west)
+  await user.click(await within(dialog).findByRole('checkbox', { name: 'west' }))
+  expect(mocks.values).toHaveBeenCalledWith('orders', 'region', '')
   expect(new URLSearchParams(router.state.location.search).getAll('f.region')).toEqual(['east'])
   await user.keyboard('{Escape}')
   expect(trigger).toHaveFocus()
@@ -226,14 +177,22 @@ it('applies enum values on confirmation and keeps an explicitly cleared default 
   await user.click(trigger)
   const reopened = screen.getByRole('dialog', { name: 'Region' })
   expect(within(reopened).getByRole('checkbox', { name: 'west' })).not.toBeChecked()
-  await user.click(within(reopened).getByRole('button', { name: 'common.clear' }))
+  await user.click(within(reopened).getByRole('checkbox', { name: 'west' }))
   await user.click(within(reopened).getByRole('button', { name: 'dashboards.apply' }))
-  expect(trigger).toHaveAccessibleName('Region: dashboards.filterAll')
+  expect(mocks.chart).toHaveBeenCalledWith(expect.objectContaining({ panel: expect.objectContaining({ dataset: 'orders' }),
+    filters: [{ field: 'region', op: 'in', values: ['east', 'west'] }] }))
+  expect(mocks.chart).toHaveBeenCalledWith(expect.objectContaining({ panel: expect.objectContaining({ dataset: 'returns' }), filters: [] }))
+  await user.click(trigger)
+  const values = screen.getByRole('dialog', { name: 'Region' })
+  await user.click(within(values).getByRole('button', { name: 'common.clear' }))
+  await user.click(within(values).getByRole('button', { name: 'dashboards.apply' }))
+  expect(trigger).toHaveAccessibleName('Region · dashboards.filterAll')
   expect(new URLSearchParams(router.state.location.search).getAll('f.region')).toEqual([''])
+  expect(dashboardDrafts.get('', board.id)).toBeNull()
 })
 
 it('shows empty sections and keeps reading-mode collapse out of the saved layout', async () => {
-  const section = { id: 'quarterly', title: 'Quarterly planning', y: 0 }
+  const section = { id: 'quarterly', title: 'Quarterly planning', dataset: 'orders', y: 0 }
   const withSection: Dashboard = { ...board, body: { ...board.body, sections: [section] } }
   mocks.dashboard.mockResolvedValue({ dashboard: withSection })
   mocks.update.mockImplementation(async (_, payload) => ({ dashboard: { ...withSection, body: payload.body, version: 4 } }))
@@ -271,18 +230,20 @@ it('shows card editing and sizing only in configuration mode and keeps manual re
   const user = userEvent.setup()
   const onPlace = vi.fn(), onOpen = vi.fn(), onRemove = vi.fn(), refresh = vi.fn()
   const renderPanel = (_: DashboardPanel, report: (chrome: ChartChrome | null) => void) => <ChromeProbe report={report} refresh={refresh} />
-  const props = { panels: [panel], onPlace, onOpen, onRemove, onDuplicate: vi.fn(), onCopy: vi.fn(), onMoveToSection: vi.fn(), renderPanel }
+  const props = { panels: [panel], onPlace, onOpen, onRemove, onDuplicate: vi.fn(), onCopy: vi.fn(), onMoveToSection: vi.fn(), canMoveToSection: () => false, renderPanel }
   const { container, rerender } = render(<DashboardGrid {...props} editable={false} />)
   expect(screen.queryByRole('button', { name: 'dashboards.editPanel' })).toBeNull()
   expect(container.querySelector('.wb-dashboard-card-grip')).toBeNull()
-  await user.click(screen.getByRole('button', { name: 'workbench.chartRefresh' }))
+  await user.click(screen.getByRole('button', { name: 'dashboards.panelActions' }))
+  await user.click(screen.getByRole('menuitem', { name: 'workbench.chartRefresh' }))
   expect(refresh).toHaveBeenCalledTimes(1)
   rerender(<DashboardGrid {...props} editable />)
   expect(container.querySelector('.wb-dashboard-card-grip')).toBeTruthy()
   expect(screen.getByText('6 × 7')).toBeTruthy()
   await user.click(screen.getByRole('button', { name: 'dashboards.editPanel' }))
   expect(onOpen).toHaveBeenCalledWith(panel)
-  await user.click(screen.getByRole('button', { name: 'dashboards.removePanel' }))
+  await user.click(screen.getByRole('button', { name: 'dashboards.panelActions' }))
+  await user.click(screen.getByRole('menuitem', { name: 'dashboards.removePanel' }))
   expect(onRemove).toHaveBeenCalledWith(panel)
   expect(onPlace).not.toHaveBeenCalled()
 })

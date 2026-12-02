@@ -8,7 +8,7 @@ import type {
   Dashboard,
   DashboardBody,
   DashboardFilter,
-  DashboardFilterRow,
+  DashboardSection,
   DashboardPanel,
   DatasetPanelQuestion,
   DatasetQueryModel,
@@ -61,9 +61,9 @@ function validMetadata(value: Record<string, unknown>): boolean {
 }
 
 function validExpr(value: unknown, depth = 0): boolean {
-  if (!object(value) || depth > 24) return false
+  if (!object(value) || depth > 24 || value.from !== undefined || value.query !== undefined) return false
   if (value.kind === 'column') return typeof value.name === 'string' && value.name.trim() !== '' &&
-    optionalString(value.from) && optionalString(value.grain) && optionalString(value.zone)
+    optionalString(value.grain) && optionalString(value.zone)
   if (value.kind === 'literal') return typeof value.type === 'string' && typeof value.value === 'string'
   if (value.kind === 'call') return typeof value.fn === 'string' && value.fn !== '' &&
     (value.distinct === undefined || typeof value.distinct === 'boolean') &&
@@ -82,7 +82,7 @@ function validQuestion(value: unknown): boolean {
   if (value.order !== undefined && (!Array.isArray(value.order) || !value.order.every((one) => object(one) && validExpr(one.expr) && (one.desc === undefined || typeof one.desc === 'boolean')))) return false
   if (value.limit !== undefined && !integer(value.limit, 1, 1_000_000)) return false
   // The current panel compiler supports only a single dataset; unknown SQL ASTs must not enter the renderer as editable questions.
-  return value.joins === undefined && value.from === undefined && value.where === undefined && value.having === undefined
+  return value.joins === undefined && value.from === undefined && value.with === undefined && value.unionAll === undefined && value.where === undefined && value.having === undefined
 }
 
 function validViz(raw: unknown): boolean {
@@ -119,10 +119,15 @@ function validFilter(value: unknown): value is DashboardFilter {
   if (!object(value) || typeof value.id !== 'string' || !/^[a-z0-9]{4,16}$/.test(value.id) ||
     !object(value.slot) || typeof value.slot.field !== 'string' || !value.slot.field.trim() ||
     !['date', 'text', 'enum', 'number'].includes(String(value.kind))) return false
-  if (value.op !== undefined && (typeof value.op !== 'string' || !['eq', 'ne', 'in', 'not_in', 'gt', 'gte', 'lt', 'lte', 'contains', 'range'].includes(value.op))) return false
-  if (value.kind === 'number' && value.op !== undefined && !['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'not_in'].includes(String(value.op))) return false
-  if (value.default !== undefined && typeof value.default !== 'string' && !strings(value.default)) return false
-  if (value.muted !== undefined && !strings(value.muted)) return false
+  const operators = {
+    date: ['range'],
+    enum: ['in', 'not_in', 'eq'],
+    text: ['contains', 'eq', 'ne', 'in', 'not_in'],
+    number: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte'],
+  }[value.kind as DashboardFilter['kind']]
+  if (value.op !== undefined && !operators.includes(String(value.op))) return false
+  if (value.default != null && typeof value.default !== 'string' && !strings(value.default)) return false
+  if (value.muted !== undefined) return false
   // A filter's name is written once per language when the author gave it more than one; either
   // shape is a name. Passing the object into a chart title is what rejected half the boards.
   if (value.name !== undefined && value.name !== null && typeof value.name !== 'string' &&
@@ -131,7 +136,7 @@ function validFilter(value: unknown): value is DashboardFilter {
 }
 
 /** All external JSON entry points validate the complete shape before entering drafts or React rendering. */
-type ExternalDashboardBody = Omit<DashboardBody, 'grid' | 'links'> & Partial<Pick<DashboardBody, 'grid' | 'links'>>
+type ExternalDashboardBody = Omit<DashboardBody, 'grid'> & Partial<Pick<DashboardBody, 'grid'>>
 
 export function isDashboardBody(value: unknown): value is ExternalDashboardBody {
   if (!object(value) || !Array.isArray(value.panels) || value.panels.length > 60) return false
@@ -139,59 +144,57 @@ export function isDashboardBody(value: unknown): value is ExternalDashboardBody 
   if (grid !== undefined && (!object(grid) || !integer(grid.columns, 1, 12) || !integer(grid.rowHeight, 16, 120) || !integer(grid.gap, 0, 48))) return false
   const columns = object(grid) && typeof grid.columns === 'number' ? grid.columns : GRID.columns
   const sectionIds = new Set<string>()
+  const filterIds = new Set<string>()
   if (value.sections !== undefined) {
     if (!Array.isArray(value.sections) || value.sections.length > 20) return false
     for (const one of value.sections) {
       if (!object(one) || typeof one.id !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(one.id) ||
-        sectionIds.has(one.id) || typeof one.title !== 'string' || one.title.trim() === '' ||
+        sectionIds.has(one.id) || typeof one.dataset !== 'string' || !one.dataset.trim() || typeof one.title !== 'string' || one.title.trim() === '' ||
         [...one.title].length > 120 || (one.collapsed !== undefined && typeof one.collapsed !== 'boolean') ||
         (one.y !== undefined && !integer(one.y, 0, 400))) return false
+      if (one.filters !== undefined) {
+        if (!Array.isArray(one.filters) || one.filters.length > 12) return false
+        for (const filter of one.filters) {
+          if (!validFilter(filter) || filterIds.has(filter.id)) return false
+          filterIds.add(filter.id)
+        }
+      }
       sectionIds.add(one.id)
     }
   }
   const panelIds = new Set<string>()
+  const placed = new Map<string, DashboardPanel[]>()
   for (const one of value.panels) {
     if (!object(one) || typeof one.id !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(one.id) || panelIds.has(one.id) ||
       !integer(one.x, 0, columns - 1) || !integer(one.y, 0, 400) || !integer(one.w, 1, columns) ||
       !integer(one.h, 1, 40) || one.x + one.w > columns || !validViz(one.viz) || !validMetadata(one)) return false
-    const sql = typeof one.sql === 'string' && one.sql.trim() !== ''
-    const textPanel = (one.viz as { kind?: string }).kind === 'text'
-    if (one.sql !== undefined && typeof one.sql !== 'string') return false
-    if (one.domainId !== undefined && typeof one.domainId !== 'string') return false
+    if (one.sql !== undefined || one.as !== undefined || one.domainId !== undefined) return false
+    const viz = one.viz as { kind?: string; type?: string }
+    const textPanel = (viz.kind ?? viz.type) === 'text'
     if (one.section !== undefined && (typeof one.section !== 'string' || !sectionIds.has(one.section))) return false
-    if (textPanel) {
-      // A text panel asks nothing: it carries no dataset, question or statement.
-      if (one.sql !== undefined || one.dataset !== undefined || one.question !== undefined) return false
-    } else if (sql ? (String(one.sql).length > 16 * 1024 || one.dataset !== undefined || one.question !== undefined)
-      : typeof one.dataset !== 'string' || !one.dataset.trim() || !validQuestion(one.question)) return false
+    if (textPanel || one.section !== undefined) {
+      if (one.dataset !== undefined || one.timezone !== undefined || (textPanel && one.filters !== undefined)) return false
+    } else if (typeof one.dataset !== 'string' || !one.dataset.trim()) return false
+    if (textPanel ? one.question !== undefined : !validQuestion(one.question)) return false
     if (one.filters !== undefined && (!Array.isArray(one.filters) || !one.filters.every(validPanelFilter))) return false
+    const scope = typeof one.section === 'string' ? one.section : ''
+    const neighbours = placed.get(scope) ?? []
+    const panel = one as unknown as DashboardPanel
+    if (neighbours.some((other) => overlaps(other, panel))) return false
+    neighbours.push(panel)
+    placed.set(scope, neighbours)
     panelIds.add(one.id)
   }
-  if (value.filters !== undefined && (!Array.isArray(value.filters) || !value.filters.every(validFilter))) return false
-  if (value.filterRows !== undefined && (!Array.isArray(value.filterRows) || value.filterRows.length > 8 || !value.filterRows.every((one) =>
-    object(one) && Array.isArray(one.filters) && one.filters.every(validFilter)))) return false
-  const filters = Array.isArray(value.filterRows) && value.filterRows.length > 0
-    ? value.filterRows.flatMap((one) => object(one) && Array.isArray(one.filters) ? one.filters : [])
-    : Array.isArray(value.filters) ? value.filters : []
-  if (filters.length > 12) return false
-  const filterIds = new Set<string>()
-  for (const one of filters) {
-    if (!validFilter(one) || filterIds.has(one.id) || one.muted?.some((id) => !panelIds.has(id))) return false
-    filterIds.add(one.id)
-  }
-  if (value.links !== undefined && (!Array.isArray(value.links) || !value.links.every((one) =>
-    object(one) && object(one.from) && object(one.to) && typeof one.from.panel === 'string' && panelIds.has(one.from.panel) &&
-    typeof one.from.field === 'string' && one.from.field.trim() !== '' && typeof one.to.filter === 'string' && filterIds.has(one.to.filter)))) return false
+  if (value.filters !== undefined || value.filterRows !== undefined || value.links !== undefined) return false
   return JSON.stringify(value).length <= 256 * 1024
 }
 
 export function parseDashboardBody(value: unknown): DashboardBody {
-  if (!isDashboardBody(value)) throw new Error('Invalid dashboard body. Check panels, filters, links and grid settings.')
+  if (!isDashboardBody(value)) throw new Error('Invalid dashboard body. Check panels, panel groups, filters and grid settings.')
   return { ...value, grid: value.grid ?? GRID, panels: value.panels.map((panel) => {
     const viz = panel.viz as ChartPanel['viz'] & { type?: ChartKind }
     return { ...panel, viz: { ...viz, kind: viz.kind ?? viz.type! } }
-  }), filterRows: filterRowsOf(value).map((row) => ({ filters: row.filters.map((filter) =>
-    filter.name === null ? { ...filter, name: undefined } : filter) })), links: value.links ?? [] }
+  }) }
 }
 
 export function parseDashboard(value: unknown): Dashboard {
@@ -206,8 +209,7 @@ export function parseDashboard(value: unknown): Dashboard {
 }
 
 export function isPanelForm(value: unknown): value is PanelForm {
-  return object(value) && (value.mode === 'dataset' || value.mode === 'sql') && typeof value.sql === 'string' &&
-    typeof value.dataset === 'string' && (value.domainId === undefined || typeof value.domainId === 'string') && strings(value.rows) && strings(value.columns) && strings(value.measures) &&
+  return object(value) && value.mode === undefined && typeof value.dataset === 'string' && strings(value.rows) && strings(value.columns) && strings(value.measures) &&
     strings(value.rightAxis) && typeof value.kind === 'string' && Object.hasOwn(SLOTS, value.kind) &&
     typeof value.title === 'string' && typeof value.timezone === 'string' && Array.isArray(value.filters) &&
     value.filters.every(validPanelFilter) && validFormat(value.format) &&
@@ -233,11 +235,11 @@ export function readFilters(params: URLSearchParams, filters: DashboardFilter[])
     if (raw.length === 0) continue
     if (filter.kind === 'date') {
       const [from, to] = splitRange(raw[0])
-      if (from || to) values[filter.id] = [from, to]
+      values[filter.id] = from || to ? [from, to] : []
       continue
     }
     const kept = raw.filter((one) => one !== '')
-    if (kept.length > 0 || (filter.kind === 'enum' && filter.default)) values[filter.id] = kept
+    values[filter.id] = kept
   }
   return values
 }
@@ -249,8 +251,7 @@ export function writeFilters(values: FilterValues, filters: DashboardFilter[]): 
     const held = values[filter.id]
     if (!held) continue
     if (held.every((one) => one === '')) {
-      // An empty enum value in the address explicitly clears a saved default.
-      if (filter.kind === 'enum' && filter.default) params.set(filterKey(filter.id), '')
+      if (filter.default) params.set(filterKey(filter.id), '')
       continue
     }
     if (filter.kind === 'date') {
@@ -342,61 +343,15 @@ function day(at: Date): string {
   return `${at.getFullYear()}-${month}-${date}`
 }
 
-/**
- * Every condition on the bar, in reading order. A condition does not know which line it is on — the
- * line does — so anything that reads conditions rather than layout asks here.
- */
-export function filtersOf(rows: DashboardFilterRow[]): DashboardFilter[] {
-  return rows.flatMap((row) => row.filters)
+export function datasetOf(panel: DashboardPanel, sections: DashboardSection[]): string {
+  if (panel.viz.kind === 'text') return ''
+  return panel.section ? sections.find((one) => one.id === panel.section)?.dataset ?? '' : panel.dataset ?? ''
 }
 
-/** The lines a dashboard opens with: what it stored, or its flat list folded into one line. */
-export function filterRowsOf(body: {
-  filterRows?: DashboardFilterRow[]
-  filters?: DashboardFilter[]
-}): DashboardFilterRow[] {
-  if (body.filterRows && body.filterRows.length > 0) return body.filterRows
-  return [{ filters: body.filters ?? [] }]
-}
-
-/**
- * One panel, with the dashboard's filters folded in as conditions.
- *
- * The panel never learns that a dashboard exists: it is handed what it asks and a list of conditions,
- * and a question narrowed by three filters is just a question. That is also why a fence in a
- * conversation and a card on a dashboard are the same component with the same drawing code.
- *
- * A condition is not SQL here either. It names a column, an operation and values; the server writes
- * the literal from the column's declaration and checks that the column may be compared — so a panel
- * over a dataset and a panel over a statement are narrowed by the same rule, and neither has to know
- * what the other reads.
- */
-export function panelFilters(
-  panel: DashboardPanel,
-  filters: DashboardFilter[],
-  values: FilterValues,
-): QueryFilter[] {
-  // The SQL endpoint does not accept external conditions; ignored conditions must not appear effective.
-  if (panel.sql) return []
+/** Resolves the current values of group filters. Fixed panel filters travel with the panel query. */
+export function groupConditions(filters: DashboardFilter[], values: FilterValues): QueryFilter[] {
   const out: QueryFilter[] = []
-  for (const one of panel.filters ?? []) {
-    // A span that moves is one comparison: `now-7d` is the lower bound of "the last seven days",
-    // and the engine writes the bound as an interval from now.
-    if (one.op === 'last') {
-      if (one.values[0]) out.push({ field: one.field, op: 'gte', values: [one.values[0]] })
-      continue
-    }
-    // A span stays a span: the statement reads `BETWEEN`, which is what a person reading the SQL
-    // asked for, and splitting it here would say the same thing in a shape nobody writes.
-    if (one.op === 'range') {
-      const [from, to] = one.values
-      if (from || to) out.push({ field: one.field, op: 'range', values: [from ?? '', to ?? ''] })
-      continue
-    }
-    out.push({ field: one.field, op: one.op, values: one.values })
-  }
   for (const filter of filters) {
-    if (filter.muted?.includes(panel.id)) continue
     const field = filter.slot.field.trim()
     if (!field) continue
     const held = values[filter.id]
@@ -435,12 +390,9 @@ export function panelFilters(
 }
 
 /** One panel as a drawing reads it: what it asks, and how it is drawn. */
-export function asChartPanel(panel: DashboardPanel): ChartPanel {
+export function asChartPanel(panel: DashboardPanel, dataset = panel.dataset ?? ''): ChartPanel {
   return {
-    ...(panel.sql
-      ? { sql: panel.sql }
-      : { dataset: panel.dataset ?? '', question: panel.question }),
-    ...(panel.domainId ? { domainId: panel.domainId } : {}),
+    ...(dataset ? { dataset, question: panel.question } : {}),
     viz: panel.viz,
     // A card drawn outside a dashboard header — the editor preview — still carries the name; a
     // dashboard card is `bare` and never draws it, so the header's word is not repeated.
@@ -483,7 +435,7 @@ export function addressWithDefaults(
   return next
 }
 
-export function overlaps(a: DashboardPanel, b: DashboardPanel): boolean {
+export function overlaps(a: DashboardPanel, b: Pick<DashboardPanel, 'x' | 'y' | 'w' | 'h'>): boolean {
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
@@ -535,91 +487,18 @@ export function settle(
   return order.map((one) => byID.get(one.id) ?? one)
 }
 
-/**
- * Every panel, packed from the top. A dashboard that just lost one has a hole where it was, and a hole
- * is a layout nobody chose: removing a card moves the rest up, the way closing a gap in a list does.
- */
-export function repack(panels: DashboardPanel[], columns = GRID.columns): DashboardPanel[] {
-  const ordered = [...panels].sort((a, b) => a.y - b.y || a.x - b.x)
-  const placed: DashboardPanel[] = []
-  for (const panel of ordered) {
-    let next = clampPlacement({ ...panel, y: 0 }, columns)
-    for (let guard = 0; guard < 400; guard += 1) {
-      if (!placed.some((one) => overlaps(one, next))) break
-      next = { ...next, y: next.y + 1 }
+/** Place a new panel in the first available space in its grid. */
+export function panelPosition(panels: DashboardPanel[], width: number, height: number, columns: number) {
+  const w = Math.min(width, columns)
+  const end = nextRow(panels)
+  for (let y = 0; y < end; y++) {
+    for (let x = 0; x + w <= columns; x++) {
+      if (!panels.some((panel) => overlaps(panel, { x, y, w, h: height }))) return { x, y, w, h: height }
     }
-    placed.push(next)
   }
-  const byID = new Map(placed.map((one) => [one.id, one]))
-  return panels.map((one) => byID.get(one.id) ?? one)
+  return { x: 0, y: end, w, h: height }
 }
 
-/**
- * Pack one block's panels from the top-left. The order is the order they already read in; widths are
- * kept, heights decide the next row. This is what closes the hole a panel left when it moved into a
- * section, without asking the author to drag every card again.
- */
-export function packPanels(
-  panels: DashboardPanel[],
-  columns = GRID.columns,
-  appendId?: string,
-): DashboardPanel[] {
-  const ordered = [...panels].sort((a, b) => a.y - b.y || a.x - b.x)
-  // A panel being added to a block goes to the end of that block, not wherever its old board
-  // coordinates happen to sort. That is what puts a wide chart on a fresh row after the cards
-  // instead of wedging it between them.
-  if (appendId) {
-    const at = ordered.findIndex((panel) => panel.id === appendId)
-    if (at >= 0) ordered.push(ordered.splice(at, 1)[0])
-  }
-  const placed = new Map<string, DashboardPanel>()
-  let x = 0
-  let y = 0
-  let rowHeight = 0
-  for (const panel of ordered) {
-    const next = clampPlacement(panel, columns)
-    if (x > 0 && x + next.w > columns) {
-      y += rowHeight
-      x = 0
-      rowHeight = 0
-    }
-    placed.set(next.id, { ...next, x, y })
-    x += next.w
-    rowHeight = Math.max(rowHeight, next.h)
-    if (x >= columns) {
-      y += rowHeight
-      x = 0
-      rowHeight = 0
-    }
-  }
-  return panels.map((panel) => placed.get(panel.id) ?? panel)
-}
-
-/** Pack every block — ungrouped first, then each section — in one pass. */
-export function packBlocks(
-  panels: DashboardPanel[],
-  sections: { id: string }[] | undefined,
-  columns = GRID.columns,
-  appendId?: string,
-): DashboardPanel[] {
-  const byID = new Map<string, DashboardPanel>()
-  const append = panels.find((panel) => panel.id === appendId)
-  const remember = (members: DashboardPanel[], appendHere: boolean) => {
-    for (const panel of packPanels(members, columns, appendHere ? appendId : undefined)) {
-      byID.set(panel.id, panel)
-    }
-  }
-  remember(
-    panels.filter((panel) => !panel.section || !sections?.some((one) => one.id === panel.section)),
-    !append?.section,
-  )
-  for (const section of sections ?? []) {
-    remember(panels.filter((panel) => panel.section === section.id), append?.section === section.id)
-  }
-  return panels.map((panel) => byID.get(panel.id) ?? panel)
-}
-
-/** The first row nothing occupies — where a panel added to the end of a dashboard goes. */
 export function nextRow(panels: DashboardPanel[]): number {
   return panels.reduce((low, one) => Math.max(low, one.y + one.h), 0)
 }
@@ -690,16 +569,8 @@ export function dimensionKey(spec: string): string {
   return spec.replace('@', '_')
 }
 
-/** How a panel asks: over a declared dataset, or over a statement it wrote itself. */
-export type PanelMode = 'dataset' | 'sql'
-
 /** The editable fields of a dashboard panel, including its query and display settings. */
 export interface PanelForm {
-  /** Which of the two ways this panel asks. */
-  mode: PanelMode
-  /** The statement, when the panel writes one instead of naming a declared dataset. */
-  sql: string
-  domainId?: string
   dataset: string
   /**
    * The values down the side, outermost first.
@@ -870,28 +741,6 @@ function carried(panel: DashboardPanel) {
 }
 
 export function readPanelForm(panel: DashboardPanel): PanelForm {
-  // A statement has no tree to read back: what it draws is written on the drawing, and the columns
-  // it names there are the answer's own names.
-  if (panel.sql) {
-    const viz = panel.viz
-    const numbers = viz.kind === 'scatter'
-      ? [viz.x ?? viz.series?.[0]?.key, viz.y ?? viz.series?.[1]?.key].filter((one): one is string => Boolean(one))
-      : (viz.series ?? []).map((one) => one.key).filter(Boolean)
-    return {
-      mode: 'sql',
-      sql: panel.sql,
-      domainId: panel.domainId,
-      dataset: '',
-      measures: numbers.length > 0 ? numbers : viz.y ? [viz.y] : [''],
-      rows: viz.x ? [viz.x] : [],
-      columns: viz.split ? [viz.split] : [],
-      stack: viz.stack,
-      filters: panel.filters ?? [],
-      rightAxis: (viz.series ?? []).filter((one) => one.axis === 'right').map((one) => one.key),
-      kind: viz.kind,
-      ...carried(panel),
-    }
-  }
   const select = panel.question?.select ?? []
   // A drawing names its axis; a table names nothing, and its rows are the selections that do not
   // aggregate. Reading only `viz.x` left a table with no rows at all, which made the editor think
@@ -941,9 +790,6 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     })
     .filter((one) => one !== '' && !axes.includes(one))
   return {
-    mode: 'dataset',
-    sql: '',
-    domainId: panel.domainId,
     dataset: panel.dataset ?? '',
     measures,
     rows,
@@ -963,10 +809,8 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
 }
 
 /** A form that asks nothing: the state a new panel starts in. */
-export function emptyForm(dataset = '', mode: PanelMode = 'dataset'): PanelForm {
+export function emptyForm(dataset = ''): PanelForm {
   return {
-    mode,
-    sql: '',
     dataset,
     measures: [''],
     rows: [],
@@ -1007,18 +851,17 @@ export function editorSlots(kind: ChartKind): { rows: boolean; columns: boolean;
  * numbers; a table needs anything at all.
  */
 export function formReady(form: PanelForm): boolean {
-  const asks = form.mode === 'sql' ? form.sql.trim() !== '' : Boolean(form.dataset)
-  if (!asks) return false
+  if (!form.dataset) return false
   const numbers = form.measures.filter(Boolean).length
   if (form.kind === 'scatter') return numbers >= 2
   if (form.kind === 'table') return form.rows.some(Boolean) || numbers > 0
+  if (['pivot', 'heatmap', 'sankey'].includes(form.kind) && !form.columns.some(Boolean)) return false
   const needsRow = editorSlots(form.kind).rows
   return numbers > 0 && (!needsRow || form.rows.length > 0)
 }
 
 /** The keys an answer to this form carries, in order: what the field list and the rules name. */
-export function answerKeys(form: PanelForm, statementColumns: string[] = []): string[] {
-  if (form.mode === 'sql') return statementColumns
+export function answerKeys(form: PanelForm): string[] {
   const select = buildQuestion(form).select
   return select.map((one) => one.key)
 }

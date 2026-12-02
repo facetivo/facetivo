@@ -17,7 +17,7 @@ import {
   emptyForm,
   figure as drawingOf,
   formReady,
-  panelFilters,
+  groupConditions,
   readPanelForm,
 } from '../../pages/dashboards/model/dashboard'
 
@@ -266,9 +266,7 @@ export function runDisplayTests(): number {
   })
 
   test('a date filter narrows a panel by both ends', () => {
-    const panel = { id: 'p', x: 0, y: 0, w: 1, h: 1, viz: { kind: 'table' as const } }
-    const conditions = panelFilters(
-      panel,
+    const conditions = groupConditions(
       [{ id: 'date1', slot: { field: 'd' }, kind: 'date' }],
       { date1: ['2026-11-07', '2026-11-14'] },
     )

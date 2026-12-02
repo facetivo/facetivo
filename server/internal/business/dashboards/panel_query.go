@@ -1,6 +1,7 @@
 package dashboards
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,30 +17,96 @@ import (
 )
 
 type structuredPanelQuery struct {
-	Dataset  string
-	DomainID string
-	Question json.RawMessage
-	TimeZone string
-	Filters  []domain.DashboardPanelFilter
+	Dataset  string                        `json:"dataset"`
+	Question json.RawMessage               `json:"question"`
+	TimeZone string                        `json:"timezone,omitempty"`
+	Filters  []domain.DashboardPanelFilter `json:"filters,omitempty"`
 }
 
-// A caller may still send the whole saved panel. Only its structured query fields reach execution.
-func structuredPanelOf(panel domain.DashboardPanel) (structuredPanelQuery, error) {
-	if strings.TrimSpace(panel.SQL) != "" {
-		return structuredPanelQuery{}, httpx.ValidationError(map[string]string{"panel.sql": "Use the SQL endpoint for this panel."})
-	}
-	if strings.TrimSpace(panel.Dataset) == "" {
+func structuredPanelOf(panel structuredPanelQuery) (structuredPanelQuery, error) {
+	panel.Dataset = strings.TrimSpace(panel.Dataset)
+	if panel.Dataset == "" {
 		return structuredPanelQuery{}, httpx.ValidationError(map[string]string{"panel.dataset": "Select a dataset for this panel."})
 	}
-	return structuredPanelQuery{
-		Dataset: strings.TrimSpace(panel.Dataset), DomainID: strings.TrimSpace(panel.DomainID),
-		Question: panel.Question, TimeZone: panel.TimeZone, Filters: panel.Filters,
-	}, nil
+	if _, err := readPanelQuestion(panel.Question); err != nil {
+		return structuredPanelQuery{}, httpx.ValidationError(map[string]string{"panel.question": err.Error()})
+	}
+	fields := map[string]string{}
+	checkPanelFilters(fields, "panel.filters", panel.Filters)
+	if len(fields) != 0 {
+		return structuredPanelQuery{}, httpx.ValidationError(fields)
+	}
+	return panel, nil
+}
+
+func readPanelQuestion(raw json.RawMessage) (domain.Question, error) {
+	var question domain.Question
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&question); err != nil {
+		return question, fmt.Errorf("the panel question could not be read: %w", err)
+	}
+	if len(question.Select) == 0 {
+		return question, fmt.Errorf("select at least one field or measure")
+	}
+	sourcesError := fmt.Errorf("a panel reads one published dataset. Use Dataset SQL for joins, derived queries and CTEs")
+	if question.From != (domain.Source{}) || len(question.Joins)+len(question.With)+len(question.UnionAll) != 0 {
+		return question, sourcesError
+	}
+	expressions := append([][]domain.Expr{question.Where, question.Having, question.GroupKeys}, question.GroupSets...)
+	for _, selection := range question.Select {
+		expressions = append(expressions, []domain.Expr{selection.Expr})
+	}
+	for _, sort := range question.Order {
+		expressions = append(expressions, []domain.Expr{sort.Expr})
+	}
+	for _, list := range expressions {
+		for _, expr := range list {
+			if panelExprHasSource(expr) {
+				return question, sourcesError
+			}
+		}
+	}
+	return question, nil
+}
+
+func panelExprHasSource(expr domain.Expr) bool {
+	if expr.From != "" || expr.Query != nil {
+		return true
+	}
+	for _, arg := range expr.Args {
+		if panelExprHasSource(arg) {
+			return true
+		}
+	}
+	for _, arm := range expr.Whens {
+		if panelExprHasSource(arm.Cond) || panelExprHasSource(arm.Then) {
+			return true
+		}
+	}
+	for _, child := range []*domain.Expr{expr.Else, expr.Filter} {
+		if child != nil && panelExprHasSource(*child) {
+			return true
+		}
+	}
+	if expr.Window != nil {
+		for _, arg := range expr.Window.Partition {
+			if panelExprHasSource(arg) {
+				return true
+			}
+		}
+		for _, sort := range expr.Window.Order {
+			if panelExprHasSource(sort.Expr) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *Service) queryStructuredPanel(ctx context.Context, actor *domain.User, groupID string,
 	panel structuredPanelQuery, conditions []panelCondition) (*domain.QueryResult, error) {
-	return s.declarations.QueryStructuredDataset(ctx, actor, groupID, panel.DomainID, panel.Dataset,
+	return s.declarations.QueryStructuredDataset(ctx, actor, groupID, "", panel.Dataset,
 		func(decl *domain.Dataset) (domain.Question, error) {
 			question, err := panelQuestion(panel, conditions, decl)
 			if err != nil {
@@ -52,12 +119,9 @@ func (s *Service) queryStructuredPanel(ctx context.Context, actor *domain.User, 
 // panelQuestion adds dashboard inputs to the structured query. It leaves function and field
 // semantics to Dataset compilation.
 func panelQuestion(panel structuredPanelQuery, conditions []panelCondition, decl *domain.Dataset) (domain.Question, error) {
-	var question domain.Question
-	if err := json.Unmarshal(panel.Question, &question); err != nil {
-		return question, fmt.Errorf("this panel's question could not be read")
-	}
-	if len(question.Select) == 0 {
-		return question, fmt.Errorf("this panel selects nothing")
+	question, err := readPanelQuestion(panel.Question)
+	if err != nil {
+		return question, err
 	}
 	zone := strings.TrimSpace(panel.TimeZone)
 	if zone != "" {
@@ -79,13 +143,11 @@ func panelQuestion(panel structuredPanelQuery, conditions []panelCondition, decl
 	for i := range question.Order {
 		applyPanelZone(&question.Order[i].Expr, zone)
 	}
-	computed := make(map[string]bool, len(question.Select))
-	for _, item := range question.Select {
-		computed[item.Key] = item.Expr.Kind == domain.ExprCall
+	where, err := panelPredicates(panel, panelConditions(panel.Filters, conditions), decl)
+	if err != nil {
+		return question, err
 	}
-	where, having := panelPredicates(panel, conditions, decl, computed)
 	question.Where = append(question.Where, where...)
-	question.Having = append(question.Having, having...)
 	return question, nil
 }
 
@@ -96,28 +158,26 @@ func applyPanelZone(expr *domain.Expr, zone string) {
 }
 
 // Each distinct condition narrows the panel, including both bounds of a date range.
-func panelPredicates(panel structuredPanelQuery, given []panelCondition,
-	decl *domain.Dataset, computed map[string]bool) (where, having []domain.Expr) {
+func panelPredicates(panel structuredPanelQuery, conditions []panelCondition, decl *domain.Dataset) ([]domain.Expr, error) {
+	var where []domain.Expr
 	seen := map[string]bool{}
-	for _, item := range panelConditions(panel.Filters, given) {
-		field := strings.TrimSpace(item.Field)
+	for _, item := range conditions {
 		identity, _ := json.Marshal(item)
-		if field == "" || len(item.Values) == 0 || seen[string(identity)] {
+		if len(item.Values) == 0 || seen[string(identity)] {
 			continue
 		}
 		seen[string(identity)] = true
-		column, ok := columnOf(decl, field)
-		if !ok {
-			continue
+		column, ok := columnOf(decl, strings.TrimSpace(item.Field))
+		if !ok || !column.Filterable {
+			return nil, fmt.Errorf("filter field %q is unavailable on this dataset", item.Field)
 		}
 		predicates := panelComparison(column, item.Op, item.Values, panel.TimeZone)
-		if computed[field] {
-			having = append(having, predicates...)
-		} else {
-			where = append(where, predicates...)
+		if len(predicates) == 0 {
+			return nil, fmt.Errorf("invalid filter comparison on %q", item.Field)
 		}
+		where = append(where, predicates...)
 	}
-	return where, having
+	return where, nil
 }
 
 func panelComparison(column domain.DatasetColumn, op string, values []string, zone string) []domain.Expr {
@@ -126,7 +186,7 @@ func panelComparison(column domain.DatasetColumn, op string, values []string, zo
 		return domain.Expr{Kind: domain.ExprBinary, Op: op, Args: []domain.Expr{left, right}}
 	}
 	literal := func(value string) domain.Expr {
-		if unit, count, ok := movedBy(value); ok {
+		if unit, count, ok := movedBy(value); ok && (op == "last" || op == domain.OpGte && column.Temporal) {
 			return domain.Expr{Kind: domain.ExprCall, Fn: "date_sub", Args: []domain.Expr{
 				{Kind: domain.ExprLiteral, Type: datasource.TypeText, Value: unit},
 				{Kind: domain.ExprLiteral, Type: datasource.TypeNumber, Value: strconv.Itoa(count)},
@@ -156,10 +216,14 @@ func panelComparison(column domain.DatasetColumn, op string, values []string, zo
 	}
 	switch op {
 	case "range":
-		if len(values) < 2 {
-			return nil
+		var bounds []domain.Expr
+		if values[0] != "" {
+			bounds = append(bounds, binary(domain.OpGte, literal(values[0])))
 		}
-		return []domain.Expr{binary(domain.OpGte, literal(values[0])), binary(domain.OpLte, literal(values[1]))}
+		if len(values) > 1 && values[1] != "" {
+			bounds = append(bounds, binary(domain.OpLte, literal(values[1])))
+		}
+		return bounds
 	case "contains":
 		return []domain.Expr{binary(domain.OpLike, literal("%"+values[0]+"%"))}
 	case "not_contains":

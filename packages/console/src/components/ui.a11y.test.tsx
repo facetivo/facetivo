@@ -306,7 +306,7 @@ describe('responsive style regressions', () => {
   const shared = postcss.parse(readFileSync(resolve(directory, '../styles.css'), 'utf8'))
   const workbench = postcss.parse(readFileSync(resolve(directory, '../../../../apps/workbench/src/app.css'), 'utf8'))
 
-  it('mobile Dashboard overrides inline row height and Explore uses one column with unselected panels truly hidden', () => {
+  it('mobile Dashboard uses content-sized rows and Explore hides unselected panels', () => {
     const mobileGrid: string[] = []
     const mobileExplore: string[] = []
     const hidden: string[] = []
@@ -319,7 +319,7 @@ describe('responsive style regressions', () => {
       }
       if (rule.selector === '.wb-explore-body > [hidden]') rule.walkDecls('display', (decl) => { hidden.push(decl.value) })
     })
-    expect(mobileGrid).toEqual(['minmax(16rem, auto):true'])
+    expect(mobileGrid).toEqual(['auto:true'])
     expect(mobileExplore).toEqual(['flex'])
     expect(hidden).toEqual(['none'])
   })

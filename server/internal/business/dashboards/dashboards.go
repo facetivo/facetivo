@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -16,8 +18,7 @@ import (
 )
 
 var (
-	// A panel id is what a layout, a filter's exception list and a later edit all point at, so it
-	// has to survive a round trip through JSON unchanged. Anything readable will do.
+	// Panel and group IDs remain stable across layout edits.
 	dashboardPanelID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 	// A filter id is in the address bar, so it is lower case and short, and it is never reused:
 	// a deleted filter's links must stop meaning something rather than mean something else.
@@ -29,10 +30,7 @@ const (
 	dashboardDescriptionLimit = 500
 	dashboardPanelsLimit      = 60
 	dashboardFiltersLimit     = 12
-	dashboardFilterRowsLimit  = 8
 	dashboardBodyLimit        = 256 * 1024
-	dashboardStatementLimit   = 16 * 1024
-	dashboardGridColumns      = 12
 	dashboardMaxRows          = 400
 	dashboardMaxPanelRows     = 40
 )
@@ -49,12 +47,8 @@ type DashboardInput struct {
 	ExpectedVersion int64                `json:"expectedVersion"`
 }
 
-// DashboardService owns the dashboards. It checks the shape of a body and not its meaning: which
-// columns exist, whether a panel's statement can be answered and who may ask it are all decided
-// where the answer is — running a panel is a permission of its own, and a dashboard is not a way around
-// it.
-// Service is what a dashboard is: a name, a layout and the conditions it applies. It holds no rows and
-// no results — a panel asks its own dataset when it is drawn.
+// Service manages dashboard layout, groups and chart definitions. Data queries use the
+// dataset service and the reader's workspace access.
 type Service struct {
 	repo   *Repo
 	spaces GroupSpaces
@@ -117,7 +111,7 @@ func (s *Service) Create(ctx context.Context, actor *domain.User,
 	if len(fields) > 0 {
 		return nil, httpx.ValidationError(fields)
 	}
-	if err := s.pinPanelDefinitions(ctx, actor, home, &in.Body, nil); err != nil {
+	if err := s.checkDashboardSources(ctx, actor, home, &in.Body, &domain.DashboardBody{}); err != nil {
 		return nil, err
 	}
 
@@ -177,7 +171,7 @@ func (s *Service) Update(ctx context.Context, actor *domain.User, id string,
 	if current.GroupID != nil {
 		home = *current.GroupID
 	}
-	if err := s.pinPanelDefinitions(ctx, actor, home, &in.Body, current.Body.Panels); err != nil {
+	if err := s.checkDashboardSources(ctx, actor, home, &in.Body, &current.Body); err != nil {
 		return nil, err
 	}
 	item, err := s.repo.UpdateDashboard(ctx, current.ID, DashboardWrite{
@@ -190,22 +184,93 @@ func (s *Service) Update(ctx context.Context, actor *domain.User, id string,
 	return item, nil
 }
 
-func (s *Service) pinPanelDefinitions(ctx context.Context, actor *domain.User, groupID string, body *domain.DashboardBody, previous []domain.DashboardPanel) error {
-	byID := make(map[string]domain.DashboardPanel, len(previous))
-	for _, panel := range previous {
-		byID[panel.ID] = panel
+// checkDashboardSources checks newly selected datasets and changed filter definitions using the
+// dashboard's workspace grants. Existing definitions can still be rearranged after a grant changes.
+func (s *Service) checkDashboardSources(ctx context.Context, actor *domain.User, groupID string, body, previous *domain.DashboardBody) error {
+	type filterField struct {
+		kind     string
+		temporal bool
+		public   bool
 	}
-	for i := range body.Panels {
-		panel := &body.Panels[i]
-		old := byID[panel.ID]
-		if !strings.Contains(panel.SQL, "@") || old.SQL == panel.SQL && old.DomainID == panel.DomainID {
+	loaded := make(map[string]map[string]filterField)
+	fieldsOf := func(slug string) (map[string]filterField, error) {
+		if fields, ok := loaded[slug]; ok {
+			return fields, nil
+		}
+		shape, err := s.declarations.Shape(ctx, actor, slug, groupID)
+		if err != nil {
+			return nil, err
+		}
+		fields := make(map[string]filterField)
+		for _, col := range shape.Columns {
+			if col.Filter && col.Type != "array" && col.Type != "struct" && col.Type != "map" {
+				fields[col.Name] = filterField{kind: col.Type, temporal: col.Time, public: col.Show}
+			}
+		}
+		loaded[slug] = fields
+		return fields, nil
+	}
+	oldSections := make(map[string]domain.DashboardSection)
+	for _, section := range previous.Sections {
+		oldSections[section.ID] = section
+	}
+	errors := map[string]string{}
+	for i, section := range body.Sections {
+		old := oldSections[section.ID]
+		if old.Dataset == section.Dataset && reflect.DeepEqual(old.Filters, section.Filters) {
 			continue
 		}
-		pinned, err := s.declarations.PinDataDefinitions(ctx, actor, groupID, panel.DomainID, panel.SQL)
+		fields, err := fieldsOf(section.Dataset)
 		if err != nil {
 			return err
 		}
-		panel.SQL = pinned
+		for j, filter := range section.Filters {
+			col, ok := fields[filter.Slot.Field]
+			path := fmt.Sprintf("body.sections[%d].filters[%d]", i, j)
+			if !ok {
+				errors[path+".slot"] = "Select a filterable field from the group's dataset."
+				continue
+			}
+			switch filter.Kind {
+			case "date":
+				ok = col.kind != "time" && (col.temporal || col.kind == "date" || col.kind == "datetime" || col.kind == "instant")
+			case "number":
+				ok = col.kind == "number" && !col.temporal
+			case "enum":
+				ok = col.public && (col.kind == "text" || col.kind == "boolean") && !col.temporal
+			case "text":
+				ok = col.kind == "text" && !col.temporal
+			}
+			if !ok {
+				errors[path+".kind"] = "Choose a filter control compatible with this field."
+			}
+		}
+	}
+	oldPanels := make(map[string]domain.DashboardPanel)
+	for _, panel := range previous.Panels {
+		oldPanels[panel.ID] = panel
+	}
+	for i, panel := range body.Panels {
+		if isTextPanel(&panel) {
+			continue
+		}
+		dataset := body.DatasetOf(panel)
+		old := oldPanels[panel.ID]
+		if dataset == previous.DatasetOf(old) && reflect.DeepEqual(old.Filters, panel.Filters) {
+			continue
+		}
+		fields, err := fieldsOf(dataset)
+		if err != nil {
+			return err
+		}
+		for j, filter := range panel.Filters {
+			if _, ok := fields[filter.Field]; !ok {
+				errors[fmt.Sprintf("body.panels[%d].filters[%d].field", i, j)] = "Select a filterable field from the panel's dataset."
+			}
+		}
+	}
+	if len(errors) != 0 {
+		return httpx.ValidationError(errors)
 	}
 	return nil
 }
@@ -251,12 +316,8 @@ func isTextPanel(panel *domain.DashboardPanel) bool {
 	return json.Unmarshal(panel.Viz, &viz) == nil && viz.Kind == "text"
 }
 
-// checkDashboard is the shape of a body, which is the only part of it this layer can be sure about.
-// A layout that says it has two panels in the same place is a page nobody can use; a statement that
-// names a dataset that was renamed is a page that says so in the panel, one panel at a time.
+// checkDashboard validates layout and query definitions before writing a board.
 func checkDashboard(fields map[string]string, name, description string, body *domain.DashboardBody) {
-	// Fold whatever shape the caller sent — a flat list from an old dashboard, or lines — before reading
-	// either, so there is one list to check.
 	body.Normalize()
 
 	switch {
@@ -273,7 +334,13 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 		fields["body.panels"] = fmt.Sprintf("A dashboard holds at most %d panels.", dashboardPanelsLimit)
 	}
 
+	if body.Grid.Columns < 1 || body.Grid.Columns > 12 || body.Grid.RowHeight < 16 || body.Grid.RowHeight > 120 ||
+		body.Grid.Gap < 0 || body.Grid.Gap > 48 {
+		fields["body.grid"] = "Choose valid dashboard grid dimensions."
+	}
+
 	seenSections := map[string]bool{}
+	seenFilters := map[string]bool{}
 	for at := range body.Sections {
 		section := &body.Sections[at]
 		path := fmt.Sprintf("body.sections[%d]", at)
@@ -286,6 +353,16 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 		if strings.TrimSpace(section.Title) == "" || utf8.RuneCountInString(section.Title) > 120 {
 			fields[path+".title"] = "A section needs a name under 120 characters."
 		}
+		section.Dataset = strings.TrimSpace(section.Dataset)
+		if section.Dataset == "" {
+			fields[path+".dataset"] = "Select a dataset for this panel group."
+		}
+		if len(section.Filters) > dashboardFiltersLimit {
+			fields[path+".filters"] = fmt.Sprintf("A panel group holds at most %d filters.", dashboardFiltersLimit)
+		}
+		for i, filter := range section.Filters {
+			checkGroupFilter(fields, fmt.Sprintf("%s.filters[%d]", path, i), filter, seenFilters)
+		}
 		if section.Y != nil && (*section.Y < 0 || *section.Y > dashboardMaxRows) {
 			fields[path+".y"] = "A section sits inside the dashboard."
 		}
@@ -295,6 +372,7 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 	}
 
 	seenPanels := map[string]bool{}
+	placed := make(map[string][]domain.DashboardPanel)
 	for at := range body.Panels {
 		panel := &body.Panels[at]
 		path := fmt.Sprintf("body.panels[%d]", at)
@@ -321,98 +399,35 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 			fields[path+".y"] = "A panel sits inside the dashboard."
 		}
 
-		// One way or the other: a statement says everything, a dataset needs the question that names
-		// what to take from it. Both is two answers in one card, and nothing would say which is drawn.
-		// A text panel is neither: it says what its author wrote and asks nothing.
-		statement := strings.TrimSpace(panel.SQL)
+		for _, other := range placed[panel.Section] {
+			if panel.X < other.X+other.W && other.X < panel.X+panel.W &&
+				panel.Y < other.Y+other.H && other.Y < panel.Y+panel.H {
+				fields[path+".placement"] = "Panels in the same grid must fit without overlap."
+				break
+			}
+		}
+		placed[panel.Section] = append(placed[panel.Section], *panel)
+
+		panel.Dataset = strings.TrimSpace(panel.Dataset)
 		if isTextPanel(panel) {
-			if statement != "" || panel.Dataset != "" || len(panel.Question) > 0 {
-				fields[path] = "A text panel has no dataset and no statement."
+			if panel.Dataset != "" || len(panel.Question) != 0 || len(panel.Filters) != 0 || panel.TimeZone != "" {
+				fields[path] = "A text panel does not have query settings."
 			}
 			continue
 		}
-		switch {
-		case statement != "" && (panel.Dataset != "" || len(panel.Question) > 0):
-			fields[path+".sql"] = "A panel asks one way: a statement, or a dataset with a question."
-		case statement == "" && panel.Dataset == "":
-			fields[path+".dataset"] = "A panel over a dataset names it."
-		case statement == "" && panel.Dataset != "" &&
-			(len(panel.Question) == 0 || string(panel.Question) == "null"):
-			fields[path+".question"] = "A panel over a dataset asks it a question."
-		case statement != "" && len(panel.SQL) > dashboardStatementLimit:
-			fields[path+".sql"] = fmt.Sprintf("Keep the statement under %d KB.",
-				dashboardStatementLimit/1024)
-		}
-	}
-	// A bar of more than a few lines is a page rather than a bar.
-	if len(body.FilterRows) > dashboardFilterRowsLimit {
-		fields["body.filterRows"] = fmt.Sprintf("A dashboard keeps its filters on at most %d lines.",
-			dashboardFilterRowsLimit)
-	}
-	flat := make([]domain.DashboardFilter, 0, dashboardFiltersLimit)
-	for at, row := range body.FilterRows {
-		flat = append(flat, row.Filters...)
-		if len(row.Filters) > dashboardFiltersLimit {
-			fields[fmt.Sprintf("body.filterRows[%d]", at)] = fmt.Sprintf(
-				"A line holds at most %d conditions.", dashboardFiltersLimit)
-		}
-	}
-	if len(flat) > dashboardFiltersLimit {
-		fields["body.filters"] = fmt.Sprintf("A dashboard holds at most %d filters.",
-			dashboardFiltersLimit)
-	}
-
-	seenFilters := map[string]bool{}
-	for at := range flat {
-		filter := &flat[at]
-		path := fmt.Sprintf("body.filters[%d]", at)
-		if !dashboardFilterID.MatchString(filter.ID) {
-			fields[path+".id"] = "A filter id is 4-16 lower case letters or digits."
-		} else if seenFilters[filter.ID] {
-			fields[path+".id"] = "Two filters cannot share an id."
-		}
-		seenFilters[filter.ID] = true
-		if strings.TrimSpace(filter.Slot.Field) == "" {
-			fields[path+".slot"] = "A filter names the column it narrows."
-		}
-		if filter.Kind != "date" && filter.Kind != "text" && filter.Kind != "enum" && filter.Kind != "number" {
-			fields[path+".kind"] = "A filter collects an `enum`, a `text`, a `number` or a `date`."
-		}
-		if filter.Kind == "number" {
-			switch filter.Op {
-			case "", "eq", "ne", "gt", "gte", "lt", "lte", "in", "not_in":
-			default:
-				fields[path+".op"] = "A number compares with eq, ne, gt, gte, lt, lte, in or not_in."
+		if panel.Section != "" {
+			if panel.Dataset != "" || panel.TimeZone != "" {
+				fields[path] = "A grouped panel inherits its dataset and time settings."
 			}
+		} else if panel.Dataset == "" {
+			fields[path+".dataset"] = "Select a dataset for this panel."
 		}
-		switch filter.Op {
-		// `range` is what a date filter calls its two ends; the condition itself is written as two
-		// comparisons, so the operator here only says which control collected it.
-		case "", "in", "not_in", "eq", "ne", "gt", "gte", "lt", "lte", "contains", "not_contains", "like", "not_like", "range":
-		default:
-			fields[path+".op"] = "A filter compares with `in`, `not_in`, `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `not_contains`, `like`, `not_like` or `range`."
+		if question, err := readPanelQuestion(panel.Question); err != nil {
+			fields[path+".question"] = err.Error()
+		} else if len(question.Where) != 0 || len(question.Having) != 0 {
+			fields[path+".question"] = "Use group filters or fixed panel filters."
 		}
-	}
-
-	seen := make(map[string]bool, len(body.Panels))
-	for _, panel := range body.Panels {
-		seen[panel.ID] = true
-	}
-
-	// A link that points at a panel or a filter this dashboard does not have is a click that does
-	// nothing — worse than no link, because the dashboard looks wired.
-	for at := range body.Links {
-		link := &body.Links[at]
-		path := fmt.Sprintf("body.links[%d]", at)
-		if !seen[link.From.Panel] {
-			fields[path+".from.panel"] = "A link comes out of a panel on this dashboard."
-		}
-		if !seenFilters[link.To.Filter] {
-			fields[path+".to.filter"] = "A link sets a filter on this dashboard."
-		}
-		if strings.TrimSpace(link.From.Field) == "" {
-			fields[path+".from.field"] = "A link names the column a click was made in."
-		}
+		checkPanelFilters(fields, path+".filters", panel.Filters)
 	}
 
 	// A palette is named, not described: an unknown name would draw in colours nobody defined.
@@ -420,7 +435,6 @@ func checkDashboard(fields map[string]string, name, description string, body *do
 		fields["body.theme.palette"] = "A board's palette is `default`, `warm`, `cool` or `mono`."
 	}
 
-	body.Normalize()
 	if payload, err := json.Marshal(body); err != nil {
 		fields["body"] = "The layout could not be written."
 	} else if len(payload) > dashboardBodyLimit {
@@ -587,4 +601,75 @@ func cleanName(raw, field string, limit int) (string, map[string]string) {
 		return "", map[string]string{field: fmt.Sprintf("Keep it under %d characters.", limit)}
 	}
 	return name, nil
+}
+
+func checkGroupFilter(fields map[string]string, path string, filter domain.DashboardFilter, seen map[string]bool) {
+	if !dashboardFilterID.MatchString(filter.ID) {
+		fields[path+".id"] = "A filter id is 4-16 lower case letters or digits."
+	} else if seen[filter.ID] {
+		fields[path+".id"] = "Two filters cannot share an id."
+	}
+	seen[filter.ID] = true
+	if strings.TrimSpace(filter.Slot.Field) == "" {
+		fields[path+".slot"] = "Select a field for this filter."
+	}
+	var allowed []string
+	switch filter.Kind {
+	case "date":
+		allowed = []string{"range"}
+	case "enum":
+		allowed = []string{"eq", "in", "not_in"}
+	case "text":
+		allowed = []string{"eq", "ne", "contains", "in", "not_in"}
+	case "number":
+		allowed = []string{"eq", "ne", "gt", "gte", "lt", "lte"}
+	default:
+		fields[path+".kind"] = "Select a valid filter control."
+		return
+	}
+	if filter.Op != "" && !slices.Contains(allowed, filter.Op) {
+		fields[path+".op"] = "Select a comparison supported by this filter."
+	}
+	if len(filter.Default) > 0 {
+		var text string
+		var list []string
+		if json.Unmarshal(filter.Default, &text) != nil && json.Unmarshal(filter.Default, &list) != nil {
+			fields[path+".default"] = "A filter default is a value or a list of values."
+		}
+	}
+}
+
+func checkPanelFilters(fields map[string]string, path string, filters []domain.DashboardPanelFilter) {
+	for at, filter := range filters {
+		item := fmt.Sprintf("%s[%d]", path, at)
+		if strings.TrimSpace(filter.Field) == "" {
+			fields[item+".field"] = "Select a field to filter."
+		}
+		switch filter.Op {
+		case "range":
+			if len(filter.Values) == 0 || len(filter.Values) > 2 || !slices.ContainsFunc(filter.Values, nonemptyFilterValue) {
+				fields[item+".values"] = "Enter a start or an end for the range."
+			}
+		case "last":
+			if len(filter.Values) != 1 {
+				fields[item+".values"] = "Choose a relative time window."
+			} else if _, _, ok := movedBy(filter.Values[0]); !ok {
+				fields[item+".values"] = "Choose a relative time window."
+			}
+		case domain.OpIn, domain.OpNotIn:
+			if len(filter.Values) == 0 || slices.Contains(filter.Values, "") {
+				fields[item+".values"] = "Enter one or more filter values."
+			}
+		case domain.OpEq, domain.OpNe, domain.OpGt, domain.OpGte, domain.OpLt, domain.OpLte, "contains", "not_contains":
+			if len(filter.Values) != 1 || !nonemptyFilterValue(filter.Values[0]) {
+				fields[item+".values"] = "Enter a filter value."
+			}
+		default:
+			fields[item+".op"] = "Choose a supported comparison."
+		}
+	}
+}
+
+func nonemptyFilterValue(value string) bool {
+	return value != ""
 }

@@ -10,7 +10,7 @@ import (
 
 func zonedColumn(dataType string) domain.DatasetColumn {
 	return domain.DatasetColumn{
-		Name: "ordered_on", DataType: dataType, Temporal: true,
+		Name: "ordered_on", DataType: dataType, Temporal: true, Filterable: true,
 		Format: []byte(`{"tz":"UTC"}`),
 	}
 }
@@ -25,12 +25,12 @@ func TestDateBoundsAndMultipleConditionsOnOneColumnSurvive(t *testing.T) {
 		{Field: "ordered_on", Op: "gte", Values: []string{"2026-11-03"}},
 		{Field: "ordered_on", Op: "lt", Values: []string{"2026-11-04"}},
 	}
-	where, _ := panelPredicates(structuredPanelQuery{}, conditions, decl, map[string]bool{})
+	where, _ := panelPredicates(structuredPanelQuery{}, conditions, decl)
 	if len(where) != 2 || where[0].Op != domain.OpGte || where[1].Op != domain.OpLt {
 		t.Fatalf("both date bounds must apply: %v", where)
 	}
 	duplicate := append(conditions, conditions[0])
-	where, _ = panelPredicates(structuredPanelQuery{}, duplicate, decl, map[string]bool{})
+	where, _ = panelPredicates(structuredPanelQuery{}, duplicate, decl)
 	if len(where) != 2 {
 		t.Fatalf("only exactly duplicate conditions should be removed: %v", where)
 	}
@@ -84,10 +84,11 @@ func TestPanelZoneBucketsADimension(t *testing.T) {
 func TestPanelZoneReachesConditions(t *testing.T) {
 	decl := &domain.Dataset{Slug: "orders", SourceEngine: string(datasource.PostgreSQL),
 		Columns: []domain.DatasetColumn{zonedColumn(datasource.TypeDateTime)}}
-	panel := structuredPanelQuery{TimeZone: "Asia/Shanghai", Filters: []domain.DashboardPanelFilter{
+	panel := structuredPanelQuery{TimeZone: "Asia/Shanghai"}
+	conditions := []panelCondition{
 		{Field: "ordered_on", Op: domain.OpGte, Values: []string{"2026-11-03"}},
-	}}
-	where, _ := panelPredicates(panel, nil, decl, map[string]bool{})
+	}
+	where, _ := panelPredicates(panel, conditions, decl)
 	if len(where) != 1 || where[0].Args[1].Value != "2026-11-02 16:00:00" {
 		t.Fatalf("the boundary did not move: %v", where)
 	}
@@ -100,15 +101,16 @@ func TestAMovingBoundaryStaysTheSameWords(t *testing.T) {
 	decl := &domain.Dataset{Slug: "orders", SourceEngine: string(datasource.PostgreSQL),
 		Columns: []domain.DatasetColumn{zonedColumn(datasource.TypeDateTime)}}
 	for _, span := range []string{"now-1h", "now-24h", "now-7d", "now-4w", "now-3m", "now-12m"} {
-		panel := structuredPanelQuery{Filters: []domain.DashboardPanelFilter{
+		panel := structuredPanelQuery{}
+		conditions := []panelCondition{
 			{Field: "ordered_on", Op: "last", Values: []string{span}},
-		}}
-		where, _ := panelPredicates(panel, nil, decl, nil)
+		}
+		where, _ := panelPredicates(panel, conditions, decl)
 		if len(where) != 1 || where[0].Op != domain.OpGte || where[0].Args[1].Fn != "date_sub" ||
 			where[0].Args[1].Args[2].Fn != "now" {
 			t.Fatalf("%s: produced %+v", span, where)
 		}
-		again, _ := panelPredicates(panel, nil, decl, nil)
+		again, _ := panelPredicates(panel, conditions, decl)
 		if !reflect.DeepEqual(again, where) {
 			t.Fatalf("%s: the predicate changed: %+v and %+v", span, where, again)
 		}

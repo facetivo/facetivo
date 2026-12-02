@@ -1599,31 +1599,16 @@ export interface PanelCompareAnswer {
   unavailable?: 'time' | 'range' | 'kind'
 }
 
-/**
- * One answer on a dashboard: where it sits, what it asks, and how it is drawn.
- *
- * A panel asks one of two ways, and the difference is where its meaning comes from. A **dataset** is
- * the semantic layer's own declaration: which columns exist, what each may be used for, what it is
- * called — and `question` is the tree the panel's fields and measures compile to. A **statement** is
- * SQL, still checked against every dataset it names, with nothing declared behind it.
- *
- * Exactly one of the two is set; a panel carrying both would be two answers in one card.
- */
+/** A dashboard chart backed by one published dataset, or a text panel. */
 export interface DashboardPanel {
   id: string
   x: number
   y: number
   w: number
   h: number
-  /** The root dataset, named once and outside the question. */
+  /** The dataset of a standalone chart. Grouped charts inherit their group's dataset. */
   dataset?: string
-  /** A `domain.Question` without its `from`: the dataset is named above. */
   question?: DatasetPanelQuestion
-  /** The panel's own source alias, when the question joins one. */
-  as?: string
-  /** A statement the panel runs instead of a declared dataset's question. */
-  sql?: string
-  domainId?: string
   /** The collapsible section this panel belongs to; absent is ungrouped. */
   section?: string
   viz: DashboardViz
@@ -1638,25 +1623,29 @@ export interface DashboardPanel {
   }
   /** The language a label with no match of the reader's own falls back to. */
   defaultLocale?: string
-  /** What this panel insists on, on top of whatever the dashboard narrows. */
+  /** Fixed conditions applied to this panel along with any group filters. */
   filters?: PanelFilter[]
   /** The IANA zone the panel's dimension buckets and time filters are read in. */
   timezone?: string
 }
 
-export type DatasetPanelRequest = Pick<DashboardPanel, 'dataset' | 'question' | 'timezone' | 'domainId'> & {
-  sql?: never
+export interface DatasetPanelRequest {
+  dataset?: string
+  question?: DatasetPanelQuestion
+  filters?: PanelFilter[]
+  timezone?: string
 }
 
-export type SQLPanelCompareRequest = Pick<DashboardPanel, 'timezone' | 'domainId'> & {
+// Generic SQL charts in documents and Agent responses can compare periods.
+export interface SQLPanelCompareRequest {
   sql: string
-  dataset?: never
-  question?: never
+  timezone?: string
+  domainId?: string
 }
 
 /** A condition a panel carries itself: one country, one channel, one slice of a warehouse. */
 export interface PanelFilter {
-  /** A column the question can see, optionally qualified by the name its source is written under. */
+  /** A filterable field of the panel’s dataset. */
   field: string
   /**
    * `range` reads two values, a start and an end: it is what a moment is asked about. `contains` is
@@ -1680,12 +1669,7 @@ export type FilterOp = 'in' | 'not_in' | 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lt
 export interface DashboardFilter {
   id: string
   name?: string | Record<string, string>
-  /**
-   * The column this narrows, by the name a statement can see.
-   *
-   * It does not name a dataset: a dashboard filter is one question about one column — "which region" —
-   * and a panel that reads two datasets joined on that region is exactly the panel it should reach.
-   */
+  /** A filterable field of the panel group’s dataset. */
   slot: { field: string }
   /**
    * What the control collects: a set of values taken from the column, one line of text, or a range
@@ -1697,24 +1681,13 @@ export interface DashboardFilter {
   op?: FilterOp
   /** The rule the dashboard opens with when the address carries no value — `last7d`, or a fixed value. */
   default?: string | string[]
-  /** The panels this filter deliberately leaves alone. */
-  muted?: string[]
-}
-
-/**
- * One click, wired: a value picked out of a panel sets a filter on the dashboard.
- *
- * The value travels as the filter's value rather than as a second kind of state, so the whole dashboard
- * has one source of truth — the address — and a link somebody followed is a link somebody can send.
- */
-export interface DashboardLink {
-  from: { panel: string; field: string }
-  to: { filter: string }
 }
 
 export interface DashboardSection {
   id: string
   title: string
+  dataset: string
+  filters?: DashboardFilter[]
   collapsed?: boolean
   /** Where the section sits, fixed when its first panel arrives; absent is derived from members. */
   y?: number
@@ -1725,14 +1698,6 @@ export interface DashboardBody {
   panels: DashboardPanel[]
   /** Named collapsible groups of panels. A panel names its section by id; absent is ungrouped. */
   sections?: DashboardSection[]
-  /**
-   * The lines of the filter bar, in order. The line is the structure: an empty line is a layout
-   * decision the author made, and a `row` on each condition would describe the same layout twice.
-   */
-  filterRows?: DashboardFilterRow[]
-  /** Dashboards saved before the bar had lines carry this flat list; read once, folded into one line. */
-  filters?: DashboardFilter[]
-  links: DashboardLink[]
   /** The palette the board's series are drawn in. Absent is the platform's own. */
   theme?: DashboardTheme
 }
@@ -1741,11 +1706,6 @@ export type DashboardPalette = 'default' | 'warm' | 'cool' | 'mono'
 
 export interface DashboardTheme {
   palette?: DashboardPalette
-}
-
-/** One line of the filter bar. A line may be empty. */
-export interface DashboardFilterRow {
-  filters: DashboardFilter[]
 }
 
 export interface DashboardSummary {

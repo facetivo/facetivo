@@ -209,7 +209,7 @@ func TestBothBoundsOfASpanAreWritten(t *testing.T) {
 	where, _ := panelPredicates(structuredPanelQuery{}, []panelCondition{
 		{Field: "ordered_at", Op: "gte", Values: []string{"2026-11-07"}},
 		{Field: "ordered_at", Op: "lt", Values: []string{"2026-11-14"}},
-	}, decl, map[string]bool{})
+	}, decl)
 	if len(where) != 2 {
 		t.Fatalf("a span was written as %v", where)
 	}

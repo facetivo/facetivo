@@ -25,7 +25,7 @@ function validPanel(value: unknown): DashboardPanel | null {
     // A section belongs to one board; a copied panel crosses boards ungrouped, so the clipboard
     // checks it as such rather than rejecting a panel whose section is not in this board.
     const portable = { ...(value as Record<string, unknown>), section: undefined }
-    const body = parseDashboardBody({ panels: [portable], filterRows: [], links: [] })
+    const body = parseDashboardBody({ panels: [portable] })
     return body.panels[0] ?? null
   } catch {
     return null

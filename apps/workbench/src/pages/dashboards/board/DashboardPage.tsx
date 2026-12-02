@@ -1,27 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useBeforeUnload, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { workbenchApi as api, ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
-import { fieldDisplayName } from '@console/components/dataset/fields/fieldMetadata'
 import type { MessageKey } from '@console/i18n'
-import { Button, EmptyState, Field, Input, Menu, Modal, Select, Spinner } from '@console/components/ui'
+import { Button, Combobox, EmptyState, Field, Input, Menu, Modal, Select, Spinner } from '@console/components/ui'
 import type {
   Dashboard,
   DashboardFilter,
-  DashboardFilterRow,
-  DashboardLink,
   DashboardPalette,
   DashboardPanel,
   DashboardSection,
   DashboardTheme,
-  DatasetShape,
-  FilterOp,
 } from '@console/types'
 import ChartCard from '../../../chart-spec/render/ChartCard'
 import type { ChartChrome } from '../../../chart-spec/render/ChartCard'
 import { BoardPalette } from '../../../chart-spec/render/palette'
-import { ChevronDownIcon, PencilIcon, PlusIcon, TrashIcon } from '@console/components/icons'
+import { ChevronDownIcon, PlusIcon } from '@console/components/icons'
 import { pickText } from '../../../chart-spec/model/text'
 import { press } from '@console/lib/analytics'
 import { useSpace } from '../../../state/space'
@@ -31,66 +26,29 @@ import './dashboard-content.css'
 import { JsonEditor } from '../../../components/JsonEditor'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { DashboardGrid } from './DashboardGrid'
-import { DashboardFilterValues } from './DashboardFilterValues'
+import { GroupFilters } from './GroupFilters'
+import { useDashboardDatasets } from '../model/datasets'
 import { captureBoard, saveHtml, savePdf, savePng } from './export'
 import { clonePanelForBoard, readPanelClipboard, writePanelClipboard } from './panelClipboard'
 import DashboardsPanel from './DashboardsPanel'
 import {
-  DEFAULT_RULES,
   GRID,
   addressWithDefaults,
   parseDashboard,
   parseDashboardBody,
   asChartPanel,
+  datasetOf,
   defaultsOf,
-  filterRowsOf,
-  filtersOf,
-  panelFilters,
+  filterKey,
+  groupConditions,
   nextRow,
-  packBlocks,
-  repack,
+  panelPosition,
   readFilters,
   settle,
   writeFilters,
 } from '../model/dashboard'
 
-/** The control a column's values want: a range for a moment, a list for everything else. */
-const kindOf = (type: string): DashboardFilter['kind'] => {
-  if (type === 'date' || type === 'datetime' || type === 'instant' || type === 'time') return 'date'
-  // A number is not a set to pick from: it is compared by size, and its control is a box to type in.
-  if (type === 'number') return 'number'
-  return 'enum'
-}
-
-/** What a filter of each kind can say. One speaks for itself and gets no picker. */
-const OPS: Record<DashboardFilter['kind'], { value: FilterOp; key: MessageKey }[]> = {
-  enum: [
-    { value: 'in', key: 'dashboards.opIn' },
-    { value: 'not_in', key: 'dashboards.opNotIn' },
-    { value: 'eq', key: 'dashboards.opEq' },
-  ],
-  text: [
-    { value: 'contains', key: 'dashboards.opContains' },
-    { value: 'eq', key: 'dashboards.opEq' },
-    { value: 'ne', key: 'dashboards.opNe' },
-    { value: 'in', key: 'dashboards.opIn' },
-    { value: 'not_in', key: 'dashboards.opNotIn' },
-  ],
-  number: [
-    { value: 'eq', key: 'dashboards.opEq' },
-    { value: 'ne', key: 'dashboards.opNe' },
-    { value: 'gt', key: 'dashboards.opGt' },
-    { value: 'gte', key: 'dashboards.opGte' },
-    { value: 'lt', key: 'dashboards.opLt' },
-    { value: 'lte', key: 'dashboards.opLte' },
-  ],
-  date: [{ value: 'range', key: 'dashboards.opRange' }],
-}
-
-/** How many dashboards the column holds before its bottom asks for the next page. */
 const PAGE_SIZE = 20
-/** One column a dashboard filter may start on. */
-type FilterColumn = DatasetShape['columns'][number] & { defaultLocale: string }
 
 interface Draft {
   grid: { columns: number; rowHeight: number; gap: number }
@@ -98,8 +56,6 @@ interface Draft {
   description: string
   panels: DashboardPanel[]
   sections?: DashboardSection[]
-  filterRows: DashboardFilterRow[]
-  links: DashboardLink[]
   theme?: DashboardTheme
 }
 
@@ -110,8 +66,6 @@ function fromBoard(dashboard: Dashboard): Draft {
     description: dashboard.description,
     panels: dashboard.body.panels,
     sections: dashboard.body.sections,
-    filterRows: filterRowsOf(dashboard.body),
-    links: dashboard.body.links ?? [],
     theme: dashboard.body.theme,
   }
 }
@@ -122,8 +76,6 @@ function bodyOf(draft: Draft) {
     grid: draft.grid,
     panels: draft.panels,
     ...(draft.sections && draft.sections.length > 0 ? { sections: draft.sections } : {}),
-    filterRows: draft.filterRows,
-    links: draft.links,
     ...(draft.theme?.palette && draft.theme.palette !== 'default' ? { theme: draft.theme } : {}),
   }
 }
@@ -135,27 +87,10 @@ const PALETTES: { value: DashboardPalette; key: MessageKey }[] = [
   { value: 'mono', key: 'dashboards.paletteMono' },
 ]
 
-const DEFAULT_TEXT: Record<(typeof DEFAULT_RULES)[number], MessageKey> = {
-  last7d: 'dashboards.defaultLast7',
-  last30d: 'dashboards.defaultLast30',
-  mtd: 'dashboards.defaultMtd',
-  today: 'dashboards.defaultToday',
-}
-
 function newID(): string {
   return Math.random().toString(36).slice(2, 10)
 }
 
-/**
- * One dashboard, as a page.
- *
- * Save persists the layout and the filter definitions, including their defaults. Current filter
- * values live in the address so a link can carry the selected values.
- *
- * A filter names a column rather than a dataset, and it is offered to every panel: whether it
- * applies is decided where the answer is, because a statement that does not read the column is the
- * only thing that can say so.
- */
 export function DashboardPage() {
   const { id = '' } = useParams()
   const { t, locale } = useI18n()
@@ -181,16 +116,13 @@ export function DashboardPage() {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [editingLayout, setEditingLayout] = useState(false)
   const [readingSections, setReadingSections] = useState<Record<string, boolean>>({})
-  const [openPicker, setOpenPicker] = useState('')
-  // Editing a board is what makes its filters editable: one mode, no second switch inside it.
-  const configuringFilters = editingLayout
   const [conflict, setConflict] = useState(false)
   /** Something in the draft is not on the dashboard yet. */
   const [dirty, setDirty] = useState(false)
   /** A version on the server that this page has not adopted: somebody else saved. */
   const [remote, setRemote] = useState<number | null>(null)
   /** The panel somebody just removed, and where it was: enough to put it back. */
-  const [dropped, setDropped] = useState<{ panel: DashboardPanel; at: number; links: DashboardLink[]; mutedIds: string[] } | null>(null)
+  const [dropped, setDropped] = useState<{ panel: DashboardPanel; at: number; dataset: string } | null>(null)
   const [droppedAt, setDroppedAt] = useState(0)
   const [saving, setSaving] = useState(false)
   const [exporting, setExporting] = useState<'' | 'png' | 'pdf' | 'html'>('')
@@ -219,12 +151,10 @@ export function DashboardPage() {
     setDraft(null)
     setEditingLayout(false)
     setReadingSections({})
-    setOpenPicker('')
     setDirty(false)
     setConflict(false)
     setRemote(null)
     setDropped(null)
-    setDrill([])
     setSaveProblem('')
     setDeleteProblem('')
     hydrated.current = null
@@ -325,18 +255,19 @@ export function DashboardPage() {
 
   const openSection = (section?: DashboardSection) => {
     setSectionTitle(section?.title ?? '')
+    setSectionDataset(section?.dataset ?? '')
     setSectionEditing(section ?? 'new')
   }
 
   const saveSection = () => {
     if (!draft || sectionEditing === null) return
     const title = sectionTitle.trim()
-    if (!title) return
+    if (!title || !sectionDataset) return
     const sections = draft.sections ?? []
     if (sectionEditing === 'new' && sections.length >= 20) return
     const next =
       sectionEditing === 'new'
-        ? [...sections, { id: `sec-${newID()}`, title, y: nextRow(panels) }]
+        ? [...sections, { id: `sec-${newID()}`, title, dataset: sectionDataset, y: nextRow(panels) }]
         : sections.map((one) => (one.id === sectionEditing.id ? { ...one, title } : one))
     commit({ ...draft, sections: next })
     setSectionEditing(null)
@@ -363,36 +294,45 @@ export function DashboardPage() {
   const deleteSection = (section: DashboardSection) => {
     if (!draft) return
     const sections = (draft.sections ?? []).filter((one) => one.id !== section.id)
-    const panels = draft.panels.map((panel) =>
-      panel.section === section.id ? { ...panel, section: undefined } : panel,
-    )
-    commit({ ...draft, sections, panels: packBlocks(panels, sections, GRID.columns) })
+    const standalone = draft.panels.filter((panel) => !panel.section)
+    const panels = draft.panels.map((panel) => {
+      if (panel.section !== section.id) return panel
+      const moved = { ...panel, ...panelPosition(standalone, panel.w, panel.h, draft.grid.columns),
+        section: undefined, dataset: datasetOf(panel, [section]) || undefined }
+      standalone.push(moved)
+      return moved
+    })
+    clearFilterValues((section.filters ?? []).map((filter) => filter.id))
+    commit({ ...draft, sections, panels })
+  }
+
+  const canMove = (panel: DashboardPanel, sectionId: string) => {
+    if ((panel.section ?? '') === sectionId) return false
+    if (!sectionId) return true
+    const target = boardSections.find((one) => one.id === sectionId)
+    return Boolean(target && (panel.viz.kind === 'text' ||
+      (target.dataset === datasetOf(panel, boardSections) && !panel.timezone)))
   }
 
   const moveToSection = (panel: DashboardPanel, sectionId: string) => {
-    if (!draft) return
-    const target = draft.sections?.find((one) => one.id === sectionId)
-    const firstInTarget = target && !draft.panels.some((one) => one.id !== panel.id && one.section === sectionId)
-    const panels = draft.panels.map((one) =>
-      one.id === panel.id ? { ...one, section: sectionId || undefined } : one,
-    )
-    const sections = firstInTarget
-      ? (draft.sections ?? []).map((one) => (one.id === sectionId ? { ...one, y: panel.y } : one))
-      : draft.sections
-    commit({ ...draft, sections, panels: packBlocks(panels, sections, GRID.columns, panel.id) })
+    if (!draft || !canMove(panel, sectionId)) return
+    const dataset = datasetOf(panel, boardSections)
+    const members = draft.panels.filter((one) => (one.section ?? '') === sectionId)
+    const moved = { ...panel, ...panelPosition(members, panel.w, panel.h, draft.grid.columns),
+      section: sectionId || undefined, dataset: sectionId ? undefined : dataset || undefined }
+    commit({ ...draft, panels: draft.panels.map((one) => one.id === panel.id ? moved : one) })
   }
 
-  // Copying a panel has two meanings, and the author picks one: a duplicate here, or a definition
-  // kept in this browser for another board to paste.
   const copyPanel = (panel: DashboardPanel) => {
     if (!draft || draft.panels.length >= 60) return
     press('panel.copy')
-    const duplicate = clonePanelForBoard(panel, nextRow(draft.panels), t('dashboards.panelCopySuffix'))
-    commit({ ...draft, panels: [...draft.panels, duplicate] })
+    const peers = draft.panels.filter((one) => one.section === panel.section)
+    const duplicate = clonePanelForBoard(panel, nextRow(peers), t('dashboards.panelCopySuffix'))
+    commit({ ...draft, panels: [...draft.panels, { ...duplicate, ...panelPosition(peers, panel.w, panel.h, draft.grid.columns) }] })
   }
 
   const copyPanelToAnotherBoard = (panel: DashboardPanel) => {
-    const stored = writePanelClipboard(panel)
+    const stored = writePanelClipboard({ ...panel, section: undefined, dataset: datasetOf(panel, boardSections) || undefined })
     if (!stored) return
     setPanelClipboard(stored)
     press('panel.copy')
@@ -404,7 +344,8 @@ export function DashboardPage() {
     const source = panelClipboard ?? readPanelClipboard()
     if (!draft || !source || draft.panels.length >= 60) return
     press('panel.paste')
-    commit({ ...draft, panels: [...draft.panels, clonePanelForBoard(source, nextRow(draft.panels))] })
+    const position = panelPosition(draft.panels.filter((one) => !one.section), source.w, source.h, draft.grid.columns)
+    commit({ ...draft, panels: [...draft.panels, { ...clonePanelForBoard(source, position.y), ...position }] })
   }
 
   // An edit is an edit, not a request. The draft lives in this tab until somebody presses Save, so a
@@ -447,8 +388,6 @@ export function DashboardPage() {
         grid: body.grid ?? GRID,
         panels: body.panels,
         sections: body.sections,
-        filterRows: filterRowsOf(body),
-        links: body.links ?? [],
         theme: body.theme ?? draft.theme,
       })
     } catch (error) {
@@ -456,23 +395,23 @@ export function DashboardPage() {
     }
   }
 
-  const filters = useMemo(() => filtersOf(draft?.filterRows ?? []), [draft?.filterRows])
+  const filters = useMemo(() => (draft?.sections ?? []).flatMap((section) => section.filters ?? []), [draft?.sections])
   const palette = draft?.theme?.palette ?? 'default'
-  const rows = draft?.filterRows.length ?? 1
   const panels = useMemo(() => draft?.panels ?? [], [draft?.panels])
 
   const boardSections = draft?.sections ?? []
   const ungrouped = panels.filter((panel) => !panel.section)
-  const renderBoardPanel = (panel: DashboardPanel, report: (chrome: ChartChrome | null) => void) => (
-    <ChartCard
-      panel={asChartPanel(panel)}
-      filters={panelFilters(panel, [...filters, ...drillFilters], values)}
-      onPick={panel.sql ? undefined : (label) => pick(panel, label)}
+  const renderBoardPanel = (panel: DashboardPanel, report: (chrome: ChartChrome | null) => void) => {
+    const section = boardSections.find((one) => one.id === panel.section)
+    return <ChartCard
+      panel={asChartPanel(panel, datasetOf(panel, boardSections))}
+      filters={groupConditions(section?.filters ?? [], values)}
+      fixedFilters={panel.filters}
       onChrome={report}
       captionless={Boolean(pickText(panel.title, locale, panel.defaultLocale))}
       bare
     />
-  )
+  }
 
   const sectionBlocks = [
     ...(ungrouped.length > 0
@@ -498,38 +437,9 @@ export function DashboardPage() {
     return panels.filter((panel) => panel.section === sectionId)
   }
 
-  const links = draft?.links ?? []
-
-  // A drill is a condition somebody clicked their way into. It is deliberately not in the address:
-  // looking one level deeper is a thing one reader is doing, and a link somebody sent is not that.
-  const [drill, setDrill] = useState<{ id: string; field: string; value: string }[]>([])
-
-  // The drill is folded in as one more filter for the length of one render, so there is one
-  // compiler: what narrows a panel is a list of conditions, and where they came from is not the
-  // panel's business.
-  const drillFilters: DashboardFilter[] = drill.map((one) => ({
-    id: one.id,
-    slot: { field: one.field },
-    kind: 'text',
-    op: 'eq',
-  }))
-
-  // What the address says, with the dashboard's own defaults underneath it. The address wins because a
-  // link that already chose a week must not be re-chosen by the page.
-  const values = useMemo(() => {
-    const declared = readFilters(params, filters)
-    const merged = { ...defaultsOf(filters), ...declared }
-    for (const one of drill) merged[one.id] = [one.value]
-    return merged
-  }, [params, filters, drill])
-
-  // A board opened without values in its address gets its defaults written there, as values: the
-  // link somebody copies a minute later is this period, not a rule that means a different week to
-  // whoever opens it next week.
+  const values = useMemo(() => ({ ...defaultsOf(filters), ...readFilters(params, filters) }), [params, filters])
   const defaultsPrint = JSON.stringify(filters.map((one) => [one.id, one.kind, one.default ?? null]))
   const hasDraft = Boolean(draft)
-  // The address is read when defaults change, not when a reader changes a value: putting params in
-  // the effect's dependencies would write the defaults back over a value somebody just cleared.
   const address = useRef({ params, filters })
   address.current = { params, filters }
   useEffect(() => {
@@ -538,68 +448,32 @@ export function DashboardPage() {
     if (next) setParams(next, { replace: true })
   }, [dashboard?.id, defaultsPrint, hasDraft, setParams])
 
-  // What a filter can offer, and what an enum filter can list, both come from the declarations the
-  // panels ask through. A statement has no declaration, so a dashboard of statements offers no columns
-  // here and a filter over one is typed rather than picked — which is the difference, not a gap.
-  const datasetSlugs = useMemo(
-    () =>
-      [...new Set(panels.map((one) => one.dataset).filter((one): one is string => Boolean(one)))],
-    [panels],
-  )
-  const shapeQueries = useQueries({
-    queries: datasetSlugs.map((one) => ({
-      queryKey: ['dataset-shape', space.homeKey, one],
-      queryFn: () => api.datasetShape(one, { group: space.homeKey }),
-      staleTime: Infinity,
-    })),
-  })
-  const shapes = new Map<string, DatasetShape>()
-  for (const result of shapeQueries) {
-    if (result.data) shapes.set(result.data.dataset.slug, result.data.dataset)
+  const putValue = (id: string, value: string[]) => {
+    const filter = filters.find((one) => one.id === id)
+    if (!filter) return
+    const next = new URLSearchParams(params)
+    next.delete(filterKey(id))
+    for (const [key, entry] of writeFilters({ [id]: value }, [filter])) next.append(key, entry)
+    setParams(next, { replace: true })
   }
 
-  // The declaration that can answer "what values does this column hold" — the first one that has
-  // the column. A filter names a column, not a dataset; this is only where its choices come from.
-  const holderOf = (field: string) => {
-    for (const [slug, shape] of shapes) {
-      if (shape.columns.some((one) => one.name === field && one.filter && one.show)) return slug
-    }
-    return ''
+  const clearFilterValues = (ids: string[]) => {
+    if (ids.length === 0) return
+    const next = new URLSearchParams(params)
+    for (const id of ids) next.delete(filterKey(id))
+    if (next.toString() !== params.toString()) setParams(next, { replace: true })
   }
 
-  const activeFilter = filters.find((filter) => filter.id === openPicker && filter.kind === 'enum')
-  const activeField = activeFilter?.slot.field ?? ''
-  const activeDataset = activeField ? holderOf(activeField) : ''
-  const enumQuery = useQuery({
-    queryKey: ['dataset-values', space.homeKey, activeDataset, activeField],
-    queryFn: () => api.listColumnValues(activeDataset, activeField, space.homeKey),
-    enabled: Boolean(activeDataset),
-    staleTime: 60_000,
-  })
-  // Which condition is in the air: the line it is dropped on is the line it moves to.
-  const [moving, setMoving] = useState('')
-
-  const putValue = (id: string, next: string[]) => {
-    setParams(writeFilters({ ...values, [id]: next }, filters), { replace: true })
-  }
-
-  // A click is one of two things, and never both: a wired panel sets the filter it was wired to,
-  // and a panel that was not wired narrows itself for this reader until they clear it.
-  const pick = (panel: DashboardPanel, label: string) => {
-    if (panel.sql) return
-    const link = links.find((one) => one.from.panel === panel.id)
-    if (link) {
-      putValue(link.to.filter, [label])
-      return
-    }
-    // A drill reads the axis: pointing at a bar is pointing at one value of the column the bars are
-    // named after.
-    const field = typeof panel.viz.x === 'string' ? panel.viz.x : ''
-    if (!field) return
-    setDrill((current) => [
-      ...current.filter((one) => one.field !== field),
-      { id: `drill-${current.length}-${Date.now().toString(36)}`, field, value: label },
-    ])
+  const changeGroupFilters = (section: DashboardSection, next: DashboardFilter[]) => {
+    if (!draft) return
+    clearFilterValues((section.filters ?? []).flatMap((old) => {
+      const changed = next.find((one) => one.id === old.id)
+      const nextDefault = changed?.default
+      const defaultChanged = nextDefault !== undefined && JSON.stringify(nextDefault) !== JSON.stringify(old.default)
+      return !changed || changed.slot.field !== old.slot.field || changed.kind !== old.kind ||
+        changed.op !== old.op || defaultChanged ? [old.id] : []
+    }))
+    commit({ ...draft, sections: boardSections.map((one) => one.id === section.id ? { ...one, filters: next } : one) })
   }
 
   const moveDashboard = async (dashboardId: string, folderId: string | null) => {
@@ -626,7 +500,7 @@ export function DashboardPage() {
       folderId,
       groupId: space.homeKey || null,
       description: '',
-      body: { grid: GRID, panels: [], filterRows: [{ filters: [] }], links: [] },
+      body: { grid: GRID, panels: [] },
     })
     void queryClient.invalidateQueries({ queryKey: ['dashboards'] })
     navigate(space.href(`/dashboard/${created.dashboard.id}`))
@@ -682,45 +556,46 @@ export function DashboardPage() {
     const scope = draft.panels.filter((panel) =>
       moved.section ? panel.section === moved.section : !panel.section,
     )
-    const settled = new Map(settle(scope, moved, GRID.columns).map((panel) => [panel.id, panel]))
+    const settled = new Map(settle(scope, moved, draft.grid.columns).map((panel) => [panel.id, panel]))
     commit({ ...draft, panels: draft.panels.map((panel) => settled.get(panel.id) ?? panel) })
   }
 
-  // Undo restores the removed panel, links and exclusions in the unsaved draft.
   const drop = (panel: DashboardPanel) => {
     if (!draft) return
-    // Removing a panel is an edit to the board, and the board is the screen being counted: an
-    // affordance somebody uses is worth one event, a stream of every click is not.
     press('panel.remove')
     const at = draft.panels.findIndex((one) => one.id === panel.id)
-    setDropped({ panel, at, links: draft.links.filter((one) => one.from.panel === panel.id),
-      mutedIds: filters.filter((one) => one.muted?.includes(panel.id)).map((one) => one.id) })
+    setDropped({ panel, at, dataset: datasetOf(panel, boardSections) })
     setDroppedAt(Date.now())
-    commit({ ...draft, panels: repack(draft.panels.filter((one) => one.id !== panel.id)),
-      links: draft.links.filter((one) => one.from.panel !== panel.id),
-      filterRows: draft.filterRows.map((row) => ({ filters: row.filters.map((one) => ({ ...one, muted: one.muted?.filter((id) => id !== panel.id) })) })) })
+    commit({ ...draft, panels: draft.panels.filter((one) => one.id !== panel.id) })
   }
 
   const undoDrop = () => {
     if (!draft || !dropped) return
     const panels = [...draft.panels]
-    panels.splice(Math.min(dropped.at, panels.length), 0, dropped.panel)
-    commit({ ...draft, panels: repack(panels), links: [...draft.links, ...dropped.links.filter((one) => filters.some((filter) => filter.id === one.to.filter))],
-      filterRows: draft.filterRows.map((row) => ({ filters: row.filters.map((one) => dropped.mutedIds.includes(one.id)
-        ? { ...one, muted: [...(one.muted ?? []), dropped.panel.id] } : one) })) })
+    const orphaned = dropped.panel.section && !boardSections.some((one) => one.id === dropped.panel.section)
+    const restored = orphaned
+      ? { ...dropped.panel, section: undefined, dataset: dropped.dataset || undefined } : dropped.panel
+    const peers = panels.filter((one) => one.section === restored.section)
+    const fitted = settle(peers, restored, draft.grid.columns)
+    const positions = new Map(fitted.map((one) => [one.id, one]))
+    panels.splice(Math.min(dropped.at, panels.length), 0, restored)
+    commit({ ...draft, panels: panels.map((one) => positions.get(one.id) ?? one) })
     setDropped(null)
   }
 
-  // A panel is made and edited in the workspace, not in a dialog over the dashboard: a statement and the
-  // drawing it becomes do not fit in a column.
-  const openAdd = () => navigate(space.href(`/dashboard/${id}/explore`))
+  const exploreHref = (panelId?: string, section?: DashboardSection) => {
+    const next = new URLSearchParams(params)
+    if (section) next.set('section', section.id)
+    return space.href(`/dashboard/${id}/explore${panelId ? `/${panelId}` : ''}${next.size ? `?${next}` : ''}`)
+  }
+  const openAdd = () => navigate(exploreHref())
   const openPanel = (panel: DashboardPanel) => {
     press('panel.edit')
     if (panel.viz.kind === 'text') {
       openText(panel)
       return
     }
-    navigate(space.href(`/dashboard/${id}/explore/${panel.id}`))
+    navigate(exploreHref(panel.id))
   }
 
   const openText = (panel?: DashboardPanel) => {
@@ -746,7 +621,7 @@ export function DashboardPage() {
     if (!draft || textEditing === null) return
     const base =
       textEditing === 'new'
-        ? { id: newID(), x: 0, y: nextRow(panels), w: 6, h: 5 }
+        ? { id: newID(), ...panelPosition(panels.filter((one) => !one.section), 6, 5, draft.grid.columns) }
         : textEditing
     const size = Math.min(48, Math.max(10, Math.round(Number(textSizeText) || textForm.size)))
     const textStyle = {
@@ -794,6 +669,8 @@ export function DashboardPage() {
   const [sectionEditing, setSectionEditing] = useState<DashboardSection | 'new' | null>(null)
   const [sectionDeleting, setSectionDeleting] = useState<DashboardSection | null>(null)
   const [sectionTitle, setSectionTitle] = useState('')
+  const [sectionDataset, setSectionDataset] = useState('')
+  const datasetsQuery = useDashboardDatasets(space.homeKey, boardSections.length > 0 || sectionEditing === 'new')
   const newSectionButton = useRef<HTMLButtonElement>(null)
   const [panelClipboard, setPanelClipboard] = useState<DashboardPanel | null>(readPanelClipboard)
   const [panelNote, setPanelNote] = useState('')
@@ -829,145 +706,6 @@ export function DashboardPage() {
     queryFn: () => api.listFolders({ group: space.homeKey }),
     staleTime: 30_000,
   })
-
-  // Available filter columns must be declared for both display and filtering.
-  const filterColumns = new Map<string, FilterColumn>()
-  for (const shape of shapes.values()) {
-    for (const column of shape.columns) {
-      if (column.filter && column.show && !filterColumns.has(column.name)) {
-        filterColumns.set(column.name, { ...column, defaultLocale: shape.defaultLocale })
-      }
-    }
-  }
-  const columns = [...filterColumns.values()]
-  const columnLabel = (column: FilterColumn) => fieldDisplayName(column, column.defaultLocale, locale)
-  const filterLabel = (filter: DashboardFilter) => {
-    const column = filterColumns.get(filter.slot.field)
-    return pickText(filter.name, locale, column?.defaultLocale) ?? (column ? columnLabel(column) : filter.slot.field)
-  }
-
-  const makeFilter = (chosen?: FilterColumn): DashboardFilter => {
-    // Default to an unused column, then the first available one. SQL-only boards start with an empty field.
-    const column =
-      chosen ??
-      columns.find((one) => !filters.some((filter) => filter.slot.field === one.name)) ??
-      columns[0]
-    return {
-      id: newID(),
-      slot: { field: column?.name ?? '' },
-      kind: column ? kindOf(column.type) : 'text',
-      op: OPS[column ? kindOf(column.type) : 'text'][0].value,
-      ...(column?.labels ? { name: column.labels } : {}),
-    }
-  }
-
-  // One entry for a global filter: it lands on the last line and is editable where it appears.
-  const addFilterEntry = (chosen?: FilterColumn) => {
-    if (!draft || filters.length >= 12) return
-    const rows = draft.filterRows.length > 0 ? draft.filterRows : [{ filters: [] }]
-    const at = rows.length - 1
-    if (rows[at].filters.length >= 12) return
-    const filter = makeFilter(chosen)
-    press('dashboard.filter.add')
-    commit({
-      ...draft,
-      filterRows: rows.map((one, index) => (index === at ? { filters: [...one.filters, filter] } : one)),
-    })
-  }
-
-  // A new line starts with a filter so it can be edited immediately.
-  const addFilterRow = () => {
-    if (!draft || draft.filterRows.length >= 8 || filters.length >= 12) return
-    press('dashboard.filter.add')
-    commit({ ...draft, filterRows: [...draft.filterRows, { filters: [makeFilter()] }] })
-  }
-
-  // Moving a condition is taking it off one line and putting it on another; nothing about the
-  // condition changes, which is why it carries no line of its own.
-  const moveFilterToRow = (filter: DashboardFilter, row: number) => {
-    if (!draft || row < 0 || row >= draft.filterRows.length) return
-    const filterRows = draft.filterRows.map((one) => ({
-      filters: one.filters.filter((two) => two.id !== filter.id),
-    }))
-    filterRows[row] = { filters: [...filterRows[row].filters, filter] }
-    commit({ ...draft, filterRows })
-  }
-
-  const dropFilterRow = (row: number) => {
-    if (!draft || draft.filterRows.length <= 1) return
-    press('dashboard.filter.remove')
-    const removed = new Set(draft.filterRows[row]?.filters.map((one) => one.id))
-    commit({ ...draft, filterRows: draft.filterRows.filter((_, at) => at !== row), links: draft.links.filter((one) => !removed.has(one.to.filter)) })
-  }
-
-  // A filter is edited where it is read: changing the column resets the value, because the old
-  // value belongs to a column that is no longer being asked about.
-  const patchFilter = (id: string, patch: Partial<DashboardFilter>) => {
-    if (!draft) return
-    const filterRows = draft.filterRows.map((row) => ({
-      filters: row.filters.map((one) => (one.id === id ? { ...one, ...patch } : one)),
-    }))
-    if (patch.slot) {
-      const kept = { ...values }
-      delete kept[id]
-      setParams(writeFilters(kept, filtersOf(filterRows)), { replace: true })
-    }
-    commit({ ...draft, filterRows })
-  }
-
-  const dropFilter = (id: string) => {
-    if (!draft) return
-    const without = draft.filterRows.map((row) => ({
-      filters: row.filters.filter((one) => one.id !== id),
-    }))
-    // A line whose last filter is gone goes with it; the last remaining line stays as the place a
-    // filter will be added to.
-    const filterRows =
-      without.length > 1 ? without.filter((row) => row.filters.length > 0) : without
-    const rest = filtersOf(filterRows)
-    const kept = { ...values }
-    delete kept[id]
-    setParams(writeFilters(kept, rest), { replace: true })
-    // A filter that is gone takes its wiring with it, or a click would set nothing and say so.
-    commit({ ...draft, filterRows, links: draft.links.filter((one) => one.to.filter !== id) })
-  }
-
-  // What a filter opens with, said as the default itself: a rule by its name, a value by the value.
-  const defaultText = (filter: DashboardFilter) => {
-    const rule = filter.default
-    if (!rule || (Array.isArray(rule) && rule.length === 0)) return t('dashboards.filterDefault')
-    if (typeof rule === 'string' && (DEFAULT_RULES as readonly string[]).includes(rule)) {
-      return t(DEFAULT_TEXT[rule as (typeof DEFAULT_RULES)[number]])
-    }
-    if (Array.isArray(rule)) {
-      return filter.kind === 'date' ? `${rule[0] ?? ''} – ${rule[1] ?? ''}` : rule.join(', ')
-    }
-    return rule
-  }
-  const defaultFromHeld = (filter: DashboardFilter, held: string[]): string | string[] => {
-    if (filter.kind === 'date' || filter.kind === 'enum') return held
-    return held[0] ?? ''
-  }
-  const isCurrentDefault = (filter: DashboardFilter, held: string[]) =>
-    JSON.stringify(filter.default ?? null) === JSON.stringify(defaultFromHeld(filter, held))
-  const setDefault = (filter: DashboardFilter, value: string | string[] | undefined) => {
-    if (!draft) return
-    const filterRows = draft.filterRows.map((row) => ({
-      filters: row.filters.map((one) => {
-        if (one.id !== filter.id) return one
-        const next = { ...one }
-        if (value === undefined || (Array.isArray(value) && value.length === 0) || value === '') delete next.default
-        else next.default = value
-        return next
-      }),
-    }))
-    // A rule chosen now is what the board shows now: the address takes the period it resolves to.
-    if (value !== undefined) {
-      const resolved = defaultsOf([{ ...filter, default: value }])[filter.id]
-      if (resolved) setParams(writeFilters({ ...values, [filter.id]: resolved }, filtersOf(filterRows)), { replace: true })
-    }
-    commit({ ...draft, filterRows })
-  }
 
   const panelNode = (
     <DashboardsPanel
@@ -1075,7 +813,7 @@ export function DashboardPage() {
         </div>
       }
       action={
-        <div className="wb-dashboard-actions">
+        <div className="wb-dashboard-actions" data-editing={editingLayout || dirty || undefined}>
           {editingLayout ? (
             <Menu
               label={t('dashboards.addPanel')}
@@ -1092,27 +830,8 @@ export function DashboardPage() {
               ]}
             />
           ) : null}
-          {editingLayout ? (
-            <Menu
-              label={t('dashboards.addFilter')}
-              triggerClassName="wb-dashboard-export"
-              trigger={
-                <Button size="sm" variant="secondary" disabled={filters.length >= 12}>
-                  <PlusIcon size={13} /> {t('dashboards.addFilter')}
-                </Button>
-              }
-              items={
-                columns.length > 0
-                  ? columns.map((column) => ({
-                      label: columnLabel(column),
-                      onSelect: () => addFilterEntry(column),
-                    }))
-                  : [{ label: t('dashboards.addFilter'), onSelect: () => addFilterEntry() }]
-              }
-            />
-          ) : null}
           <Button size="sm" variant={dirty || editingLayout ? 'ghost' : 'primary'} aria-pressed={editingLayout}
-            onClick={() => { setEditingLayout((current) => !current); setOpenPicker(''); setMoving('') }}>
+            onClick={() => setEditingLayout((current) => !current)}>
             {t(editingLayout ? 'dashboards.done' : 'common.edit')}
           </Button>
           {dirty ? <Button
@@ -1154,7 +873,7 @@ export function DashboardPage() {
         }
       >
 
-      <div className="wb-dashboard-flow" data-editing={editingLayout || undefined} data-filter-config={configuringFilters || undefined}>
+      <div className="wb-dashboard-flow" data-editing={editingLayout || undefined}>
       {panelNote ? <div className="wb-dashboard-inline-status" role="status">{panelNote}</div> : null}
       {exportProblem ? <div className="wb-dashboard-inline-status" role="status">{exportProblem}</div> : null}
       {conflict || saving ? <div className="wb-dashboard-inline-status" role="status">
@@ -1167,254 +886,12 @@ export function DashboardPage() {
       </div> : null}
       {saveProblem ? <p className="field-error" role="alert">{saveProblem}</p> : null}
       {draft.description ? <p className="wb-dashboard-description">{draft.description}</p> : null}
-      {panels.some((panel) => panel.sql) ? <p className="field-hint">{t('dashboards.sqlFiltersUnavailable')}</p> : null}
       {editingLayout ? <div className="wb-dashboard-layout-tools">
         <span>{t('dashboards.panelCount', { count: panels.length })}</span>
         <Button ref={newSectionButton} size="sm" variant="ghost" disabled={boardSections.length >= 20} onClick={() => openSection()}>
           <PlusIcon size={13} /> {t('dashboards.newSection')}
         </Button>
       </div> : null}
-      {filters.length > 0 || configuringFilters ? <div id="wb-dashboard-filter-controls" className="wb-dashboard-filters" aria-label={t('dashboards.mobileConfig')}>
-        {(draft?.filterRows ?? []).map((filterRow, row) => (
-          !configuringFilters && filterRow.filters.length === 0 ? null :
-          <div
-            className="wb-dashboard-filter-row"
-            role="group"
-            key={row}
-            data-drop={moving && filterRow.filters.every((one) => one.id !== moving) ? '' : undefined}
-            onDragOver={(event) => {
-              if (!moving) return
-              event.preventDefault()
-              event.dataTransfer.dropEffect = 'move'
-            }}
-            onDrop={(event) => {
-              if (!moving) return
-              event.preventDefault()
-              const carried = filters.find((one) => one.id === moving)
-              if (carried) moveFilterToRow(carried, row)
-              setMoving('')
-            }}
-          >
-            {filterRow.filters.map((filter) => {
-          const ops = OPS[filter.kind] ?? []
-          const held = values[filter.id] ?? []
-          const named = filterColumns.get(filter.slot.field)
-          const op = ops.find((one) => one.value === (filter.op ?? ops[0]?.value)) ?? ops[0]
-          const filterName = filterLabel(filter)
-          const selection = held.length === 1 || (op?.value === 'eq' && held.length > 0) ? held[0] : held.length > 1
-            ? t('dashboards.filterPicked', { count: held.length }) : t('dashboards.filterAll')
-          return (
-              <div
-                className="wb-dashboard-filter"
-                role="group"
-                key={filter.id}
-                data-kind={filter.kind}
-                draggable={configuringFilters}
-                onDragStart={() => setMoving(filter.id)}
-                onDragEnd={() => setMoving('')}
-              >
-              <div className="wb-dashboard-filter-top">
-                {!configuringFilters ? <span className="wb-dashboard-filter-label" title={filter.slot.field}>
-                  <span className="wb-dashboard-filter-name-text" title={filterName}>{filterName}</span>
-                  {op ? <span className="wb-dashboard-filter-comparison">{t(op.key)}</span> : null}
-                </span> : columns.length > 0 ? (
-                  <Menu
-                    label={t('dashboards.filterColumn')}
-                    panelWidth={200}
-                    panelClassName="wb-filter-menu"
-                    trigger={
-                      <span className="wb-filter-trigger">
-                        <span className="wb-filter-name">
-                          {named ? columnLabel(named) : filter.slot.field}
-                        </span>
-                        <ChevronDownIcon size={11} />
-                      </span>
-                    }
-                    items={columns.map((one) => ({
-                      label: columnLabel(one),
-                      checked: one.name === filter.slot.field,
-                      onSelect: () =>
-                        patchFilter(filter.id, {
-                          slot: { field: one.name },
-                          name: one.labels,
-                          kind: kindOf(one.type),
-                          op: OPS[kindOf(one.type)][0].value,
-                        }),
-                    }))}
-                  />
-                ) : (
-                  // A dashboard of statements declares nothing, so there is no list to choose from: the
-                  // column is typed, and the server says whether the statement reads it.
-                  <input
-                    className="wb-dashboard-filter-input"
-                    aria-label={t('dashboards.filterField')}
-                    placeholder={t('dashboards.filterFieldPlaceholder')}
-                    value={filter.slot.field}
-                    onChange={(event) =>
-                      patchFilter(filter.id, { slot: { field: event.target.value } })
-                    }
-                  />
-                )}
-                {configuringFilters && ops.length > 1 && op ? (
-                  <Menu
-                    label={t('dashboards.filterOp')}
-                    panelWidth={168}
-                    panelClassName="wb-filter-menu"
-                    trigger={
-                      <span className="wb-filter-trigger wb-filter-op">
-                        <span className="wb-filter-name">{t(op.key)}</span>
-                        <ChevronDownIcon size={11} />
-                      </span>
-                    }
-                    items={ops.map((one) => ({
-                      label: t(one.key),
-                      checked: one.value === op.value,
-                      onSelect: () => patchFilter(filter.id, { op: one.value }),
-                    }))}
-                  />
-                ) : null}
-                {/* What the board opens with. The trigger is the default itself once there is one;
-                    a rule is resolved on every open, a value is kept as it was chosen. */}
-                {configuringFilters ? <Menu
-                  label={t('dashboards.filterDefault')}
-                  panelWidth={180}
-                  panelClassName="wb-filter-menu"
-                  trigger={
-                    <span className="wb-filter-trigger wb-filter-default" data-set={filter.default ? '' : undefined}>
-                      <span className="wb-filter-name">{defaultText(filter)}</span>
-                      <ChevronDownIcon size={11} />
-                    </span>
-                  }
-                  items={[
-                    ...(filter.kind === 'date'
-                      ? DEFAULT_RULES.map((rule) => ({
-                          label: t(DEFAULT_TEXT[rule]),
-                          checked: filter.default === rule,
-                          onSelect: () => setDefault(filter, rule),
-                        }))
-                      : []),
-                    ...(held.some((one) => one !== '')
-                      ? [
-                          {
-                            label: t('dashboards.defaultCurrent'),
-                            checked: isCurrentDefault(filter, held),
-                            onSelect: () => setDefault(filter, defaultFromHeld(filter, held)),
-                          },
-                        ]
-                      : []),
-                    {
-                      label: t('dashboards.defaultNone'),
-                      checked: !filter.default,
-                      onSelect: () => setDefault(filter, undefined),
-                    },
-                  ]}
-                /> : null}
-              </div>
-              <div className="wb-dashboard-filter-value-row">
-                {filter.kind === 'date' ? (
-                  <>
-                    <input
-                      type="date"
-                      className="wb-dashboard-filter-input"
-                      aria-label={t('dashboards.from')}
-                      value={held[0] ?? ''}
-                      onChange={(event) => putValue(filter.id, [event.target.value, held[1] ?? ''])}
-                    />
-                    <span className="wb-dashboard-filter-dash">–</span>
-                    <input
-                      type="date"
-                      className="wb-dashboard-filter-input"
-                      aria-label={t('dashboards.to')}
-                      value={held[1] ?? ''}
-                      onChange={(event) => putValue(filter.id, [held[0] ?? '', event.target.value])}
-                    />
-                  </>
-                ) : filter.kind === 'number' ? (
-                  <input
-                    type="number"
-                    className="wb-dashboard-filter-input"
-                    aria-label={t('dashboards.conditionValue')}
-                    value={held[0] ?? ''}
-                    onChange={(event) => putValue(filter.id, [event.target.value])}
-                  />
-                ) : filter.kind === 'enum' ? (
-                  <button
-                    type="button"
-                    className="wb-dashboard-filter-input wb-dashboard-picker-open"
-                    aria-haspopup="dialog"
-                    aria-label={`${filterName}: ${selection}`}
-                    title={selection}
-                    onClick={(event) => {
-                      event.currentTarget.focus({ preventScroll: true })
-                      setOpenPicker(filter.id)
-                    }}
-                  >
-                    <span>{selection}</span><ChevronDownIcon size={12} />
-                  </button>
-                ) : (
-                  <input
-                    type="text"
-                    className="wb-dashboard-filter-input"
-                    aria-label={filterName}
-                    value={held[0] ?? ''}
-                    placeholder={t('dashboards.any')}
-                    onChange={(event) => putValue(filter.id, [event.target.value])}
-                  />
-                )}
-                {configuringFilters ? <button
-                  type="button"
-                  className="wb-dashboard-filter-drop"
-                  aria-label={t('dashboards.removeFilter')}
-                  title={t('dashboards.removeFilter')}
-                  onClick={() => dropFilter(filter.id)}
-                >
-                  <TrashIcon size={12} />
-                </button> : null}
-              </div>
-            </div>
-              )
-            })}
-            {/* A line with conditions on it offers only "add": deleting the line is what an empty
-                line offers, so no row ever shows two ways to delete something side by side. */}
-            {configuringFilters && row === rows - 1 ? (
-              <button type="button" className="wb-dashboard-filter-newrow" disabled={rows >= 8} onClick={addFilterRow}>
-                + {t('dashboards.addFilterRow')}
-              </button>
-            ) : null}
-            {configuringFilters && rows > 1 && filterRow.filters.length === 0 ? (
-              <button
-                type="button"
-                className="wb-dashboard-filter-row-drop"
-                aria-label={t('dashboards.removeFilterRow')}
-                title={t('dashboards.removeFilterRow')}
-                onClick={() => dropFilterRow(row)}
-              >
-                <TrashIcon size={13} />
-              </button>
-            ) : null}
-          </div>
-        ))}
-      </div> : null}
-
-      {drill.length > 0 ? (
-        <div className="wb-dashboard-drill">
-          <span className="wb-dashboard-filter-name">{t('dashboards.drill')}</span>
-          {drill.map((one) => (
-            <button
-              key={one.id}
-              type="button"
-              className="wb-dashboard-drill-chip"
-              onClick={() => setDrill((current) => current.filter((two) => two.id !== one.id))}
-            >
-              {one.field} = {one.value} ×
-            </button>
-          ))}
-          <button type="button" className="wb-dashboard-reload" onClick={() => setDrill([])}>
-            {t('dashboards.drillClear')}
-          </button>
-        </div>
-      ) : null}
-
       {sectionBlocks.length === 0 ? (
         <p className="wb-dashboard-empty">{t('dashboards.emptyBoardHint')}</p>
       ) : (
@@ -1438,6 +915,7 @@ export function DashboardPage() {
                   onDuplicate={copyPanel}
                   onCopy={copyPanelToAnotherBoard}
                   onMoveToSection={moveToSection}
+                  canMoveToSection={canMove}
                   renderPanel={renderBoardPanel}
                 />
               )
@@ -1462,37 +940,30 @@ export function DashboardPage() {
                       <ChevronDownIcon size={14} />
                       <span className="wb-dashboard-section-title">{section.title}</span>
                     </button>
-                    <span className="wb-dashboard-section-count" aria-label={t('dashboards.panelCount', { count: block.panels.length })}>{block.panels.length}</span>
-                    {editingLayout ? (
-                      <>
-                        <button
-                          type="button"
-                          className="wb-dashboard-section-action icon-btn"
-                          aria-label={t('dashboards.renameSection')}
-                          title={t('dashboards.renameSection')}
-                          onClick={() => openSection(section)}
-                        >
-                          <PencilIcon size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          className="wb-dashboard-section-action icon-btn"
-                          aria-label={t('dashboards.deleteSection')}
-                          title={t('dashboards.deleteSection')}
-                          onClick={() => setSectionDeleting(section)}
-                        >
-                          <TrashIcon size={13} />
-                        </button>
-                      </>
-                    ) : null}
+                    <span className="wb-dashboard-section-source" title={section.dataset}>
+                      {datasetsQuery.data?.find((one) => one.slug === section.dataset)?.name ?? section.dataset}
+                    </span>
+                    {editingLayout ? <div className="wb-dashboard-section-actions">
+                      {!collapsed ? <Button size="sm" variant="secondary" disabled={panels.length >= 60}
+                        onClick={() => navigate(exploreHref(undefined, section))}>
+                        <PlusIcon size={13} /> {t('dashboards.addDataPanel')}
+                      </Button> : null}
+                      <Menu label={t('dashboards.more')} trigger={<Button size="sm" variant="ghost">⋯</Button>}
+                        items={[
+                          { label: t('dashboards.renameSection'), onSelect: () => openSection(section) },
+                          { label: t('dashboards.deleteSection'), tone: 'danger', onSelect: () => setSectionDeleting(section) },
+                        ]} />
+                    </div> : null}
                   </header>
                   <div id={contentId} hidden={collapsed}>
                     {!collapsed ? <>
+                      <GroupFilters section={section} home={space.homeKey} editing={editingLayout}
+                        values={values} onValue={putValue} onChange={(next) => changeGroupFilters(section, next)} />
                       {block.panels.length ? <DashboardGrid
                         panels={block.panels}
                         grid={draft.grid}
                         editable={editingLayout}
-                        yOffset={block.minY}
+                        yOffset={Math.min(...block.panels.map((panel) => panel.y))}
                         sections={boardSections}
                         onPlace={place}
                         onOpen={openPanel}
@@ -1500,9 +971,9 @@ export function DashboardPage() {
                         onDuplicate={copyPanel}
                         onCopy={copyPanelToAnotherBoard}
                         onMoveToSection={moveToSection}
+                        canMoveToSection={canMove}
                         renderPanel={renderBoardPanel}
                       /> : <p className="wb-dashboard-section-empty">{t('dashboards.emptySection')}</p>}
-                      <span className="wb-dashboard-section-rule" aria-hidden="true" />
                     </> : null}
                   </div>
                 </section>
@@ -1525,24 +996,6 @@ export function DashboardPage() {
 
       </div>
 
-      {activeFilter ? <DashboardFilterValues
-        key={activeFilter.id}
-        name={filterLabel(activeFilter)}
-        values={(enumQuery.data?.rows ?? []).flatMap(([value]) => value == null || value === '' ? [] : [String(value)])}
-        selected={values[activeFilter.id] ?? []}
-        multiple={activeFilter.op !== 'eq'}
-        loading={activeDataset ? enumQuery.isPending : shapeQueries.some((query) => query.isPending && !query.isError)}
-        error={activeDataset ? enumQuery.error?.message : shapeQueries.find((query) => query.isError)?.error?.message}
-        onRetry={() => {
-          if (activeDataset) void enumQuery.refetch()
-          else shapeQueries.filter((query) => query.isError).forEach((query) => { void query.refetch() })
-        }}
-        onApply={(next) => {
-          putValue(activeFilter.id, next)
-          setOpenPicker('')
-        }}
-        onClose={() => setOpenPicker('')}
-      /> : null}
       <Modal open={reloadOpen} busy={reloading} onClose={() => { if (!reloading) setReloadOpen(false) }} title={t('dashboards.discardConfirm')} size="sm"
         footer={<><Button disabled={reloading} onClick={() => setReloadOpen(false)}>{t('dashboards.keepEditing')}</Button><Button variant="danger" loading={reloading} onClick={() => void reload()}>{t('common.retry')}</Button></>}>
         <p>{draft?.name}</p>{saveProblem ? <p className="field-error" role="alert">{saveProblem}</p> : null}
@@ -1587,14 +1040,23 @@ export function DashboardPage() {
         footer={
           <>
             <Button onClick={() => setSectionEditing(null)}>{t('common.cancel')}</Button>
-            <Button variant="primary" type="submit" form="dashboard-section-form" disabled={!sectionTitle.trim()}>{t('common.save')}</Button>
+            <Button variant="primary" type="submit" form="dashboard-section-form" disabled={!sectionTitle.trim() || !sectionDataset}>{t('common.save')}</Button>
           </>
         }
       >
-        <form id="dashboard-section-form" onSubmit={(event) => { event.preventDefault(); saveSection() }}>
+        <form className="dialog-stack" id="dashboard-section-form" onSubmit={(event) => { event.preventDefault(); saveSection() }}>
           <Field label={t('dashboards.sectionName')}>
             <Input value={sectionTitle} maxLength={120} data-autofocus onChange={(event) => setSectionTitle(event.target.value)} />
           </Field>
+          {sectionEditing === 'new' ? <Field label={t('dashboards.dataset')}>
+            {datasetsQuery.isPending ? <Spinner /> : datasetsQuery.isError ? <>
+              <p className="field-error" role="alert">{datasetsQuery.error.message}</p>
+              <Button size="sm" onClick={() => void datasetsQuery.refetch()}>{t('common.retry')}</Button>
+            </> : <Combobox aria-label={t('dashboards.dataset')} value={sectionDataset} onChange={setSectionDataset}
+              placeholder={t('dashboards.dataset')} options={(datasetsQuery.data ?? []).map((one) => ({
+                value: one.slug, label: one.name, keywords: one.slug,
+              }))} />}
+          </Field> : null}
         </form>
       </Modal>
       <Modal

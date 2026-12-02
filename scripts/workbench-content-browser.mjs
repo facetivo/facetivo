@@ -222,8 +222,8 @@ async function prepare() {
   const question = { select: [{ key: 'region', expr: { kind: 'column', name: 'region' } }, { key: 'sum_revenue', expr: amount }], group: [1] }
   const panels = [
     { id: 'contentbar', x: 0, y: 0, w: 6, h: 8, title: 'Recorded revenue by region', dataset: dataset.slug, question, filters: [{ field: 'region', op: 'contains', values: ['o'] }], viz: { kind: 'bar', x: 'region', y: 'sum_revenue' } },
-    { id: 'contenttable', x: 6, y: 0, w: 6, h: 8, title: 'Regional verification rows', dataset: dataset.slug, question, viz: { kind: 'table' } },
-    { id: 'contentnumber', x: 0, y: 8, w: 6, h: 5, title: 'Recorded revenue total', dataset: dataset.slug, question: { select: [{ key: 'sum_revenue', expr: amount }] }, viz: { kind: 'number' } },
+    { id: 'contenttable', x: 6, y: 0, w: 6, h: 8, title: 'Regional verification rows', section: 'regional', question, viz: { kind: 'table' } },
+    { id: 'contentnumber', x: 0, y: 8, w: 6, h: 5, title: 'Recorded revenue total', section: 'regional', question: { select: [{ key: 'sum_revenue', expr: amount }] }, viz: { kind: 'number' } },
   ]
   const localResponse = await context.request.post(`${api}/datasets/ask`, { data: { groupId: home, sql: `SELECT region, SUM(revenue) AS sum_revenue FROM "${dataset.slug}" GROUP BY region` }, maxRedirects: 0 })
   const localAnswer = await localResponse.json()
@@ -234,7 +234,7 @@ async function prepare() {
     { status: queryResponse.status(), ...(answer.error ? { error: answer.error, source: 'server/internal/business/dashboards/panel_sql.go:34' } : { rowCount: answer.rows.length }) })
   const configuredBoard = (await patch(`/dashboards/${dashboard.id}`, {
     name: storedBoard.name, description: 'Local saved verification dashboard: real table, bar and total cards.',
-    body: { grid: { columns: 12, rowHeight: 32, gap: 12 }, panels, filterRows: [{ filters: [{ id: 'contentregion', slot: { field: 'region' }, kind: 'text', op: 'contains', name: 'Region' }] }], links: [] }, expectedVersion: storedBoard.version,
+    body: { grid: { columns: 12, rowHeight: 32, gap: 12 }, panels, sections: [{ id: 'regional', title: 'Regional reporting', dataset: dataset.slug, filters: [{ id: 'contentregion', slot: { field: 'region' }, kind: 'text', op: 'contains', name: 'Region' }] }] }, expectedVersion: storedBoard.version,
   }, 'PUT')).dashboard
   check('Verification Dashboard saves three cards and filter conditions', configuredBoard.body.panels.length === 3)
   fixture = { document, preset, dashboard: configuredBoard, agent: configuredAgent, dataset: rich.dataset }
@@ -420,11 +420,11 @@ try {
     await shot('dashboards')
     await page.locator('.wb-dashboard-actions').getByRole('button', { name: 'Edit', exact: true }).click()
     await ready('.wb-dashboard-name')
-    check('Dashboard Edit shows card editing and removal controls', await page.locator('.wb-dashboard-card-head [aria-label="Edit panel"]').count() > 0 && await page.locator('.wb-dashboard-card-head [aria-label="Remove panel"]').count() > 0)
-    await page.locator('.wb-dashboard-layout-tools button').click()
-    check('Filter configuration expands on demand', await page.locator('.wb-dashboard-flow').getAttribute('data-filter-config') === 'true' && await page.locator('#wb-dashboard-filter-controls .wb-dashboard-filter-add').count() > 0)
+    check('Dashboard Edit shows card editing and removal controls', await page.locator('.wb-dashboard-card-head [aria-label="Edit panel"]').count() > 0 && await page.locator('.wb-dashboard-card-head [aria-label^="Actions for"]').count() > 0)
+    const group = page.locator('.wb-dashboard-section').filter({ hasText: 'Regional reporting' })
+    check('Filter configuration is scoped to the panel group', await group.getByRole('button', { name: 'Add filter', exact: true }).isVisible()
+      && await page.locator('.wb-dashboard-actions').getByRole('button', { name: 'Add filter', exact: true }).count() === 0)
     await shot('dashboards-edit-desktop')
-    await page.locator('.wb-dashboard-layout-tools button').click()
     await page.locator('.wb-dashboard-actions').getByRole('button', { name: 'Done', exact: true }).click()
     check('Returning to Dashboard View hides configuration and card editing', await page.locator('.wb-dashboard-name').count() === 0 && await page.locator('.wb-dashboard-card-head [aria-label="Edit panel"]').count() === 0)
   })
@@ -440,18 +440,18 @@ try {
       }
       const compact = await page.locator('.wb-explore-mobile-tabs').isVisible()
       if (compact) await page.locator('#wb-explore-mobile-fields').click()
-      await ready('.wb-explore-source')
-      check(`${width} Explore source shows the saved dataset`, (await page.locator('.wb-explore-source').innerText()).includes(fixture.dataset.name))
-      await page.locator('.wb-explore-source').click()
+      await ready('.wb-explore-dataset button')
+      check(`${width} Explore source shows the saved dataset`, (await page.locator('.wb-explore-dataset button').innerText()).includes(fixture.dataset.name))
+      await page.locator('.wb-explore-dataset button').click()
       await ready('[role="dialog"]')
       check(`${width} Explore Source opens the configuration dialog`, await page.getByRole('dialog').getByRole('combobox').count() === 1)
       await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).first().click()
       if (compact) await page.locator('#wb-explore-mobile-preview').click()
       await ready('.wb-explore-condition-summary')
       await page.locator('.wb-explore-condition-summary').first().click()
-      await ready('.wb-explore-condition-box')
-      check(`${width} Explore Condition loads the saved condition`, await page.locator('.wb-explore-condition-box select').first().inputValue() === 'region')
-      await page.locator('.wb-explore-condition-box').getByRole('button', { name: 'Done', exact: true }).click()
+      await ready('[role="dialog"]')
+      check(`${width} Explore Condition loads the saved condition`, await page.getByRole('dialog').getByRole('combobox').first().inputValue() === 'region')
+      await page.getByRole('dialog').getByRole('button', { name: 'Apply', exact: true }).click()
       if (compact) {
         const tabs = page.locator('.wb-explore-mobile-tabs [role="tab"]')
         check('Mobile Explore keeps three accessible tabs', await tabs.count() === 3)
@@ -463,10 +463,15 @@ try {
         await tabs.first().focus(); await page.keyboard.press('End')
         check('Mobile Explore End key selects the configuration tab', await tabs.last().getAttribute('aria-selected') === 'true')
       }
-      for (const tab of ['visual', 'data', 'content']) {
-        await page.locator(`#wb-explore-tab-${tab}`).click()
-        await ready('#wb-explore-config-panel')
-        check(`${width} Explore ${tab} tab is selected and readable`, await page.locator(`#wb-explore-tab-${tab}`).getAttribute('aria-selected') === 'true' && await page.locator('#wb-explore-config-panel').innerText() !== '')
+      if (!compact) {
+        const config = page.getByRole('button', { name: 'Panel settings', exact: true })
+        if (await config.getAttribute('aria-expanded') === 'false') await config.click()
+      }
+      const configTabs = page.locator('#wb-explore-config [role="tab"]')
+      for (let index = 0; index < await configTabs.count(); index++) {
+        const tab = configTabs.nth(index)
+        await tab.click()
+        check(`${width} Explore configuration tab ${index + 1} is selected`, await tab.getAttribute('aria-selected') === 'true')
       }
       await geometry(`explore ${width} light`, '.wb-explore-field')
       await shot(`explore-${width}-light`)

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useI18n } from '@console/i18n'
-import { Menu } from '@console/components/ui'
-import { CloseIcon, CopyIcon, DownloadIcon, FolderIcon, PencilIcon, RefreshIcon } from '@console/components/icons'
+import { Menu, type MenuItem } from '@console/components/ui'
+import { CopyIcon, DownloadIcon, FolderIcon, PencilIcon, RefreshIcon, TrashIcon } from '@console/components/icons'
 import type { DashboardPanel, DashboardSection } from '@console/types'
 import type { ChartChrome } from '../../../chart-spec/render/ChartCard'
 import { pickText } from '../../../chart-spec/model/text'
@@ -37,6 +37,7 @@ export function DashboardGrid({
   onDuplicate,
   onCopy,
   onMoveToSection,
+  canMoveToSection,
   renderPanel,
 }: {
   panels: DashboardPanel[]
@@ -51,6 +52,7 @@ export function DashboardGrid({
   onDuplicate: (panel: DashboardPanel) => void
   onCopy: (panel: DashboardPanel) => void
   onMoveToSection: (panel: DashboardPanel, sectionId: string) => void
+  canMoveToSection: (panel: DashboardPanel, sectionId: string) => boolean
   /**
    * The body, and a way for it to hand back what it knows: how many rows, how long it took, and
    * what to do about it. Those belong in the header, which is this component's row.
@@ -68,7 +70,7 @@ export function DashboardGrid({
     // A button inside the head is a command, not a grip: pressing it must not start a drag.
     if ((event.target as HTMLElement).closest('button')) return
     const host = gridRef.current
-    if (!host) return
+    if (!host || getComputedStyle(host).gridTemplateColumns.trim().split(/\s+/).length === 1) return
     const rect = host.getBoundingClientRect()
     event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
@@ -97,7 +99,8 @@ export function DashboardGrid({
   // While a card is being dragged, the others make room immediately. Waiting for the drop made
   // the dragged card look as if it had gone behind the card it was over.
   const arranged = useMemo(
-    () => (drag && preview ? settle(panels, preview, grid.columns) : panels),
+    () => [...(drag && preview ? settle(panels, preview, grid.columns) : panels)]
+      .sort((left, right) => left.y - right.y || left.x - right.x),
     [drag, preview, panels, grid.columns],
   )
 
@@ -122,6 +125,8 @@ export function DashboardGrid({
       }}
     >
       {arranged.map((panel) => {
+        const moves = sections.filter((section) => canMoveToSection(panel, section.id))
+        const canDetach = canMoveToSection(panel, '')
         const shown = preview && preview.id === panel.id ? preview : panel
         // A text panel may have no title at all: its body is the title, and an empty header is
         // better than the platform's word for a panel nobody named.
@@ -129,6 +134,27 @@ export function DashboardGrid({
           pickText(panel.title, locale, panel.defaultLocale) ??
           (panel.viz.kind === 'text' ? '' : t('dashboards.untitledPanel'))
         const chromeOf = chrome[panel.id]
+        const menu: MenuItem[] = [
+          ...(chromeOf?.canRefresh ? [{ label: t('workbench.chartRefresh'), icon: <RefreshIcon size={13} />,
+            onSelect: chromeOf.refresh, disabled: chromeOf.refreshing }] : []),
+          ...(chromeOf?.hasSql ? [{ label: t('workbench.chartSqlTitle'), onSelect: chromeOf.toggleSql }] : []),
+          ...(chromeOf?.exportPicture ? [
+            { label: t('workbench.chartCopyImage'), icon: <CopyIcon size={13} />, onSelect: () => chromeOf.exportPicture?.(false) },
+            { label: t('workbench.chartDownloadImage'), icon: <DownloadIcon size={13} />, onSelect: () => chromeOf.exportPicture?.(true) },
+          ] : []),
+        ]
+        if (editable) {
+          if (canDetach) menu.push({ label: t('dashboards.removeFromSection'), icon: <FolderIcon size={13} />, onSelect: () => onMoveToSection(panel, '') })
+          for (const section of moves) {
+            menu.push({ label: t('dashboards.moveToNamedSection', { name: section.title }), icon: <FolderIcon size={13} />,
+              onSelect: () => onMoveToSection(panel, section.id) })
+          }
+          menu.push(
+            { label: t('dashboards.duplicatePanelHere'), onSelect: () => onDuplicate(panel) },
+            { label: t('dashboards.copyPanelToAnotherBoard'), onSelect: () => onCopy(panel) },
+            { label: t('dashboards.removePanel'), icon: <TrashIcon size={13} />, tone: 'danger', onSelect: () => onRemove(panel) },
+          )
+        }
         const header = shown.viz.header
         const headStyle = header
           ? { background: header.fill, color: headerInk(header) }
@@ -137,6 +163,7 @@ export function DashboardGrid({
           <section
             key={panel.id}
             className="wb-dashboard-card"
+            data-kind={shown.viz.kind}
             data-active={preview?.id === panel.id ? '' : undefined}
             data-dragging={preview?.id === panel.id ? '' : undefined}
             style={{
@@ -157,131 +184,15 @@ export function DashboardGrid({
                   by, and a button inside it turns every drag into a click on release. */}
               <span className="wb-dashboard-card-title" title={title}>{title}</span>
               {editable ? <span className="wb-dashboard-card-placement" aria-hidden="true">{shown.w} × {shown.h}</span> : null}
-              {/* What the answer cost and what can be done with it, on the header's own line and
-                  only while the card is looked at. A dashboard of six cards with six control strips is
-                  a wall of chrome; the numbers are there when a finger is on one. */}
               <span className="wb-dashboard-card-tools">
-                {/* A duration is said only where work was done: a live ask was timed; a stored
-                    answer was not, and saying "0 ms" would time something nobody waited for. */}
-                {chromeOf?.elapsedMs !== undefined ? (
-                  <span className="wb-dashboard-card-meta">{`${chromeOf.elapsedMs} ms`}</span>
-                ) : null}
-                {chromeOf?.refreshing ? (
-                  <span className="wb-dashboard-card-meta">{t('workbench.chartReading')}</span>
-                ) : null}
-                {chromeOf?.hasSql ? (
-                  <button
-                    type="button"
-                    className="wb-dashboard-card-act wb-dashboard-card-sql"
-                    aria-expanded={chromeOf.sqlOpen}
-                    onClick={chromeOf.toggleSql}
-                  >
-                    {t('workbench.chartSql')}
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="wb-dashboard-card-act"
-                  aria-label={t('workbench.chartCopyImage')}
-                  title={t('workbench.chartCopyImage')}
-                  onClick={(event) => {
-                    const chart = event.currentTarget.closest('.wb-dashboard-card')?.querySelector('.wb-chart')
-                    if (!chart) return
-                    const rect = event.currentTarget.getBoundingClientRect()
-                    chart.dispatchEvent(
-                        new MouseEvent('contextmenu', {
-                          bubbles: true,
-                          cancelable: true,
-                          clientX: rect.left,
-                          clientY: rect.bottom,
-                      }),
-                    )
-                  }}
-                >
-                  <DownloadIcon size={13} />
-                </button>
-                {chromeOf?.canRefresh ? (
-                  <button
-                    type="button"
-                    className="wb-dashboard-card-act"
-                    aria-label={t('workbench.chartRefresh')}
-                    title={t('workbench.chartRefresh')}
-                    disabled={chromeOf.refreshing}
-                    onClick={chromeOf.refresh}
-                  >
-                    <RefreshIcon size={13} />
-                  </button>
-                ) : null}
-                {editable && sections.length > 0 ? (
-                  <Menu
-                    label={t('dashboards.moveToSection')}
-                    panelWidth={200}
-                    trigger={
-                      <button
-                        type="button"
-                        className="wb-dashboard-card-act"
-                        aria-label={t('dashboards.moveToSection')}
-                        title={t('dashboards.moveToSection')}
-                      >
-                        <FolderIcon size={13} />
-                      </button>
-                    }
-                    items={[
-                      {
-                        label: t('dashboards.ungrouped'),
-                        checked: !panel.section,
-                        onSelect: () => onMoveToSection(panel, ''),
-                      },
-                      ...sections.map((section) => ({
-                        label: section.title,
-                        checked: panel.section === section.id,
-                        onSelect: () => onMoveToSection(panel, section.id),
-                      })),
-                    ]}
-                  />
-                ) : null}
-                {editable ? (
-                  <Menu
-                    label={t('dashboards.copyPanel')}
-                    panelWidth={200}
-                    trigger={
-                      <button
-                        type="button"
-                        className="wb-dashboard-card-act"
-                        aria-label={t('dashboards.copyPanel')}
-                        title={t('dashboards.copyPanel')}
-                      >
-                        <CopyIcon size={13} />
-                      </button>
-                    }
-                    items={[
-                      { label: t('dashboards.duplicatePanelHere'), onSelect: () => onDuplicate(panel) },
-                      { label: t('dashboards.copyPanelToAnotherBoard'), onSelect: () => onCopy(panel) },
-                    ]}
-                  />
-                ) : null}
-                {editable ? (
-                  <button
-                    type="button"
-                    className="wb-dashboard-card-act"
-                    aria-label={t('dashboards.editPanel')}
-                    title={t('dashboards.editPanel')}
-                    onClick={() => onOpen(panel)}
-                  >
-                    <PencilIcon size={13} />
-                  </button>
-                ) : null}
-                {editable ? (
-                  <button
-                    type="button"
-                    className="wb-dashboard-card-act"
-                    aria-label={t('dashboards.removePanel')}
-                    title={t('dashboards.removePanel')}
-                    onClick={() => onRemove(panel)}
-                  >
-                    <CloseIcon size={13} />
-                  </button>
-                ) : null}
+                {editable ? <button type="button" className="wb-dashboard-card-act"
+                  aria-label={t('dashboards.editPanel')} title={t('dashboards.editPanel')} onClick={() => onOpen(panel)}>
+                  <PencilIcon size={13} />
+                </button> : null}
+                {menu.length ? <Menu label={t('dashboards.panelActions', { name: title || t('dashboards.textPanel') })}
+                  panelWidth={220} trigger={<button type="button" className="wb-dashboard-card-act">⋯</button>}
+                  header={chromeOf?.refreshing ? t('workbench.chartReading') : chromeOf?.elapsedMs === undefined ? undefined : `${chromeOf.elapsedMs} ms`}
+                  items={menu} /> : null}
               </span>
             </header>
             <div className="wb-dashboard-card-body" data-kind={shown.viz.kind}>
