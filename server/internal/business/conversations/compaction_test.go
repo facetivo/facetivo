@@ -35,6 +35,19 @@ func TestEstimateHangsOnTheLastMeasurement(t *testing.T) {
 	}
 }
 
+func TestChartRowsCountAgainstTheContextBudget(t *testing.T) {
+	content := "```chart\n" + `{"data":{"columns":["region"],"rows":[["华东"]]}}` + "\n```"
+	history := []domain.Message{{Seq: 2, Role: domain.RoleAssistant, Content: content}}
+	chars := len([]rune(content))
+	if got := carried(history); got != chars {
+		t.Fatalf("chart contributes %d characters, want %d", got, chars)
+	}
+	calibration := Calibration{Tokens: 100, Seq: 1}
+	if got, want := estimateTokens(history, calibration, 3), 101+chars/3; got != want {
+		t.Fatalf("estimated %d tokens with the chart, want %d", got, want)
+	}
+}
+
 // The ratio is this conversation's own, and a number that cannot be one is not used: an endpoint
 // charging a flat prompt would otherwise shrink the budget on every turn.
 func TestCharsPerTokenRefusesWhatIsNotAMeasurement(t *testing.T) {

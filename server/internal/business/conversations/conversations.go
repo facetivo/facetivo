@@ -1198,26 +1198,10 @@ func joinSections(sections []string) string {
 // requestMessages is one stored conversation as a request carries it. Shared with compaction,
 // because a summary written from a differently-shaped transcript is a summary of something
 // else: the calls an earlier step asked for travel on the assistant turn that asked for them,
-// and a tool result answering a call that is not there is refused by every provider.
+// and a tool result answering a call that is not there is refused by every provider. Keep the
+// assistant's Markdown verbatim so past replies demonstrate the actual format of an answer.
 func requestMessages(system string, history []domain.Message,
 	calls map[string][]domain.ToolCall, parts map[string][]provider.Part) []provider.ChatMessage {
-	return assembleMessages(system, history, calls, parts, true)
-}
-
-// wholeMessages is the same request with every reply as it was written.
-//
-// One caller: the summariser. A summary is stored and read by a person, so a summary written from a
-// shortened transcript would put `[chart: …]` into the transcript itself — the one place a
-// placeholder must never end up.
-func wholeMessages(system string, history []domain.Message,
-	calls map[string][]domain.ToolCall) []provider.ChatMessage {
-	// No pictures: a summary is words about a conversation, and the pictures stay where a reader can
-	// see them.
-	return assembleMessages(system, history, calls, nil, false)
-}
-
-func assembleMessages(system string, history []domain.Message,
-	calls map[string][]domain.ToolCall, parts map[string][]provider.Part, elide bool) []provider.ChatMessage {
 	messages := []provider.ChatMessage{{Role: "system", Content: system}}
 	at := turnInHand(history)
 	working, signature, asking := "", "", -1
@@ -1269,14 +1253,7 @@ func assembleMessages(system string, history []domain.Message,
 			messages[asking].ToolCalls = append(messages[asking].ToolCalls, made...)
 			continue
 		}
-		content := m.Content
-		if elide {
-			// What a turn carries, which for a reply is its sentences and the names of what it drew
-			// — never the rows behind a chart. This is the request only: the row keeps them, and the
-			// transcript a reader sees is the row.
-			content = heard(m)
-		}
-		entry := provider.ChatMessage{Role: string(m.Role), Content: content, Parts: parts[m.ID]}
+		entry := provider.ChatMessage{Role: string(m.Role), Content: m.Content, Parts: parts[m.ID]}
 		if m.Role == domain.RoleToolResult {
 			entry.Role = "tool"
 			entry.ToolCallID = m.ToolCallID

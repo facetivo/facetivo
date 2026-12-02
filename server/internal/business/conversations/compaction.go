@@ -28,6 +28,8 @@ Write what the next turn needs and nothing else. In particular:
   recover it.
 - The facts that were established: numbers, names, filters, definitions, where data came from — and
   what a tool tried that did not work, so nobody has to try it again.
+- For charts, record the subject, query filters or metric definitions, and the findings needed to
+  continue. Describe them in prose and omit chart markup and bulk data rows.
 - What is being worked on right now: the question in hand, what has been tried for it, and which of
   those tries answered it.
 - Where the work stands, and what is still open.
@@ -67,7 +69,7 @@ func carried(history []domain.Message) int {
 		if message.Role == domain.RoleReasoning && index < at {
 			continue
 		}
-		total += len([]rune(heard(message)))
+		total += len([]rune(message.Content))
 	}
 	return total
 }
@@ -117,7 +119,7 @@ func estimateTokens(history []domain.Message, calibration Calibration, ratio flo
 	delta := 0
 	for _, message := range history {
 		if message.Seq > calibration.Seq {
-			delta += len([]rune(heard(message)))
+			delta += len([]rune(message.Content))
 		}
 	}
 	return calibration.Tokens + int(float64(delta)/ratio) + 1
@@ -206,8 +208,8 @@ func (s *Service) compact(ctx context.Context, conversation *domain.Conversation
 	// "summarise the above" before reading it, it answers with the next step of the work — which is
 	// how a summary came back as one line of first person planning. Put after the transcript, the
 	// same words are a question being answered, and there is nothing left to continue.
-	// Whole replies, not the shortened ones a turn carries: the summary is a row somebody reads.
-	asked := wholeMessages(compactRole, history[:at], calls)
+	// The summary describes the text of the transcript. Images stay in the original messages.
+	asked := requestMessages(compactRole, history[:at], calls, nil)
 	asked = append(asked, provider.ChatMessage{Role: "user", Content: compactInstruction})
 
 	summary, usage, err := s.summarise(ctx, client, conversation, asked)
