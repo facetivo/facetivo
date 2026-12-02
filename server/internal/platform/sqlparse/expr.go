@@ -66,15 +66,25 @@ func (p *parser) comparison() (Expr, error) {
 	if p.isPunct("||") {
 		return Expr{}, p.fail("`||` is not read here: write `concat(a, b)`")
 	}
-	if p.isWord("is") && p.isWordAt(1, "distinct") {
-		return Expr{}, p.fail("`is distinct from` is not read here: write `<>`, which is the " +
-			"same question for values that are not both null")
-	}
 	if p.isWord("is") {
 		p.at++
 		negated := p.eatWord("not")
+		if p.eatWord("distinct") {
+			if err := p.wantWord("from", "after IS DISTINCT"); err != nil {
+				return Expr{}, err
+			}
+			right, err := p.additive()
+			if err != nil {
+				return Expr{}, err
+			}
+			op := domain.OpDistinct
+			if negated {
+				op = domain.OpNotDistinct
+			}
+			return binary(op, left, right), nil
+		}
 		if !p.eatWord("null") {
-			return Expr{}, p.fail("`is` compares with `null` only: write `is null` or `is not null`")
+			return Expr{}, p.fail("IS expects NULL or DISTINCT FROM")
 		}
 		if negated {
 			return unary(domain.OpIsNotNull, left), nil
@@ -373,7 +383,8 @@ func (p *parser) primary() (Expr, error) {
 				return Expr{Kind: domain.ExprLiteral, Type: datasource.TypeBoolean,
 					Value: strings.ToLower(t.text)}, nil
 			case "NULL":
-				return Expr{}, p.fail("`null` is not a value here: write `is null` or `is not null`")
+				p.at++
+				return Expr{Kind: domain.ExprLiteral, Type: domain.TypeNull}, nil
 			case "CASE":
 				return p.caseOf()
 			case "EXISTS":
@@ -384,18 +395,19 @@ func (p *parser) primary() (Expr, error) {
 			case "SELECT":
 				return Expr{}, p.fail("a subquery is not read here yet")
 			case "CAST":
-				return Expr{}, p.fail("`cast` is not read here: what a column holds is the dataset's business")
+				if p.peekAt(1).kind == kindPunct && p.peekAt(1).text == "(" {
+					return p.cast()
+				}
 			case "INTERVAL":
 				return Expr{}, p.fail("`interval` is not read here")
 			case "DATE", "TIME", "TIMESTAMP":
-				// `date '2026-11-10'` is how SQL spells a moment, and a person writing a panel writes
-				// it that way. The keyword adds nothing this side can use: what the engine does with
-				// the string is decided by the column it is compared against, which is the same
-				// answer `'2026-11-10'` gets. So it is read as the string it quotes, and a column
-				// that happens to be called `date` still reads as a column.
 				if next := p.peekAt(1); next.kind == kindString {
 					p.at += 2
-					return Expr{Kind: domain.ExprLiteral, Type: datasource.TypeText, Value: next.text}, nil
+					kind := strings.ToLower(t.text)
+					if kind == "timestamp" {
+						kind = datasource.TypeDateTime
+					}
+					return Expr{Kind: domain.ExprLiteral, Type: kind, Value: next.text}, nil
 				}
 			}
 		}
@@ -412,13 +424,9 @@ func (p *parser) primary() (Expr, error) {
 // tree spells "how many rows" — the star is a name the engine knows, not a column.
 func (p *parser) call(fn token) (Expr, error) {
 	p.at++
-	// `count(distinct x)` is one aggregate in this tree, not a modifier: the dialect spells it
-	// `count(distinct …)`, `uniqExact(…)` and so on, and the name says which one it is. Any other
-	// `distinct` inside a call would be a second spelling of something the tree has no node for.
 	if p.eatWord("distinct") {
 		if !strings.EqualFold(fn.text, "count") || fn.quoted {
-			return Expr{}, p.fail("`distinct` inside `%s(…)` is not read here: the tree has no "+
-				"such aggregate, and `count(distinct …)` is the one it has", fn.text)
+			return Expr{}, p.fail("DISTINCT inside an aggregate is only supported by COUNT")
 		}
 		inner, err := p.expr()
 		if err != nil {
@@ -430,11 +438,13 @@ func (p *parser) call(fn token) (Expr, error) {
 		if err := p.want(")", "the argument of `count(distinct …)`"); err != nil {
 			return Expr{}, err
 		}
-		return Expr{Kind: domain.ExprCall, Fn: "count_distinct",
-			Args: []Expr{inner}}, nil
+		return p.callSuffix(Expr{Kind: domain.ExprCall, Fn: "count", Distinct: true, Args: []Expr{inner}})
 	}
 	args := make([]Expr, 0, 2)
 	if p.eat("*") {
+		if fn.quoted || !strings.EqualFold(fn.text, "count") {
+			return Expr{}, p.fail("only COUNT accepts a star argument")
+		}
 		args = nil
 	} else if !p.isPunct(")") {
 		for {
@@ -451,13 +461,6 @@ func (p *parser) call(fn token) (Expr, error) {
 	if err := p.want(")", "the argument list of `"+fn.text+"`"); err != nil {
 		return Expr{}, err
 	}
-	if p.isWord("over") {
-		return Expr{}, p.fail("a window function (`over`) is not read here: it makes a value " +
-			"depend on the rows around it, which is not a row set's shape")
-	}
-	if p.isWord("filter") {
-		return Expr{}, p.fail("`filter (where …)` is not read here: narrow the rows in `where`")
-	}
 	name := fn.text
 	if !fn.quoted {
 		// A function is spelled in a case nobody chose; a quoted one is a name somebody wrote.
@@ -466,7 +469,7 @@ func (p *parser) call(fn token) (Expr, error) {
 	if name == "date_trunc" && !fn.quoted {
 		return p.grainOf(fn, args)
 	}
-	return Expr{Kind: domain.ExprCall, Fn: name, Args: args}, nil
+	return p.callSuffix(Expr{Kind: domain.ExprCall, Fn: name, Args: args})
 }
 
 // grainOf reads `date_trunc('day', ordered_on)` as that column read at that grain.

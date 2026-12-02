@@ -60,7 +60,7 @@ func fixture() map[string]*domain.Dataset {
 		},
 		Measures: []domain.DatasetMeasure{
 			{Name: "revenue", Expression: "sum(amount)"},
-			{Name: "buyers", Expression: "count_distinct(id)"},
+			{Name: "buyers", Expression: "count(distinct id)"},
 		},
 	}
 	cohorts := &domain.Dataset{
@@ -207,6 +207,12 @@ func call(fn string, args ...domain.Expr) domain.Expr {
 	return domain.Expr{Kind: domain.ExprCall, Fn: fn, Args: args}
 }
 
+func distinctCount(arg domain.Expr) domain.Expr {
+	expr := call("count", arg)
+	expr.Distinct = true
+	return expr
+}
+
 func binary(op string, left, right domain.Expr) domain.Expr {
 	return domain.Expr{Kind: domain.ExprBinary, Op: op, Args: []domain.Expr{left, right}}
 }
@@ -315,7 +321,7 @@ func TestSelection(t *testing.T) {
 	t.Run("a number under a scalar function is still a number", func(t *testing.T) {
 		// The role is read off the tree, not off the outermost name: `round` folds nothing, `sum`
 		// under it folds everything, so the selection is a number and needs no group.
-		want := "SELECT round(sum(amount), 2) AS revenue FROM public.orders LIMIT 1000"
+		want := "SELECT round(CAST(sum(amount) AS numeric), CAST(2 AS integer)) AS revenue FROM public.orders LIMIT 1000"
 		if got := statement(t, over("orders", call("round", measure("revenue"),
 			literal(datasource.TypeNumber, "2")), "revenue")); got != want {
 			t.Errorf("got\n  %s\nwant\n  %s", got, want)
@@ -763,7 +769,7 @@ func TestFunctions(t *testing.T) {
 	})
 
 	t.Run("distinct count", func(t *testing.T) {
-		got := statement(t, over("orders", call("count_distinct", column("id")), "n"))
+		got := statement(t, over("orders", distinctCount(column("id")), "n"))
 		if !strings.Contains(got, "count(distinct id) AS n") {
 			t.Errorf("got %s", got)
 		}
@@ -791,7 +797,7 @@ func TestFunctions(t *testing.T) {
 	t.Run("a scalar function around an aggregate is not nesting", func(t *testing.T) {
 		got := statement(t, over("orders", call("round", call("sum", column("amount")),
 			literal(datasource.TypeNumber, "0")), "revenue"))
-		if !strings.Contains(got, "round(sum(amount), 0)") {
+		if !strings.Contains(got, "round(CAST(sum(amount) AS numeric), CAST(0 AS integer))") {
 			t.Errorf("got %s", got)
 		}
 	})
@@ -817,7 +823,7 @@ func TestOperators(t *testing.T) {
 		{"add", binary(domain.OpAdd, column("amount"), literal(datasource.TypeNumber, "1")), "amount + 1"},
 		{"subtract", binary(domain.OpSub, column("amount"), literal(datasource.TypeNumber, "1")), "amount - 1"},
 		{"multiply", binary(domain.OpMul, column("amount"), literal(datasource.TypeNumber, "2")), "amount * 2"},
-		{"divide", binary(domain.OpDiv, column("amount"), literal(datasource.TypeNumber, "2")), "amount / 2"},
+		{"divide", binary(domain.OpDiv, column("amount"), literal(datasource.TypeNumber, "2")), "CAST(amount AS numeric) / 2"},
 		{"remainder", binary(domain.OpMod, column("amount"), literal(datasource.TypeNumber, "2")), "amount % 2"},
 		{"equals", binary(domain.OpEq, column("status"), s("a")), "status = 'a'"},
 		{"not equals", binary(domain.OpNe, column("status"), s("a")), "status <> 'a'"},
@@ -1021,12 +1027,15 @@ func TestWindow(t *testing.T) {
 		})
 	}
 
-	t.Run("a nested question may not be windowed", func(t *testing.T) {
+	t.Run("a nested question can limit its own rows", func(t *testing.T) {
 		inner := withWindow(5, 0)
-		expects(t, domain.Question{
+		got := statement(t, domain.Question{
 			Select: selectOne(column("status"), "status"),
 			From:   domain.Source{Query: &inner},
-		}, "from.query.limit", "read whole")
+		})
+		if !strings.Contains(got, "LIMIT 5)") || !strings.HasSuffix(got, "LIMIT 1000") {
+			t.Fatalf("nested and top-level limits must be independent: %s", got)
+		}
 	})
 }
 
@@ -1348,7 +1357,7 @@ func TestDialects(t *testing.T) {
 	question := domain.Question{
 		Select: []domain.Select{
 			{Expr: by("created_at", "month"), Key: "month"},
-			{Expr: call("count_distinct", column("id")), Key: "number_of_buyers"},
+			{Expr: distinctCount(column("id")), Key: "number_of_buyers"},
 			{Expr: call("percentile", column("amount"), literal(datasource.TypeNumber, "0.9")), Key: "p90"},
 		},
 		From: domain.Source{Dataset: "orders"},
@@ -1361,7 +1370,7 @@ func TestDialects(t *testing.T) {
 		{datasource.PostgreSQL, "percentile_cont(0.9) WITHIN GROUP (ORDER BY amount) AS p90"},
 		{datasource.StarRocks, "percentile_approx(amount, 0.9) AS p90"},
 		{datasource.Doris, "percentile_approx(amount, 0.9) AS p90"},
-		{datasource.ClickHouse, "quantileExact(0.9)(amount) AS p90"},
+		{datasource.ClickHouse, "quantileExactInclusiveOrNull(0.9)(amount) AS p90"},
 	}
 	for _, one := range percentiles {
 		t.Run(string(one.engine), func(t *testing.T) {
@@ -1379,7 +1388,7 @@ func TestDialects(t *testing.T) {
 	})
 
 	t.Run("a distinct count, per engine", func(t *testing.T) {
-		q := over("orders", call("count_distinct", column("id")), "n")
+		q := over("orders", distinctCount(column("id")), "n")
 		for engine, want := range map[datasource.Engine]string{
 			datasource.PostgreSQL: "count(distinct id)",
 			datasource.MySQL:      "count(distinct id)",
@@ -1842,7 +1851,7 @@ func TestFlagMatrixUnderAFold(t *testing.T) {
 		}, func(one capability) bool { return one.aggregate }},
 		{"count", func(one domain.Expr) domain.Expr { return call("count", one) },
 			func(capability) bool { return true }},
-		{"count_distinct", func(one domain.Expr) domain.Expr { return call("count_distinct", one) },
+		{"count(distinct)", distinctCount,
 			func(capability) bool { return true }},
 	}
 	for _, one := range capabilities {

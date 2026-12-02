@@ -300,7 +300,7 @@ func TestRenderJoinSources(t *testing.T) {
 				settings = " SETTINGS prefer_column_name_to_alias = 1"
 			}
 			derivedSQL := "(SELECT id AS " + q("id") + " FROM " + q("customers") +
-				" WHERE active = true" + settings + ") AS " + q("r")
+				" WHERE active = true) AS " + q("r")
 			cases := []struct {
 				name  string
 				joins []Join
@@ -353,8 +353,12 @@ func TestRenderJoinSources(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if got != test.want+settings {
-						t.Errorf("got\n  %s\nwant\n  %s", got, test.want+settings)
+					want := test.want + settings
+					if one.Name == "clickhouse" && strings.Contains(test.want, "LEFT JOIN") {
+						want += ", join_use_nulls = 1"
+					}
+					if got != want {
+						t.Errorf("got\n  %s\nwant\n  %s", got, want)
 					}
 				})
 			}
@@ -400,7 +404,6 @@ func TestCommonFunctionTranslations(t *testing.T) {
 	}{
 		{"count", nil, "count(*)"},
 		{"count", []string{"x"}, "count(x)"},
-		{"count_distinct", []string{"x"}, "count(distinct x)"},
 		{"sum", []string{"x"}, "sum(x)"},
 		{"avg", []string{"x"}, "avg(x)"},
 		{"min", []string{"x"}, "min(x)"},
@@ -425,11 +428,19 @@ func TestCommonFunctionTranslations(t *testing.T) {
 			want := test.want
 			if engine == datasource.ClickHouse {
 				switch test.name {
-				case "count_distinct":
-					want = "uniqExact(x)"
 				case "substr":
 					want = "substring(x, 1, 3)"
+				case "sum", "avg", "min", "max":
+					want = test.name + "OrNull(x)"
+				case "length":
+					want = "lengthUTF8(x)"
 				}
+			}
+			if test.name == "length" && (engine == datasource.MySQL || engine == datasource.StarRocks || engine == datasource.Doris) {
+				want = "char_length(x)"
+			}
+			if test.name == "round" && engine == datasource.PostgreSQL {
+				want = "round(CAST(x AS numeric), CAST(2 AS integer))"
 			}
 			if got, ok := one.Call(test.name, test.args, nil); !ok || got != want {
 				t.Errorf("%s: Call(%s, %v) = %q, %v; want %q", engine, test.name, test.args, got, ok, want)
@@ -577,6 +588,11 @@ func TestCallsRejectUnknownAndNativeFunctions(t *testing.T) {
 			}
 		}
 	}
+	for engine, one := range engines(t) {
+		if got, ok := one.Call("count_distinct", []string{"x"}, nil); ok || got != "" {
+			t.Errorf("%s accepted the old distinct count function: %q", engine, got)
+		}
+	}
 	if got, ok := standardCall("percentile", []string{"x", "0.9"}); ok || got != "" {
 		t.Errorf("standard translation accepted percentile: %q, %v", got, ok)
 	}
@@ -588,7 +604,7 @@ func TestCallsRejectInvalidArgumentCounts(t *testing.T) {
 		counts []int
 	}{
 		{[]string{"upper", "lower", "trim", "length", "abs", "sum", "avg", "min", "max",
-			"count_distinct", "bitmap_union", "bitmap_count", "hll_union", "hll_cardinality"}, []int{0, 2, 3}},
+			"bitmap_union", "bitmap_count", "hll_union", "hll_cardinality"}, []int{0, 2, 3}},
 		{[]string{"round", "percentile", "bitmap_and", "bitmap_or", "bitmap_andnot", "bitmap_xor",
 			"bitmap_contains", "array_contains"}, []int{0, 1, 3}},
 		{[]string{"substr"}, []int{0, 1, 2, 4}},
@@ -668,7 +684,7 @@ func TestPercentile(t *testing.T) {
 		// shared one: agreeing today is not the same as being the same engine.
 		datasource.StarRocks:  "percentile_approx(x, 0.99)",
 		datasource.Doris:      "percentile_approx(x, 0.99)",
-		datasource.ClickHouse: "quantileExact(0.99)(x)",
+		datasource.ClickHouse: "quantileExactInclusiveOrNull(0.99)(x)",
 	}
 	for engine, one := range engines(t) {
 		got, ok := one.Call("percentile", []string{"x", "0.99"},
@@ -713,7 +729,7 @@ func TestStandardSlotsAreTheStandard(t *testing.T) {
 		if got, ok := one.Call("count", nil, nil); !ok || got != "count(*)" {
 			t.Errorf("%s: count = %q, %v", engine, got, ok)
 		}
-		if got, ok := one.Call("count_distinct", []string{"x"}, []string{datasource.TypeText}); !ok ||
+		if got, ok := one.CountDistinctSQL("x"); !ok ||
 			got != "count(distinct x)" {
 			t.Errorf("%s: distinct count = %q, %v", engine, got, ok)
 		}

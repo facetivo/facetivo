@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { DashboardBody, DashboardFilter, DashboardPanel } from '@console/types'
 import { dashboardDrafts } from '../../state/dashboardDraft'
-import { buildQuestion, emptyForm, figure, isDashboardBody, panelFilters, parseDashboardBody, readPanelForm } from './dashboard'
+import { buildQuestion, DISTINCT_COUNT, emptyForm, figure, isDashboardBody, panelFilters, parseDashboardBody, readPanelForm } from './dashboard'
 
 const panel: DashboardPanel = { id: 'one', x: 0, y: 0, w: 6, h: 7, dataset: 'orders',
   question: { select: [{ key: 'amount', expr: { kind: 'column', name: 'amount' } }] }, viz: { kind: 'number' } }
@@ -69,6 +69,21 @@ describe('filter and chart editing semantics', () => {
   it('does not sort by hidden rows excluded by the current chart', () => {
     const form = { ...emptyForm('orders'), kind: 'scatter' as const, rows: ['old@month'], measures: ['col:amount', 'col:cost'] }
     expect(buildQuestion(form)).not.toHaveProperty('order')
+  })
+
+  it('saves and reopens distinct counts in both measures and sort order', () => {
+    const measure = `${DISTINCT_COUNT}:customer`
+    const form = { ...emptyForm('orders'), kind: 'bar' as const, rows: ['region'], measures: [measure],
+      order: { by: measure, desc: true } }
+    const question = buildQuestion(form)
+    const expression = { kind: 'call', fn: 'count', distinct: true, args: [{ kind: 'column', name: 'customer' }] }
+    expect(question).toMatchObject({
+      select: [{ key: 'region' }, { key: 'count_distinct_customer', expr: expression }],
+      order: [{ expr: expression, desc: true }],
+    })
+    const stored = { ...panel, viz: figure(form), question }
+    expect(isDashboardBody({ ...body, panels: [stored] })).toBe(true)
+    expect(readPanelForm(stored)).toMatchObject({ measures: form.measures, order: form.order })
   })
 })
 

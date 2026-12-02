@@ -111,20 +111,18 @@ func TestReads(t *testing.T) {
 			sql: "select a, b, count(*) as n from t " +
 				"where at = date '2026-11-10' group by 1,2 order by n desc",
 			want: "select a, b, count(*) n from t " +
-				"where (at = '2026-11-10') group by 1, 2 order by n desc",
+				"where (at = date '2026-11-10') group by 1, 2 order by n desc",
 		},
 		{
-			// A person writes a moment with the keyword in front of it, and so does a model. What the
-			// engine does with the string is decided by the column it is compared against, so the
-			// keyword is read and the value is the string it quotes.
+			// The parser preserves the keyword for typed temporal boundaries.
 			name: "a date written with its keyword",
 			sql:  "select a from t where d = date '2026-11-10'",
-			want: "select a from t where (d = '2026-11-10')",
+			want: "select a from t where (d = date '2026-11-10')",
 		},
 		{
 			name: "a timestamp, and a time, read the same way",
 			sql:  "select a from t where at >= timestamp '2026-11-10 09:00:00' and clock < time '18:00'",
-			want: "select a from t where (at >= '2026-11-10 09:00:00') and (clock < '18:00')",
+			want: "select a from t where (at >= timestamp '2026-11-10 09:00:00') and (clock < time '18:00')",
 		},
 		{
 			// The keyword is only a keyword in front of a string: a column called `date` is a column.
@@ -154,10 +152,9 @@ func TestReads(t *testing.T) {
 			want: "select percentile(x, 0.99) p from t group by region",
 		},
 		{
-			// `count(distinct …)` is one aggregate in this tree, so it arrives as one call.
 			name: "a count of distinct values",
 			sql:  "select count(distinct region) as n from t",
-			want: "select count_distinct(region) n from t",
+			want: "select count(distinct region) n from t",
 		},
 		{
 			name: "count of rows",
@@ -308,8 +305,7 @@ func TestRefuses(t *testing.T) {
 		clause string
 		want   string
 	}{
-		{"a union", "select a from a union select a from b", "", "a set operation is not read here"},
-		{"distinct", "select distinct a from t", "", "`distinct` is not read here"},
+		{"UNION without ALL", "select a from a union select a from b", "set", "expected `all` after UNION"},
 		// A question in brackets is a source now, so the only thing in brackets that is still
 		// refused is a join, which has no projection to stand on.
 		// The other thing that arrives in brackets is a join written as a tree, and it is refused for
@@ -328,17 +324,9 @@ func TestRefuses(t *testing.T) {
 		{"negated IN subquery is refused", "select a from t where a not in (select b from u)", "where", "a subquery after `in`"},
 		{"EXISTS in JOIN ON is refused", "select a from t join u on exists (select b from v)", "from", "`exists` is not read here"},
 		{"condition subquery in a derived table is refused", "select x.a from (select a from t where a in (select b from u)) x", "where", "a subquery after `in`"},
-		{"explicit LIMIT 0", "select a from t limit 0", "limit", "`limit 0` cannot be represented"},
-		{"explicit LIMIT 00", "select a from t limit 00 offset 2", "limit", "`limit 0` cannot be represented"},
-		{"aggregate LIMIT 0", "select count(*) as n from t limit 0", "limit", "`limit 0` cannot be represented"},
-		{"derived table LIMIT 0", "select x.a from (select a from t limit 0) x", "limit", "`limit 0` cannot be represented"},
-		{"a window function", "select sum(a) over () from t", "select", "a window function (`over`)"},
-		{"a distinct sum", "select sum(distinct amount) from t", "select", "the tree has no such aggregate"},
+		{"a distinct sum", "select sum(distinct amount) from t", "select", "only supported by COUNT"},
 		// The standard's grouping sets are the one `group by` shape this tree has no room for.
-		{"a grouping set", "select a from t group by rollup(a)", "group", "a grouping set is several answers"},
-		{"group by all", "select a from t group by all", "group", "say which columns group the answer"},
-		{"cast", "select cast(a as int) from t", "select", "`cast` is not read here"},
-		{"a null value", "select a from t where a = null", "where", "`null` is not a value here"},
+		{"group by all", "select a from t group by all", "group", "supply expressions or GROUPING SETS"},
 		// The coordinate lives on the dataset row; a statement that named one would be a second way
 		// to reach a table, and the ungranted one is the one that would matter.
 		{"a table instead of a dataset", "SELECT a FROM analytics.shop_orders WHERE is_paid", "from",
@@ -347,8 +335,7 @@ func TestRefuses(t *testing.T) {
 		// Nothing is implied: a statement that named no source is complete only next to the row it
 		// is stored in, and then the same text means two things in two datasets.
 		{"no source at all", "select a where is_paid", "from", "says where its rows come from"},
-		{"a right join", "select a from t right join u on t.id = u.id", "from", "a `right` join is not read here"},
-		{"nulls last", "select a from t order by a nulls last", "order", "`nulls first` / `nulls last`"},
+		{"a right join", "select a from t right join u on t.id = u.id", "from", "a `right` join is not supported here"},
 		{"a second statement", "select a from t; select a from u", "", "one statement is read at a time"},
 		{"string concatenation", "select a from t where a || b = 'x'", "where", "`||` is not read here"},
 		{"a join without on", "select a from t join u", "from", "this join needs `on`"},
@@ -358,8 +345,6 @@ func TestRefuses(t *testing.T) {
 		// about the construct rather than about where the reader happened to stop.
 		{"fetch first", "select a from t fetch first 10 rows only", "limit", "`fetch first … rows only` is not read here"},
 		{"like with an escape", `select a from t where b like 'x%' escape '\'`, "where", "`like … escape` is not read here"},
-		{"an aggregate filter", "select sum(a) filter (where b) from t", "select", "`filter (where …)` is not read here"},
-		{"is distinct from", "select a from t where a is distinct from b", "where", "`is distinct from` is not read here"},
 		{"an empty list", "select a from t where b in ()", "where", "`in ()` has no values in it"},
 		{"a negated column", "select a from t where -a = 1", "where", "a negated value is not read here"},
 		{"a string never closed", "select 'x from t", "", "a string is never closed"},
@@ -548,13 +533,21 @@ func describe(e Expr) string {
 	case domain.ExprIndex:
 		return describe(e.Args[0]) + "[" + describe(e.Args[1]) + "]"
 	case domain.ExprLiteral:
-		if e.Type == datasource.TypeText {
+		switch e.Type {
+		case datasource.TypeDate, datasource.TypeTime:
+			return e.Type + " '" + e.Value + "'"
+		case datasource.TypeDateTime:
+			return "timestamp '" + e.Value + "'"
+		case datasource.TypeText:
 			return "'" + e.Value + "'"
 		}
 		return e.Value
 	case domain.ExprCall:
 		if len(e.Args) == 0 {
 			return e.Fn + "(*)"
+		}
+		if e.Distinct {
+			return e.Fn + "(distinct " + describeWith(e.Args, ", ") + ")"
 		}
 		return e.Fn + "(" + describeWith(e.Args, ", ") + ")"
 	case domain.ExprBinary:

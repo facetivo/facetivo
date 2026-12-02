@@ -64,6 +64,7 @@ type DatasetInput struct {
 	Slug         string             `json:"slug"`
 	Name         string             `json:"name"`
 	DataSourceID string             `json:"dataSourceId"`
+	Catalog      *string            `json:"catalog"`
 	Kind         domain.DatasetKind `json:"kind"`
 	Schema       string             `json:"schema"`
 	Table        string             `json:"table"`
@@ -99,6 +100,7 @@ type UpdateDatasetInput struct {
 // SuggestDatasetInput asks what to prefill: a table to describe, or a statement to ask about.
 type SuggestDatasetInput struct {
 	DataSourceID string             `json:"dataSourceId"`
+	Catalog      string             `json:"catalog"`
 	Kind         domain.DatasetKind `json:"kind"`
 	Schema       string             `json:"schema"`
 	Table        string             `json:"table"`
@@ -286,6 +288,9 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 	if in.DomainID == nil && existing.DomainID != "" {
 		in.DomainID = &existing.DomainID
 	}
+	if in.Catalog == nil && in.Kind == domain.DatasetPhysical {
+		in.Catalog = &existing.Catalog
+	}
 	write, err := s.resolve(ctx, in.DatasetInput)
 	if err != nil {
 		return nil, err
@@ -308,6 +313,7 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 			fieldChange{"name", existing.Name, item.Name},
 			fieldChange{"kind", existing.Kind, item.Kind},
 			fieldChange{"dataSourceId", existing.DataSourceID, item.DataSourceID},
+			fieldChange{"catalog", existing.Catalog, item.Catalog},
 			fieldChange{"schema", existing.Schema, item.Schema},
 			fieldChange{"table", existing.Table, item.Table},
 			fieldChange{"statement", existing.Statement, item.Statement},
@@ -365,6 +371,10 @@ func (s *DatasetService) Suggest(ctx context.Context, actor *domain.User,
 		}
 		columns, err = s.sources.StatementColumns(ctx, actor, item.Slug, in.Statement)
 	case domain.DatasetPhysical:
+		catalog := strings.TrimSpace(in.Catalog)
+		if message := catalogProblem(item, catalog, in.Schema); message != "" {
+			return nil, httpx.ValidationError(map[string]string{"catalog": message})
+		}
 		table := strings.TrimSpace(in.Table)
 		if table == "" {
 			return nil, httpx.ValidationError(map[string]string{
@@ -374,7 +384,7 @@ func (s *DatasetService) Suggest(ctx context.Context, actor *domain.User,
 		if schema := strings.TrimSpace(in.Schema); schema != "" {
 			table = schema + "." + table
 		}
-		columns, err = s.sources.TableColumns(ctx, actor, item.Slug, table)
+		columns, err = s.sources.tableColumnsInCatalog(ctx, actor, item.Slug, catalog, table)
 	default:
 		return nil, httpx.ValidationError(map[string]string{
 			"kind": "A dataset is either a table or a query.",
@@ -456,6 +466,7 @@ func suggestTypeShape(shape datasource.TypeShape, key bool, depth int, nodes *in
 // PreviewInput asks what a dataset would return, before it exists: a table, or a query.
 type PreviewInput struct {
 	DataSourceID string             `json:"dataSourceId"`
+	Catalog      string             `json:"catalog"`
 	Kind         domain.DatasetKind `json:"kind"`
 	Schema       string             `json:"schema"`
 	Table        string             `json:"table"`
@@ -489,6 +500,10 @@ func (s *DatasetService) Preview(ctx context.Context, actor *domain.User,
 	var statement string
 	switch in.Kind {
 	case domain.DatasetPhysical:
+		catalog := strings.TrimSpace(in.Catalog)
+		if message := catalogProblem(item, catalog, in.Schema); message != "" {
+			return nil, httpx.ValidationError(map[string]string{"catalog": message})
+		}
 		table := strings.TrimSpace(in.Table)
 		if schema := strings.TrimSpace(in.Schema); schema != "" {
 			table = schema + "." + table
@@ -497,6 +512,12 @@ func (s *DatasetService) Preview(ctx context.Context, actor *domain.User,
 			return nil, httpx.ValidationError(map[string]string{
 				"table": "That is not a table name this platform will read.",
 			})
+		}
+		if catalog != "" {
+			table, err = datasource.NewNamespace(catalog, "").QualifiedTable(table)
+			if err != nil {
+				return nil, httpx.ValidationError(map[string]string{"table": err.Error()})
+			}
 		}
 		statement = fmt.Sprintf("SELECT * FROM %s LIMIT %d", table, limit)
 	case domain.DatasetVirtual:
@@ -693,6 +714,9 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 		AnswerTTLSeconds:    noZero(in.AnswerTTLSeconds),
 		RefreshSeconds:      noZero(in.RefreshSeconds),
 	}
+	if in.Kind != domain.DatasetPhysical && in.Catalog != nil && strings.TrimSpace(*in.Catalog) != "" {
+		fields["catalog"] = "Only a physical dataset can select a catalog."
+	}
 	// Two bounds, checked here rather than at the database so the sentence names the field. Zero is
 	// not an error: it is the same answer as an empty box, which is "whatever the platform says".
 	if in.QueryTimeoutSeconds != nil && *in.QueryTimeoutSeconds != 0 &&
@@ -719,6 +743,14 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 
 	switch in.Kind {
 	case domain.DatasetPhysical:
+		if in.Catalog != nil {
+			write.Catalog = strings.TrimSpace(*in.Catalog)
+		}
+		if connection != nil {
+			if message := catalogProblem(connection, write.Catalog, write.Schema); message != "" {
+				fields["catalog"] = message
+			}
+		}
 		switch {
 		case write.Table == "":
 			fields["table"] = "A physical dataset is a table: name it."
@@ -806,6 +838,22 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 		write.Measures = &measures
 	}
 	return write, nil
+}
+
+func catalogProblem(connection *domain.DataSource, catalog, schema string) string {
+	if catalog == "" {
+		return ""
+	}
+	if !datasource.SupportsCatalog(datasource.Engine(connection.Engine)) {
+		return "This database does not support a dataset catalog."
+	}
+	if !dialect.PlainName(catalog) {
+		return "Use a plain catalog name."
+	}
+	if !dialect.PlainName(strings.TrimSpace(schema)) {
+		return "A dataset catalog requires an explicit database name."
+	}
+	return ""
 }
 
 const (

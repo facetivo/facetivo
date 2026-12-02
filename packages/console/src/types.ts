@@ -1091,6 +1091,7 @@ export interface Dataset {
   slug: string
   name: string
   dataSourceId: string
+  catalog?: string
   /** The rows of a table dataset, row-major and aligned to `columns`; empty for the other kinds. */
   rows?: unknown[][]
   /** How it reached the reader: granted to them as themselves, or to a group they are in. */
@@ -1131,7 +1132,7 @@ export interface Dataset {
 }
 
 export type WorkbenchDataset = Omit<Dataset,
-  'dataSourceId' | 'dataSourceName' | 'dataSourceSlug' | 'schema' | 'table' | 'statement' | 'rows'>
+  'dataSourceId' | 'dataSourceName' | 'dataSourceSlug' | 'catalog' | 'schema' | 'table' | 'statement' | 'rows'>
 
 /** What a dataset returns when it is looked at: columns, the first rows, and whether more existed. */
 export interface DatasetPreview {
@@ -1187,6 +1188,7 @@ export interface DatasetPayload {
   slug: string
   name: string
   dataSourceId: string
+  catalog?: string
   kind: DatasetKind
   schema?: string
   table?: string

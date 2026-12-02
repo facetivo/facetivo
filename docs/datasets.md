@@ -12,9 +12,12 @@ Each domain binds to one data source. A data source can back multiple domains. W
 show the business domain and the datasets the reader can access. Access is granted per dataset.
 
 A query over multiple distinct dataset IDs requires one shared, non-empty domain. This applies to
-JOINs, CTEs and subqueries. Repeated references to the same standalone dataset are allowed. External
+JOINs, CTEs, subqueries and UNION ALL branches. Repeated references to the same standalone dataset are allowed. External
 data in a query must use one physical connection. An administrator can publish a standalone wide table,
-view or virtual dataset with the business join logic already built in.
+view or virtual dataset with the business join logic already built in. For a physical dataset on
+StarRocks or Doris, an administrator may choose its catalog and database when publishing it.
+Leaving the catalog empty uses the connection default. An external catalog and the internal
+catalog can participate in the same query through one connection and domain.
 
 Choose a `domainId` before composing a statement that reads multiple datasets. Every referenced
 dataset must belong to the selected domain. With no domain selected, a statement can read one
@@ -150,7 +153,7 @@ A temporal column implies filterable, dimension and aggregatable. The query choo
 
 ### Array expansion
 
-Readers can expand any published array field on StarRocks and PostgreSQL. Expansion exposes the
+Readers can expand any published array field on StarRocks, ClickHouse and PostgreSQL. Expansion exposes the
 number of elements per parent row. An array with no element declaration still contributes rows
 for counting, with its element value kept opaque.
 
@@ -163,7 +166,7 @@ GROUP BY 1
 
 Each `UNNEST` takes one declared array field and introduces an element column. Use `i.item` for a
 scalar element and `i.item.sku` for a declared struct field. NULL and empty arrays produce zero rows.
-A NULL element still takes one row. StarRocks and PostgreSQL support this Dataset SQL operation.
+A NULL element still takes one row.
 Expansion stays within the parent dataset, including when the dataset is standalone. A join to
 another dataset still requires the same data domain and physical connection.
 
@@ -191,28 +194,17 @@ value looks, so declaring a column needs no second language. The same field cove
 and an integer one — `20060102` on a `varchar` is a string of that shape, on a `bigint` it is the
 number with those digits.
 
-**The direction of conversion is the whole point.** A filter on such a column is written in the
-column's own shape — `day >= '2026-09-01' AND day < '2026-10-01'`, `yyyymmdd BETWEEN 20260901 AND
-20260930` — never `cast(day as timestamp) > …`. A cast in a predicate is a function of the column,
-and a function of the column cannot use an index on it: on practically every engine that turns a
-range scan into a full scan. Comparing the column to a constant in its own representation keeps the
-predicate sargable.
+Write a typed boundary such as `partition_day >= DATE '2026-11-15'`. The compiler encodes the
+constant using the column's layout or epoch unit. An integer partition stored as `YYYYMMDD` therefore
+compares directly to `20261115`. The predicate leaves the column bare so the engine can prune
+partitions or use its index.
 
-That only holds when the layout's fields run in time order, because the comparison is a string or
-number comparison:
-
-- `2006-01-02`, `20060102`, `2006-01` — the order of the text is the order of the dates.
-- `02/01/2006`, `03-2006`, `15:04:05 2006-01-02` — it is not: `'31/12/2026'` sorts after
-  `'01/01/2027'`, so **a range filter returns the wrong rows**. Not a slow query — a wrong answer:
-  `BETWEEN '01/01/2026' AND '31/12/2026'` compares the day part first and picks up every January
-  the table ever had. Ordering by the column is wrong for the same reason, and so is `min`/`max`.
-
-The platform **warns and accepts**. A layout whose fields are out of order says what breaks —
-wrong rows out of a range filter, and an index that cannot be used even if the comparison were
-right — and suggests doing the conversion once in a calculated column instead of in every
-predicate. It does not refuse the layout: the person may be answering a question the platform does
-not know about, and a rule that blocks a legitimate schema is worse than a warning nobody had to
-obey.
+Range predicates require the stored representation to sort chronologically. Layouts such as
+`2006-01-02`, `20060102` and `2006-01` meet that requirement. A layout like `02/01/2006` can still be
+published and used for equality with an exact boundary. Dataset SQL refuses range predicates on it.
+If a boundary cannot be represented at the column's precision, the query asks for a representable
+boundary. For example, a monthly partition can be compared to the first day of a month. Publish a
+sortable physical column when a dataset needs chronological range filtering on other layouts.
 
 Grouping by a grain is the one place an expression is unavoidable — `substr(day, 1, 7)` for a month
 of a `YYYY-MM-DD` string, `yyyymmdd / 100` for a month of an integer. That is accepted because it
@@ -239,10 +231,10 @@ Ad-hoc sum, average, minimum, maximum and percentile operations first check the 
 permission of their inputs. Only their own authorized sources are discharged; a sibling expression
 is not authorized merely because another part of the expression computes a statistic.
 
-Count with no argument reads no field. Direct count/count_distinct of a field retains the platform's
-explicit presence-counting allowance. Counting a computed expression requires its unreleased sources
-to be filterable; a CASE condition inside a statistic also requires filtering permission. These are
-authorization rules, not anonymity guarantees.
+Count with no argument reads no field. `COUNT(value)` and `COUNT(DISTINCT value)` applied directly to
+a field retain the platform's presence-counting allowance. Counting a computed expression requires
+its unreleased sources to be filterable. A CASE condition inside a statistic also requires filtering
+permission. These are authorization rules, not anonymity guarantees.
 
 Bitmap and HLL merging preserves source declarations. A bitmap returned by bitmap_union is still a
 restricted collection. Its use in bitmap_contains under ON follows the query's dataset scope.
@@ -338,28 +330,33 @@ column says what it is with its label.
 
 ## Query boundary
 
-Ordinary readers submit platform SQL through dataset_ask, the HTTP ask endpoint, chart fences or the
-HTML page bridge. They share the same compiler. EXISTS and IN subqueries are refused; FROM subqueries
-and multiple JOINs are supported. JOINs preserve row multiplicity and never synthesize grouping or
-deduplication. Expressions preserve arithmetic precedence.
+Agent, Workbench SQL, dashboards, chart fences and the document bridge share the same Dataset SQL
+compiler. FROM subqueries, named CTEs and JOINs accept published datasets. CTEs are bound once by the
+platform; each engine decides how it runs multiple references. LEFT SEMI JOIN keeps only rows with
+a match and LEFT ANTI JOIN keeps only rows without one. Columns on the lookup side are scoped to
+the join condition. Expression subqueries such as EXISTS and IN (SELECT ...) are unsupported.
 
-### What the reader refuses, and why
-
-A statement is read, not rewritten: the tree the reader builds has to hold exactly what was written,
-so a few shapes are refused by name rather than approximated.
-
-- **No set operations.** `UNION`, `INTERSECT` and `EXCEPT` have no node in that tree — "a set
-  operation is not read here". A funnel written as four `UNION ALL` branches is not one answer this
-  platform can give; the same question is a select list with conditional aggregates.
-- **One name per output column.** Two selections under one name — `evt AS k, base AS k`, and equally
-  `evt, evt`, whose default names collide — are refused: "two entries are carried under `k`: a group,
-  an order and a drawing all point at a name, so a name points at one entry". Grouping, ordering and a
-  chart's field bindings all refer to output columns by name, so a duplicated name is an ambiguous
-  reference rather than a display quirk. Two spellings of one metric (`uv_1d`, `uv_7d`) are the fix.
-- **No alias that shadows an input field, on ClickHouse.** An output alias that repeats a column of
-  the source is refused there and only there: "The output alias conflicts with an input field on
-  ClickHouse; choose a distinct alias." The other engines resolve it, so a template that works on
-  Postgres can fail on ClickHouse with no change to the question.
+- `SELECT DISTINCT` checks every output field it deduplicates. `UNION ALL` preserves duplicates and
+  combines compatible scalar columns by position. The first branch names the output.
+- `GROUP BY` can use a published dimension outside the output. StarRocks, Doris, ClickHouse,
+  PostgreSQL and MySQL support `ROLLUP`. The first four engines also support arbitrary
+  `GROUPING SETS`. `GROUPING(key)` distinguishes subtotal placeholders from NULLs in actual rows.
+- Window functions include `ROW_NUMBER`, `RANK`, `DENSE_RANK`, `LAG`, `LEAD` and rolling
+  `SUM`, `AVG`, `COUNT`, `MIN` and `MAX` with `ROWS` frames. The partition and order keys must be
+  showable or approved statistics. Use an outer query to filter a value computed by a window.
+- `FILTER (WHERE ...)` applies to one aggregate and checks the predicate fields as filters.
+  `NULL`, `IS DISTINCT FROM`, `NULLS FIRST/LAST` and a subquery's own `ORDER BY` and `LIMIT` are
+  available. `LIMIT 0` returns columns and zero rows.
+- `CAST` converts supported scalar types and preserves their field declarations. `arg_min` and
+  `arg_max` return a showable value under a showable key on StarRocks, Doris, ClickHouse and
+  PostgreSQL. Add a unique key when selecting a tied row through a window.
+- Division returns a fractional number. A missing side of a left join yields NULL. `COUNT` remains
+  zero on empty input, and the other basic numeric aggregates yield NULL. `length` counts
+  characters. Percentile on StarRocks and Doris uses its approximate implementation.
+- Each output needs a unique column name. On ClickHouse, an output alias can reuse an input name
+  only when both refer to the same value.
+- In-process datasets support direct row reads, predicates, DISTINCT and a whole-table COUNT(*).
+  A query that needs a database engine is refused during preparation.
 
 ### Narrowing a statement without rewriting it
 

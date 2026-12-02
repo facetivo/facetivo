@@ -38,6 +38,7 @@ const SOURCE_FIELDS = [
   'kind',
   'table',
   'schema',
+  'catalog',
   'statement',
   'defaultLocale',
 ]
@@ -126,6 +127,7 @@ export function DatasetEditor({
   // Rows of a table dataset, edited in the grid and sent as the content of the definition.
   const [rows, setRows] = useState<unknown[][]>([])
   const [schema, setSchema] = useState('')
+  const [catalog, setCatalog] = useState('')
   const [table, setTable] = useState('')
   const [statement, setStatement] = useState('')
   const [description, setDescription] = useState('')
@@ -157,32 +159,34 @@ export function DatasetEditor({
   // The catalogue comes from the connection rather than from memory: a schema nobody can spell is a
   // schema that gets typed wrong. A failed read leaves both fields as text instead of emptying them.
   const origin = sources.find((source) => source.id === dataSourceId)
+  const supportsCatalog = origin?.engine === 'starrocks' || origin?.engine === 'doris'
+  const catalogOverride = supportsCatalog && kind === 'physical' ? catalog.trim() : ''
   // Two questions in the order the form asks them: which schemas this connection has, then the
   // tables inside the one that was picked. Asking for both at once means reading every table of
   // every database to draw one dropdown.
   const schemaQuery = useQuery({
     queryKey: ['datasource-schemas', origin?.slug ?? ''],
     queryFn: () => api.dataSourceSchemas(origin!.slug),
-    enabled: open && canReadSource && Boolean(origin?.slug),
+    enabled: open && canReadSource && !catalogOverride && Boolean(origin?.slug),
     staleTime: 60_000,
     retry: false,
   })
   const schemas = useMemo(
-    () => canReadSource ? (schemaQuery.data?.items ?? []).map((entry) => entry.name).filter(Boolean).sort() : [],
-    [canReadSource, schemaQuery.data],
+    () => canReadSource && !catalogOverride ? (schemaQuery.data?.items ?? []).map((entry) => entry.name).filter(Boolean).sort() : [],
+    [canReadSource, catalogOverride, schemaQuery.data],
   )
   const tableQuery = useQuery({
     queryKey: ['datasource-tables', origin?.slug ?? '', schema],
     queryFn: () => api.dataSourceTables(origin!.slug, schema || undefined),
     // No schema picked is the connection's own database, which the server knows: asking for the
     // tables of it is not the same question as asking for nothing.
-    enabled: open && canReadSource && Boolean(origin?.slug),
+    enabled: open && canReadSource && !catalogOverride && Boolean(origin?.slug),
     staleTime: 60_000,
     retry: false,
   })
   const tablesInSchema = useMemo(
-    () => canReadSource ? tableQuery.data?.items ?? [] : [],
-    [canReadSource, tableQuery.data],
+    () => canReadSource && !catalogOverride ? tableQuery.data?.items ?? [] : [],
+    [canReadSource, catalogOverride, tableQuery.data],
   )
 
   const [fields, setFields] = useState<Record<string, string>>({})
@@ -302,6 +306,7 @@ export function DatasetEditor({
     setKind(full?.kind ?? 'physical')
     setRows(full?.rows ?? [])
     setSchema(full?.schema ?? '')
+    setCatalog(full?.catalog ?? '')
     setTable(full?.table ?? '')
     setStatement(full?.statement ?? '')
     setDescription(full?.description ?? '')
@@ -408,6 +413,7 @@ export function DatasetEditor({
       const result = await api.previewDataset({
         dataSourceId,
         kind,
+        catalog: catalogOverride || undefined,
         schema: kind === 'physical' ? schema : undefined,
         table: kind === 'physical' ? table : undefined,
         statement: kind === 'virtual' ? statement : undefined,
@@ -431,6 +437,7 @@ export function DatasetEditor({
       const result = await api.suggestDatasetColumns({
         dataSourceId,
         kind,
+        catalog: catalogOverride || undefined,
         schema: kind === 'physical' ? schema : undefined,
         table: kind === 'physical' ? table : undefined,
         statement: kind === 'virtual' ? statement : undefined,
@@ -485,6 +492,7 @@ export function DatasetEditor({
       dataSourceId: kind === 'table' ? '' : dataSourceId,
       domainId,
       kind,
+      catalog: catalogOverride,
       schema: kind === 'physical' ? schema : '',
       table: kind === 'physical' ? table : '',
       statement: kind === 'virtual' ? statement : '',
@@ -685,6 +693,15 @@ export function DatasetEditor({
 
               {kind === 'physical' ? (
                 <div className="form-row">
+                  {supportsCatalog ? <Field label={t('datasource.catalog')} htmlFor="dataset-catalog"
+                    error={fields.catalog} hint={t('datasets.catalogHint')}>
+                    <Input id="dataset-catalog" value={catalog} disabled={formDisabled}
+                      placeholder={origin?.catalog || 'default_catalog'} onChange={(event) => {
+                        sourceReadRef.current++
+                        setReading(false)
+                        setCatalog(event.target.value)
+                      }} autoComplete="off" spellCheck={false} />
+                  </Field> : null}
                   <Field label={t('datasets.schema')} htmlFor="dataset-schema" error={fields.schema}>
                     {schemas.length ? (
                       <Select disabled={formDisabled}

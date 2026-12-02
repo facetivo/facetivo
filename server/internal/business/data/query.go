@@ -31,6 +31,7 @@ const (
 	answerTTL            = 60 * time.Second
 	answerCacheLimit     = 256 * 1024
 	queryCompilerVersion = "lineage-v4-fields"
+	answerSemantics      = "olap-calculation-v1"
 )
 
 type askedQuestion struct {
@@ -70,15 +71,7 @@ func (s *DatasetService) askBound(ctx context.Context, actor *domain.User, quest
 	}
 	// A local answer has no statement: rendering one only to throw it away would put a sentence in
 	// the log that nothing ever ran.
-	statement := ""
-	if !asked.local {
-		rendered, err := asked.statement()
-		if err != nil {
-			return nil, err
-		}
-		statement = rendered
-	}
-	key := asked.answerKey()
+	key := digestAnswer([2]string{answerSemantics, asked.answerKey()})
 	if cached, err := s.repo.CachedAnswer(ctx, key); err == nil && cached != nil {
 		s.refreshBehind(ctx, actor, key, cached, asked)
 		return cached, nil
@@ -88,7 +81,7 @@ func (s *DatasetService) askBound(ctx context.Context, actor *domain.User, quest
 		if err != nil {
 			return nil, err
 		}
-		answer.SQL, answer.Source = statement, asked.source.Slug
+		answer.Source = asked.source.Slug
 		s.remember(ctx, key, answer, asked.read.answerTTLOf())
 		return answer, nil
 	})
@@ -113,10 +106,6 @@ func (s *DatasetService) refreshBehind(ctx context.Context, actor *domain.User, 
 	if asked.read.refreshOf() <= 0 || cached.ComputedAt.IsZero() || time.Since(cached.ComputedAt) < asked.read.refreshOf() {
 		return
 	}
-	statement, err := asked.statement()
-	if err != nil {
-		return
-	}
 	background, cancel := context.WithTimeout(context.WithoutCancel(ctx), asked.read.timeoutOf())
 	go func() {
 		defer cancel()
@@ -132,7 +121,7 @@ func (s *DatasetService) refreshBehind(ctx context.Context, actor *domain.User, 
 		if err != nil {
 			return
 		}
-		answer.SQL, answer.Source = statement, asked.source.Slug
+		answer.Source = asked.source.Slug
 		s.remember(background, key, answer, asked.read.answerTTLOf())
 	}()
 }
@@ -169,10 +158,22 @@ func (s *DatasetService) prepareBound(ctx context.Context, actor *domain.User, q
 		if !ok {
 			return nil, httpx.NewError(422, "dialect_unknown", fmt.Sprintf("this build cannot write %s", source.Engine))
 		}
+		for slug, item := range scope.bound {
+			if item.Kind == domain.DatasetPhysical && item.SourceCatalog != "" && item.Schema == "" {
+				physical := *item
+				physical.Schema = source.Database
+				scope.bound[slug] = &physical
+			}
+		}
 	}
 	compiled, fields := compileQuestion(&question, written, 1, scope)
 	if len(fields) != 0 {
 		return nil, httpx.ValidationError(fields)
+	}
+	if local {
+		if err := validateFrameQuestion(question); err != nil {
+			return nil, httpx.ValidationError(map[string]string{"sql": err.Error()})
+		}
 	}
 	return &askedQuestion{source: source, written: written, query: compiled.asked,
 		question: question, read: scope, local: local}, nil
@@ -208,12 +209,6 @@ func (q *askedQuestion) answerKey() string {
 }
 
 type scopeSet struct {
-	// withs is what this statement has named so far, and named is the body each name stands for:
-	// a name read twice is one `with` entry, not two.
-	withs []dialect.With
-	// named is the statement each name stands for, written out: the same name written twice with one
-	// body is one entry, and a name standing for a different body is given a name of its own.
-	named            map[string]string
 	versions         map[string]int64
 	bound            map[string]*domain.Dataset
 	timeout          time.Duration
@@ -243,6 +238,16 @@ func bindQuestion(question *domain.Question, declared map[string]*domain.Dataset
 func (s *scopeSet) bindSources(question *domain.Question, declared map[string]*domain.Dataset, depth int) error {
 	if question == nil || depth > askMaxDepth {
 		return errors.New("this question is written out of too many others")
+	}
+	for _, named := range question.With {
+		if err := s.bindSources(named.Query, declared, depth+1); err != nil {
+			return err
+		}
+	}
+	for _, branch := range question.UnionAll {
+		if err := s.bindSources(branch, declared, depth+1); err != nil {
+			return err
+		}
 	}
 	if err := s.bindSource(question.From, declared, depth); err != nil {
 		return err
@@ -561,28 +566,4 @@ func localOf(item *domain.Dataset) *dialect.LocalTable {
 		columns[i] = dialect.LocalColumn{Name: column.Name, Type: column.DataType}
 	}
 	return &dialect.LocalTable{Columns: columns, Rows: item.Rows}
-}
-
-// keepWith registers a named question and answers the name the SQL reads it by. A name written twice
-// with the same body is one entry — that is what makes `from b l join b r` one materialized result
-// rather than two — and a name that already stands for a different body is given a name of its own
-// rather than silently replacing the first.
-func (s *scopeSet) keepWith(name, written string, asked dialect.Asked) string {
-	if s.named == nil {
-		s.named = map[string]string{}
-	}
-	final := name
-	for at := 2; ; at++ {
-		previous, taken := s.named[final]
-		if !taken {
-			break
-		}
-		if previous == written {
-			return final
-		}
-		final = fmt.Sprintf("%s_%d", name, at)
-	}
-	s.named[final] = written
-	s.withs = append(s.withs, dialect.With{Name: final, Body: asked})
-	return final
 }

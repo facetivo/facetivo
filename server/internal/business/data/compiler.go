@@ -28,6 +28,7 @@ type expression struct {
 	returns    string
 	refs       []reference
 	aggregate  bool
+	window     bool
 	row        bool
 	children   []expression
 	precedence int
@@ -59,12 +60,15 @@ type name struct {
 }
 
 type resolver struct {
-	dialect dialect.Dialect
-	fields  map[string]string
-	depth   int
-	own     string
-	sources map[string]map[string]name
-	scope   *scopeSet
+	dialect       dialect.Dialect
+	fields        map[string]string
+	depth         int
+	own           string
+	sources       map[string]map[string]name
+	scope         *scopeSet
+	compiler      *queryCompiler
+	groupingKeys  map[string]bool
+	clauseAliases map[string]expression
 	// A published measure may use private inputs inside its approved statistic.
 	publishingMeasure bool
 	// momentOn is the column the expression being read is compared with, carried so `now` can be
@@ -78,7 +82,23 @@ type compiledQuestion struct {
 	outputs map[string]expression
 }
 
+// queryCompiler owns CTE symbols for one statement. The dataset scope stays responsible
+// for authorized declarations, connection selection and execution policy.
+type queryCompiler struct {
+	dialect dialect.Dialect
+	scope   *scopeSet
+	ctes    map[string]compiledQuestion
+	withs   []dialect.With
+	legacy  map[string]string
+}
+
 func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, scope *scopeSet) (compiledQuestion, map[string]string) {
+	c := &queryCompiler{dialect: written, scope: scope, ctes: map[string]compiledQuestion{}}
+	return c.question(q, depth)
+}
+
+func (c *queryCompiler) question(q *domain.Question, depth int) (compiledQuestion, map[string]string) {
+	written, scope := c.dialect, c.scope
 	out := compiledQuestion{outputs: map[string]expression{}}
 	fields := map[string]string{}
 	fail := func(path, message string) (compiledQuestion, map[string]string) {
@@ -88,8 +108,28 @@ func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, sco
 	if q == nil || depth > askMaxDepth {
 		return fail("", "this question is written out of too many others")
 	}
-	if depth > 1 && (q.Limit > 0 || q.Offset > 0) {
-		return fail("limit", "a nested question is read whole; a limit or an offset belongs to the question that asks")
+	if len(q.With) != 0 {
+		if depth != 1 {
+			return fail("with", "CTE definitions must be bound at the root of the query")
+		}
+		for _, named := range q.With {
+			_, duplicate := c.ctes[named.Name]
+			if duplicate || !dialect.PlainName(named.Name) {
+				return fail("with", "a CTE needs a unique plain name")
+			}
+			if named.Query == nil {
+				return fail("with", "a CTE needs a query")
+			}
+			inner, bad := c.question(named.Query, depth+1)
+			if len(bad) != 0 {
+				return out, prefixedFields("with."+named.Name, bad)
+			}
+			c.ctes[named.Name] = inner
+			c.withs = append(c.withs, dialect.With{Name: named.Name, Body: inner.asked})
+		}
+	}
+	if len(q.UnionAll) != 0 {
+		return c.union(q, depth)
 	}
 	own := strings.TrimSpace(q.From.As)
 	if own != "" && !dialect.PlainName(own) {
@@ -99,7 +139,7 @@ func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, sco
 		return fail("from.as", "a question with a join has to name its own source too")
 	}
 	r := &resolver{dialect: written, fields: fields, depth: depth,
-		own: own, sources: map[string]map[string]name{}, scope: scope}
+		own: own, sources: map[string]map[string]name{}, scope: scope, compiler: c}
 	joined := len(q.Joins) != 0
 	base, _, names, sourceFields := r.source(q.From, own, joined)
 	if len(sourceFields) != 0 {
@@ -107,14 +147,17 @@ func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, sco
 	}
 	r.sources[own] = names
 	out.asked.From, out.asked.FromAlias = base, own
+	out.asked.Distinct, out.asked.LimitZero = q.Distinct, q.LimitZero
 	if q.From.CTE != "" && base.Table == own {
 		// `from recent` reads a table called recent: writing `as recent` again says nothing and is
 		// one more name for a reader to reconcile.
 		out.asked.FromAlias = ""
 	}
-	if depth == 1 {
-		out.asked.Limit, out.asked.Offset = clampLimit(q.Limit), clampOffset(q.Offset)
+	out.asked.Limit, out.asked.Offset = q.Limit, clampOffset(q.Offset)
+	if depth == 1 && !q.LimitZero {
+		out.asked.Limit = clampLimit(q.Limit)
 	}
+	usedAliases := map[string]bool{own: true}
 	for i, join := range q.Joins {
 		alias := strings.TrimSpace(join.As)
 		if alias == "" {
@@ -126,11 +169,12 @@ func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, sco
 		if alias == own {
 			return fail("joins", fmt.Sprintf("%q is already this question's own source", alias))
 		}
-		if _, exists := r.sources[alias]; exists {
+		if usedAliases[alias] {
 			return fail("joins", fmt.Sprintf("%q already names a source of this question", alias))
 		}
+		usedAliases[alias] = true
 		kind := strings.ToLower(strings.TrimSpace(join.Kind))
-		if kind != "" && kind != domain.JoinLeft && kind != domain.JoinInner && kind != domain.JoinCross {
+		if kind != "" && kind != domain.JoinLeft && kind != domain.JoinInner && kind != domain.JoinCross && kind != domain.JoinSemi && kind != domain.JoinAnti {
 			return fail("joins", fmt.Sprintf("%q is not a kind of join", join.Kind))
 		}
 		if join.Source.Unnest != nil {
@@ -169,7 +213,7 @@ func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, sco
 				return fail("joins", path+": the condition could not be written")
 			}
 
-			if condition.aggregate {
+			if condition.aggregate || condition.window {
 				return fail(path, "on runs before anything is aggregated")
 			}
 			if condition.returns != datasource.TypeBoolean {
@@ -187,10 +231,26 @@ func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, sco
 			}
 			rendered.On = condition.sql
 		}
+		if kind == domain.JoinSemi || kind == domain.JoinAnti {
+			delete(r.sources, alias)
+		}
 		out.asked.Joins = append(out.asked.Joins, rendered)
 	}
 	if len(q.Select) == 0 {
 		return fail("select", "a question that selects nothing has no answer in it")
+	}
+	if len(q.GroupSets) != 0 {
+		if len(q.Group) != 0 || len(q.GroupKeys) != 0 {
+			return fail("groupSets", "provide grouping keys inside the grouping sets")
+		}
+		sets, keys, ok := r.compileGroupingSets(q.GroupSets)
+		if !ok {
+			return out, fields
+		}
+		if _, supported := written.GroupingSQL(sets); !supported {
+			return fail("groupSets", "this database does not support these grouping sets")
+		}
+		out.asked.GroupSets, r.groupingKeys = sets, keys
 	}
 	selects := make([]expression, len(q.Select))
 	for i, selection := range q.Select {
@@ -221,7 +281,7 @@ func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, sco
 				return fail(path+".key", "The output alias conflicts with an input field on ClickHouse; choose a distinct alias.")
 			}
 		}
-		if depth == 1 {
+		if depth == 1 || q.Distinct {
 			if opaqueOutput(value) {
 				return fail(path, "opaque values and containers of opaque values may not be displayed; select declared fields instead")
 			}
@@ -232,14 +292,17 @@ func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, sco
 		selects[i], out.outputs[key] = value, value
 		out.asked.Select = append(out.asked.Select, dialect.Selection{Expression: value.sql, Alias: key, Returns: value.returns})
 	}
-	groups := map[string]bool{}
+	groups := r.groupingKeys
+	if groups == nil {
+		groups = map[string]bool{}
+	}
 	positions := map[int]bool{}
 	for _, position := range q.Group {
 		if position < 1 || position > len(selects) {
 			return fail("select", fmt.Sprintf("group %d is not one of the selections", position))
 		}
 		value := selects[position-1]
-		if value.aggregate {
+		if value.aggregate || value.window {
 			return fail("select", fmt.Sprintf("group %d is a measure; a group is made of values", position))
 		}
 		if opaqueOutput(value) {
@@ -254,7 +317,24 @@ func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, sco
 			positions[position] = true
 		}
 	}
-	grouped := len(groups) != 0
+	for i, key := range q.GroupKeys {
+		path := fmt.Sprintf("groupKeys[%d]", i)
+		value, ok := r.analyze(key, path, false)
+		if !ok {
+			return out, fields
+		}
+		if value.aggregate || value.window || opaqueOutput(value) {
+			return fail(path, "a grouping key must be a row value without an opaque state")
+		}
+		if message := checkReferences(value.refs, "show"); message != "" {
+			return fail(path, message)
+		}
+		if !groups[value.sql] {
+			groups[value.sql] = true
+			out.asked.GroupKeys = append(out.asked.GroupKeys, value.sql)
+		}
+	}
+	grouped := len(groups) != 0 || len(q.GroupSets) != 0
 	for _, value := range selects {
 		grouped = grouped || value.aggregate
 	}
@@ -264,7 +344,7 @@ func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, sco
 		if !ok {
 			continue
 		}
-		if value.aggregate {
+		if value.aggregate || value.window {
 			fields[path] = "where runs before anything is aggregated, so it cannot hold a measure"
 			continue
 		}
@@ -279,10 +359,15 @@ func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, sco
 		out.asked.Where = append(out.asked.Where, value.sql)
 	}
 	having := make([]expression, len(q.Having))
+	r.clauseAliases = out.outputs
 	for i, e := range q.Having {
 		path := fmt.Sprintf("having[%d]", i)
 		value, ok := r.analyze(e, path, false)
 		if !ok {
+			continue
+		}
+		if value.window {
+			fields[path] = "HAVING cannot use a window; filter it in an outer query"
 			continue
 		}
 		if message := checkReferences(value.refs, "show"); message != "" {
@@ -301,9 +386,13 @@ func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, sco
 		having[i] = value
 		out.asked.Having = append(out.asked.Having, value.sql)
 	}
+	r.clauseAliases = nil
 	orders := make([]expression, len(q.Order))
 	for i, order := range q.Order {
 		path := fmt.Sprintf("order[%d]", i)
+		if order.Nulls != "" && order.Nulls != "first" && order.Nulls != "last" {
+			return fail(path, "NULL ordering must be first or last")
+		}
 		var value expression
 		var ok bool
 		alias := ""
@@ -331,13 +420,25 @@ func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, sco
 			fields[path] = message
 			continue
 		}
+		if q.Distinct && alias == "" {
+			for _, selection := range q.Select {
+				key := selectionKey(selection)
+				if out.outputs[key].sql == value.sql {
+					alias = key
+					break
+				}
+			}
+			if alias == "" {
+				return fail(path, "ORDER BY with DISTINCT must use an output column")
+			}
+		}
 		grouped = grouped || value.aggregate
 		orders[i] = value
 		sql := value.sql
 		if alias != "" {
 			sql = written.Quote(alias)
 		}
-		out.asked.Order = append(out.asked.Order, dialect.Sort{Expression: sql, Desc: order.Desc})
+		out.asked.Order = append(out.asked.Order, dialect.Sort{Expression: sql, Desc: order.Desc, Nulls: order.Nulls})
 	}
 	// Grouping validates SQL only; it never releases refs or synthesizes GROUP.
 	if grouped {
@@ -359,220 +460,9 @@ func compileQuestion(q *domain.Question, written dialect.Dialect, depth int, sco
 	}
 	if depth == 1 {
 		// Include the names registered by every source, including those reached through JOIN.
-		out.asked.With = scope.withs
+		out.asked.With = c.withs
 	}
 	return out, fields
-}
-
-// analyzeAtZone reads `at_time_zone('Asia/Shanghai', ordered_on)`: the same moment as a wall clock
-// reading in another zone. The two kinds of time move in opposite directions, and the column's type
-// is what says which one this is: an instant is one moment shown differently, and a reading has to
-// be placed in the clock it came from before it can be shown in the new one.
-func (r *resolver) analyzeAtZone(e domain.Expr, path string, inside bool) (expression, bool) {
-	if len(e.Args) != 2 {
-		return r.error(path, "at_time_zone takes a zone and a time")
-	}
-	zone := e.Args[0]
-	if zone.Kind != domain.ExprLiteral || zone.Type != datasource.TypeText || strings.TrimSpace(zone.Value) == "" {
-		return r.error(path, "the first argument of at_time_zone is a zone written as text: "+
-			"'UTC', 'Asia/Shanghai', 'Etc/GMT+8'")
-	}
-	value, ok := r.timeValue(e.Args[1], path+".args[1]", inside)
-	if !ok {
-		return expression{}, false
-	}
-	// A calendar day and a time of day have no clock to move — the same day is the same day
-	// wherever it is read — so a conversion of either is the value itself.
-	if value.moment.DataType == datasource.TypeDate || value.moment.DataType == datasource.TypeTime {
-		return value, true
-	}
-	sql, ok := r.dialect.Zone(value.sql, value.moment, zone.Value)
-	if !ok {
-		return r.error(path, "this database cannot read that time in "+zone.Value)
-	}
-	// What comes back is that reading, in that zone: a wall time, whichever of the two went in.
-	out := value
-	out.sql, out.returns, out.countable, out.precedence = sql, datasource.TypeDateTime, false, 100
-	out.moment = dialect.Moment{DataType: datasource.TypeDateTime, Zone: zone.Value}
-	return out, true
-}
-
-// grainWord is the grain an argument names. Every date operation here takes it the same way — as the
-// first argument, written as text — so a statement never has to say what a `2` means.
-func (r *resolver) grainWord(arg domain.Expr, path, what string) (string, bool) {
-	if arg.Kind != domain.ExprLiteral || arg.Type != datasource.TypeText || !domain.IsGrain(arg.Value) {
-		r.error(path, "the first argument of "+what+" is a grain written as text: one of "+
-			strings.Join(domain.Grains(), ", "))
-		return "", false
-	}
-	return arg.Value, true
-}
-
-// timeValue analyzes an argument that has to be a moment, and says so if it is not.
-func (r *resolver) timeValue(arg domain.Expr, path string, inside bool) (expression, bool) {
-	value, ok := r.analyze(arg, path, inside)
-	if !ok {
-		return expression{}, false
-	}
-	if value.returns != datasource.TypeDate && value.returns != datasource.TypeDateTime &&
-		value.returns != datasource.TypeInstant {
-		return r.error(path, fmt.Sprintf("%q is not a time", value.returns))
-	}
-	return value, true
-}
-
-// analyzeShift reads `date_add('day', 7, ordered_on)` and its subtraction: a time moved by a count of
-// grains. The grain is the platform's own vocabulary, so no statement has to say what a bare number
-// counts.
-func (r *resolver) analyzeShift(e domain.Expr, path string, inside bool) (expression, bool) {
-	fn := strings.ToLower(strings.TrimSpace(e.Fn))
-	if len(e.Args) != 3 {
-		return r.error(path, fn+" takes a grain, a count and a time")
-	}
-	unit, ok := r.grainWord(e.Args[0], path+".args[0]", fn)
-	if !ok {
-		return expression{}, false
-	}
-	amount, ok := r.analyze(e.Args[1], path+".args[1]", inside)
-	if !ok {
-		return expression{}, false
-	}
-	if amount.returns != datasource.TypeNumber {
-		return r.error(path+".args[1]", "the count is a number")
-	}
-	value, ok := r.timeValue(e.Args[2], path+".args[2]", inside)
-	if !ok {
-		return expression{}, false
-	}
-	// The statement's own clock, moved by a fixed amount, is still a constant — and one constant is
-	// worth more than an expression: an engine folds it at plan time, and a partition column compared
-	// with it can be pruned. Left as arithmetic, a bare literal is `unknown` to PostgreSQL and
-	// `'2026-11-09' - interval` is read as an interval.
-	if value.fixed && r.momentOn != nil {
-		if moved, ok := movedMoment(value.at, fn, unit, e.Args[1]); ok {
-			if literal, ok := momentLiteral(moved, *r.momentOn); ok {
-				out := value
-				out.sql, out.countable, out.precedence, out.at = literal, false, 100, moved
-				return out, true
-			}
-		}
-	}
-	sql, ok := r.dialect.Call(fn, []string{unit, operand(amount, 50, false), value.sql}, nil)
-	if !ok {
-		return r.error(path, "this database cannot move a time by the "+unit)
-	}
-	out := combine(amount, value)
-	out.sql, out.returns, out.moment = sql, value.returns, value.moment
-	return out, true
-}
-
-// analyzeDiff reads `date_diff('day', started_at, ended_at)`: how many of a fixed grain lie between
-// two moments. Months and years are not fixed — a month is 28 to 31 days — so a difference in them is
-// refused rather than answered with a number that looks like the others and is not.
-func (r *resolver) analyzeDiff(e domain.Expr, path string, inside bool) (expression, bool) {
-	if len(e.Args) != 3 {
-		return r.error(path, "date_diff takes a grain and two times")
-	}
-	unit, ok := r.grainWord(e.Args[0], path+".args[0]", "date_diff")
-	if !ok {
-		return expression{}, false
-	}
-	switch unit {
-	case domain.GrainMonth, domain.GrainQuarter, domain.GrainYear:
-		return r.error(path, "a "+unit+" is not a fixed number of days: ask for the difference in "+
-			"days and read the time at the "+unit+" instead")
-	}
-	from, ok := r.timeValue(e.Args[1], path+".args[1]", inside)
-	if !ok {
-		return expression{}, false
-	}
-	to, ok := r.timeValue(e.Args[2], path+".args[2]", inside)
-	if !ok {
-		return expression{}, false
-	}
-	sql, ok := r.dialect.Call("date_diff", []string{unit, from.sql, to.sql}, nil)
-	if !ok {
-		return r.error(path, "this database cannot tell the "+unit+" between two times")
-	}
-	out := combine(from, to)
-	out.sql, out.returns = sql, datasource.TypeNumber
-	return out, true
-}
-
-// analyzeToDate reads `to_date(<time>)`: the day a moment falls on, without a clock.
-func (r *resolver) analyzeToDate(e domain.Expr, path string, inside bool) (expression, bool) {
-	if len(e.Args) != 1 {
-		return r.error(path, "to_date takes one time")
-	}
-	value, ok := r.timeValue(e.Args[0], path+".args[0]", inside)
-	if !ok {
-		return expression{}, false
-	}
-	sql, ok := r.dialect.Call("to_date", []string{value.sql}, nil)
-	if !ok {
-		return r.error(path, "this database has no way to take the day of a time")
-	}
-	out := value
-	out.sql, out.returns, out.countable, out.precedence = sql, datasource.TypeDate, false, 100
-	return out, true
-}
-
-// analyzeGrain reads `date_trunc('day', <value>)` when the value is not a bare column — the clock,
-// or a time the statement computed. A column carries its own grain (the parser puts it there); this
-// is the same operation over something that has no declaration to consult, so the engine's word for
-// the bucket is what is left to decide.
-func (r *resolver) analyzeGrain(e domain.Expr, path string, inside bool) (expression, bool) {
-	if len(e.Args) != 2 {
-		return r.error(path, "date_trunc takes a grain and a value")
-	}
-	unit := e.Args[0]
-	if unit.Kind != domain.ExprLiteral || unit.Type != datasource.TypeText || !domain.IsGrain(unit.Value) {
-		return r.error(path, "the first argument of date_trunc is a grain written as text: one of "+strings.Join(domain.Grains(), ", "))
-	}
-	value, ok := r.analyze(e.Args[1], path+".args[1]", inside)
-	if !ok {
-		return expression{}, false
-	}
-	if value.field != nil {
-		column := value.field.column
-		if !column.Temporal || !grainFits(column, unit.Value) {
-			return r.error(path, "this declared field is not a time that can be read at that grain")
-		}
-	} else {
-		switch value.returns {
-		case datasource.TypeDate, datasource.TypeDateTime, datasource.TypeInstant:
-		case datasource.TypeText:
-			// A text moment is sliced by the layout its declaration gives it, and a value that is not a
-			// column has no declaration here.
-			return r.error(path, "a text value has no layout to read at a grain: give the column the "+
-				"grain instead, or hold the moment as a time")
-		case datasource.TypeNumber:
-			return r.error(path, "a number carries no unit here, so it cannot be read at a grain")
-		default:
-			return r.error(path, fmt.Sprintf("%q is not a time", value.returns))
-		}
-	}
-	at := value.moment
-	if at.DataType == "" {
-		at.DataType = value.returns
-	}
-	sql, ok := r.dialect.Round(value.sql, at, unit.Value)
-	if !ok {
-		return r.error(path, "this database cannot read that value by the "+unit.Value)
-	}
-	out := value
-	out.sql, out.countable, out.precedence, out.field = sql, false, 100, nil
-	if out.returns != datasource.TypeText {
-		// A bucket is a reading of the clock it was cut in — the target zone when one was named, the
-		// value's own otherwise — and it is a timestamp: a day gains the hours it did not have, and
-		// an epoch gains a date.
-		held := at.Zone
-		if at.Target != "" {
-			held = at.Target
-		}
-		out.returns, out.moment = datasource.TypeDateTime, dialect.Moment{DataType: datasource.TypeDateTime, Zone: held}
-	}
-	return out, true
 }
 
 func groupCompatible(value expression, groups map[string]bool) bool {
@@ -597,6 +487,13 @@ func (r *resolver) source(source domain.Source, alias string, joined bool) (dial
 	if source.Unnest != nil || source.Element != "" {
 		return bad("an array expansion is only valid on the right of a cross join")
 	}
+	if source.CTE != "" && source.Query == nil && source.Dataset == "" {
+		inner, exists := r.compiler.ctes[source.CTE]
+		if !exists {
+			return bad(fmt.Sprintf("no earlier CTE named %q", source.CTE))
+		}
+		return dialect.Base{Table: source.CTE}, nil, r.derivedOutputs(inner, alias, source.CTE), nil
+	}
 	if (source.Dataset == "") == (source.Query == nil) {
 		return bad("a source is a dataset or a question, not both or neither")
 	}
@@ -609,7 +506,7 @@ func (r *resolver) source(source domain.Source, alias string, joined bool) (dial
 		return sql
 	}
 	if source.Query != nil {
-		inner, fields := compileQuestion(source.Query, r.dialect, r.depth+1, r.scope)
+		inner, fields := r.compiler.question(source.Query, r.depth+1)
 		if len(fields) != 0 {
 			return dialect.Base{}, nil, nil, prefixedFields("query", fields)
 		}
@@ -621,30 +518,10 @@ func (r *resolver) source(source domain.Source, alias string, joined bool) (dial
 			if err != nil {
 				return bad(err.Error())
 			}
-			cte := r.scope.keepWith(source.CTE, written, inner.asked)
-			qualifier := alias
-			if qualifier == "" {
-				qualifier = cte
-			}
-			qualified := func(field string) string {
-				return r.dialect.Quote(qualifier) + "." + r.dialect.Quote(field)
-			}
-			for key, value := range inner.outputs {
-				value.sql, value.aggregate, value.row, value.children, value.precedence = qualified(key), false, true, nil, 100
-				names[key] = name{value: value}
-			}
-			return dialect.Base{Table: cte}, nil, names, nil
+			cte := r.compiler.keepLegacyCTE(source.CTE, written, inner.asked)
+			return dialect.Base{Table: cte}, nil, r.derivedOutputs(inner, alias, cte), nil
 		}
-		sql, err := dialect.Render(inner.asked, r.dialect)
-		if err != nil {
-			return bad(err.Error())
-		}
-		for key, value := range inner.outputs {
-			// Derived outputs are ordinary row values with full lineage, not local SQL aggregates.
-			value.sql, value.aggregate, value.row, value.children, value.precedence = qualify(key), false, true, nil, 100
-			names[key] = name{value: value}
-		}
-		return dialect.Base{SQL: sql}, &inner.asked, names, nil
+		return dialect.Base{Query: &inner.asked}, &inner.asked, r.derivedOutputs(inner, alias, ""), nil
 	}
 	item := r.scope.bound[source.Dataset]
 	if item == nil {
@@ -690,6 +567,23 @@ func (r *resolver) source(source domain.Source, alias string, joined bool) (dial
 	return baseOf(item), nil, names, nil
 }
 
+// derivedOutputs binds query outputs to the reading alias and preserves their field lineage.
+func (r *resolver) derivedOutputs(inner compiledQuestion, alias, fallback string) map[string]name {
+	if alias == "" {
+		alias = fallback
+	}
+	names := make(map[string]name, len(inner.outputs))
+	for key, value := range inner.outputs {
+		value.sql = r.dialect.Quote(key)
+		if alias != "" {
+			value.sql = r.dialect.Quote(alias) + "." + value.sql
+		}
+		value.aggregate, value.window, value.row, value.children, value.precedence = false, false, true, nil, 100
+		names[key] = name{value: value}
+	}
+	return names
+}
+
 func (r *resolver) unnest(source domain.Source, alias, path string) (dialect.Join, bool) {
 	refuse := func(message string) (dialect.Join, bool) {
 		r.fields[path] = message
@@ -702,7 +596,7 @@ func (r *resolver) unnest(source domain.Source, alias, path string) (dialect.Joi
 	if !ok {
 		return dialect.Join{}, false
 	}
-	if array.field == nil || array.returns != datasource.TypeArray || array.aggregate {
+	if array.field == nil || array.returns != datasource.TypeArray || array.aggregate || array.window {
 		return refuse("UNNEST requires a declared array field")
 	}
 	if r.dialect.Unnest == nil {
@@ -716,11 +610,12 @@ func (r *resolver) unnest(source domain.Source, alias, path string) (dialect.Joi
 	}
 	origin := &fieldOrigin{dataset: parent.dataset, path: parent.path + "[]",
 		column: element, deps: parent.deps, expanded: true}
-	value := expression{sql: r.dialect.Quote(alias) + "." + r.dialect.Quote(source.Element),
+	expansion, field := r.dialect.Unnest(array.sql, alias, source.Element)
+	value := expression{sql: field,
 		returns: origin.column.DataType, refs: fieldReferences(origin), row: true, precedence: 100,
 		countable: true, moment: momentOf(origin.column), field: origin}
 	r.sources[alias] = map[string]name{source.Element: {value: value}}
-	return dialect.Join{Kind: domain.JoinCross, Unnest: r.dialect.Unnest(array.sql, alias, source.Element)}, true
+	return dialect.Join{Kind: domain.JoinCross, Unnest: expansion, ArrayJoin: r.dialect.Name == "clickhouse"}, true
 }
 
 // statisticsIn applies the aggregate rule to the statistics a condition contains, and to nothing
@@ -860,6 +755,7 @@ func combine(values ...expression) expression {
 	for _, value := range values {
 		out.refs = append(out.refs, value.refs...)
 		out.aggregate = out.aggregate || value.aggregate
+		out.window = out.window || value.window
 		out.children = append(out.children, value)
 	}
 	return out
@@ -1000,6 +896,9 @@ func (r *resolver) analyze(e domain.Expr, path string, insideAggregate bool) (ex
 	if e.Query != nil || e.Kind == domain.ExprExists {
 		return r.error(path, "exists and in subqueries are not supported; use FROM or JOIN")
 	}
+	if e.Kind != domain.ExprCall && (e.Distinct || e.Window != nil || e.Filter != nil) {
+		return r.error(path, "only a function call can use DISTINCT, FILTER or OVER")
+	}
 	switch e.Kind {
 	case domain.ExprField, domain.ExprIndex:
 		return r.analyzeAccess(e, path, insideAggregate)
@@ -1014,7 +913,11 @@ func (r *resolver) analyze(e domain.Expr, path string, insideAggregate bool) (ex
 		}
 		found, ok := table[e.Name]
 		if !ok {
-			return r.error(path, fmt.Sprintf("no column or measure named %q", e.Name))
+			if value, hasAlias := r.clauseAliases[e.Name]; e.From == "" && e.Grain == "" && hasAlias {
+				found = name{value: value}
+			} else {
+				return r.error(path, fmt.Sprintf("no column or measure named %q", e.Name))
+			}
 		}
 		if found.measureError != "" {
 			return r.error(path, found.measureError)
@@ -1080,6 +983,9 @@ func (r *resolver) analyze(e domain.Expr, path string, insideAggregate bool) (ex
 		}
 		return value, true
 	case domain.ExprLiteral:
+		if e.Type == domain.TypeNull && e.Value == "" {
+			return expression{sql: "NULL", returns: domain.TypeNull, precedence: 100}, true
+		}
 		if !datasource.KnownType(e.Type) {
 			return r.error(path, fmt.Sprintf("%q is not a kind of value", e.Type))
 		}
@@ -1087,8 +993,20 @@ func (r *resolver) analyze(e domain.Expr, path string, insideAggregate bool) (ex
 		if !ok {
 			return r.error(path, fmt.Sprintf("%q is not a %s", e.Value, e.Type))
 		}
+		if layout, ok := temporalLiteralLayout(e); ok {
+			if _, err := time.Parse(layout, e.Value); err != nil {
+				return r.error(path, fmt.Sprintf("%q is not a valid %s literal", e.Value, e.Type))
+			}
+			sql = r.dialect.TemporalLiteral(e.Type, sql)
+		}
 		return expression{sql: sql, returns: e.Type, precedence: 100}, true
 	case domain.ExprCall:
+		if e.Window != nil {
+			if insideAggregate || r.publishingMeasure {
+				return r.error(path, "a window cannot be used inside an aggregate or published measure")
+			}
+			return r.analyzeWindow(e, path)
+		}
 		return r.analyzeCall(e, path, insideAggregate)
 	case domain.ExprBinary:
 		return r.analyzeBinary(e, path, insideAggregate)
@@ -1145,9 +1063,9 @@ func (r *resolver) analyze(e domain.Expr, path string, insideAggregate bool) (ex
 			if !ok {
 				return expression{}, false
 			}
-			if out.returns == "" {
+			if out.returns == "" || out.returns == domain.TypeNull {
 				out.returns = then.returns
-			} else if out.returns != then.returns {
+			} else if then.returns != domain.TypeNull && out.returns != then.returns {
 				return r.error(path, "case branches must have matching types")
 			}
 			conditionRefs := append([]reference(nil), cond.refs...)
@@ -1163,14 +1081,16 @@ func (r *resolver) analyze(e domain.Expr, path string, insideAggregate bool) (ex
 			if !ok {
 				return expression{}, false
 			}
-			if value.returns != out.returns {
+			if out.returns == domain.TypeNull {
+				out.returns = value.returns
+			} else if value.returns != domain.TypeNull && value.returns != out.returns {
 				return r.error(path, "case branches must have matching types")
 			}
 			parts = append(parts, value)
 			out.sql += " ELSE " + value.sql
 		}
 		combined := combine(parts...)
-		out.refs, out.aggregate, out.children = combined.refs, combined.aggregate, combined.children
+		out.refs, out.aggregate, out.window, out.children = combined.refs, combined.aggregate, combined.window, combined.children
 		out.sql += " END"
 		return out, true
 	case domain.ExprList:
@@ -1192,69 +1112,10 @@ func operand(value expression, precedence int, right bool) string {
 func comparison(op string) bool {
 	switch op {
 	case domain.OpEq, domain.OpNe, domain.OpGt, domain.OpGte, domain.OpLt, domain.OpLte,
-		domain.OpIn, domain.OpNotIn, domain.OpLike, domain.OpNotLike:
+		domain.OpDistinct, domain.OpNotDistinct, domain.OpIn, domain.OpNotIn:
 		return true
 	}
 	return false
-}
-
-// movedMoment moves a moment by a fixed amount — the whole arithmetic a window does. It is Go's
-// calendar rather than the engine's so that the answer is the same everywhere: a month is a month,
-// not thirty days.
-func movedMoment(when time.Time, fn, unit string, count domain.Expr) (time.Time, bool) {
-	if count.Kind != domain.ExprLiteral || count.Type != datasource.TypeNumber {
-		return time.Time{}, false
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(count.Value))
-	if err != nil || n < 0 || n > 100000 {
-		return time.Time{}, false
-	}
-	if fn == "date_sub" {
-		n = -n
-	}
-	switch unit {
-	case "second":
-		return when.Add(time.Duration(n) * time.Second), true
-	case "minute":
-		return when.Add(time.Duration(n) * time.Minute), true
-	case "hour":
-		return when.Add(time.Duration(n) * time.Hour), true
-	case "day":
-		return when.AddDate(0, 0, n), true
-	case "week":
-		return when.AddDate(0, 0, 7*n), true
-	case "month":
-		return when.AddDate(0, n, 0), true
-	case "quarter":
-		return when.AddDate(0, 3*n, 0), true
-	case "year":
-		return when.AddDate(0, 12*n, 0), true
-	}
-	return time.Time{}, false
-}
-
-// momentLiteral writes the moment a statement runs at as a constant of the column's own kind, in the
-// column's own clock.
-//
-// A bare `now()` is exact, but no optimizer can fold it into a constant, and a partition column
-// compared against it cannot be pruned. A literal can — but only when the column says which clock
-// its values are: without one there is no wall clock to write, and a literal guessed in the wrong
-// zone is a boundary that is hours off. So a column that has not declared a zone keeps `now()`.
-func momentLiteral(when time.Time, at dialect.Moment) (string, bool) {
-	if at.Zone == "" {
-		return "", false
-	}
-	loc, err := time.LoadLocation(at.Zone)
-	if err != nil {
-		return "", false
-	}
-	switch at.DataType {
-	case datasource.TypeDate, datasource.TypeDateTime, datasource.TypeText, datasource.TypeNumber:
-		return dialect.Instant(when, at, loc)
-	}
-	// An instant carries its own zone in the value, so `now()` is already unambiguous there, and an
-	// offset literal is read differently by the engines that have one.
-	return "", false
 }
 
 func (r *resolver) analyzeBinary(e domain.Expr, path string, inside bool) (expression, bool) {
@@ -1272,6 +1133,9 @@ func (r *resolver) analyzeBinary(e domain.Expr, path string, inside bool) (expre
 		return expression{}, false
 	}
 	var right expression
+	if orderedComparison(e.Op) && !sortableMoment(left.moment) {
+		return r.error(path, "this stored time layout cannot be compared by range without changing the time column")
+	}
 	if e.Op == domain.OpIn || e.Op == domain.OpNotIn {
 		list := e.Args[1]
 		if list.Kind != domain.ExprList || list.Query != nil || len(list.Args) == 0 {
@@ -1284,7 +1148,13 @@ func (r *resolver) analyzeBinary(e domain.Expr, path string, inside bool) (expre
 			if !ok {
 				return expression{}, false
 			}
-			if value.returns != left.returns {
+			if encoded, matched, err := r.timeBoundary(entry, left); matched {
+				if err != "" {
+					return r.error(path, err)
+				}
+				value.sql, value.returns = encoded, left.returns
+			}
+			if value.returns != domain.TypeNull && value.returns != left.returns {
 				return r.error(path, "in values must match the left operand type")
 			}
 			values, sqls = append(values, value), append(sqls, value.sql)
@@ -1310,6 +1180,28 @@ func (r *resolver) analyzeBinary(e domain.Expr, path string, inside bool) (expre
 		r.momentOn = outer
 		if !ok {
 			return expression{}, false
+		}
+		if orderedComparison(e.Op) && !sortableMoment(right.moment) {
+			return r.error(path, "this stored time layout cannot be compared by range without changing the time column")
+		}
+		for _, pair := range []struct {
+			literal domain.Expr
+			value   *expression
+			column  expression
+		}{{e.Args[1], &right, left}, {e.Args[0], &left, right}} {
+			if !comparison(e.Op) {
+				break
+			}
+			if encoded, matched, err := r.timeBoundary(pair.literal, pair.column); matched {
+				if err != "" {
+					return r.error(path, err)
+				}
+				pair.value.sql, pair.value.returns = encoded, pair.column.returns
+			}
+			if (pair.column.moment.Layout != "" || pair.column.moment.EpochUnit != "") &&
+				pair.value.returns != pair.column.returns && pair.value.returns != domain.TypeNull {
+				return r.error(path, "use a typed date or timestamp literal or a value in the stored time format")
+			}
 		}
 	}
 	out := combine(left, right)
@@ -1358,7 +1250,11 @@ func (r *resolver) analyzeBinary(e domain.Expr, path string, inside bool) (expre
 		}
 	}
 	if symbol != "" {
-		out.sql = operand(left, out.precedence, false) + " " + symbol + " " + operand(right, out.precedence, true)
+		lhs, rhs := operand(left, out.precedence, false), operand(right, out.precedence, true)
+		out.sql = lhs + " " + symbol + " " + rhs
+		if e.Op == domain.OpDiv && r.dialect.Divide != nil {
+			out.sql = r.dialect.Divide(lhs, rhs)
+		}
 	} else {
 		if isOpaque(left.returns) || isOpaque(right.returns) {
 			return r.error(path, "opaque states require an explicit set operation")
@@ -1380,6 +1276,21 @@ func (r *resolver) analyzeBinary(e domain.Expr, path string, inside bool) (expre
 
 func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (expression, bool) {
 	fn := strings.ToLower(strings.TrimSpace(e.Fn))
+	if e.Distinct && (fn != "count" || len(e.Args) != 1) {
+		return r.error(path, "COUNT(DISTINCT ...) requires one argument")
+	}
+	if fn == "grouping" {
+		return r.analyzeGrouping(e, path, inside)
+	}
+	if strings.HasPrefix(fn, "cast_") && e.Filter == nil {
+		return r.analyzeCast(e, fn, path, inside)
+	}
+	if (fn == "arg_min" || fn == "arg_max") && e.Filter == nil {
+		return r.analyzeArgExtremum(e, fn, path, inside)
+	}
+	if e.Filter != nil && !filterableAggregate(fn) {
+		return r.error(path, "FILTER requires a supported aggregate")
+	}
 	if fn == "element_at" && len(e.Args) == 2 {
 		base, ok := r.analyze(e.Args[0], path+".args[0]", inside)
 		if !ok {
@@ -1401,51 +1312,19 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	case "at_time_zone":
 		return r.analyzeAtZone(e, path, inside)
 	}
-	arity, sqlAggregate, discharge := -1, false, false
-	switch fn {
-	case "sum", "avg", "min", "max":
-		arity, sqlAggregate, discharge = 1, true, true
-	case "percentile":
-		arity, sqlAggregate, discharge = 2, true, true
-	case "now":
-		arity = 0
-	case "count":
-		sqlAggregate = true
-	case "count_distinct":
-		arity, sqlAggregate = 1, true
-	case "bitmap_union", "hll_union":
-		arity, sqlAggregate = 1, true
-	case "upper", "lower", "trim", "length", "abs", "bitmap_count", "hll_cardinality", "map_size", "map_keys":
-		arity = 1
-	case "floor", "ceil":
-		arity = 1
-	case "round", "bitmap_and", "bitmap_or", "bitmap_andnot", "bitmap_xor", "bitmap_contains",
-		"bitmap_intersects", "bitmap_intersect_count", "array_contains", "element_at", "nullif":
-		arity = 2
-	case "substr":
-		arity = 3
-	case "trunc":
-		// One argument truncates to a whole number, two truncate to that many decimals; the engines
-		// that cannot spell the one-argument form are given `truncate(x, 0)` instead.
-		arity = -1
-	case "concat", "coalesce":
-	default:
+	spec, known := dialect.Function(fn)
+	if !known {
+		if fn == "count_distinct" {
+			return r.error(path, "Use COUNT(DISTINCT value) for a distinct count.")
+		}
 		return r.error(path, fmt.Sprintf("%q is not a function this build knows", e.Fn))
 	}
+	sqlAggregate, discharge := spec.Aggregate, spec.Release
 	if sqlAggregate && inside {
 		return r.error(path, fmt.Sprintf("%q folds rows, and it may not sit inside another aggregate", fn))
 	}
-	if arity >= 0 && len(e.Args) != arity {
-		return r.error(path, fmt.Sprintf("%q takes %d arguments, not %d", fn, arity, len(e.Args)))
-	}
-	if fn == "count" && len(e.Args) > 1 {
-		return r.error(path, "count takes zero or one argument")
-	}
-	if fn == "concat" && len(e.Args) == 0 {
-		return r.error(path, "concat needs at least one argument")
-	}
-	if fn == "coalesce" && len(e.Args) < 2 {
-		return r.error(path, "coalesce needs at least two arguments")
+	if !spec.Accepts(len(e.Args)) {
+		return r.error(path, spec.ArityError(len(e.Args)))
 	}
 	values := []expression{}
 	args, types := []string{}, []string{}
@@ -1492,13 +1371,19 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 		out.returns = datasource.TypeText
 	case "coalesce":
 		out.returns = types[0]
-		valid = all(types[0])
+		for _, kind := range types {
+			if out.returns == domain.TypeNull {
+				out.returns = kind
+			} else if kind != domain.TypeNull && kind != out.returns {
+				valid = false
+			}
+		}
 	case "nullif":
 		// NULL when the two are equal, otherwise the first: the type of the value that comes back,
 		// and the two have to be the same kind of thing for "equal" to mean anything. This is how a
 		// ratio survives a zero denominator, which is the whole reason it exists.
 		out.returns = types[0]
-		valid = types[0] == types[1]
+		valid = types[0] == types[1] || types[0] == domain.TypeNull || types[1] == domain.TypeNull
 	case "bitmap_union", "bitmap_and", "bitmap_or", "bitmap_andnot", "bitmap_xor":
 		valid = all(datasource.TypeBitmap)
 		out.returns = datasource.TypeBitmap
@@ -1552,7 +1437,7 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 		}
 	case "now":
 		out.returns = datasource.TypeDateTime
-	case "count", "count_distinct":
+	case "count":
 		// Direct fields may count presence; computed inputs require filter access to every source.
 		if len(values) != 0 && !values[0].countable {
 			if message := r.expressionAccess(out.refs, "filter"); message != "" {
@@ -1578,6 +1463,12 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	if fn == "percentile" && (values[1].aggregate || !groupCompatible(values[1], nil) || len(values[1].refs) != 0) {
 		return r.error(path, "percentile probability must be a constant")
 	}
+	if fn == "percentile" && e.Args[1].Kind == domain.ExprLiteral {
+		probability, err := strconv.ParseFloat(e.Args[1].Value, 64)
+		if err != nil || probability < 0 || probability > 1 {
+			return r.error(path, "percentile probability must be between 0 and 1")
+		}
+	}
 	if fn == "array_contains" {
 		// PostgreSQL uses value = ANY(array); parenthesize a conditional value as a whole.
 		args[1] = operand(values[1], 30, true)
@@ -1590,8 +1481,27 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 			return out, true
 		}
 	}
-	sql, ok := r.dialect.Call(fn, args, types)
+	if e.Filter != nil {
+		predicate, ok := r.aggregateFilter(*e.Filter, path)
+		if !ok {
+			return expression{}, false
+		}
+		args = filteredArguments(predicate.sql, args)
+	}
+	if !spec.Available(r.dialect.Name) {
+		return r.error(path, fmt.Sprintf("this database cannot write %s", fn))
+	}
+	var sql string
+	var ok bool
+	if e.Distinct {
+		sql, ok = r.dialect.CountDistinctSQL(args[0])
+	} else {
+		sql, ok = r.dialect.Call(fn, args, types)
+	}
 	if !ok {
+		if e.Distinct {
+			return r.error(path, "COUNT(DISTINCT ...) requires a database connection")
+		}
 		return r.error(path, fmt.Sprintf("this database cannot write %s", fn))
 	}
 	out.sql = sql
@@ -1599,7 +1509,7 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	// so asks the column for nothing. That covers every size in the language — rows, a set's members,
 	// an estimate of them, the width of a lookup — because all four are the same statistic: an
 	// estimate is still a count, and how many keys a map has is not one of its values.
-	if discharge || fn == "count" || fn == "count_distinct" || fn == "bitmap_count" ||
+	if discharge || fn == "count" || fn == "bitmap_count" ||
 		fn == "bitmap_intersect_count" || fn == "hll_cardinality" || fn == "map_size" {
 		out.refs = nil
 	}
@@ -1607,4 +1517,25 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 		out.aggregate, out.row, out.children = true, false, nil
 	}
 	return out, true
+}
+
+// keepLegacyCTE accepts older structured questions that carry the body on each reference.
+func (c *queryCompiler) keepLegacyCTE(name, written string, asked dialect.Asked) string {
+	if c.legacy == nil {
+		c.legacy = map[string]string{}
+	}
+	final := name
+	for at := 2; ; at++ {
+		previous, taken := c.legacy[final]
+		if !taken {
+			break
+		}
+		if previous == written {
+			return final
+		}
+		final = fmt.Sprintf("%s_%d", name, at)
+	}
+	c.legacy[final] = written
+	c.withs = append(c.withs, dialect.With{Name: final, Body: asked})
+	return final
 }

@@ -64,11 +64,27 @@ var clickHouse = Dialect{
 
 	Quote: quoteDouble,
 	Call:  clickHouseCall,
+	Unnest: func(array, alias, element string) (string, string) {
+		field := quoteDouble(alias + ".__facetivo_unnest." + element)
+		return array + " AS " + field, field
+	},
+	Field: func(base, field string) (string, bool) {
+		literal, ok := binaryStringLiteral(datasource.TypeText, field)
+		return "tupleElement(" + base + ", " + literal + ")", ok
+	},
 }
 
 // clickHouseCall translates platform names, preserving bitmap states without HLL approximations.
 func clickHouseCall(name string, args, types []string) (string, bool) {
 	switch name {
+	case "length", "sum", "avg", "min", "max":
+		if len(args) != 1 {
+			return "", false
+		}
+		if name == "length" {
+			return "lengthUTF8(" + args[0] + ")", true
+		}
+		return name + "OrNull(" + args[0] + ")", true
 	case "trunc":
 		// ClickHouse rounds toward zero with `truncate`, and its second argument is optional.
 		if len(args) == 1 {
@@ -78,16 +94,11 @@ func clickHouseCall(name string, args, types []string) (string, bool) {
 			return "truncate(" + args[0] + ", " + args[1] + ")", true
 		}
 		return "", false
-	case "count_distinct":
-		if len(args) != 1 {
-			return "", false
-		}
-		return "uniqExact(" + args[0] + ")", true
 	case "percentile":
 		if len(args) != 2 {
 			return "", false
 		}
-		return "quantileExact(" + args[1] + ")(" + args[0] + ")", true
+		return "quantileExactInclusiveOrNull(" + args[1] + ")(" + args[0] + ")", true
 	case "substr":
 		if len(args) != 3 {
 			return "", false

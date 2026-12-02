@@ -109,15 +109,18 @@ func nativeSQL(t *testing.T, engine datasource.Engine, query string) string {
 	var args []string
 	switch engine {
 	case datasource.PostgreSQL:
-		args = []string{"exec", "-i", "facetivo-datasources-postgres-1", "sh", "-c", `psql -X -q -A -t -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"`}
+		args = []string{"exec", "-i", "facetivo-datasources-postgres-1", "sh", "-c", `psql -X -q -A -t -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-postgres}"`}
 	case datasource.MySQL:
-		args = []string{"exec", "-i", "facetivo-datasources-mysql-1", "sh", "-c", `MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot --batch --raw --skip-column-names`}
+		args = []string{"exec", "-i", "facetivo-datasources-mysql-1", "sh", "-c", `MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot --default-character-set=utf8mb4 --batch --raw --skip-column-names`}
 	case datasource.StarRocks:
 		args = []string{"exec", "-i", "facetivo-datasources-starrocks-1", "mysql", "-h127.0.0.1", "-P9030", "-uroot", "--batch", "--raw", "--skip-column-names"}
 	case datasource.ClickHouse:
 		args = []string{"exec", "-i", "facetivo-datasources-clickhouse-1", "clickhouse-client", "--multiquery", "--format", "TabSeparatedRaw"}
 	default:
 		t.Fatal("native engine not configured")
+	}
+	if container := os.Getenv("FACETIVO_NATIVE_SQL_CONTAINER_" + strings.ToUpper(string(engine))); container != "" {
+		args[2] = container
 	}
 	command := exec.Command("docker", args...)
 	command.Stdin = strings.NewReader(query)

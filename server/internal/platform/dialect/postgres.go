@@ -13,9 +13,12 @@ var postgres = Dialect{
 
 	Quote: quoteDouble,
 	Call:  pgCall,
-	Unnest: func(array, alias, element string) string {
+	Divide: func(left, right string) string {
+		return "CAST(" + left + " AS numeric) / " + right
+	},
+	Unnest: func(array, alias, element string) (string, string) {
 		// Selecting the function result keeps a composite element in one column.
-		return "LATERAL (SELECT unnest(" + array + ") AS " + quoteDouble(element) + ") AS " + quoteDouble(alias)
+		return "LATERAL (SELECT unnest(" + array + ") AS " + quoteDouble(element) + ") AS " + quoteDouble(alias), quoteDouble(alias) + "." + quoteDouble(element)
 	},
 	Field: func(base, field string) (string, bool) {
 		return "(" + base + ")." + quoteDouble(field), true
@@ -33,6 +36,11 @@ var postgres = Dialect{
 // inside `WITHIN GROUP`, which is why this cannot be templated into a name and a comma.
 func pgCall(name string, args, types []string) (string, bool) {
 	switch name {
+	case "round":
+		if len(args) != 2 {
+			return "", false
+		}
+		return "round(CAST(" + args[0] + " AS numeric), CAST(" + args[1] + " AS integer))", true
 	case "percentile":
 		if len(args) != 2 {
 			return "", false

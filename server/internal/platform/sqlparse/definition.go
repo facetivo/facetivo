@@ -107,6 +107,23 @@ func nativeDefinitionField(e domain.Expr, dataset *domain.Dataset) string {
 			return found
 		}
 	}
+	if e.Filter != nil {
+		if found := nativeDefinitionField(*e.Filter, dataset); found != "" {
+			return found
+		}
+	}
+	if e.Window != nil {
+		for _, key := range e.Window.Partition {
+			if found := nativeDefinitionField(key, dataset); found != "" {
+				return found
+			}
+		}
+		for _, key := range e.Window.Order {
+			if found := nativeDefinitionField(key.Expr, dataset); found != "" {
+				return found
+			}
+		}
+	}
 	for _, arm := range e.Whens {
 		if found := nativeDefinitionField(arm.Cond, dataset); found != "" {
 			return found
@@ -132,6 +149,21 @@ func BindDatasetExpression(e domain.Expr, alias string) domain.Expr {
 			children[i] = BindDatasetExpression(child, alias)
 		}
 		e.Args = children
+	}
+	if e.Filter != nil {
+		condition := BindDatasetExpression(*e.Filter, alias)
+		e.Filter = &condition
+	}
+	if e.Window != nil {
+		bound := &domain.Window{Frame: e.Window.Frame}
+		for _, key := range e.Window.Partition {
+			bound.Partition = append(bound.Partition, BindDatasetExpression(key, alias))
+		}
+		for _, key := range e.Window.Order {
+			key.Expr = BindDatasetExpression(key.Expr, alias)
+			bound.Order = append(bound.Order, key)
+		}
+		e.Window = bound
 	}
 	if len(e.Whens) != 0 {
 		whens := make([]domain.When, len(e.Whens))

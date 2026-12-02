@@ -24,11 +24,11 @@ const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_
 	d.statement, d.description, d.default_locale, d.enabled, d.restricted, d.version,
 	d.query_timeout_seconds, d.answer_ttl_s, d.refresh_seconds,
 	d.created_at, d.updated_at,
-	COALESCE(s.slug, ''), COALESCE(s.name, ''), COALESCE(s.engine, ''), COALESCE(s.catalog, ''),
+	COALESCE(s.slug, ''), COALESCE(s.name, ''), COALESCE(s.engine, ''), COALESCE(NULLIF(d.catalog_name, ''), s.catalog, ''),
 	(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
 	(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)`
 
-const datasetDomainColumns = `, COALESCE(d.domain_id::text, ''), COALESCE(dd.name, '')`
+const datasetDomainColumns = `, COALESCE(d.domain_id::text, ''), COALESCE(dd.name, ''), d.catalog_name`
 const datasetFrom = ` FROM datasets d LEFT JOIN datasources s ON s.id = d.datasource_id
 	LEFT JOIN dataset_domains dd ON dd.id = d.domain_id `
 const datasetMetadataColumns = datasetColumns + `, '[]'::jsonb AS content` + datasetDomainColumns
@@ -116,6 +116,7 @@ type DatasetWrite struct {
 	Slug         string
 	Name         string
 	DataSourceID string
+	Catalog      string
 	Kind         domain.DatasetKind
 	Schema       string
 	Table        string
@@ -448,14 +449,14 @@ func (r *Repo) CreateDataset(ctx context.Context, in DatasetWrite) (*domain.Data
 		INSERT INTO datasets (id, slug, name, datasource_id, kind, schema_name, table_name,
 			statement, description, default_locale, enabled, restricted, created_by,
 			query_timeout_seconds, answer_ttl_s, refresh_seconds, content,
-			version, created_at, updated_at, domain_id)
+			version, created_at, updated_at, domain_id, catalog_name)
 		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, '')::uuid,
-			$14, $15, $16, $17, 1, $18, $18, NULLIF($19, '')::uuid)`,
+			$14, $15, $16, $17, 1, $18, $18, NULLIF($19, '')::uuid, $20)`,
 		id, strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
 		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
 		in.CreatedBy, in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds,
-		rowsOf(in.Rows), now, in.DomainID); err != nil {
+		rowsOf(in.Rows), now, in.DomainID, in.Catalog); err != nil {
 		if platformdb.IsForeignKeyViolation(err) && in.DomainID != "" {
 			return nil, httpx.ValidationError(map[string]string{"domainId": "The dataset domain or its connection changed. Reload and select it again."})
 		}
@@ -500,13 +501,14 @@ func (r *Repo) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 			content      = $15,
 			version      = version + 1,
 			updated_at   = $16,
-			domain_id = NULLIF($17, '')::uuid
+			domain_id = NULLIF($17, '')::uuid,
+			catalog_name = $20
 		WHERE id = $18 AND version = $19`,
 		strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
 		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
 		in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds,
-		rowsOf(in.Rows), time.Now().UTC(), in.DomainID, id, expectedVersion)
+		rowsOf(in.Rows), time.Now().UTC(), in.DomainID, id, expectedVersion, in.Catalog)
 	if err != nil {
 		if platformdb.IsForeignKeyViolation(err) && in.DomainID != "" {
 			return nil, httpx.ValidationError(map[string]string{"domainId": "The dataset domain or its connection changed. Reload and select it again."})
@@ -752,7 +754,7 @@ func scanDataset(row scanner) (*domain.Dataset, error) {
 		&item.Enabled, &item.Restricted, &item.Version, &timeout, &ttl, &refresh,
 		&item.CreatedAt, &item.UpdatedAt,
 		&item.DataSourceSlug, &item.DataSourceName, &item.SourceEngine, &item.SourceCatalog,
-		&item.ColumnCount, &item.MeasureCount, &content, &item.DomainID, &item.DomainName)
+		&item.ColumnCount, &item.MeasureCount, &content, &item.DomainID, &item.DomainName, &item.Catalog)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, platformdb.ErrNotFound
 	}

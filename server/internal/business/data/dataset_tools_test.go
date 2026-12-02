@@ -227,10 +227,13 @@ func TestDatasetDescriptionHasNoFunctionRegistry(t *testing.T) {
 			t.Fatal("dataset_describe must not expose a function property registry")
 		}
 	}
-	for _, name := range []string{"sum", "avg", "min", "max", "percentile", "count", "count_distinct", "substr", "upper", "lower", "trim", "length", "concat", "coalesce", "abs", "round", "bitmap_union", "bitmap_and", "bitmap_or", "bitmap_andnot", "bitmap_xor", "bitmap_count", "bitmap_contains", "hll_union", "hll_cardinality", "array_contains"} {
+	for _, name := range []string{"sum", "avg", "min", "max", "percentile", "count", "substr", "upper", "lower", "trim", "length", "concat", "coalesce", "abs", "round", "bitmap_union", "bitmap_and", "bitmap_or", "bitmap_andnot", "bitmap_xor", "bitmap_count", "bitmap_contains", "hll_union", "hll_cardinality", "array_contains"} {
 		if !strings.Contains(datasetInstructions, name+"(") {
 			t.Errorf("signature documentation missing %s", name)
 		}
+	}
+	if !strings.Contains(functionSignatures(), "count(distinct value)") || strings.Contains(datasetInstructions, "count_distinct") {
+		t.Error("the instructions must expose COUNT(DISTINCT value) as the distinct count syntax")
 	}
 }
 
@@ -813,7 +816,7 @@ func datasetCatalogRecord(item *domain.Dataset, content bool) *datasetGroupRows 
 	return datasetGroupRow(item.ID, item.Slug, item.Name, item.DataSourceID, string(item.Kind), item.Schema, item.Table,
 		item.CreatedBy, item.Statement, item.Description, item.DefaultLocale,
 		item.Enabled, item.Restricted, item.Version, nil, nil, nil, time.Time{}, time.Time{},
-		"warehouse", "Warehouse", item.SourceEngine, item.SourceCatalog, int64(len(item.Columns)), int64(len(item.Measures)), rows, item.DomainID, item.DomainName)
+		"warehouse", "Warehouse", item.SourceEngine, item.SourceCatalog, int64(len(item.Columns)), int64(len(item.Measures)), rows, item.DomainID, item.DomainName, item.Catalog)
 }
 
 type datasetGroupRows struct {
@@ -871,7 +874,7 @@ func TestMapsReachTheQuestionAuthor(t *testing.T) {
 // The guidance a model reads before writing a statement is where a function has to appear: a
 // function the build knows and the prompt does not mention is a function nobody uses.
 func TestTheDatasetGuidanceNamesSamplingAndMaps(t *testing.T) {
-	for _, needle := range []string{"floor(number)", "ceil(number)", "trunc(number", "element_at(map"} {
+	for _, needle := range []string{"floor(number)", "ceil(number)", "trunc(number", "element_at(collection"} {
 		if !strings.Contains(datasetInstructions, needle) {
 			t.Errorf("the dataset guidance never mentions %q", needle)
 		}

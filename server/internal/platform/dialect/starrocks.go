@@ -19,8 +19,8 @@ func starRocksDialect(name string) Dialect {
 		Call:  starRocksCall,
 	}
 	if name == "starrocks" {
-		written.Unnest = func(array, alias, element string) string {
-			return "LATERAL UNNEST(" + array + ") AS " + quoteBacktick(alias) + "(" + quoteBacktick(element) + ")"
+		written.Unnest = func(array, alias, element string) (string, string) {
+			return "LATERAL UNNEST(" + array + ") AS " + quoteBacktick(alias) + "(" + quoteBacktick(element) + ")", quoteBacktick(alias) + "." + quoteBacktick(element)
 		}
 		written.Field = func(base, field string) (string, bool) {
 			return "(" + base + ")." + written.Quote(field), true
@@ -38,6 +38,11 @@ func starRocksDialect(name string) Dialect {
 // starRocksCall translates platform percentile, bitmap/HLL and array membership functions.
 func starRocksCall(name string, args, types []string) (string, bool) {
 	switch name {
+	case "length":
+		if len(args) != 1 {
+			return "", false
+		}
+		return "char_length(" + args[0] + ")", true
 	case "percentile":
 		if len(args) != 2 {
 			return "", false

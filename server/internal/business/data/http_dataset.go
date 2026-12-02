@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/platform/dialect"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 	"github.com/google/uuid"
 )
@@ -55,6 +56,7 @@ type workbenchDataset struct {
 	DataSourceSlug string `json:"dataSourceSlug,omitempty"`
 	SourceEngine   string `json:"sourceEngine,omitempty"`
 	SourceCatalog  string `json:"sourceCatalog,omitempty"`
+	Catalog        string `json:"catalog,omitempty"`
 	Schema         string `json:"schema,omitempty"`
 	Table          string `json:"table,omitempty"`
 	Statement      string `json:"statement,omitempty"`
@@ -149,7 +151,15 @@ func (h *Handler) DatasetShape(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"dataset": shape})
+	result := map[string]any{"dataset": shape}
+	if query.Get("expressions") == "true" {
+		engine := shape.Engine
+		if engine == "" {
+			engine = "local"
+		}
+		result["sqlFunctions"] = dialect.Functions(engine)
+	}
+	httpx.JSON(w, http.StatusOK, result)
 }
 
 // DatasetReference is what a dataset points at: for a table, its own definition; for a statement, the

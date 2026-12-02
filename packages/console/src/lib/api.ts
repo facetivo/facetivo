@@ -612,6 +612,7 @@ export const adminApi = {
 
   suggestDatasetColumns: (payload: {
     dataSourceId: string
+    catalog?: string
     kind: DatasetKind
     schema?: string
     table?: string
@@ -626,6 +627,7 @@ export const adminApi = {
   // proves the SQL parses; this proves it returns what was meant.
   previewDataset: (payload: {
     dataSourceId: string
+    catalog?: string
     kind: DatasetKind
     schema?: string
     table?: string
@@ -952,7 +954,7 @@ export const workbenchApi = {
   // What a panel's field list reads before it knows what to offer: the columns by the name a
   // question writes, what each may be used for, and the display name it carries.
   datasetShape: (slug: string, query?: { group?: string; expressions?: boolean }, conversationId?: string) =>
-    workbenchRequest<{ dataset: DatasetShape }>(`/datasets/${encodeURIComponent(slug)}/shape${toQuery(query)}`, {
+    workbenchRequest<{ dataset: DatasetShape; sqlFunctions?: { name: string; signature: string }[] }>(`/datasets/${encodeURIComponent(slug)}/shape${toQuery(query)}`, {
       headers: conversationHeaders(conversationId),
     }),
 

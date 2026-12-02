@@ -55,8 +55,10 @@ type Dataset struct {
 	// SourceCatalog is the external catalog the source reads through, on the engines that have one.
 	// It is carried here because a table's name has three parts there, and the question is written
 	// from the dataset alone.
-	SourceCatalog string      `json:"sourceCatalog"`
-	Kind          DatasetKind `json:"kind"`
+	SourceCatalog string `json:"sourceCatalog"`
+	// Catalog optionally overrides the physical connection's default catalog for this dataset.
+	Catalog string      `json:"catalog"`
+	Kind    DatasetKind `json:"kind"`
 	// Schema and Table are the physical source; Statement is the virtual one. Which pair is
 	// filled is decided by Kind, and the row's CHECK constraint says the same thing.
 	Schema    string `json:"schema"`

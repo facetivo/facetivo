@@ -412,7 +412,7 @@ func (s *SQLRunService) executeRun(ctx context.Context, run *SQLRun, emit func(d
 		return changedSQLBinding()
 	}
 	// Fetch one extra row to distinguish an exact preview from a truncated result.
-	if plan.question.Limit <= 0 || plan.question.Limit > run.MaxRows {
+	if !plan.question.LimitZero && (plan.question.Limit <= 0 || plan.question.Limit > run.MaxRows) {
 		if plan.local {
 			plan.question.Limit = run.MaxRows + 1
 		} else {

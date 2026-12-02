@@ -28,7 +28,7 @@ func asQuestion(t *testing.T, sql string) *domain.Question {
 // read wrongly, and the first thing it would get wrong is the thing nobody looks at.
 func local(e domain.Expr) Expr {
 	out := Expr{Kind: e.Kind, Name: e.Name, Field: e.Field, From: e.From, Grain: e.Grain, Zone: e.Zone,
-		Type: e.Type, Value: e.Value, Fn: e.Fn, Op: e.Op}
+		Type: e.Type, Value: e.Value, Fn: e.Fn, Op: e.Op, Distinct: e.Distinct}
 	for _, one := range e.Args {
 		out.Args = append(out.Args, local(one))
 	}
@@ -250,8 +250,8 @@ func TestAccessGroupsCompareExactly(t *testing.T) {
 		`select orders[1 + 1].amount as amount from records group by orders[1 + 2].amount`,
 		`select case when orders[1].amount > 0 then profile.spending.total else orders[2].amount end as value from records group by case when orders[2].amount > 0 then profile.spending.total else orders[2].amount end`,
 	} {
-		if _, err := ToQuestion(parsed(t, sql), nestedDeclared()); err == nil {
-			t.Errorf("different accesses must not be treated as the same group: %s", sql)
+		if q, err := ToQuestion(parsed(t, sql), nestedDeclared()); err == nil && (len(q.Group) != 0 || len(q.GroupKeys) == 0) {
+			t.Errorf("different accesses must stay independent grouping keys: %s", sql)
 		}
 	}
 	q := parsed(t, `select region from orders o group by region`)
@@ -441,13 +441,10 @@ func TestToQuestion(t *testing.T) {
 		}
 	})
 
-	// A group is a position in the answer, so a column that is grouped and not selected has nowhere
-	// to be written down. Refusing says that; quietly dropping it would drop the grouping.
 	t.Run("a group the answer does not carry", func(t *testing.T) {
-		q := parsed(t, `select sum(amount) as total from "orders" group by region`)
-		_, err := ToQuestion(q, declared())
-		if err == nil || !strings.Contains(err.Error(), "names something the answer does not carry") {
-			t.Errorf("got %v", err)
+		q := asQuestion(t, `select sum(amount) as total from "orders" group by region`)
+		if len(q.Group) != 0 || len(q.GroupKeys) != 1 || q.GroupKeys[0].Name != "region" {
+			t.Errorf("group keys = %+v, positions = %v", q.GroupKeys, q.Group)
 		}
 	})
 

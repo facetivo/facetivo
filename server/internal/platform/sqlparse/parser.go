@@ -132,7 +132,7 @@ func (p *parser) endsClause(t token) bool {
 		return false
 	}
 	switch t.upper() {
-	case "FROM", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "OUTER", "ON", "WHERE", "GROUP",
+	case "FROM", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "OUTER", "SEMI", "ANTI", "ON", "WHERE", "GROUP",
 		"HAVING", "ORDER", "LIMIT", "OFFSET", "UNION", "INTERSECT", "EXCEPT", "AND", "OR", "AS",
 		"THEN", "WHEN", "ELSE", "END", "ASC", "DESC", "OVER", "NULLS", "BETWEEN", "IN", "IS",
 		"LIKE", "NOT", "USING", "NATURAL", "FETCH", "ESCAPE", "FILTER":
@@ -154,17 +154,38 @@ func (p *parser) query() (*Query, error) {
 			return nil, err
 		}
 	}
-	if err := p.wantWord("select", "a statement begins with `select`"); err != nil {
+	if err := p.selectBody(q); err != nil {
 		return nil, err
 	}
-	if p.isWord("distinct") {
-		return nil, p.fail("`distinct` is not read here: say which column names the row")
+	if p.isWord("union") {
+		first := q
+		q = &Query{With: first.With, UnionAll: []*Query{first}}
+		first.With = nil
+		for p.eatWord("union") {
+			p.clause = "set"
+			if err := p.wantWord("all", "after UNION"); err != nil {
+				return nil, err
+			}
+			branch := &Query{}
+			if err := p.selectBody(branch); err != nil {
+				return nil, err
+			}
+			q.UnionAll = append(q.UnionAll, branch)
+		}
 	}
+	return p.queryTail(q)
+}
+
+func (p *parser) selectBody(q *Query) error {
+	if err := p.wantWord("select", "a statement begins with `select`"); err != nil {
+		return err
+	}
+	q.Distinct = p.eatWord("distinct")
 	p.clause = "select"
 	for {
 		one, err := p.projection()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		q.Select = append(q.Select, one)
 		if !p.eat(",") {
@@ -176,23 +197,23 @@ func (p *parser) query() (*Query, error) {
 	// only next to its row, which is the one property a statement cannot be allowed to lose.
 	p.clause = "from"
 	if err := p.wantWord("from", "a statement says where its rows come from"); err != nil {
-		return nil, err
+		return err
 	}
 	// A relation may be a question in brackets, so the bracket is `relation`'s to read.
 	base, err := p.relation()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	q.From = append(q.From, base)
 	for {
 		if p.isPunct(",") {
 			// SQL's `from a, b` is a cross product, and it is spelled `cross join` here: a comma list
 			// is a second way to say one thing, and one of them has to be the one this layer checks.
-			return nil, p.fail("a comma in `from` is a cross product: write `cross join`")
+			return p.fail("a comma in `from` is a cross product: write `cross join`")
 		}
 		rel, more, err := p.joined()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if !more {
 			break
@@ -204,47 +225,31 @@ func (p *parser) query() (*Query, error) {
 		p.clause = "where"
 		condition, err := p.expr()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		q.Where = SplitAnd(condition)
 	}
 	if p.eatWord("group") {
 		p.clause = "group"
 		if err := p.wantWord("by", "`group` reads `group by`"); err != nil {
-			return nil, err
+			return err
 		}
-		// The standard's own shapes of `group by` are grouping sets, and none of them is a list of
-		// columns this tree can hold: `rollup(a, b)` is three answers in one, not one answer grouped
-		// twice. Refused by name so the message is about that, rather than about `rollup` being an
-		// unknown function three layers down.
-		for _, word := range []string{"rollup", "cube", "grouping"} {
-			if p.isWord(word) {
-				return nil, p.fail("`group by %s` is not read here: a grouping set is several answers "+
-					"in one, and this tree holds one", word)
-			}
-		}
-		if p.isWord("all") {
-			return nil, p.fail("`group by all` is not read here: say which columns group the answer")
-		}
-		for {
-			one, err := p.expr()
-			if err != nil {
-				return nil, err
-			}
-			q.Group = append(q.Group, one)
-			if !p.eat(",") {
-				break
-			}
+		if err := p.groupBy(q); err != nil {
+			return err
 		}
 	}
 	if p.eatWord("having") {
 		p.clause = "having"
 		condition, err := p.expr()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		q.Having = SplitAnd(condition)
 	}
+	return nil
+}
+
+func (p *parser) queryTail(q *Query) (*Query, error) {
 	if p.eatWord("order") {
 		p.clause = "order"
 		if err := p.wantWord("by", "`order` reads `order by`"); err != nil {
@@ -263,11 +268,16 @@ func (p *parser) query() (*Query, error) {
 	}
 	if p.eatWord("limit") {
 		p.clause = "limit"
-		n, err := p.limitOf()
-		if err != nil {
-			return nil, err
+		if !p.eatWord("all") {
+			n, err := p.count("a number of rows")
+			if err != nil {
+				return nil, err
+			}
+			q.Limit, q.LimitZero = n, n == 0
+			if p.isPunct(",") {
+				return nil, p.fail("`limit a, b` is not read here: write `limit b offset a`")
+			}
 		}
-		q.Limit = n
 	}
 	if p.eatWord("offset") {
 		p.clause = "limit"
@@ -451,11 +461,20 @@ func (p *parser) joined() (Relation, bool, error) {
 		kind = domain.JoinInner
 	case p.isWord("left"):
 		p.at++
-		p.eatWord("outer")
 		kind = domain.JoinLeft
+		if p.eatWord("semi") {
+			kind = domain.JoinSemi
+		} else if p.eatWord("anti") {
+			kind = domain.JoinAnti
+		} else {
+			p.eatWord("outer")
+		}
+	case p.eatWord("semi"):
+		kind = domain.JoinSemi
+	case p.eatWord("anti"):
+		kind = domain.JoinAnti
 	case p.isWord("right") || p.isWord("full"):
-		return Relation{}, false, p.fail("a `%s` join is not read here: write it as a left join "+
-			"from the other side, so the table the rows come from is the first one", strings.ToLower(p.peek().text))
+		return Relation{}, false, p.fail("a `%s` join is not supported here", strings.ToLower(p.peek().text))
 	case p.isWord("cross"):
 		p.at++
 		kind = "cross"
@@ -540,30 +559,17 @@ func (p *parser) sortKey() (Sort, error) {
 	case p.eatWord("desc"):
 		out.Desc = true
 	}
-	if p.isWord("nulls") {
-		return Sort{}, p.fail("`nulls first` / `nulls last` is not read here: where the empty rows " +
-			"go is the engine's answer, not the statement's")
+	if p.eatWord("nulls") {
+		switch {
+		case p.eatWord("first"):
+			out.Nulls = "first"
+		case p.eatWord("last"):
+			out.Nulls = "last"
+		default:
+			return Sort{}, p.fail("`nulls` must be followed by `first` or `last`")
+		}
 	}
 	return out, nil
-}
-
-// limitOf rejects explicit zero rows because IR zero means the default limit.
-func (p *parser) limitOf() (int, error) {
-	if p.eatWord("all") {
-		return 0, nil
-	}
-	if p.isPunct(",") {
-		return 0, p.fail("`limit a, b` is not read here: write `limit b offset a`")
-	}
-	at := p.peek().at
-	n, err := p.count("a number of rows")
-	if err != nil {
-		return 0, err
-	}
-	if n == 0 {
-		return 0, p.failAt(at, "`limit 0` cannot be represented: zero in the question means the default limit, not zero rows")
-	}
-	return n, nil
 }
 
 // count reads a whole number. Negative and fractional counts are refused rather than clamped: a

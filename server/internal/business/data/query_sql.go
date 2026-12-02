@@ -161,10 +161,20 @@ func (s *DatasetService) requireQueryGroup(ctx context.Context, actor *domain.Us
 func (s *DatasetService) declarations(ctx context.Context, actor *domain.User, groupID string,
 	query *sqlparse.Query) (map[string]*domain.Dataset, error) {
 	out := map[string]*domain.Dataset{}
+	seen := map[*sqlparse.Query]bool{}
 	var walk func(*sqlparse.Query, int) error
 	walk = func(q *sqlparse.Query, depth int) error {
 		if q == nil || depth > askMaxDepth {
 			return httpx.ValidationError(map[string]string{"sql": "This query has too many nested sources."})
+		}
+		if seen[q] {
+			return nil
+		}
+		seen[q] = true
+		for _, branch := range q.UnionAll {
+			if err := walk(branch, depth+1); err != nil {
+				return err
+			}
 		}
 		for _, source := range q.From {
 			if source.Unnest != nil {

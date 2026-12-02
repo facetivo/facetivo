@@ -1394,6 +1394,7 @@ export const zh: Record<MessageKey, string> = {
   'datasets.importEmpty': '这个文件里没有行',
   'datasets.kindVirtual': "查询",
   'datasets.schema': "Schema",
+  'datasets.catalogHint': '留空沿用连接的 Catalog。覆盖时请填写数据库名。',
   'datasets.schemaDefault': '默认',
   'datasets.schemaRequired': '选择数据库',
   'datasets.tableDefault': '选择表',

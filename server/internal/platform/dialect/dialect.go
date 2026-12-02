@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -69,7 +70,9 @@ type Dialect struct {
 	Quote  func(name string) string
 	Field  func(base, field string) (string, bool)
 	Index  func(base, selector, kind string) (string, bool)
-	Unnest func(array, alias, element string) string
+	Unnest func(array, alias, element string) (source, field string)
+	// Divide writes a fractional division when the engine's / truncates integer inputs.
+	Divide func(left, right string) string
 }
 
 // quoteDouble and quoteBacktick are the two ways an engine says "this is a name, not a word".
@@ -78,63 +81,27 @@ func quoteBacktick(name string) string { return "`" + strings.ReplaceAll(name, "
 
 // standardCall translates shared platform names, never arbitrary native functions.
 func standardCall(name string, args []string) (string, bool) {
-	switch name {
-	case "count":
-		if len(args) == 0 {
-			return "count(*)", true
-		}
-		if len(args) != 1 {
-			return "", false
-		}
-		return "count(" + args[0] + ")", true
-	case "count_distinct":
-		if len(args) != 1 {
-			return "", false
-		}
-		return "count(distinct " + args[0] + ")", true
-	case "upper", "lower", "trim", "length", "abs", "sum", "avg", "min", "max":
-		if len(args) != 1 {
-			return "", false
-		}
-	case "round":
-		if len(args) != 2 {
-			return "", false
-		}
-	case "floor", "ceil":
-		if len(args) != 1 {
-			return "", false
-		}
-	case "trunc":
-		if len(args) != 1 && len(args) != 2 {
-			return "", false
-		}
-	case "substr":
-		if len(args) != 3 {
-			return "", false
-		}
-	case "concat":
-		if len(args) == 0 {
-			return "", false
-		}
-	case "now":
-		if len(args) != 0 {
-			return "", false
-		}
-		return "now()", true
-	case "coalesce":
-		if len(args) < 2 {
-			return "", false
-		}
-	// NULLIF is the spelling every engine here uses; a ratio that divides by a zero would be an
-	// error rather than a gap without it, and a gap is the answer.
-	case "nullif":
-		if len(args) != 2 {
-			return "", false
-		}
-	default:
+	function, ok := Function(name)
+	if !ok || !function.Standard || !function.Accepts(len(args)) {
 		return "", false
 	}
-	return name + "(" + strings.Join(args, ", ") + ")", true
+	switch {
+	case name == "count" && len(args) == 0:
+		return "count(*)", true
+	default:
+		return name + "(" + strings.Join(args, ", ") + ")", true
+	}
+}
+
+func (d Dialect) CountDistinctSQL(argument string) (string, bool) {
+	switch d.Name {
+	case "local":
+		return "", false
+	case "clickhouse":
+		return "uniqExact(" + argument + ")", true
+	default:
+		return "count(distinct " + argument + ")", true
+	}
 }
 
 // Explicit PostgreSQL escape strings do not depend on standard_conforming_strings.
@@ -183,6 +150,27 @@ func binaryStringLiteral(dataType, value string) (string, bool) {
 	return encodedLiteral(dataType, value, "unhex")
 }
 
+// TemporalLiteral gives a validated date, time or datetime literal its SQL type.
+func (d Dialect) TemporalLiteral(kind, value string) string {
+	switch d.Name {
+	case "clickhouse":
+		if kind == datasource.TypeDate {
+			return "toDate(" + value + ")"
+		}
+		if kind == datasource.TypeDateTime {
+			return "toDateTime64(" + value + ", 6)"
+		}
+		return value // Older ClickHouse versions have no standalone time-of-day type.
+	case "mysql", "starrocks", "doris":
+		return "CAST(" + value + " AS " + strings.ToUpper(kind) + ")"
+	default:
+		if kind == datasource.TypeDateTime {
+			kind = "timestamp"
+		}
+		return "CAST(" + value + " AS " + strings.ToUpper(kind) + ")"
+	}
+}
+
 // Instant writes a moment the way a column of this kind holds one, in the zone its days are cut in.
 //
 // A window is compared against the column itself, so the bound has to be the same kind of thing the
@@ -210,6 +198,12 @@ func Instant(when time.Time, at Moment, loc *time.Location) (string, bool) {
 		}
 		return quote(when.In(loc).Format(at.Layout)), true
 	case datasource.TypeNumber:
+		if at.Layout != "" {
+			return number(when.In(loc).Format(at.Layout))
+		}
+		if _, ok := divisorOf(at.EpochUnit); !ok {
+			return "", false
+		}
 		return strconv.FormatInt(epochOf(when, at.EpochUnit), 10), true
 	}
 	// A time of day is not a moment: there is no date in it to be inside a window.
@@ -281,6 +275,13 @@ func standardCompare(left, op, right string) (string, bool) {
 	switch op {
 	case domain.OpEq, domain.OpNe, domain.OpGt, domain.OpGte, domain.OpLt, domain.OpLte:
 		return left + " " + symbols[op] + " " + right, true
+	case domain.OpDistinct, domain.OpNotDistinct:
+		equal := "(CASE WHEN " + left + " IS NULL THEN " + right +
+			" IS NULL WHEN " + right + " IS NULL THEN FALSE ELSE " + left + " = " + right + " END)"
+		if op == domain.OpDistinct {
+			return "NOT " + equal, true
+		}
+		return equal, true
 	case domain.OpIn:
 		return left + " IN (" + right + ")", true
 	case domain.OpNotIn:
@@ -331,6 +332,8 @@ func For(engine datasource.Engine) (Dialect, bool) {
 // is where they go. Strings rather than names because by this point every decision that needed a
 // dataset has been made — a generator that still held names would have to ask about them.
 type Asked struct {
+	UnionAll []Asked
+	Distinct bool
 	// With is what the statement named before its own `select`, in the order it named them. Each
 	// body is a whole question, and the statement reads each name as a table.
 	With   []With
@@ -344,14 +347,17 @@ type Asked struct {
 	Joins []Join
 	// Where and Having are written already, parentheses included: an `OR` that lost its brackets to
 	// `AND`'s precedence is the quietest way to answer a different question.
-	Where  []string
-	Group  []int
-	Having []string
-	Order  []Sort
+	Where     []string
+	Group     []int
+	GroupKeys []string
+	GroupSets [][]string
+	Having    []string
+	Order     []Sort
 	// Limit is the window onto the answer, and 0 is no window at all — which is what a nested
 	// question has, because a joined or tested answer is read whole.
-	Limit  int
-	Offset int
+	Limit     int
+	LimitZero bool
+	Offset    int
 }
 
 // Base is where the rows come from: a table, or a statement whose result stands in for one. A whole
@@ -363,6 +369,7 @@ type Base struct {
 	Schema  string
 	Table   string
 	SQL     string
+	Query   *Asked
 	// Local is rows the platform keeps itself, written as constants rather than read from a table.
 	Local *LocalTable
 }
@@ -370,9 +377,10 @@ type Base struct {
 // Join connects a bare dataset or resolved derived query on the given condition.
 type Join struct {
 	// Exactly one of Base, Right and Unnest is required.
-	Base   *Base
-	Right  *Asked
-	Unnest string
+	Base      *Base
+	Right     *Asked
+	Unnest    string
+	ArrayJoin bool
 	// Alias is what the joined answer is called in the statement, and what the question used to say
 	// which side a column came from.
 	Alias string
@@ -394,6 +402,7 @@ type Selection struct {
 type Sort struct {
 	Expression string
 	Desc       bool
+	Nulls      string
 }
 
 // Render writes the statement. Nothing here decides anything: the select list is in the order the
@@ -406,6 +415,52 @@ type With struct {
 }
 
 func Render(asked Asked, written Dialect) (string, error) {
+	return render(asked, written, true)
+}
+
+// GroupingSQL renders the resolved groups. MySQL can express exactly the prefix sets of a rollup.
+func (d Dialect) GroupingSQL(sets [][]string) (string, bool) {
+	if len(sets) == 0 {
+		return "", false
+	}
+	switch d.Name {
+	case "mysql":
+		keys := sets[0]
+		if len(keys) == 0 || len(sets) != len(keys)+1 {
+			return "", false
+		}
+		for i, set := range sets {
+			if !slices.Equal(set, keys[:len(keys)-i]) {
+				return "", false
+			}
+		}
+		return strings.Join(keys, ", ") + " WITH ROLLUP", true
+	case "postgresql", "starrocks", "doris", "clickhouse":
+		parts := make([]string, len(sets))
+		for i, set := range sets {
+			parts[i] = "(" + strings.Join(set, ", ") + ")"
+		}
+		return "GROUPING SETS (" + strings.Join(parts, ", ") + ")", true
+	default:
+		return "", false
+	}
+}
+
+func render(asked Asked, written Dialect, outer bool) (string, error) {
+	if len(asked.UnionAll) > 0 {
+		parts := make([]string, len(asked.UnionAll))
+		for i, branch := range asked.UnionAll {
+			sql, err := render(branch, written, false)
+			if err != nil {
+				return "", err
+			}
+			if branch.Limit != 0 || branch.LimitZero || branch.Offset != 0 || len(branch.Order) > 0 {
+				sql = "SELECT * FROM (" + sql + ") AS " + written.Quote("__facetivo_branch")
+			}
+			parts[i] = sql
+		}
+		return strings.Join(parts, " UNION ALL "), nil
+	}
 	if len(asked.Select) == 0 {
 		return "", fmt.Errorf("a question that selects nothing has no answer in it")
 	}
@@ -417,7 +472,12 @@ func Render(asked Asked, written Dialect) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	predicates := append([]string(nil), asked.Where...)
 	for _, join := range asked.Joins {
+		if join.ArrayJoin {
+			from += " ARRAY JOIN " + join.Unnest
+			continue
+		}
 		var right string
 		switch {
 		case join.Unnest != "" && join.Base == nil && join.Right == nil:
@@ -425,7 +485,7 @@ func Render(asked Asked, written Dialect) (string, error) {
 		case join.Base != nil && join.Right == nil && join.Unnest == "":
 			right, err = baseOf(*join.Base, join.Alias, written)
 		case join.Right != nil && join.Base == nil && join.Unnest == "":
-			right, err = Render(*join.Right, written)
+			right, err = render(*join.Right, written, false)
 			right = "(" + right + ") AS " + written.Quote(join.Alias)
 		default:
 			return "", fmt.Errorf("JOIN requires exactly one source")
@@ -435,6 +495,16 @@ func Render(asked Asked, written Dialect) (string, error) {
 		}
 		kind := "LEFT"
 		switch {
+		case join.Kind == domain.JoinSemi || join.Kind == domain.JoinAnti:
+			if written.Name == "postgresql" || written.Name == "mysql" {
+				test := "EXISTS"
+				if join.Kind == domain.JoinAnti {
+					test = "NOT EXISTS"
+				}
+				predicates = append(predicates, test+" (SELECT 1 FROM "+right+" WHERE "+join.On+")")
+				continue
+			}
+			kind = "LEFT " + strings.ToUpper(join.Kind)
 		case strings.EqualFold(join.Kind, domain.JoinInner):
 			kind = "INNER"
 		case strings.EqualFold(join.Kind, domain.JoinCross):
@@ -447,15 +517,26 @@ func Render(asked Asked, written Dialect) (string, error) {
 			from += " ON " + join.On
 		}
 	}
-	statement := "SELECT " + strings.Join(selects, ", ") + " FROM " + from
-	if len(asked.Where) > 0 {
-		statement += " WHERE " + strings.Join(asked.Where, " AND ")
+	statement := "SELECT "
+	if asked.Distinct {
+		statement += "DISTINCT "
 	}
-	if len(asked.Group) > 0 {
-		positions := make([]string, 0, len(asked.Group))
+	statement += strings.Join(selects, ", ") + " FROM " + from
+	if len(predicates) > 0 {
+		statement += " WHERE " + strings.Join(predicates, " AND ")
+	}
+	if len(asked.GroupSets) > 0 {
+		grouping, ok := written.GroupingSQL(asked.GroupSets)
+		if !ok {
+			return "", fmt.Errorf("unsupported grouping sets for %s", written.Name)
+		}
+		statement += " GROUP BY " + grouping
+	} else if len(asked.Group) > 0 || len(asked.GroupKeys) > 0 {
+		positions := make([]string, 0, len(asked.Group)+len(asked.GroupKeys))
 		for _, one := range asked.Group {
 			positions = append(positions, strconv.Itoa(one))
 		}
+		positions = append(positions, asked.GroupKeys...)
 		statement += " GROUP BY " + strings.Join(positions, ", ")
 	}
 	if len(asked.Having) > 0 {
@@ -464,16 +545,21 @@ func Render(asked Asked, written Dialect) (string, error) {
 	if len(asked.Order) > 0 {
 		sorts := make([]string, 0, len(asked.Order))
 		for _, one := range asked.Order {
-			written := one.Expression
-			if one.Desc {
-				written += " DESC"
-			}
-			sorts = append(sorts, written)
+			sorts = append(sorts, written.SortSQL(one))
 		}
 		statement += " ORDER BY " + strings.Join(sorts, ", ")
 	}
-	if asked.Limit > 0 {
+	if asked.LimitZero {
+		statement += " LIMIT 0"
+	} else if asked.Limit > 0 {
 		statement += " LIMIT " + strconv.Itoa(asked.Limit)
+	} else if asked.Offset > 0 {
+		switch written.Name {
+		case "mysql":
+			statement += " LIMIT 18446744073709551615"
+		case "starrocks", "doris":
+			statement += " LIMIT 9223372036854775807"
+		}
 	}
 	if asked.Offset > 0 {
 		statement += " OFFSET " + strconv.Itoa(asked.Offset)
@@ -485,7 +571,7 @@ func Render(asked Asked, written Dialect) (string, error) {
 	if len(asked.With) > 0 {
 		named := make([]string, 0, len(asked.With))
 		for _, one := range asked.With {
-			body, err := Render(one.Body, written)
+			body, err := render(one.Body, written, false)
 			if err != nil {
 				return "", err
 			}
@@ -493,11 +579,85 @@ func Render(asked Asked, written Dialect) (string, error) {
 		}
 		statement = "WITH " + strings.Join(named, ", ") + " " + statement
 	}
-	if written.Name == "clickhouse" {
+	if written.Name == "clickhouse" && outer {
 		// Bound input names must not be substituted with same-level output aliases.
 		statement += " SETTINGS prefer_column_name_to_alias = 1"
+		if hasOuterJoin(asked) {
+			statement += ", join_use_nulls = 1"
+		}
+		if hasGroupingSets(asked) {
+			// ClickHouse's 24.8 analyzer loses the grouping key when grouping sets fill NULLs.
+			statement += ", group_by_use_nulls = 1, enable_analyzer = 0"
+		}
 	}
 	return statement, nil
+}
+
+func hasGroupingSets(asked Asked) bool {
+	if len(asked.GroupSets) > 0 {
+		return true
+	}
+	for _, join := range asked.Joins {
+		if join.Right != nil && hasGroupingSets(*join.Right) {
+			return true
+		}
+	}
+	for _, branch := range asked.UnionAll {
+		if hasGroupingSets(branch) {
+			return true
+		}
+	}
+	for _, named := range asked.With {
+		if hasGroupingSets(named.Body) {
+			return true
+		}
+	}
+	return asked.From.Query != nil && hasGroupingSets(*asked.From.Query)
+}
+
+func (d Dialect) SortSQL(sort Sort) string {
+	sql := sort.Expression
+	if sort.Desc {
+		sql += " DESC"
+	}
+	if sort.Nulls == "" {
+		return sql
+	}
+	if d.Name == "mysql" {
+		if sort.Nulls == "first" {
+			return "(" + sort.Expression + ") IS NULL DESC, " + sql
+		}
+		return "(" + sort.Expression + ") IS NULL, " + sql
+	}
+	return sql + " NULLS " + strings.ToUpper(sort.Nulls)
+}
+
+func (d Dialect) WindowCall(name string, args []string, frame string) (call, actualFrame string) {
+	if d.Name == "clickhouse" && (name == "lag" || name == "lead") {
+		name += "InFrame"
+		args[0] = "toNullable(" + args[0] + ")"
+		frame = "ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING"
+	}
+	return name + "(" + strings.Join(args, ", ") + ")", frame
+}
+
+func hasOuterJoin(asked Asked) bool {
+	for _, branch := range asked.UnionAll {
+		if hasOuterJoin(branch) {
+			return true
+		}
+	}
+	for _, join := range asked.Joins {
+		if join.Kind == "" || join.Kind == domain.JoinLeft || (join.Right != nil && hasOuterJoin(*join.Right)) {
+			return true
+		}
+	}
+	for _, named := range asked.With {
+		if hasOuterJoin(named.Body) {
+			return true
+		}
+	}
+	return asked.From.Query != nil && hasOuterJoin(*asked.From.Query)
 }
 
 // baseOf is the FROM clause: what is read first, and what it is called in the statement.
@@ -531,7 +691,13 @@ func baseOf(base Base, alias string, written Dialect) (string, error) {
 		}
 		return derived("(" + relation + ")"), nil
 	}
-	if standing := strings.TrimSpace(base.SQL); standing != "" {
+	if base.Query != nil {
+		body, err := render(*base.Query, written, false)
+		if err != nil {
+			return "", err
+		}
+		left = derived("(" + body + ")")
+	} else if standing := strings.TrimSpace(base.SQL); standing != "" {
 		left = derived("(" + strings.TrimSuffix(standing, ";") + ")")
 	} else {
 		// A schema is optional — a connection may have a default one — but a table is not.

@@ -63,6 +63,7 @@ function validExpr(value: unknown, depth = 0): boolean {
     optionalString(value.from) && optionalString(value.grain) && optionalString(value.zone)
   if (value.kind === 'literal') return typeof value.type === 'string' && typeof value.value === 'string'
   if (value.kind === 'call') return typeof value.fn === 'string' && value.fn !== '' &&
+    (value.distinct === undefined || typeof value.distinct === 'boolean') &&
     Array.isArray(value.args) && value.args.every((one) => validExpr(one, depth + 1))
   return false
 }
@@ -627,6 +628,8 @@ export function nextRow(panels: DashboardPanel[]): number {
 // question back. It is best effort on purpose — a panel a model wrote may ask something this form
 // cannot say, and the form then opens on the part it could read rather than refusing to open.
 
+export const DISTINCT_COUNT = 'count distinct'
+
 /**
  * A number, as a slot holds it: a measure the dataset declares (`revenue`), or an aggregate over a
  * column written `sum:quantity`.
@@ -644,6 +647,9 @@ export function measureExpr(spec: string): { expr: Record<string, unknown>; key:
   // `col:` is the column itself, unfolded: a scatter point and a box's quartiles are read from raw
   // values, and aggregating them first would leave one number instead of a distribution.
   if (fn === 'col') return { expr: target, key: name }
+  if (fn === DISTINCT_COUNT) {
+    return { expr: { kind: 'call', fn: 'count', distinct: true, args: [target] }, key: `count_distinct_${name}` }
+  }
   // A percentile is the one aggregate whose second argument is part of the choice, not of the
   // column: a menu can offer `P90` without asking somebody to type `0.9`.
   const args: unknown[] =
@@ -828,7 +834,7 @@ function displayOf(viz: DashboardPanel['viz']): PanelDisplay {
 
 /** The order a question was saved with, read back into the form's words. */
 function orderOf(question: Record<string, unknown> | undefined): PanelForm['order'] {
-  const order = (question?.order as { expr?: { kind?: string; name?: string; fn?: string; args?: { name?: string }[] }; desc?: boolean }[] | undefined)?.[0]
+  const order = (question?.order as { expr?: { kind?: string; name?: string; fn?: string; distinct?: boolean; args?: { name?: string }[] }; desc?: boolean }[] | undefined)?.[0]
   if (!order?.expr) return undefined
   const expr = order.expr
   const select = (question?.select as { key?: string; expr?: { kind?: string; name?: string; fn?: string } }[] | undefined) ?? []
@@ -837,7 +843,8 @@ function orderOf(question: Record<string, unknown> | undefined): PanelForm['orde
   if (expr.kind === 'call' && expr.fn) {
     const column = expr.args?.[0]?.name ?? ''
     // `percentile` is written with its share, which the form names `percentile:column`.
-    return { by: `${expr.fn}:${column}`, desc: Boolean(order.desc) }
+    const aggregate = expr.fn === 'count' && expr.distinct ? DISTINCT_COUNT : expr.fn
+    return { by: `${aggregate}:${column}`, desc: Boolean(order.desc) }
   }
   // A column that is not one of the levels is a declared measure ordered by name.
   if (expr.kind === 'column' && expr.name && !groupedNames.has(expr.name)) {
@@ -924,6 +931,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
       name?: string
       grain?: string
       fn?: string
+      distinct?: boolean
       from?: string
       args?: { name?: string; value?: string }[]
     }
@@ -945,6 +953,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     .map((one) => {
       const call = one.expr?.fn
       const column = one.expr?.args?.[0]?.name
+      if (call === 'count' && one.expr?.distinct && column) return `${DISTINCT_COUNT}:${column}`
       if (call === 'percentile' && column && one.key?.startsWith('p90_')) return `percentile:${column}`
       if (panel.viz.kind === 'scatter' && one.expr?.name) return `col:${one.expr.name}`
       return call && column ? `${call}:${column}` : (one.expr?.name ?? '')

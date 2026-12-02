@@ -103,6 +103,9 @@ func relationNamed(q *Query, star Projection) (Relation, error) {
 
 // projectedNames is what a question in brackets offers: the names it selects, in its own order.
 func projectedNames(inner *Query, star Projection) ([]string, error) {
+	if len(inner.UnionAll) > 0 {
+		return projectedNames(inner.UnionAll[0], star)
+	}
 	out := make([]string, 0, len(inner.Select))
 	for _, one := range inner.Select {
 		if one.Star {

@@ -124,12 +124,21 @@ func (n Namespace) Tables(engine Engine) (string, error) {
 // Columns describes one table of this namespace. A table may name its database, which wins over the
 // connection's own.
 func (n Namespace) Columns(engine Engine, table string) (string, error) {
-	name := strings.TrimSpace(table)
-	if name != "" && !tableName.MatchString(name) {
-		return "", fmt.Errorf("%q is not a table name this platform will look up", name)
-	}
 	if !n.External() {
-		return SchemaStatement(engine, n.Database, name)
+		return SchemaStatement(engine, n.Database, strings.TrimSpace(table))
+	}
+	qualified, err := n.QualifiedTable(table)
+	if err != nil {
+		return "", err
+	}
+	return "DESC " + qualified, nil
+}
+
+// QualifiedTable writes a catalog, database and table on the current connection.
+func (n Namespace) QualifiedTable(table string) (string, error) {
+	name := strings.TrimSpace(table)
+	if name == "" || !tableName.MatchString(name) {
+		return "", fmt.Errorf("%q is not a table name this platform will look up", name)
 	}
 	schema, bare := splitTable(name)
 	if schema == "" {
@@ -141,7 +150,7 @@ func (n Namespace) Columns(engine Engine, table string) (string, error) {
 	if schema == "" {
 		return "", fmt.Errorf("a table in catalog %q is named db.table: %q has no database", n.Catalog, name)
 	}
-	return "DESC " + ident(n.Catalog) + "." + ident(schema) + "." + ident(bare), nil
+	return ident(n.Catalog) + "." + ident(schema) + "." + ident(bare), nil
 }
 
 // ReadTables reads either answer: the rows of a catalogue view, which name schema and table, or the

@@ -60,6 +60,7 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
     ...(inspected?.columns ?? []).map((one) => ({ label: one.name, text: quote(one.name), detail: one.type })),
     ...(inspected?.measures ?? []).map((one) => ({ label: one.name, text: quote(one.name) })),
     ...(inspected?.dataDefinitions ?? []).map((one) => ({ label: '@' + one.name, text: '@' + one.name, detail: t('datasets.dataDefinitions') })),
+    ...(inspected ? shape.data?.sqlFunctions ?? [] : []).map((one) => ({ label: one.name, text: `${one.name}(`, detail: one.signature })),
   ]
   const starterFields = starter?.columns.filter((column) => column.show).slice(0, 6).map((column) => quote(column.name)) ?? []
   const initialSQL = starter

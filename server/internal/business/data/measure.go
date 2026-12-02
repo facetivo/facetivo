@@ -28,7 +28,7 @@ func measureValue(written dialect.Dialect, names map[string]name, alias string, 
 		}
 		return expression{}, fmt.Errorf("invalid measure expression")
 	}
-	if !value.aggregate || value.returns != datasource.TypeNumber || !groupCompatible(value, nil) {
+	if !value.aggregate || value.window || value.returns != datasource.TypeNumber || !groupCompatible(value, nil) {
 		return expression{}, fmt.Errorf("a measure needs a numeric aggregate without ungrouped fields")
 	}
 	// A published statistic is a release of this result. Reader-written expressions still carry

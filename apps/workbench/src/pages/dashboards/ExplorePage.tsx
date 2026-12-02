@@ -35,6 +35,7 @@ import {filterRowsOf, filtersOf,
   parseDashboardBody,
   parseDashboard,
   buildQuestion,
+  DISTINCT_COUNT,
   defaultsOf,
   displaySlots,
   emptyForm,
@@ -1452,7 +1453,9 @@ export function ExplorePage() {
                       }
                     >
                       <ChevronDownIcon size={11} />
-                      {measureFn(name) ? `${measureFn(name)} · ` : ''}
+                      {measureFn(name) === DISTINCT_COUNT
+                        ? `${t('dashboards.aggregateCountDistinct')} · `
+                        : measureFn(name) ? `${measureFn(name)} · ` : ''}
                       {measureLabel(name)}
                     </button>
                     {menu?.kind === 'measure' && menu.at === at ? (
@@ -1475,7 +1478,7 @@ export function ExplorePage() {
                               ]
                             : []),
                           ['count', 'dashboards.aggregateCount'],
-                          ['count_distinct', 'dashboards.aggregateCountDistinct'],
+                          [DISTINCT_COUNT, 'dashboards.aggregateCountDistinct'],
                           ['sum', 'dashboards.aggregateSum'],
                           ['avg', 'dashboards.aggregateAvg'],
                           ['max', 'dashboards.aggregateMax'],

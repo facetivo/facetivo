@@ -7,6 +7,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
+	"github.com/facetivo/facetivo/server/internal/platform/dialect"
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 )
 
@@ -277,7 +278,7 @@ func (s *DatasetService) Reference(ctx context.Context, actor *domain.User, slug
 	if table == "" {
 		table = tableOf(item)
 	}
-	definition, err := s.sources.TableDefinition(ctx, actor, item.DataSourceSlug, table)
+	definition, err := s.sources.tableDefinitionInCatalog(ctx, actor, item.DataSourceSlug, item.Catalog, table)
 	if err != nil {
 		return datasetReference{}, err
 	}
@@ -425,7 +426,7 @@ type askPut struct {
 // a model gets wrong when it treats a dataset as a table with nicer names.
 //
 // It carries no inventory — which datasets exist is data, and `dataset_list` is how a run finds out.
-const datasetInstructions = `## Datasets
+var datasetInstructions = `## Datasets
 
 A dataset is a table described by what its columns mean, and it is what a business question should
 be asked of. Nothing about the ones you can reach is written here: ` + "`dataset_list`" + ` names them,
@@ -466,10 +467,11 @@ Use these rules when writing a statement:
   Final values and GROUP/ORDER at any level require source show; WHERE requires filter;
   internal projections may carry any declared field from an accessible dataset, but aliases and
   nested queries preserve all unreleased sources. sum/avg/min/max/percentile check input aggregate
-  before releasing only their own statistic. count(*) reads no field; direct count/count_distinct
-  may count presence, while computed inputs require source filter. A CASE condition inside a
-  statistic also requires filter. Declared measures are fixed, approved statistical expressions.
-- On StarRocks and PostgreSQL, use UNNEST on an array field found in dataset_describe. For example:
+  before releasing only their own statistic. count(*) reads no field. count(value) and
+  count(distinct value) may count a direct field, while computed inputs require source filter.
+  A CASE condition inside a statistic also requires filter. Declared measures are fixed, approved
+  statistical expressions.
+- On StarRocks, ClickHouse and PostgreSQL, use UNNEST on an array field found in dataset_describe. For example:
 
       SELECT i.item.sku AS sku, count(*) AS lines
       FROM orders AS o CROSS JOIN UNNEST(o.items) AS i(item)
@@ -534,22 +536,15 @@ Use these rules when writing a statement:
   a key can name a condition a single value would not.
   element_at takes exactly one key, so it answers "what is this metric" — not "which metrics exist".
   That question is map_keys.
-- Standard signatures (documentation only, not an engine registry or authorization source):
-  sum(number), avg(number), min(value), max(value), percentile(number, constant_probability),
-  count() / count(value), count_distinct(value), substr(text, number, number),
-  upper(text), lower(text), trim(text), length(text), concat(text,...),
-  coalesce(value,value,...) (matching types, at least two), abs(number), round(number,number),
-  floor(number), ceil(number), trunc(number[, number]),
-  now(), date_trunc(grain, time), date_add(grain, number, time), date_sub(grain, number, time),
-  date_diff(grain, time, time), to_date(time), at_time_zone(zone, time),
-  element_at(map, key), map_size(map), map_keys(map).
+- Platform function signatures. Check the dataset engine before using engine-specific functions:
+` + functionSignatures() + `
   CASE result branches must have matching types; scalar, arithmetic and CASE retain source rules.
 - A step can be named once and read by that name:
 
       with paid as (select order_id, amount from "orders" where is_paid)
       select count(*) as n, sum(amount) as total from paid
 
-  The name is handed to the engine as written, so a step read from two places is computed once.
+  A named step can be read from two places. The engine decides whether to materialize it.
   Use one when the same rows are read more than once, or when naming a step is easier to read than
   the whole statement. Not read inside a with: recursive, a column list after the name, and
   materialized.
@@ -588,7 +583,26 @@ Use these rules when writing a statement:
   later answers a later window — that is the point of it, and it is also why such a statement is not
   an answer that can be quoted twice.
 
-- Not read: union, window functions, exists, in (subquery), cast, select distinct.
+- SELECT DISTINCT removes duplicate output rows. UNION ALL combines compatible scalar columns
+  by position and preserves duplicates; names come from the first branch. Use domainId if the
+  branches read different datasets.
+- Use LEFT SEMI JOIN for rows that have a match and LEFT ANTI JOIN for rows that have none. Only
+  the left side is available after either join. Expression subqueries such as EXISTS and IN
+  (SELECT ...) are unsupported.
+- GROUP BY can use declared showable keys without projecting them. ROLLUP produces subtotals
+  on StarRocks, Doris, ClickHouse, PostgreSQL and MySQL. The first four also accept arbitrary
+  GROUPING SETS. GROUPING(key) identifies a subtotal key. HAVING is evaluated before windows.
+- For ranking, use row_number(), rank() or dense_rank() with OVER (PARTITION BY ... ORDER BY ...).
+  For comparisons use lag() or lead(). For rolling results use a supported aggregate such as
+  sum() with an explicit ROWS frame. Use only showable window partition and sort keys, or
+  authorized statistics. To filter the window's output, project it from a CTE and filter outside.
+- An aggregate FILTER (WHERE ...) affects only that metric. Filter fields need filter access.
+  A query can use NULL, explicit NULLS FIRST/LAST, and ORDER BY plus LIMIT inside a subquery.
+- CAST accepts integer, decimal(p,s), double, text, boolean, date and datetime when the engine
+  supports the target. A cast preserves the input's field permissions.
+- Use DATE or TIMESTAMP literals for temporal boundaries. The compiler writes a constant in the
+  field's storage format. Keep the partition column as stored and use a time-ordered layout
+  for range filtering. Percentile on StarRocks and Doris is approximate.
 
 HAVING checks showable group values or approved statistics; SQL grouping is checked independently.
 JOIN reads a bare dataset or a subquery, supports multiple joins, and never invents grouping or
@@ -651,6 +665,16 @@ A panel can carry a ` + "`title`" + `, and in a reply it should not: the sentenc
 title already, and two titles over one drawing is one too many. The field exists for a dashboard
 panel, which has no sentence above it. A title, like a label, is a line of text or one line per
 language: ` + "`\"title\": \"Revenue\"`" + ` or ` + "`\"title\": {\"en\": \"Revenue\"}`" + "."
+
+func functionSignatures() string {
+	var out strings.Builder
+	for _, function := range dialect.Functions("") {
+		out.WriteString("  - ")
+		out.WriteString(function.Signature)
+		out.WriteByte('\n')
+	}
+	return out.String()
+}
 
 // DatasetTools is the semantic layer as a provider: what there is, what it means, and how to ask it.
 func DatasetTools(datasets *DatasetService) tooling.Provider {

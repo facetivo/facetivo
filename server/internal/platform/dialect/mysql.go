@@ -68,6 +68,11 @@ var mysql = Dialect{
 // type (a set of members is rows, and rows are `exists`). Everything else is the standard spelling.
 func mysqlCall(name string, args, types []string) (string, bool) {
 	switch name {
+	case "length":
+		if len(args) != 1 {
+			return "", false
+		}
+		return "char_length(" + args[0] + ")", true
 	case "trunc":
 		// This family has no one-argument trunc: `truncate(x, 0)` is the same question.
 		switch len(args) {

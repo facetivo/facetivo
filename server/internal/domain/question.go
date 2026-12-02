@@ -7,6 +7,9 @@ import "strings"
 // Sources are datasets or analyzed derived queries. Cross joins can also expand an array field.
 // EXISTS, IN subqueries and unknown functions or expressions are rejected.
 type Question struct {
+	UnionAll []*Question     `json:"unionAll,omitempty"`
+	With     []NamedQuestion `json:"with,omitempty"`
+	Distinct bool            `json:"distinct,omitempty"`
 	// Select is what the answer carries, in the order it carries it. Each entry is an expression
 	// and the key it goes under; that key is what a group position, an order and a drawing point at.
 	Select []Select `json:"select" desc:"What the answer carries, in order. Each entry is an expression and the key it goes under."`
@@ -19,14 +22,23 @@ type Question struct {
 	Where []Expr `json:"where,omitempty" desc:"Conditions on rows, combined with AND. It cannot hold an aggregate."`
 	// Group is which selections the rows are grouped by, by position in Select. A position must
 	// point at a selection that does not aggregate.
-	Group []int `json:"group,omitempty" desc:"One-based SELECT positions to group by. No aggregates or states; these expressions must cover ordinary row dependencies, while constants need no grouping."`
+	Group     []int    `json:"group,omitempty" desc:"One-based SELECT positions to group by. No aggregates or states; these expressions must cover ordinary row dependencies, while constants need no grouping."`
+	GroupKeys []Expr   `json:"groupKeys,omitempty" desc:"Grouping expressions independent of the selection list."`
+	GroupSets [][]Expr `json:"groupSets,omitempty" desc:"Separate sets of grouping keys, including an empty set for the grand total."`
 	// Having narrows groups, and is the only place an aggregate may be compared.
 	Having []Expr `json:"having,omitempty" desc:"Conditions on groups, combined with AND. This is where a number is compared."`
 	Order  []Sort `json:"order,omitempty" desc:"How the answer is sorted."`
 	// Limit and Offset are the ceiling and where to start. Both are brought into range rather than
 	// refused: a caller asking for a million rows has asked for less than that.
-	Limit  int `json:"limit,omitempty" desc:"Rows to return. Defaults to 1000 and is capped at 20000."`
-	Offset int `json:"offset,omitempty" desc:"How many rows to skip before the first one returned."`
+	Limit     int  `json:"limit,omitempty" desc:"Rows to return. Defaults to 1000 and is capped at 20000."`
+	LimitZero bool `json:"limitZero,omitempty" desc:"An explicit LIMIT 0 returns the output columns with zero rows."`
+	Offset    int  `json:"offset,omitempty" desc:"How many rows to skip before the first one returned."`
+}
+
+// NamedQuestion defines a CTE once. Sources can refer to earlier definitions by name.
+type NamedQuestion struct {
+	Name  string    `json:"name"`
+	Query *Question `json:"query"`
 }
 
 // Select is one entry of the select list.
@@ -55,9 +67,7 @@ type Source struct {
 	Dataset string `json:"dataset,omitempty" desc:"The slug of the dataset, as dataset_list returned it."`
 	// A question inside a question is the same shape as this one, all the way down.
 	Query *Question `json:"query,omitempty" desc:"A question whose answer stands in for a table: the same object as this one, nested."`
-	// CTE is the name the statement gave this question, when it gave it one. The compiler writes the
-	// body into a `with` clause and reads it by this name, so the engine may materialize it once
-	// instead of running it at every place it is read.
+	// CTE references a named question. Older callers may also supply the definition in Query.
 	CTE     string `json:"cte,omitempty" desc:"The name a WITH clause gave this nested question; the engine reads it by this name."`
 	Unnest  *Expr  `json:"unnest,omitempty" desc:"Array field to expand, bound to an earlier source. Only valid with a cross join."`
 	Element string `json:"element,omitempty" desc:"Output column name for the array element when unnest is set."`
@@ -80,8 +90,9 @@ type Join struct {
 // Sort is one entry of the order list. It sorts by an expression rather than by a position, so a
 // column that is not in the answer can still order it.
 type Sort struct {
-	Expr Expr `json:"expr" desc:"What to sort by: a selection's name, or an expression."`
-	Desc bool `json:"desc,omitempty" desc:"Largest first."`
+	Expr  Expr   `json:"expr" desc:"What to sort by: a selection's name, or an expression."`
+	Desc  bool   `json:"desc,omitempty" desc:"Largest first."`
+	Nulls string `json:"nulls,omitempty" enum:"first,last" desc:"Where NULL values are placed when explicitly specified."`
 }
 
 // Expr is one node of an expression. Which fields are read follows from Kind, and the kinds are a
@@ -105,15 +116,45 @@ type Expr struct {
 	Type  string `json:"type,omitempty" desc:"A literal's classification: text, number, boolean, date, time or datetime."`
 	Value string `json:"value,omitempty" desc:"The literal itself, written out. A number is written as digits, everything else as the text it is."`
 	// Fn is a platform function analyzed by the compiler and translated by the dialect; Op is an operator.
-	Fn   string `json:"fn,omitempty" desc:"Platform function name; the compiler checks signatures and permissions."`
-	Op   string `json:"op,omitempty" enum:"add,sub,mul,div,mod,eq,ne,gt,gte,lt,lte,and,or,not,in,not_in,like,not_like,is_null,is_not_null" desc:"The operator, for a binary or unary node."`
-	Args []Expr `json:"args,omitempty" desc:"The function's or operator's arguments."`
+	Fn       string  `json:"fn,omitempty" desc:"Platform function name; the compiler checks signatures and permissions."`
+	Op       string  `json:"op,omitempty" enum:"add,sub,mul,div,mod,eq,ne,gt,gte,lt,lte,and,or,not,in,not_in,like,not_like,is_null,is_not_null" desc:"The operator, for a binary or unary node."`
+	Args     []Expr  `json:"args,omitempty" desc:"The function's or operator's arguments."`
+	Distinct bool    `json:"distinct,omitempty" desc:"Count distinct values. Requires the count function with a single argument."`
+	Filter   *Expr   `json:"filter,omitempty" desc:"A row condition applied to this aggregate only."`
+	Window   *Window `json:"window,omitempty" desc:"The partition, ordering and frame of a window call."`
 	// Whens and Else are a `case`: a list of conditions and the value each answers with.
 	Whens []When `json:"whens,omitempty" desc:"The conditions of a case, in order."`
 	Else  *Expr  `json:"else,omitempty" desc:"What a case answers when no condition held."`
 	// Query preserves the legacy external type; all compiler paths reject expression subqueries.
 	Query *Question `json:"query,omitempty" desc:"Deprecated: expression subqueries are unsupported; use FROM/JOIN."`
 }
+
+// TypeNull is the untyped SQL NULL literal. Expressions infer its type from their other operands.
+const TypeNull = "null"
+
+type Window struct {
+	Partition []Expr       `json:"partition,omitempty"`
+	Order     []Sort       `json:"order,omitempty"`
+	Frame     *WindowFrame `json:"frame,omitempty"`
+}
+
+type WindowFrame struct {
+	Start WindowBoundary `json:"start"`
+	End   WindowBoundary `json:"end"`
+}
+
+type WindowBoundary struct {
+	Kind string `json:"kind"`
+	Rows int    `json:"rows,omitempty"`
+}
+
+const (
+	WindowUnboundedPreceding = "unbounded_preceding"
+	WindowPreceding          = "preceding"
+	WindowCurrentRow         = "current_row"
+	WindowFollowing          = "following"
+	WindowUnboundedFollowing = "unbounded_following"
+)
 
 // When is one arm of a `case`.
 type When struct {
@@ -145,12 +186,14 @@ const (
 	OpDiv = "div"
 	OpMod = "mod"
 
-	OpEq  = "eq"
-	OpNe  = "ne"
-	OpGt  = "gt"
-	OpGte = "gte"
-	OpLt  = "lt"
-	OpLte = "lte"
+	OpEq          = "eq"
+	OpNe          = "ne"
+	OpGt          = "gt"
+	OpGte         = "gte"
+	OpLt          = "lt"
+	OpLte         = "lte"
+	OpDistinct    = "distinct_from"
+	OpNotDistinct = "not_distinct_from"
 
 	OpAnd = "and"
 	OpOr  = "or"
@@ -173,6 +216,7 @@ func Ops() []string {
 	return []string{
 		OpAdd, OpSub, OpMul, OpDiv, OpMod,
 		OpEq, OpNe, OpGt, OpGte, OpLt, OpLte,
+		OpDistinct, OpNotDistinct,
 		OpAnd, OpOr, OpNot,
 		OpIn, OpNotIn, OpLike, OpNotLike, OpIsNull, OpIsNotNull,
 	}
@@ -263,6 +307,8 @@ const (
 	// spine times a list of channels is, and it is written down rather than inferred, which is the
 	// difference between a join that multiplies rows and a join that was meant to.
 	JoinCross = "cross"
+	JoinSemi  = "semi"
+	JoinAnti  = "anti"
 )
 
 // The grammar of a node, where a struct tag cannot state it: which fields exist follows from `kind`,
@@ -279,7 +325,7 @@ func (Expr) SchemaDef() map[string]any {
 			"minItems": n, "maxItems": n}
 	}
 	// Documentation grants no access; the compiler checks semantics and dialects only translate.
-	fn := map[string]any{"type": "string", "minLength": 1, "description": "Platform functions: sum, avg, min, max, count, count_distinct, percentile, substr, upper, lower, trim, length, concat, coalesce, abs, round, floor, ceil, trunc, bitmap_union, bitmap_and, bitmap_or, bitmap_andnot, bitmap_xor, bitmap_count, bitmap_contains, hll_union, hll_cardinality, array_contains, element_at, map_size, map_keys."}
+	fn := map[string]any{"type": "string", "minLength": 1, "description": "Platform functions: sum, avg, min, max, count, percentile, substr, upper, lower, trim, length, concat, coalesce, abs, round, floor, ceil, trunc, bitmap_union, bitmap_and, bitmap_or, bitmap_andnot, bitmap_xor, bitmap_count, bitmap_contains, hll_union, hll_cardinality, array_contains, element_at, map_size, map_keys."}
 	binaryOp := map[string]any{"type": "string", "enum": []string{
 		OpAdd, OpSub, OpMul, OpDiv, OpMod, OpEq, OpNe, OpGt, OpGte, OpLt, OpLte,
 		OpAnd, OpOr, OpIn, OpNotIn, OpLike, OpNotLike,
@@ -299,7 +345,8 @@ func (Expr) SchemaDef() map[string]any {
 			"type":  map[string]any{"type": "string", "enum": []string{"text", "number", "boolean", "date", "time", "datetime"}},
 			"value": map[string]any{"type": "string", "description": "The literal itself, written out."},
 		}, "type", "value"),
-		branch("call", map[string]any{"fn": fn, "args": args}, "fn", "args"),
+		branch("call", map[string]any{"fn": fn, "args": args,
+			"distinct": map[string]any{"type": "boolean", "description": "Use with count and one argument to count distinct values."}}, "fn", "args"),
 		branch("binary", map[string]any{"op": binaryOp, "args": accessArgs(2)}, "op", "args"),
 		branch("unary", map[string]any{"op": unaryOp, "args": accessArgs(1)}, "op", "args"),
 		branch("case", map[string]any{

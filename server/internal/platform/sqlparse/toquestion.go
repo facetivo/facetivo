@@ -3,6 +3,7 @@ package sqlparse
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
@@ -21,8 +22,17 @@ func ToQuestion(q *Query, declared map[string]*domain.Dataset) (*domain.Question
 type DataDefinitionLookup func(dataset *domain.Dataset, name string, version int64, insertion int) (domain.Expr, bool, error)
 
 func ToQuestionWithDataDefinitions(q *Query, declared map[string]*domain.Dataset, lookup DataDefinitionLookup) (*domain.Question, error) {
-	c := &converter{declared: declared, dataDefinition: lookup}
-	return c.question(q)
+	c := &converter{declared: declared, dataDefinition: lookup, cteRefs: map[*Query]string{}, usedNames: map[string]bool{}}
+	for _, dataset := range declared {
+		if dataset != nil {
+			c.usedNames[strings.ToLower(dataset.Table)] = true
+		}
+	}
+	out, err := c.question(q)
+	if err == nil {
+		out.With = c.named
+	}
+	return out, err
 }
 
 // Keep source disambiguation local; type and permission checks belong to the compiler.
@@ -32,6 +42,9 @@ type converter struct {
 	dataDefinition    DataDefinitionLookup
 	definitionUses    int
 	definitionDataset *domain.Dataset
+	cteRefs           map[*Query]string
+	usedNames         map[string]bool
+	named             []domain.NamedQuestion
 }
 
 func (c *converter) question(q *Query) (*domain.Question, error) {
@@ -42,7 +55,17 @@ func (c *converter) question(q *Query) (*domain.Question, error) {
 	saved := c.scope
 	c.scope = expanded.From
 	defer func() { c.scope = saved }()
-	out := &domain.Question{Limit: expanded.Limit, Offset: expanded.Offset}
+	out := &domain.Question{Distinct: expanded.Distinct, Limit: expanded.Limit, LimitZero: expanded.LimitZero, Offset: expanded.Offset}
+	if len(expanded.UnionAll) > 0 {
+		for _, branch := range expanded.UnionAll {
+			converted, err := c.question(branch)
+			if err != nil {
+				return nil, err
+			}
+			out.UnionAll = append(out.UnionAll, converted)
+		}
+		return out, c.order(out, expanded.Order, out.UnionAll[0].Select)
+	}
 
 	// A relation is the question's own source, and every other one is a join. The chain is what the
 	// question can hold; a join written as a tree is refused before it gets here.
@@ -136,51 +159,100 @@ func (c *converter) question(q *Query) (*domain.Question, error) {
 			continue
 		}
 		at := positionOf(written, groupExpr(expr, c.scope))
-		if at < 0 {
-			return nil, &Error{Clause: "group", Message: "`group by` names something the answer does not " +
-				"carry: a group is a position in the select list here, so the column has to be selected too"}
+		if at < 0 && expr.Kind == domain.ExprColumn && expr.From == "" && !c.declaredRoot(expr.Name) {
+			for i, selection := range out.Select {
+				if selection.Key == expr.Name {
+					at = i + 1
+					break
+				}
+			}
 		}
-		out.Group = append(out.Group, at)
+		if at > 0 {
+			out.Group = append(out.Group, at)
+		} else {
+			out.GroupKeys = append(out.GroupKeys, expr)
+		}
 	}
 
+	for _, set := range expanded.GroupSets {
+		keys := make([]domain.Expr, 0, len(set))
+		for _, raw := range set {
+			key, err := c.expr(raw)
+			if err != nil {
+				return nil, err
+			}
+			if n, ok := positionLiteral(raw); ok {
+				if n < 1 || n > len(out.Select) {
+					return nil, &Error{Clause: "group", Message: "a grouping position must name an output column"}
+				}
+				key = out.Select[n-1].Expr
+			} else if key.Kind == domain.ExprColumn && key.From == "" && !c.declaredRoot(key.Name) {
+				for _, one := range out.Select {
+					if one.Key == key.Name {
+						key = one.Expr
+						break
+					}
+				}
+			}
+			keys = append(keys, key)
+		}
+		out.GroupSets = append(out.GroupSets, keys)
+	}
 	if out.Where, err = c.exprs(expanded.Where); err != nil {
 		return nil, err
 	}
 	if out.Having, err = c.exprs(expanded.Having); err != nil {
 		return nil, err
 	}
-	for _, one := range expanded.Order {
+	return out, c.order(out, expanded.Order, out.Select)
+}
+
+func (c *converter) order(out *domain.Question, order []Sort, selections []domain.Select) error {
+	for _, one := range order {
 		ordered := one.Expr
 		// Resolve order positions and aliases to selection keys, not constants.
 		// Preserve priority, direction, duplicates and qualified sources.
 		if n, ok := positionLiteral(ordered); ok {
 			if _, err := c.expr(ordered); err != nil {
-				return nil, err
+				return err
 			}
-			if n < 1 || n > len(out.Select) {
-				return nil, &Error{Clause: "order", Message: fmt.Sprintf(
-					"`order by %d` is not a position in this answer: it carries %d entries", n, len(out.Select))}
+			if n < 1 || n > len(selections) {
+				return &Error{Clause: "order", Message: fmt.Sprintf(
+					"`order by %d` is not a position in this answer: it carries %d entries", n, len(selections))}
 			}
-			ordered = Expr{Kind: domain.ExprColumn, Name: out.Select[n-1].Key}
+			ordered = Expr{Kind: domain.ExprColumn, Name: selections[n-1].Key}
 		}
 		expr, err := c.expr(ordered)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		out.Order = append(out.Order, domain.Sort{Expr: expr, Desc: one.Desc})
+		out.Order = append(out.Order, domain.Sort{Expr: expr, Desc: one.Desc, Nulls: one.Nulls})
 	}
-	return out, nil
+	return nil
 }
 
 // source preserves relations; only explicit derived tables become nested questions.
 // Bare JOINs must not project or deduplicate, which would lose columns or change multiplicity.
 func (c *converter) source(one Relation) (domain.Source, error) {
 	if one.Query != nil {
+		if ref, ok := c.cteRefs[one.Query]; ok && one.CTE != "" {
+			return domain.Source{CTE: ref, As: one.As}, nil
+		}
 		inner, err := c.question(one.Query)
 		if err != nil {
 			return domain.Source{}, err
 		}
-		return domain.Source{Query: inner, As: one.As, CTE: one.CTE}, nil
+		if one.CTE != "" {
+			ref := one.CTE
+			for suffix := 2; c.usedNames[strings.ToLower(ref)]; suffix++ {
+				ref = fmt.Sprintf("%s_%d", one.CTE, suffix)
+			}
+			c.usedNames[strings.ToLower(ref)] = true
+			c.cteRefs[one.Query] = ref
+			c.named = append(c.named, domain.NamedQuestion{Name: ref, Query: inner})
+			return domain.Source{CTE: ref, As: one.As}, nil
+		}
+		return domain.Source{Query: inner, As: one.As}, nil
 	}
 	if one.Dataset == "" {
 		return domain.Source{}, &Error{Clause: "from", Message: "a relation names no dataset"}
@@ -198,13 +270,34 @@ func (c *converter) expr(e Expr) (domain.Expr, error) {
 	}
 	out := domain.Expr{
 		Kind: e.Kind, Name: e.Name, Field: e.Field, From: e.From, Grain: e.Grain, Zone: e.Zone,
-		Type: e.Type, Value: e.Value, Fn: e.Fn, Op: e.Op,
+		Type: e.Type, Value: e.Value, Fn: e.Fn, Op: e.Op, Distinct: e.Distinct,
 	}
 	args, err := c.exprs(e.Args)
 	if err != nil {
 		return domain.Expr{}, err
 	}
 	out.Args = args
+	if e.Filter != nil {
+		predicate, err := c.expr(*e.Filter)
+		if err != nil {
+			return domain.Expr{}, err
+		}
+		out.Filter = &predicate
+	}
+	if e.Window != nil {
+		partition, err := c.exprs(e.Window.Partition)
+		if err != nil {
+			return domain.Expr{}, err
+		}
+		out.Window = &domain.Window{Partition: partition, Frame: e.Window.Frame}
+		for _, order := range e.Window.Order {
+			value, err := c.expr(order.Expr)
+			if err != nil {
+				return domain.Expr{}, err
+			}
+			out.Window.Order = append(out.Window.Order, domain.Sort{Expr: value, Desc: order.Desc, Nulls: order.Nulls})
+		}
+	}
 	for _, one := range e.Whens {
 		cond, err := c.expr(one.Cond)
 		if err != nil {
@@ -315,7 +408,7 @@ func datasetDeclaresName(dataset *domain.Dataset, name string) bool {
 func emptyExpr(e Expr) bool {
 	return e.Kind == "" && e.Name == "" && e.Field == "" && e.From == "" && e.Grain == "" &&
 		e.Zone == "" && e.Type == "" && e.Value == "" && e.Fn == "" && e.Op == "" &&
-		len(e.Args) == 0 && len(e.Whens) == 0 && e.Else == nil && e.Query == nil &&
+		len(e.Args) == 0 && !e.Distinct && e.Filter == nil && e.Window == nil && len(e.Whens) == 0 && e.Else == nil && e.Query == nil &&
 		e.At == (Position{}) && e.Version == 0 && e.End == 0 && e.Clause == ""
 }
 
@@ -337,18 +430,23 @@ func validateExpr(e Expr) error {
 	case domain.ExprLiteral:
 		switch e.Type {
 		case "text", "number", "boolean", "date", "time", "datetime":
+		case domain.TypeNull:
+			valid = e.Value == ""
 		default:
 			valid = false
 		}
 		unused.Type, unused.Value = "", ""
 	case domain.ExprCall:
-		valid = e.Fn != ""
+		valid = e.Fn != "" && (!e.Distinct || e.Fn == "count" && len(e.Args) == 1)
 		unused.Fn, unused.Args = "", nil
+		unused.Distinct = false
+		unused.Filter, unused.Window = nil, nil
 	case domain.ExprBinary:
 		valid = len(e.Args) == 2
 		switch e.Op {
 		case domain.OpAdd, domain.OpSub, domain.OpMul, domain.OpDiv, domain.OpMod,
 			domain.OpEq, domain.OpNe, domain.OpGt, domain.OpGte, domain.OpLt, domain.OpLte,
+			domain.OpDistinct, domain.OpNotDistinct,
 			domain.OpAnd, domain.OpOr, domain.OpIn, domain.OpNotIn, domain.OpLike, domain.OpNotLike:
 		default:
 			valid = false
@@ -432,8 +530,12 @@ func positionOf(written []domain.Expr, wanted domain.Expr) int {
 
 func sameExpr(a, b domain.Expr) bool {
 	if a.Kind != b.Kind || a.Name != b.Name || a.Field != b.Field || a.From != b.From ||
-		a.Op != b.Op || a.Fn != b.Fn || a.Type != b.Type || a.Value != b.Value ||
-		a.Grain != b.Grain || a.Zone != b.Zone || a.Query != nil || b.Query != nil {
+		a.Op != b.Op || a.Fn != b.Fn || a.Type != b.Type || a.Value != b.Value || a.Distinct != b.Distinct ||
+		a.Grain != b.Grain || a.Zone != b.Zone || a.Query != nil || b.Query != nil ||
+		a.Window != nil || b.Window != nil || (a.Filter == nil) != (b.Filter == nil) {
+		return false
+	}
+	if a.Filter != nil && !sameExpr(*a.Filter, *b.Filter) {
 		return false
 	}
 	if len(a.Args) != len(b.Args) || len(a.Whens) != len(b.Whens) {

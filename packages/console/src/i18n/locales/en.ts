@@ -1419,6 +1419,7 @@ export const en = {
   'datasets.importEmpty': 'that file had no rows',
   'datasets.kindVirtual': "Query",
   'datasets.schema': "Schema",
+  'datasets.catalogHint': 'Leave empty to use the connection catalog. Enter the database name when overriding it.',
   'datasets.schemaDefault': 'Default',
   'datasets.schemaRequired': 'Choose a database',
   'datasets.tableDefault': 'Choose a table',

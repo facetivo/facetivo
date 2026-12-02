@@ -127,12 +127,12 @@ func (s *SourceService) executeChecked(ctx context.Context, actor *domain.User, 
 	if actor == nil || plan == nil || plan.source == nil || plan.read == nil || len(plan.read.bound) == 0 {
 		return nil, httpx.NewError(http.StatusForbidden, "unchecked_query", "A dataset query needs a checked plan.")
 	}
+	if plan.local {
+		return s.localQuery(ctx, actor, plan, origin)
+	}
 	statement, err := plan.statement()
 	if err != nil {
 		return nil, err
-	}
-	if plan.local {
-		return s.localQuery(ctx, actor, plan, origin)
 	}
 	opened, db, err := s.open(ctx, actor, plan.source.Slug)
 	if err != nil {
@@ -231,11 +231,21 @@ func (s *SourceService) Schema(ctx context.Context, actor *domain.User, conversa
 // distributed, what it indexes. Nothing here is a permission — it answers "how does this read
 // cheaply", which is a different question from "what may I ask of it".
 func (s *SourceService) TableDefinition(ctx context.Context, actor *domain.User, slug, table string) (*domain.QueryResult, error) {
+	return s.tableDefinitionInCatalog(ctx, actor, slug, "", table)
+}
+
+func (s *SourceService) tableDefinitionInCatalog(ctx context.Context, actor *domain.User, slug, catalog, table string) (*domain.QueryResult, error) {
 	item, db, err := s.connect(ctx, actor, slug)
 	if err != nil {
 		return nil, err
 	}
-	statement, err := datasource.DefinitionStatement(datasource.Engine(item.Engine), item.Database, table)
+	var statement string
+	if catalog == "" {
+		statement, err = datasource.DefinitionStatement(datasource.Engine(item.Engine), item.Database, table)
+	} else {
+		statement, err = datasource.NewNamespace(catalog, item.Database).QualifiedTable(table)
+		statement = "SHOW CREATE TABLE " + statement
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -247,9 +257,18 @@ func (s *SourceService) TableDefinition(ctx context.Context, actor *domain.User,
 // dialect statement `datasource_schema` runs, read for names and types rather than for a model.
 func (s *SourceService) TableColumns(ctx context.Context, actor *domain.User, slug,
 	table string) ([]datasource.Column, error) {
+	return s.tableColumnsInCatalog(ctx, actor, slug, "", table)
+}
+
+func (s *SourceService) tableColumnsInCatalog(ctx context.Context, actor *domain.User, slug, catalog, table string) ([]datasource.Column, error) {
 	item, db, err := s.connect(ctx, actor, slug)
 	if err != nil {
 		return nil, err
+	}
+	if catalog != "" {
+		override := *item
+		override.Catalog = catalog
+		item = &override
 	}
 	return s.tableColumnsOn(ctx, actor, item, db, table)
 }

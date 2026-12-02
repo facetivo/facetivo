@@ -1,0 +1,109 @@
+package data
+
+import (
+	"fmt"
+
+	"github.com/facetivo/facetivo/server/internal/domain"
+	"github.com/facetivo/facetivo/server/internal/platform/datasource"
+	"github.com/facetivo/facetivo/server/internal/platform/dialect"
+)
+
+func (c *queryCompiler) union(q *domain.Question, depth int) (compiledQuestion, map[string]string) {
+	written := c.dialect
+	out := compiledQuestion{outputs: map[string]expression{}}
+	fail := func(path, message string) (compiledQuestion, map[string]string) {
+		return out, map[string]string{path: message}
+	}
+	if len(q.UnionAll) < 2 || q.From != (domain.Source{}) || len(q.Select)+len(q.Joins)+len(q.Where)+len(q.Group)+len(q.GroupKeys)+len(q.GroupSets)+len(q.Having) != 0 || q.Distinct {
+		return fail("unionAll", "UNION ALL needs at least two complete SELECT branches")
+	}
+	set := &dialect.Asked{}
+	var names []string
+	for i, branch := range q.UnionAll {
+		path := fmt.Sprintf("unionAll[%d]", i)
+		inner, fields := c.question(branch, depth+1)
+		if len(fields) != 0 {
+			return out, prefixedFields(path, fields)
+		}
+		keys := inner.asked.Select
+		if i > 0 && len(keys) != len(names) {
+			return fail(path, "UNION ALL branches must return the same number of columns")
+		}
+		for j, key := range keys {
+			value := inner.outputs[key.Alias]
+			if !unionScalar(value.returns) {
+				return fail(path, "UNION ALL columns must be scalar values")
+			}
+			if i == 0 {
+				names = append(names, key.Alias)
+				out.outputs[key.Alias] = expression{returns: value.returns, refs: append([]reference(nil), value.refs...), moment: value.moment}
+				continue
+			}
+			previous := out.outputs[names[j]]
+			if previous.returns != value.returns && previous.returns != domain.TypeNull && value.returns != domain.TypeNull {
+				return fail(path, fmt.Sprintf("UNION ALL column %d has incompatible types %s and %s", j+1, previous.returns, value.returns))
+			}
+			if previous.returns == domain.TypeNull {
+				previous.returns, previous.moment = value.returns, value.moment
+			} else if value.returns != domain.TypeNull && previous.moment != value.moment {
+				return fail(path, fmt.Sprintf("UNION ALL column %d uses different time representations", j+1))
+			}
+			previous.refs = append(previous.refs, value.refs...)
+			out.outputs[names[j]] = previous
+		}
+		set.UnionAll = append(set.UnionAll, inner.asked)
+	}
+	asked := &out.asked
+	asked.From = dialect.Base{Query: set}
+	asked.FromAlias = "__facetivo_union"
+	asked.Limit, asked.Offset, asked.LimitZero = q.Limit, q.Offset, q.LimitZero
+	if depth == 1 {
+		asked.With = c.withs
+		if !q.LimitZero {
+			asked.Limit = clampLimit(q.Limit)
+		}
+	}
+	for _, name := range names {
+		value := out.outputs[name]
+		value.sql, value.row, value.precedence = written.Quote(name), true, 100
+		if depth == 1 {
+			if message := checkReferences(value.refs, "show"); message != "" {
+				return fail("unionAll", message)
+			}
+		}
+		out.outputs[name] = value
+		asked.Select = append(asked.Select, dialect.Selection{Alias: name, Expression: value.sql, Returns: value.returns})
+	}
+	for i := range set.UnionAll {
+		for j, name := range names {
+			selection := &set.UnionAll[i].Select[j]
+			if selection.Returns == domain.TypeNull {
+				selection.Expression = written.SetNullSQL(selection.Expression, out.outputs[name].returns)
+			}
+		}
+	}
+	for i, order := range q.Order {
+		path := fmt.Sprintf("order[%d]", i)
+		value, found := out.outputs[order.Expr.Name]
+		if !found || order.Expr.Kind != domain.ExprColumn || order.Expr.From != "" || order.Expr.Grain != "" || order.Expr.Query != nil {
+			return fail(path, "ORDER BY after UNION ALL must name an output column")
+		}
+		if order.Nulls != "" && order.Nulls != "first" && order.Nulls != "last" {
+			return fail(path, "NULL ordering must be first or last")
+		}
+		if message := checkReferences(value.refs, "show"); message != "" {
+			return fail(path, message)
+		}
+		asked.Order = append(asked.Order, dialect.Sort{Expression: value.sql, Desc: order.Desc, Nulls: order.Nulls})
+	}
+	return out, nil
+}
+
+func unionScalar(kind string) bool {
+	switch kind {
+	case domain.TypeNull, datasource.TypeText, datasource.TypeNumber, datasource.TypeBoolean, datasource.TypeDate, datasource.TypeDateTime, datasource.TypeTime, datasource.TypeInstant:
+		return true
+	default:
+		return false
+	}
+}

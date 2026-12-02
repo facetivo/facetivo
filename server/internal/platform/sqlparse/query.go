@@ -1,9 +1,7 @@
 // Package sqlparse reads a SELECT statement into the expression tree the rest of the platform speaks.
 //
-// Not a SQL parser: a reader for one shape of statement — rows read from physical tables — and it
-// refuses the rest by name, because a window function, a set operation or a second statement has no
-// node in that tree. Accepting one and dropping it would answer a different question than the one
-// written.
+// The reader accepts the SELECT operations represented in the tree. Every other statement or
+// clause is refused, since silently dropping one would change the rows a question returns.
 //
 // The tree is shared with questions — predicates, calls, literals and columns are `Expr` — but the
 // envelope differs: a question is an answer (aggregates, groups, a window over it), a dataset is a
@@ -27,6 +25,8 @@ type CTE struct {
 
 // Query is one statement read: the rows a dataset is made of.
 type Query struct {
+	UnionAll []*Query
+	Distinct bool
 	// With is what the statement named before its own `select`, in the order it named them. A later
 	// name may read an earlier one, which is what makes a chain read the way it looks.
 	With []CTE
@@ -37,15 +37,17 @@ type Query struct {
 	// least one: nothing is implied. The first is the leftmost leaf of the join chain and holds no
 	// other privilege — no source is the primary one, and none of them is "the one this was
 	// defined on".
-	From   []Relation
-	Where  []Expr
-	Group  []Expr
-	Having []Expr
-	Order  []Sort
+	From      []Relation
+	Where     []Expr
+	Group     []Expr
+	GroupSets [][]Expr
+	Having    []Expr
+	Order     []Sort
 	// Limit and Offset are a window onto the rows. Zero is "no window", which is what a statement
 	// without the clause means.
-	Limit  int
-	Offset int
+	Limit     int
+	LimitZero bool
+	Offset    int
 }
 
 // Projection is one entry of the select list.
@@ -90,8 +92,9 @@ type Relation struct {
 
 // Sort is one entry of the order list.
 type Sort struct {
-	Expr Expr
-	Desc bool
+	Expr  Expr
+	Desc  bool
+	Nulls string
 }
 
 // SplitAnd is a condition taken apart at its top-level `AND`s.
