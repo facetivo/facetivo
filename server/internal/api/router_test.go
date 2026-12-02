@@ -181,6 +181,7 @@ func TestRouterSurfaces(t *testing.T) {
 		{"PUT", "/messages/123/feedback"},
 		{"POST", "/datasets/ask"},
 		{"GET", "/datasets/sales/shape"},
+		{"GET", "/datasets/sales/values"},
 		{"GET", "/datasets/sales/reference"},
 		{"GET", "/dashboards"},
 		{"POST", "/dashboards"},

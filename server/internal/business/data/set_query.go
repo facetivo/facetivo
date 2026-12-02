@@ -18,6 +18,7 @@ func (c *queryCompiler) union(q *domain.Question, depth int) (compiledQuestion, 
 		return fail("unionAll", "UNION ALL needs at least two complete SELECT branches")
 	}
 	set := &dialect.Asked{}
+	out.rows.summarized = true
 	var names []string
 	for i, branch := range q.UnionAll {
 		path := fmt.Sprintf("unionAll[%d]", i)
@@ -25,6 +26,8 @@ func (c *queryCompiler) union(q *domain.Question, depth int) (compiledQuestion, 
 		if len(fields) != 0 {
 			return out, prefixedFields(path, fields)
 		}
+		out.rows.required = out.rows.required || inner.rows.required
+		out.rows.summarized = out.rows.summarized && inner.rows.summarized
 		keys := inner.asked.Select
 		if i > 0 && len(keys) != len(names) {
 			return fail(path, "UNION ALL branches must return the same number of columns")
@@ -36,7 +39,8 @@ func (c *queryCompiler) union(q *domain.Question, depth int) (compiledQuestion, 
 			}
 			if i == 0 {
 				names = append(names, key.Alias)
-				out.outputs[key.Alias] = expression{returns: value.returns, refs: append([]reference(nil), value.refs...), moment: value.moment}
+				out.outputs[key.Alias] = expression{returns: value.returns, refs: append([]reference(nil), value.refs...), moment: value.moment,
+					statisticResult: value.statisticResult && !value.window && inner.rows.summarized}
 				continue
 			}
 			previous := out.outputs[names[j]]
@@ -49,9 +53,24 @@ func (c *queryCompiler) union(q *domain.Question, depth int) (compiledQuestion, 
 				return fail(path, fmt.Sprintf("UNION ALL column %d uses different time representations", j+1))
 			}
 			previous.refs = append(previous.refs, value.refs...)
+			previous.statisticResult = previous.statisticResult && value.statisticResult && !value.window && inner.rows.summarized
 			out.outputs[names[j]] = previous
 		}
 		set.UnionAll = append(set.UnionAll, inner.asked)
+	}
+	if out.rows.required {
+		if !out.rows.summarized && (depth == 1 || q.Limit != 0 || q.LimitZero || q.Offset != 0) {
+			return fail("unionAll", aggregateResultRequired)
+		}
+		if depth == 1 {
+			metric := false
+			for _, value := range out.outputs {
+				metric = metric || value.statisticResult
+			}
+			if !metric {
+				return fail("unionAll", "Each UNION ALL branch must return an aggregate or measure in the same output column.")
+			}
+		}
 	}
 	asked := &out.asked
 	asked.From = dialect.Base{Query: set}

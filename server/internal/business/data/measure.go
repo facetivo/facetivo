@@ -33,17 +33,20 @@ func measureValue(written dialect.Dialect, names map[string]name, alias string, 
 	}
 	// A published statistic is a release of this result. Reader-written expressions still carry
 	// their own lineage and must pass all of the ordinary permissions.
-	return expression{sql: value.sql, returns: datasource.TypeNumber, aggregate: true, precedence: value.precedence}, nil
+	return expression{sql: value.sql, returns: datasource.TypeNumber, aggregate: true, statisticResult: value.statisticResult, precedence: value.precedence}, nil
 }
 
 func resolveMeasure(written dialect.Dialect, item *domain.Dataset, columns map[string]name, alias string, joined bool, measure domain.DatasetMeasure) name {
-	if measure.Bound == nil && !joined {
+	if measure.Bound == nil && !joined && item.ResultMode != domain.DatasetResultAggregate {
 		return name{value: expression{sql: measure.Expression, returns: datasource.TypeNumber, aggregate: true}}
 	}
 	body := measure.Bound
 	if body == nil {
 		pieces := legacyMeasurePattern.FindStringSubmatch(measure.Expression)
 		if len(pieces) == 0 {
+			if item.ResultMode == domain.DatasetResultAggregate {
+				return name{measureError: fmt.Sprintf("Republish legacy measure %q as a dataset expression to use it with Aggregate only.", measure.Name)}
+			}
 			return name{measureError: legacyMeasureMessage(measure.Name)}
 		}
 		field := pieces[2]
@@ -104,7 +107,7 @@ func (s *DatasetService) bindPublishedMeasures(ctx context.Context, write Datase
 	columnOnly := *item
 	columnOnly.Measures = nil
 	compiled.scope.bound[item.Slug] = &columnOnly
-	_, _, columns, fields := compiled.source(domain.Source{Dataset: item.Slug}, "", false)
+	_, _, columns, _, fields := compiled.source(domain.Source{Dataset: item.Slug}, "", false)
 	if len(fields) != 0 {
 		return httpx.ValidationError(fields)
 	}

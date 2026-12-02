@@ -17,6 +17,7 @@ import type {
   DatasetKind,
   DatasetMeasure,
   DatasetPreview,
+  DatasetResultMode,
   DatasourceGrant,
 } from '@console/types'
 import Editor from '@monaco-editor/react'
@@ -140,6 +141,7 @@ export function DatasetEditor({
   const [contentLocale, setContentLocale] = useState<Locale>(locale)
   const [enabled, setEnabled] = useState(true)
   const [restricted, setRestricted] = useState(false)
+  const [resultMode, setResultMode] = useState<DatasetResultMode>('detail')
   // Kept as the text somebody typed rather than as a number, because an empty box and a zero are
   // different answers here: empty is "whatever the platform says", and zero would be a wall clock
   // that refuses every statement.
@@ -229,6 +231,9 @@ export function DatasetEditor({
       // Creating: the file also decides what kind of dataset this is, and its query.
       setKind(file.dataset.kind)
       setStatement(file.dataset.statement)
+      if (file.dataset.resultMode) {
+        setResultMode(file.dataset.resultMode)
+      }
       if (isLocale(file.dataset.defaultLocale)) {
         setDefaultLocale(file.dataset.defaultLocale)
         setContentLocale(file.dataset.defaultLocale)
@@ -319,6 +324,7 @@ export function DatasetEditor({
     setContentLocale(isLocale(full?.defaultLocale) ? full.defaultLocale : locale)
     setEnabled(full?.enabled ?? true)
     setRestricted(full?.restricted ?? false)
+    setResultMode(full?.resultMode ?? 'detail')
     setQueryTimeout(full?.queryTimeoutSeconds ? String(full.queryTimeoutSeconds) : '')
     setAnswerTtl(full?.answerTtlSeconds ? String(full.answerTtlSeconds) : '')
     setRefresh(full?.refreshSeconds ? String(full.refreshSeconds) : '')
@@ -503,6 +509,7 @@ export function DatasetEditor({
       defaultLocale,
       enabled,
       restricted,
+      resultMode,
       // Zero is what "no override" travels as: the server turns it into nothing, so clearing the
       // box is how somebody takes a bound off a dataset.
       // A local table issues no query, so it carries none of the costs of one: the fields are hidden
@@ -536,6 +543,7 @@ export function DatasetEditor({
         if (wrong.includes('columns')) setTab('columns')
         if (wrong.includes('measures')) setTab('measures')
         if (wrong.includes('grants')) setTab('access')
+        if (wrong.includes('resultMode')) setTab('access')
       } else {
         setError(errorText(err))
       }
@@ -1009,6 +1017,14 @@ export function DatasetEditor({
 
           {tab === 'access' ? (
             <div className="dataset-form">
+              <Field label={t('datasets.resultMode')} htmlFor="dataset-result-mode" error={fields.resultMode}
+                hint={resultMode === 'aggregate' ? t('datasets.aggregateOnlyHint') : undefined}>
+                <Select id="dataset-result-mode" disabled={formDisabled} value={resultMode}
+                  onChange={(event) => setResultMode(event.target.value === 'aggregate' ? 'aggregate' : 'detail')}>
+                  <option value="detail">{t('datasets.allowDetail')}</option>
+                  <option value="aggregate">{t('datasets.aggregateOnly')}</option>
+                </Select>
+              </Field>
               <div className="settings-row">
                 <span className="settings-label">{t('datasets.access')}</span>
                 <span className="settings-control">

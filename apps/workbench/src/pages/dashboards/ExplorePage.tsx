@@ -385,6 +385,7 @@ export function ExplorePage() {
   const filterableColumns = (shape?.columns ?? []).filter((column) => column.filter)
 
   // A column can be offered as both a dimension and an aggregate, such as Group by quantity and Sum of quantity.
+  const aggregateOnly = form?.mode === 'dataset' && shape?.resultMode === 'aggregate'
   const dimensions = (shape?.columns ?? []).filter((one) => one.show)
   const measures = shape?.measures ?? []
   // Nothing until the panel is known: drawing every slot first and narrowing after is a page that
@@ -470,7 +471,7 @@ export function ExplorePage() {
         enabled:
           form?.mode === 'dataset' &&
           Boolean(form.dataset && one.field) &&
-          ['text', 'boolean'].includes(field?.type ?? ''),
+          ['text', 'boolean'].includes(field?.type ?? '') && Boolean(field?.show),
         staleTime: 60_000,
       }
     }),
@@ -560,9 +561,7 @@ export function ExplorePage() {
     if (form.columns.some(same)) {
       return patch({ columns: form.columns.filter((one) => !same(one)) })
     }
-    patch({
-      rows: [...form.rows, name],
-    })
+    patch({ rows: [...form.rows, name] })
   }
 
   const moveDimension = (name: string, to: 'rows' | 'columns') => {
@@ -592,15 +591,15 @@ export function ExplorePage() {
 
   const placeDimension = (name: string, where: 'rows' | 'columns') => {
     if (!form) return
+    const same = (one: string) => one.split('@')[0] === name
     if (where === 'columns') {
       // Nothing can be cut by a column before something names a row, so the first field dropped on
       // `Columns` goes down the side — which is what it would have been anyway.
       if (form.rows.length === 0) {
-        return patch({ rows: [name], columns: form.columns.filter((one) => one !== name) })
+        return patch({ rows: [name], columns: form.columns.filter((one) => !same(one)) })
       }
-      if (form.rows.length <= 1 && form.rows[0] === name) return
+      if (form.rows.length <= 1 && same(form.rows[0])) return
     }
-    const same = (one: string) => one.split('@')[0] === name
     patch({
       rows:
         where === 'rows'
@@ -1227,9 +1226,10 @@ export function ExplorePage() {
             </span>
             <PencilIcon size={12} />
           </button>
+          {aggregateOnly ? <p className="field-hint">{t('datasets.aggregateOnlyHint')}</p> : null}
           {datasetsQuery.isError || shapeQuery.isError || answerQuery.isError ? <div className="content">
             <p className="field-error" role="alert">
-              {answerFields['from.dataset'] ?? answerFields.domainId ?? (datasetsQuery.error ?? shapeQuery.error ?? answerQuery.error)?.message}
+              {answerFields['from.dataset'] ?? answerFields.domainId ?? Object.values(answerFields)[0] ?? (datasetsQuery.error ?? shapeQuery.error ?? answerQuery.error)?.message}
             </p>
             <Button size="sm" onClick={() => {
               if (datasetsQuery.isError) void datasetsQuery.refetch()
@@ -1261,7 +1261,7 @@ export function ExplorePage() {
           {foldOf('dimension') ? null : (
           <div className="wb-explore-list">
             {kept(dimensions).map((one) => {
-              const on = form.rows.includes(one.name) || form.columns.includes(one.name)
+              const on = [...form.rows, ...form.columns].some((key) => key.split('@')[0] === one.name)
               return (
                 <button
                   key={one.name}

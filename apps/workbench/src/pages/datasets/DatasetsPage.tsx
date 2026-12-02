@@ -316,7 +316,9 @@ function DatasetInspector({ dataset }: { dataset: WorkbenchDataset }) {
         : pane === 'about' ? <div className="wb-dataset-about">
         {dataset.description ? <p>{dataset.description}</p> : null}
         {!dataset.domainId ? <p>{t('datasets.standaloneHint')}</p> : null}
-        <dl><dt>{t('datasets.domain')}</dt><dd>{domainName}</dd><dt>{t('datasets.kind')}</dt><dd>{t(`datasets.kind${dataset.kind === 'table' ? 'Table' : dataset.kind === 'virtual' ? 'Virtual' : 'Physical'}`)}</dd><dt>{t('datasets.tabAccess')}</dt><dd>{t(dataset.restricted ? 'datasets.content.restricted' : 'datasets.content.unrestricted')}</dd></dl>
+        <dl><dt>{t('datasets.domain')}</dt><dd>{domainName}</dd><dt>{t('datasets.kind')}</dt><dd>{t(`datasets.kind${dataset.kind === 'table' ? 'Table' : dataset.kind === 'virtual' ? 'Virtual' : 'Physical'}`)}</dd><dt>{t('datasets.tabAccess')}</dt><dd>{t(dataset.restricted ? 'datasets.content.restricted' : 'datasets.content.unrestricted')}</dd>
+          <dt>{t('datasets.resultMode')}</dt><dd>{t(dataset.resultMode === 'aggregate' ? 'datasets.aggregateOnly' : 'datasets.allowDetail')}</dd>
+        </dl>
         <details><summary>{t('datasets.content.queryLimits')}</summary><dl><dt>{t('datasets.queryTimeout')}</dt><dd>{bound(dataset.queryTimeoutSeconds)}</dd><dt>{t('datasets.answerTtl')}</dt><dd>{bound(dataset.answerTtlSeconds)}</dd><dt>{t('datasets.refresh')}</dt><dd>{bound(dataset.refreshSeconds)}</dd></dl></details>
       </div> : (pane === 'columns' ? columns : measures).length ? <table className="wb-dataset-fields-table">
         <thead><tr><th>{t(pane === 'columns' ? 'datasets.columnName' : 'datasets.measureName')}</th><th>{t(pane === 'columns' ? 'datasets.columnType' : 'datasets.measureExpression')}</th><th><span className="wb-visually-hidden">{t('common.actions')}</span></th></tr></thead>

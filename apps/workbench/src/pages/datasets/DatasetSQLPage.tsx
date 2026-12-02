@@ -62,7 +62,8 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
     ...(inspected?.dataDefinitions ?? []).map((one) => ({ label: '@' + one.name, text: '@' + one.name, detail: t('datasets.dataDefinitions') })),
     ...(inspected ? shape.data?.sqlFunctions ?? [] : []).map((one) => ({ label: one.name, text: `${one.name}(`, detail: one.signature })),
   ]
-  const starterFields = starter?.columns.filter((column) => column.show).slice(0, 6).map((column) => quote(column.name)) ?? []
+  const starterFields = starter?.resultMode === 'aggregate' ? []
+    : starter?.columns.filter((column) => column.show).slice(0, 6).map((column) => quote(column.name)) ?? []
   const initialSQL = starter
     ? `SELECT ${starterFields.join(', ') || 'COUNT(*) AS row_count'}\nFROM ${quote(starter.slug)}\nLIMIT 100`
     : ''

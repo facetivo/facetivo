@@ -141,7 +141,10 @@ func (s *DatasetService) validateDataDefinition(ctx context.Context, dataset *do
 		q.Select[0].Expr = domain.Expr{Kind: domain.ExprCall, Fn: "count"}
 		q.Where = []domain.Expr{body}
 	}
-	result, fields := compileQuestion(&q, written, 1, &scopeSet{bound: map[string]*domain.Dataset{dataset.Slug: dataset}})
+	// A definition is validated here and released only when embedded in a real query.
+	declaration := *dataset
+	declaration.ResultMode = domain.DatasetResultDetail
+	result, fields := compileQuestion(&q, written, 1, &scopeSet{bound: map[string]*domain.Dataset{dataset.Slug: &declaration}})
 	if len(fields) > 0 {
 		for _, message := range fields {
 			return httpx.ValidationError(map[string]string{"expression": message})

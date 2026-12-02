@@ -813,10 +813,12 @@ func datasetCatalogRecord(item *domain.Dataset, content bool) *datasetGroupRows 
 	if content {
 		rows = rowsOf(item.Rows)
 	}
+	mode := effectiveResultMode(item.ResultMode)
 	return datasetGroupRow(item.ID, item.Slug, item.Name, item.DataSourceID, string(item.Kind), item.Schema, item.Table,
 		item.CreatedBy, item.Statement, item.Description, item.DefaultLocale,
 		item.Enabled, item.Restricted, item.Version, nil, nil, nil, time.Time{}, time.Time{},
-		"warehouse", "Warehouse", item.SourceEngine, item.SourceCatalog, int64(len(item.Columns)), int64(len(item.Measures)), rows, item.DomainID, item.DomainName, item.Catalog)
+		"warehouse", "Warehouse", item.SourceEngine, item.SourceCatalog, int64(len(item.Columns)), int64(len(item.Measures)),
+		rows, item.DomainID, item.DomainName, item.Catalog, string(mode))
 }
 
 type datasetGroupRows struct {

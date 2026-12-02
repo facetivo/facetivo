@@ -67,9 +67,12 @@ func (r *resolver) analyzeArgExtremum(e domain.Expr, fn, path string, inside boo
 	if message := checkReferences(key.refs, "show"); message != "" {
 		return r.error(path, message)
 	}
+	if r.inputRows.required && !r.inputRows.summarized {
+		return r.error(path, "Aggregate before selecting a row with arg_min or arg_max.")
+	}
 	sql, ok := r.dialect.ArgExtremum(value.sql, key.sql, fn == "arg_max")
 	if !ok {
 		return r.error(path, "this database cannot write "+fn)
 	}
-	return expression{sql: sql, returns: value.returns, aggregate: true, moment: value.moment, precedence: 100}, true
+	return expression{sql: sql, returns: value.returns, aggregate: true, statisticResult: true, moment: value.moment, precedence: 100}, true
 }

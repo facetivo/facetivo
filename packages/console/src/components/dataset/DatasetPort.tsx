@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Editor from '@monaco-editor/react'
-import type { Dataset, DatasetColumn, DatasetKind, DatasetMeasure } from '@console/types'
+import type { Dataset, DatasetColumn, DatasetKind, DatasetMeasure, DatasetResultMode } from '@console/types'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n'
 import { Button } from '@console/components/ui'
@@ -10,9 +10,8 @@ import { expressionProblem, nameProblem } from '../../lib/validation'
 //
 // The import happens inside one dataset's own dialog, so "what does importing do" always has one
 // answer — it fills the row in front of you. The file's slug is ignored, its connection does not
-// exist here, and its policy (enabled, restricted, grants) is not in the file at all. What is left
-// is meaning: columns, measures, the description, and — for a virtual dataset — the query, which is
-// the definition rather than a binding.
+// exist here, and its access policy (enabled, restricted, grants) stays here. The file carries
+// meaning: columns, measures, the result policy, and a virtual dataset's query.
 
 const FILE_KIND = 'facetivo.dataset/1'
 
@@ -24,6 +23,7 @@ export interface DatasetFile {
     name: string
     description: string
     kind: DatasetKind
+    resultMode?: DatasetResultMode
     /** A virtual dataset is a query: the SQL travels with it, because it is the definition. */
     statement: string
     /** A table dataset keeps its own rows, so they are part of what it is, not a binding to a source. */
@@ -43,6 +43,7 @@ export function datasetFileOf(full: Dataset): DatasetFile {
       name: full.name,
       description: full.description,
       kind: full.kind,
+      ...(full.resultMode === 'aggregate' ? { resultMode: full.resultMode } : {}),
       statement: full.statement,
       ...(full.kind === 'table' ? { rows: full.rows } : {}),
       defaultLocale: full.defaultLocale,
@@ -205,6 +206,10 @@ export function parse(text: string): DatasetFile {
     }
   })
   uniqueNames(measures, 'dataset.measures')
+  const resultMode = dataset.resultMode
+  if (resultMode !== undefined && resultMode !== 'detail' && resultMode !== 'aggregate') {
+    throw new DatasetImportError('error.validationFailed', 'dataset.resultMode')
+  }
   return {
     kind: FILE_KIND,
     exportedAt: stringOf(raw.exportedAt, 'exportedAt'),
@@ -213,6 +218,7 @@ export function parse(text: string): DatasetFile {
       name,
       description: stringOf(dataset.description, 'dataset.description'),
       kind,
+      ...(resultMode ? { resultMode } : {}),
       statement: stringOf(dataset.statement, 'dataset.statement'),
       defaultLocale: stringOf(dataset.defaultLocale, 'dataset.defaultLocale'),
       columns,

@@ -22,10 +22,11 @@ import (
 // that joins, is a plan the dataset's own engine runs; paying for it there is the accepted cost.
 type frame struct {
 	// names is the column names in the order the rows hold them; at is the same, by name.
-	names   []string
-	rows    [][]any
-	at      map[string]int
-	columns []domain.DatasetColumn
+	names         []string
+	rows          [][]any
+	at            map[string]int
+	columns       []domain.DatasetColumn
+	aggregateOnly bool
 }
 
 func newFrame(names []string, rows [][]any) *frame {
@@ -43,13 +44,14 @@ func frameOf(item *domain.Dataset) *frame {
 	}
 	data := newFrame(names, item.Rows)
 	data.columns = item.Columns
+	data.aggregateOnly = item.ResultMode == domain.DatasetResultAggregate
 	return data
 }
 
 type frameRow []any
 
 // answer runs a question over the frames it names.
-func validateFrameQuestion(question domain.Question) error {
+func validateFrameQuestion(question domain.Question, aggregateOnly bool) error {
 	if len(question.Select) == 0 {
 		return fmt.Errorf("a question with nothing selected has no answer")
 	}
@@ -63,6 +65,11 @@ func validateFrameQuestion(question domain.Question) error {
 		return fmt.Errorf("a question has to name the table it reads")
 	}
 	if len(question.Group) > 0 || len(question.GroupKeys) > 0 || len(question.GroupSets) > 0 || len(question.Having) > 0 {
+		if aggregateOnly {
+			if _, _, ok := groupedFrameCount(question); ok {
+				return nil
+			}
+		}
 		return fmt.Errorf("grouping is an answer an engine gives; this table is read row by row")
 	}
 	if _, ok := countOf(question); !ok {
@@ -76,7 +83,7 @@ func validateFrameQuestion(question domain.Question) error {
 }
 
 func (f *frame) answer(question domain.Question) ([]string, [][]any, error) {
-	if err := validateFrameQuestion(question); err != nil {
+	if err := validateFrameQuestion(question, f.aggregateOnly); err != nil {
 		return nil, nil, err
 	}
 	if len(f.columns) != 0 {
@@ -128,14 +135,43 @@ func (f *frame) answer(question domain.Question) ([]string, [][]any, error) {
 	}
 
 	out := make([][]any, 0, len(kept))
+	keys, count, grouping := groupedFrameCount(question)
+	groupRows := map[string][]any{}
 	for _, row := range kept {
+		var key string
+		if grouping {
+			values := make([]any, len(keys))
+			for i, expr := range keys {
+				value, err := f.value(expr, row)
+				if err != nil {
+					return nil, nil, err
+				}
+				values[i] = value
+			}
+			encoded, err := json.Marshal(values)
+			if err != nil {
+				return nil, nil, err
+			}
+			key = string(encoded)
+			if line := groupRows[key]; line != nil {
+				line[count] = line[count].(float64) + 1
+				continue
+			}
+		}
 		line := make([]any, len(question.Select))
 		for i, item := range question.Select {
+			if grouping && i == count {
+				line[i] = float64(1)
+				continue
+			}
 			value, err := f.value(item.Expr, row)
 			if err != nil {
 				return nil, nil, err
 			}
 			line[i] = value
+		}
+		if grouping {
+			groupRows[key] = line
 		}
 		out = append(out, line)
 	}
@@ -533,11 +569,45 @@ func countOf(question domain.Question) (string, bool) {
 	if len(question.Select) != 1 {
 		return "", false
 	}
-	expr := question.Select[0].Expr
-	if expr.Kind != domain.ExprCall || strings.ToLower(expr.Fn) != "count" || len(expr.Args) != 0 || expr.Distinct || expr.Filter != nil || expr.Window != nil {
+	if !frameCountStar(question.Select[0].Expr) {
 		return "", false
 	}
 	return selectName(question.Select[0], 0), true
+}
+
+func frameCountStar(expr domain.Expr) bool {
+	return expr.Kind == domain.ExprCall && strings.EqualFold(expr.Fn, "count") &&
+		len(expr.Args) == 0 && !expr.Distinct && expr.Filter == nil && expr.Window == nil
+}
+
+func groupedFrameCount(question domain.Question) ([]domain.Expr, int, bool) {
+	if len(question.Group)+len(question.GroupKeys) == 0 || len(question.GroupSets)+len(question.Having) != 0 {
+		return nil, 0, false
+	}
+	keys := append([]domain.Expr(nil), question.GroupKeys...)
+	for _, position := range question.Group {
+		if position < 1 || position > len(question.Select) {
+			return nil, 0, false
+		}
+		keys = append(keys, question.Select[position-1].Expr)
+	}
+	grouped := map[string]bool{}
+	for _, key := range keys {
+		if key.Kind != domain.ExprColumn || key.Grain != "" {
+			return nil, 0, false
+		}
+		grouped[key.Name] = true
+	}
+	count := -1
+	for i, selection := range question.Select {
+		expr := selection.Expr
+		if frameCountStar(expr) && count == -1 {
+			count = i
+		} else if expr.Kind != domain.ExprColumn || expr.Grain != "" || !grouped[expr.Name] {
+			return nil, 0, false
+		}
+	}
+	return keys, count, count >= 0
 }
 
 // containsAggregate reports whether an expression folds rows before the local frame evaluates it.

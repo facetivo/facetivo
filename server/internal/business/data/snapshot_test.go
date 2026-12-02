@@ -322,7 +322,7 @@ func datasetSnapshotFixture(id string, version int64) *domain.Dataset {
 	bound := int(version * 10)
 	return &domain.Dataset{
 		ID: id, Slug: "orders", Name: marker, DataSourceID: marker + "-source",
-		Kind: domain.DatasetPhysical, Schema: marker + "-schema", Table: marker + "-table",
+		Kind: domain.DatasetPhysical, Schema: marker + "-schema", Table: marker + "-table", ResultMode: domain.DatasetResultDetail,
 		Description: marker, DefaultLocale: "zh", Enabled: true, Version: version,
 		QueryTimeoutSeconds: &bound, AnswerTTLSeconds: &bound, RefreshSeconds: &bound,
 		DataSourceSlug: marker + "-source", DataSourceName: marker + "-source", SourceEngine: "postgres",
@@ -537,6 +537,7 @@ func datasetSnapshotRowsFor(kind string, d *domain.Dataset) *datasetSnapshotRows
 			d.Enabled, d.Restricted, d.Version, int64(*d.QueryTimeoutSeconds), int64(*d.AnswerTTLSeconds), int64(*d.RefreshSeconds),
 			d.CreatedAt, d.UpdatedAt, d.DataSourceSlug, d.DataSourceName, d.SourceEngine, d.SourceCatalog,
 			int64(d.ColumnCount), int64(d.MeasureCount), []byte("[]"), d.DomainID, d.DomainName, d.Catalog,
+			string(d.ResultMode),
 		}
 	case "columns":
 		column := d.Columns[0]

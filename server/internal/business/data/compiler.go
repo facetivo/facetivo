@@ -24,15 +24,16 @@ type reference struct {
 
 // Each analysis returns an independent result; SQL grouping stays separate from unreleased sources.
 type expression struct {
-	sql        string
-	returns    string
-	refs       []reference
-	aggregate  bool
-	window     bool
-	row        bool
-	children   []expression
-	precedence int
-	countable  bool // Only direct field transport preserves presence-count permission.
+	sql             string
+	returns         string
+	refs            []reference
+	aggregate       bool
+	statisticResult bool
+	window          bool
+	row             bool
+	children        []expression
+	precedence      int
+	countable       bool // Only direct field transport preserves presence-count permission.
 	// moment is how the source stores time, carried so a conversion can be written without parsing
 	// the SQL it came from.
 	moment dialect.Moment
@@ -69,6 +70,7 @@ type resolver struct {
 	compiler      *queryCompiler
 	groupingKeys  map[string]bool
 	clauseAliases map[string]expression
+	inputRows     rowRelease
 	// A published measure may use private inputs inside its approved statistic.
 	publishingMeasure bool
 	// momentOn is the column the expression being read is compared with, carried so `now` can be
@@ -80,6 +82,7 @@ type resolver struct {
 type compiledQuestion struct {
 	asked   dialect.Asked
 	outputs map[string]expression
+	rows    rowRelease
 }
 
 // queryCompiler owns CTE symbols for one statement. The dataset scope stays responsible
@@ -141,11 +144,12 @@ func (c *queryCompiler) question(q *domain.Question, depth int) (compiledQuestio
 	r := &resolver{dialect: written, fields: fields, depth: depth,
 		own: own, sources: map[string]map[string]name{}, scope: scope, compiler: c}
 	joined := len(q.Joins) != 0
-	base, _, names, sourceFields := r.source(q.From, own, joined)
+	base, _, names, input, sourceFields := r.source(q.From, own, joined)
 	if len(sourceFields) != 0 {
 		return out, prefixedFields("from", sourceFields)
 	}
 	r.sources[own] = names
+	r.inputRows = input
 	out.asked.From, out.asked.FromAlias = base, own
 	out.asked.Distinct, out.asked.LimitZero = q.Distinct, q.LimitZero
 	if q.From.CTE != "" && base.Table == own {
@@ -187,9 +191,10 @@ func (c *queryCompiler) question(q *domain.Question, depth int) (compiledQuestio
 				return out, fields
 			}
 			out.asked.Joins = append(out.asked.Joins, rendered)
+			r.inputRows.summarized = false
 			continue
 		}
-		rightBase, right, names, bad := r.source(join.Source, alias, joined)
+		rightBase, right, names, release, bad := r.source(join.Source, alias, joined)
 		if len(bad) != 0 {
 			for path, message := range bad {
 				fields[fmt.Sprintf("joins[%d].source", i)+"."+path] = message
@@ -198,6 +203,7 @@ func (c *queryCompiler) question(q *domain.Question, depth int) (compiledQuestio
 			return out, fields
 		}
 		r.sources[alias] = names
+		r.inputRows = r.inputRows.join(release, kind)
 		rendered := dialect.Join{Alias: alias, Kind: kind, Right: right}
 		if right == nil {
 			rendered.Base = &rightBase
@@ -337,6 +343,25 @@ func (c *queryCompiler) question(q *domain.Question, depth int) (compiledQuestio
 	grouped := len(groups) != 0 || len(q.GroupSets) != 0
 	for _, value := range selects {
 		grouped = grouped || value.aggregate
+	}
+	out.rows = r.inputRows
+	if selectedStatistic(selects, true) {
+		out.rows.summarized = true
+	}
+	if out.rows.required && !c.scope.enumerating {
+		if !out.rows.summarized && (q.Distinct || q.Limit != 0 || q.LimitZero || q.Offset != 0) {
+			return fail("select", aggregateResultRequired)
+		}
+		if depth == 1 && (!out.rows.summarized || !selectedStatistic(selects, false)) {
+			return fail("select", aggregateResultRequired)
+		}
+		if !out.rows.summarized {
+			for i, value := range selects {
+				if value.window {
+					return fail(fmt.Sprintf("select[%d]", i), "Aggregate before applying a window.")
+				}
+			}
+		}
 	}
 	for i, e := range q.Where {
 		path := fmt.Sprintf("where[%d]", i)
@@ -480,9 +505,9 @@ func groupCompatible(value expression, groups map[string]bool) bool {
 	return true
 }
 
-func (r *resolver) source(source domain.Source, alias string, joined bool) (dialect.Base, *dialect.Asked, map[string]name, map[string]string) {
-	bad := func(message string) (dialect.Base, *dialect.Asked, map[string]name, map[string]string) {
-		return dialect.Base{}, nil, nil, map[string]string{"": message}
+func (r *resolver) source(source domain.Source, alias string, joined bool) (dialect.Base, *dialect.Asked, map[string]name, rowRelease, map[string]string) {
+	bad := func(message string) (dialect.Base, *dialect.Asked, map[string]name, rowRelease, map[string]string) {
+		return dialect.Base{}, nil, nil, rowRelease{}, map[string]string{"": message}
 	}
 	if source.Unnest != nil || source.Element != "" {
 		return bad("an array expansion is only valid on the right of a cross join")
@@ -492,7 +517,7 @@ func (r *resolver) source(source domain.Source, alias string, joined bool) (dial
 		if !exists {
 			return bad(fmt.Sprintf("no earlier CTE named %q", source.CTE))
 		}
-		return dialect.Base{Table: source.CTE}, nil, r.derivedOutputs(inner, alias, source.CTE), nil
+		return dialect.Base{Table: source.CTE}, nil, r.derivedOutputs(inner, alias, source.CTE), inner.rows, nil
 	}
 	if (source.Dataset == "") == (source.Query == nil) {
 		return bad("a source is a dataset or a question, not both or neither")
@@ -508,7 +533,7 @@ func (r *resolver) source(source domain.Source, alias string, joined bool) (dial
 	if source.Query != nil {
 		inner, fields := r.compiler.question(source.Query, r.depth+1)
 		if len(fields) != 0 {
-			return dialect.Base{}, nil, nil, prefixedFields("query", fields)
+			return dialect.Base{}, nil, nil, rowRelease{}, prefixedFields("query", fields)
 		}
 		// A question the statement named is read by its name: written once, into the `with` clause,
 		// and materialized or inlined by the engine as it sees fit. Writing the body here instead
@@ -519,14 +544,15 @@ func (r *resolver) source(source domain.Source, alias string, joined bool) (dial
 				return bad(err.Error())
 			}
 			cte := r.compiler.keepLegacyCTE(source.CTE, written, inner.asked)
-			return dialect.Base{Table: cte}, nil, r.derivedOutputs(inner, alias, cte), nil
+			return dialect.Base{Table: cte}, nil, r.derivedOutputs(inner, alias, cte), inner.rows, nil
 		}
-		return dialect.Base{Query: &inner.asked}, &inner.asked, r.derivedOutputs(inner, alias, ""), nil
+		return dialect.Base{Query: &inner.asked}, &inner.asked, r.derivedOutputs(inner, alias, ""), inner.rows, nil
 	}
 	item := r.scope.bound[source.Dataset]
 	if item == nil {
 		return bad("The SQL names a dataset outside its authorized binding.")
 	}
+	release := rowRelease{required: item.ResultMode == domain.DatasetResultAggregate}
 	for _, declared := range item.Columns {
 		column := declared
 		if _, exists := names[column.Name]; exists {
@@ -545,7 +571,7 @@ func (r *resolver) source(source domain.Source, alias string, joined bool) (dial
 		names[column.Name] = name{value: value, column: &column}
 	}
 	if len(item.Measures) == 0 {
-		return baseOf(item), nil, names, nil
+		return baseOf(item), nil, names, release, nil
 	}
 	measureColumns := names
 	names = maps.Clone(names)
@@ -564,7 +590,7 @@ func (r *resolver) source(source domain.Source, alias string, joined bool) (dial
 		}
 		names[measure.Name] = resolveMeasure(r.dialect, item, measureColumns, alias, joined, measure)
 	}
-	return baseOf(item), nil, names, nil
+	return baseOf(item), nil, names, release, nil
 }
 
 // derivedOutputs binds query outputs to the reading alias and preserves their field lineage.
@@ -579,6 +605,8 @@ func (r *resolver) derivedOutputs(inner compiledQuestion, alias, fallback string
 			value.sql = r.dialect.Quote(alias) + "." + value.sql
 		}
 		value.aggregate, value.window, value.row, value.children, value.precedence = false, false, true, nil, 100
+		// An unapproved intermediate aggregation must not turn its raw keys into approved ones.
+		value.statisticResult = value.statisticResult && inner.rows.summarized
 		names[key] = name{value: value}
 	}
 	return names
@@ -755,6 +783,7 @@ func combine(values ...expression) expression {
 	for _, value := range values {
 		out.refs = append(out.refs, value.refs...)
 		out.aggregate = out.aggregate || value.aggregate
+		out.statisticResult = out.statisticResult || value.statisticResult
 		out.window = out.window || value.window
 		out.children = append(out.children, value)
 	}
@@ -931,6 +960,9 @@ func (r *resolver) analyze(e domain.Expr, path string, insideAggregate bool) (ex
 		}
 		if e.Grain == "" {
 			return value, true
+		}
+		if r.dialect.Round == nil {
+			return r.error(path, "time bucketing requires a database connection")
 		}
 		if found.column == nil {
 			// A derived source has no declaration of its own, but its outputs still carry the moment
@@ -1515,6 +1547,7 @@ func (r *resolver) analyzeCall(e domain.Expr, path string, inside bool) (express
 	}
 	if sqlAggregate {
 		out.aggregate, out.row, out.children = true, false, nil
+		out.statisticResult = true
 	}
 	return out, true
 }

@@ -59,6 +59,7 @@ func NewDatasets(repo *Repo, authz authorization.Overrides, groups groupScope,
 // saving half a sentence. A table dataset's rows travel the same way: a grid sends what it holds, not
 // a diff, because the row that disappeared is as much a part of the edit as the one that was typed.
 type DatasetInput struct {
+	ResultMode *domain.DatasetResultMode `json:"resultMode"`
 	// Omitted on update preserves membership. An empty string makes the dataset standalone.
 	DomainID     *string            `json:"domainId"`
 	Slug         string             `json:"slug"`
@@ -265,6 +266,7 @@ func (s *DatasetService) Create(ctx context.Context, actor *domain.User,
 			fieldChange{"slug", "", item.Slug},
 			fieldChange{"domainId", "", item.DomainID},
 			fieldChange{"restricted", false, item.Restricted},
+			fieldChange{"resultMode", domain.DatasetResultDetail, item.ResultMode},
 			fieldChange{"queryTimeoutSeconds", nil, item.QueryTimeoutSeconds},
 			fieldChange{"answerTtlSeconds", nil, item.AnswerTTLSeconds},
 			fieldChange{"refreshSeconds", nil, item.RefreshSeconds},
@@ -290,6 +292,9 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 	}
 	if in.Catalog == nil && in.Kind == domain.DatasetPhysical {
 		in.Catalog = &existing.Catalog
+	}
+	if in.ResultMode == nil {
+		in.ResultMode = &existing.ResultMode
 	}
 	write, err := s.resolve(ctx, in.DatasetInput)
 	if err != nil {
@@ -320,6 +325,7 @@ func (s *DatasetService) Update(ctx context.Context, actor *domain.User, id stri
 			fieldChange{"description", existing.Description, item.Description},
 			fieldChange{"enabled", existing.Enabled, item.Enabled},
 			fieldChange{"restricted", existing.Restricted, item.Restricted},
+			fieldChange{"resultMode", existing.ResultMode, item.ResultMode},
 			fieldChange{"domainId", existing.DomainID, item.DomainID},
 			fieldChange{"rows", rowsSummary(existing.Rows), rowsSummary(item.Rows)},
 			fieldChange{"queryTimeoutSeconds", existing.QueryTimeoutSeconds, item.QueryTimeoutSeconds},
@@ -697,6 +703,7 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 	}
 
 	write := DatasetWrite{
+		ResultMode:   domain.DatasetResultDetail,
 		DomainID:     domainID,
 		Slug:         slug,
 		Name:         name,
@@ -713,6 +720,12 @@ func (s *DatasetService) resolve(ctx context.Context, in DatasetInput) (DatasetW
 		QueryTimeoutSeconds: noZero(in.QueryTimeoutSeconds),
 		AnswerTTLSeconds:    noZero(in.AnswerTTLSeconds),
 		RefreshSeconds:      noZero(in.RefreshSeconds),
+	}
+	if in.ResultMode != nil {
+		write.ResultMode = *in.ResultMode
+		if write.ResultMode != domain.DatasetResultDetail && write.ResultMode != domain.DatasetResultAggregate {
+			fields["resultMode"] = "Choose Allow detail or Aggregate only."
+		}
 	}
 	if in.Kind != domain.DatasetPhysical && in.Catalog != nil && strings.TrimSpace(*in.Catalog) != "" {
 		fields["catalog"] = "Only a physical dataset can select a catalog."

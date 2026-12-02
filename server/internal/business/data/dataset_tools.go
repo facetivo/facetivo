@@ -80,14 +80,15 @@ type datasetDescribeIn struct {
 // Not the dataset itself. Where the rows live — a table, a statement — is not something a question
 // may name, and handing it over would invite a question to reason about storage instead of meaning.
 type datasetShape struct {
-	DataDefinitions []domain.DataDefinition `json:"dataDefinitions,omitempty"`
-	DomainID        string                  `json:"domainId,omitempty"`
-	DomainName      string                  `json:"domainName,omitempty"`
-	Slug            string                  `json:"slug"`
-	Name            string                  `json:"name"`
-	Description     string                  `json:"description,omitempty"`
-	Columns         []columnShape           `json:"columns"`
-	Measures        []measureShape          `json:"measures"`
+	DataDefinitions []domain.DataDefinition  `json:"dataDefinitions,omitempty"`
+	DomainID        string                   `json:"domainId,omitempty"`
+	DomainName      string                   `json:"domainName,omitempty"`
+	ResultMode      domain.DatasetResultMode `json:"resultMode"`
+	Slug            string                   `json:"slug"`
+	Name            string                   `json:"name"`
+	Description     string                   `json:"description,omitempty"`
+	Columns         []columnShape            `json:"columns"`
+	Measures        []measureShape           `json:"measures"`
 	// DefaultLocale is the language the labels are written in, which is what a reader falls back to
 	// when their own language has none. A drawing needs it for the same reason a reader does.
 	DefaultLocale string `json:"defaultLocale"`
@@ -146,6 +147,7 @@ func shapeOf(item *domain.Dataset) datasetShape {
 	shape := datasetShape{
 		DomainID:      item.DomainID,
 		DomainName:    item.DomainName,
+		ResultMode:    effectiveResultMode(item.ResultMode),
 		Slug:          item.Slug,
 		Name:          item.Name,
 		Description:   item.Description,
@@ -471,6 +473,9 @@ Use these rules when writing a statement:
   count(distinct value) may count a direct field, while computed inputs require source filter.
   A CASE condition inside a statistic also requires filter. Declared measures are fixed, approved
   statistical expressions.
+- A dataset with resultMode=aggregate requires a selected aggregate or published measure.
+  Group by showable dimensions. Time dimensions can be used directly or bucketed at a supported grain.
+  Use a grouped subquery before applying windows to those results.
 - On StarRocks, ClickHouse and PostgreSQL, use UNNEST on an array field found in dataset_describe. For example:
 
       SELECT i.item.sku AS sku, count(*) AS lines

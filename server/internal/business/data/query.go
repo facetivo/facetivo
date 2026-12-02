@@ -128,6 +128,11 @@ func (s *DatasetService) refreshBehind(ctx context.Context, actor *domain.User, 
 
 func (s *DatasetService) prepareBound(ctx context.Context, actor *domain.User, question domain.Question,
 	declared map[string]*domain.Dataset, domainID string) (*askedQuestion, error) {
+	return s.prepareResult(ctx, actor, question, declared, domainID, false)
+}
+
+func (s *DatasetService) prepareResult(ctx context.Context, actor *domain.User, question domain.Question,
+	declared map[string]*domain.Dataset, domainID string, enumerating bool) (*askedQuestion, error) {
 	if actor == nil {
 		return nil, httpx.NewError(http.StatusForbidden, "forbidden", "A dataset query needs an authenticated user.")
 	}
@@ -135,6 +140,7 @@ func (s *DatasetService) prepareBound(ctx context.Context, actor *domain.User, q
 	if len(fields) != 0 {
 		return nil, httpx.ValidationError(fields)
 	}
+	scope.enumerating = enumerating
 	sourceID, message := scope.connection(domainID)
 	if message != "" {
 		return nil, httpx.ValidationError(map[string]string{"from.dataset": message})
@@ -171,7 +177,8 @@ func (s *DatasetService) prepareBound(ctx context.Context, actor *domain.User, q
 		return nil, httpx.ValidationError(fields)
 	}
 	if local {
-		if err := validateFrameQuestion(question); err != nil {
+		item := scope.singleDataset()
+		if err := validateFrameQuestion(question, item != nil && item.ResultMode == domain.DatasetResultAggregate); err != nil {
 			return nil, httpx.ValidationError(map[string]string{"sql": err.Error()})
 		}
 	}
@@ -209,6 +216,7 @@ func (q *askedQuestion) answerKey() string {
 }
 
 type scopeSet struct {
+	enumerating      bool
 	versions         map[string]int64
 	bound            map[string]*domain.Dataset
 	timeout          time.Duration

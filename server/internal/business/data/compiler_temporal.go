@@ -169,6 +169,9 @@ func (r *resolver) analyzeToDate(e domain.Expr, path string, inside bool) (expre
 // is the same operation over something that has no declaration to consult, so the engine's word for
 // the bucket is what is left to decide.
 func (r *resolver) analyzeGrain(e domain.Expr, path string, inside bool) (expression, bool) {
+	if r.dialect.Round == nil {
+		return r.error(path, "time bucketing requires a database connection")
+	}
 	if len(e.Args) != 2 {
 		return r.error(path, "date_trunc takes a grain and a value")
 	}

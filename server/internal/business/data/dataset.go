@@ -28,7 +28,7 @@ const datasetColumns = `d.id, d.slug, d.name, d.datasource_id, d.kind, d.schema_
 	(SELECT COUNT(1) FROM dataset_columns c WHERE c.dataset_id = d.id),
 	(SELECT COUNT(1) FROM dataset_measures m WHERE m.dataset_id = d.id)`
 
-const datasetDomainColumns = `, COALESCE(d.domain_id::text, ''), COALESCE(dd.name, ''), d.catalog_name`
+const datasetDomainColumns = `, COALESCE(d.domain_id::text, ''), COALESCE(dd.name, ''), d.catalog_name, d.result_mode`
 const datasetFrom = ` FROM datasets d LEFT JOIN datasources s ON s.id = d.datasource_id
 	LEFT JOIN dataset_domains dd ON dd.id = d.domain_id `
 const datasetMetadataColumns = datasetColumns + `, '[]'::jsonb AS content` + datasetDomainColumns
@@ -112,6 +112,7 @@ type DatasetListResult struct {
 // DatasetWrite is the whole desired state of one dataset, children included. The service resolves
 // every optional field first, so the store never has to guess what "absent" meant.
 type DatasetWrite struct {
+	ResultMode   domain.DatasetResultMode
 	DomainID     string
 	Slug         string
 	Name         string
@@ -436,6 +437,7 @@ func datasetMeasuresIn(ctx context.Context, tx *sql.Tx, id string) ([]domain.Dat
 }
 
 func (r *Repo) CreateDataset(ctx context.Context, in DatasetWrite) (*domain.Dataset, error) {
+	mode := effectiveResultMode(in.ResultMode)
 	now := time.Now().UTC().Truncate(time.Second)
 	id := platformdb.NewID()
 
@@ -449,14 +451,14 @@ func (r *Repo) CreateDataset(ctx context.Context, in DatasetWrite) (*domain.Data
 		INSERT INTO datasets (id, slug, name, datasource_id, kind, schema_name, table_name,
 			statement, description, default_locale, enabled, restricted, created_by,
 			query_timeout_seconds, answer_ttl_s, refresh_seconds, content,
-			version, created_at, updated_at, domain_id, catalog_name)
+			version, created_at, updated_at, domain_id, catalog_name, result_mode)
 		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, '')::uuid,
-			$14, $15, $16, $17, 1, $18, $18, NULLIF($19, '')::uuid, $20)`,
+			$14, $15, $16, $17, 1, $18, $18, NULLIF($19, '')::uuid, $20, $21)`,
 		id, strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
 		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
 		in.CreatedBy, in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds,
-		rowsOf(in.Rows), now, in.DomainID, in.Catalog); err != nil {
+		rowsOf(in.Rows), now, in.DomainID, in.Catalog, mode); err != nil {
 		if platformdb.IsForeignKeyViolation(err) && in.DomainID != "" {
 			return nil, httpx.ValidationError(map[string]string{"domainId": "The dataset domain or its connection changed. Reload and select it again."})
 		}
@@ -476,6 +478,7 @@ func (r *Repo) CreateDataset(ctx context.Context, in DatasetWrite) (*domain.Data
 
 func (r *Repo) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 	expectedVersion int64) (*domain.Dataset, error) {
+	mode := effectiveResultMode(in.ResultMode)
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("begin dataset update: %w", err)
@@ -502,13 +505,14 @@ func (r *Repo) UpdateDataset(ctx context.Context, id string, in DatasetWrite,
 			version      = version + 1,
 			updated_at   = $16,
 			domain_id = NULLIF($17, '')::uuid,
-			catalog_name = $20
+			catalog_name = $20,
+			result_mode = $21
 		WHERE id = $18 AND version = $19`,
 		strings.TrimSpace(in.Slug), strings.TrimSpace(in.Name), in.DataSourceID, string(in.Kind),
 		strings.TrimSpace(in.Schema), strings.TrimSpace(in.Table), strings.TrimSpace(in.Statement),
 		strings.TrimSpace(in.Description), in.DefaultLocale, in.Enabled, in.Restricted,
 		in.QueryTimeoutSeconds, in.AnswerTTLSeconds, in.RefreshSeconds,
-		rowsOf(in.Rows), time.Now().UTC(), in.DomainID, id, expectedVersion, in.Catalog)
+		rowsOf(in.Rows), time.Now().UTC(), in.DomainID, id, expectedVersion, in.Catalog, mode)
 	if err != nil {
 		if platformdb.IsForeignKeyViolation(err) && in.DomainID != "" {
 			return nil, httpx.ValidationError(map[string]string{"domainId": "The dataset domain or its connection changed. Reload and select it again."})
@@ -754,7 +758,8 @@ func scanDataset(row scanner) (*domain.Dataset, error) {
 		&item.Enabled, &item.Restricted, &item.Version, &timeout, &ttl, &refresh,
 		&item.CreatedAt, &item.UpdatedAt,
 		&item.DataSourceSlug, &item.DataSourceName, &item.SourceEngine, &item.SourceCatalog,
-		&item.ColumnCount, &item.MeasureCount, &content, &item.DomainID, &item.DomainName, &item.Catalog)
+		&item.ColumnCount, &item.MeasureCount, &content, &item.DomainID, &item.DomainName, &item.Catalog,
+		&item.ResultMode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, platformdb.ErrNotFound
 	}

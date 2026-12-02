@@ -78,6 +78,7 @@ func (a *API) mountWorkbench(routes surfaceRoutes) {
 	// A drawing reads this: a panel names a dataset by slug, and the names over its columns come
 	// from here rather than from the answer, which only carries the keys.
 	routes.handle("GET /datasets/{slug}/shape", a.requireAuth(a.withConversationDataScope(a.dataHandler.DatasetShape)))
+	routes.handle("GET /datasets/{slug}/values", a.requireAuth(a.withConversationDataScope(a.dataHandler.DatasetColumnValues)))
 	routes.handle("GET /datasets/{slug}/reference", a.requireAuth(a.dataHandler.DatasetReference))
 	// A dashboard is a page of answers: no platform permission, because who may write one is answered by
 	// membership, and each panel still asks its own dataset for permission when it is drawn.

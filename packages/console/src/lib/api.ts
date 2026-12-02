@@ -929,25 +929,10 @@ export const workbenchApi = {
     return workbenchRequest<{ items: StoredObject[]; more: boolean }>(`/objects${query ? `?${query}` : ''}`)
   },
 
-  // The values a column actually holds, which is what a filter's list is made of: a panel that
-  // selects nothing but that column's distinct values.
   listColumnValues: (slug: string, field: string, groupId = '', domainId = '') =>
-    workbenchRequest<DatasetAnswer>('/panels/ask', {
-      method: 'POST',
-      body: JSON.stringify({
-        groupId,
-        panel: {
-          dataset: slug,
-          ...(domainId ? { domainId } : {}),
-          question: {
-            select: [{ expr: { kind: 'column', name: field }, key: field }],
-            group: [1],
-            order: [{ expr: { kind: 'column', name: field }, desc: false }],
-            limit: 500,
-          },
-        },
-      }),
-    }),
+    workbenchRequest<DatasetAnswer>(`/datasets/${encodeURIComponent(slug)}/values?${new URLSearchParams({
+      field, ...(groupId ? { group: groupId } : {}), ...(domainId ? { domainId } : {}),
+    })}`),
 
   // What a drawing reads before it knows what to put over a column: the columns by the name a
   // question writes, and the display name each carries. The answer only carries keys.

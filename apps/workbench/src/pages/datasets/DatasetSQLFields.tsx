@@ -61,6 +61,7 @@ export function DatasetSQLFields({ dataset, insertName }: { dataset: DatasetShap
       <h3 title={dataset.name}>{dataset.name}</h3>
       <IconButton type="button" label={t('sql.insertReference')} onClick={() => insertName(dataset.slug)}><PlusIcon size={15} /></IconButton>
     </header>
+    {dataset.resultMode === 'aggregate' ? <p className="field-hint">{t('datasets.aggregateOnlyHint')}</p> : null}
     <div className="dataset-sql-field-filters">
       <Input aria-label={t('datasets.content.searchFields')} placeholder={t('datasets.content.searchFields')}
         value={search} onChange={(event) => setSearch(event.target.value)} />

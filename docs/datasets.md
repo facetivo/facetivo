@@ -330,6 +330,29 @@ column says what it is with its label.
 
 ## Query boundary
 
+### Query result policy
+
+Admin configures query results separately from the list of users and groups that may access a
+dataset. Existing datasets and new datasets default to **Allow detail**. Raw selections in this
+mode preserve duplicates unless the query asks for `DISTINCT`.
+
+**Aggregate only** requires an output aggregate or published Measure. The existing Dimension flag
+controls what can be grouped. A time dimension can be grouped by its stored value or by a grain
+supported by the query engine and its declared format. The normal field permissions still apply to
+filters and aggregation. High-cardinality dimensions or combinations of dimensions can produce
+single-row groups. The policy does not impose a minimum group size.
+
+An outer query may read an approved aggregate through a CTE or subquery. Returning just its
+dimensions, putting a window over raw rows or reintroducing raw rows through a join does not satisfy
+the policy. Raw rows from another dataset can participate in a join followed by aggregation under
+the same field permissions. A union of summaries carries an aggregate in a common output
+column. Legacy native Measures with unverifiable expressions must be republished to qualify.
+
+Dashboard filter controls use a dedicated value-list endpoint. It returns distinct values of one
+showable and filterable column, with no measures or counts. The endpoint does not accept a query.
+
+### Dataset SQL
+
 Agent, Workbench SQL, dashboards, chart fences and the document bridge share the same Dataset SQL
 compiler. FROM subqueries, named CTEs and JOINs accept published datasets. CTEs are bound once by the
 platform; each engine decides how it runs multiple references. LEFT SEMI JOIN keeps only rows with
@@ -356,7 +379,8 @@ the join condition. Expression subqueries such as EXISTS and IN (SELECT ...) are
 - Each output needs a unique column name. On ClickHouse, an output alias can reuse an input name
   only when both refer to the same value.
 - In-process datasets support direct row reads, predicates, DISTINCT and a whole-table COUNT(*).
-  A query that needs a database engine is refused during preparation.
+  In Aggregate only mode they can also group COUNT(*) by scalar dimensions. Time bucketing
+  and other aggregates require a database connection.
 
 ### Narrowing a statement without rewriting it
 

@@ -75,6 +75,18 @@ function mount(props: Partial<Parameters<typeof DatasetEditor>[0]> = {}) {
 }
 
 describe('dataset editing permissions and saving', () => {
+  it('publishes Aggregate only from Access', async () => {
+    const user = userEvent.setup()
+    mount()
+    await waitFor(() => expect(screen.getByLabelText('datasets.name')).toHaveValue('Original'))
+    await user.click(screen.getByRole('tab', { name: 'datasets.tabAccess' }))
+    await user.selectOptions(screen.getByLabelText('datasets.resultMode'), 'aggregate')
+    await user.click(screen.getByRole('button', { name: 'common.saveChanges' }))
+    expect(mocks.api.updateDataset).toHaveBeenCalledWith(dataset.id, expect.objectContaining({
+      expectedVersion: 3, resultMode: 'aggregate',
+    }))
+  })
+
   it('read-only mode disables sources, columns, measures, grants and imports while allowing expanded inspection', async () => {
     const user = userEvent.setup()
     mocks.api.dataset.mockResolvedValue({ dataset: { ...dataset, restricted: true } })

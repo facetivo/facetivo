@@ -238,10 +238,9 @@ func exprSQL(e domain.Expr, decl *domain.Dataset, written dialect.Dialect) (stri
 	case domain.ExprColumn:
 		column, ok := columnOf(decl, e.Name)
 		if !ok {
-			// A measure is a fold somebody wrote down under a name: `impressions` is `sum(impressions)`
-			// and a panel that names it means that expression, not a column that never existed.
+			// Preserve the reference so the compiler can bind the administrator-approved Measure.
 			if measure, ok := measureOf(decl, e.Name); ok {
-				return measure.Expression, nil
+				return written.Quote(measure.Name), nil
 			}
 			return "", fmt.Errorf("%q is not a column or a measure of %s", e.Name, decl.Slug)
 		}
@@ -264,6 +263,10 @@ func exprSQL(e domain.Expr, decl *domain.Dataset, written dialect.Dialect) (stri
 		}
 		return "date_trunc('" + e.Grain + "', " + moment + ")", nil
 	case domain.ExprCall:
+		fn := strings.ToLower(strings.TrimSpace(e.Fn))
+		if !dialect.PlainName(fn) {
+			return "", fmt.Errorf("invalid platform function name")
+		}
 		args := make([]string, 0, len(e.Args))
 		for _, one := range e.Args {
 			inner, err := exprSQL(one, decl, written)
@@ -272,10 +275,16 @@ func exprSQL(e domain.Expr, decl *domain.Dataset, written dialect.Dialect) (stri
 			}
 			args = append(args, inner)
 		}
-		if translated, ok := written.Call(e.Fn, args, nil); ok {
-			return translated, nil
+		if e.Distinct {
+			if fn != "count" || len(args) != 1 {
+				return "", fmt.Errorf("COUNT(DISTINCT ...) requires one argument")
+			}
+			return "COUNT(DISTINCT " + args[0] + ")", nil
 		}
-		return strings.ToUpper(e.Fn) + "(" + strings.Join(args, ", ") + ")", nil
+		if fn == "count" && len(args) == 0 {
+			return "COUNT(*)", nil
+		}
+		return strings.ToUpper(fn) + "(" + strings.Join(args, ", ") + ")", nil
 	case domain.ExprLiteral:
 		constant, ok := written.Literal(e.Type, e.Value)
 		if !ok {

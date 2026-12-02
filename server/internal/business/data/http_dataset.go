@@ -162,6 +162,17 @@ func (h *Handler) DatasetShape(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, result)
 }
 
+func (h *Handler) DatasetColumnValues(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	result, err := h.datasets.columnValues(r.Context(), httpx.Actor(r.Context()), r.PathValue("slug"),
+		strings.TrimSpace(query.Get("group")), strings.TrimSpace(query.Get("domainId")), query.Get("field"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, result)
+}
+
 // DatasetReference is what a dataset points at: for a table, its own definition; for a statement, the
 // tables it reads. Read-only, and it grants nothing: it answers why one statement over the same table
 // reads less than another.

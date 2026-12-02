@@ -892,6 +892,7 @@ export interface CreateConversationPayload {
 
 /** A dataset is what a table means: typed columns, and the measures computed from them. */
 export type DatasetKind = 'physical' | 'virtual' | 'table'
+export type DatasetResultMode = 'detail' | 'aggregate'
 
 export type DataType =
   | 'text' | 'number' | 'boolean' | 'date' | 'time' | 'datetime' | 'instant'
@@ -1085,6 +1086,7 @@ export interface DatasetCatalogPage<T> extends Omit<Paginated<T>, 'items'> {
 }
 
 export interface Dataset {
+  resultMode?: DatasetResultMode
   domainId?: string
   domainName?: string
   id: string
@@ -1184,6 +1186,7 @@ export interface DatasetAnswer extends DatasetPreview {
 }
 
 export interface DatasetPayload {
+  resultMode?: DatasetResultMode
   domainId?: string
   slug: string
   name: string
@@ -1245,6 +1248,7 @@ export interface DatasetDefinition {
  * name each carries. It is what a panel's field list reads before it knows what to offer.
  */
 export interface DatasetShape {
+  resultMode?: DatasetResultMode
   slug: string
   name: string
   domainId?: string

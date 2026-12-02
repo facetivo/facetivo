@@ -10,6 +10,13 @@ import (
 // stands in for one.
 type DatasetKind string
 
+type DatasetResultMode string
+
+const (
+	DatasetResultDetail    DatasetResultMode = "detail"
+	DatasetResultAggregate DatasetResultMode = "aggregate"
+)
+
 const (
 	DatasetPhysical DatasetKind = "physical"
 	DatasetVirtual  DatasetKind = "virtual"
@@ -34,12 +41,13 @@ type DatasetDomain struct {
 // columns is a time, which may be grouped by, which may be summed, what the numbers are called.
 // The connection it belongs to is where the rows are.
 type Dataset struct {
-	ID           string `json:"id"`
-	Slug         string `json:"slug"`
-	Name         string `json:"name"`
-	DataSourceID string `json:"dataSourceId"`
-	DomainID     string `json:"domainId,omitempty"`
-	DomainName   string `json:"domainName,omitempty"`
+	ID           string            `json:"id"`
+	Slug         string            `json:"slug"`
+	Name         string            `json:"name"`
+	DataSourceID string            `json:"dataSourceId"`
+	DomainID     string            `json:"domainId,omitempty"`
+	DomainName   string            `json:"domainName,omitempty"`
+	ResultMode   DatasetResultMode `json:"resultMode"`
 	// CreatedBy is who made it, which is worth knowing and never decides access on its own.
 	CreatedBy string `json:"createdBy,omitempty"`
 	// GrantedToMe and GrantedToGroup say how this dataset reached the reader — granted to them as
