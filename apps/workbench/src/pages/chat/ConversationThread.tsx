@@ -30,7 +30,7 @@ const PartContext = createContext<RenderContext | null>(null)
 function TextPart({ text, status }: TextMessagePartProps) {
   const context = useContext(PartContext)!
   // assistant-ui only quotes a message that marks a selectable region; the answer body is it.
-  return <div className="wb-bubble" data-sending={context.entry.optimistic || undefined}
+  return <div className="wb-bubble"
     data-aui-quote-selectable={context.entry.role === 'user' ? undefined : 'true'}>
     {context.entry.role === 'user' ? text : <>
       <Markdown text={text} streaming={status.type === 'running' && !context.paused} />
@@ -118,12 +118,11 @@ function GroupMessage() {
             {entry.role === 'user' && inlineTags(entry.source?.content ?? '').some((one) => one.tag === PICTURE_TAG)
               // The bubble is not the parts' business: a message drawn by hand still sits in one, or a
               // question with a picture in it stops looking like a question.
-              ? <div className="wb-bubble" data-sending={entry.optimistic || undefined}>
+              ? <div className="wb-bubble">
                   <InlineMessage content={entry.source!.content} />
                 </div>
               : <MessagePrimitive.Parts components={context.components} unstable_showEmptyOnNonTextEnd={false} />}
           </div>
-          {entry.role === 'user' && entry.optimistic ? <span className="wb-chat-message-state" role="status">{t('workbench.submitting')}</span> : null}
           {entry.source?.status === 'partial' && !entry.actionable && kind === 'answer'
             ? <span className="wb-chat-message-state" role="status">{t('workbench.stopped')}</span> : null}
           {entry.actionable && entry.source ? <MessageActions
@@ -132,7 +131,7 @@ function GroupMessage() {
             onShare={context.onShare ? (anchor) => context.onShare!(entry.source!.id, anchor) : undefined}
             onQuote={context.onQuote ? () => context.onQuote!(entry.source!) : undefined}
           /> : null}
-          {entry.role === 'user' && entry.source && !entry.optimistic ? <ActionBarPrimitive.Root className="wb-msg-actions wb-user-actions" autohide="never">
+          {entry.role === 'user' && entry.source ? <ActionBarPrimitive.Root className="wb-msg-actions wb-user-actions" autohide="never" data-pending={entry.optimistic || undefined}>
             <ActionBarPrimitive.Copy className="wb-msg-action" copiedDuration={1400} aria-label={t('workbench.copyInput')} title={t('workbench.copyInput')}><CopyIcon size={14} /></ActionBarPrimitive.Copy>
             <ThreadPrimitive.Suggestion prompt={entry.source.content} send={false} clearComposer className="wb-reuse-input" onClick={context.onReuse}>{t('workbench.reuseInput')}</ThreadPrimitive.Suggestion>
           </ActionBarPrimitive.Root> : null}
@@ -184,7 +183,7 @@ export function ConversationThread({ messages, tools, pendingCallId, paused = fa
       const unit = turnId ? (entry.role === 'user' ? `q:${turnId}` : `a:${turnId}`) : null
       const last = runs[runs.length - 1]
       if (last && unit !== null && last.unit === unit) last.ids.push(entry.id)
-      else runs.push({ key: `${unit ?? 'plain'}:${entry.id}`, unit, ids: [entry.id] })
+      else runs.push({ key: entry.id, unit, ids: [entry.id] })
     }
     return runs.map((group) => {
       const segments: { key: string; evidence: boolean; ids: string[] }[] = []

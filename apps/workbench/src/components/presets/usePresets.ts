@@ -7,6 +7,8 @@ import type { Preset } from '@console/types'
 const INSTALL = /^\/([a-z0-9][a-z0-9._-]{0,59})$/
 const DROP = /^\/-([a-z0-9][a-z0-9._-]{0,59})$/
 
+export const isPresetCommand = (text: string) => INSTALL.test(text) || DROP.test(text)
+
 // Page size for command suggestions; exact command resolution uses the current home's by-key endpoint.
 const PRESET_LOOKUP = 100
 

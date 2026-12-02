@@ -1,3 +1,8 @@
+export function queryCellText(value: unknown): string {
+  if (value == null) return ''
+  return typeof value === 'object' ? JSON.stringify(value) : String(value)
+}
+
 /**
  * A table as a file the reader can keep.
  *
@@ -7,8 +12,7 @@
  */
 export function downloadCsv(name: string, columns: string[], rows: unknown[][]): void {
   const cell = (value: unknown): string => {
-    if (value === null || value === undefined) return ''
-    const text = String(value)
+    const text = queryCellText(value)
     return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
   }
   const lines = [columns.map(cell).join(','), ...rows.map((row) => columns.map((_, index) => cell(row[index])).join(','))]

@@ -2141,14 +2141,12 @@ body {
   background: none;
 }
 
-/* Sent, not yet acknowledged: the bubble is there so the reader knows their message landed,
-   and dimmed so it does not claim the server has it. */
-.wb-bubble[data-sending] {
-  opacity: 0.65;
-}
-
 .wb-user-actions {
   align-self: flex-end;
+}
+
+.wb-user-actions[data-pending] {
+  visibility: hidden;
 }
 
 .wb-reuse-input {
@@ -3490,6 +3488,8 @@ body {
 /* Indented to the name rather than to the chevron: the panel is that call's payload, and a block
    whose left edge lands between two columns reads as belonging to neither. */
 .wb-call-panel {
+  min-width: 0;
+  overflow-wrap: anywhere;
   margin: 0.25rem 0 0.5rem 2.25rem;
   padding: 0.625rem 0.75rem;
   border: 1px solid rgb(var(--border-light));
@@ -4466,7 +4466,7 @@ body {
 }
 
 .wb-aui-message[data-kind='answer'][data-state='running'] .wb-stream-marker,
-.wb-stream-status:is([data-state='running'], [data-state='queued']) .wb-stream-marker {
+.wb-stream-status .wb-stream-marker {
   display: inline-flex;
 }
 
@@ -4513,7 +4513,7 @@ body {
   overflow-wrap: anywhere;
 }
 
-.wb-stream-status:is([data-state='running'], [data-state='queued']) {
+.wb-stream-status[data-state] {
   display: flex;
 }
 
@@ -8798,10 +8798,6 @@ body {
   color: rgb(var(--text-primary));
 }
 
-.tool-grid {
-  max-height: 18rem;
-}
-
 .tool-modal-sql {
   max-height: 50vh;
   margin: 0;
@@ -9561,6 +9557,7 @@ body {
 
 .tool-grid {
   width: 100%;
+  table-layout: auto;
   border-collapse: collapse;
   font-size: 0.8125rem;
 }
@@ -9575,18 +9572,58 @@ body {
   white-space: nowrap;
 }
 
-.tool-grid td {
-  padding: 0.3rem 0.6rem 0.3rem 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--cui-color-stroke-default) 60%, transparent);
-  vertical-align: baseline;
-  max-width: 18rem;
+.tool-grid-scroll {
+  min-width: 0;
+  max-width: 100%;
+  max-height: 18rem;
+  overflow: auto;
 }
 
+.tool-grid th > span,
 .tool-grid td > span {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.tool-grid th > span {
+  max-width: 16rem;
+}
+
+.tool-query-grid th,
+.tool-query-grid td {
+  padding: 0.375rem 0.625rem;
+}
+
+.tool-query-grid thead th {
+  position: sticky;
+  top: 0;
+  background: rgb(var(--surface-primary));
+}
+
+.tool-query-grid .sql-grid-index {
+  width: 1%;
+  text-align: right;
+  color: rgb(var(--text-tertiary));
+}
+
+.tool-query-grid .sql-grid-null,
+.tool-query-empty {
+  color: rgb(var(--text-tertiary));
+}
+
+.tool-query-empty {
+  margin: 0;
+  padding: 0.625rem;
+  font-size: var(--font-size-xs);
+}
+
+.tool-grid td {
+  padding: 0.3rem 0.6rem 0.3rem 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--cui-color-stroke-default) 60%, transparent);
+  vertical-align: baseline;
+  max-width: 18rem;
 }
 
 .tool-grid td[data-number] {
@@ -9602,8 +9639,61 @@ body {
 /* Two accounts of one step, each with the word for what it is. */
 .tool-section {
   display: flex;
+  min-width: 0;
   flex-direction: column;
   gap: 0.3rem;
+}
+
+.tool-dataset {
+  display: grid;
+  min-width: 0;
+  gap: 0.5rem;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.tool-dataset-description {
+  margin: 0.25rem 0;
+  color: rgb(var(--text-secondary));
+}
+
+.tool-dataset-section {
+  min-width: 0;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid rgb(var(--border-light));
+  border-radius: var(--theme-control-radius);
+}
+
+.tool-dataset summary {
+  cursor: pointer;
+}
+
+.tool-dataset-fields {
+  min-width: 0;
+  margin: 0.25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tool-dataset-fields .tool-dataset-fields {
+  padding-inline-start: 0.625rem;
+}
+
+.tool-dataset-fields > li {
+  padding-block: 0.25rem;
+  border-top: 1px solid rgb(var(--border-light) / 0.6);
+}
+
+.tool-dataset-field {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.5rem;
+}
+
+.tool-dataset-field > span {
+  color: rgb(var(--text-tertiary));
 }
 
 .tool-section::before {

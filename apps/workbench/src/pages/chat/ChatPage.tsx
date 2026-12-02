@@ -16,7 +16,7 @@ import { ShareBar } from './ShareBar'
 import { ShareDialog } from './ShareDialog'
 import { useToast } from '@console/state/toast'
 import type { Conversation, PendingQuestion, ReasoningEffort } from '@console/types'
-import { usePresets } from '../../components/presets/usePresets'
+import { isPresetCommand, usePresets } from '../../components/presets/usePresets'
 import { shrinkPicture } from '@console/lib/images'
 import { inlineTags, PICTURE_TAG } from '@console/lib/inlineTags'
 import ScratchpadDialog from '../../components/ScratchpadDialog'
@@ -228,7 +228,9 @@ function ConversationPage({ scope, activeId, store, state }: {
     const target = getConversationStore(scope, id)
     target.dispatch({ type: 'requestError', error: null })
     target.dispatch({ type: 'submission', submission })
-    target.dispatch({ type: 'optimistic', message: makeOptimistic(id, submission.clientMessageId, submission.content) })
+    if (target.getState().optimistic?.id !== submission.clientMessageId) {
+      target.dispatch({ type: 'optimistic', message: makeOptimistic(id, submission.clientMessageId, submission.content) })
+    }
     try {
       const result = await api.submitConversationTurn(id, {
         clientMessageId: submission.clientMessageId, content: submission.content,
@@ -321,7 +323,7 @@ function ConversationPage({ scope, activeId, store, state }: {
     press('chat.send')
     setDraft('')
     try {
-      if (await stageCommand(text)) return
+      if (isPresetCommand(text) && await stageCommand(text)) return
       if (!activeId && !current && !pickedAgent) throw new Error(t('workbench.noModels'))
       const clientMessageId = newID()
       store.dispatch({ type: 'optimistic', message: makeOptimistic(id ?? '', clientMessageId, text) })
@@ -439,8 +441,10 @@ function ConversationPage({ scope, activeId, store, state }: {
     } finally { feedbackRequests.current.delete(messageId) }
   }
 
-  const optimistic = state.optimistic
-  const projected = useMemo(() => projectConversation({ snapshot, optimistic }), [snapshot, optimistic])
+  const { optimistic, userMessageKeys } = state
+  const projected = useMemo(() => projectConversation({ snapshot, optimistic, userMessageKeys }), [snapshot, optimistic, userMessageKeys])
+  const sending = state.busy && Boolean(optimistic)
+  const showThread = Boolean(activeId || projected.length)
   const starters = localizedList(active?.starters ?? pickedAgent?.starters,
     active?.agentDefaultLocale ?? pickedAgent?.defaultLocale ?? 'en', locale)
   const suggestions = projected.length ? [] : starters.map((prompt) => ({ prompt }))
@@ -613,16 +617,15 @@ function ConversationPage({ scope, activeId, store, state }: {
         {state.requestError && !pending ? <div className="wb-turn-error" role="alert">{errorText(state.requestError)}
           <button type="button" onClick={() => store.dispatch({ type: 'requestError', error: null })}>{t('common.close')}</button>
         </div> : null}
-        {state.busy && !inFlight ? <p className="wb-hint aui-empty-turn" role="status">{t('workbench.submitting')}</p> : null}
         {state.submission && !state.busy ? <div className="wb-turn-error aui-submit-retry" role="alert">{t('workbench.submissionUnconfirmed')}
           <button type="button" disabled={state.busy} onClick={() => void retrySubmission()}>{t('workbench.retrySubmission')}</button>
         </div> : null}
         <div style={{ position: 'relative', display: 'flex', flex: 1, minHeight: 0 }}>
         <ThreadPrimitive.Viewport className="wb-scroll wb-aui-viewport aui-viewport" autoScroll turnAnchor="bottom" scrollToBottomOnRunStart={false}>
-          <div className={activeId ? 'wb-thread' : 'wb-landing'}>
+          <div className={showThread ? 'wb-thread' : 'wb-landing'}>
             {activeId && !snapshot ? <div className="wb-blank">{state.error ? <div role="alert">{errorText(state.error)}
               <button type="button" onClick={store.reconnect}>{t('workbench.loadRetry')}</button></div> : <Spinner />}</div> : <>
-              {!activeId ? <><h1 className="wb-landing-title">{t('workbench.new')}</h1><div className="wb-composer-band wb-chat-home-composer">{composer}</div></> : null}
+              {!showThread ? <><h1 className="wb-landing-title">{t('workbench.new')}</h1><div className="wb-composer-band wb-chat-home-composer">{composer}</div></> : null}
               {projected.length ? <ConversationChartScope.Provider value={active?.id}>
                 <ConversationThread messages={projected} tools={snapshot?.tools ?? []} pendingCallId={pending?.id} paused={state.connection !== 'connected'}
                 onShare={(messageId) => {
@@ -651,14 +654,14 @@ function ConversationPage({ scope, activeId, store, state }: {
                 <ThreadPrimitive.Suggestions>{() => <SuggestionPrimitive.Trigger send={false} clearComposer className="wb-starter"
                   onClick={() => composerRef.current?.focus()}><SuggestionPrimitive.Title /></SuggestionPrimitive.Trigger>}</ThreadPrimitive.Suggestions>
               </div> : null}
-              {running ? <div className="wb-stream-status" data-state={turn?.status} role="status" aria-live="polite">
+              {sending || running ? <div className="wb-stream-status" data-state={running ? turn?.status : 'submitting'} role="status" aria-live="polite">
                 <span className="wb-stream-marker" aria-hidden="true"><span /><span /><span /></span>
-                <span>{state.connection !== 'connected' ? t('workbench.streamPaused') : turn?.status === 'queued'
+                <span>{!running ? t('workbench.submitting') : state.connection !== 'connected' ? t('workbench.streamPaused') : turn?.status === 'queued'
                   ? snapshot?.tools.some((tool) => tool.turnId === turn.id && tool.name === 'ask_user' && tool.status === 'ok')
                     ? t('workbench.questionResume') : t('workbench.waitingExecution')
                   : emptyTurn ? t('workbench.working') : t('workbench.streamGenerating')}</span>
               </div> : null}
-              {turn && ['failed', 'cancelled', 'interrupted'].includes(turn.status) ? <p className="wb-turn-state aui-turn-status" data-state={turn.status} role="status">
+              {!sending && turn && ['failed', 'cancelled', 'interrupted'].includes(turn.status) ? <p className="wb-turn-state aui-turn-status" data-state={turn.status} role="status">
                 {turn.status === 'cancelled' ? t('workbench.executionCancelled') : turn.status === 'interrupted' ? t('workbench.executionInterrupted') : turn.errorMessage || t('workbench.executionFailed')}
               </p> : null}
             </>}
@@ -687,7 +690,7 @@ function ConversationPage({ scope, activeId, store, state }: {
           onToggleAll={() => setPicked(picked.size === selectableUnits.length ? new Set() : new Set(selectableUnits))}
           onCancel={() => { setSelecting(false); setPicked(new Set()) }}
           onNext={() => setShareOpen(true)} /></div>
-          : activeId ? <div className="wb-composer-band" hidden={Boolean(pending)}>{composer}</div> : null}
+          : showThread ? <div className="wb-composer-band" hidden={Boolean(pending)}>{composer}</div> : null}
       </ThreadPrimitive.Root>
       {artifactOnly ? <section className="aui-artifact-route">
         {artifactRoute ? <ArtifactBody documentId={artifactRoute} scope={scope} homeKey={homeKey} />

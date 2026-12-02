@@ -128,8 +128,21 @@ export function runConversationTests(): number {
     store.dispatch({ type: 'snapshot', snapshot: { ...snapshot([message('u1', 'user', 1, 'Same text')]), turn: null } })
     store.dispatch({ type: 'optimistic', message: makeOptimistic('c1', 'request1', 'Same text') })
     check(projectConversation(store.getState()).length === 2, 'Different IDs were deduplicated by content')
-    store.dispatch({ type: 'ack', turn, message: message('u2', 'user', 3, 'Same text') })
+    store.dispatch({ type: 'ack', turn: { ...turn, userMessageId: 'u2' }, message: message('u2', 'user', 3, 'Same text') })
     check(store.getState().optimistic === null && store.getState().snapshot?.items.some((row) => row.id === 'u2'), 'ID acknowledgement failed')
+    check(projectConversation(store.getState()).at(-1)?.id === 'request1', 'Acknowledgement changed the user message render key')
+  })
+  test('User message keeps its render key when the turn event arrives before the message', () => {
+    const store = new ConversationStore()
+    store.dispatch({ type: 'snapshot', snapshot: { ...snapshot(), turn: null } })
+    store.dispatch({ type: 'optimistic', message: makeOptimistic('c1', 'request1', 'Message in flight') })
+    store.dispatch({ type: 'event', event: { cursor: 11, conversationId: 'c1', type: 'turn.upsert', turn } })
+    check(projectConversation(store.getState())[0]?.optimistic === true, 'The turn event removed the user message before its row arrived')
+    store.dispatch({ type: 'event', event: { cursor: 12, conversationId: 'c1', type: 'message.upsert', message: message('u1', 'user', 1, 'Message in flight') } })
+    store.dispatch({ type: 'ack', turn })
+    const projected = projectConversation(store.getState())
+    check(projected.length === 1 && projected[0].id === 'request1' && projected[0].source?.id === 'u1' && !projected[0].optimistic,
+      'The confirmed user message lost its render key or server identity')
   })
   test('Request acknowledgement cannot overwrite a newer SSE turn version', () => {
     const store = new ConversationStore()
@@ -551,8 +564,8 @@ async function runConversationApiTests(): Promise<number> {
   } finally { globalThis.fetch = previousFetch }
 }
 
-it('runs all 37 conversation state and projection contracts', () => {
-  expect(runConversationTests()).toBe(37)
+it('runs all 38 conversation state and projection contracts', () => {
+  expect(runConversationTests()).toBe(38)
 })
 
 it('runs all 18 connection and real API contracts', async () => {

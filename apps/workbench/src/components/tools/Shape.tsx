@@ -94,23 +94,25 @@ export function ShapeView({ result, fallbackLabel }: { result: Record<string, un
       <span>{shaped.label ?? fallbackLabel}</span>
       <span className="tool-shape-count">{shaped.rows.length}</span>
     </div>
-    <table className="tool-grid">
-      <thead>
-        <tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr>
-      </thead>
-      <tbody>
-        {shaped.rows.slice(0, 50).map((row, at) => (
-          <tr key={at}>
-            {columns.map((column) => {
-              const value = row[column]
-              return <td key={column} data-number={typeof value === 'number' ? true : undefined}>
-                <span title={typeof value === 'string' ? value : undefined}>{isCell(value) ? shown(value, t) : brief(value, t)}</span>
-              </td>
-            })}
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div className="tool-grid-scroll" role="region" tabIndex={0} aria-label={shaped.label ?? fallbackLabel}>
+      <table className="tool-grid">
+        <thead>
+          <tr>{columns.map((column) => <th key={column} scope="col"><span title={column}>{column}</span></th>)}</tr>
+        </thead>
+        <tbody>
+          {shaped.rows.slice(0, 50).map((row, at) => (
+            <tr key={at}>
+              {columns.map((column) => {
+                const value = row[column]
+                return <td key={column} data-number={typeof value === 'number' ? true : undefined}>
+                  <span title={typeof value === 'string' ? value : undefined}>{isCell(value) ? shown(value, t) : brief(value, t)}</span>
+                </td>
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
     {shaped.rows.length > 50 ? <span className="tool-shape-more">+{shaped.rows.length - 50}</span> : null}
   </div>
 }

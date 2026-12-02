@@ -1,9 +1,10 @@
 import { useI18n } from '@console/i18n'
 import { object, text } from './shared'
-import { QueryRequest, QueryResponse } from './QueryResult'
+import { QueryRequest, QueryResponse, queryResultPayload, queryStatement } from './QueryResult'
 import { DashboardView, DocumentListView, DocumentView } from './Documents'
 import { ContextView, NoteView, ObjectView, PresetView } from './Records'
 import { hasShape, ShapeView, shapeFields } from './Shape'
+import { DatasetDescription } from './Datasets'
 
 /**
  * How a tool's result is shown depends on what the tool is, not on what JSON it happens to return: a
@@ -16,18 +17,16 @@ export interface ToolViewProps {
   onOpenPage?: (reference: string) => void
 }
 
-function looksLikeQuery(result: Record<string, unknown>): boolean {
-  if (Array.isArray(result.columns) && Array.isArray(result.rows)) return true
-  const inner = object(result.result)
-  return Array.isArray(inner.columns) && Array.isArray(inner.rows)
-}
+const isDatasetQuery = (name?: string) => name === 'dataset_ask' || name === 'dataset_preview'
+const isDatasetDescription = (name: string | undefined, result: Record<string, unknown>) =>
+  name === 'dataset_describe' && [result.columns, result.measures, result.dataDefinitions].some(Array.isArray)
 
 /** Whether a domain view exists for this result — the caller uses it to decide what else to show. */
 export function hasToolView(name: string | undefined, result: Record<string, unknown>): boolean {
   if (Object.keys(result).length === 0) return false
   // A payload with a shape is drawn by the generic view, so its JSON is folded like any other.
   if (hasShape(result)) return true
-  if (name === 'dataset_ask' || name === 'dataset_preview' || looksLikeQuery(result)) return true
+  if (queryResultPayload(result) || isDatasetDescription(name, result)) return true
   return [
     'document_read',
     'document_create',
@@ -56,7 +55,7 @@ export function ToolRequestView({ name, request }: { name?: string; request: unk
   const { t } = useI18n()
   const input = object(typeof request === 'string' ? safe(request) : request)
 
-  if (name === 'dataset_ask' || name === 'dataset_preview') return <QueryRequest input={input} />
+  if (isDatasetQuery(name) && queryStatement(input)) return <QueryRequest input={input} />
   if (shapeFields(input)) return <ShapeView result={input} fallbackLabel={t('workbench.request')} />
 
   const target = text(input.slug) ?? text(input.key)
@@ -73,9 +72,8 @@ export function ToolRequestView({ name, request }: { name?: string; request: unk
 /** Whether a request has a view of its own; the caller uses it to decide about the raw payload. */
 export function hasRequestView(name: string | undefined, request: unknown): boolean {
   const input = object(typeof request === 'string' ? safe(request) : request)
-  // A request that is only fields — `{ name: "dataset_list" }` — is said in a line, not a payload.
-  if (name !== undefined && name !== null && shapeFields(input)) return true
-  if (name === 'dataset_ask' || name === 'dataset_preview') return Boolean(text(input.sql) ?? text(input.statement))
+  if (isDatasetQuery(name) && queryStatement(input)) return true
+  if (shapeFields(input)) return true
   if (!name?.startsWith('document_') && !name?.startsWith('preset_')) return false
   return Boolean(text(input.slug) ?? text(input.key))
 }
@@ -93,8 +91,12 @@ export function ToolResultView({ name, result, onOpenPage }: ToolViewProps) {
   if (Object.keys(result).length === 0) return null
   const open = onOpenPage
 
-  if (name === 'dataset_ask' || name === 'dataset_preview' || looksLikeQuery(result)) {
-    return <QueryResponse result={result} />
+  const answer = queryResultPayload(result)
+  if (answer) {
+    return <QueryResponse result={answer} />
+  }
+  if (isDatasetDescription(name, result)) {
+    return <DatasetDescription result={result} />
   }
 
   switch (name) {

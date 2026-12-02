@@ -79,7 +79,7 @@ function metadata(source: ChatMessage): ThreadMessageLike['metadata'] {
   }
 }
 
-export function projectConversation(state: Pick<ConversationState, 'snapshot' | 'optimistic'>): ProjectedMessage[] {
+export function projectConversation(state: Pick<ConversationState, 'snapshot' | 'optimistic' | 'userMessageKeys'>): ProjectedMessage[] {
   const snapshot = state.snapshot
   if (!snapshot) return state.optimistic ? [projectUser(state.optimistic, true)] : []
   const rows = [...snapshot.items].sort((a, b) => a.seq - b.seq)
@@ -113,7 +113,11 @@ export function projectConversation(state: Pick<ConversationState, 'snapshot' | 
       })
       continue
     }
-    if (row.role === 'user') { legacyTurn = row.id; projected.push(projectUser(row)); continue }
+    if (row.role === 'user') {
+      legacyTurn = row.id
+      projected.push(projectUser(row, false, state.userMessageKeys?.[row.id]))
+      continue
+    }
     const parts: Part[] = []
     let projectedId = row.id
     let tool: ConversationTool | undefined
@@ -167,9 +171,9 @@ export function projectConversation(state: Pick<ConversationState, 'snapshot' | 
   return projected
 }
 
-function projectUser(source: ChatMessage, optimistic = false): ProjectedMessage {
+function projectUser(source: ChatMessage, optimistic = false, id = source.id): ProjectedMessage {
   return {
-    id: source.id, role: 'user', content: [{ type: 'text', id: `${source.id}:text`, text: source.content }],
+    id, role: 'user', content: [{ type: 'text', id: `${id}:text`, text: source.content }],
     createdAt: new Date(source.createdAt), source, actionable: false, optimistic,
     metadata: { ...metadata(source), isOptimistic: optimistic },
   }

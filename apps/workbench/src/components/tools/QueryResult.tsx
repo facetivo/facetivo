@@ -2,9 +2,18 @@ import { useState } from 'react'
 import { useI18n } from '@console/i18n'
 import { DownloadIcon } from '@console/components/icons'
 import { Modal } from '@console/components/ui'
-import { downloadCsv } from './csv'
+import { downloadCsv, queryCellText } from './csv'
 import Markdown from '../Markdown'
 import { flag, list, object, text } from './shared'
+
+export function queryStatement(input: Record<string, unknown>): string | undefined {
+  return text(input.sql) ?? text(input.statement) ?? text(input.question)
+}
+
+export function queryResultPayload(result: Record<string, unknown>): Record<string, unknown> | undefined {
+  return [result, object(result.result)].find((answer) =>
+    Array.isArray(answer.columns) && (Array.isArray(answer.rows) || answer.rows === null))
+}
 
 /**
  * The statement a query was asked with.
@@ -13,7 +22,7 @@ import { flag, list, object, text } from './shared'
  * into the answer's card made two facts share one frame, and a frame inside a frame.
  */
 export function QueryRequest({ input }: { input: Record<string, unknown> }) {
-  const sql = text(input.sql) ?? text(input.statement) ?? text(input.question)
+  const sql = queryStatement(input)
   if (!sql) return null
 
   // The same fence the rest of the conversation reads: one highlighter, one set of colours, and the
@@ -29,10 +38,8 @@ export function QueryRequest({ input }: { input: Record<string, unknown> }) {
  * What the query returned: a table, qualified by the two things that matter — how long it took, and
  * whether the reader stopped at its cap.
  */
-export function QueryResponse({ result }: { result: Record<string, unknown> }) {
+export function QueryResponse({ result: answer }: { result: Record<string, unknown> }) {
   const { t } = useI18n()
-  const body = object(result.result) // dataset_ask wraps its answer; a plain QueryResult does not
-  const answer = 'columns' in result ? result : body
   const columns = list(answer.columns).filter((one): one is string => typeof one === 'string')
   const rows = list(answer.rows).map((row) => (Array.isArray(row) ? row : []))
   const source = text(answer.source)
@@ -74,16 +81,16 @@ export function QueryResponse({ result }: { result: Record<string, unknown> }) {
           </button>
         ) : null}
       </div>
-      <div className="sql-grid-scroll tool-grid">
-        <table className="sql-grid">
+      <div className="tool-grid-scroll tool-query-scroll" role="region" tabIndex={0} aria-label={t('sql.resultTable')}>
+        <table className="tool-grid tool-query-grid">
           <thead>
             <tr>
               <th className="sql-grid-index" scope="col">
                 #
               </th>
-              {columns.map((column) => (
-                <th key={column} scope="col">
-                  {column}
+              {columns.map((column, index) => (
+                <th key={index} scope="col">
+                  <span title={column}>{column}</span>
                 </th>
               ))}
             </tr>
@@ -96,9 +103,10 @@ export function QueryResponse({ result }: { result: Record<string, unknown> }) {
                 </th>
                 {columns.map((_, cell) => {
                   const value = row[cell]
+                  const content = queryCellText(value)
                   return (
                     <td key={cell}>
-                      {value === null || value === undefined ? <span className="sql-grid-null">∅</span> : String(value)}
+                      {value == null ? <span className="sql-grid-null">∅</span> : <span title={content}>{content}</span>}
                     </td>
                   )
                 })}
@@ -107,6 +115,7 @@ export function QueryResponse({ result }: { result: Record<string, unknown> }) {
           </tbody>
         </table>
       </div>
+      {rows.length === 0 ? <p className="tool-query-empty">{t('sql.zeroRows')}</p> : null}
 
       <Modal
         open={statement}

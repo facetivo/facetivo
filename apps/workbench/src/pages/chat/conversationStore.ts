@@ -24,6 +24,7 @@ export interface PendingInteraction {
 export interface ConversationState {
   snapshot: ConversationSnapshot | null
   optimistic: ChatMessage | null
+  userMessageKeys?: Readonly<Record<string, string>>
   connection: ConnectionStatus
   error: Error | null
   requestError: Error | null
@@ -108,11 +109,15 @@ function questionOf(tool: ConversationTool): PendingQuestion | null {
   } catch { return null }
 }
 
-function reconcile(state: ConversationState, snapshot: ConversationSnapshot): ConversationState {
-  const confirmed = state.optimistic && (
-    snapshot.items.some((message) => message.id === state.optimistic!.id) ||
-    snapshot.turn?.clientMessageId === state.optimistic.id
-  )
+function reconcile(state: ConversationState, snapshot: ConversationSnapshot, incomingTurn = snapshot.turn): ConversationState {
+  const optimistic = state.optimistic
+  const serverMessageId = optimistic && incomingTurn?.clientMessageId === optimistic.id ? incomingTurn.userMessageId : undefined
+  const userMessageKeys = serverMessageId && optimistic && serverMessageId !== optimistic.id &&
+    state.userMessageKeys?.[serverMessageId] !== optimistic.id
+    ? { ...state.userMessageKeys, [serverMessageId]: optimistic.id }
+    : state.userMessageKeys
+  const confirmed = optimistic && snapshot.items.some((message) =>
+    message.id === optimistic.id || userMessageKeys?.[message.id] === optimistic.id)
   const confirmedSubmission = snapshot.turn?.clientMessageId === state.submission?.clientMessageId ||
     Boolean(state.submission && snapshot.items.some((message) => message.id === state.submission!.clientMessageId))
   const interactionTool = snapshot.tools.find((tool) => tool.id === state.interaction?.callId)
@@ -123,7 +128,7 @@ function reconcile(state: ConversationState, snapshot: ConversationSnapshot): Co
     (snapshot.turn && (snapshot.turn.id !== state.interaction.turnId ||
       (snapshot.turn.status !== 'waiting' && snapshot.pending?.id !== state.interaction.callId))))
   return {
-    ...state, snapshot,
+    ...state, snapshot, userMessageKeys,
     optimistic: confirmed ? null : state.optimistic,
     submission: confirmedSubmission ? null : state.submission,
     interaction: resolvedInteraction ? null : state.interaction,
@@ -152,17 +157,15 @@ export function conversationReducer(state: ConversationState, action: Action): C
       if (state.snapshot && action.turn.conversationId !== state.snapshot.conversation.id) return state
       const confirmed = state.submission?.clientMessageId === action.turn.clientMessageId
       if (!state.snapshot) return { ...state,
-        optimistic: state.optimistic?.id === action.turn.clientMessageId ? null : state.optimistic,
         submission: confirmed ? null : state.submission,
       }
       const items = action.message ? upsert(state.snapshot.items, action.message) : state.snapshot.items
       const latest = latestTurn(state.snapshot.turn, action.turn, items)
-      return reconcile({ ...state, submission: confirmed ? null : state.submission,
-        optimistic: state.optimistic?.id === action.turn.clientMessageId ? null : state.optimistic }, {
+      return reconcile({ ...state, submission: confirmed ? null : state.submission }, {
         ...state.snapshot, turn: latest,
         items,
         pending: latest.status === 'waiting' ? state.snapshot.pending : null,
-      })
+      }, action.turn)
     }
     case 'event': {
       const snapshot = state.snapshot
@@ -201,7 +204,7 @@ export function conversationReducer(state: ConversationState, action: Action): C
         case 'context.upsert': next.context = event.context; break
         default: throw new Error('conversation_event_type_unsupported')
       }
-      return reconcile(state, next)
+      return reconcile(state, next, event.type === 'turn.upsert' ? event.turn : next.turn)
     }
   }
 }
