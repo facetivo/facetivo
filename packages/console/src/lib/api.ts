@@ -621,10 +621,11 @@ export const adminApi = {
     schema?: string
     table?: string
     statement?: string
-  }) =>
+  }, signal?: AbortSignal) =>
     adminRequest<{ columns: DatasetColumn[] }>('/datasets/suggest', {
       method: 'POST',
       body: JSON.stringify(payload),
+      signal,
     }),
 
   // Runs the dataset before it is saved: the table, or the query as a subquery. Reading the columns
@@ -700,15 +701,14 @@ export const adminApi = {
     offset?: number
   }) => adminRequest<{ items: QueryRecord[]; total: number }>(`/audit/queries${toQuery(params)}`),
 
-  // What a dataset form offers instead of asking somebody to type a table name: the schemas this
-  // connection has, and the tables inside them.
-  dataSourceTables: (slug: string, schema?: string) =>
+  dataSourceCatalogs: (slug: string) =>
+    adminRequest<{ items: string[] }>(`/datasources/${encodeURIComponent(slug)}/catalogs`),
+  dataSourceTables: (slug: string, scope?: { catalog?: string; schema?: string }) =>
     adminRequest<{ items: DataSourceTable[] }>(
-      `/datasources/${encodeURIComponent(slug)}/tables${schema ? `?schema=${encodeURIComponent(schema)}` : ''}`,
+      `/datasources/${encodeURIComponent(slug)}/tables${toQuery(scope)}`,
     ),
-  // The first question the form asks: which databases this connection can read.
-  dataSourceSchemas: (slug: string) =>
-    adminRequest<{ items: DataSourceTable[] }>(`/datasources/${encodeURIComponent(slug)}/schemas`),
+  dataSourceSchemas: (slug: string, catalog?: string) =>
+    adminRequest<{ items: DataSourceTable[] }>(`/datasources/${encodeURIComponent(slug)}/schemas${toQuery({ catalog })}`),
 
   datasetGrants: (id: string) => adminRequest<{ grants: DatasourceGrant[] }>(`/datasets/${id}/grants`),
   setDatasetGrants: (id: string, grants: DatasourceGrant[]) =>

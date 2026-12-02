@@ -2,6 +2,7 @@ package datasource
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -42,6 +43,37 @@ func (n Namespace) Session(engine Engine) []string {
 		statements = append(statements, "USE "+ident(n.Database))
 	}
 	return statements
+}
+
+func CatalogsStatement(engine Engine) (string, error) {
+	if !SupportsCatalog(engine) {
+		return "", fmt.Errorf("%s does not support catalogs", engine)
+	}
+	return "SHOW CATALOGS", nil
+}
+
+// ReadCatalogNames handles StarRocks' Catalog and Doris' CatalogName by column name.
+func ReadCatalogNames(columns []string, rows [][]any) ([]string, error) {
+	index := slices.IndexFunc(columns, func(column string) bool {
+		switch strings.ToLower(column) {
+		case "catalog", "catalogname":
+			return true
+		}
+		return false
+	})
+	if index == -1 {
+		return nil, fmt.Errorf("SHOW CATALOGS did not return a catalog name column")
+	}
+	names := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if index < len(row) {
+			if name := textOf(row[index]); name != "" {
+				names = append(names, name)
+			}
+		}
+	}
+	slices.Sort(names)
+	return names, nil
 }
 
 // Databases lists the databases of the catalog. It is the question a form asks when the connection
@@ -117,6 +149,9 @@ func (n Namespace) Tables(engine Engine) (string, error) {
 		// The catalog's own information_schema only exists from StarRocks 3.2; SHOW TABLES answers on
 		// every version that has external catalogs at all.
 		return "SHOW TABLES FROM " + ident(n.Catalog) + "." + ident(n.Database), nil
+	}
+	if engine == PostgreSQL {
+		return postgresTables(n.Database), nil
 	}
 	return SchemaStatement(engine, n.Database, "")
 }

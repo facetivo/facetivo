@@ -72,6 +72,13 @@ function withTimeKind<T extends DatasetColumn & { derived?: boolean }>(column: T
   return { ...node, format: timeFormat(node, node.dataType === 'number' ? 'epoch' : 'layout') }
 }
 
+function mergeDiscoveredColumns(current: (DatasetColumn & { derived?: boolean })[], discovered: DatasetColumn[], rebindTable = false) {
+  const names = new Set(discovered.map((column) => column.name))
+  const matching = rebindTable ? current.filter((column) => column.derived || column.expression || names.has(column.name)) : current
+  return mergeColumns(matching, discovered, 'merge', 'discovery').columns
+    .map((column) => withTimeKind({ ...column, derived: column.derived ?? Boolean(column.expression) }))
+}
+
 function columnForSave({ derived, ...column }: DatasetColumn & { derived?: boolean }): DatasetColumn {
   return {
     ...column,
@@ -118,6 +125,8 @@ export function DatasetEditor({
   const { push } = useToast()
   const queryClient = useQueryClient()
   const [tab, setTab] = useState<Tab>('source')
+  const identity = dataset?.id ?? 'new'
+  const [editorIdentity, setEditorIdentity] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
   const [sourceId, setDataSourceId] = useState('')
@@ -131,6 +140,7 @@ export function DatasetEditor({
   const [catalog, setCatalog] = useState('')
   const [table, setTable] = useState('')
   const [statement, setStatement] = useState('')
+  const [editingStatement, setEditingStatement] = useState(false)
   const [description, setDescription] = useState('')
   // The language the columns' display names are written in. It is what a reader whose own language
   // has no name for a column falls back to, so it is a language and not a switch.
@@ -158,38 +168,39 @@ export function DatasetEditor({
   const [grants, setGrants] = useState<DatasourceGrant[]>([])
   const [grantsTouched, setGrantsTouched] = useState(false)
 
-  // The catalogue comes from the connection rather than from memory: a schema nobody can spell is a
-  // schema that gets typed wrong. A failed read leaves both fields as text instead of emptying them.
   const origin = sources.find((source) => source.id === dataSourceId)
   const supportsCatalog = origin?.engine === 'starrocks' || origin?.engine === 'doris'
   const catalogOverride = supportsCatalog && kind === 'physical' ? catalog.trim() : ''
-  // Two questions in the order the form asks them: which schemas this connection has, then the
-  // tables inside the one that was picked. Asking for both at once means reading every table of
-  // every database to draw one dropdown.
+  const hasDefaultSchema = !catalogOverride && origin?.engine !== 'postgresql' && Boolean(origin?.database)
+  const hasTableSchema = Boolean(schema) || hasDefaultSchema
+  const browseSource = open && editorIdentity === identity && kind === 'physical' && canReadSource && Boolean(origin?.slug)
+  const catalogQuery = useQuery({
+    queryKey: ['datasource-catalogs', origin?.slug],
+    queryFn: () => api.dataSourceCatalogs(origin!.slug),
+    enabled: browseSource && supportsCatalog,
+    staleTime: 60_000,
+    retry: false,
+  })
+  const catalogNames = catalogQuery.data?.items ?? []
   const schemaQuery = useQuery({
-    queryKey: ['datasource-schemas', origin?.slug ?? ''],
-    queryFn: () => api.dataSourceSchemas(origin!.slug),
-    enabled: open && canReadSource && !catalogOverride && Boolean(origin?.slug),
+    queryKey: ['datasource-schemas', origin?.slug, catalogOverride],
+    queryFn: () => api.dataSourceSchemas(origin!.slug, catalogOverride || undefined),
+    enabled: browseSource,
     staleTime: 60_000,
     retry: false,
   })
   const schemas = useMemo(
-    () => canReadSource && !catalogOverride ? (schemaQuery.data?.items ?? []).map((entry) => entry.name).filter(Boolean).sort() : [],
-    [canReadSource, catalogOverride, schemaQuery.data],
+    () => canReadSource ? (schemaQuery.data?.items ?? []).map((entry) => entry.name).filter(Boolean).sort() : [],
+    [canReadSource, schemaQuery.data],
   )
   const tableQuery = useQuery({
-    queryKey: ['datasource-tables', origin?.slug ?? '', schema],
-    queryFn: () => api.dataSourceTables(origin!.slug, schema || undefined),
-    // No schema picked is the connection's own database, which the server knows: asking for the
-    // tables of it is not the same question as asking for nothing.
-    enabled: open && canReadSource && !catalogOverride && Boolean(origin?.slug),
+    queryKey: ['datasource-tables', origin?.slug, catalogOverride, schema],
+    queryFn: () => api.dataSourceTables(origin!.slug, { catalog: catalogOverride || undefined, schema: schema || undefined }),
+    enabled: browseSource && hasTableSchema,
     staleTime: 60_000,
     retry: false,
   })
-  const tablesInSchema = useMemo(
-    () => canReadSource && !catalogOverride ? tableQuery.data?.items ?? [] : [],
-    [canReadSource, catalogOverride, tableQuery.data],
-  )
+  const tablesInSchema = canReadSource ? tableQuery.data?.items ?? [] : []
 
   const [fields, setFields] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
@@ -203,6 +214,7 @@ export function DatasetEditor({
   const savingRef = useRef(false)
   const sessionRef = useRef(0)
   const sourceReadRef = useRef(0)
+  const lastAutoReadRef = useRef<DatasetColumn[] | undefined>(undefined)
   const initializedRef = useRef<string | null>(null)
   const savedDatasetRef = useRef<Dataset | null>(null)
 
@@ -285,11 +297,36 @@ export function DatasetEditor({
   })
   const formDisabled = !canWrite || saving || reading || Boolean(dataset && !detailQuery.data)
   const accessDisabled = formDisabled || Boolean(dataset && restricted && !grantQuery.data)
-  const canSave = !formDisabled && !accessDisabled
+  const columnSource = kind === 'physical' && table ? {
+    dataSourceId, kind, catalog: catalogOverride || undefined, schema, table,
+  } : kind === 'virtual' && statement.trim() ? { dataSourceId, kind, statement } : null
+  const published = detailQuery.data?.dataset
+  const sourceChanged = !dataset || Boolean(published && (
+    published.kind !== kind || published.dataSourceId !== dataSourceId ||
+    (kind === 'physical' && ((published.catalog ?? '') !== catalogOverride || published.schema !== schema || published.table !== table)) ||
+    (kind === 'virtual' && published.statement.trim() !== statement.trim())
+  ))
+  const canDescribe = canReadSource && Boolean(origin && columnSource)
+  const autoDescribe = open && editorIdentity === identity && canWrite && canDescribe && sourceChanged &&
+    (kind !== 'virtual' || tab !== 'source' || !editingStatement)
+  const autoColumns = useQuery({
+    queryKey: ['dataset-source-columns', columnSource],
+    queryFn: ({ signal }) => api.suggestDatasetColumns(columnSource!, signal),
+    enabled: autoDescribe,
+    staleTime: 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+  const autoReading = autoDescribe && autoColumns.isLoading
+  const columnsError = autoDescribe && autoColumns.isError ? errorText(autoColumns.error) : ''
+  const canSave = !formDisabled && !accessDisabled && !autoReading
 
   useEffect(() => {
     sessionRef.current += 1
     sourceReadRef.current += 1
+    lastAutoReadRef.current = undefined
+    setEditorIdentity(null)
     setReading(false)
     setPreviewing(false)
     setPreviewOpen(false)
@@ -299,9 +336,9 @@ export function DatasetEditor({
 
   useEffect(() => {
     if (!open) return
-    const identity = dataset?.id ?? 'new'
     if (initializedRef.current === identity || (dataset && !detailQuery.data)) return
     initializedRef.current = identity
+    setEditorIdentity(identity)
     savedDatasetRef.current = null
     const full = detailQuery.data?.dataset ?? dataset
     setName(full?.name ?? '')
@@ -314,6 +351,7 @@ export function DatasetEditor({
     setCatalog(full?.catalog ?? '')
     setTable(full?.table ?? '')
     setStatement(full?.statement ?? '')
+    setEditingStatement(false)
     setDescription(full?.description ?? '')
     // A dataset nobody has written display names for yet is written in the language this person is
     // reading the console in, which is the language they will type a name in.
@@ -340,12 +378,19 @@ export function DatasetEditor({
     setFields({})
     setError('')
     // Initialize once per opening; background refreshes and save cache updates must not overwrite unsaved input.
-  }, [open, dataset, detailQuery.data, initialDomainId, locale, sources])
+  }, [open, identity, dataset, detailQuery.data, initialDomainId, locale, sources])
 
   useEffect(() => {
     if (!open || kind !== 'virtual' || editorLoaded) return
     void loadEditor().then(() => setEditorLoaded(true))
   }, [open, kind, editorLoaded])
+
+  useEffect(() => {
+    const discovered = autoColumns.data?.columns
+    if (!autoDescribe || !discovered || discovered === lastAutoReadRef.current) return
+    lastAutoReadRef.current = discovered
+    setColumns((current) => mergeDiscoveredColumns(current, discovered, kind === 'physical'))
+  }, [autoColumns.data, autoDescribe, kind])
 
   useEffect(() => {
     if (!open || !grantQuery.data || grantsTouched) return
@@ -435,26 +480,20 @@ export function DatasetEditor({
   }
 
   const readColumns = async () => {
-    if (!canReadSource || formDisabled || savingRef.current) return
+    if (!canDescribe || !columnSource || autoReading || formDisabled || savingRef.current) return
     const request = ++sourceReadRef.current
     setReading(true)
     setError('')
     try {
-      const result = await api.suggestDatasetColumns({
-        dataSourceId,
-        kind,
-        catalog: catalogOverride || undefined,
-        schema: kind === 'physical' ? schema : undefined,
-        table: kind === 'physical' ? table : undefined,
-        statement: kind === 'virtual' ? statement : undefined,
-      })
+      const result = autoDescribe
+        ? (await autoColumns.refetch({ throwOnError: true })).data!
+        : await api.suggestDatasetColumns(columnSource)
       if (request !== sourceReadRef.current) return
       // Reading the source says what the table has; it does not say what the dataset means, and it
       // is not a rewrite: every column keeps its place, a calculated column is untouched (the
       // source cannot describe it), a column the source no longer returns stays where it was, and
       // only genuinely new columns are appended. The bin is the only thing that removes one.
-      setColumns((current) => mergeColumns(current, result.columns, 'merge', 'discovery').columns
-        .map((column) => withTimeKind({ ...column, derived: column.derived ?? Boolean(column.expression) })))
+      setColumns((current) => mergeDiscoveredColumns(current, result.columns))
       push('info', t('datasets.readColumns'), t('datasets.readSchemaHint'))
     } catch (err) {
       if (request === sourceReadRef.current) setError(errorText(err))
@@ -588,7 +627,10 @@ export function DatasetEditor({
       <div className="dialog-stack">
           <Tabs
             value={tab}
-            onChange={setTab}
+            onChange={(next) => {
+              setEditingStatement(false)
+              setTab(next)
+            }}
             label={t('datasets.tabs')}
             items={[
               { value: 'source', label: t('datasets.tabSource') },
@@ -644,6 +686,7 @@ export function DatasetEditor({
                   const next = domains.find((one) => one.id === event.target.value)
                   if (!next) setDataSourceId(dataSourceId)
                   if (next && next.dataSourceId !== dataSourceId) {
+                    setCatalog('')
                     setSchema('')
                     setTable('')
                   }
@@ -685,6 +728,7 @@ export function DatasetEditor({
                       invalid={Boolean(fields.dataSourceId)}
                       onChange={(event) => {
                         setDataSourceId(event.target.value)
+                        setCatalog('')
                         setSchema('')
                         setTable('')
                       }}
@@ -699,93 +743,60 @@ export function DatasetEditor({
                 </Field>
               </div>
 
+              {kind === 'physical' && supportsCatalog ? (
+                <Field label={t('datasource.catalog')} htmlFor="dataset-catalog"
+                  error={fields.catalog || (catalogQuery.isError ? errorText(catalogQuery.error) : undefined)}
+                  hint={catalogQuery.isLoading ? t('datasets.catalogLoading') : undefined}>
+                  <Select id="dataset-catalog" value={catalogOverride} disabled={formDisabled || !canReadSource || !catalogQuery.data}
+                    invalid={Boolean(fields.catalog)} onChange={(event) => {
+                      setCatalog(event.target.value)
+                      setSchema('')
+                      setTable('')
+                    }}>
+                    <option value="">{origin?.catalog ? t('datasets.catalogDefaultNamed', { name: origin.catalog }) : t('datasets.catalogDefault')}</option>
+                    {catalogOverride && !catalogNames.includes(catalogOverride) ? <option value={catalogOverride}>{catalogOverride}</option> : null}
+                    {catalogNames.map((entry) => <option key={entry} value={entry}>{entry}</option>)}
+                  </Select>
+                </Field>
+              ) : null}
+
               {kind === 'physical' ? (
                 <div className="form-row">
-                  {supportsCatalog ? <Field label={t('datasource.catalog')} htmlFor="dataset-catalog"
-                    error={fields.catalog} hint={t('datasets.catalogHint')}>
-                    <Input id="dataset-catalog" value={catalog} disabled={formDisabled}
-                      placeholder={origin?.catalog || 'default_catalog'} onChange={(event) => {
-                        sourceReadRef.current++
-                        setReading(false)
-                        setCatalog(event.target.value)
-                      }} autoComplete="off" spellCheck={false} />
-                  </Field> : null}
-                  <Field label={t('datasets.schema')} htmlFor="dataset-schema" error={fields.schema}>
-                    {schemas.length ? (
-                      <Select disabled={formDisabled}
-                        id="dataset-schema"
-                        value={schema}
-                        invalid={Boolean(fields.schema)}
-                        onChange={(event) => {
-                          setSchema(event.target.value)
-                          setTable('')
-                        }}
-                      >
-                        {/* A connection with a database of its own answers the question by itself;
-                            one that spans a cluster has nothing to fall back on, so an empty answer
-                            is not on offer. */}
-                        {origin?.database ? (
-                          <option value="">{t('datasets.schemaDefault')}</option>
-                        ) : (
-                          <option value="" disabled>
-                            {t('datasets.schemaRequired')}
-                          </option>
-                        )}
-                        {schema && !schemas.includes(schema) ? (
-                          <option value={schema}>{schema}</option>
-                        ) : null}
-                        {schemas.map((entry) => (
-                          <option key={entry} value={entry}>
-                            {entry}
-                          </option>
-                        ))}
-                      </Select>
-                    ) : (
-                      <Input disabled={formDisabled}
-                        id="dataset-schema"
-                        value={schema}
-                        placeholder="public"
-                        onChange={(event) => setSchema(event.target.value)}
-                        autoComplete="off"
-                        spellCheck={false}
-                      />
-                    )}
+                  <Field label={t('datasets.schema')} htmlFor="dataset-schema"
+                    error={fields.schema || (schemaQuery.isError ? errorText(schemaQuery.error) : undefined)}
+                    hint={schemaQuery.isLoading ? t('datasets.schemasLoading') : undefined}>
+                    <Select disabled={formDisabled || !canReadSource || !schemaQuery.data}
+                      id="dataset-schema" value={schema} invalid={Boolean(fields.schema)}
+                      onChange={(event) => {
+                        setSchema(event.target.value)
+                        setTable('')
+                      }}>
+                      <option value="" disabled={!hasDefaultSchema}>
+                        {hasDefaultSchema ? t('datasets.schemaDefault', { name: origin?.database ?? '' }) : t('datasets.schemaRequired')}
+                      </option>
+                      {schema && !schemas.includes(schema) ? <option value={schema}>{schema}</option> : null}
+                      {schemas.map((entry) => <option key={entry} value={entry}>{entry}</option>)}
+                    </Select>
                   </Field>
-                  <Field label={t('datasets.table')} htmlFor="dataset-table" error={fields.table}>
-                    {tablesInSchema.length ? (
-                      <Combobox disabled={formDisabled} key={formDisabled ? 'disabled' : 'editable'}
-                        id="dataset-table"
-                        value={table}
-                        invalid={Boolean(fields.table)}
-                        placeholder={t('datasets.tableDefault')}
-                        onChange={(next) => {
-                          const picked = tablesInSchema.find((entry) => entry.name === next)
-                          if (!picked) return
-                          setSchema(picked.schema)
-                          setTable(picked.name)
-                        }}
-                        options={[
-                          ...(table && !tablesInSchema.some((entry) => entry.name === table)
-                            ? [{ value: table, label: table }]
-                            : []),
-                          ...tablesInSchema.map((entry) => ({
-                            value: entry.name,
-                            label: schema ? entry.name : `${entry.schema}.${entry.name}`,
-                            keywords: entry.schema,
-                          })),
-                        ]}
-                      />
-                    ) : (
-                      <Input disabled={formDisabled}
-                        id="dataset-table"
-                        value={table}
-                        invalid={Boolean(fields.table)}
-                        placeholder="orders"
-                        onChange={(event) => setTable(event.target.value)}
-                        autoComplete="off"
-                        spellCheck={false}
-                      />
-                    )}
+                  <Field label={t('datasets.table')} htmlFor="dataset-table"
+                    error={fields.table || (tableQuery.isError ? errorText(tableQuery.error) : undefined)}
+                    hint={tableQuery.isLoading ? t('datasets.tablesLoading') : undefined}>
+                    <Combobox disabled={formDisabled || !canReadSource || !hasTableSchema || !tableQuery.data}
+                      id="dataset-table" value={table} invalid={Boolean(fields.table)}
+                      placeholder={t('datasets.tableDefault')}
+                      onChange={(next) => {
+                        const picked = tablesInSchema.find((entry) => entry.name === next)
+                        if (!picked) return
+                        setSchema(picked.schema)
+                        setTable(picked.name)
+                      }}
+                      options={[
+                        ...(table && !tablesInSchema.some((entry) => entry.name === table) ? [{ value: table, label: table }] : []),
+                        ...tablesInSchema.filter((entry) => entry.name).map((entry) => ({
+                          value: entry.name, label: entry.name,
+                        })),
+                      ]}
+                    />
                   </Field>
                 </div>
               ) : kind === 'table' ? (
@@ -815,7 +826,13 @@ export function DatasetEditor({
                         language="sql"
                         theme={dark ? 'vs-dark' : 'light'}
                         value={statement}
-                        onChange={(value) => setStatement(value ?? '')}
+                        onChange={(value) => {
+                          setStatement(value ?? '')
+                          setEditingStatement(true)
+                        }}
+                        onMount={(editor) => {
+                          editor.onDidBlurEditorWidget(() => setEditingStatement(false))
+                        }}
                         options={{
                           readOnly: formDisabled,
                           minimap: { enabled: false },
@@ -901,6 +918,9 @@ export function DatasetEditor({
               </div>
               )}
 
+              {autoReading ? <span className="muted" role="status">{t('datasets.readingColumns')}</span> : null}
+              {columnsError && !error ? <p className="field-error" role="alert">{columnsError}</p> : null}
+
               {/* Preview runs the dataset on its connection. A local table has none, so there is
                   nothing to run it on until it is saved and read back through a question. */}
               {kind === 'table' ? null : (
@@ -909,7 +929,7 @@ export function DatasetEditor({
                     variant="primary"
                     size="sm"
                     loading={previewing}
-                    disabled={!canReadSource || saving || Boolean(dataset && !detailQuery.data)}
+                    disabled={!canDescribe || saving || Boolean(dataset && !detailQuery.data)}
                     onClick={runPreview}
                   >
                     {previewing ? t('datasets.previewing') : t('datasets.previewRun')}
@@ -953,12 +973,13 @@ export function DatasetEditor({
                   {fields.columns}
                 </p>
               ) : null}
+            {columnsError && !error ? <p className="field-error" role="alert">{columnsError}</p> : null}
             <ColumnTable
               hint={kind === 'table' ? t('datasets.columnsFromFile') : undefined}
               columns={columns}
               disabled={formDisabled}
-              reading={reading}
-              canReadSource={canReadSource}
+              reading={reading || autoReading}
+              canReadSource={canDescribe && !autoReading}
               contentLocale={contentLocale}
               defaultLocale={defaultLocale}
               onChange={updateColumn}

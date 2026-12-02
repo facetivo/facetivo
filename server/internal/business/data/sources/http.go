@@ -43,11 +43,8 @@ func (h *Handler) GetDataSource(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"dataSource": item})
 }
 
-// handleListDataSourceTables is the catalogue a dataset form offers, so schema and table are picked
-// from what the engine has rather than typed from memory.
-func (h *Handler) ListDataSourceTables(w http.ResponseWriter, r *http.Request) {
-	items, err := h.service.Tables(r.Context(), httpx.Actor(r.Context()), r.PathValue("slug"),
-		r.URL.Query().Get("schema"))
+func (h *Handler) ListDataSourceCatalogs(w http.ResponseWriter, r *http.Request) {
+	items, err := h.service.Catalogs(r.Context(), httpx.Actor(r.Context()), r.PathValue("slug"))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -55,10 +52,19 @@ func (h *Handler) ListDataSourceTables(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
-// ListDataSourceSchemas is the first half of that catalogue: the databases a connection can read.
-// The tables are a second question, asked inside the schema somebody picked.
+func (h *Handler) ListDataSourceTables(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	items, err := h.service.Tables(r.Context(), httpx.Actor(r.Context()), r.PathValue("slug"),
+		query.Get("catalog"), query.Get("schema"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
 func (h *Handler) ListDataSourceSchemas(w http.ResponseWriter, r *http.Request) {
-	items, err := h.service.Schemas(r.Context(), httpx.Actor(r.Context()), r.PathValue("slug"))
+	items, err := h.service.Schemas(r.Context(), httpx.Actor(r.Context()), r.PathValue("slug"), r.URL.Query().Get("catalog"))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

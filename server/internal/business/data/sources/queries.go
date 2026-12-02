@@ -229,26 +229,54 @@ func DecodeTableColumns(engine datasource.Engine, rows [][]any) ([]datasource.Co
 	return columns, nil
 }
 
-// Tables is the catalogue a dataset form offers: which schemas this connection has, and the tables
-// inside them. The same dialect statement as Schema with no table named, read as names rather than
-// as a result a model sees.
-func (s *SourceService) Tables(ctx context.Context, actor *domain.User,
-	slug, schema string) ([]datasource.Table, error) {
+// Catalogs lists the catalogs visible to the datasource's database account.
+func (s *SourceService) Catalogs(ctx context.Context, actor *domain.User, slug string) ([]string, error) {
 	item, db, err := s.connect(ctx, actor, slug)
 	if err != nil {
 		return nil, err
 	}
-	return s.tablesOn(ctx, actor, item, db, schema)
+	statement, err := datasource.CatalogsStatement(datasource.Engine(item.Engine))
+	if err != nil {
+		return nil, incomplete(err)
+	}
+	result, err := s.execute(ctx, actor, "", sourceSchema, item, db, statement,
+		datasource.Limits{MaxRows: shapeRows, Timeout: datasource.DefaultQueryTimeout})
+	if err != nil {
+		return nil, err
+	}
+	if result.Truncated {
+		return nil, httpx.NewError(http.StatusUnprocessableEntity, "shape_too_large",
+			"This connection has more than "+strconv.Itoa(shapeRows)+" catalogs.")
+	}
+	return datasource.ReadCatalogNames(result.Columns, result.Rows)
 }
 
-func (s *SourceService) tablesOn(ctx context.Context, actor *domain.User, item *domain.DataSource, db *sql.DB, schema string) ([]datasource.Table, error) {
-	// The schema in the request wins over the connection's own, and none at all means the
-	// connection's: a form picks a schema first, and then asks for what is inside it.
-	where := namespaceOf(item)
+// Tables lists the tables in the requested namespace.
+func (s *SourceService) Tables(ctx context.Context, actor *domain.User,
+	slug, catalog, schema string) ([]datasource.Table, error) {
+	item, db, err := s.connect(ctx, actor, slug)
+	if err != nil {
+		return nil, err
+	}
+	where, err := metadataNamespace(item, catalog)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(catalog) != "" && strings.TrimSpace(schema) == "" {
+		return nil, httpx.ValidationError(map[string]string{"schema": "Choose a database in the selected catalog."})
+	}
+	return s.tablesOn(ctx, actor, item, db, where, schema)
+}
+
+func (s *SourceService) tablesOn(ctx context.Context, actor *domain.User, item *domain.DataSource, db *sql.DB, where datasource.Namespace, schema string) ([]datasource.Table, error) {
+	engine := datasource.Engine(item.Engine)
+	if engine == datasource.PostgreSQL {
+		where.Database = ""
+	}
 	if picked := strings.TrimSpace(schema); picked != "" {
 		where.Database = picked
 	}
-	statement, err := where.Tables(datasource.Engine(item.Engine))
+	statement, err := where.Tables(engine)
 	if err != nil {
 		return nil, incomplete(err)
 	}
@@ -264,19 +292,21 @@ func (s *SourceService) tablesOn(ctx context.Context, actor *domain.User, item *
 	return where.ReadTables(result.Rows), nil
 }
 
-// Schemas is the first half of the catalogue a dataset form offers: which databases this connection
-// can read. The tables are asked for afterwards, inside one of them.
+// Schemas lists the databases in the requested catalog or the datasource's default namespace.
 func (s *SourceService) Schemas(ctx context.Context, actor *domain.User,
-	slug string) ([]datasource.Table, error) {
+	slug, catalog string) ([]datasource.Table, error) {
 	item, db, err := s.connect(ctx, actor, slug)
 	if err != nil {
 		return nil, err
 	}
-	return s.schemasOn(ctx, actor, item, db)
+	where, err := metadataNamespace(item, catalog)
+	if err != nil {
+		return nil, err
+	}
+	return s.schemasOn(ctx, actor, item, db, where)
 }
 
-func (s *SourceService) schemasOn(ctx context.Context, actor *domain.User, item *domain.DataSource, db *sql.DB) ([]datasource.Table, error) {
-	where := namespaceOf(item)
+func (s *SourceService) schemasOn(ctx context.Context, actor *domain.User, item *domain.DataSource, db *sql.DB, where datasource.Namespace) ([]datasource.Table, error) {
 	statement, err := where.Schemas(datasource.Engine(item.Engine))
 	if err != nil {
 		return nil, incomplete(err)
@@ -308,6 +338,16 @@ func (s *SourceService) StatementColumns(ctx context.Context, actor *domain.User
 // one place that knows a catalog has three parts is the namespace rather than each caller.
 func namespaceOf(item *domain.DataSource) datasource.Namespace {
 	return datasource.NewNamespace(item.Catalog, item.Database)
+}
+
+func metadataNamespace(item *domain.DataSource, catalog string) (datasource.Namespace, error) {
+	if strings.TrimSpace(catalog) == "" {
+		return namespaceOf(item), nil
+	}
+	if !datasource.SupportsCatalog(datasource.Engine(item.Engine)) {
+		return datasource.Namespace{}, httpx.ValidationError(map[string]string{"catalog": "This database does not support catalogs."})
+	}
+	return datasource.NewNamespace(catalog, ""), nil
 }
 
 // incomplete is a form that has not said where to look: the sentence names the field, and 422 says

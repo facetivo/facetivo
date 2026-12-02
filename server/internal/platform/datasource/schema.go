@@ -106,10 +106,7 @@ func SchemaStatement(engine Engine, database, table string) (string, error) {
 		// A Postgres session is already one database; the name is not a scope here, so it is not
 		// mentioned. What varies is the schema inside it.
 		if name == "" {
-			return `SELECT table_schema, table_name, table_type
-				FROM information_schema.tables
-				WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
-				ORDER BY table_schema, table_name`, nil
+			return postgresTables(""), nil
 		}
 		schema, bare := splitTable(name)
 		filters := "table_schema NOT IN ('pg_catalog', 'information_schema')"
@@ -121,6 +118,15 @@ func SchemaStatement(engine Engine, database, table string) (string, error) {
 			FROM information_schema.columns WHERE %s AND table_name = %s
 			ORDER BY ordinal_position`, filters, quote(bare)), nil
 	}
+}
+
+func postgresTables(schema string) string {
+	where := "table_schema NOT IN ('pg_catalog', 'information_schema')"
+	if schema != "" {
+		where = "table_schema = " + quote(schema)
+	}
+	return `SELECT table_schema, table_name, table_type FROM information_schema.tables WHERE ` + where +
+		` ORDER BY table_schema, table_name`
 }
 
 // ident quotes an identifier the way the MySQL family does, for the statements that take names

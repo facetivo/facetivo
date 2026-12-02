@@ -1,6 +1,35 @@
 package datasource
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
+
+func TestCatalogDiscovery(t *testing.T) {
+	for _, test := range []struct {
+		engine  Engine
+		columns []string
+		rows    [][]any
+		want    []string
+	}{
+		{StarRocks, []string{"Catalog", "Type"}, [][]any{{"lake", "Iceberg"}, {"default_catalog", "Internal"}}, []string{"default_catalog", "lake"}},
+		{Doris, []string{"CatalogId", "CatalogName", "Type"}, [][]any{{1, "lake", "iceberg"}, {0, "internal", "internal"}}, []string{"internal", "lake"}},
+	} {
+		t.Run(string(test.engine), func(t *testing.T) {
+			statement, err := CatalogsStatement(test.engine)
+			if err != nil || statement != "SHOW CATALOGS" {
+				t.Fatalf("catalog statement = %q, %v", statement, err)
+			}
+			got, err := ReadCatalogNames(test.columns, test.rows)
+			if err != nil || !slices.Equal(got, test.want) {
+				t.Fatalf("catalog names = %v, %v; want %v", got, err, test.want)
+			}
+		})
+	}
+	if _, err := CatalogsStatement(PostgreSQL); err == nil {
+		t.Fatal("PostgreSQL accepted catalog discovery")
+	}
+}
 
 // A namespace is the one place that knows a catalog makes a name three parts long: every question
 // about the catalogue is asked through it, and answered in the engine's own words.

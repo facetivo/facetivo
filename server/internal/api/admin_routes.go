@@ -53,6 +53,7 @@ func (a *API) mountAdmin(routes surfaceRoutes) {
 	routes.handle("POST /datasources", a.requireAuth(a.sources.CreateDataSource))
 	routes.handle("GET /datasources/dialects", a.requireAuth(a.sources.ListDialects))
 	routes.handle("POST /datasources/test", a.requireAuth(a.sources.TestDataSourceDraft))
+	routes.handle("GET /datasources/{slug}/catalogs", a.requireAuth(a.sources.ListDataSourceCatalogs))
 	routes.handle("GET /datasources/{slug}/schemas", a.requireAuth(a.sources.ListDataSourceSchemas))
 	routes.handle("GET /datasources/{slug}/tables", a.requireAuth(a.sources.ListDataSourceTables))
 	routes.handle("GET /datasources/{dataSourceID}", a.requireAuth(a.sources.GetDataSource))

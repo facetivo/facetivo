@@ -53,9 +53,9 @@ func (s *SourceService) AdminSQLCatalog(ctx context.Context, actor *domain.User,
 		}
 		return result, err
 	case tables:
-		return s.tablesOn(ctx, actor, source, db, schema)
+		return s.tablesOn(ctx, actor, source, db, namespaceOf(source), schema)
 	default:
-		return s.schemasOn(ctx, actor, source, db)
+		return s.schemasOn(ctx, actor, source, db, namespaceOf(source))
 	}
 }
 

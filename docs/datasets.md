@@ -15,9 +15,10 @@ A query over multiple distinct dataset IDs requires one shared, non-empty domain
 JOINs, CTEs, subqueries and UNION ALL branches. Repeated references to the same standalone dataset are allowed. External
 data in a query must use one physical connection. An administrator can publish a standalone wide table,
 view or virtual dataset with the business join logic already built in. For a physical dataset on
-StarRocks or Doris, an administrator may choose its catalog and database when publishing it.
-Leaving the catalog empty uses the connection default. An external catalog and the internal
-catalog can participate in the same query through one connection and domain.
+StarRocks or Doris, an administrator can choose a catalog from the connection's visible catalogs,
+then select a database and a table. The connection default is also available. An external catalog and the
+internal catalog can participate in the same query through one connection and domain.
+The editor loads source columns when a table is selected or the administrator finishes editing source SQL.
 
 Choose a `domainId` before composing a statement that reads multiple datasets. Every referenced
 dataset must belong to the selected domain. With no domain selected, a statement can read one

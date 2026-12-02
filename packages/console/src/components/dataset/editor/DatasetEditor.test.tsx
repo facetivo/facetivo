@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Dataset, DatasetColumn } from '../../../types'
+import type { DataSource, Dataset, DatasetColumn } from '../../../types'
 import { DatasetEditor } from './DatasetEditor'
 import { TableGrid } from './TableGrid'
 import { DatasetImportSection, datasetFileOf, parse } from '../transfer/DatasetPort'
@@ -15,6 +15,9 @@ const mocks = vi.hoisted(() => ({
     listGroups: vi.fn(),
     listUsers: vi.fn(),
     datasetGrants: vi.fn(),
+    dataSourceCatalogs: vi.fn(),
+    dataSourceSchemas: vi.fn(),
+    dataSourceTables: vi.fn(),
     createDataset: vi.fn(),
     updateDataset: vi.fn(),
     setDatasetGrants: vi.fn(),
@@ -75,6 +78,66 @@ function mount(props: Partial<Parameters<typeof DatasetEditor>[0]> = {}) {
 }
 
 describe('dataset editing permissions and saving', () => {
+  it('loads physical source choices and replaces columns from the previous table', async () => {
+    const user = userEvent.setup()
+    const source = { id: 'lake', slug: 'lake', name: 'Lake', engine: 'starrocks' } as DataSource
+    mocks.api.dataSourceCatalogs.mockResolvedValue({ items: ['default_catalog', 'iceberg'] })
+    mocks.api.dataSourceSchemas.mockImplementation(async (_source, catalog) => ({
+      items: [{ name: catalog === 'iceberg' ? 'external' : 'internal' }],
+    }))
+    mocks.api.dataSourceTables.mockImplementation(async (_source, { schema }) => ({
+      items: [{ name: `${schema}_table`, schema }],
+    }))
+    mocks.api.suggestDatasetColumns.mockImplementation(async ({ schema }) => ({
+      columns: [{ ...column, name: `${schema}_column` }],
+    }))
+    mount({ dataset: null, sources: [source] })
+    await screen.findByRole('option', { name: 'default_catalog' })
+    await user.selectOptions(screen.getByLabelText('datasource.catalog'), 'default_catalog')
+    await screen.findByRole('option', { name: 'internal' })
+    await user.selectOptions(screen.getByLabelText('datasets.schema'), 'internal')
+    const table = screen.getByRole('combobox', { name: 'datasets.table' })
+    await waitFor(() => expect(table).toBeEnabled())
+    await user.click(table)
+    await user.click(screen.getByRole('option', { name: 'internal_table' }))
+    await user.click(screen.getByRole('tab', { name: /datasets.tabColumns/ }))
+    expect(await screen.findByText('internal_column')).toBeVisible()
+
+    await user.click(screen.getByRole('tab', { name: 'datasets.tabSource' }))
+    await user.selectOptions(screen.getByLabelText('datasource.catalog'), 'iceberg')
+    expect(screen.getByLabelText('datasets.schema')).toHaveValue('')
+    expect(screen.getByRole('combobox', { name: 'datasets.table' })).toBeDisabled()
+    await screen.findByRole('option', { name: 'external' })
+    await user.selectOptions(screen.getByLabelText('datasets.schema'), 'external')
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'datasets.table' })).toBeEnabled())
+    await user.click(screen.getByRole('combobox', { name: 'datasets.table' }))
+    await user.click(screen.getByRole('option', { name: 'external_table' }))
+    await user.click(screen.getByRole('tab', { name: /datasets.tabColumns/ }))
+    expect(await screen.findByText('external_column')).toBeVisible()
+    expect(screen.queryByText('internal_column')).toBeNull()
+    expect(mocks.api.suggestDatasetColumns).toHaveBeenLastCalledWith(expect.objectContaining({
+      dataSourceId: 'lake', catalog: 'iceberg', schema: 'external', table: 'external_table',
+    }), expect.any(AbortSignal))
+  })
+
+  it('describes virtual SQL when moving from the editor to the columns tab', async () => {
+    const user = userEvent.setup()
+    const source = { id: 'warehouse', slug: 'warehouse', name: 'Warehouse', engine: 'postgresql' } as DataSource
+    mocks.api.dataSourceSchemas.mockResolvedValue({ items: [] })
+    mocks.api.suggestDatasetColumns.mockResolvedValue({ columns: [column] })
+    mount({ dataset: null, sources: [source] })
+    await user.selectOptions(screen.getByLabelText('datasets.kind'), 'virtual')
+    const editor = await screen.findByLabelText('JSON editor')
+    await user.click(editor)
+    fireEvent.change(editor, { target: { value: 'SELECT 1 AS amount' } })
+    expect(mocks.api.suggestDatasetColumns).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('tab', { name: /datasets.tabColumns/ }))
+    expect(await screen.findByText('amount')).toBeVisible()
+    expect(mocks.api.suggestDatasetColumns).toHaveBeenCalledWith({
+      dataSourceId: 'warehouse', kind: 'virtual', statement: 'SELECT 1 AS amount',
+    }, expect.any(AbortSignal))
+  })
+
   it('publishes Aggregate only from Access', async () => {
     const user = userEvent.setup()
     mount()
