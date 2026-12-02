@@ -55,7 +55,7 @@ export function SQLWorkbench({
   const queryClient = useQueryClient()
   const [sql, setSQL] = useState(initialSQL)
   const [rows, setRows] = useState(500)
-  const [editorSize, setEditorSize] = useState(42)
+  const [editorSize, setEditorSize] = useState(dialect === 'dataset' ? 30 : 42)
   const compact = useSyncExternalStore(subscribeToPanelWidth, compactPanels)
   const [desktopPanels, setDesktopPanels] = useState({ catalog: true, history: false })
   const [compactPanel, setCompactPanel] = useState<Panel | null>(null)

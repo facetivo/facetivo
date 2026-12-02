@@ -12,6 +12,7 @@ import { rememberedSpace, spaceHref, useSpace } from '../../state/space'
 import type { MessageKey } from '@console/i18n/locales/en'
 import { AccountMenu } from './AccountMenu'
 import { SpaceSwitcher } from './SpaceSwitcher'
+import brandMark from '../../brand-mark.svg'
 import './shell.css'
 
 interface ShellValue {
@@ -163,7 +164,10 @@ export function Shell() {
       <header className="wb-global-head" inert={phone && navigationOpen}>
         {phone ? <button ref={menuRef} type="button" className="wb-pane-switch" aria-label={t('workbench.layout.navigation')} aria-expanded={navigationOpen} aria-controls="wb-navigation"
           onClick={() => setNavigationOpen(!navigationOpen)}><MenuIcon size={18} /></button> : null}
-        <Link className="wb-brand" to={spaceHref(rememberedSpace(user?.id))}>facetivo</Link>
+        <Link className="wb-brand" to={spaceHref(rememberedSpace(user?.id))}>
+          <img src={brandMark} alt="" width={22} height={22} />
+          <span>Facetivo</span>
+        </Link>
         <nav className="wb-global-links" aria-label={t('nav.primary')}>
           <Link to={spaceHref(rememberedSpace(user?.id))}>{t('nav.workbench')}</Link>
         </nav>

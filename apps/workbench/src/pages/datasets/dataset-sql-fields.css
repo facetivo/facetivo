@@ -1,3 +1,16 @@
+.wb-main.sql-workbench-page {
+  background: rgb(var(--surface-canvas));
+}
+
+.sql-workbench-page .sql-workbench-editor {
+  border-color: rgb(var(--border-medium));
+  background: rgb(var(--surface-primary));
+}
+
+.sql-workbench-page .sql-workbench-editor:focus-within {
+  border-color: rgb(var(--link));
+}
+
 .dataset-sql-fields > header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

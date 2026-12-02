@@ -92,15 +92,17 @@ it('new home renders one heading, a real composer and only the selected agent co
     message: makeOptimistic('c1', 'submitted', 'Review the supplied data') })
   setup()
   const editor = screen.getByRole('textbox', { name: 'workbench.placeholder' })
-  expect(screen.getAllByRole('heading', { name: 'workbench.new' })).toHaveLength(1)
-  expect(screen.getByRole('heading', { name: 'workbench.new' })).toHaveClass('wb-landing-title')
+  expect(screen.getAllByRole('heading', { name: 'workbench.homeTitle' })).toHaveLength(1)
+  expect(screen.getByRole('heading', { name: 'workbench.homeTitle' })).toHaveClass('wb-landing-title')
   const landing = document.querySelector('.wb-landing')!
-  expect(landing.firstElementChild).toBe(screen.getByRole('heading', { name: 'workbench.new' }))
+  expect(landing.firstElementChild?.contains(screen.getByRole('heading', { name: 'workbench.homeTitle' }))).toBe(true)
   expect(landing.children[1]).toHaveClass('wb-chat-home-composer')
   expect(document.querySelector('.wb-chat-home-composer')?.contains(editor)).toBe(true)
   expect(document.querySelector('.wb-landing > .wb-hint')).toBeNull()
   expect(screen.queryByText('Review the supplied data')).toBeNull()
-  await user.click(await screen.findByRole('button', { name: 'workbench.agent: workbench.defaultAgent' }))
+  const agentControl = await screen.findByRole('button', { name: 'workbench.agent: workbench.defaultAgent' })
+  expect(agentControl.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  await user.click(agentControl)
   const agentDialog = screen.getByRole('dialog', { name: 'workbench.agent' })
   await user.click(within(agentDialog).getByRole('button', { name: /Configured analyst/ }))
   expect(screen.getByRole('textbox', { name: 'workbench.placeholder' })).toBe(editor)
@@ -149,7 +151,7 @@ it('no enabled provider is a compact inline status without replacing or disablin
   expect(info).toHaveAttribute('role', 'status')
   expect(screen.getByRole('textbox', { name: 'workbench.placeholder' })).toHaveTextContent('Draft without a provider')
   expect(screen.getByRole('button', { name: 'workbench.send' })).toBeDisabled()
-  expect(screen.getAllByRole('heading', { name: 'workbench.new' })).toHaveLength(1)
+  expect(screen.getAllByRole('heading', { name: 'workbench.homeTitle' })).toHaveLength(1)
 })
 
 it('history keeps title, time and a keyboard-focusable delete action in the same row', async () => {
@@ -218,17 +220,17 @@ it('repositions an open agent picker inside the visual viewport when the keyboar
   expect(trigger).toHaveFocus()
 })
 
-it('keeps model and agent names in the toolbar without visible kind prefixes or duplicated plus-menu entries', async () => {
+it('keeps model and agent names in the composer without kind prefixes or duplicated plus-menu entries', async () => {
   const user = userEvent.setup()
   setup()
   const agent = await screen.findByRole('button', { name: 'workbench.agent: workbench.defaultAgent' })
   const model = await screen.findByRole('button', { name: 'workbench.model: Model' })
-  const toolbar = document.querySelector('.wb-composer-bar')!
-  expect(toolbar).toContainElement(agent)
-  expect(toolbar).toContainElement(model)
+  const pickers = document.querySelector('.wb-chat-home-composer .wb-composer-pickers')!
+  expect(pickers).toContainElement(agent)
+  expect(pickers).toContainElement(model)
   expect(agent).toHaveTextContent('workbench.defaultAgent')
   expect(model.textContent).toBe('Model')
-  expect(toolbar.querySelector('.wb-picker-kind')).toBeNull()
+  expect(pickers.querySelector('.wb-picker-kind')).toBeNull()
   await user.click(screen.getByRole('button', { name: 'workbench.moreActions' }))
   const menu = screen.getByRole('dialog', { name: 'workbench.moreActions' })
   expect(within(menu).queryByRole('button', { name: /workbench.agent|workbench.model/ })).toBeNull()

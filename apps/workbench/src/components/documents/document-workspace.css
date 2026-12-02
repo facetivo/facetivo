@@ -208,6 +208,7 @@
 
 .wb-document-editor .wb-doc-reading {
   padding: 1.5rem 1.75rem 3rem;
+  background: rgb(var(--surface-primary));
 }
 
 .wb-document-editor .wb-doc-reading-text {

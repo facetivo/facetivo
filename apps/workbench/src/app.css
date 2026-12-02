@@ -1,31 +1,21 @@
-/* Tokens and layout copied from LibreChat:
- *   packages/client/src/theme/defaults.css  — the primitive scale and every semantic role
- *   packages/client/tailwind.preset.cjs     — the radius scale (rounded-theme-*)
- *   client/src/components/UnifiedSidebar/constants.ts — sidebar widths
- *   client/src/components/Chat/Header.tsx   — header height
- *   client/src/components/Chat/Messages/ui/MessageRow.tsx — column and user-bubble metrics
- *   client/src/components/Chat/Input/ChatForm.tsx — composer metrics
- * Upstream expresses them as Tailwind utilities; this app has no Tailwind, so each
- * utility is written here as a rule and keeps its upstream value.
- */
-
+/* The layout retains rem-based sizing adapted from LibreChat's sidebar and chat styles. */
 :root {
   --white: 255 255 255;
   --black: 0 0 0;
-  --gray-20: 236 236 241;
-  --gray-50: 247 247 248;
-  --gray-100: 236 236 236;
-  --gray-200: 227 227 227;
-  --gray-300: 205 205 205;
-  --gray-400: 153 150 150;
-  --gray-500: 89 89 89;
-  --gray-600: 66 66 66;
-  --gray-650: 57 57 57;
-  --gray-700: 47 47 47;
-  --gray-800: 33 33 33;
-  --gray-850: 23 23 23;
-  --gray-875: 18 18 18;
-  --gray-900: 13 13 13;
+  --gray-20: 250 251 252;
+  --gray-50: 241 243 246;
+  --gray-100: 237 241 247;
+  --gray-200: 225 230 238;
+  --gray-300: 203 211 224;
+  --gray-400: 144 154 170;
+  --gray-500: 84 94 110;
+  --gray-600: 68 79 96;
+  --gray-650: 59 70 88;
+  --gray-700: 48 54 68;
+  --gray-800: 30 38 51;
+  --gray-850: 33 37 45;
+  --gray-875: 29 32 38;
+  --gray-900: 23 25 30;
   --green-500: 16 185 129;
   --green-700: 4 120 87;
   --green-800: 6 95 70;
@@ -37,6 +27,10 @@
   --amber-700: 180 83 9;
   --blue-400: 96 165 250;
   --blue-600: 37 99 235;
+  --accent: 50 86 172;
+  --accent-hover: 39 72 147;
+  --accent-text: var(--white);
+  --accent-soft: 232 238 251;
 
   /* Every size is in rem so one root font-size scales the whole interface. The reading size is a
      notch under the base: a transcript is skimmed in a column beside other panes, not read at
@@ -52,9 +46,9 @@
   --ui-scale: 1;
 
   /* rounded-theme-control / rounded-theme-surface / rounded-theme-surface-lg */
-  --theme-control-radius: 0.75rem;
-  --theme-surface-radius: 1rem;
-  --theme-large-surface-radius: 1.5rem;
+  --theme-control-radius: 0.4375rem;
+  --theme-surface-radius: 0.625rem;
+  --theme-large-surface-radius: 0.875rem;
   --theme-space-normal: 0.75rem;
   --theme-space-compact: 0.375rem;
   /* Side gutters for the conversation column: one value for a phone, one for anything wider. */
@@ -72,10 +66,10 @@
   --header-height: 3.25rem;
   /* Two columns, two widths. The sidebar carries names, so it is a column you can read; the list
      beside the page is the wider one, because it is where the page's own rows are. */
-  --rail-width: 15.5rem;
+  --rail-width: 12.25rem;
   --rail-width-collapsed: 3.25rem;
   --pane-width: 20rem;
-  --thread-max-width: 48rem; /* md:max-w-3xl */
+  --thread-max-width: 48rem;
   --artifacts-width: 320px;
 
   --text-primary: var(--gray-800);
@@ -103,7 +97,7 @@
   --text-disabled: var(--gray-400);
   --text-warning: var(--amber-700);
   --text-destructive: var(--red-600);
-  --link: var(--blue-600);
+  --link: var(--accent);
   --border-light: var(--gray-200);
   --border-medium: var(--gray-300);
   --border-heavy: var(--gray-400);
@@ -118,30 +112,58 @@
   --surface-tertiary: var(--gray-100);
   --surface-dialog: var(--white);
   --surface-popover: var(--surface-primary);
-  --surface-canvas: var(--surface-primary-alt);
+  --surface-canvas: var(--gray-20);
   --surface-chat: var(--white);
-  --surface-transcript: var(--white);
-  --surface-composer: var(--surface-chat);
+  --surface-transcript: var(--surface-canvas);
+  --surface-composer: var(--surface-primary);
   --surface-user-message: var(--surface-tertiary);
   --surface-nav-hover: var(--surface-active-alt);
-  --surface-nav-selected: var(--surface-active-alt);
+  --surface-nav-selected: var(--accent-soft);
   --surface-sidebar: var(--surface-primary-alt);
-  --surface-submit: var(--green-700);
-  --surface-submit-hover: var(--green-800);
+  --surface-submit: var(--accent);
+  --surface-submit-hover: var(--accent-hover);
   /* Green on a light page is dark green; the same green on a dark page has to be a light one, or
      the mark it makes is a mark nobody can see. */
   --status-positive: var(--green-700);
   --status-error: var(--red-700);
   --status-error-subtle: 254 242 242;
   --status-error-border: var(--red-300);
-  --button-primary: var(--gray-850);
-  --button-primary-hover: var(--gray-700);
+  --button-primary: var(--accent);
+  --button-primary-hover: var(--accent-hover);
   --text-inverted: var(--white);
 }
 
+/* Keep shared controls and portaled dialogs in the same Workbench palette. */
+:root,
 [data-theme='dark'] {
+  --cui-color-background-default: rgb(var(--surface-canvas));
+  --cui-color-background-panel: rgb(var(--surface-primary));
+  --cui-color-background-muted: rgb(var(--surface-secondary));
+  --cui-color-background-hover: rgb(var(--surface-secondary));
+  --cui-color-background-active: rgb(var(--surface-nav-selected));
+  --cui-color-background-secondary: rgb(var(--surface-primary-alt));
+  --cui-color-stroke-default: rgb(var(--border-light));
+  --cui-color-stroke-muted: rgb(var(--border-light));
+  --cui-color-stroke-intense: rgb(var(--border-medium));
+  --cui-color-text-default: rgb(var(--text-primary));
+  --cui-color-text-muted: rgb(var(--text-secondary));
+  --cui-color-text-disabled: rgb(var(--text-disabled));
+  --cui-color-title-default: rgb(var(--text-primary));
+  --cui-color-title-muted: rgb(var(--text-secondary));
+  --cui-color-text-primary: rgb(var(--link));
+  --cui-color-text-link: rgb(var(--link));
+  --cui-color-accent: rgb(var(--accent));
+  --cui-color-outline: rgb(var(--link));
+  --cui-color-text-on-accent: rgb(var(--accent-text));
+}
+
+[data-theme='dark'] {
+  --accent: 164 191 255;
+  --accent-hover: 190 209 255;
+  --accent-text: 20 36 66;
+  --accent-soft: 43 59 91;
   --text-primary: var(--gray-100);
-  --text-secondary: var(--gray-300);
+  --text-secondary: 170 181 198;
   --stream-tint: var(--text-secondary);
   --chart-stroke: var(--blue-400);
   --chart-series-1: var(--blue-400);
@@ -158,37 +180,37 @@
   --text-muted: 179 182 189;
   --text-warning: var(--amber-500);
   --text-destructive: var(--red-400);
-  --link: var(--blue-400);
-  --border-light: var(--gray-800);
-  --border-medium: var(--gray-650);
-  --border-heavy: var(--gray-500);
+  --link: var(--accent);
+  --border-light: 53 61 75;
+  --border-medium: 74 86 105;
+  --border-heavy: var(--gray-400);
   --focus-control: var(--gray-100);
-  --surface-active: var(--gray-500);
+  --surface-active: var(--gray-700);
   --surface-active-alt: var(--gray-700);
   --surface-hover: var(--gray-650);
-  --surface-primary: var(--gray-900);
-  --surface-primary-alt: var(--gray-850);
-  --surface-secondary: var(--gray-800);
-  --surface-secondary-alt: var(--gray-800);
+  --surface-primary: var(--gray-850);
+  --surface-primary-alt: var(--gray-875);
+  --surface-secondary: var(--gray-875);
+  --surface-secondary-alt: var(--gray-700);
   --surface-tertiary: var(--gray-700);
-  --surface-dialog: var(--gray-875);
-  --surface-popover: var(--surface-secondary);
-  --surface-canvas: var(--surface-primary-alt);
+  --surface-dialog: var(--surface-primary);
+  --surface-popover: var(--surface-primary);
+  --surface-canvas: var(--gray-900);
   --surface-chat: var(--gray-700);
-  --surface-transcript: var(--gray-850);
-  --surface-composer: var(--surface-chat);
+  --surface-transcript: var(--surface-canvas);
+  --surface-composer: var(--surface-primary);
   --surface-user-message: var(--surface-tertiary);
   --surface-nav-hover: var(--surface-active-alt);
-  --surface-nav-selected: var(--surface-active-alt);
+  --surface-nav-selected: var(--accent-soft);
   --surface-sidebar: var(--surface-primary-alt);
-  --surface-submit: var(--green-700);
-  --surface-submit-hover: var(--green-800);
+  --surface-submit: var(--accent);
+  --surface-submit-hover: var(--accent-hover);
   --status-positive: var(--green-500);
   --status-error: var(--red-700);
   --status-error-subtle: 69 10 10;
   --status-error-border: var(--red-300);
-  --button-primary: var(--gray-850);
-  --button-primary-hover: var(--gray-700);
+  --button-primary: var(--accent);
+  --button-primary-hover: var(--accent-hover);
   --text-inverted: var(--white);
 }
 
@@ -206,6 +228,16 @@ body {
 
 .boot {
   height: 100%;
+}
+
+.wb-login-title {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.wb-login-title img {
+  flex: none;
 }
 
 /* Presentation: relative flex w-full grow overflow-hidden on the canvas. One row — the sidebar, the
@@ -1862,7 +1894,6 @@ body {
 }
 
 .wb-conversation {
-  --surface-composer: var(--surface-secondary);
   font-family: var(--font-sans);
   font-size: var(--conversation-font-size);
 }
@@ -2700,7 +2731,7 @@ body {
   border: 1px solid transparent;
   border-radius: 9999px;
   background: rgb(var(--surface-submit));
-  color: rgb(var(--text-inverted));
+  color: rgb(var(--accent-text));
   cursor: pointer;
   transition: background-color var(--theme-motion-fast) ease;
 }

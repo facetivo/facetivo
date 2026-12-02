@@ -21,9 +21,10 @@ export default function ChatComposer({
   commands, availablePresets, onCommand, installed, onDropPreset, staged, onUnstage, onOpenMemory,
   context, choices, current, fallbackLabel, contextWindow, effort, pickerDisabled, onPickModel, onSubmit,
   agents, agent, onPickAgent,
-  hasConversation, onAddImages, richRef, draft, uploading = false, modelsLoading = false,
+  hasConversation, onAddImages, richRef, draft, landing = false, uploading = false, modelsLoading = false,
 }: {
   onDraft: (value: string) => void
+  landing?: boolean
   inputRef: RefObject<HTMLDivElement | null>
   richRef: RefObject<RichComposerHandle | null>
   draft: string
@@ -88,6 +89,11 @@ export default function ChatComposer({
     window.addEventListener('pointerup', end)
   }
   const choose = () => `/${commands[matchIndex]?.key ?? commands[0].key}`
+  const pickers = <div className="wb-composer-pickers">
+    {agents?.length ? <AgentPicker agents={agents} current={agent ?? null} disabled={pickerDisabled} onPick={(next) => onPickAgent?.(next)} /> : null}
+    {agent ? null : <ModelPicker choices={choices} current={current} fallbackLabel={fallbackLabel}
+      contextWindow={contextWindow} effort={effort} disabled={pickerDisabled} onPick={onPickModel} />}
+  </div>
 
   return <>
     <div className="wb-composer-handle" role="separator" aria-orientation="horizontal" aria-label={t('workbench.resizeComposer')}
@@ -97,6 +103,7 @@ export default function ChatComposer({
         changeHeight((boxRef.current?.offsetHeight ?? 96) + (event.key === 'ArrowUp' ? 24 : -24))
       }} />
     <ComposerPrimitive.Root className="wb-composer wb-aui-composer aui-composer" ref={boxRef} style={height ? { height } : undefined}>
+      {landing ? pickers : null}
       <div className="wb-composer-references">
         <ComposerPrimitive.Quote className="wb-composer-quote">
           <ComposerPrimitive.QuoteText className="wb-composer-quote-text" />
@@ -127,20 +134,18 @@ export default function ChatComposer({
       <PresetCommands open={active} items={commands} index={Math.min(matchIndex, Math.max(0, commands.length - 1))}
         anchor={inputRef} onPick={(preset: Preset) => onCommand(`/${preset.key}`)} />
       <div className="wb-composer-bar">
-        <MemoryMenu hasConversation={hasConversation} onOpen={onOpenMemory}
+        <MemoryMenu hasConversation={hasConversation} onOpen={onOpenMemory} showLabel={landing}
           installed={installed} staged={staged} availablePresets={availablePresets}
           onCommand={onCommand} onDropPreset={onDropPreset} onUnstage={onUnstage} busy={busy || inFlight || Boolean(pending)} />
-        <div className="wb-composer-pickers">
-          {agents?.length ? <AgentPicker agents={agents} current={agent ?? null} disabled={pickerDisabled} onPick={(next) => onPickAgent?.(next)} /> : null}
-          {agent ? null : <ModelPicker choices={choices} current={current} fallbackLabel={fallbackLabel}
-            contextWindow={contextWindow} effort={effort} disabled={pickerDisabled} onPick={onPickModel} />}
-        </div>
+        {landing ? null : pickers}
         <div className="wb-composer-actions">
           <ContextRing context={context} />
           {running ? <ComposerPrimitive.Cancel className="wb-send wb-send-stop" disabled={stopping || cancelRequested}
             aria-label={t('workbench.stop')} title={t('workbench.stop')}><StopIcon size={16} /></ComposerPrimitive.Cancel>
             : <ComposerPrimitive.Send className="wb-send" disabled={(!current && !agent) || busy || uploading}
-              aria-label={t('workbench.send')} title={t('workbench.send')}><SendIcon size={16} /></ComposerPrimitive.Send>}
+              aria-label={t('workbench.send')} title={t('workbench.send')}>
+              {landing ? <span>{t('workbench.send')}</span> : null}<SendIcon size={16} />
+            </ComposerPrimitive.Send>}
         </div>
       </div>
       {uploading || (!modelsLoading && !choices.length && !agent && !fallbackLabel) || stopping || cancelRequested ? <p className="wb-composer-info" role="status">

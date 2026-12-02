@@ -469,6 +469,7 @@ function ConversationPage({ scope, activeId, store, state }: {
   const prefix = draft.startsWith('/') && !draft.includes(' ') ? draft.slice(1) : null
   const commandItems = prefix === null ? [] : presets.available.filter((preset) => preset.key.startsWith(prefix))
   const composer = <ChatComposer
+    landing={!showThread}
     onDraft={setDraft} inputRef={composerRef} richRef={richRef} draft={draft} pending={pending} busy={state.busy} uploading={uploading}
     inFlight={inFlight} running={Boolean(running)} stopping={stopping}
     cancelRequested={Boolean(turn?.cancelRequestedAt)}
@@ -561,7 +562,7 @@ function ConversationPage({ scope, activeId, store, state }: {
             if (event.nativeEvent.isComposing) return
             if (event.key === 'Enter') event.currentTarget.blur()
             if (event.key === 'Escape') { cancelledTitle.current = true; setTitleDraft(active.title); event.currentTarget.blur() }
-          }} /> : <span className="wb-header-title">{t('workbench.new')}</span>}
+          }} /> : null}
         <div className="wb-header-spacer" />
         {activeId ? <IconButton label={t('shared.title')} onClick={() => setShareOpen(true)}><ShareIcon size={16} /></IconButton> : null}
         {active?.agentName ? <span className="wb-agent-chip"><RobotIcon size={12} />{active.agentName}</span> : null}
@@ -625,7 +626,13 @@ function ConversationPage({ scope, activeId, store, state }: {
           <div className={showThread ? 'wb-thread' : 'wb-landing'}>
             {activeId && !snapshot ? <div className="wb-blank">{state.error ? <div role="alert">{errorText(state.error)}
               <button type="button" onClick={store.reconnect}>{t('workbench.loadRetry')}</button></div> : <Spinner />}</div> : <>
-              {!showThread ? <><h1 className="wb-landing-title">{t('workbench.new')}</h1><div className="wb-composer-band wb-chat-home-composer">{composer}</div></> : null}
+              {!showThread ? <>
+                <header className="wb-landing-intro">
+                  <h1 className="wb-landing-title">{t('workbench.homeTitle')}</h1>
+                  <p>{t('workbench.homeDescription')}</p>
+                </header>
+                <div className="wb-composer-band wb-chat-home-composer">{composer}</div>
+              </> : null}
               {projected.length ? <ConversationChartScope.Provider value={active?.id}>
                 <ConversationThread messages={projected} tools={snapshot?.tools ?? []} pendingCallId={pending?.id} paused={state.connection !== 'connected'}
                 onShare={(messageId) => {
@@ -651,6 +658,7 @@ function ConversationPage({ scope, activeId, store, state }: {
                 }} />
               </ConversationChartScope.Provider> : null}
               {!inFlight && !state.busy && !state.submission && suggestions.length ? <div className="wb-starters">
+                {!showThread ? <h2 className="wb-starters-title">{t('workbench.homeStarters')}</h2> : null}
                 <ThreadPrimitive.Suggestions>{() => <SuggestionPrimitive.Trigger send={false} clearComposer className="wb-starter"
                   onClick={() => composerRef.current?.focus()}><SuggestionPrimitive.Title /></SuggestionPrimitive.Trigger>}</ThreadPrimitive.Suggestions>
               </div> : null}

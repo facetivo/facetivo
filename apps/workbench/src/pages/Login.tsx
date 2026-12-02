@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Button, Field, Input, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
+import brandMark from '../brand-mark.svg'
 
 // Two doors: this deployment's own form, or the one it points at.
 export function LoginPage() {
@@ -11,6 +12,9 @@ export function LoginPage() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const heading = <h1 className="login-title wb-login-title">
+    <img src={brandMark} alt="" width={28} height={28} />Facetivo Workbench
+  </h1>
 
   const submit = async (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -32,7 +36,7 @@ export function LoginPage() {
     return (
       <div className="login-shell">
         <div className="login-card">
-          <h1 className="login-title">Facetivo Workbench</h1>
+          {heading}
           {configFailed ? (
             <p className="login-hint">{t('auth.configFailed')}</p>
           ) : (
@@ -47,7 +51,7 @@ export function LoginPage() {
     return (
       <div className="login-shell">
         <div className="login-card">
-          <h1 className="login-title">Facetivo Workbench</h1>
+          {heading}
           <p className="login-hint">{t('auth.subtitle')}</p>
           {config.loginUrl ? (
             <Button variant="primary" onClick={() => window.location.assign(config.loginUrl as string)}>
@@ -64,7 +68,7 @@ export function LoginPage() {
   return (
     <div className="login-shell">
       <form className="login-card" onSubmit={submit}>
-        <h1 className="login-title">Facetivo Workbench</h1>
+        {heading}
         <Field label={t('auth.identifier')} htmlFor="identifier">
           <Input
             id="identifier"

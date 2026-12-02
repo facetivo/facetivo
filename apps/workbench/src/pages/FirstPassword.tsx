@@ -3,6 +3,7 @@ import { Button, Field, Input } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
 import { workbenchApi as api } from '@console/lib/api'
+import brandMark from '../brand-mark.svg'
 
 /**
  * The password this account signed in with was typed by somebody else, so the
@@ -47,7 +48,9 @@ export function FirstPasswordPage() {
   return (
     <div className="login-shell">
       <form className="login-card" onSubmit={submit}>
-        <h1 className="login-title">Facetivo Workbench</h1>
+        <h1 className="login-title wb-login-title">
+          <img src={brandMark} alt="" width={28} height={28} />Facetivo Workbench
+        </h1>
         <p className="login-hint">{t('password.mustChange')}</p>
         <Field label={t('password.current')} htmlFor="current-password">
           <Input

@@ -16,10 +16,11 @@ interface MemoryMenuProps {
   onDropPreset?: (key: string) => void
   onUnstage?: (preset: StagedPreset) => void
   busy?: boolean
+  showLabel?: boolean
 }
 
 export default function MemoryMenu({ onOpen, hasConversation, installed = [], staged = [], availablePresets = [], onCommand, onDropPreset, onUnstage,
-  busy = false }: MemoryMenuProps) {
+  busy = false, showLabel = false }: MemoryMenuProps) {
   const { t } = useI18n()
   const { open, setOpen, trigger, panel, panelId, anchor, close, onKeyDown } = usePickerPopover()
   const [view, setView] = useState<'main' | 'presets'>('main')
@@ -44,6 +45,7 @@ export default function MemoryMenu({ onOpen, hasConversation, installed = [], st
       aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={toggle}
       onKeyDown={(event) => { if (!open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); toggle() } }}>
       <PlusIcon size={18} />
+      {showLabel ? <span>{t('workbench.moreActions')}</span> : null}
       {staged.length ? <span className="wb-composer-pending-dot" aria-label={t('workbench.presetPending')} /> : null}
     </button>
     {open && anchor ? createPortal(<>

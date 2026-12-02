@@ -25,19 +25,19 @@
 .wb-page-host .wb-view {
   container-name: work-content;
   container-type: inline-size;
-  background: rgb(var(--surface-primary));
+  background: rgb(var(--surface-canvas));
 }
 
 .wb-page-host .wb-main-head {
   height: var(--wb-page-head-height);
   min-height: var(--wb-page-head-height);
-  padding-inline: 0.75rem;
+  padding-inline: var(--wb-gutter);
   gap: 0.625rem;
 }
 
 .wb-page-host .wb-page-title {
   padding-left: 0;
-  font-size: 0.875rem;
+  font-size: 1rem;
   font-weight: 600;
 }
 

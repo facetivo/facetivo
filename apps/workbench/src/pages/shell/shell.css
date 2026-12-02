@@ -1,7 +1,7 @@
 body:has(.wb-app-frame) {
-  --wb-action-background: var(--text-primary);
-  --wb-action-hover: var(--text-secondary);
-  --wb-action-text: var(--surface-primary);
+  --wb-action-background: var(--button-primary);
+  --wb-action-hover: var(--button-primary-hover);
+  --wb-action-text: var(--accent-text);
   --focus-ring-color: rgb(var(--link));
   --focus-control: var(--link);
   font-family: var(--font-sans);
@@ -27,7 +27,7 @@ body:has(.wb-app-frame) ::selection {
   flex-direction: column;
   height: var(--wb-viewport-height, 100dvh);
   overflow: hidden;
-  background: rgb(var(--surface-primary));
+  background: rgb(var(--surface-canvas));
 }
 
 .wb-global-head {
@@ -38,15 +38,24 @@ body:has(.wb-app-frame) ::selection {
   gap: 1.5rem;
   padding: env(safe-area-inset-top) 1rem 0;
   border-bottom: 1px solid rgb(var(--border-light));
-  background: rgb(var(--surface-primary));
+  background: rgb(var(--surface-sidebar));
 }
 
 .wb-brand {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
   color: rgb(var(--text-primary));
-  font-size: 1rem;
-  font-weight: 600;
+  font-size: 1.0625rem;
+  font-weight: 650;
   letter-spacing: -0.035em;
   text-decoration: none;
+}
+
+.wb-brand img {
+  width: 1.375rem;
+  height: 1.375rem;
 }
 
 .wb-global-links,
@@ -128,7 +137,7 @@ body:has(.wb-app-frame) ::selection {
 
 .wb-app-frame .wb-rail-item-on {
   color: rgb(var(--link));
-  background: rgb(var(--link) / 0.08);
+  background: rgb(var(--surface-nav-selected));
 }
 
 .wb-main[data-expanded] .wb-step-aside,
