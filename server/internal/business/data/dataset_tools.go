@@ -7,7 +7,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
-	"github.com/facetivo/facetivo/server/internal/platform/dialect"
+	"github.com/facetivo/facetivo/server/internal/platform/querylang"
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 )
 
@@ -94,7 +94,9 @@ type datasetShape struct {
 	DefaultLocale string `json:"defaultLocale"`
 	Engine        string `json:"engine"`
 	// EngineNotes is what that engine does differently, said once, next to the columns it applies to.
-	EngineNotes string `json:"engineNotes,omitempty"`
+	EngineNotes  string                    `json:"engineNotes,omitempty"`
+	SQLFunctions []querylang.SQLCapability `json:"sqlFunctions,omitempty"`
+	SQLFeatures  []querylang.SQLCapability `json:"sqlFeatures,omitempty"`
 }
 
 // columnShape says what a column may be used for, in the words of the thing a question does with it.
@@ -168,6 +170,12 @@ func shapeOf(item *domain.Dataset) datasetShape {
 			Tags:        measure.Tags,
 		})
 	}
+	engine := shape.Engine
+	if engine == "" {
+		engine = "local"
+	}
+	shape.SQLFunctions = querylang.Functions(engine)
+	shape.SQLFeatures = querylang.SyntaxCapabilities(engine)
 	return shape
 }
 
@@ -542,7 +550,11 @@ Use these rules when writing a statement:
   element_at takes exactly one key, so it answers "what is this metric" — not "which metrics exist".
   That question is map_keys.
 - Platform function signatures. Check the dataset engine before using engine-specific functions:
-` + functionSignatures() + `
+` + sqlSignatures(querylang.Functions("")) + `
+
+Syntax forms (see dataset_describe for the specific engine):
+
+` + sqlSignatures(querylang.SyntaxCapabilities("")) + `
   CASE result branches must have matching types; scalar, arithmetic and CASE retain source rules.
 - A step can be named once and read by that name:
 
@@ -671,11 +683,11 @@ title already, and two titles over one drawing is one too many. The field exists
 panel, which has no sentence above it. A title, like a label, is a line of text or one line per
 language: ` + "`\"title\": \"Revenue\"`" + ` or ` + "`\"title\": {\"en\": \"Revenue\"}`" + "."
 
-func functionSignatures() string {
+func sqlSignatures(capabilities []querylang.SQLCapability) string {
 	var out strings.Builder
-	for _, function := range dialect.Functions("") {
+	for _, feature := range capabilities {
 		out.WriteString("  - ")
-		out.WriteString(function.Signature)
+		out.WriteString(feature.Signature)
 		out.WriteByte('\n')
 	}
 	return out.String()

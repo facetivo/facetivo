@@ -6,24 +6,15 @@ import (
 	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
+	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
 )
 
 // A local table is rows the platform keeps itself: an enumeration or a mapping, edited in a form and
 // inlined into the statement a question sends. It is not a connection — nothing is materialised
 // anywhere and no engine is asked to hold it — so the only thing to decide is how its rows are
 // written as constants in the dialect of whoever will read them.
-type LocalTable struct {
-	Columns []LocalColumn
-	Rows    [][]any
-}
-
-// LocalColumn is one column of that table: what it is called, and which of the four kinds of value it
-// holds. The kind is the platform's, not an engine's; the engine's own spelling is looked up where it
-// is written.
-type LocalColumn struct {
-	Name string
-	Type string
-}
+type LocalTable = queryplan.LocalTable
+type LocalColumn = queryplan.LocalColumn
 
 // localTypes is the one place that knows what an engine calls the kinds of value a form can author.
 // Every engine here needs explicit casts for these rows to compare and aggregate correctly: a `date`
@@ -83,6 +74,7 @@ var localTypes = map[string]map[string]string{
 // constants, and a local date column then compares against a source date as two different types.
 // RenderLocal writes a local table as a relation in this dialect. It is exported for the command that
 // checks the statement against real engines, and for tests that must not reach into internals.
+
 func (d Dialect) RenderLocal(table LocalTable, alias string) (string, error) {
 	return localRelation(table, alias, d)
 }

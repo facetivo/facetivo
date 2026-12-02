@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
-	"github.com/facetivo/facetivo/server/internal/platform/dialect"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/facetivo/facetivo/server/internal/platform/querylang"
 	"github.com/google/uuid"
 )
 
@@ -138,6 +138,12 @@ func (h *Handler) getDataset(w http.ResponseWriter, r *http.Request, workbench b
 	httpx.JSON(w, http.StatusOK, map[string]any{"dataset": item})
 }
 
+type datasetShapeResponse struct {
+	Dataset      datasetShape              `json:"dataset"`
+	SQLFunctions []querylang.SQLCapability `json:"sqlFunctions,omitempty"`
+	SQLFeatures  []querylang.SQLCapability `json:"sqlFeatures,omitempty"`
+}
+
 // handleDatasetShape is what a panel's field list reads before it knows what to offer: the columns by
 // the name a question writes, what each may be used for, and the display name it carries per language.
 //
@@ -151,14 +157,12 @@ func (h *Handler) DatasetShape(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	result := map[string]any{"dataset": shape}
+	result := datasetShapeResponse{Dataset: shape}
 	if query.Get("expressions") == "true" {
-		engine := shape.Engine
-		if engine == "" {
-			engine = "local"
-		}
-		result["sqlFunctions"] = dialect.Functions(engine)
+		result.SQLFunctions = shape.SQLFunctions
+		result.SQLFeatures = shape.SQLFeatures
 	}
+	result.Dataset.SQLFunctions, result.Dataset.SQLFeatures = nil, nil
 	httpx.JSON(w, http.StatusOK, result)
 }
 

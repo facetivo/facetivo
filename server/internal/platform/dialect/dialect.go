@@ -11,38 +11,19 @@ package dialect
 import (
 	"encoding/hex"
 	"fmt"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
+	"github.com/facetivo/facetivo/server/internal/platform/querylang"
+	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
 )
 
-// Moment is how a column stores a point in time, which decides how it has to be read before it can
-// be rounded. A datetime is one already; a text holds one written out; a number holds an instant.
-type Moment struct {
-	// DataType is the column's classification, and it is what says whether the value is an
-	// `instant` — a moment every clock agrees on — or a `datetime`, a reading of some clock. No
-	// other field repeats that: a second answer could disagree with the type.
-	DataType string
-	// Layout is the Go layout a text column writes its moments in — `2006-01-02`. Empty for the
-	// other two.
-	Layout string
-	// EpochUnit is what a number counts: s, ms, us or ns. Empty for the other two.
-	EpochUnit string
-	// Zone is the IANA name of the zone whose clock a reading came from — what a person declared
-	// because no type can say it. Empty means nobody has said, and the statement is written exactly
-	// as it was before. An instant does not need it: its zone is already in the value.
-	Zone string
-	// Target is the zone this expression is being read in — a panel's timezone, or a zone a
-	// statement asked for. Empty means no conversion.
-	Target string
-}
+type Moment = queryplan.Moment
 
 // Dialect is what one engine can write. Every function answers `false` for a thing it cannot.
 type Dialect struct {
@@ -81,13 +62,13 @@ func quoteBacktick(name string) string { return "`" + strings.ReplaceAll(name, "
 
 // standardCall translates shared platform names, never arbitrary native functions.
 func standardCall(name string, args []string) (string, bool) {
-	function, ok := Function(name)
+	function, ok := querylang.Function(name)
 	if !ok || !function.Standard || !function.Accepts(len(args)) {
 		return "", false
 	}
 	switch {
-	case name == "count" && len(args) == 0:
-		return "count(*)", true
+	case function.Access == querylang.Presence && len(args) == 0:
+		return name + "(*)", true
 	default:
 		return name + "(" + strings.Join(args, ", ") + ")", true
 	}
@@ -108,7 +89,7 @@ func (d Dialect) CountDistinctSQL(argument string) (string, bool) {
 func standardLiteral(dataType, value string) (string, bool) {
 	switch dataType {
 	case datasource.TypeNumber:
-		return number(value)
+		return querylang.NumberLiteral(value)
 	case datasource.TypeBoolean:
 		if value != "true" && value != "false" {
 			return "", false
@@ -187,40 +168,14 @@ func Instant(when time.Time, at Moment, loc *time.Location) (string, bool) {
 	if loc == nil {
 		loc = time.UTC
 	}
-	switch at.DataType {
-	case datasource.TypeDate:
-		return quote(when.In(loc).Format("2006-01-02")), true
-	case datasource.TypeDateTime, datasource.TypeInstant:
-		return quote(when.In(loc).Format("2006-01-02 15:04:05")), true
-	case datasource.TypeText:
-		if at.Layout == "" {
-			return "", false
-		}
-		return quote(when.In(loc).Format(at.Layout)), true
-	case datasource.TypeNumber:
-		if at.Layout != "" {
-			return number(when.In(loc).Format(at.Layout))
-		}
-		if _, ok := divisorOf(at.EpochUnit); !ok {
-			return "", false
-		}
-		return strconv.FormatInt(epochOf(when, at.EpochUnit), 10), true
+	kind, value, ok := queryplan.ClockValue(when.In(loc), at)
+	if !ok {
+		return "", false
 	}
-	// A time of day is not a moment: there is no date in it to be inside a window.
-	return "", false
-}
-
-// epochOf is a moment as the count a column stores, in whatever unit it counts.
-func epochOf(when time.Time, unit string) int64 {
-	switch unit {
-	case "ms":
-		return when.UnixMilli()
-	case "us":
-		return when.UnixMicro()
-	case "ns":
-		return when.UnixNano()
+	if kind == datasource.TypeNumber {
+		return querylang.NumberLiteral(value)
 	}
-	return when.Unix()
+	return quote(value), true
 }
 
 // dateTrunc rounds a moment that is already one: a unit and the moment, which is what every engine
@@ -328,91 +283,13 @@ func For(engine datasource.Engine) (Dialect, bool) {
 	return found, ok
 }
 
-// Asked is one question after it has been resolved: the SQL fragments are written, and what is left
-// is where they go. Strings rather than names because by this point every decision that needed a
-// dataset has been made — a generator that still held names would have to ask about them.
-type Asked struct {
-	UnionAll []Asked
-	Distinct bool
-	// With is what the statement named before its own `select`, in the order it named them. Each
-	// body is a whole question, and the statement reads each name as a table.
-	With   []With
-	Select []Selection
-	From   Base
-	// FromAlias is what the question called its own source. Empty is "no alias", which is what a
-	// single-source statement has always been.
-	FromAlias string
-	// Joins are the answers looked up from this one, in the order they were written: the statement is
-	// a chain, and each one may name what it read before it.
-	Joins []Join
-	// Where and Having are written already, parentheses included: an `OR` that lost its brackets to
-	// `AND`'s precedence is the quietest way to answer a different question.
-	Where     []string
-	Group     []int
-	GroupKeys []string
-	GroupSets [][]string
-	Having    []string
-	Order     []Sort
-	// Limit is the window onto the answer, and 0 is no window at all — which is what a nested
-	// question has, because a joined or tested answer is read whole.
-	Limit     int
-	LimitZero bool
-	Offset    int
-}
-
-// Base is where the rows come from: a table, or a statement whose result stands in for one. A whole
-// question is not a base — it arrives as `Join.Right`, where it is written once and named.
-type Base struct {
-	// Catalog is where the table lives on the engines that read outside themselves: a StarRocks
-	// cluster names an Iceberg or Hive source as the first part of `catalog.schema.table`.
-	Catalog string
-	Schema  string
-	Table   string
-	SQL     string
-	Query   *Asked
-	// Local is rows the platform keeps itself, written as constants rather than read from a table.
-	Local *LocalTable
-}
-
-// Join connects a bare dataset or resolved derived query on the given condition.
-type Join struct {
-	// Exactly one of Base, Right and Unnest is required.
-	Base      *Base
-	Right     *Asked
-	Unnest    string
-	ArrayJoin bool
-	// Alias is what the joined answer is called in the statement, and what the question used to say
-	// which side a column came from.
-	Alias string
-	// Kind is `left` or `inner`: what happens to a row here with nothing to look up.
-	Kind string
-	On   string
-}
-
-// Selection is one entry of a select list: the SQL, the name the answer carries it under, and what
-// it holds — a joined answer's names have no column behind them, so this is all the other side knows
-// about them.
-type Selection struct {
-	Expression string
-	Alias      string
-	Returns    string
-}
-
-// Sort is one entry of an order list: an expression, written.
-type Sort struct {
-	Expression string
-	Desc       bool
-	Nulls      string
-}
-
-// Render writes the statement. Nothing here decides anything: the select list is in the order the
-// question named it, grouping is by position (so an expression is written once), and the order list
-// is written as it was resolved.
-// With is one question a statement named, and the name it reads it by.
-type With struct {
-	Name string
-	Body Asked
-}
+// Asked is a query whose expressions have been lowered into the target SQL dialect.
+type Asked = queryplan.Plan[string]
+type Base = queryplan.Base[string]
+type Join = queryplan.Join[string]
+type Selection = queryplan.Selection[string]
+type Sort = queryplan.Sort[string]
+type With = queryplan.With[string]
 
 func Render(asked Asked, written Dialect) (string, error) {
 	return render(asked, written, true)
@@ -423,8 +300,8 @@ func (d Dialect) GroupingSQL(sets [][]string) (string, bool) {
 	if len(sets) == 0 {
 		return "", false
 	}
-	switch d.Name {
-	case "mysql":
+	switch {
+	case d.Name == "mysql":
 		keys := sets[0]
 		if len(keys) == 0 || len(sets) != len(keys)+1 {
 			return "", false
@@ -435,7 +312,7 @@ func (d Dialect) GroupingSQL(sets [][]string) (string, bool) {
 			}
 		}
 		return strings.Join(keys, ", ") + " WITH ROLLUP", true
-	case "postgresql", "starrocks", "doris", "clickhouse":
+	case querylang.SyntaxAvailable(querylang.GroupingSets, d.Name):
 		parts := make([]string, len(sets))
 		for i, set := range sets {
 			parts[i] = "(" + strings.Join(set, ", ") + ")"
@@ -474,7 +351,7 @@ func render(asked Asked, written Dialect, outer bool) (string, error) {
 	}
 	predicates := append([]string(nil), asked.Where...)
 	for _, join := range asked.Joins {
-		if join.ArrayJoin {
+		if join.Unnest != "" && written.Name == "clickhouse" {
 			from += " ARRAY JOIN " + join.Unnest
 			continue
 		}
@@ -772,57 +649,9 @@ func divisorOf(unit string) (string, bool) {
 	return "", false
 }
 
-// PlainName says whether a name may be written as a column: letters of any script, digits, `_`,
-// space and `-`, not starting with a digit or a gap. A dot is not among them: `a.b` already means a
-// source and one of its columns, and a name that reads as two things is refused rather than guessed.
-//
-// It used to be ASCII only. That was never a property of the statement — every name here is quoted,
-// and a quoted identifier may hold any character — it was a shortcut that made "订单 ID" impossible in
-// a product whose labels are written in Chinese. What is still refused is what a *reader* cannot tell
-// apart: an empty name, a name that starts with a digit (`1orders` reads as a number), and control
-// characters.
-func PlainName(name string) bool {
-	if name == "" || len([]rune(name)) > 64 {
-		return false
-	}
-	for at, letter := range []rune(name) {
-		switch {
-		case unicode.IsLetter(letter), letter == '_':
-		case unicode.IsDigit(letter):
-			if at == 0 {
-				return false
-			}
-		case letter == ' ', letter == '-':
-			if at == 0 {
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	return !strings.HasSuffix(name, " ") && !strings.HasSuffix(name, "-")
-}
+func PlainName(name string) bool { return querylang.PlainName(name) }
 
-// quote is a string constant in the SQL every engine here accepts: single quotes, doubled inside.
+// quote is a string constant in the SQL all supported engines accept.
 func quote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
-}
-
-// number is a value that has to be a number to be written without quotes. False is anything that is
-// not one — a caller's `1; drop table` is refused here rather than quoted into safety.
-//
-// `NaN` and the infinities parse as floats and are not literals in SQL: written unquoted they are a
-// syntax error, and written quoted they are a number a comparison silently never matches. A
-// hexadecimal float (`0x1p-2`) parses too and no engine here accepts it, which is why the digits are
-// checked rather than trusted to the parser.
-func number(value string) (string, bool) {
-	trimmed := strings.TrimSpace(value)
-	if trimmed == "" || strings.ContainsAny(trimmed, "xXpP_") {
-		return "", false
-	}
-	parsed, err := strconv.ParseFloat(trimmed, 64)
-	if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) {
-		return "", false
-	}
-	return trimmed, true
 }

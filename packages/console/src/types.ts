@@ -919,7 +919,6 @@ export interface DatasetColumn {
   expression: string
   temporal: boolean
   filterable: boolean
-  /** Independent join permission, never inferred from other flags. */
   /** Allows raw values, grouping and sorting. */
   dimension: boolean
   /**
@@ -1085,13 +1084,77 @@ export interface DatasetCatalogPage<T> extends Omit<Paginated<T>, 'items'> {
   sections: DatasetCatalogSection<T>[]
 }
 
-export interface Dataset {
+interface DatasetMetadata {
   resultMode?: DatasetResultMode
   domainId?: string
-  domainName?: string
-  id: string
   slug: string
   name: string
+  description?: string
+  defaultLocale?: string
+}
+
+export interface DatasetSQLCapability {
+  name: string
+  signature: string
+}
+
+export interface DatasetQueryModel {
+  kind: 'column' | 'field' | 'index' | 'literal' | 'call' | 'binary' | 'unary' | 'case' | 'list'
+  name?: string
+  field?: string
+  from?: string
+  grain?: string
+  zone?: string
+  type?: string
+  value?: string
+  fn?: string
+  op?: string
+  args?: DatasetQueryModel[]
+  distinct?: boolean
+  filter?: DatasetQueryModel
+  whens?: { cond: DatasetQueryModel; then: DatasetQueryModel }[]
+  else?: DatasetQueryModel
+  window?: {
+    partition?: DatasetQueryModel[]
+    order?: DatasetQuerySort[]
+    frame?: { start: DatasetQueryBoundary; end: DatasetQueryBoundary }
+  }
+}
+
+interface DatasetQueryBoundary {
+  kind: 'unbounded_preceding' | 'preceding' | 'current_row' | 'following' | 'unbounded_following'
+  rows?: number
+}
+
+export interface DatasetQuerySort {
+  expr: DatasetQueryModel
+  desc?: boolean
+  nulls?: 'first' | 'last'
+}
+
+export interface DatasetQuerySelect {
+  expr: DatasetQueryModel
+  key: string
+}
+
+/** The structured single-dataset query accepted by the dashboard panel endpoints. */
+export interface DatasetPanelQuestion {
+  select: DatasetQuerySelect[]
+  group?: number[]
+  groupKeys?: DatasetQueryModel[]
+  groupSets?: DatasetQueryModel[][]
+  where?: DatasetQueryModel[]
+  having?: DatasetQueryModel[]
+  order?: DatasetQuerySort[]
+  distinct?: boolean
+  limit?: number
+  limitZero?: boolean
+  offset?: number
+}
+
+export interface Dataset extends DatasetMetadata {
+  domainName?: string
+  id: string
   dataSourceId: string
   catalog?: string
   /** The rows of a table dataset, row-major and aligned to `columns`; empty for the other kinds. */
@@ -1112,7 +1175,6 @@ export interface Dataset {
   defaultLocale: string
   enabled: boolean
   restricted: boolean
-  /** Any dataset may be joined with this one without a relation of its own: a dimension table. */
   /**
    * This dataset's own bounds: how long one statement may run, and how long an answer may be reused
    * before the source is asked again. Absent means the platform's default.
@@ -1185,11 +1247,7 @@ export interface DatasetAnswer extends DatasetPreview {
   cached?: boolean
 }
 
-export interface DatasetPayload {
-  resultMode?: DatasetResultMode
-  domainId?: string
-  slug: string
-  name: string
+export interface DatasetPayload extends DatasetMetadata {
   dataSourceId: string
   catalog?: string
   kind: DatasetKind
@@ -1198,9 +1256,6 @@ export interface DatasetPayload {
   statement?: string
   /** The rows of a table dataset; the other kinds keep theirs in the engine. */
   rows?: unknown[][]
-  description?: string
-  /** The language the display names are written in; left out means the platform's default. */
-  defaultLocale?: string
   enabled?: boolean
   restricted?: boolean
   /** Zero or left out means no override: the platform's own wall clock and lifetime. */
@@ -1247,12 +1302,7 @@ export interface DatasetDefinition {
  * A dataset without its rows' location: the columns by the name a question writes, and the display
  * name each carries. It is what a panel's field list reads before it knows what to offer.
  */
-export interface DatasetShape {
-  resultMode?: DatasetResultMode
-  slug: string
-  name: string
-  domainId?: string
-  description?: string
+export interface DatasetShape extends DatasetMetadata {
   defaultLocale: string
   columns: DatasetColumnShape[]
   measures: DatasetMeasureShape[]
@@ -1342,13 +1392,7 @@ export interface QueryRecord {
   createdAt: string
   finishedAt?: string
 }
-/**
- * One condition sent beside a statement rather than written into it.
- *
- * A dashboard's filter value is not SQL, and a client that pasted one in would be a second place that
- * has to know how to quote it. The server folds these in before compiling, so the column's kind,
- * the literal's spelling and the permission to compare it are all decided in one place.
- */
+/** A dashboard filter for a structured query or a period bound for SQL comparison. */
 export interface QueryFilter {
   /** A column the statement can see, optionally qualified by the name its source is written under. */
   field: string
@@ -1566,7 +1610,7 @@ export interface DashboardPanel {
   /** The root dataset, named once and outside the question. */
   dataset?: string
   /** A `domain.Question` without its `from`: the dataset is named above. */
-  question?: Record<string, unknown>
+  question?: DatasetPanelQuestion
   /** The panel's own source alias, when the question joins one. */
   as?: string
   /** A statement the panel runs instead of a declared dataset's question. */
@@ -1590,6 +1634,16 @@ export interface DashboardPanel {
   filters?: PanelFilter[]
   /** The IANA zone the panel's dimension buckets and time filters are read in. */
   timezone?: string
+}
+
+export type DatasetPanelRequest = Pick<DashboardPanel, 'dataset' | 'question' | 'timezone' | 'domainId'> & {
+  sql?: never
+}
+
+export type SQLPanelCompareRequest = Pick<DashboardPanel, 'timezone' | 'domainId'> & {
+  sql: string
+  dataset?: never
+  question?: never
 }
 
 /** A condition a panel carries itself: one country, one channel, one slice of a warehouse. */

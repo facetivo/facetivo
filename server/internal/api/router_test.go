@@ -235,6 +235,12 @@ func TestRouterSurfaces(t *testing.T) {
 					check(surface.other, item, http.StatusNotFound)
 				}
 			}
+			for _, path := range []string{"/panels/compare", "/panels/sql/compare"} {
+				item := route{"POST", path}
+				check(workbenchPath, item, http.StatusUnauthorized)
+				check(apiPath, item, http.StatusNotFound)
+				check(adminPath, item, http.StatusNotFound)
+			}
 			for _, base := range []string{apiPath, adminPath, workbenchPath} {
 				check(base, route{"GET", "/health"}, http.StatusOK)
 				check(base, route{"GET", "/auth/config"}, http.StatusOK)

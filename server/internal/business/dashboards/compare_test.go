@@ -206,7 +206,7 @@ func TestBothBoundsOfASpanAreWritten(t *testing.T) {
 			{Name: "ordered_at", DataType: "date", Filterable: true},
 		},
 	}
-	where, _ := whereAndHaving(domain.DashboardPanel{}, []panelCondition{
+	where, _ := panelPredicates(structuredPanelQuery{}, []panelCondition{
 		{Field: "ordered_at", Op: "gte", Values: []string{"2026-11-07"}},
 		{Field: "ordered_at", Op: "lt", Values: []string{"2026-11-14"}},
 	}, decl, map[string]bool{})

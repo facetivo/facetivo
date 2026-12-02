@@ -8,7 +8,7 @@
 // The two spellings are one type and one reader, not two: a title and a panel's own label answer
 // the same question, so they are resolved the same way.
 
-import type { DatasetShape } from '@console/types'
+import type { DatasetPanelQuestion, DatasetShape } from '@console/types'
 
 /** A string or a map of text by language tag. */
 export type Localized = string | Record<string, string>
@@ -71,7 +71,7 @@ function matchTag(value: Record<string, string>, tag: string): string | undefine
 /** Display names by every key an answer may carry a column under. */
 export function fieldLabelsOf(
   shape: DatasetShape | undefined,
-  question?: Record<string, unknown>,
+  question?: DatasetPanelQuestion,
 ): Record<string, Localized> {
   const labels: Record<string, Localized> = {}
   if (!shape) return labels
@@ -83,25 +83,9 @@ export function fieldLabelsOf(
     labels[one.name] = one.labels
   }
 
-  const select = Array.isArray(question?.select) ? question.select : []
-  for (const entry of select) {
-    if (!isRecord(entry) || typeof entry.key !== 'string' || !entry.key) continue
-    const text = byName.get(selectedField(entry))
+  for (const entry of question?.select ?? []) {
+    const text = byName.get(entry.expr.name || entry.expr.args?.[0]?.name || '')
     if (text) labels[entry.key] = text
   }
   return labels
-}
-
-/** The field a select entry reads: a column, a measure, or the first argument of a call. */
-function selectedField(entry: Record<string, unknown>): string {
-  const expr = isRecord(entry.expr) ? entry.expr : undefined
-  if (!expr) return ''
-  if (typeof expr.name === 'string' && expr.name) return expr.name
-  const args = Array.isArray(expr.args) ? expr.args : []
-  const first = isRecord(args[0]) ? args[0] : undefined
-  return first && typeof first.name === 'string' ? first.name : ''
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

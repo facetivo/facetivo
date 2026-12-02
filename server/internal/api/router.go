@@ -105,9 +105,6 @@ func (a *API) mux() *http.ServeMux {
 	workbench.legacy = false
 	a.mountShared(workbench)
 
-	// The compare endpoint is available only under the Workbench path.
-	workbench.handle("POST /panels/compare", a.requireAuth(a.withConversationDataScope(a.dashboards.ComparePanel)))
-
 	mux.HandleFunc("/", a.handleNoRoute)
 	return mux
 }

@@ -157,21 +157,9 @@ func (p *parser) query() (*Query, error) {
 	if err := p.selectBody(q); err != nil {
 		return nil, err
 	}
-	if p.isWord("union") {
-		first := q
-		q = &Query{With: first.With, UnionAll: []*Query{first}}
-		first.With = nil
-		for p.eatWord("union") {
-			p.clause = "set"
-			if err := p.wantWord("all", "after UNION"); err != nil {
-				return nil, err
-			}
-			branch := &Query{}
-			if err := p.selectBody(branch); err != nil {
-				return nil, err
-			}
-			q.UnionAll = append(q.UnionAll, branch)
-		}
+	q, err := p.unionAll(q)
+	if err != nil {
+		return nil, err
 	}
 	return p.queryTail(q)
 }
@@ -520,32 +508,6 @@ func (p *parser) joined() (Relation, bool, error) {
 	}
 	rel.On = condition
 	return rel, true, nil
-}
-
-func (p *parser) unnest() (Relation, error) {
-	p.at += 2 // UNNEST(
-	array, err := p.expr()
-	if err != nil {
-		return Relation{}, err
-	}
-	if !p.eat(")") || !p.eatWord("as") {
-		return Relation{}, p.fail("write `unnest(array) as alias(element)` with one array per expansion")
-	}
-	alias, err := p.name("a source alias for the expansion")
-	if err != nil {
-		return Relation{}, err
-	}
-	if !p.eat("(") {
-		return Relation{}, p.fail("name the element column in parentheses after the source alias")
-	}
-	element, err := p.name("an element column name")
-	if err != nil {
-		return Relation{}, err
-	}
-	if !p.eat(")") {
-		return Relation{}, p.fail("an array expansion has exactly one element column")
-	}
-	return Relation{Unnest: &array, As: alias.ident(), Element: element.ident()}, nil
 }
 
 func (p *parser) sortKey() (Sort, error) {

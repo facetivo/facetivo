@@ -5,10 +5,11 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
+	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
 )
 
-func (r *resolver) compileGroupingSets(sets [][]domain.Expr) ([][]string, map[string]bool, bool) {
-	result := make([][]string, len(sets))
+func (r *resolver) compileGroupingSets(sets [][]domain.Expr) ([][]*queryplan.Expr, map[string]bool, bool) {
+	result := make([][]*queryplan.Expr, len(sets))
 	keys := map[string]bool{}
 	for i, set := range sets {
 		for j, key := range set {
@@ -25,8 +26,8 @@ func (r *resolver) compileGroupingSets(sets [][]domain.Expr) ([][]string, map[st
 				r.error(path, message)
 				return nil, nil, false
 			}
-			result[i] = append(result[i], value.sql)
-			keys[value.sql] = true
+			result[i] = append(result[i], value.plan)
+			keys[value.plan.Identity()] = true
 		}
 	}
 	return result, keys, true
@@ -40,8 +41,8 @@ func (r *resolver) analyzeGrouping(e domain.Expr, path string, inside bool) (exp
 	if !ok {
 		return expression{}, false
 	}
-	if !r.groupingKeys[value.sql] {
+	if !r.groupingKeys[value.plan.Identity()] {
 		return r.error(path, "GROUPING takes one key from the query's grouping sets")
 	}
-	return expression{sql: "GROUPING(" + value.sql + ")", returns: datasource.TypeNumber, aggregate: true, precedence: 100}, true
+	return expression{plan: queryplan.Node(queryplan.Grouping, "", value.plan), returns: datasource.TypeNumber, aggregate: true, precedence: 100}, true
 }

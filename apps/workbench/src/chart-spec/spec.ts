@@ -11,6 +11,7 @@
 
 import { parse as parseYaml } from 'yaml'
 import type {
+  DatasetPanelQuestion,
   PanelCompare,
   PanelConditional,
   PanelFieldFormat,
@@ -224,7 +225,7 @@ export interface ChartPanel {
    * shape a `domain.Question` has minus its `from`. A dashboard panel may be either; a fence never is.
    */
   dataset?: string
-  question?: Record<string, unknown>
+  question?: DatasetPanelQuestion
   /**
    * An object holding the answer, by its id.
    *

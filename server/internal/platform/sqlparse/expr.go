@@ -7,6 +7,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
+	"github.com/facetivo/facetivo/server/internal/platform/querylang"
 )
 
 // Expressions are read by precedence climbing, one function per level. The levels are SQL's own —
@@ -424,8 +425,13 @@ func (p *parser) primary() (Expr, error) {
 // tree spells "how many rows" — the star is a name the engine knows, not a column.
 func (p *parser) call(fn token) (Expr, error) {
 	p.at++
+	name := fn.text
+	if !fn.quoted {
+		name = strings.ToLower(name)
+	}
+	spec, _ := querylang.Function(name)
 	if p.eatWord("distinct") {
-		if !strings.EqualFold(fn.text, "count") || fn.quoted {
+		if !spec.Distinct || fn.quoted {
 			return Expr{}, p.fail("DISTINCT inside an aggregate is only supported by COUNT")
 		}
 		inner, err := p.expr()
@@ -438,11 +444,11 @@ func (p *parser) call(fn token) (Expr, error) {
 		if err := p.want(")", "the argument of `count(distinct …)`"); err != nil {
 			return Expr{}, err
 		}
-		return p.callSuffix(Expr{Kind: domain.ExprCall, Fn: "count", Distinct: true, Args: []Expr{inner}})
+		return p.callSuffix(Expr{Kind: domain.ExprCall, Fn: name, Distinct: true, Args: []Expr{inner}})
 	}
 	args := make([]Expr, 0, 2)
 	if p.eat("*") {
-		if fn.quoted || !strings.EqualFold(fn.text, "count") {
+		if fn.quoted || spec.Access != querylang.Presence {
 			return Expr{}, p.fail("only COUNT accepts a star argument")
 		}
 		args = nil
@@ -461,12 +467,7 @@ func (p *parser) call(fn token) (Expr, error) {
 	if err := p.want(")", "the argument list of `"+fn.text+"`"); err != nil {
 		return Expr{}, err
 	}
-	name := fn.text
-	if !fn.quoted {
-		// A function is spelled in a case nobody chose; a quoted one is a name somebody wrote.
-		name = strings.ToLower(name)
-	}
-	if name == "date_trunc" && !fn.quoted {
+	if spec.Rule == querylang.Grain && !fn.quoted {
 		return p.grainOf(fn, args)
 	}
 	return p.callSuffix(Expr{Kind: domain.ExprCall, Fn: name, Args: args})

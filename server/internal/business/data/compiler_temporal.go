@@ -4,11 +4,10 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
-	"github.com/facetivo/facetivo/server/internal/platform/dialect"
+	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
 )
 
 // analyzeAtZone reads `at_time_zone('Asia/Shanghai', ordered_on)`: the same moment as a wall clock
@@ -33,14 +32,12 @@ func (r *resolver) analyzeAtZone(e domain.Expr, path string, inside bool) (expre
 	if value.moment.DataType == datasource.TypeDate || value.moment.DataType == datasource.TypeTime {
 		return value, true
 	}
-	sql, ok := r.dialect.Zone(value.sql, value.moment, zone.Value)
-	if !ok {
-		return r.error(path, "this database cannot read that time in "+zone.Value)
-	}
+	sql := operation(path, "this database cannot read that time in "+zone.Value, queryplan.ConvertZone, zone.Value, value.plan)
+	sql.Moment = value.moment
 	// What comes back is that reading, in that zone: a wall time, whichever of the two went in.
 	out := value
-	out.sql, out.returns, out.countable, out.precedence = sql, datasource.TypeDateTime, false, 100
-	out.moment = dialect.Moment{DataType: datasource.TypeDateTime, Zone: zone.Value}
+	out.plan, out.returns, out.countable, out.precedence = sql, datasource.TypeDateTime, false, 100
+	out.moment = queryplan.Moment{DataType: datasource.TypeDateTime, Zone: zone.Value}
 	return out, true
 }
 
@@ -61,7 +58,7 @@ func (r *resolver) timeValue(arg domain.Expr, path string, inside bool) (express
 	if !ok {
 		return expression{}, false
 	}
-	if value.returns != datasource.TypeDate && value.returns != datasource.TypeDateTime &&
+	if value.plan.Op != queryplan.ClockLiteral && value.returns != datasource.TypeDate && value.returns != datasource.TypeDateTime &&
 		value.returns != datasource.TypeInstant {
 		return r.error(path, fmt.Sprintf("%q is not a time", value.returns))
 	}
@@ -91,25 +88,17 @@ func (r *resolver) analyzeShift(e domain.Expr, path string, inside bool) (expres
 	if !ok {
 		return expression{}, false
 	}
-	// The statement's own clock, moved by a fixed amount, is still a constant — and one constant is
-	// worth more than an expression: an engine folds it at plan time, and a partition column compared
-	// with it can be pruned. Left as arithmetic, a bare literal is `unknown` to PostgreSQL and
-	// `'2026-11-09' - interval` is read as an interval.
-	if value.fixed && r.momentOn != nil {
-		if moved, ok := movedMoment(value.at, fn, unit, e.Args[1]); ok {
-			if literal, ok := momentLiteral(moved, *r.momentOn); ok {
-				out := value
-				out.sql, out.countable, out.precedence, out.at = literal, false, 100, moved
-				return out, true
-			}
+	if value.plan.Op == queryplan.ClockLiteral {
+		if shift, ok := timeShift(fn, unit, e.Args[1]); ok {
+			clock := *value.plan
+			clock.Shifts = append(append([]queryplan.TimeShift(nil), clock.Shifts...), shift)
+			value.plan, value.countable, value.precedence = &clock, false, 100
+			return value, true
 		}
 	}
-	sql, ok := r.dialect.Call(fn, []string{unit, operand(amount, 50, false), value.sql}, nil)
-	if !ok {
-		return r.error(path, "this database cannot move a time by the "+unit)
-	}
+	sql := operation(path, "this database cannot move a time by the "+unit, queryplan.Call, fn, syntaxWord(unit), operand(amount, 50, false), value.plan)
 	out := combine(amount, value)
-	out.sql, out.returns, out.moment = sql, value.returns, value.moment
+	out.plan, out.returns, out.moment = sql, value.returns, value.moment
 	return out, true
 }
 
@@ -137,12 +126,9 @@ func (r *resolver) analyzeDiff(e domain.Expr, path string, inside bool) (express
 	if !ok {
 		return expression{}, false
 	}
-	sql, ok := r.dialect.Call("date_diff", []string{unit, from.sql, to.sql}, nil)
-	if !ok {
-		return r.error(path, "this database cannot tell the "+unit+" between two times")
-	}
+	sql := operation(path, "this database cannot tell the "+unit+" between two times", queryplan.Call, "date_diff", syntaxWord(unit), from.plan, to.plan)
 	out := combine(from, to)
-	out.sql, out.returns = sql, datasource.TypeNumber
+	out.plan, out.returns = sql, datasource.TypeNumber
 	return out, true
 }
 
@@ -155,12 +141,9 @@ func (r *resolver) analyzeToDate(e domain.Expr, path string, inside bool) (expre
 	if !ok {
 		return expression{}, false
 	}
-	sql, ok := r.dialect.Call("to_date", []string{value.sql}, nil)
-	if !ok {
-		return r.error(path, "this database has no way to take the day of a time")
-	}
+	sql := operation(path, "this database has no way to take the day of a time", queryplan.Call, "to_date", value.plan)
 	out := value
-	out.sql, out.returns, out.countable, out.precedence = sql, datasource.TypeDate, false, 100
+	out.plan, out.returns, out.countable, out.precedence = sql, datasource.TypeDate, false, 100
 	return out, true
 }
 
@@ -169,9 +152,6 @@ func (r *resolver) analyzeToDate(e domain.Expr, path string, inside bool) (expre
 // is the same operation over something that has no declaration to consult, so the engine's word for
 // the bucket is what is left to decide.
 func (r *resolver) analyzeGrain(e domain.Expr, path string, inside bool) (expression, bool) {
-	if r.dialect.Round == nil {
-		return r.error(path, "time bucketing requires a database connection")
-	}
 	if len(e.Args) != 2 {
 		return r.error(path, "date_trunc takes a grain and a value")
 	}
@@ -206,12 +186,10 @@ func (r *resolver) analyzeGrain(e domain.Expr, path string, inside bool) (expres
 	if at.DataType == "" {
 		at.DataType = value.returns
 	}
-	sql, ok := r.dialect.Round(value.sql, at, unit.Value)
-	if !ok {
-		return r.error(path, "this database cannot read that value by the "+unit.Value)
-	}
+	sql := operation(path, "this database cannot read that value by the "+unit.Value, queryplan.TruncateTime, unit.Value, value.plan)
+	sql.Moment = at
 	out := value
-	out.sql, out.countable, out.precedence, out.field = sql, false, 100, nil
+	out.plan, out.countable, out.precedence, out.field = sql, false, 100, nil
 	if out.returns != datasource.TypeText {
 		// A bucket is a reading of the clock it was cut in — the target zone when one was named, the
 		// value's own otherwise — and it is a timestamp: a day gains the hours it did not have, and
@@ -220,7 +198,7 @@ func (r *resolver) analyzeGrain(e domain.Expr, path string, inside bool) (expres
 		if at.Target != "" {
 			held = at.Target
 		}
-		out.returns, out.moment = datasource.TypeDateTime, dialect.Moment{DataType: datasource.TypeDateTime, Zone: held}
+		out.returns, out.moment = datasource.TypeDateTime, queryplan.Moment{DataType: datasource.TypeDateTime, Zone: held}
 	}
 	return out, true
 }
@@ -228,58 +206,20 @@ func (r *resolver) analyzeGrain(e domain.Expr, path string, inside bool) (expres
 // movedMoment moves a moment by a fixed amount — the whole arithmetic a window does. It is Go's
 // calendar rather than the engine's so that the answer is the same everywhere: a month is a month,
 // not thirty days.
-func movedMoment(when time.Time, fn, unit string, count domain.Expr) (time.Time, bool) {
+func timeShift(fn, unit string, count domain.Expr) (queryplan.TimeShift, bool) {
 	if count.Kind != domain.ExprLiteral || count.Type != datasource.TypeNumber {
-		return time.Time{}, false
+		return queryplan.TimeShift{}, false
 	}
-	n, err := strconv.Atoi(strings.TrimSpace(count.Value))
-	if err != nil || n < 0 || n > 100000 {
-		return time.Time{}, false
+	value, err := strconv.Atoi(strings.TrimSpace(count.Value))
+	if err != nil || value < 0 || value > 100000 {
+		return queryplan.TimeShift{}, false
 	}
 	if fn == "date_sub" {
-		n = -n
+		value = -value
 	}
-	switch unit {
-	case "second":
-		return when.Add(time.Duration(n) * time.Second), true
-	case "minute":
-		return when.Add(time.Duration(n) * time.Minute), true
-	case "hour":
-		return when.Add(time.Duration(n) * time.Hour), true
-	case "day":
-		return when.AddDate(0, 0, n), true
-	case "week":
-		return when.AddDate(0, 0, 7*n), true
-	case "month":
-		return when.AddDate(0, n, 0), true
-	case "quarter":
-		return when.AddDate(0, 3*n, 0), true
-	case "year":
-		return when.AddDate(0, 12*n, 0), true
-	}
-	return time.Time{}, false
+	return queryplan.TimeShift{Unit: unit, Count: value}, true
 }
 
-// momentLiteral writes the moment a statement runs at as a constant of the column's own kind, in the
-// column's own clock.
-//
-// A bare `now()` is exact, but no optimizer can fold it into a constant, and a partition column
-// compared against it cannot be pruned. A literal can — but only when the column says which clock
-// its values are: without one there is no wall clock to write, and a literal guessed in the wrong
-// zone is a boundary that is hours off. So a column that has not declared a zone keeps `now()`.
-func momentLiteral(when time.Time, at dialect.Moment) (string, bool) {
-	if at.Zone == "" {
-		return "", false
-	}
-	loc, err := time.LoadLocation(at.Zone)
-	if err != nil {
-		return "", false
-	}
-	switch at.DataType {
-	case datasource.TypeDate, datasource.TypeDateTime, datasource.TypeText, datasource.TypeNumber:
-		return dialect.Instant(when, at, loc)
-	}
-	// An instant carries its own zone in the value, so `now()` is already unambiguous there, and an
-	// offset literal is read differently by the engines that have one.
-	return "", false
+func syntaxWord(value string) *queryplan.Expr {
+	return &queryplan.Expr{Op: queryplan.Word, Value: value}
 }

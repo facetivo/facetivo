@@ -1,12 +1,11 @@
 package dashboards
 
 import (
-	"strings"
+	"reflect"
 	"testing"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
-	"github.com/facetivo/facetivo/server/internal/platform/dialect"
 )
 
 func zonedColumn(dataType string) domain.DatasetColumn {
@@ -26,12 +25,12 @@ func TestDateBoundsAndMultipleConditionsOnOneColumnSurvive(t *testing.T) {
 		{Field: "ordered_on", Op: "gte", Values: []string{"2026-11-03"}},
 		{Field: "ordered_on", Op: "lt", Values: []string{"2026-11-04"}},
 	}
-	where, _ := whereAndHaving(domain.DashboardPanel{}, conditions, decl, map[string]bool{})
-	if len(where) != 2 || !strings.Contains(where[0], ">=") || !strings.Contains(where[1], " < ") {
+	where, _ := panelPredicates(structuredPanelQuery{}, conditions, decl, map[string]bool{})
+	if len(where) != 2 || where[0].Op != domain.OpGte || where[1].Op != domain.OpLt {
 		t.Fatalf("both date bounds must apply: %v", where)
 	}
 	duplicate := append(conditions, conditions[0])
-	where, _ = whereAndHaving(domain.DashboardPanel{}, duplicate, decl, map[string]bool{})
+	where, _ = panelPredicates(structuredPanelQuery{}, duplicate, decl, map[string]bool{})
 	if len(where) != 2 {
 		t.Fatalf("only exactly duplicate conditions should be removed: %v", where)
 	}
@@ -69,18 +68,15 @@ func TestPanelZoneMovesTheFilterConstant(t *testing.T) {
 
 // A grained dimension is bucketed in the panel's zone, not the column's.
 func TestPanelZoneBucketsADimension(t *testing.T) {
-	written, ok := dialect.For(datasource.PostgreSQL)
-	if !ok {
-		t.Fatal("no postgres dialect")
-	}
-	decl := &domain.Dataset{Slug: "orders", Columns: []domain.DatasetColumn{zonedColumn(datasource.TypeDateTime)}}
-	expr := domain.Expr{Kind: domain.ExprColumn, Name: "ordered_on", Grain: domain.GrainDay, Zone: "Asia/Shanghai"}
-	got, err := exprSQL(expr, decl, written)
+	panel := structuredPanelQuery{TimeZone: "Asia/Shanghai", Question: []byte(`{
+		"select":[{"key":"day","expr":{"kind":"column","name":"ordered_on","grain":"day"}}],
+		"order":[{"expr":{"kind":"column","name":"ordered_on","grain":"day"}}]}`)}
+	query, err := panelQuestion(panel, nil, nil)
 	if err != nil {
 		t.Fatalf("refused: %v", err)
 	}
-	if !strings.Contains(got, `date_trunc('day', at_time_zone('Asia/Shanghai', "ordered_on"))`) {
-		t.Fatalf("the panel did not write a platform statement: %s", got)
+	if query.Select[0].Expr.Zone != panel.TimeZone || query.Order[0].Expr.Zone != panel.TimeZone {
+		t.Fatalf("time zone was lost: %+v", query)
 	}
 }
 
@@ -88,11 +84,11 @@ func TestPanelZoneBucketsADimension(t *testing.T) {
 func TestPanelZoneReachesConditions(t *testing.T) {
 	decl := &domain.Dataset{Slug: "orders", SourceEngine: string(datasource.PostgreSQL),
 		Columns: []domain.DatasetColumn{zonedColumn(datasource.TypeDateTime)}}
-	panel := domain.DashboardPanel{TimeZone: "Asia/Shanghai", Filters: []domain.DashboardPanelFilter{
+	panel := structuredPanelQuery{TimeZone: "Asia/Shanghai", Filters: []domain.DashboardPanelFilter{
 		{Field: "ordered_on", Op: domain.OpGte, Values: []string{"2026-11-03"}},
 	}}
-	where, _ := whereAndHaving(panel, nil, decl, map[string]bool{})
-	if len(where) != 1 || !strings.Contains(where[0], "2026-11-02 16:00:00") {
+	where, _ := panelPredicates(panel, nil, decl, map[string]bool{})
+	if len(where) != 1 || where[0].Args[1].Value != "2026-11-02 16:00:00" {
 		t.Fatalf("the boundary did not move: %v", where)
 	}
 }
@@ -103,26 +99,18 @@ func TestPanelZoneReachesConditions(t *testing.T) {
 func TestAMovingBoundaryStaysTheSameWords(t *testing.T) {
 	decl := &domain.Dataset{Slug: "orders", SourceEngine: string(datasource.PostgreSQL),
 		Columns: []domain.DatasetColumn{zonedColumn(datasource.TypeDateTime)}}
-	cases := []struct{ span, want string }{
-		{`now-1h`, `"ordered_on" >= date_sub('hour', 1, now())`},
-		{`now-24h`, `"ordered_on" >= date_sub('hour', 24, now())`},
-		{`now-7d`, `"ordered_on" >= date_sub('day', 7, now())`},
-		{`now-4w`, `"ordered_on" >= date_sub('week', 4, now())`},
-		{`now-3m`, `"ordered_on" >= date_sub('month', 3, now())`},
-		{`now-12m`, `"ordered_on" >= date_sub('month', 12, now())`},
-	}
-	for _, one := range cases {
-		panel := domain.DashboardPanel{Filters: []domain.DashboardPanelFilter{
-			{Field: "ordered_on", Op: "last", Values: []string{one.span}},
+	for _, span := range []string{"now-1h", "now-24h", "now-7d", "now-4w", "now-3m", "now-12m"} {
+		panel := structuredPanelQuery{Filters: []domain.DashboardPanelFilter{
+			{Field: "ordered_on", Op: "last", Values: []string{span}},
 		}}
-		where, _ := whereAndHaving(panel, nil, decl, map[string]bool{})
-		if len(where) != 1 || where[0] != one.want {
-			t.Fatalf("%s: wrote %v", one.span, where)
+		where, _ := panelPredicates(panel, nil, decl, nil)
+		if len(where) != 1 || where[0].Op != domain.OpGte || where[0].Args[1].Fn != "date_sub" ||
+			where[0].Args[1].Args[2].Fn != "now" {
+			t.Fatalf("%s: produced %+v", span, where)
 		}
-		// The same panel again, a moment later: the statement has to be the same one.
-		again, _ := whereAndHaving(panel, nil, decl, map[string]bool{})
-		if len(again) != 1 || again[0] != where[0] {
-			t.Fatalf("%s: the same panel wrote %v and then %v", one.span, where, again)
+		again, _ := panelPredicates(panel, nil, decl, nil)
+		if !reflect.DeepEqual(again, where) {
+			t.Fatalf("%s: the predicate changed: %+v and %+v", span, where, again)
 		}
 	}
 }

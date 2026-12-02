@@ -35,6 +35,10 @@ import type {
   DocumentPayload,
   Dataset,
   DatasetShape,
+  DatasetPanelRequest,
+  SQLPanelCompareRequest,
+  QueryFilter,
+  DatasetSQLCapability,
   DatasetDefinition,
   DatasetColumn,
   DatasetKind,
@@ -814,15 +818,7 @@ export const workbenchApi = {
       { method: 'DELETE' },
     ),
 
-  // The statement names its own datasets; no caller can inject a second source.
-  // One question, asked one of two ways: a statement, or a dataset and the question over it. A chart
-  // fence, a dashboard panel and the tool that answers a conversation all arrive here.
-  //
-  // `filters` are the narrowing a dashboard or a page already decided on, and they travel beside the
-  // question rather than inside it: a value is not SQL, and the server is where a column's kind and
-  // a literal's spelling are known.
-  // A statement over the datasets it names. Whoever wrote it wrote it; this side resolves, checks
-  // and runs it.
+  // The SQL statement names its own datasets.
   askStatement: (sql: string, groupId = '', domainId = '', conversationId?: string) =>
     workbenchRequest<DatasetAnswer>('/datasets/ask', {
       method: 'POST',
@@ -830,9 +826,8 @@ export const workbenchApi = {
       body: JSON.stringify({ sql, ...(groupId ? { groupId } : {}), ...(domainId ? { domainId } : {}) }),
     }),
 
-  // One panel: the dashboard side writes the statement from the panel's question, the dataset side
-  // runs it. Used by a panel that is not saved to any dashboard yet.
-  askPanel: (panel: Record<string, unknown>, conditions?: unknown[], groupId = '', conversationId?: string) =>
+  // Ask a panel directly, including panels that are not saved on a dashboard yet.
+  askPanel: (panel: DatasetPanelRequest, conditions?: QueryFilter[], groupId = '', conversationId?: string) =>
     workbenchRequest<DatasetAnswer>('/panels/ask', {
       method: 'POST',
       headers: conversationHeaders(conversationId),
@@ -846,13 +841,31 @@ export const workbenchApi = {
   // The same panel over the board's period and the period before it. Year on year and period on
   // period are computed by the server from the panel's own question.
   comparePanel: (
-    panel: Record<string, unknown>,
+    panel: DatasetPanelRequest,
     compare: PanelCompareQuery,
-    conditions?: unknown[],
+    conditions?: QueryFilter[],
     groupId = '',
     conversationId?: string,
   ) =>
     workbenchRequest<PanelCompareAnswer>('/panels/compare', {
+      method: 'POST',
+      headers: conversationHeaders(conversationId),
+      body: JSON.stringify({
+        panel,
+        compare,
+        ...(conditions && conditions.length > 0 ? { conditions } : {}),
+        ...(groupId ? { groupId } : {}),
+      }),
+    }),
+
+  compareSQLPanel: (
+    panel: SQLPanelCompareRequest,
+    compare: PanelCompareQuery,
+    conditions?: QueryFilter[],
+    groupId = '',
+    conversationId?: string,
+  ) =>
+    workbenchRequest<PanelCompareAnswer>('/panels/sql/compare', {
       method: 'POST',
       headers: conversationHeaders(conversationId),
       body: JSON.stringify({
@@ -939,7 +952,7 @@ export const workbenchApi = {
   // What a panel's field list reads before it knows what to offer: the columns by the name a
   // question writes, what each may be used for, and the display name it carries.
   datasetShape: (slug: string, query?: { group?: string; expressions?: boolean }, conversationId?: string) =>
-    workbenchRequest<{ dataset: DatasetShape; sqlFunctions?: { name: string; signature: string }[] }>(`/datasets/${encodeURIComponent(slug)}/shape${toQuery(query)}`, {
+    workbenchRequest<{ dataset: DatasetShape; sqlFunctions?: DatasetSQLCapability[]; sqlFeatures?: DatasetSQLCapability[] }>(`/datasets/${encodeURIComponent(slug)}/shape${toQuery(query)}`, {
       headers: conversationHeaders(conversationId),
     }),
 

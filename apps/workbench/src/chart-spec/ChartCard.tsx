@@ -231,30 +231,19 @@ export default function ChartCard({
     queryFn: async (): Promise<{ answer: DatasetAnswer; compare: PanelCompareAnswer | null }> => {
       const narrowed = filters && filters.length > 0 ? filters : undefined
       const domainId = panel.domainId || undefined
+      const datasetPanel = { dataset: panel.dataset, question: panel.question, timezone: panel.timezone, domainId }
       const plain = async () =>
         validateAnswer(
           panel.sql
             ? await api.askStatement(panel.sql, homeKey, domainId, ...conversationArg)
-            : await api.askPanel(
-                { dataset: panel.dataset, question: panel.question, timezone: panel.timezone, domainId },
-                narrowed,
-                homeKey,
-                ...conversationArg,
-              ),
+            : await api.askPanel(datasetPanel, narrowed, homeKey, ...conversationArg),
         )
       if (comparing) {
-        // Both ways of asking go through the same door when compared: the server answers the period
-        // on the board and the period before it, and lines the rows up.
         try {
-          const compared = await api.comparePanel(
-            panel.sql
-              ? { sql: panel.sql, timezone: panel.timezone, domainId }
-              : { dataset: panel.dataset, question: panel.question, timezone: panel.timezone, domainId },
-            compareRequest(panel),
-            narrowed,
-            homeKey,
-            ...conversationArg,
-          )
+          const compare = compareRequest(panel)
+          const compared = panel.sql
+            ? await api.compareSQLPanel({ sql: panel.sql, timezone: panel.timezone, domainId }, compare, narrowed, homeKey, ...conversationArg)
+            : await api.comparePanel(datasetPanel, compare, narrowed, homeKey, ...conversationArg)
           return {
             answer: validateAnswer(compared.current),
             compare: compared.unavailable ? null : compared,

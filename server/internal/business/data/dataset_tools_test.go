@@ -232,7 +232,7 @@ func TestDatasetDescriptionHasNoFunctionRegistry(t *testing.T) {
 			t.Errorf("signature documentation missing %s", name)
 		}
 	}
-	if !strings.Contains(functionSignatures(), "count(distinct value)") || strings.Contains(datasetInstructions, "count_distinct") {
+	if !strings.Contains(datasetInstructions, "count(distinct value)") || strings.Contains(datasetInstructions, "count_distinct") {
 		t.Error("the instructions must expose COUNT(DISTINCT value) as the distinct count syntax")
 	}
 }
@@ -929,5 +929,28 @@ func TestDatasetColumnSchemaDescribeIsRecursiveAndPrivate(t *testing.T) {
 	m := shape.Columns[0].Fields[1].Element
 	if !m.Keys || m.Value.Fields[0].Description != " Item name " || !m.Value.Fields[1].Time || m.Value.Fields[1].Show {
 		t.Fatalf("recursive description changed semantics: %+v", m)
+	}
+}
+
+func TestStructuredDatasetQuestionUsesTheAuthorizedSnapshotBeforeCache(t *testing.T) {
+	s, state := newDatasetGroupService(t)
+	actor := &domain.User{ID: "reader", Role: domain.RoleMember}
+	buildCalls := 0
+	build := func(declaration *domain.Dataset) (domain.Question, error) {
+		buildCalls++
+		if declaration.Slug != "orders" || len(declaration.Columns) == 0 {
+			t.Fatalf("unexpected dataset snapshot: %+v", declaration)
+		}
+		return domain.Question{Select: []domain.Select{{Key: "id", Expr: domain.Expr{Kind: domain.ExprColumn, Name: "id"}}}}, nil
+	}
+	result, err := s.QueryStructuredDataset(context.Background(), actor, "team", testDomainID, "orders", build)
+	if err != nil || !result.Cached {
+		t.Fatalf("bound panel did not use the answer cache: %v, %v", result, err)
+	}
+	delete(state.groupGrants, "orders-id:team")
+	_, err = s.QueryStructuredDataset(context.Background(), actor, "team", testDomainID, "orders", build)
+	requireDatasetGroupForbidden(t, err)
+	if buildCalls != 1 || state.reads["cache"] != 1 {
+		t.Fatalf("a revoked grant reached the builder or cache: %d, %v", buildCalls, state.reads)
 	}
 }

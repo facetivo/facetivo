@@ -7,17 +7,9 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
-	"github.com/facetivo/facetivo/server/internal/platform/dialect"
+	"github.com/facetivo/facetivo/server/internal/platform/querylang"
+	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
 )
-
-func filterableAggregate(fn string) bool {
-	switch fn {
-	case "count", "sum", "avg", "min", "max", "percentile":
-		return true
-	default:
-		return false
-	}
-}
 
 func (r *resolver) aggregateFilter(predicate domain.Expr, path string) (expression, bool) {
 	path += ".filter"
@@ -34,37 +26,30 @@ func (r *resolver) aggregateFilter(predicate domain.Expr, path string) (expressi
 	return value, true
 }
 
-func filteredArguments(condition string, args []string) []string {
-	if len(args) == 0 {
-		args = []string{"1"}
-	}
-	args[0] = "CASE WHEN " + condition + " THEN " + args[0] + " ELSE NULL END"
-	return args
-}
-
 func (r *resolver) analyzeWindow(e domain.Expr, path string) (expression, bool) {
 	if e.Distinct {
 		return r.error(path, "COUNT(DISTINCT ...) is not supported as a window function")
 	}
-	if r.dialect.Name == "local" {
+	if !querylang.SyntaxAvailable(querylang.WindowOver, r.engine) {
 		return r.error(path, "window functions require a database connection")
 	}
 	fn := strings.ToLower(strings.TrimSpace(e.Fn))
-	ranking := fn == "row_number" || fn == "rank" || fn == "dense_rank"
-	offset := fn == "lag" || fn == "lead"
-	aggregate := fn == "sum" || fn == "avg" || fn == "count" || fn == "min" || fn == "max"
-	if !ranking && !offset && !aggregate {
+	spec, known := querylang.Function(fn)
+	if !known || spec.Window == querylang.NoWindow || !spec.Available(r.engine) {
 		return r.error(path, "unsupported window function "+fn)
 	}
-	if (ranking || offset) && (len(e.Window.Order) == 0 || e.Window.Frame != nil || e.Filter != nil) {
+	offset := spec.Window == querylang.OffsetWindow
+	aggregate := spec.Window == querylang.AggregateWindow
+	if !aggregate && (len(e.Window.Order) == 0 || e.Window.Frame != nil || e.Filter != nil) {
 		return r.error(path, "a ranking or offset window needs ORDER BY and takes neither a frame nor FILTER")
 	}
 	n := len(e.Args)
-	if (ranking && n != 0) || (offset && (n < 1 || n > 3)) || (aggregate && fn != "count" && n != 1) || (fn == "count" && n > 1) {
+	if !spec.Accepts(n) {
 		return r.error(path, "invalid argument count for window function "+fn)
 	}
 	var values []expression
-	var args, types []string
+	var args []*queryplan.Expr
+	var types []string
 	for i, arg := range e.Args {
 		value, ok := r.analyze(arg, fmt.Sprintf("%s.args[%d]", path, i), false)
 		if !ok {
@@ -74,17 +59,17 @@ func (r *resolver) analyzeWindow(e domain.Expr, path string) (expression, bool) 
 			return r.error(path, "window arguments must be non-window scalar values")
 		}
 		values = append(values, value)
-		args, types = append(args, value.sql), append(types, value.returns)
+		args, types = append(args, value.plan), append(types, value.returns)
 	}
-	if (fn == "sum" || fn == "avg") && types[0] != datasource.TypeNumber {
-		return r.error(path, "sum and avg windows need a numeric argument")
+	returns, valid := spec.ResolveTypes(types)
+	if !valid {
+		return r.error(path, fn+" window has incompatible argument types")
 	}
-	returns := datasource.TypeNumber
-	if offset || fn == "min" || fn == "max" {
+	if offset {
 		returns = types[0]
-		if !unionScalar(returns) {
-			return r.error(path, "this window function requires a scalar argument")
-		}
+	}
+	if !unionScalar(returns) {
+		return r.error(path, "this window function requires a scalar argument")
 	}
 	if offset {
 		if n >= 2 && !nonnegativeInteger(e.Args[1]) {
@@ -96,9 +81,9 @@ func (r *resolver) analyzeWindow(e domain.Expr, path string) (expression, bool) 
 	}
 	for _, value := range values {
 		use := "show"
-		if aggregate && fn != "count" {
+		if aggregate && spec.Access == querylang.Statistical {
 			use = "aggregate"
-		} else if aggregate && !value.countable {
+		} else if aggregate && spec.Access == querylang.Presence && !value.countable {
 			use = "filter"
 		} else if aggregate {
 			continue
@@ -109,6 +94,7 @@ func (r *resolver) analyzeWindow(e domain.Expr, path string) (expression, bool) 
 	}
 	// Window inputs are already checked at their point of use. Keep their SQL grouping
 	// dependencies, including nested aggregates, independent of the window result.
+	var filter *queryplan.Expr
 	if e.Filter != nil {
 		predicate, ok := r.aggregateFilter(*e.Filter, path)
 		if !ok {
@@ -118,16 +104,17 @@ func (r *resolver) analyzeWindow(e domain.Expr, path string) (expression, bool) 
 		if n == 0 {
 			types = []string{datasource.TypeNumber}
 		}
-		args = filteredArguments(predicate.sql, args)
+		filter = predicate.plan
 	}
-	var partition, ordering []string
+	var partition []*queryplan.Expr
+	var ordering []queryplan.Sort[*queryplan.Expr]
 	for i, key := range e.Window.Partition {
 		value, ok := r.windowKey(key, fmt.Sprintf("%s.window.partition[%d]", path, i))
 		if !ok {
 			return expression{}, false
 		}
 		values = append(values, value)
-		partition = append(partition, value.sql)
+		partition = append(partition, value.plan)
 	}
 	for i, key := range e.Window.Order {
 		keyPath := fmt.Sprintf("%s.window.order[%d]", path, i)
@@ -139,34 +126,23 @@ func (r *resolver) analyzeWindow(e domain.Expr, path string) (expression, bool) 
 			return r.error(keyPath, "NULL ordering must be first or last")
 		}
 		values = append(values, value)
-		ordering = append(ordering, r.dialect.SortSQL(dialect.Sort{Expression: value.sql, Desc: key.Desc, Nulls: key.Nulls}))
+		ordering = append(ordering, queryplan.Sort[*queryplan.Expr]{Expression: value.plan, Desc: key.Desc, Nulls: key.Nulls})
 	}
-	frame, ok := rowsFrameSQL(e.Window.Frame)
-	if !ok || (frame != "" && len(ordering) == 0) {
+	frame := e.Window.Frame
+	if !validRowsFrame(frame) || (frame != nil && len(ordering) == 0) {
 		return r.error(path, "a ROWS frame needs ordered rows and valid boundaries")
 	}
-	var call string
-	if ranking || offset {
-		call, frame = r.dialect.WindowCall(fn, args, frame)
-	} else {
-		call, ok = r.dialect.Call(fn, args, types)
-		if !ok {
-			return r.error(path, "this database cannot write the window function "+fn)
-		}
-	}
-	clauses := make([]string, 0, 3)
-	if len(partition) > 0 {
-		clauses = append(clauses, "PARTITION BY "+strings.Join(partition, ", "))
-	}
-	if len(ordering) > 0 {
-		clauses = append(clauses, "ORDER BY "+strings.Join(ordering, ", "))
-	}
-	if frame != "" {
-		clauses = append(clauses, frame)
+	special := !aggregate
+	if !special {
+		call := operation(path, "this database cannot write the window function "+fn, queryplan.Call, fn, args...)
+		call.Types, call.Filter = types, filter
+		args = []*queryplan.Expr{call}
 	}
 	out := combine(values...)
 	out.refs = nil
-	out.sql, out.returns, out.window = call+" OVER ("+strings.Join(clauses, " ")+")", returns, true
+	out.plan = queryplan.Node(queryplan.Window, fn, args...)
+	out.plan.Window = &queryplan.WindowSpec{Partition: partition, Order: ordering, Frame: frame, NeedsDialectCall: special}
+	out.returns, out.window = returns, true
 	return out, true
 }
 
@@ -189,28 +165,28 @@ func nonnegativeInteger(expr domain.Expr) bool {
 	return expr.Kind == domain.ExprLiteral && expr.Type == datasource.TypeNumber && err == nil && n >= 0
 }
 
-func rowsFrameSQL(frame *domain.WindowFrame) (string, bool) {
+func validRowsFrame(frame *domain.WindowFrame) bool {
 	if frame == nil {
-		return "", true
+		return true
 	}
-	boundary := func(bound domain.WindowBoundary) (string, int, bool) {
+	boundary := func(bound domain.WindowBoundary) (int, bool) {
 		switch bound.Kind {
 		case domain.WindowUnboundedPreceding:
-			return "UNBOUNDED PRECEDING", -1 << 62, bound.Rows == 0
+			return -1 << 62, bound.Rows == 0
 		case domain.WindowPreceding:
-			return strconv.Itoa(bound.Rows) + " PRECEDING", -bound.Rows, bound.Rows >= 0
+			return -bound.Rows, bound.Rows >= 0
 		case domain.WindowCurrentRow:
-			return "CURRENT ROW", 0, bound.Rows == 0
+			return 0, bound.Rows == 0
 		case domain.WindowFollowing:
-			return strconv.Itoa(bound.Rows) + " FOLLOWING", bound.Rows, bound.Rows >= 0
+			return bound.Rows, bound.Rows >= 0
 		case domain.WindowUnboundedFollowing:
-			return "UNBOUNDED FOLLOWING", 1 << 62, bound.Rows == 0
+			return 1 << 62, bound.Rows == 0
 		default:
-			return "", 0, false
+			return 0, false
 		}
 	}
-	start, a, validStart := boundary(frame.Start)
-	end, b, validEnd := boundary(frame.End)
-	return "ROWS BETWEEN " + start + " AND " + end, validStart && validEnd && a <= b &&
+	start, validStart := boundary(frame.Start)
+	end, validEnd := boundary(frame.End)
+	return validStart && validEnd && start <= end &&
 		frame.End.Kind != domain.WindowUnboundedPreceding && frame.Start.Kind != domain.WindowUnboundedFollowing
 }

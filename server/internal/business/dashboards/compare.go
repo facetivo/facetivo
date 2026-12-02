@@ -2,7 +2,6 @@ package dashboards
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -10,7 +9,6 @@ import (
 	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
-	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
 
 // Year-on-year and period-on-period are computed here, not stored anywhere.
@@ -19,7 +17,7 @@ import (
 // for it first. The answer is the same question asked twice: once over the period the board is
 // showing, once over the period before it. Nothing about the question changes but the span of
 // time it reads — the select, the grouping, the conditions and the permission checks are the
-// panel's own, and both statements go through the same door every panel goes through.
+// panel's own. Each mode supplies its own way of running a period.
 
 // Compare kinds a panel may ask for.
 const (
@@ -41,13 +39,6 @@ type compareSpec struct {
 	// row with the same keys.
 	Keys  []string `json:"keys,omitempty"`
 	Kinds []string `json:"kinds"`
-}
-
-type panelCompareBody struct {
-	Panel      domain.DashboardPanel `json:"panel"`
-	GroupID    string                `json:"groupId"`
-	Conditions []panelCondition      `json:"conditions,omitempty"`
-	Compare    compareSpec           `json:"compare"`
 }
 
 // comparePeriod is a half-open span: From is included, To is not.
@@ -310,25 +301,6 @@ func spanConditions(field string, s span) []panelCondition {
 	}
 }
 
-// wrapStatement narrows a statement by a column of its own answer. The statement is not rewritten
-// — it is the panel's, and reading it back into a tree would be a second opinion about it — so the
-// period is a condition on the rows it returns.
-func wrapStatement(statement, field string, s span) string {
-	inner := strings.TrimRight(strings.TrimSpace(statement), "; \n\t")
-	period := s.period()
-	column := `"answer".` + quoteIdent(field)
-	return "SELECT * FROM (" + inner + ") AS \"answer\" WHERE " +
-		column + " >= " + quoteText(period.From) + " AND " + column + " < " + quoteText(period.To)
-}
-
-func quoteIdent(name string) string {
-	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
-}
-
-func quoteText(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
-}
-
 // align lines the rows of the period before up with the current rows: same keys, and — for a panel
 // grouped by time — the bucket the current one is compared with.
 func align(current, previous *domain.QueryResult, keys []string, timeKey string,
@@ -406,86 +378,52 @@ func align(current, previous *domain.QueryResult, keys []string, timeKey string,
 	return out
 }
 
-// statementError is a panel that could not be written as a statement: a column its dataset does not
-// have, a question that selects nothing. It is the panel's mistake and is said as one.
-type statementError struct{ err error }
-
-func (e *statementError) Error() string { return e.err.Error() }
-func (e *statementError) Unwrap() error { return e.err }
-
-// statementFor writes the panel for one period: its own question with the period's two bounds in
-// place of whatever bounded the time column before.
-func (s *Service) statementFor(ctx context.Context, actor *domain.User, body panelCompareBody,
-	period *span) (string, error) {
-	field := strings.TrimSpace(body.Compare.TimeField)
-	if strings.TrimSpace(body.Panel.SQL) != "" {
-		if period == nil {
-			return body.Panel.SQL, nil
-		}
-		return wrapStatement(body.Panel.SQL, field, *period), nil
+func panelConditions(own []domain.DashboardPanelFilter, given []panelCondition) []panelCondition {
+	bounds := make([]panelCondition, 0, len(own)+len(given))
+	for _, one := range own {
+		bounds = append(bounds, panelCondition{Field: one.Field, Op: one.Op, Values: one.Values})
 	}
-	panel := body.Panel
-	conditions := body.Conditions
-	if period != nil {
-		own := make([]domain.DashboardPanelFilter, 0, len(panel.Filters))
-		for _, one := range panel.Filters {
-			if strings.TrimSpace(one.Field) != field {
-				own = append(own, one)
-			}
-		}
-		panel.Filters = own
-		conditions = append(withoutTime(conditions, field), spanConditions(field, *period)...)
-	}
-	statement, err := s.panelStatement(ctx, actor, strings.TrimSpace(body.GroupID), panel, conditions)
-	if err != nil {
-		var apiError *httpx.Error
-		if errors.As(err, &apiError) {
-			return "", err
-		}
-		return "", &statementError{err: err}
-	}
-	return statement, nil
+	return append(bounds, given...)
 }
 
-// ComparePanel answers a panel for the period on the board and for the periods it is compared with.
-func (s *Service) ComparePanel(ctx context.Context, actor *domain.User, body panelCompareBody,
-	now time.Time) (*compareResult, error) {
-	if strings.Contains(body.Panel.SQL, "@") {
-		pinned, err := s.declarations.PinDataDefinitions(ctx, actor, strings.TrimSpace(body.GroupID),
-			strings.TrimSpace(body.Panel.DomainID), body.Panel.SQL)
-		if err != nil {
-			return nil, err
+func (s *Service) compareStructuredPanel(ctx context.Context, actor *domain.User, groupID string,
+	panel structuredPanelQuery, conditions []panelCondition, spec compareSpec, now time.Time) (*compareResult, error) {
+	bounds := panelConditions(panel.Filters, conditions)
+	panel.Filters = nil
+	field := strings.TrimSpace(spec.TimeField)
+	return comparePeriods(spec, panel.TimeZone, bounds, now, func(period *span) (*domain.QueryResult, error) {
+		conditions := bounds
+		if period != nil {
+			conditions = append(withoutTime(bounds, field), spanConditions(field, *period)...)
 		}
-		body.Panel.SQL = pinned
-	}
+		return s.queryStructuredPanel(ctx, actor, groupID, panel, conditions)
+	})
+}
+
+// comparePeriods calculates and aligns the periods. Its reader receives nil for an unbounded read.
+func comparePeriods(spec compareSpec, timezone string, bounds []panelCondition, now time.Time,
+	query func(*span) (*domain.QueryResult, error)) (*compareResult, error) {
 	loc := time.UTC
-	if zone := strings.TrimSpace(body.Panel.TimeZone); zone != "" {
+	if zone := strings.TrimSpace(timezone); zone != "" {
 		if found, err := time.LoadLocation(zone); err == nil {
 			loc = found
 		}
 	}
 	now = now.In(loc)
-	ask := func(statement string) (*domain.QueryResult, error) {
-		return s.declarations.AskSQLInDomain(ctx, actor, strings.TrimSpace(body.GroupID), strings.TrimSpace(body.Panel.DomainID), statement)
-	}
 	plain := func(reason string) (*compareResult, error) {
-		statement, err := s.statementFor(ctx, actor, body, nil)
-		if err != nil {
-			return nil, err
-		}
-		result, err := ask(statement)
+		result, err := query(nil)
 		if err != nil {
 			return nil, err
 		}
 		return &compareResult{Current: result, Unavailable: reason}, nil
 	}
 
-	field := strings.TrimSpace(body.Compare.TimeField)
+	field := strings.TrimSpace(spec.TimeField)
 	if field == "" {
 		return plain("time")
 	}
 	kinds := make([]string, 0, 2)
-	for _, kind := range body.Compare.Kinds {
+	for _, kind := range spec.Kinds {
 		if kind == compareYoY || kind == comparePrevious {
 			kinds = append(kinds, kind)
 		}
@@ -493,30 +431,19 @@ func (s *Service) ComparePanel(ctx context.Context, actor *domain.User, body pan
 	if len(kinds) == 0 {
 		return plain("kind")
 	}
-	// The panel's own bound on the time column comes before the board's, the same order a panel is
-	// narrowed in.
-	bounds := make([]panelCondition, 0, len(body.Panel.Filters)+len(body.Conditions))
-	for _, one := range body.Panel.Filters {
-		bounds = append(bounds, panelCondition{Field: one.Field, Op: one.Op, Values: one.Values})
-	}
-	bounds = append(bounds, body.Conditions...)
 	current, ok := currentSpan(bounds, field, now, loc)
 	if !ok {
 		return plain("range")
 	}
 
-	grain := strings.TrimSpace(body.Compare.Grain)
+	grain := strings.TrimSpace(spec.Grain)
 	if grain == "" {
 		grain = "day"
 	}
-	timeKey := strings.TrimSpace(body.Compare.TimeKey)
+	timeKey := strings.TrimSpace(spec.TimeKey)
 	grouped := timeKey != ""
 
-	statement, err := s.statementFor(ctx, actor, body, &current)
-	if err != nil {
-		return nil, err
-	}
-	answer, err := ask(statement)
+	answer, err := query(&current)
 	if err != nil {
 		return nil, err
 	}
@@ -525,17 +452,13 @@ func (s *Service) ComparePanel(ctx context.Context, actor *domain.User, body pan
 		Periods:  map[string]comparePeriod{"current": current.period()},
 		Previous: map[string][][]any{},
 	}
-	keys := body.Compare.Keys
+	keys := spec.Keys
 	if keys == nil {
 		keys = inferKeys(answer, timeKey)
 	}
 	for _, kind := range kinds {
 		earlier, back := previousSpan(current, kind, grain, grouped)
-		statement, err := s.statementFor(ctx, actor, body, &earlier)
-		if err != nil {
-			return nil, err
-		}
-		before, err := ask(statement)
+		before, err := query(&earlier)
 		if err != nil {
 			return nil, err
 		}

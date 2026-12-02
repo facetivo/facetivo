@@ -1,7 +1,6 @@
 package dashboards
 
 import (
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -23,8 +22,7 @@ func NewHandler(service *Service) *Handler { return &Handler{service: service} }
 // themselves so a condition can be written the way its column is declared.
 type panelAskBody struct {
 	Panel domain.DashboardPanel `json:"panel"`
-	// GroupID is the space the board is open in: its dataset grants are the group's, the same rule a
-	// statement sent to /datasets/ask follows.
+	// GroupID identifies the workspace whose dataset grants apply.
 	GroupID string `json:"groupId"`
 	// Conditions are what narrows the panel, already resolved: a board's filter value and a condition
 	// the panel carries are the same thing by the time they reach here.
@@ -39,37 +37,20 @@ type panelCondition struct {
 	Values []string `json:"values"`
 }
 
-// AskPanel answers one panel. It writes the statement here — the panel model is this side's — and
-// hands it to the dataset side to resolve, check and run.
+// AskPanel executes the structured query of a dataset panel.
 func (h *Handler) AskPanel(w http.ResponseWriter, r *http.Request) {
 	var body panelAskBody
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	actor := httpx.Actor(r.Context())
-	groupID := strings.TrimSpace(body.GroupID)
-	statement := strings.TrimSpace(body.Panel.SQL)
-	if statement != "" {
-		if body.Panel.Dataset != "" || len(body.Panel.Question) != 0 || len(body.Panel.Filters) != 0 || len(body.Conditions) != 0 {
-			httpx.Fail(w, r, httpx.ValidationError(map[string]string{"panel": "A SQL panel supplies its query and filters in the statement."}))
-			return
-		}
-	} else {
-		var err error
-		statement, err = h.service.panelStatement(r.Context(), actor, groupID, body.Panel, body.Conditions)
-		if err != nil {
-			var apiError *httpx.Error
-			if errors.As(err, &apiError) {
-				httpx.Fail(w, r, err)
-				return
-			}
-			httpx.Fail(w, r, httpx.ValidationError(map[string]string{"panel": err.Error()}))
-			return
-		}
+	panel, err := structuredPanelOf(body.Panel)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
 	}
-	result, err := h.service.declarations.AskSQLInDomain(r.Context(), actor,
-		groupID, strings.TrimSpace(body.Panel.DomainID), statement)
+	result, err := h.service.queryStructuredPanel(r.Context(), httpx.Actor(r.Context()),
+		strings.TrimSpace(body.GroupID), panel, body.Conditions)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -77,23 +58,55 @@ func (h *Handler) AskPanel(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, result)
 }
 
-// ComparePanel answers a panel for the period on the board and for the period before it. The
-// comparison is computed from the panel's own question; nothing has to be stored for it.
+type panelCompareBody struct {
+	panelAskBody
+	Compare compareSpec `json:"compare"`
+}
+
+// ComparePanel compares periods for a structured dataset panel.
 func (h *Handler) ComparePanel(w http.ResponseWriter, r *http.Request) {
 	var body panelCompareBody
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	result, err := h.service.ComparePanel(r.Context(), httpx.Actor(r.Context()), body, time.Now())
+	panel, err := structuredPanelOf(body.Panel)
 	if err != nil {
-		// A panel that names a column its dataset does not have is a mistake in the panel; anything
-		// else — a refusal, a missing dataset, a failed query — is said the way every ask says it.
-		var written *statementError
-		if errors.As(err, &written) {
-			httpx.Fail(w, r, httpx.ValidationError(map[string]string{"panel": written.Error()}))
-			return
-		}
+		httpx.Fail(w, r, err)
+		return
+	}
+	result, err := h.service.compareStructuredPanel(r.Context(), httpx.Actor(r.Context()),
+		strings.TrimSpace(body.GroupID), panel, body.Conditions, body.Compare, time.Now())
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, result)
+}
+
+type sqlPanelCompareBody struct {
+	Panel      sqlPanelQuery    `json:"panel"`
+	GroupID    string           `json:"groupId"`
+	Conditions []panelCondition `json:"conditions,omitempty"`
+	Compare    compareSpec      `json:"compare"`
+}
+
+// CompareSQLPanel compares periods of the result of a SQL statement.
+func (h *Handler) CompareSQLPanel(w http.ResponseWriter, r *http.Request) {
+	var body sqlPanelCompareBody
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	panel := body.Panel
+	panel.SQL, panel.DomainID = strings.TrimSpace(panel.SQL), strings.TrimSpace(panel.DomainID)
+	if panel.SQL == "" {
+		httpx.Fail(w, r, httpx.ValidationError(map[string]string{"panel.sql": "Supply a SQL statement for this panel."}))
+		return
+	}
+	result, err := h.service.compareSQLPanel(r.Context(), httpx.Actor(r.Context()),
+		strings.TrimSpace(body.GroupID), panel, body.Conditions, body.Compare, time.Now())
+	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}

@@ -5,103 +5,75 @@ import (
 	"fmt"
 	"math"
 	"sort"
-	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
-	"github.com/facetivo/facetivo/server/internal/platform/dialect"
+	"github.com/facetivo/facetivo/server/internal/platform/querylang"
+	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
 )
 
-// A frame is a table this process holds: typed columns and rows of values, the same shape a
-// dataframe has in a notebook.
-//
-// What is answered here is one table read row by row: keep the rows a condition allows, project the
-// columns asked for, order and cut them. Nothing here collapses rows — no counting, no summing, no
-// grouping — because an enumeration is a list of codes and names, and because a second implementation
-// of what an aggregate means is a second answer to the same question. A question that aggregates, or
-// that joins, is a plan the dataset's own engine runs; paying for it there is the accepted cost.
+// A frame executes a bound plan over one table of platform-owned rows.
 type frame struct {
-	// names is the column names in the order the rows hold them; at is the same, by name.
-	names         []string
-	rows          [][]any
-	at            map[string]int
-	columns       []domain.DatasetColumn
-	aggregateOnly bool
+	rows [][]any
+	at   map[string]int
 }
 
-func newFrame(names []string, rows [][]any) *frame {
-	out := &frame{names: names, rows: rows, at: map[string]int{}}
-	for i, name := range names {
-		out.at[name] = i
+func frameOf(table *queryplan.LocalTable) *frame {
+	out := &frame{rows: table.Rows, at: make(map[string]int, len(table.Columns))}
+	for i, column := range table.Columns {
+		out.at[column.Name] = i
 	}
 	return out
 }
 
-func frameOf(item *domain.Dataset) *frame {
-	names := make([]string, len(item.Columns))
-	for i, column := range item.Columns {
-		names[i] = column.Name
-	}
-	data := newFrame(names, item.Rows)
-	data.columns = item.Columns
-	data.aggregateOnly = item.ResultMode == domain.DatasetResultAggregate
-	return data
-}
-
 type frameRow []any
 
-// answer runs a question over the frames it names.
-func validateFrameQuestion(question domain.Question, aggregateOnly bool) error {
-	if len(question.Select) == 0 {
+func validateFramePlan(plan queryplan.Bound, aggregateOnly bool) error {
+	if len(plan.Select) == 0 {
 		return fmt.Errorf("a question with nothing selected has no answer")
 	}
-	if len(question.Joins) > 0 {
+	if len(plan.Joins) > 0 {
 		return fmt.Errorf("a join is not answered over rows the platform keeps: no engine is involved, so there is nothing to join them with")
 	}
-	if question.From.Query != nil {
+	if plan.From.Query != nil || plan.From.Local == nil || len(plan.With)+len(plan.UnionAll) != 0 {
 		return fmt.Errorf("a nested question is not answered over rows the platform keeps; ask it as its own question")
 	}
-	if strings.TrimSpace(question.From.Dataset) == "" {
-		return fmt.Errorf("a question has to name the table it reads")
-	}
-	if len(question.Group) > 0 || len(question.GroupKeys) > 0 || len(question.GroupSets) > 0 || len(question.Having) > 0 {
-		if aggregateOnly {
-			if _, _, ok := groupedFrameCount(question); ok {
-				return nil
-			}
-		}
-		return fmt.Errorf("grouping is an answer an engine gives; this table is read row by row")
-	}
-	if _, ok := countOf(question); !ok {
-		for _, item := range question.Select {
-			if containsAggregate(item.Expr) {
-				return fmt.Errorf("counting and summing are answers an engine gives; this table is read row by row")
-			}
+	grouped := len(plan.Group)+len(plan.GroupKeys)+len(plan.GroupSets)+len(plan.Having) > 0
+	if grouped {
+		if _, _, supported := groupedFrameCount(plan); !aggregateOnly || !supported {
+			return fmt.Errorf("grouping is an answer an engine gives; this table is read row by row")
 		}
 	}
-	return nil
+	count := wholeFrameCount(plan)
+	var invalid error
+	plan.Walk(func(expression *queryplan.Expr) {
+		expression.Walk(func(node *queryplan.Expr) {
+			if invalid != nil {
+				return
+			}
+			switch node.Op {
+			case queryplan.Column, queryplan.Literal, queryplan.TemporalLiteral, queryplan.Parentheses,
+				queryplan.Compare, queryplan.Arithmetic, queryplan.AndOr, queryplan.Not, queryplan.List, queryplan.Case:
+			case queryplan.Call:
+				if !frameCountStar(node) && !querylang.LocalScalar(node.Name) {
+					invalid = fmt.Errorf("%s cannot be computed over rows the platform keeps", node.Name)
+				} else if frameCountStar(node) && !count && !grouped {
+					invalid = fmt.Errorf("counting and summing are answers an engine gives; this table is read row by row")
+				}
+			default:
+				invalid = fmt.Errorf("a %q expression cannot be read over rows the platform keeps", node.Op)
+			}
+		})
+	})
+	return invalid
 }
 
-func (f *frame) answer(question domain.Question) ([]string, [][]any, error) {
-	if err := validateFrameQuestion(question, f.aggregateOnly); err != nil {
-		return nil, nil, err
-	}
-	if len(f.columns) != 0 {
-		var err error
-		question, err = f.encodeTemporalQuestion(question)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-	rows := make([]frameRow, 0, len(f.rows))
-	for _, row := range f.rows {
-		rows = append(rows, frameRow(row))
-	}
-
-	kept := make([]frameRow, 0, len(rows))
-	for _, row := range rows {
+func (f *frame) answer(plan queryplan.Bound) ([]string, [][]any, error) {
+	kept := make([]frameRow, 0, len(f.rows))
+	for _, values := range f.rows {
+		row := frameRow(values)
 		ok := true
-		for _, condition := range question.Where {
+		for _, condition := range plan.Where {
 			value, err := f.value(condition, row)
 			if err != nil {
 				return nil, nil, err
@@ -116,26 +88,26 @@ func (f *frame) answer(question domain.Question) ([]string, [][]any, error) {
 		}
 	}
 
-	names := make([]string, len(question.Select))
-	for i, item := range question.Select {
-		names[i] = selectName(item, i)
+	names := make([]string, len(plan.Select))
+	for i, item := range plan.Select {
+		names[i] = item.Alias
 	}
 
-	if question.LimitZero {
+	if plan.LimitZero {
 		return names, [][]any{}, nil
 	}
 	// `count(*)` is the one collapse that reads nothing: it counts rows, and every engine counts the
 	// same rows. Anything that looks inside a value — count of a column, sum, average — is left to an
 	// engine, because there the answer depends on how NULL and type are read.
-	if _, ok := countOf(question); ok {
-		if question.Offset > 0 {
+	if wholeFrameCount(plan) {
+		if plan.Offset > 0 {
 			return names, [][]any{}, nil
 		}
 		return names, [][]any{{float64(len(kept))}}, nil
 	}
 
 	out := make([][]any, 0, len(kept))
-	keys, count, grouping := groupedFrameCount(question)
+	keys, count, grouping := groupedFrameCount(plan)
 	groupRows := map[string][]any{}
 	for _, row := range kept {
 		var key string
@@ -158,13 +130,13 @@ func (f *frame) answer(question domain.Question) ([]string, [][]any, error) {
 				continue
 			}
 		}
-		line := make([]any, len(question.Select))
-		for i, item := range question.Select {
+		line := make([]any, len(plan.Select))
+		for i, item := range plan.Select {
 			if grouping && i == count {
 				line[i] = float64(1)
 				continue
 			}
-			value, err := f.value(item.Expr, row)
+			value, err := f.value(item.Expression, row)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -176,7 +148,7 @@ func (f *frame) answer(question domain.Question) ([]string, [][]any, error) {
 		out = append(out, line)
 	}
 
-	if question.Distinct {
+	if plan.Distinct {
 		seen := make(map[string]bool, len(out))
 		distinct := out[:0]
 		for _, row := range out {
@@ -191,53 +163,48 @@ func (f *frame) answer(question domain.Question) ([]string, [][]any, error) {
 		}
 		out = distinct
 	}
-	if len(question.Order) > 0 {
-		if err := sortAnswer(out, names, question.Order); err != nil {
+	if len(plan.Order) > 0 {
+		if err := sortAnswer(out, plan.Select, plan.Order); err != nil {
 			return nil, nil, err
 		}
 	}
 
-	start := question.Offset
+	start := plan.Offset
 	if start > len(out) {
 		start = len(out)
 	}
 	out = out[start:]
-	if question.Limit > 0 && len(out) > question.Limit {
-		out = out[:question.Limit]
+	if plan.Limit > 0 && len(out) > plan.Limit {
+		out = out[:plan.Limit]
 	}
 	return names, out, nil
 }
 
 // sortAnswer orders the answer by the selections it names.
-func sortAnswer(rows [][]any, names []string, order []domain.Sort) error {
-	index := map[string]int{}
-	for i, name := range names {
-		index[name] = i
-	}
-	type keyed struct {
-		row  []any
-		keys []any
-	}
-	keyedRows := make([]keyed, len(rows))
-	for i, row := range rows {
-		keys := make([]any, len(order))
-		for k, entry := range order {
-			name := sortKey(entry)
-			position, ok := index[name]
-			if !ok {
-				return fmt.Errorf("order names %q, which this answer does not carry", name)
+func sortAnswer(rows [][]any, selections []queryplan.Selection[*queryplan.Expr], order []queryplan.Sort[*queryplan.Expr]) error {
+	positions := make([]int, len(order))
+	for k, entry := range order {
+		position := -1
+		for i, selection := range selections {
+			if entry.Expression.Op == queryplan.Column && entry.Expression.Qualifier == "" && entry.Expression.Name == selection.Alias ||
+				entry.Expression.Identity() == selection.Expression.Identity() {
+				position = i
+				break
 			}
-			keys[k] = row[position]
 		}
-		keyedRows[i] = keyed{row: row, keys: keys}
+		if position < 0 {
+			return fmt.Errorf("order must name a column this answer carries")
+		}
+		positions[k] = position
 	}
-	sort.SliceStable(keyedRows, func(a, b int) bool {
+	sort.SliceStable(rows, func(a, b int) bool {
 		for k, entry := range order {
-			left, right := keyedRows[a].keys[k], keyedRows[b].keys[k]
+			position := positions[k]
+			left, right := rows[a][position], rows[b][position]
 			if entry.Nulls != "" && (left == nil) != (right == nil) {
 				return (left == nil) == (entry.Nulls == "first")
 			}
-			if same, ok := compareValues(left, right); ok && same != 0 {
+			if same, ok := querylang.CompareLocal(left, right); ok && same != 0 {
 				if entry.Desc {
 					return same > 0
 				}
@@ -246,43 +213,12 @@ func sortAnswer(rows [][]any, names []string, order []domain.Sort) error {
 		}
 		return false
 	})
-	for i := range keyedRows {
-		rows[i] = keyedRows[i].row
-	}
 	return nil
 }
 
-func sortKey(entry domain.Sort) string {
-	if entry.Expr.Kind == domain.ExprColumn {
-		return entry.Expr.Name
-	}
-	return ""
-}
-
-func selectName(item domain.Select, position int) string {
-	if name := strings.TrimSpace(item.Key); name != "" {
-		return name
-	}
-	if name := strings.TrimSpace(item.As); name != "" {
-		return name
-	}
-	if item.Expr.Kind == domain.ExprColumn {
-		return item.Expr.Name
-	}
-	return fmt.Sprintf("column_%d", position+1)
-}
-
-func (f *frame) value(expr domain.Expr, row frameRow) (any, error) {
-	switch expr.Kind {
-	case domain.ExprColumn:
-		if expr.From != "" {
-			// One table names no sides: `t.code` on a question that reads one table is the same
-			// column, and refusing it would break every question written against an alias.
-			return nil, fmt.Errorf("%q names a source, and this question reads one table", expr.From)
-		}
-		if f == nil {
-			return nil, fmt.Errorf("%q has to be read from a row", expr.Name)
-		}
+func (f *frame) value(expr *queryplan.Expr, row frameRow) (any, error) {
+	switch expr.Op {
+	case queryplan.Column:
 		position, ok := f.at[expr.Name]
 		if !ok {
 			return nil, fmt.Errorf("%q is not a column of this table", expr.Name)
@@ -291,67 +227,76 @@ func (f *frame) value(expr domain.Expr, row frameRow) (any, error) {
 			return nil, nil
 		}
 		return row[position], nil
-
-	case domain.ExprLiteral:
+	case queryplan.Literal, queryplan.TemporalLiteral:
 		return literalValue(expr)
-
-	case domain.ExprBinary:
-		return f.binary(expr, row)
-
-	case domain.ExprUnary:
-		value, err := f.value(firstArg(expr), row)
-		if err != nil {
+	case queryplan.Parentheses:
+		return f.value(expr.Args[0], row)
+	case queryplan.Not:
+		value, err := f.value(expr.Args[0], row)
+		if err != nil || value == nil {
 			return nil, err
 		}
-		switch expr.Op {
-		case domain.OpNot:
-			if value == nil {
-				return nil, nil
-			}
-			return truth(value) == false, nil
-		case domain.OpIsNull:
-			return value == nil, nil
-		case domain.OpIsNotNull:
-			return value != nil, nil
-		case domain.OpSub:
-			number, ok := asNumber(value)
-			if !ok {
-				return nil, fmt.Errorf("cannot negate %v", value)
-			}
-			return -number, nil
-		}
-		return nil, fmt.Errorf("%q is not an operator this build reads", expr.Op)
-
-	case domain.ExprCase:
-		for _, arm := range expr.Whens {
-			condition, err := f.value(arm.Cond, row)
+		return truth(value) == false, nil
+	case queryplan.Compare, queryplan.Arithmetic, queryplan.AndOr:
+		return f.binary(expr, row)
+	case queryplan.Case:
+		for i := 0; i+1 < len(expr.Args); i += 2 {
+			condition, err := f.value(expr.Args[i], row)
 			if err != nil {
 				return nil, err
 			}
 			if truth(condition) == true {
-				return f.value(arm.Then, row)
+				return f.value(expr.Args[i+1], row)
 			}
 		}
-		if expr.Else != nil {
-			return f.value(*expr.Else, row)
+		if len(expr.Args)%2 != 0 {
+			return f.value(expr.Args[len(expr.Args)-1], row)
 		}
 		return nil, nil
-
-	case domain.ExprCall:
-		return f.call(expr, row)
+	case queryplan.Call:
+		args := make([]any, len(expr.Args))
+		for i, arg := range expr.Args {
+			value, err := f.value(arg, row)
+			if err != nil {
+				return nil, err
+			}
+			args[i] = value
+		}
+		return querylang.EvalLocal(expr.Name, args)
 	}
-	return nil, fmt.Errorf("a %q expression cannot be read over rows the platform keeps", expr.Kind)
+	return nil, fmt.Errorf("a %q expression cannot be read over rows the platform keeps", expr.Op)
 }
 
-func (f *frame) binary(expr domain.Expr, row frameRow) (any, error) {
-	if len(expr.Args) != 2 {
-		return nil, fmt.Errorf("%q needs two values", expr.Op)
-	}
+func (f *frame) binary(expr *queryplan.Expr, row frameRow) (any, error) {
 	left, err := f.value(expr.Args[0], row)
 	if err != nil {
 		return nil, err
 	}
-	switch expr.Op {
+	switch expr.Name {
+	case domain.OpIsNull:
+		return left == nil, nil
+	case domain.OpIsNotNull:
+		return left != nil, nil
+	case domain.OpIn, domain.OpNotIn:
+		if left == nil {
+			return nil, nil
+		}
+		hasNull := false
+		list := expr.Args[1]
+		for _, entry := range list.Args {
+			right, err := f.value(entry, row)
+			if err != nil {
+				return nil, err
+			}
+			hasNull = hasNull || right == nil
+			if same, comparable := querylang.CompareLocal(left, right); comparable && same == 0 {
+				return expr.Name == domain.OpIn, nil
+			}
+		}
+		if hasNull {
+			return nil, nil
+		}
+		return expr.Name == domain.OpNotIn, nil
 	case domain.OpAnd:
 		if truth(left) == false {
 			return false, nil
@@ -388,21 +333,21 @@ func (f *frame) binary(expr domain.Expr, row frameRow) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if (left == nil || right == nil) && (expr.Op == domain.OpDistinct || expr.Op == domain.OpNotDistinct) {
+	if (left == nil || right == nil) && (expr.Name == domain.OpDistinct || expr.Name == domain.OpNotDistinct) {
 		equal := left == nil && right == nil
-		return equal == (expr.Op == domain.OpNotDistinct), nil
+		return equal == (expr.Name == domain.OpNotDistinct), nil
 	}
 	if left == nil || right == nil {
 		return nil, nil
 	}
 
-	switch expr.Op {
+	switch expr.Name {
 	case domain.OpEq, domain.OpNe, domain.OpDistinct, domain.OpNotDistinct, domain.OpGt, domain.OpGte, domain.OpLt, domain.OpLte:
-		order, ok := compareValues(left, right)
+		order, ok := querylang.CompareLocal(left, right)
 		if !ok {
 			return nil, fmt.Errorf("%v and %v cannot be compared", left, right)
 		}
-		switch expr.Op {
+		switch expr.Name {
 		case domain.OpEq, domain.OpNotDistinct:
 			return order == 0, nil
 		case domain.OpNe, domain.OpDistinct:
@@ -417,10 +362,10 @@ func (f *frame) binary(expr domain.Expr, row frameRow) (any, error) {
 		return order <= 0, nil
 
 	case domain.OpAdd, domain.OpSub, domain.OpMul, domain.OpDiv, domain.OpMod:
-		a, okA := asNumber(left)
-		b, okB := asNumber(right)
+		a, okA := querylang.LocalNumber(left)
+		b, okB := querylang.LocalNumber(right)
 		if !okA || !okB {
-			if expr.Op == domain.OpAdd {
+			if expr.Name == domain.OpAdd {
 				if textA, ok := left.(string); ok {
 					if textB, ok := right.(string); ok {
 						return textA + textB, nil
@@ -429,7 +374,7 @@ func (f *frame) binary(expr domain.Expr, row frameRow) (any, error) {
 			}
 			return nil, fmt.Errorf("%v and %v are not both numbers", left, right)
 		}
-		switch expr.Op {
+		switch expr.Name {
 		case domain.OpAdd:
 			return a + b, nil
 		case domain.OpSub:
@@ -457,231 +402,53 @@ func (f *frame) binary(expr domain.Expr, row frameRow) (any, error) {
 			return nil, fmt.Errorf("%v is not a pattern", right)
 		}
 		matched := likeMatch(text, pattern)
-		if expr.Op == domain.OpNotLike {
+		if expr.Name == domain.OpNotLike {
 			return !matched, nil
 		}
 		return matched, nil
 	}
-	return nil, fmt.Errorf("%q is not an operator this build reads", expr.Op)
+	return nil, fmt.Errorf("%q is not an operator this build reads", expr.Name)
 }
 
-func (f *frame) encodeTemporalQuestion(question domain.Question) (domain.Question, error) {
-	question.Where = append([]domain.Expr(nil), question.Where...)
-	for i, filter := range question.Where {
-		expression, err := f.encodeTemporalExpr(filter)
-		if err != nil {
-			return question, err
-		}
-		question.Where[i] = expression
-	}
-	question.Select = append([]domain.Select(nil), question.Select...)
-	for i, selection := range question.Select {
-		expression, err := f.encodeTemporalExpr(selection.Expr)
-		if err != nil {
-			return question, err
-		}
-		question.Select[i].Expr = expression
-	}
-	return question, nil
+func wholeFrameCount(plan queryplan.Bound) bool {
+	return len(plan.Select) == 1 && frameCountStar(plan.Select[0].Expression)
 }
 
-func (f *frame) encodeTemporalExpr(expr domain.Expr) (domain.Expr, error) {
-	expr.Args = append([]domain.Expr(nil), expr.Args...)
-	for i, child := range expr.Args {
-		value, err := f.encodeTemporalExpr(child)
-		if err != nil {
-			return expr, err
-		}
-		expr.Args[i] = value
+func frameCountStar(expr *queryplan.Expr) bool {
+	if expr.Op != queryplan.Call || len(expr.Args) != 0 || expr.Distinct || expr.Filter != nil {
+		return false
 	}
-	expr.Whens = append([]domain.When(nil), expr.Whens...)
-	for i, arm := range expr.Whens {
-		cond, err := f.encodeTemporalExpr(arm.Cond)
-		if err != nil {
-			return expr, err
-		}
-		value, err := f.encodeTemporalExpr(arm.Then)
-		if err != nil {
-			return expr, err
-		}
-		expr.Whens[i] = domain.When{Cond: cond, Then: value}
-	}
-	if expr.Else != nil {
-		value, err := f.encodeTemporalExpr(*expr.Else)
-		if err != nil {
-			return expr, err
-		}
-		expr.Else = &value
-	}
-	if expr.Kind == domain.ExprBinary && len(expr.Args) == 2 && comparison(expr.Op) {
-		return f.encodeTemporalComparison(expr)
-	}
-	return expr, nil
+	spec, ok := querylang.Function(expr.Name)
+	return ok && spec.Access == querylang.Presence
 }
 
-func (f *frame) encodeTemporalComparison(expr domain.Expr) (domain.Expr, error) {
-	args := append([]domain.Expr(nil), expr.Args...)
-	for i, column := range expr.Args {
-		index, found := f.at[column.Name]
-		if column.Kind != domain.ExprColumn || !found {
-			continue
-		}
-		field := f.columns[index]
-		moment := momentOf(field)
-		opposite := 1 - i
-		if args[opposite].Kind == domain.ExprList {
-			items := append([]domain.Expr(nil), args[opposite].Args...)
-			for j, item := range items {
-				encoded, _, err := encodeTimeBoundary(item, moment, field.TimeZone())
-				if err != nil {
-					return expr, err
-				}
-				items[j] = encoded
-			}
-			args[opposite].Args = items
-		} else {
-			encoded, _, err := encodeTimeBoundary(args[opposite], moment, field.TimeZone())
-			if err != nil {
-				return expr, err
-			}
-			args[opposite] = encoded
-		}
-	}
-	expr.Args = args
-	return expr, nil
-}
-
-func (f *frame) call(expr domain.Expr, row frameRow) (any, error) {
-	name := strings.ToLower(expr.Fn)
-	args := make([]any, len(expr.Args))
-	for i, arg := range expr.Args {
-		value, err := f.value(arg, row)
-		if err != nil {
-			return nil, err
-		}
-		args[i] = value
-	}
-	return scalarCall(name, args)
-}
-
-// countOf is the whole-answer count: one selection, `count(*)`, and nothing else.
-func countOf(question domain.Question) (string, bool) {
-	if len(question.Select) != 1 {
-		return "", false
-	}
-	if !frameCountStar(question.Select[0].Expr) {
-		return "", false
-	}
-	return selectName(question.Select[0], 0), true
-}
-
-func frameCountStar(expr domain.Expr) bool {
-	return expr.Kind == domain.ExprCall && strings.EqualFold(expr.Fn, "count") &&
-		len(expr.Args) == 0 && !expr.Distinct && expr.Filter == nil && expr.Window == nil
-}
-
-func groupedFrameCount(question domain.Question) ([]domain.Expr, int, bool) {
-	if len(question.Group)+len(question.GroupKeys) == 0 || len(question.GroupSets)+len(question.Having) != 0 {
+func groupedFrameCount(plan queryplan.Bound) ([]*queryplan.Expr, int, bool) {
+	if len(plan.Group)+len(plan.GroupKeys) == 0 || len(plan.GroupSets)+len(plan.Having) != 0 {
 		return nil, 0, false
 	}
-	keys := append([]domain.Expr(nil), question.GroupKeys...)
-	for _, position := range question.Group {
-		if position < 1 || position > len(question.Select) {
-			return nil, 0, false
-		}
-		keys = append(keys, question.Select[position-1].Expr)
+	keys := append([]*queryplan.Expr(nil), plan.GroupKeys...)
+	for _, position := range plan.Group {
+		keys = append(keys, plan.Select[position-1].Expression)
 	}
 	grouped := map[string]bool{}
 	for _, key := range keys {
-		if key.Kind != domain.ExprColumn || key.Grain != "" {
+		if key.Op != queryplan.Column {
 			return nil, 0, false
 		}
-		grouped[key.Name] = true
+		grouped[key.Identity()] = true
 	}
 	count := -1
-	for i, selection := range question.Select {
-		expr := selection.Expr
+	for i, selection := range plan.Select {
+		expr := selection.Expression
 		if frameCountStar(expr) && count == -1 {
 			count = i
-		} else if expr.Kind != domain.ExprColumn || expr.Grain != "" || !grouped[expr.Name] {
+		} else if expr.Op != queryplan.Column || !grouped[expr.Identity()] {
 			return nil, 0, false
 		}
 	}
 	return keys, count, count >= 0
 }
 
-// containsAggregate reports whether an expression folds rows before the local frame evaluates it.
-func containsAggregate(expr domain.Expr) bool {
-	if expr.Kind == domain.ExprCall {
-		spec, known := dialect.Function(strings.ToLower(expr.Fn))
-		if known && spec.Aggregate {
-			return true
-		}
-	}
-	for _, arg := range expr.Args {
-		if containsAggregate(arg) {
-			return true
-		}
-	}
-	for _, arm := range expr.Whens {
-		if containsAggregate(arm.Cond) || containsAggregate(arm.Then) {
-			return true
-		}
-	}
-	if expr.Else != nil && containsAggregate(*expr.Else) {
-		return true
-	}
-	return false
-}
-
-func firstArg(expr domain.Expr) domain.Expr {
-	if len(expr.Args) > 0 {
-		return expr.Args[0]
-	}
-	return domain.Expr{}
-}
-
-// compareValues orders two values of the same kind; ok is false when they are not comparable.
-func compareValues(a, b any) (int, bool) {
-	if a == nil || b == nil {
-		return 0, false
-	}
-	switch left := a.(type) {
-	case float64:
-		right, ok := asNumber(b)
-		if !ok {
-			return 0, false
-		}
-		switch {
-		case left < right:
-			return -1, true
-		case left > right:
-			return 1, true
-		}
-		return 0, true
-	case string:
-		right, ok := b.(string)
-		if !ok {
-			return 0, false
-		}
-		return strings.Compare(left, right), true
-	case bool:
-		right, ok := b.(bool)
-		if !ok {
-			return 0, false
-		}
-		switch {
-		case left == right:
-			return 0, true
-		case !left:
-			return -1, true
-		}
-		return 1, true
-	}
-	return 0, false
-}
-
-// truth is a value read as a condition: an absent value is not true.
 func truth(value any) any {
 	if value == nil {
 		return nil
@@ -689,32 +456,13 @@ func truth(value any) any {
 	if flag, ok := value.(bool); ok {
 		return flag
 	}
-	if number, ok := asNumber(value); ok {
+	if number, ok := querylang.LocalNumber(value); ok {
 		return number != 0
 	}
 	return value != ""
 }
 
-func asNumber(value any) (float64, bool) {
-	switch typed := value.(type) {
-	case float64:
-		return typed, true
-	case float32:
-		return float64(typed), true
-	case int:
-		return float64(typed), true
-	case int64:
-		return float64(typed), true
-	case bool:
-		if typed {
-			return 1, true
-		}
-		return 0, true
-	}
-	return 0, false
-}
-
-func literalValue(expr domain.Expr) (any, error) {
+func literalValue(expr *queryplan.Expr) (any, error) {
 	switch expr.Type {
 	case domain.TypeNull:
 		return nil, nil
@@ -728,97 +476,6 @@ func literalValue(expr domain.Expr) (any, error) {
 		return expr.Value == "true", nil
 	}
 	return expr.Value, nil
-}
-
-func scalarCall(name string, args []any) (any, error) {
-	switch name {
-	case "upper", "lower", "trim", "length":
-		text, ok := args[0].(string)
-		if !ok {
-			return nil, fmt.Errorf("%s needs text", name)
-		}
-		switch name {
-		case "upper":
-			return strings.ToUpper(text), nil
-		case "lower":
-			return strings.ToLower(text), nil
-		case "trim":
-			return strings.TrimSpace(text), nil
-		}
-		return float64(len([]rune(text))), nil
-	case "abs", "round", "floor", "ceil", "trunc":
-		value, ok := asNumber(args[0])
-		if !ok {
-			return nil, fmt.Errorf("%s needs a number", name)
-		}
-		switch name {
-		case "abs":
-			return math.Abs(value), nil
-		case "floor":
-			return math.Floor(value), nil
-		case "ceil":
-			return math.Ceil(value), nil
-		}
-		digits := 0.0
-		if len(args) > 1 {
-			if parsed, ok := asNumber(args[1]); ok {
-				digits = parsed
-			}
-		}
-		scale := math.Pow(10, digits)
-		if name == "trunc" {
-			return math.Trunc(value*scale) / scale, nil
-		}
-		return math.Round(value*scale) / scale, nil
-	case "nullif":
-		if compared, ok := compareValues(args[0], args[1]); ok && compared == 0 {
-			return nil, nil
-		}
-		return args[0], nil
-	case "coalesce":
-		for _, arg := range args {
-			if arg != nil {
-				return arg, nil
-			}
-		}
-		return nil, nil
-	case "substr":
-		text, ok := args[0].(string)
-		if !ok {
-			return nil, fmt.Errorf("substr needs text")
-		}
-		runes := []rune(text)
-		from, _ := asNumber(args[1])
-		start := int(from) - 1
-		if start < 0 {
-			start = 0
-		}
-		if start > len(runes) {
-			return "", nil
-		}
-		if len(args) < 3 {
-			return string(runes[start:]), nil
-		}
-		count, _ := asNumber(args[2])
-		end := start + int(count)
-		if end > len(runes) {
-			end = len(runes)
-		}
-		if end < start {
-			end = start
-		}
-		return string(runes[start:end]), nil
-	case "concat":
-		var out strings.Builder
-		for _, arg := range args {
-			if arg == nil {
-				continue
-			}
-			out.WriteString(fmt.Sprint(arg))
-		}
-		return out.String(), nil
-	}
-	return nil, fmt.Errorf("%s cannot be computed over rows the platform keeps", name)
 }
 
 // likeMatch is SQL's LIKE: `%` is any run of characters, `_` is one.

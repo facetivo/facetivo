@@ -1,6 +1,7 @@
 package data
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -10,16 +11,35 @@ import (
 // The frame tests name their own helpers: this package already has `column`, `number` and `text`
 // for the compiler's fixtures, and a second meaning for the same word is how a test starts lying.
 
-func frameFixture() *frame {
-	return newFrame(
-		[]string{"code", "label", "priority"},
-		[][]any{
+func frameFixture() *domain.Dataset {
+	return &domain.Dataset{Slug: "code-map", Kind: domain.DatasetTable,
+		Columns: []domain.DatasetColumn{
+			{Name: "code", DataType: datasource.TypeText, Dimension: true, Filterable: true},
+			{Name: "label", DataType: datasource.TypeText, Dimension: true, Filterable: true},
+			{Name: "priority", DataType: datasource.TypeNumber, Dimension: true, Filterable: true, Aggregatable: true},
+		},
+		Rows: [][]any{
 			{"a", "Active", 1.0},
 			{"b", "Blocked", 2.0},
 			{"c", "Pending", 3.0},
 			{"d", "Blocked", nil},
 		},
-	)
+	}
+}
+
+func answerFrameQuestion(dataset *domain.Dataset, question domain.Question) ([]string, [][]any, error) {
+	scope, fields := bindQuestion(&question, map[string]*domain.Dataset{dataset.Slug: dataset})
+	if len(fields) != 0 {
+		return nil, nil, fmt.Errorf("%v", fields)
+	}
+	compiled, fields := prepareQueryPlan(&question, "local", 1, scope)
+	if len(fields) != 0 {
+		return nil, nil, fmt.Errorf("%v", fields)
+	}
+	if err := validateFramePlan(compiled.plan, dataset.ResultMode == domain.DatasetResultAggregate); err != nil {
+		return nil, nil, err
+	}
+	return frameOf(compiled.plan.From.Local).answer(compiled.plan)
 }
 
 func frameColumnRef(name string) domain.Expr {
@@ -42,7 +62,7 @@ func TestAFrameFiltersSortsAndLimits(t *testing.T) {
 		Order: []domain.Sort{{Expr: frameColumnRef("code"), Desc: true}},
 		Limit: 1,
 	}
-	columns, rows, err := frameFixture().answer(question)
+	columns, rows, err := answerFrameQuestion(frameFixture(), question)
 	if err != nil {
 		t.Fatalf("refused: %v", err)
 	}
@@ -63,7 +83,7 @@ func TestAFrameDropsRowsWithNoValue(t *testing.T) {
 		From:   domain.Source{Dataset: "code-map"},
 		Where:  []domain.Expr{{Kind: domain.ExprBinary, Op: domain.OpLte, Args: []domain.Expr{frameColumnRef("priority"), frameNumber("10")}}},
 	}
-	_, rows, err := frameFixture().answer(question)
+	_, rows, err := answerFrameQuestion(frameFixture(), question)
 	if err != nil {
 		t.Fatalf("refused: %v", err)
 	}
@@ -81,7 +101,7 @@ func TestAFrameCountsRows(t *testing.T) {
 		Select: []domain.Select{{Expr: domain.Expr{Kind: domain.ExprCall, Fn: "count"}, Key: "n"}},
 		From:   domain.Source{Dataset: "code-map"},
 	}
-	names, rows, err := frameFixture().answer(question)
+	names, rows, err := answerFrameQuestion(frameFixture(), question)
 	if err != nil {
 		t.Fatalf("refused: %v", err)
 	}
@@ -97,7 +117,7 @@ func TestAFrameCountsTheRowsItKept(t *testing.T) {
 		From:   domain.Source{Dataset: "code-map"},
 		Where:  []domain.Expr{{Kind: domain.ExprBinary, Op: domain.OpGte, Args: []domain.Expr{frameColumnRef("priority"), frameNumber("2")}}},
 	}
-	_, rows, err := frameFixture().answer(question)
+	_, rows, err := answerFrameQuestion(frameFixture(), question)
 	if err != nil {
 		t.Fatalf("refused: %v", err)
 	}
@@ -117,7 +137,7 @@ func TestAFrameRefusesAggregation(t *testing.T) {
 		From:  domain.Source{Dataset: "code-map"},
 		Group: []int{1},
 	}
-	if _, _, err := frameFixture().answer(question); err == nil {
+	if _, _, err := answerFrameQuestion(frameFixture(), question); err == nil {
 		t.Fatal("an aggregate was computed over rows the platform keeps")
 	}
 }
@@ -138,7 +158,7 @@ func TestAFrameRefusesAJoin(t *testing.T) {
 			}},
 		}},
 	}
-	if _, _, err := frameFixture().answer(question); err == nil {
+	if _, _, err := answerFrameQuestion(frameFixture(), question); err == nil {
 		t.Fatal("a join was answered over rows the platform keeps")
 	}
 }
@@ -153,7 +173,31 @@ func TestAFrameRefusesANestedQuestion(t *testing.T) {
 		Select: []domain.Select{{Expr: frameColumnRef("code"), Key: "code"}},
 		From:   domain.Source{Query: nested},
 	}
-	if _, _, err := frameFixture().answer(question); err == nil {
+	if _, _, err := answerFrameQuestion(frameFixture(), question); err == nil {
 		t.Fatal("a nested question was answered here")
+	}
+}
+
+func TestFrameExecutesBoundAliasesAndRewrittenTimeFilters(t *testing.T) {
+	dataset := &domain.Dataset{
+		Slug: "dates", Kind: domain.DatasetTable,
+		Columns: []domain.DatasetColumn{{
+			Name: "part", DataType: datasource.TypeText, Dimension: true, Filterable: true, Temporal: true,
+			Format: []byte(`{"layout":"20060102","tz":"UTC"}`),
+		}},
+		Rows: [][]any{{"20261201"}, {"20261202"}, {nil}},
+	}
+	part := domain.Expr{Kind: domain.ExprColumn, From: "d", Name: "part"}
+	boundaries := domain.Expr{Kind: domain.ExprList, Args: []domain.Expr{
+		{Kind: domain.ExprLiteral, Type: datasource.TypeDate, Value: "2026-12-02"},
+	}}
+	q := domain.Question{
+		From:   domain.Source{Dataset: "dates", As: "d"},
+		Select: []domain.Select{{Key: "day", Expr: part}},
+		Where:  []domain.Expr{{Kind: domain.ExprBinary, Op: domain.OpIn, Args: []domain.Expr{part, boundaries}}},
+	}
+	names, rows, err := answerFrameQuestion(dataset, q)
+	if err != nil || len(names) != 1 || names[0] != "day" || len(rows) != 1 || rows[0][0] != "20261202" {
+		t.Fatalf("bound local result = %v %v %v", names, rows, err)
 	}
 }

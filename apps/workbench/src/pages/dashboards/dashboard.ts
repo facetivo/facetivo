@@ -10,6 +10,9 @@ import type {
   DashboardFilter,
   DashboardFilterRow,
   DashboardPanel,
+  DatasetPanelQuestion,
+  DatasetQueryModel,
+  DatasetQuerySelect,
   PanelCompare,
   PanelConditional,
   PanelFieldFormat,
@@ -436,7 +439,7 @@ export function asChartPanel(panel: DashboardPanel): ChartPanel {
   return {
     ...(panel.sql
       ? { sql: panel.sql }
-      : { dataset: panel.dataset ?? '', question: panel.question ?? {} }),
+      : { dataset: panel.dataset ?? '', question: panel.question }),
     ...(panel.domainId ? { domainId: panel.domainId } : {}),
     viz: panel.viz,
     // A card drawn outside a dashboard header — the editor preview — still carries the name; a
@@ -638,11 +641,11 @@ export const DISTINCT_COUNT = 'count distinct'
  * having declared a measure for it — and it is the only spelling that survives a round trip through
  * a select key, because a key is a plain name and `sum(quantity)` is not.
  */
-export function measureExpr(spec: string): { expr: Record<string, unknown>; key: string } {
+export function measureExpr(spec: string): { expr: DatasetQueryModel; key: string } {
   const at = spec.indexOf(':')
   const name = at <= 0 ? spec : spec.slice(at + 1)
   const fn = at <= 0 ? '' : spec.slice(0, at)
-  const target = { kind: 'column', name }
+  const target: DatasetQueryModel = { kind: 'column', name }
   if (!fn) return { expr: target, key: spec }
   // `col:` is the column itself, unfolded: a scatter point and a box's quartiles are read from raw
   // values, and aggregating them first would leave one number instead of a distribution.
@@ -652,7 +655,7 @@ export function measureExpr(spec: string): { expr: Record<string, unknown>; key:
   }
   // A percentile is the one aggregate whose second argument is part of the choice, not of the
   // column: a menu can offer `P90` without asking somebody to type `0.9`.
-  const args: unknown[] =
+  const args: DatasetQueryModel[] =
     fn === 'percentile'
       ? [target, { kind: 'literal', type: 'number', value: '0.9' }]
       : [target]
@@ -833,12 +836,12 @@ function displayOf(viz: DashboardPanel['viz']): PanelDisplay {
 }
 
 /** The order a question was saved with, read back into the form's words. */
-function orderOf(question: Record<string, unknown> | undefined): PanelForm['order'] {
-  const order = (question?.order as { expr?: { kind?: string; name?: string; fn?: string; distinct?: boolean; args?: { name?: string }[] }; desc?: boolean }[] | undefined)?.[0]
-  if (!order?.expr) return undefined
+function orderOf(question: DatasetPanelQuestion | undefined): PanelForm['order'] {
+  const order = question?.order?.[0]
+  if (!order) return undefined
   const expr = order.expr
-  const select = (question?.select as { key?: string; expr?: { kind?: string; name?: string; fn?: string } }[] | undefined) ?? []
-  const group = (question?.group as number[] | undefined) ?? []
+  const select = question?.select ?? []
+  const group = question?.group ?? []
   const groupedNames = new Set(group.map((at) => select[at - 1]?.expr?.name).filter(Boolean))
   if (expr.kind === 'call' && expr.fn) {
     const column = expr.args?.[0]?.name ?? ''
@@ -851,16 +854,6 @@ function orderOf(question: Record<string, unknown> | undefined): PanelForm['orde
     return { by: expr.name, desc: Boolean(order.desc) }
   }
   return { by: '', desc: Boolean(order.desc) }
-}
-
-interface StoredQuestion {
-  select?: { expr?: { name?: string; from?: string }; key?: string }[]
-  joins?: {
-    as?: string
-    kind?: string
-    source?: { query?: { from?: { dataset?: string }; select?: { key?: string }[] } }
-    on?: { args?: { name?: string }[] }
-  }[]
 }
 
 /** What every form carries over from the stored panel, whichever way it asks. */
@@ -899,12 +892,11 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
       ...carried(panel),
     }
   }
-  const question = (panel.question ?? {}) as StoredQuestion
-  const select = question.select ?? []
+  const select = panel.question?.select ?? []
   // A drawing names its axis; a table names nothing, and its rows are the selections that do not
   // aggregate. Reading only `viz.x` left a table with no rows at all, which made the editor think
   // the panel was incomplete and kept Apply disabled.
-  const ungrouped = (select as { key?: string; expr?: { fn?: string; name?: string } }[])
+  const ungrouped = select
     .filter((one) => !one.expr?.fn)
     .map((one) => one.key ?? one.expr?.name ?? '')
     .filter((one) => one !== '')
@@ -925,20 +917,9 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
       : axis.length > 0
         ? axis
         : ungrouped
-  const entries = select as {
-    key?: string
-    expr?: {
-      name?: string
-      grain?: string
-      fn?: string
-      distinct?: boolean
-      from?: string
-      args?: { name?: string; value?: string }[]
-    }
-  }[]
   // A grain is read back off the column, which is where the tree keeps it.
   const specOf = (key: string) => {
-    const expr = entries.find((one) => one.key === key)?.expr
+    const expr = select.find((one) => one.key === key)?.expr
     if (expr?.name && expr.grain) return `${expr.name}@${expr.grain}`
     return key
   }
@@ -948,7 +929,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
   const axes = [...rows, ...columns]
   // An axis is left out by its key, not by its spelling: a bucketed axis is `ordered_at@day` in the
   // form and `ordered_at` in the tree, and comparing the two read the bucket back as a number.
-  const measures = entries
+  const measures = select
     .filter((one) => !one.key || !keys.includes(one.key))
     .map((one) => {
       const call = one.expr?.fn
@@ -972,9 +953,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     // nowhere else, and a form that did not read it dropped it on the next apply.
     order: orderOf(panel.question),
     filters: panel.filters ?? [],
-    limit: typeof (panel.question as { limit?: unknown }).limit === 'number'
-      ? ((panel.question as { limit: number }).limit)
-      : undefined,
+    limit: panel.question?.limit,
     rightAxis: (panel.viz.series ?? [])
       .filter((one) => one.axis === 'right')
       .map((one) => one.key),
@@ -1040,11 +1019,11 @@ export function formReady(form: PanelForm): boolean {
 /** The keys an answer to this form carries, in order: what the field list and the rules name. */
 export function answerKeys(form: PanelForm, statementColumns: string[] = []): string[] {
   if (form.mode === 'sql') return statementColumns
-  const select = (buildQuestion(form).select as { key: string }[] | undefined) ?? []
+  const select = buildQuestion(form).select
   return select.map((one) => one.key)
 }
 
-export function buildQuestion(form: PanelForm): Record<string, unknown> {
+export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
 
   // A slot this kind does not read is not part of the question, even when it still holds a field from
   // a kind that did: turning a bar into a pie should not keep grouping by the bar's split.
@@ -1063,9 +1042,9 @@ export function buildQuestion(form: PanelForm): Record<string, unknown> {
   // A level may carry a grain — `ordered_at@month` — and then it is not the column but the bucket of
   // it. The grain is a field of the column, not a function around it: the tree has said `grain`
   // since the beginning, and every dialect already knows how to round a moment.
-  const select: { expr: unknown; key: string }[] = levels.map((key) => {
+  const select: DatasetQuerySelect[] = levels.map((key) => {
     const at = key.indexOf('@')
-    const expr: Record<string, unknown> = {
+    const expr: DatasetQueryModel = {
       kind: 'column',
       name: at < 0 ? key : key.slice(0, at),
     }
@@ -1097,7 +1076,7 @@ export function buildQuestion(form: PanelForm): Record<string, unknown> {
   // to cut into bins. The bins themselves are drawn from the rows, not asked for.
   if (form.kind === 'histogram') {
     const column = measureBase(measures.find(Boolean) ?? '')
-    const question: Record<string, unknown> = {
+    const question: DatasetPanelQuestion = {
       select: column ? [{ expr: { kind: 'column', name: column }, key: column }] : [],
     }
     if (form.limit) question.limit = form.limit
@@ -1111,7 +1090,7 @@ export function buildQuestion(form: PanelForm): Record<string, unknown> {
     select.push({ expr: built.expr, key: built.key })
   }
 
-  const question: Record<string, unknown> = { select }
+  const question: DatasetPanelQuestion = { select }
   // A panel that asked for 60 rows keeps asking for 60: opening it for a change is not a reason to
   // pull the whole table.
   if (form.limit) question.limit = form.limit
@@ -1122,7 +1101,7 @@ export function buildQuestion(form: PanelForm): Record<string, unknown> {
     const head = levels[0]
     const by = form.order?.by
     const cut = head.indexOf('@')
-    const ordered: Record<string, unknown> = {
+    const ordered: DatasetQueryModel = {
       kind: 'column',
       name: cut < 0 ? head : head.slice(0, cut),
     }

@@ -170,7 +170,7 @@ func (s *SourceService) localQuery(ctx context.Context, actor *domain.User,
 	}
 
 	start := time.Now()
-	columns, rows, runErr := frameOf(item).answer(plan.question)
+	columns, rows, runErr := frameOf(plan.plan.From.Local).answer(plan.plan)
 	elapsed := time.Since(start)
 
 	status, failure := domain.QueryOK, ""

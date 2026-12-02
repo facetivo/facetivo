@@ -5,20 +5,22 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
 	"github.com/facetivo/facetivo/server/internal/platform/dialect"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
 	"github.com/facetivo/facetivo/server/internal/platform/sqlparse"
 )
 
 // Legacy text was engine SQL. These simple forms have the same meaning in both languages.
 var legacyMeasurePattern = regexp.MustCompile(`(?i)^\s*(sum|avg|min|max|count)\s*\(\s*([a-z_][a-z_0-9]*|\*)\s*\)\s*$`)
 
-func measureValue(written dialect.Dialect, names map[string]name, alias string, body domain.Expr) (expression, error) {
+func measureValue(engine string, names map[string]name, alias string, body domain.Expr) (expression, error) {
 	check := &resolver{
-		dialect: written, fields: map[string]string{}, own: alias,
+		engine: engine, fields: map[string]string{}, own: alias,
 		sources: map[string]map[string]name{alias: names}, publishingMeasure: true,
 	}
 	value, ok := check.analyze(sqlparse.BindDatasetExpression(body, alias), "expression", false)
@@ -33,12 +35,12 @@ func measureValue(written dialect.Dialect, names map[string]name, alias string, 
 	}
 	// A published statistic is a release of this result. Reader-written expressions still carry
 	// their own lineage and must pass all of the ordinary permissions.
-	return expression{sql: value.sql, returns: datasource.TypeNumber, aggregate: true, statisticResult: value.statisticResult, precedence: value.precedence}, nil
+	return expression{plan: value.plan, returns: datasource.TypeNumber, aggregate: true, statisticResult: value.statisticResult, precedence: value.precedence}, nil
 }
 
-func resolveMeasure(written dialect.Dialect, item *domain.Dataset, columns map[string]name, alias string, joined bool, measure domain.DatasetMeasure) name {
+func resolveMeasure(engine string, item *domain.Dataset, columns map[string]name, alias string, joined bool, measure domain.DatasetMeasure) name {
 	if measure.Bound == nil && !joined && item.ResultMode != domain.DatasetResultAggregate {
-		return name{value: expression{sql: measure.Expression, returns: datasource.TypeNumber, aggregate: true}}
+		return name{value: expression{plan: &queryplan.Expr{Op: queryplan.Native, Value: measure.Expression}, returns: datasource.TypeNumber, aggregate: true}}
 	}
 	body := measure.Bound
 	if body == nil {
@@ -50,7 +52,7 @@ func resolveMeasure(written dialect.Dialect, item *domain.Dataset, columns map[s
 			return name{measureError: legacyMeasureMessage(measure.Name)}
 		}
 		field := pieces[2]
-		if written.Name == "postgresql" {
+		if engine == "postgresql" {
 			field = strings.ToLower(field)
 		} else if field != strings.ToLower(field) {
 			return name{measureError: legacyMeasureMessage(measure.Name)}
@@ -65,14 +67,14 @@ func resolveMeasure(written dialect.Dialect, item *domain.Dataset, columns map[s
 		}
 		body = &legacy
 	}
-	value, err := measureValue(written, columns, alias, *body)
+	value, err := measureValue(engine, columns, alias, *body)
 	if err != nil {
 		if measure.Bound == nil {
 			return name{measureError: legacyMeasureMessage(measure.Name)}
 		}
 		return name{measureError: fmt.Sprintf("Published measure %q is invalid: %s", measure.Name, err)}
 	}
-	return name{value: value, boundMeasure: true}
+	return name{value: value}
 }
 
 func legacyMeasureMessage(name string) string {
@@ -103,7 +105,7 @@ func (s *DatasetService) bindPublishedMeasures(ctx context.Context, write Datase
 	if err != nil {
 		return err
 	}
-	compiled := &resolver{dialect: written, scope: &scopeSet{bound: map[string]*domain.Dataset{item.Slug: item}}}
+	compiled := &resolver{engine: written.Name, scope: &scopeSet{bound: map[string]*domain.Dataset{item.Slug: item}}}
 	columnOnly := *item
 	columnOnly.Measures = nil
 	compiled.scope.bound[item.Slug] = &columnOnly
@@ -132,8 +134,19 @@ func (s *DatasetService) bindPublishedMeasures(ctx context.Context, write Datase
 			}
 			measure.Bound = &body
 		}
-		if _, err := measureValue(written, columns, "", *measure.Bound); err != nil {
+		value, err := measureValue(written.Name, columns, "", *measure.Bound)
+		if err != nil {
 			return invalidMeasure(measure.Name, err)
+		}
+		if fields := queryplan.RewriteTimeExpression(value.plan, time.Now()); len(fields) != 0 {
+			for _, message := range fields {
+				return invalidMeasure(measure.Name, fmt.Errorf("%s", message))
+			}
+		}
+		if _, fields := dialect.LowerExpression(value.plan, written); len(fields) != 0 {
+			for _, message := range fields {
+				return invalidMeasure(measure.Name, fmt.Errorf("%s", message))
+			}
 		}
 		measure.BindExpression = true
 	}

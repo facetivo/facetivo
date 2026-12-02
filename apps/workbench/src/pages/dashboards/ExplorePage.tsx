@@ -727,7 +727,7 @@ export function ExplorePage() {
   // A statement is already a question; only a panel over a dataset has a tree to build. Building one
   // for a statement would be a second opinion about what it reads.
   const question = useMemo(
-    () => (form && form.mode === 'dataset' ? buildQuestion(form) : {}),
+    () => (form && form.mode === 'dataset' ? buildQuestion(form) : undefined),
     [form],
   )
   const ready = form !== null && formReady(form)
@@ -753,15 +753,15 @@ export function ExplorePage() {
   const isNumeric = (key: string) => {
     if (!form) return false
     if (form.mode === 'sql') return shape?.columns.find((one) => one.name === key)?.type === 'number'
-    const entry = ((question.select as { key: string; expr?: { kind?: string; name?: string } }[] | undefined) ?? []).find(
+    const entry = (question?.select ?? []).find(
       (one) => one.key === key,
     )
     if (!entry?.expr) return false
     if (entry.expr.kind === 'call') return true
     if (measures.some((one) => one.name === entry.expr?.name)) return true
-    const group = (question.group as number[] | undefined) ?? []
+    const group = question?.group ?? []
     const grouped = group.some(
-      (at) => (question.select as { key: string }[] | undefined)?.[at - 1]?.key === key,
+      (at) => question?.select[at - 1]?.key === key,
     )
     return !grouped && shape?.columns.find((one) => one.name === entry.expr?.name)?.type === 'number'
   }

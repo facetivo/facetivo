@@ -95,7 +95,7 @@ func TestAggregateOnlyLocalTableGroupsCount(t *testing.T) {
 	if _, fields := compileQuestion(question, dialect.Local(), 1, scope); len(fields) != 0 {
 		t.Fatal(fields)
 	}
-	names, rows, err := frameOf(dataset).answer(*question)
+	names, rows, err := answerFrameQuestion(dataset, *question)
 	if err != nil || !reflect.DeepEqual(names, []string{"region", "n"}) ||
 		!reflect.DeepEqual(rows, [][]any{{"east", float64(2)}, {"west", float64(1)}}) {
 		t.Fatalf("grouped local result = %v %v %v", names, rows, err)

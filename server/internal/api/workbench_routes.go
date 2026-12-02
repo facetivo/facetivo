@@ -90,9 +90,10 @@ func (a *API) mountWorkbench(routes surfaceRoutes) {
 	routes.handle("DELETE /dashboard-folders/{id}", a.requireAuth(a.dashboards.DeleteFolder))
 	routes.handle("POST /dashboards/{id}/move", a.requireAuth(a.dashboards.MoveDashboard))
 	routes.handle("POST /dashboards", a.requireAuth(a.dashboards.CreateDashboard))
-	// A panel is a question this side writes and the dataset side runs: one door for the panel as it
-	// is being edited, before it is saved to any dashboard.
+	// Structured panel queries carry a dataset and a question. SQL queries use /datasets/ask.
 	routes.handle("POST /panels/ask", a.requireAuth(a.withConversationDataScope(a.dashboards.AskPanel)))
+	routes.scoped("POST /panels/compare", a.requireAuth(a.withConversationDataScope(a.dashboards.ComparePanel)))
+	routes.scoped("POST /panels/sql/compare", a.requireAuth(a.withConversationDataScope(a.dashboards.CompareSQLPanel)))
 	routes.handle("GET /dashboards/{id}", a.requireAuth(a.dashboards.GetDashboard))
 	routes.handle("PUT /dashboards/{id}", a.requireAuth(a.dashboards.UpdateDashboard))
 	routes.handle("DELETE /dashboards/{id}", a.requireAuth(a.dashboards.DeleteDashboard))

@@ -18,6 +18,9 @@ import (
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
 	"github.com/facetivo/facetivo/server/internal/platform/dialect"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
+	"github.com/facetivo/facetivo/server/internal/platform/tooling"
+	"github.com/google/uuid"
 )
 
 const (
@@ -30,7 +33,7 @@ const (
 	sourceDataset        = "dataset"
 	answerTTL            = 60 * time.Second
 	answerCacheLimit     = 256 * 1024
-	queryCompilerVersion = "lineage-v4-fields"
+	queryCompilerVersion = "lineage-v6-bound-plan"
 	answerSemantics      = "olap-calculation-v1"
 )
 
@@ -38,6 +41,7 @@ type askedQuestion struct {
 	source  *domain.DataSource
 	written dialect.Dialect
 	query   dialect.Asked
+	plan    queryplan.Bound
 	// question is what was asked, before it was written out. The answer is remembered against this and
 	// not against the statement, because a window of time is written as the instant it means: the
 	// statement of "the last seven days" is a different string every second, and the question is not.
@@ -62,7 +66,43 @@ func (q *askedQuestion) statement() (string, error) {
 	return written, nil
 }
 
-func (s *DatasetService) askBound(ctx context.Context, actor *domain.User, question domain.Question,
+func queryDomainID(value string) (string, error) {
+	if value == "" {
+		return "", nil
+	}
+	id, err := uuid.Parse(value)
+	if err != nil {
+		return "", httpx.ValidationError(map[string]string{"domainId": "Select a dataset domain."})
+	}
+	return id.String(), nil
+}
+
+// Group membership is independent of role, ownership, dataset grants and management capabilities.
+func (s *DatasetService) requireQueryGroup(ctx context.Context, actor *domain.User, groupID string) error {
+	if actor == nil {
+		return httpx.NewError(http.StatusForbidden, "forbidden", "A dataset query needs an authenticated user.")
+	}
+	if run, ok := tooling.RuntimeFrom(ctx); ok && (run.ConversationID != "" || run.DataScopeAgentID != "") &&
+		(run.Actor == nil || run.Actor.ID != actor.ID || run.GroupID != groupID) {
+		return httpx.ErrForbidden
+	}
+	if groupID == "" {
+		return nil
+	}
+	// Asking is reading: a space open to everyone is a space anybody may ask in, without a membership
+	// row to join first.
+	seen, err := s.groups.CanSee(ctx, groupID, actor.ID)
+	if err != nil {
+		return err
+	}
+	if !seen {
+		return httpx.NewError(http.StatusForbidden, "forbidden", "A dataset query in a group requires membership of that group.")
+	}
+	return nil
+}
+
+// runCachedDatasetQuery runs an authorized query tree using its declaration snapshot.
+func (s *DatasetService) runCachedDatasetQuery(ctx context.Context, actor *domain.User, question domain.Question,
 	declared map[string]*domain.Dataset, domainID string) (*domain.QueryResult, error) {
 	// Authorize and bind before cache reads; caching never replaces permission checks.
 	asked, err := s.prepareBound(ctx, actor, question, declared, domainID)
@@ -172,17 +212,22 @@ func (s *DatasetService) prepareResult(ctx context.Context, actor *domain.User, 
 			}
 		}
 	}
-	compiled, fields := compileQuestion(&question, written, 1, scope)
+	var compiled compiledQuestion
+	if local {
+		compiled, fields = prepareQueryPlan(&question, written.Name, 1, scope)
+	} else {
+		compiled, fields = compileQuestion(&question, written, 1, scope)
+	}
 	if len(fields) != 0 {
 		return nil, httpx.ValidationError(fields)
 	}
 	if local {
 		item := scope.singleDataset()
-		if err := validateFrameQuestion(question, item != nil && item.ResultMode == domain.DatasetResultAggregate); err != nil {
+		if err := validateFramePlan(compiled.plan, item != nil && item.ResultMode == domain.DatasetResultAggregate); err != nil {
 			return nil, httpx.ValidationError(map[string]string{"sql": err.Error()})
 		}
 	}
-	return &askedQuestion{source: source, written: written, query: compiled.asked,
+	return &askedQuestion{source: source, written: written, query: compiled.asked, plan: compiled.plan,
 		question: question, read: scope, local: local}, nil
 }
 
@@ -201,10 +246,6 @@ func digestAnswer(value any) string {
 // question with a different statement — keyed by the statement it would never read its own answer.
 // The conditions are part of the question: a narrowed answer and a whole one are two answers.
 func (q *askedQuestion) answerKey() string {
-	version := queryCompilerVersion
-	if q.read.boundMeasureUsed {
-		version = "lineage-v5-bound-measures"
-	}
 	return digestAnswer(struct {
 		Compiler      string
 		Question      domain.Question
@@ -212,19 +253,18 @@ func (q *askedQuestion) answerKey() string {
 		SourceVersion int64
 		Engine        string
 		Versions      map[string]int64
-	}{version, q.question, q.source.ID, q.source.Version, q.written.Name, q.read.versions})
+	}{queryCompilerVersion, q.question, q.source.ID, q.source.Version, q.written.Name, q.read.versions})
 }
 
 type scopeSet struct {
-	enumerating      bool
-	versions         map[string]int64
-	bound            map[string]*domain.Dataset
-	timeout          time.Duration
-	ttl              time.Duration
-	ttlSet           bool
-	refresh          time.Duration
-	refreshSet       bool
-	boundMeasureUsed bool
+	enumerating bool
+	versions    map[string]int64
+	bound       map[string]*domain.Dataset
+	timeout     time.Duration
+	ttl         time.Duration
+	ttlSet      bool
+	refresh     time.Duration
+	refreshSet  bool
 }
 
 func newScope() *scopeSet {
@@ -464,23 +504,6 @@ func datasetUnavailable() *httpx.Error {
 // momentOf is how a column's moments are read: its type says whether the value is an instant or a
 // reading, and the one thing left for a person to say is which clock a reading came from — an
 // instant carries its own zone, so nothing is asked of it.
-func momentOf(column domain.DatasetColumn) dialect.Moment {
-	at := dialect.Moment{DataType: column.DataType}
-	if column.DataType == datasource.TypeDateTime {
-		at.Zone = column.TimeZone()
-	}
-	var bag map[string]any
-	if len(column.Format) > 0 {
-		_ = json.Unmarshal(column.Format, &bag)
-	}
-	if layout, ok := bag["layout"].(string); ok {
-		at.Layout = layout
-	}
-	if unit, ok := bag["unit"].(string); ok {
-		at.EpochUnit = unit
-	}
-	return at
-}
 func grainsFor(column domain.DatasetColumn) []string {
 	if !column.Temporal {
 		return nil
@@ -555,15 +578,15 @@ func selectionKey(one domain.Select) string {
 	return strings.TrimSpace(one.Expr.OutputName())
 }
 
-func baseOf(item *domain.Dataset) dialect.Base {
+func baseOf(item *domain.Dataset) queryplan.Base[*queryplan.Expr] {
 	if item.Kind == domain.DatasetTable {
 		// Rows the platform keeps: written as constants, so the engine reads them like any small table.
-		return dialect.Base{Local: localOf(item)}
+		return queryplan.Base[*queryplan.Expr]{Local: localOf(item)}
 	}
 	if item.Statement != "" {
-		return dialect.Base{SQL: item.Statement}
+		return queryplan.Base[*queryplan.Expr]{SQL: item.Statement}
 	}
-	return dialect.Base{Catalog: item.SourceCatalog, Schema: item.Schema, Table: item.Table}
+	return queryplan.Base[*queryplan.Expr]{Catalog: item.SourceCatalog, Schema: item.Schema, Table: item.Table}
 }
 
 // localOf is a table dataset as the dialect reads it: the columns it declares, and the rows it holds,

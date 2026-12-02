@@ -1,6 +1,7 @@
 package data
 
 import (
+	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
 	"strconv"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -8,7 +9,7 @@ import (
 )
 
 func (r *resolver) analyzeCast(e domain.Expr, fn, path string, inside bool) (expression, bool) {
-	if len(e.Args) == 0 || r.dialect.Name == "local" {
+	if len(e.Args) == 0 || r.engine == "local" {
 		return r.error(path, "CAST needs a value and a database connection")
 	}
 	value, ok := r.analyze(e.Args[0], path+".args[0]", inside)
@@ -32,12 +33,18 @@ func (r *resolver) analyzeCast(e domain.Expr, fn, path string, inside bool) (exp
 	} else if len(e.Args) != 1 {
 		return r.error(path, "CAST needs exactly one value")
 	}
-	sql, kind, ok := r.dialect.CastSQL(value.sql, target, precision, scale)
-	if !ok {
+	var kind string
+	switch target {
+	case "integer", "decimal", "number":
+		kind = datasource.TypeNumber
+	case "text", "boolean", "date", "datetime":
+		kind = target
+	default:
 		return r.error(path, "this database cannot perform the requested CAST")
 	}
 	out := combine(value)
-	out.sql, out.returns = sql, kind
+	out.plan = operation(path, "this database cannot perform the requested CAST", queryplan.Cast, target, value.plan)
+	out.plan.Precision, out.plan.Scale, out.returns = precision, scale, kind
 	return out, true
 }
 
@@ -70,9 +77,6 @@ func (r *resolver) analyzeArgExtremum(e domain.Expr, fn, path string, inside boo
 	if r.inputRows.required && !r.inputRows.summarized {
 		return r.error(path, "Aggregate before selecting a row with arg_min or arg_max.")
 	}
-	sql, ok := r.dialect.ArgExtremum(value.sql, key.sql, fn == "arg_max")
-	if !ok {
-		return r.error(path, "this database cannot write "+fn)
-	}
-	return expression{sql: sql, returns: value.returns, aggregate: true, statisticResult: true, moment: value.moment, precedence: 100}, true
+	plan := operation(path, "this database cannot write "+fn, queryplan.Extremum, fn, value.plan, key.plan)
+	return expression{plan: plan, returns: value.returns, aggregate: true, statisticResult: true, moment: value.moment, precedence: 100}, true
 }

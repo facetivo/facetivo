@@ -61,6 +61,7 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
     ...(inspected?.measures ?? []).map((one) => ({ label: one.name, text: quote(one.name) })),
     ...(inspected?.dataDefinitions ?? []).map((one) => ({ label: '@' + one.name, text: '@' + one.name, detail: t('datasets.dataDefinitions') })),
     ...(inspected ? shape.data?.sqlFunctions ?? [] : []).map((one) => ({ label: one.name, text: `${one.name}(`, detail: one.signature })),
+    ...(inspected ? shape.data?.sqlFeatures ?? [] : []).map((one) => ({ label: one.name, text: one.name, detail: one.signature })),
   ]
   const starterFields = starter?.resultMode === 'aggregate' ? []
     : starter?.columns.filter((column) => column.show).slice(0, 6).map((column) => quote(column.name)) ?? []

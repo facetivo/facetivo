@@ -5,11 +5,10 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
-	"github.com/facetivo/facetivo/server/internal/platform/dialect"
+	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
 )
 
 func (c *queryCompiler) union(q *domain.Question, depth int) (compiledQuestion, map[string]string) {
-	written := c.dialect
 	out := compiledQuestion{outputs: map[string]expression{}}
 	fail := func(path, message string) (compiledQuestion, map[string]string) {
 		return out, map[string]string{path: message}
@@ -17,7 +16,7 @@ func (c *queryCompiler) union(q *domain.Question, depth int) (compiledQuestion, 
 	if len(q.UnionAll) < 2 || q.From != (domain.Source{}) || len(q.Select)+len(q.Joins)+len(q.Where)+len(q.Group)+len(q.GroupKeys)+len(q.GroupSets)+len(q.Having) != 0 || q.Distinct {
 		return fail("unionAll", "UNION ALL needs at least two complete SELECT branches")
 	}
-	set := &dialect.Asked{}
+	set := &queryplan.Bound{}
 	out.rows.summarized = true
 	var names []string
 	for i, branch := range q.UnionAll {
@@ -28,7 +27,7 @@ func (c *queryCompiler) union(q *domain.Question, depth int) (compiledQuestion, 
 		}
 		out.rows.required = out.rows.required || inner.rows.required
 		out.rows.summarized = out.rows.summarized && inner.rows.summarized
-		keys := inner.asked.Select
+		keys := inner.plan.Select
 		if i > 0 && len(keys) != len(names) {
 			return fail(path, "UNION ALL branches must return the same number of columns")
 		}
@@ -56,7 +55,7 @@ func (c *queryCompiler) union(q *domain.Question, depth int) (compiledQuestion, 
 			previous.statisticResult = previous.statisticResult && value.statisticResult && !value.window && inner.rows.summarized
 			out.outputs[names[j]] = previous
 		}
-		set.UnionAll = append(set.UnionAll, inner.asked)
+		set.UnionAll = append(set.UnionAll, inner.plan)
 	}
 	if out.rows.required {
 		if !out.rows.summarized && (depth == 1 || q.Limit != 0 || q.LimitZero || q.Offset != 0) {
@@ -72,8 +71,8 @@ func (c *queryCompiler) union(q *domain.Question, depth int) (compiledQuestion, 
 			}
 		}
 	}
-	asked := &out.asked
-	asked.From = dialect.Base{Query: set}
+	asked := &out.plan
+	asked.From = queryplan.Base[*queryplan.Expr]{Query: set}
 	asked.FromAlias = "__facetivo_union"
 	asked.Limit, asked.Offset, asked.LimitZero = q.Limit, q.Offset, q.LimitZero
 	if depth == 1 {
@@ -84,20 +83,20 @@ func (c *queryCompiler) union(q *domain.Question, depth int) (compiledQuestion, 
 	}
 	for _, name := range names {
 		value := out.outputs[name]
-		value.sql, value.row, value.precedence = written.Quote(name), true, 100
+		value.plan, value.row, value.precedence = queryplan.Ref("", name), true, 100
 		if depth == 1 {
 			if message := checkReferences(value.refs, "show"); message != "" {
 				return fail("unionAll", message)
 			}
 		}
 		out.outputs[name] = value
-		asked.Select = append(asked.Select, dialect.Selection{Alias: name, Expression: value.sql, Returns: value.returns})
+		asked.Select = append(asked.Select, queryplan.Selection[*queryplan.Expr]{Alias: name, Expression: value.plan, Returns: value.returns})
 	}
 	for i := range set.UnionAll {
 		for j, name := range names {
 			selection := &set.UnionAll[i].Select[j]
 			if selection.Returns == domain.TypeNull {
-				selection.Expression = written.SetNullSQL(selection.Expression, out.outputs[name].returns)
+				selection.Expression = &queryplan.Expr{Op: queryplan.SetNull, Type: out.outputs[name].returns, Args: []*queryplan.Expr{selection.Expression}}
 			}
 		}
 	}
@@ -113,7 +112,7 @@ func (c *queryCompiler) union(q *domain.Question, depth int) (compiledQuestion, 
 		if message := checkReferences(value.refs, "show"); message != "" {
 			return fail(path, message)
 		}
-		asked.Order = append(asked.Order, dialect.Sort{Expression: value.sql, Desc: order.Desc, Nulls: order.Nulls})
+		asked.Order = append(asked.Order, queryplan.Sort[*queryplan.Expr]{Expression: value.plan, Desc: order.Desc, Nulls: order.Nulls})
 	}
 	return out, nil
 }

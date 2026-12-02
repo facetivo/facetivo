@@ -49,8 +49,7 @@ Exactly one of the two is set. The difference is where the meaning comes from:
   other statement — every dataset it names, every field it touches — but nothing is declared for it,
   so nothing but the statement says what it is.
 
-Both go to the same endpoint and come back the same way; `viz`, `title`, `labels` and filters mean
-the same thing either way.
+Both return the same answer shape. `viz`, `title` and `labels` work the same way for both modes.
 
 `viz` names the columns the drawing reads — the axis, the numbers, a second dimension a bar is split
 by. Those names are what the answer carries, and they are checked when the answer arrives rather than
@@ -77,6 +76,11 @@ The fourth row is the line between the two. A chain of joins is a second way of 
 — with its own rules about keys, grouping and what a joined side may return — and two ways of saying
 the same thing is one way too many. A panel that needs a second table writes the statement, where the
 join is read as written and the answer's columns are the names the panel draws with.
+
+Workbench's structured endpoints are `POST /api/workbench/panels/ask` and
+`POST /api/workbench/panels/compare`. Their panel carries `dataset` and `question`.
+A SQL panel reads through `POST /api/workbench/datasets/ask` and compares periods through
+`POST /api/workbench/panels/sql/compare`. The period comparison logic is shared.
 
 ## A filter names a column, not a dataset
 

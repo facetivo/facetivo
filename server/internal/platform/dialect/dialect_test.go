@@ -1,6 +1,7 @@
 package dialect
 
 import (
+	"github.com/facetivo/facetivo/server/internal/platform/querylang"
 	"strings"
 	"testing"
 	"time"
@@ -79,7 +80,7 @@ func TestDivisorOf(t *testing.T) {
 func TestNumber(t *testing.T) {
 	valid := []string{"0", "1", "-1", "+1", "1.5", "-1.5", ".5", "1.", "1e5", "1E-5", " 42 "}
 	for _, value := range valid {
-		if got, ok := number(value); !ok {
+		if got, ok := querylang.NumberLiteral(value); !ok {
 			t.Errorf("number(%q) was refused", value)
 		} else if got != strings.TrimSpace(value) {
 			t.Errorf("number(%q) = %q", value, got)
@@ -90,7 +91,7 @@ func TestNumber(t *testing.T) {
 	invalid := []string{"", " ", "abc", "1; drop table orders", "1 2", "NaN", "Inf", "-Inf",
 		"0x1p-2", "1_000"}
 	for _, value := range invalid {
-		if got, ok := number(value); ok {
+		if got, ok := querylang.NumberLiteral(value); ok {
 			t.Errorf("number(%q) = %q, want a refusal", value, got)
 		}
 	}

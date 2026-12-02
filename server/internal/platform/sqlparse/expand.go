@@ -134,3 +134,29 @@ func projectedNames(inner *Query, star Projection) ([]string, error) {
 	}
 	return out, nil
 }
+
+func (p *parser) unnest() (Relation, error) {
+	p.at += 2 // UNNEST(
+	array, err := p.expr()
+	if err != nil {
+		return Relation{}, err
+	}
+	if !p.eat(")") || !p.eatWord("as") {
+		return Relation{}, p.fail("write `unnest(array) as alias(element)` with one array per expansion")
+	}
+	alias, err := p.name("a source alias for the expansion")
+	if err != nil {
+		return Relation{}, err
+	}
+	if !p.eat("(") {
+		return Relation{}, p.fail("name the element column in parentheses after the source alias")
+	}
+	element, err := p.name("an element column name")
+	if err != nil {
+		return Relation{}, err
+	}
+	if !p.eat(")") {
+		return Relation{}, p.fail("an array expansion has exactly one element column")
+	}
+	return Relation{Unnest: &array, As: alias.ident(), Element: element.ident()}, nil
+}

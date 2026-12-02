@@ -4,7 +4,7 @@
 // with — and lines the rows up. What is left here is arithmetic: the change between two numbers,
 // which way it went, and whether that way is good news for this metric.
 
-import type { CompareGood, PanelCompare, PanelCompareAnswer, PanelCompareQuery } from '@console/types'
+import type { CompareGood, DatasetPanelQuestion, DatasetQuerySelect, PanelCompare, PanelCompareAnswer, PanelCompareQuery } from '@console/types'
 import type { PanelFormat } from './spec'
 
 export type CompareKind = 'yoy' | 'previous'
@@ -118,11 +118,6 @@ export function compareActive(compare: PanelCompare | undefined): compare is Pan
   )
 }
 
-interface SelectEntry {
-  key?: string
-  expr?: { kind?: string; name?: string; grain?: string }
-}
-
 /**
  * What the server is asked to compare, read off the panel itself.
  *
@@ -133,7 +128,7 @@ interface SelectEntry {
  */
 export function compareRequest(panel: {
   sql?: string
-  question?: Record<string, unknown>
+  question?: DatasetPanelQuestion
   viz: { compare?: PanelCompare }
 }): PanelCompareQuery {
   const compare = panel.viz.compare
@@ -146,16 +141,16 @@ export function compareRequest(panel: {
       kinds: compare.kinds,
     }
   }
-  const select = (Array.isArray(panel.question?.select) ? panel.question.select : []) as SelectEntry[]
-  const group = (Array.isArray(panel.question?.group) ? panel.question.group : []) as number[]
+  const select = panel.question?.select ?? []
+  const group = panel.question?.group ?? []
   const grouped = group
     .map((position) => select[position - 1])
-    .filter((one): one is SelectEntry => Boolean(one?.key))
+    .filter((one): one is DatasetQuerySelect => Boolean(one?.key))
   const time = grouped.find((one) => one.expr?.kind === 'column' && one.expr.name === compare.timeField)
   return {
     timeField: compare.timeField,
     ...(time ? { timeKey: time.key, grain: time.expr?.grain || 'day' } : {}),
-    keys: grouped.filter((one) => one !== time).map((one) => one.key as string),
+    keys: grouped.filter((one) => one !== time).map((one) => one.key),
     kinds: compare.kinds,
   }
 }

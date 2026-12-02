@@ -7,6 +7,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
+	"github.com/facetivo/facetivo/server/internal/platform/querylang"
 )
 
 // ToQuestion is the statement turned into the question the platform runs.
@@ -437,7 +438,8 @@ func validateExpr(e Expr) error {
 		}
 		unused.Type, unused.Value = "", ""
 	case domain.ExprCall:
-		valid = e.Fn != "" && (!e.Distinct || e.Fn == "count" && len(e.Args) == 1)
+		spec, _ := querylang.Function(e.Fn)
+		valid = e.Fn != "" && (!e.Distinct || spec.Distinct && len(e.Args) == 1)
 		unused.Fn, unused.Args = "", nil
 		unused.Distinct = false
 		unused.Filter, unused.Window = nil, nil

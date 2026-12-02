@@ -139,3 +139,29 @@ people to write their own SQL does not exist yet; when it does, this is the swit
   a statement a person typed can be handed to the agent as context.
 - How a saved query becomes a dataset, and whether `dataset_ask` then replaces `datasource_query`
   for anything that has one.
+
+## Dataset compiler and language extensions
+
+Structured dashboard panels use `/api/workbench/panels/ask` and submit a `domain.Question`.
+SQL callers use `/api/workbench/datasets/ask`, the SQL workbench run endpoints, or Agent's
+`dataset_ask` tool. The SQL entry parses the statement. Both entries meet at semantic binding
+against the authorized Dataset declarations. The SQL workbench retains its query run lifecycle.
+
+1. `platform/sqlparse` handles SQL grammar, normalization and scope definition expansion.
+2. `business/data` resolves sources, function types, field lineage, grouping and the published
+   Dataset result policy. Grouping compares resolved expression structure.
+3. `platform/queryplan` holds the bound plan and rewrites typed time boundaries into the declared
+   storage representation. The partition field stays bare. All relative boundaries in one plan
+   share a clock.
+4. `platform/dialect` lowers the plan into engine SQL. The in-process table executor consumes the
+   same rewritten plan.
+
+Register an ordinary function in `platform/querylang/functions.go`. The entry declares its
+signature, types, aggregate behavior, lineage policy and allowed modifiers. Portable calls use
+the standard SQL writer. Add a dialect implementation when the engine spelling or semantics
+requires one, and a local evaluator only when the function should run on in-process tables.
+The Agent's language guide and Workbench SQL completion read the same registry.
+
+Query forms with their own grammar or row behavior, including CTEs, grouping sets, windows,
+and array expansion, use explicit nodes and dedicated validation. Their capability descriptions
+live in `platform/querylang/features.go`. Admin Datasource SQL uses the direct connection path.
