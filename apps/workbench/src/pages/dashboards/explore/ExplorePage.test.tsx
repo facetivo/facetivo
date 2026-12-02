@@ -86,7 +86,7 @@ it('switches configuration tabs with the keyboard while preserving the title dra
   expect(within(tabs).getByRole('tab', { name: 'dashboards.tabStyle' }).getAttribute('aria-selected')).toBe('true')
   await user.click(within(tabs).getByRole('tab', { name: 'dashboards.tabContent' }))
   expect((screen.getByPlaceholderText('dashboards.panelTitlePlaceholder') as HTMLInputElement).value).toBe('New panel title')
-  expect(dashboardDrafts.getPanel('', board.id, 'panel')?.form.title).toBe('New panel title')
+  expect(dashboardDrafts.getPanel('', board.id, 'panel')?.form.title).toEqual({ en: 'New panel title', zh: form.title })
 })
 
 it('changes the preview shape without dropping compatible fields and filters', async () => {
@@ -102,6 +102,49 @@ it('changes the preview shape without dropping compatible fields and filters', a
     panel: { viz: { kind: 'line' }, question: buildQuestion(form) },
     fixedFilters: form.filters,
   })
+})
+
+it('renames selected dimensions and aggregates in both languages without changing the query', async () => {
+  const user = userEvent.setup()
+  const [panel] = board.body.panels
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, panels: [
+    { ...panel, labels: { region: { EN: 'Region', zh: '地区', ja: '地域' } } },
+  ] } } })
+  mount()
+  await screen.findByTestId('preview-result')
+  const canvas = within(document.getElementById('wb-explore-preview')!)
+  const openRename = async (field: string) => {
+    await user.click(canvas.getByRole('button', { name: field }))
+    await user.click(screen.getByRole('menuitem', { name: 'dashboards.renameField' }))
+    return within(screen.getByRole('dialog', { name: 'dashboards.renameField' }))
+  }
+  const rename = async (field: string, name: string, chinese?: string) => {
+    const dialog = await openRename(field)
+    const input = () => dialog.getByRole('textbox', { name: 'datasets.displayName' })
+    expect(input()).toHaveFocus()
+    await user.keyboard(name)
+    if (chinese) {
+      await user.click(dialog.getByRole('tab', { name: /中文/ }))
+      await user.type(input(), chinese)
+    }
+    await user.click(dialog.getByRole('button', { name: 'dashboards.apply' }))
+    const renamed = canvas.getByRole('button', { name: name.trim() })
+    await waitFor(() => expect(renamed).toHaveFocus())
+  }
+
+  await rename('Region', ' Sales region ')
+  await rename('amount', 'Revenue', '收入')
+  const labels = { region: { EN: 'Sales region', zh: '地区', ja: '地域' }, sum_amount: { en: 'Revenue', zh: '收入' } }
+  expect(mocks.chart.mock.calls.at(-1)?.[0].panel).toMatchObject({ labels, question: buildQuestion(form) })
+  expect(dashboardDrafts.getPanel('', board.id, 'panel')?.form.labels).toEqual(labels)
+
+  const dialog = await openRename('Revenue')
+  expect(dialog.getByRole('textbox', { name: 'datasets.displayName' })).toHaveValue('Revenue')
+  await user.click(dialog.getByRole('tab', { name: /中文/ }))
+  expect(dialog.getByRole('textbox', { name: 'datasets.displayName' })).toHaveValue('收入')
+  await user.click(dialog.getByRole('button', { name: 'dashboards.restoreFieldName' }))
+  expect(canvas.getByRole('button', { name: 'amount' })).toBeVisible()
+  expect(mocks.chart.mock.calls.at(-1)?.[0].panel.labels).toEqual({ region: labels.region })
 })
 
 it('applies edited preview conditions after the dialog is confirmed', async () => {
@@ -310,7 +353,8 @@ it('applies a panel to its section and keeps the dashboard draft version', async
   expect(dashboardDrafts.getPanel('', board.id, 'panel')).toBeNull()
   expect(dashboardDrafts.get('', board.id)).toMatchObject({
     name: 'Draft board', baseVersion: 2,
-    body: { sections: [section], panels: [{ id: 'panel', section: section.id, title: 'Updated totals', filters: form.filters }] },
+    body: { sections: [section], panels: [{ id: 'panel', section: section.id,
+      title: { en: 'Updated totals', zh: form.title }, filters: form.filters }] },
   })
 })
 
@@ -379,7 +423,7 @@ it('resizes both side panels and restores their visibility, widths and title dra
   expect(screen.getByRole('button', { name: 'dashboards.mobileConfig' })).toHaveAttribute('aria-expanded', 'true')
   expect(screen.getByPlaceholderText('dashboards.panelTitlePlaceholder')).toBe(title)
   expect(title).toHaveValue('Canvas draft')
-  expect(dashboardDrafts.getPanel('', board.id, 'panel')?.form.title).toBe('Canvas draft')
+  expect(dashboardDrafts.getPanel('', board.id, 'panel')?.form.title).toEqual({ en: 'Canvas draft', zh: form.title })
   await user.click(screen.getByRole('button', { name: 'dashboards.mobileFields' }))
   expect(screen.getByRole('separator', { name: 'dashboards.mobileFields' })).toHaveAttribute('aria-valuenow', '276')
   expect(screen.getByRole('separator', { name: 'dashboards.mobileConfig' })).toHaveAttribute('aria-valuenow', '336')

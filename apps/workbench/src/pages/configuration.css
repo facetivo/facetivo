@@ -243,42 +243,12 @@
 
 .configuration-page #ag-identity {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
-}
-
-.configuration-page #ag-identity > .ag-section-head,
-.configuration-page #ag-identity > .ag-contentbar,
-.configuration-page #ag-identity > .field:last-child {
-  grid-column: 1 / -1;
 }
 
 .configuration-page #ag-identity > .ag-section-head {
   margin-bottom: 0;
-}
-
-.configuration-page .ag-contentbar {
-  border: 0;
-  background: transparent;
-}
-
-.configuration-page .ag-contentbar-inner {
-  box-sizing: border-box;
-  max-width: none;
-  padding: 0;
-}
-
-.configuration-page .ag-contentbar-label,
-.configuration-page .ag-lang-tab,
-.configuration-page .ag-lang-default,
-.configuration-page .ag-contentbar-default,
-.configuration-page .ag-contentbar-error {
-  font-size: 0.75rem;
-}
-
-.configuration-page .ag-contentbar-default .select {
-  height: var(--wb-control-height, 2rem);
-  font-size: 0.8125rem;
 }
 
 .configuration-page .ag-grid {
@@ -579,10 +549,6 @@
 @container (max-width: 800px) {
   .configuration-page .ag-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .configuration-page #ag-identity {
-    grid-template-columns: 1fr;
   }
 }
 

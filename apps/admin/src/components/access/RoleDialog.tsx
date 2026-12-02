@@ -2,13 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Avatar, Button, Field, Input, Modal, Pagination, Spinner, Tabs, Toggle } from '@console/components/ui'
+import { LocalizedContent } from '@console/components/LocalizedContent'
+import { roleText, roleTranslation } from '../../state/roles'
 import { PlusIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
-import type { MessageKey } from '@console/i18n/locales'
+import { locales, type Locale, type MessageKey } from '@console/i18n/locales'
 import { ApiError, adminApi as api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
 import { useAuth } from '@console/state/auth'
-import type { RoleInfo, UpdateRolePayload, User } from '@console/types'
+import type { RoleInfo, RoleTranslation, User } from '@console/types'
 
 type Tab = 'members' | 'details' | 'permissions'
 
@@ -24,7 +26,7 @@ export function RoleDialog({
   role: RoleInfo | null
   onClose: () => void
 }) {
-  const { t, permLabel, permDescription, errorText, fieldText } =
+  const { t, locale, permLabel, permDescription, errorText, fieldText } =
     useI18n()
   const { push } = useToast()
   const { can } = useAuth()
@@ -32,8 +34,8 @@ export function RoleDialog({
 
   const [tab, setTab] = useState<Tab>('members')
   const [key, setKey] = useState('')
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
+  const [contentLocale, setContentLocale] = useState<Locale>(locale)
+  const [translations, setTranslations] = useState<Record<string, RoleTranslation>>({})
   const [isDefault, setIsDefault] = useState(false)
   const [granted, setGranted] = useState<Set<string>>(new Set())
   const [memberSearch, setMemberSearch] = useState('')
@@ -75,8 +77,8 @@ export function RoleDialog({
     if (!open) return
     setTab(role ? 'members' : 'details')
     setKey(role?.key ?? '')
-    setName(role?.name ?? '')
-    setDescription(role?.description ?? '')
+    setContentLocale(locale)
+    setTranslations(role?.translations ?? {})
     setIsDefault(role?.isDefault ?? false)
     setMemberSearch('')
     setDebouncedMemberSearch('')
@@ -84,7 +86,7 @@ export function RoleDialog({
     setFields({})
     setError('')
     setSaving(false)
-  }, [open, role])
+  }, [open, role, locale])
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedMemberSearch(memberSearch.trim()), 240)
@@ -144,11 +146,19 @@ export function RoleDialog({
 
   const lockedIdentity = Boolean(role?.builtin)
   const lockedPermissions = role?.key === 'owner'
-  const detailsDirty =
-    Boolean(role) &&
-    (name.trim() !== role!.name ||
-      description.trim() !== role!.description ||
-      isDefault !== role!.isDefault)
+  const selectedText = translations[contentLocale] ?? { name: '', description: '' }
+  const patchTranslation = (patch: Partial<RoleTranslation>) => setTranslations((current) =>
+    ({ ...current, [contentLocale]: { ...(current[contentLocale] ?? { name: '', description: '' }), ...patch } }))
+  const changes = Object.fromEntries(locales.flatMap((language) => {
+    const draft = translations[language]
+    if (!draft) return []
+    const name = draft.name.trim()
+    const description = draft.description.trim()
+    const original = role?.translations?.[language]
+    return name === (original?.name ?? '') && description === (original?.description ?? '') ? [] : [[language, { name, description }]]
+  }))
+  const hasName = Object.values(translations).some(({ name }) => name.trim())
+  const detailsDirty = Object.keys(changes).length > 0 || isDefault !== role?.isDefault
   const originalPermissions = useMemo(
     () => new Set(rolePermissionsQuery.data?.items ?? []),
     [rolePermissionsQuery.data],
@@ -178,60 +188,26 @@ export function RoleDialog({
   }
 
   const saveDetails = async () => {
-    if (!role) {
-      if (!key.trim()) {
-        setFields({ key: t('drawer.nameRequired') })
-        return
-      }
-      if (!name.trim()) {
-        setFields({ name: t('drawer.nameRequired') })
-        return
-      }
-      setSaving(true)
-      setError('')
-      try {
-        await api.createRole({
-          key: key.trim().toLowerCase(),
-          name: name.trim(),
-          description: description.trim(),
-        })
-        push('success', t('access.roleCreated'), name.trim())
-        refresh()
-        onClose()
-      } catch (err) {
-        if (err instanceof ApiError) {
-          setError(errorText(err))
-          setFields(fieldText(err))
-        } else {
-          setError(t('access.roleSaveFailed'))
-        }
-      } finally {
-        setSaving(false)
-      }
-      return
-    }
-
-    if (!name.trim()) {
-      setFields({ name: t('drawer.nameRequired') })
-      return
-    }
+    if (!role && !key.trim() || !hasName && !lockedIdentity) return
     setSaving(true)
     setError('')
+    setFields({})
     try {
-      const payload: UpdateRolePayload = { expectedVersion: role.version }
-      if (name.trim() !== role.name) payload.name = name.trim()
-      if (description.trim() !== role.description) payload.description = description.trim()
-      if (isDefault !== role.isDefault) payload.isDefault = isDefault
-      if (Object.keys(payload).length > 1) {
-        await api.updateRole(role.key, payload)
-        push('success', t('access.roleUpdated'), name.trim())
-      }
+      const result = role ? await api.updateRole(role.key, {
+        ...(Object.keys(changes).length ? { translations: changes } : {}),
+        ...(isDefault !== role.isDefault ? { isDefault } : {}),
+        expectedVersion: role.version,
+      }) : await api.createRole({ key: key.trim().toLowerCase(), translations: changes })
+      push('success', t(role ? 'access.roleUpdated' : 'access.roleCreated'), roleText(result.role, 'name', locale))
       refresh()
       onClose()
     } catch (err) {
       if (err instanceof ApiError) {
         setError(errorText(err))
-        setFields(fieldText(err))
+        const translated = fieldText(err)
+        setFields(translated)
+        const invalidLanguage = locales.find((language) => Object.keys(translated).some((field) => field.startsWith(`translations.${language}.`)))
+        if (invalidLanguage) setContentLocale(invalidLanguage)
       } else {
         setError(t('access.roleSaveFailed'))
       }
@@ -266,9 +242,7 @@ export function RoleDialog({
 
   const canSave =
     tab === 'details'
-      ? role
-        ? detailsDirty
-        : Boolean(key.trim() && name.trim())
+      ? (role ? detailsDirty : Boolean(key.trim())) && (hasName || lockedIdentity)
       : permissionsDirty && !lockedPermissions
 
   return (
@@ -446,27 +420,20 @@ export function RoleDialog({
               </Field>
             ) : null}
 
-            <Field label={t('access.roleName')} htmlFor="role-name" error={fields.name}>
-              <Input
-                id="role-name"
-                value={role ? role.name : name}
-                invalid={Boolean(fields.name)}
-                disabled={lockedIdentity}
-                onChange={(event) => setName(event.target.value)}
-                autoComplete="off"
-              />
-            </Field>
-
-            <Field label={t('access.roleDesc')} htmlFor="role-desc" error={fields.description}>
-              <Input
-                id="role-desc"
-                value={role ? role.description : description}
-                invalid={Boolean(fields.description)}
-                disabled={lockedIdentity}
-                onChange={(event) => setDescription(event.target.value)}
-                autoComplete="off"
-              />
-            </Field>
+            <LocalizedContent value={contentLocale} onChange={setContentLocale}
+              written={(language) => Boolean(translations[language]?.name.trim() || translations[language]?.description.trim())}
+              hint={lockedIdentity ? undefined : t('contentLanguage.roleHint')}>
+              <Field label={t('access.roleName')} htmlFor="role-name" error={fields[`translations.${contentLocale}.name`] || fields.name}>
+                <Input id="role-name" lang={contentLocale} value={selectedText.name}
+                  placeholder={roleTranslation(translations, 'name', contentLocale)}
+                  disabled={lockedIdentity} onChange={(event) => patchTranslation({ name: event.target.value })} autoComplete="off" />
+              </Field>
+              <Field label={t('access.roleDesc')} htmlFor="role-desc" error={fields[`translations.${contentLocale}.description`] || fields.description}>
+                <Input id="role-desc" lang={contentLocale} value={selectedText.description}
+                  placeholder={roleTranslation(translations, 'description', contentLocale)}
+                  disabled={lockedIdentity} onChange={(event) => patchTranslation({ description: event.target.value })} autoComplete="off" />
+              </Field>
+            </LocalizedContent>
 
             {role && lockedIdentity ? (
               <p className="field-hint">{t('access.builtinLocked')}</p>

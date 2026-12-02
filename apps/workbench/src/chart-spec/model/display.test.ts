@@ -221,7 +221,7 @@ export function runDisplayTests(): number {
     check(form.order?.by === 'sum:amount' && form.order.desc, `order ${JSON.stringify(form.order)}`)
     check(form.limit === 10, 'limit')
     check(form.labels?.sum_amount !== undefined, 'labels')
-    check(typeof form.storedTitle === 'object', 'a title per language was kept')
+    check(typeof form.title === 'object', 'a title per language was kept')
     const drawn = drawingOf(form)
     check(drawn.style?.zebra && drawn.fields?.sum_amount && drawn.conditional?.length === 1 && drawn.totals, 'display')
     const asked = buildQuestion(form) as { order: { desc: boolean }[]; limit: number }

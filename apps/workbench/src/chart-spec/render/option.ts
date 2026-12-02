@@ -413,9 +413,9 @@ export type Drawn =
       origin: (number | null)[]
     }
   /** The five numbers that make a box, one box per value of the axis. */
-  | { shape: 'boxes'; boxes: { name: string; stats: [number, number, number, number, number] }[] }
+  | { shape: 'boxes'; name?: string; boxes: { name: string; stats: [number, number, number, number, number] }[] }
   /** One number against a ceiling. */
-  | { shape: 'gauge'; value: number; max: number }
+  | { shape: 'gauge'; value: number; max: number; name?: string }
   /** One point per row, read off two columns. */
   | { shape: 'points'; points: [number, number][]; x: string; y: string }
   /** How many rows fall in each slice of one column's range. */
@@ -669,7 +669,7 @@ function scatterOption(
 }
 
 function boxOption(
-  { boxes }: { boxes: { name: string; stats: [number, number, number, number, number] }[] },
+  { boxes, name }: Extract<Drawn, { shape: 'boxes' }>,
   palette: Palette,
 ): EChartsOption {
   return {
@@ -701,6 +701,7 @@ function boxOption(
     series: [
       {
         type: 'boxplot',
+        name,
         data: boxes.map((one) => one.stats),
         boxWidth: ['18%', '46%'],
         itemStyle: { color: 'transparent', borderColor: palette.hues[0], borderWidth: 1.2 },
@@ -710,7 +711,7 @@ function boxOption(
 }
 
 function gaugeOption(
-  { value, max }: { value: number; max: number },
+  { value, max, name }: Extract<Drawn, { shape: 'gauge' }>,
   palette: Palette,
 ): EChartsOption {
   return {
@@ -742,7 +743,8 @@ function gaugeOption(
           color: palette.ink,
           formatter: (next: number) => tick(next),
         },
-        data: [{ value }],
+        title: { show: Boolean(name), offsetCenter: [0, '34%'], color: palette.text, fontSize: 12, width: 140, overflow: 'truncate' },
+        data: [{ value, name }],
       },
     ],
   }

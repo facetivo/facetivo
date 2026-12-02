@@ -4,7 +4,7 @@ import { Button, Drawer, Field, IconButton, Input, Select } from '@console/compo
 import { useI18n } from '@console/i18n'
 import type { Locale } from '@console/i18n/locales'
 import type { DatasetColumn } from '@console/types'
-import { ContentLanguageTabs } from './ContentLanguageTabs'
+import { DatasetFieldContent } from './DatasetFieldContent'
 import { epochUnits, childFieldPath, fieldPath, fieldType, fieldRoleLabels, fieldTypeLabels, fieldUsageLabels, formatExtras, schemaChildren, timeEncoding, timeFormat } from '../fields/fieldMetadata'
 import { FieldTreeName, fieldNodeMatches, fieldTypeLabel } from '../fields/DatasetFieldTree'
 import { ZonePicker } from './ZonePicker'
@@ -487,60 +487,9 @@ function ColumnProperties({ row, columns, disabled, contentLocale, defaultLocale
           </Field>
         ) : null}
 
-        <ContentLanguageTabs
-          value={contentLocale}
-          defaultLocale={defaultLocale}
-          onChange={onContentLocale}
-          written={(language) =>
-            Boolean(
-              column.labels?.[language]?.trim() ||
-                column.description?.[language]?.trim(),
-            )
-          }
-        />
-
-        <Field
-          label={t('datasets.displayName')}
-          htmlFor={`label-${contentLocale}-${id}`}
-        >
-          <Input disabled={disabled}
-            id={`label-${contentLocale}-${id}`}
-            value={column.labels?.[contentLocale] ?? ''}
-            placeholder={rowName}
-            onChange={(event) =>
-              change({
-                labels: {
-                  ...column.labels,
-                  [contentLocale]: event.target.value,
-                },
-              })
-            }
-            spellCheck={false}
-          />
-        </Field>
-
-        <div className="span-2">
-          <Field
-            label={t('datasets.columnDescription')}
-            htmlFor={`description-${contentLocale}-${id}`}
-          >
-            <textarea disabled={disabled}
-              id={`description-${contentLocale}-${id}`}
-              className="text-area"
-              rows={2}
-              value={column.description?.[contentLocale] ?? ''}
-              onChange={(event) =>
-                change({
-                  description: {
-                    ...column.description,
-                    [contentLocale]: event.target.value,
-                  },
-                })
-              }
-              spellCheck={false}
-            />
-          </Field>
-        </div>
+        <DatasetFieldContent name={rowName} labels={column.labels} description={column.description}
+          descriptionLabel="datasets.columnDescription" value={contentLocale} defaultLocale={defaultLocale}
+          onLocale={onContentLocale} onChange={change} disabled={disabled} />
       </> : null}
     </div>
   </Drawer>

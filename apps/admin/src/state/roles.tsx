@@ -4,7 +4,16 @@ import { useQuery } from '@tanstack/react-query'
 import { useI18n } from '@console/i18n'
 import { adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
-import type { RoleInfo } from '@console/types'
+import type { RoleInfo, RoleTranslation } from '@console/types'
+
+export function roleTranslation(translations: Record<string, RoleTranslation>, field: keyof RoleTranslation, locale: string): string | undefined {
+  const languages = [locale, locale.split('-')[0], 'en', ...Object.keys(translations).sort()]
+  return languages.map((language) => translations[language]?.[field].trim()).find(Boolean)
+}
+
+export function roleText(role: RoleInfo | undefined, field: keyof RoleTranslation, locale: string): string {
+  return roleTranslation(role?.translations ?? {}, field, locale) ?? role?.[field] ?? ''
+}
 
 interface RolesContextValue {
   roles: RoleInfo[]
@@ -41,9 +50,8 @@ export function RolesProvider({ children }: { children: ReactNode }) {
       isPending,
       error,
       retry: () => { void refetch() },
-      name: (key) => pick(key)?.translations?.[locale]?.name || pick(key)?.name || key,
-      description: (key) =>
-        pick(key)?.translations?.[locale]?.description || pick(key)?.description || '',
+      name: (key) => roleText(pick(key), 'name', locale) || key,
+      description: (key) => roleText(pick(key), 'description', locale),
     }
   }, [data, error, isPending, refetch, locale])
 

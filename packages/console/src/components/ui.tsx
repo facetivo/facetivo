@@ -1094,11 +1094,15 @@ export function Tabs<T extends string>({
   onChange,
   items,
   label,
+  id,
+  className,
 }: {
   value: T
   onChange: (next: T) => void
-  items: { value: T; label: string }[]
+  items: { value: T; label: string; detail?: ReactNode }[]
   label: string
+  id?: string
+  className?: string
 }) {
   const activeIndex = Math.max(0, items.findIndex((item) => item.value === value))
   const move = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -1125,12 +1129,14 @@ export function Tabs<T extends string>({
     if (items[next].value !== value) onChange(items[next].value)
   }
   return (
-    <div className="tabs" role="tablist" aria-label={label}>
+    <div className={cn('tabs', className)} role="tablist" aria-label={label}>
       {items.map((item, index) => (
         <button
           key={item.value}
           type="button"
           role="tab"
+          id={id ? `${id}-tab-${item.value}` : undefined}
+          aria-controls={id ? `${id}-panel-${item.value}` : undefined}
           aria-selected={value === item.value}
           tabIndex={index === activeIndex ? 0 : -1}
           className={cn('tab', value === item.value && 'tab-active')}
@@ -1140,6 +1146,7 @@ export function Tabs<T extends string>({
           onKeyDown={(event) => move(event, index)}
         >
           {item.label}
+          {item.detail}
         </button>
       ))}
     </div>

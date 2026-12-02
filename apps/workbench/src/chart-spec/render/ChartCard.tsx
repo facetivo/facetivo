@@ -13,7 +13,7 @@ import { Number as NumberView } from './Number'
 import { Cell, ChangeText, KIND_TEXT, scaleVars, Table, TOTALS_TEXT } from './Table'
 import type { ChartPanel, ChartViz } from '../model/spec'
 import { binsOf, type Drawn, type DrawnReference, type DrawnSeries, type Slice, type TreeNode } from './option'
-import { fieldLabelsOf, pickLanguage, pickText, type Localized } from '../model/text'
+import { fieldLabelsOf, outputLabel, pickText, type Localized } from '../model/text'
 import { lookColumn, ruleFor, signLook } from '../model/conditional'
 import { headerInk, tableHeadProps } from '../model/header'
 import { changesAt, compareActive, comparedColumns, compareRequest, pointsScale, type Change } from '../model/compare'
@@ -682,17 +682,7 @@ function headersOf(
   fieldLabels: Record<string, Localized>,
   fieldLocale?: string,
 ): string[] {
-  return columns.map((key) => {
-    const own = panel.labels?.[key]
-    const declared = fieldLabels[key]
-    return (
-      pickLanguage(own, locale) ??
-      pickLanguage(declared, locale) ??
-      pickText(own, locale, panel.defaultLocale) ??
-      pickText(declared, locale, fieldLocale) ??
-      key
-    )
-  })
+  return columns.map((key) => outputLabel(panel.labels?.[key], fieldLabels[key], locale, panel.defaultLocale, fieldLocale) ?? key)
 }
 
 /** What reading an answer produced, or why it could not produce anything. */
@@ -815,9 +805,11 @@ function read(
 
   if (viz.kind === 'boxplot') {
     if (answer.columns.length < 6) return { needsRaw: true }
+    const median = answer.columns[3]
     return {
       drawn: {
         shape: 'boxes',
+        name: panel.labels?.[median] ? headers[3] : undefined,
         boxes: answer.rows.map((row) => ({
           name: name(row[0]),
           stats: [1, 2, 3, 4, 5].map((at) => number(row[at]) ?? 0) as [
@@ -834,8 +826,9 @@ function read(
 
   if (viz.kind === 'gauge') {
     const value = number(answer.rows[0]?.[0]) ?? 0
+    const key = answer.columns[0]
     return {
-      drawn: { shape: 'gauge', value, max: value > 0 ? Math.ceil(value * 1.25) : 1 },
+      drawn: { shape: 'gauge', value, max: value > 0 ? Math.ceil(value * 1.25) : 1, name: panel.labels?.[key] ? headers[0] : undefined },
     }
   }
 

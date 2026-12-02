@@ -6156,101 +6156,23 @@ body {
   border-top: 1px solid rgb(var(--border-light));
 }
 
-/* The starters are one set per language. The tabs are content, not UI chrome, so the language
-   names are written in themselves; the fallback is the one translated label. */
-/* The content language is an editor mode, not a section: it stays between the section links and
-   the scrolling form so switching it never costs a scroll back to the top. */
-.ag-contentbar {
-  flex-shrink: 0;
-  border-bottom: 1px solid rgb(var(--border-light));
-  background: rgb(var(--surface-canvas));
-}
-
-.ag-contentbar-inner {
-  display: flex;
-  width: 100%;
-  max-width: 52rem;
-  margin: 0 auto;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  padding: 0.375rem 1.5rem;
-}
-
-.ag-contentbar-label {
-  flex: none;
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
-}
-
-.ag-lang-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-}
-
-.ag-lang-tab {
+.ag-default-language {
   display: inline-flex;
-  align-items: center;
-  gap: 0.3125rem;
-  padding: 0.25rem 0.5rem;
-  border: 1px solid transparent;
-  border-radius: var(--theme-control-radius);
-  background: transparent;
-  color: rgb(var(--text-secondary));
-  font-size: var(--font-size-xs);
-  cursor: pointer;
-}
-
-.ag-lang-tab:hover {
-  background: rgb(var(--surface-secondary));
-}
-
-.ag-lang-tab-on {
-  border-color: rgb(var(--border-light));
-  background: rgb(var(--surface-secondary));
-  color: rgb(var(--text-primary));
-}
-
-.ag-lang-default {
-  padding: 0 0.25rem;
-  border-radius: 9999px;
-  background: rgb(var(--surface-tertiary));
-  color: rgb(var(--text-tertiary));
-  font-size: 9px;
-  line-height: 1.4;
-}
-
-.ag-lang-dot {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: rgb(var(--text-tertiary));
-}
-
-.ag-contentbar-error {
-  flex: none;
-  color: rgb(var(--text-destructive));
-  font-size: var(--font-size-xs);
-}
-
-.ag-contentbar-default {
-  display: inline-flex;
-  margin-left: auto;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.375rem;
   color: rgb(var(--text-tertiary));
   font-size: var(--font-size-xs);
 }
 
-.ag-contentbar-default .select-wrap {
+.ag-default-language .select-wrap {
   width: 6.5rem;
 }
 
-.ag-contentbar-default .select {
-  height: 1.75rem;
-  padding-left: 0.5rem;
-  font-size: var(--font-size-xs);
+.ag-default-language .select {
+  height: var(--wb-control-height, 2rem);
+  padding-inline-start: 0.5rem;
+  font-size: 0.8125rem;
 }
 
 @media (max-width: 767px) {
@@ -6284,13 +6206,6 @@ body {
 .ag-workspace-readonly .ag-tool:disabled,
 .ag-workspace-readonly .ag-group-check:disabled {
   cursor: default;
-}
-
-.ag-contentbar-hint {
-  flex-basis: 100%;
-  margin: 0;
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
 }
 
 /* The slash-command list. Portalled and fixed, because the composer clips its own overflow — the

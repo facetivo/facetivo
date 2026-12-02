@@ -5,13 +5,14 @@ import { useQuery } from '@tanstack/react-query'
 import { workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
-import type { MessageKey } from '@console/i18n/locales'
+import type { Locale, MessageKey } from '@console/i18n/locales'
 import { SLOTS, type PanelUnit } from '../../../chart-spec/model/spec'
 import { useSpace } from '../../../state/space'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { PageHead, useUnsavedNavigation, usePaneOpen, useContainerWidth, usePanelResize, PanelResize, PANEL_HANDLE_WIDTH } from '../../shell/Pane'
 import { useShell } from '../../shell/Shell'
 import { Button, Combobox, Field, IconButton, Input, Menu, Modal, Select, Spinner, type MenuItem } from '@console/components/ui'
+import { languageValue, LocalizedTextField, trimLocalizedValue } from '@console/components/LocalizedContent'
 import {
   EyeIcon,
   ChevronDownIcon,
@@ -27,7 +28,7 @@ import { definitionReference, fieldDescription, fieldDisplayName, fieldTooltip, 
 import { DatasetFieldDrawer, DatasetFieldTree, fieldNodeMatches } from '@console/components/dataset/fields/DatasetFieldTree'
 import ChartCard from '../../../chart-spec/render/ChartCard'
 import { ChartKindPreview } from '../../../chart-spec/render/ChartKindPreview'
-import { fieldLabelsOf, pickText } from '../../../chart-spec/model/text'
+import { fieldLabelsOf, outputLabel, pickText, type Localized } from '../../../chart-spec/model/text'
 import { arrayParents, EXPANDED_COUNT, fieldParents, fieldPathLabel, fieldPathOf, isScalarField, mapKeySuffix, mapKeysOf } from '../../../chart-spec/model/field'
 import { useDashboardDatasets } from '../model/datasets'
 import '../board/dashboard-content.css'
@@ -40,6 +41,7 @@ import {
   buildQuestion,
   DISTINCT_COUNT,
   defaultsOf,
+  dimensionKey,
   displaySlots,
   emptyForm,
   figure,
@@ -332,6 +334,9 @@ function FieldSection({ label, count, expanded, onToggle, children }: {
  */
 export function ExplorePage() {
   const chartTypeId = useId()
+  const renameId = useId()
+  const renameInput = useRef<HTMLInputElement>(null)
+  const [renaming, setRenaming] = useState<{ key: string; trigger: string; original: string; name?: Localized }>()
   const { homeKey } = useSpace()
   const { id = '', panelId } = useParams()
   const { t, locale } = useI18n()
@@ -428,6 +433,7 @@ export function ExplorePage() {
     setForm(resolved)
     setEditingCondition(null)
     setPendingArray(undefined)
+    setRenaming(undefined)
     setSourceDraft(resolved.dataset)
     setSourceOpen(!section && !resolved.dataset)
     setProblem('')
@@ -700,7 +706,7 @@ export function ExplorePage() {
     if (!form || section || !sourceDraft) return
     if (sourceDraft !== form.dataset) {
       const next = emptyForm(sourceDraft)
-      setForm({ ...next, title: form.title, storedTitle: form.storedTitle })
+      setForm({ ...next, title: form.title, defaultLocale: form.defaultLocale })
       setNeedle('')
       setPendingMap(undefined)
       setPendingArray(undefined)
@@ -739,10 +745,36 @@ export function ExplorePage() {
   const shownTab = tab === 'style' && !styled ? 'chart' : tab
   const keysOfAnswer = useMemo(() => form ? answerKeys(form) : [], [form])
   const declaredLabels = useMemo(() => fieldLabelsOf(shape, question), [shape, question])
-  const shownName = (key: string) =>
-    pickText(form?.labels?.[key], locale, form?.defaultLocale) ??
-    pickText(declaredLabels[key], locale, shape?.defaultLocale) ??
-    key
+  const shownName = (key: string, fallback = key) =>
+    outputLabel(form?.labels?.[key], declaredLabels[key], locale, form?.defaultLocale, shape?.defaultLocale) ?? fallback
+  const defaultFieldName = (key: string, language: Locale, own?: Localized, fallback = key) =>
+    outputLabel(own, declaredLabels[key], language, form?.defaultLocale, shape?.defaultLocale) ?? fallback
+  // One boxplot slot produces several percentiles. The median carries its label.
+  const boxplotLabelKey = form?.kind === 'boxplot'
+    ? question?.select.find(({ expr }) => expr.fn === 'percentile' && expr.args?.[1]?.value === '0.5')?.key : undefined
+  const selectedMeasureKey = (spec: string) => boxplotLabelKey ?? measureKey(spec)
+  const chipID = (slot: 'rows' | 'columns' | 'measures', spec: string) => `${renameId}-${slot}-${encodeURIComponent(spec)}`
+  const renameOption = (key: string, trigger: string, fallback: string): MenuItem => ({
+    label: t('dashboards.renameField'), icon: <PencilIcon size={13} />,
+    onSelect: () => setRenaming({ key, trigger, original: fallback, name: form?.labels?.[key] }),
+  })
+  const closeRename = () => {
+    const trigger = renaming?.trigger
+    setRenaming(undefined)
+    if (trigger) requestAnimationFrame(() => document.getElementById(trigger)?.focus())
+  }
+  const saveFieldNames = (value: Localized | undefined) => {
+    if (!form || !renaming) return
+    const key = renaming.key
+    if (value !== undefined) {
+      patch({ labels: { ...form.labels, [key]: value } })
+    } else {
+      const next = { ...form.labels }
+      delete next[key]
+      patch({ labels: Object.keys(next).length > 0 ? next : undefined })
+    }
+    closeRename()
+  }
   const isNumeric = (key: string) => {
     if (!form) return false
     const entry = (question?.select ?? []).find(
@@ -778,12 +810,7 @@ export function ExplorePage() {
           dataset: form.dataset,
           question,
           viz: figure(form),
-          // A stored title may be written once per language; the preview shows the reader's one
-          // until the author types a replacement.
-          title:
-            form.title.trim() ||
-            (typeof form.storedTitle === 'string' ? form.storedTitle : pickText(form.storedTitle, locale)) ||
-            '',
+          title: trimLocalizedValue(form.title),
           filters: form.filters,
           ...(form.timezone ? { timezone: form.timezone } : {}),
           ...(form.format ? { format: form.format } : {}),
@@ -791,7 +818,7 @@ export function ExplorePage() {
           ...(form.defaultLocale ? { defaultLocale: form.defaultLocale } : {}),
         }
       : null,
-    [form, ready, question, locale],
+    [form, ready, question],
   )
 
   const previewFilters = useMemo(() => {
@@ -809,13 +836,6 @@ export function ExplorePage() {
       // and using the wrong one saved a panel onto a dashboard that does not exist.
       press(editing ? 'panel.update' : 'panel.create')
       const panelID = editing?.id ?? newID()
-      // A title written per language stays as it was unless the box was edited: the box shows one
-      // language, and saving that one string would throw the others away.
-      const stored = form.storedTitle
-      const title =
-        stored !== undefined && typeof stored !== 'string' && form.title === (typeof stored === 'string' ? stored : '')
-          ? stored
-          : form.title.trim()
       const members = body.panels.filter((one) => one.section === section?.id)
       const position = editing ?? panelPosition(members, form.kind === 'number' ? 3 : 6,
         form.kind === 'number' ? 4 : form.kind === 'table' ? 6 : 7, body.grid.columns)
@@ -828,7 +848,7 @@ export function ExplorePage() {
         // A panel nobody named has no name: the columns it happens to read are not a title, and a
         // string assembled out of them is one nobody can find later. It shows as untitled and can
         // be renamed from the panel's own pencil.
-        title,
+        title: trimLocalizedValue(form.title),
         ...(form.filters.length ? { filters: form.filters } : {}),
         ...(form.format ? { format: form.format } : {}),
         ...(form.timezone ? { timezone: form.timezone } : {}),
@@ -1119,12 +1139,16 @@ export function ExplorePage() {
         {form[where].map((name, at) => {
           const [column, grain] = name.split('@')
           const field = fieldOf(column)
-          const nameOf = fieldLabel(column)
-          const choices: MenuItem[] = field?.time ? ['', ...(GRAIN_CHOICES[field.type] ?? [])].map((unit) => ({
+          const key = dimensionKey(name)
+          const trigger = chipID(where, name)
+          const original = fieldLabel(column)
+          const nameOf = shownName(key, original)
+          const choices: MenuItem[] = [renameOption(key, trigger, original)]
+          if (field?.time) choices.push(...['', ...(GRAIN_CHOICES[field.type] ?? [])].map((unit) => ({
             label: t(GRAINS[unit as keyof typeof GRAINS] ?? 'dashboards.grainRaw'),
             checked: (grain ?? '') === unit,
             onSelect: () => setGrain(where, at, unit),
-          })) : []
+          })))
           if (where === 'columns' || (slots?.columns && form.rows.length > 1)) {
             choices.push({
               label: t(where === 'rows' ? 'dashboards.moveToColumns' : 'dashboards.moveToRows'),
@@ -1155,9 +1179,8 @@ export function ExplorePage() {
                 setDragChip(null)
               }}
             >
-              {choices.length ? <Menu label={nameOf} items={choices}
-                trigger={<button type="button" className="wb-explore-chip-pick-main"><ChevronDownIcon size={11} />{summary}</button>} />
-                : <span className="wb-explore-chip-pick-main">{summary}</span>}
+              <Menu label={nameOf} items={choices}
+                trigger={<button id={trigger} type="button" className="wb-explore-chip-pick-main"><ChevronDownIcon size={11} />{summary}</button>} />
               <button
                 type="button"
                 className="wb-explore-chip-drop"
@@ -1357,11 +1380,16 @@ export function ExplorePage() {
               <span className="wb-explore-slot-name">{t('dashboards.measure')}</span>
               <div className="wb-explore-chips">
                 {form.measures.filter(Boolean).map((name, at) => {
-                  const options = measureOptions(name, at)
-                  const number = measureLabel(name)
+                  const key = selectedMeasureKey(name)
+                  const trigger = chipID('measures', name)
+                  const original = measureLabel(name)
+                  const number = shownName(key, original)
+                  const options = [renameOption(key, trigger, original), ...measureOptions(name, at)]
                   const aggregate = AGGREGATE_LABELS[measureFn(name)]
-                  const summary = <span className="wb-explore-chip-label" title={fieldTooltip(number, measureBase(name))}>
-                    {aggregate ? `${t(aggregate)} · ` : ''}{number}
+                  const operation = aggregate ? `${t(aggregate)} · ${original}` : original
+                  const customized = number !== (pickText(declaredLabels[key], locale, shape?.defaultLocale) ?? original)
+                  const summary = <span className="wb-explore-chip-label" title={fieldTooltip(customized ? number : operation, customized ? operation : measureBase(name))}>
+                    {customized ? number : operation}
                   </span>
                   return (
                   <span
@@ -1383,9 +1411,8 @@ export function ExplorePage() {
                       setDragChip(null)
                     }}
                   >
-                    {options.length ? <Menu label={number} items={options}
-                      trigger={<button type="button" className="wb-explore-chip-pick-main"><ChevronDownIcon size={11} />{summary}</button>} />
-                      : <span className="wb-explore-chip-pick-main">{summary}</span>}
+                    <Menu label={customized ? number : original} items={options}
+                      trigger={<button id={trigger} type="button" className="wb-explore-chip-pick-main"><ChevronDownIcon size={11} />{summary}</button>} />
                     <button
                       type="button"
                       className="wb-explore-chip-drop"
@@ -1574,7 +1601,7 @@ export function ExplorePage() {
                         <option value="">{t('dashboards.orderByAxis')}</option>
                         {form.measures.filter(Boolean).map((spec) => (
                           <option key={spec} value={spec}>
-                            {t('dashboards.orderByMeasure', { name: measureLabel(spec) })}
+                            {t('dashboards.orderByMeasure', { name: shownName(selectedMeasureKey(spec), measureLabel(spec)) })}
                           </option>
                         ))}
                       </Select>
@@ -1698,21 +1725,16 @@ export function ExplorePage() {
             </>
           ) : shownTab === 'content' ? (
             <>
-              <Field label={t('dashboards.panelTitle')}>
-                <Input
-                  value={form.title}
-                  maxLength={120}
-                  placeholder={
-                    (typeof form.storedTitle === 'object' ? pickText(form.storedTitle, locale) : undefined) ??
-                    t('dashboards.panelTitlePlaceholder')
-                  }
-                  onChange={(event) => patch({ title: event.target.value })}
-                />
-              </Field>
+              <LocalizedTextField label={t('dashboards.panelTitle')} value={form.title} maxLength={120}
+                hint={t('contentLanguage.titleHint')}
+                placeholder={(language) => (!languageValue(form.title, language).trim() && pickText(form.title, language, form.defaultLocale)) ||
+                  t('dashboards.panelTitlePlaceholder')}
+                onChange={(title) => patch({ title })} />
 
               <FieldsSection
                 keys={keysOfAnswer}
                 shown={shownName}
+                defaultName={(key, language) => defaultFieldName(key, language, form.labels?.[key])}
                 numeric={isNumeric}
                 labels={form.labels}
                 fields={form.display.fields}
@@ -1791,6 +1813,24 @@ export function ExplorePage() {
           setPendingMap(undefined)
         }} onClose={() => setPendingMap(undefined)} /> : null}
 
+      {renaming ? <Modal open size="sm" onClose={closeRename} initialFocusRef={renameInput} title={t('dashboards.renameField')}
+        footer={<>
+          {form.labels && Object.hasOwn(form.labels, renaming.key) ?
+            <Button variant="ghost" onClick={() => saveFieldNames(undefined)}>{t('dashboards.restoreFieldName')}</Button> : null}
+          <Button onClick={closeRename}>{t('common.cancel')}</Button>
+          <Button variant="primary" form={renameId} type="submit">{t('dashboards.apply')}</Button>
+        </>}>
+        <form id={renameId} onSubmit={(event) => {
+          event.preventDefault()
+          saveFieldNames(trimLocalizedValue(renaming.name))
+        }}>
+          <LocalizedTextField label={t('datasets.displayName')} value={renaming.name} inputRef={renameInput}
+            hint={t('contentLanguage.chartLabelHint')}
+            placeholder={(language) => defaultFieldName(renaming.key, language, renaming.name, renaming.original)}
+            onChange={(name) => setRenaming({ ...renaming, name })} />
+        </form>
+      </Modal> : null}
+
       {pendingArray && arrayChange ? <Modal open size="sm" onClose={() => setPendingArray(undefined)}
         title={t(arrayChange.removing ? 'dashboards.arrayRemoveTitle' : 'dashboards.arrayWarningTitle')}
         description={arrayChange.removing ? t('dashboards.arrayRemoveDetails') : undefined}
@@ -1806,7 +1846,7 @@ export function ExplorePage() {
         {!arrayChange.removing ? <div className="dialog-stack wb-explore-array-warning">
           {pendingArray.warn ? <p>{t('dashboards.arrayWarningMultiply')}</p> : null}
           {arrayChange.removed.length ? <p>{t('dashboards.arrayWarningRemove', {
-            names: new Intl.ListFormat(locale).format(arrayChange.removed.map(measureLabel)),
+            names: new Intl.ListFormat(locale).format(arrayChange.removed.map((spec) => shownName(selectedMeasureKey(spec), measureLabel(spec)))),
           })}</p> : null}
           {pendingArray.warn ? <label className="wb-explore-array-remember">
             <input type="checkbox" checked={pendingArray.remember}

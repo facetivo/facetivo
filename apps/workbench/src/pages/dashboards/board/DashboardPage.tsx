@@ -5,6 +5,7 @@ import { workbenchApi as api, ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n'
 import { Button, Combobox, EmptyState, Field, Input, Menu, Modal, Select, Spinner } from '@console/components/ui'
+import { LocalizedTextField, trimLocalizedValue, type LocalizedValue } from '@console/components/LocalizedContent'
 import type {
   Dashboard,
   DashboardFilter,
@@ -602,7 +603,7 @@ export function DashboardPage() {
     setTextForm(
       panel
         ? {
-            title: pickText(panel.title, locale, panel.defaultLocale) ?? '',
+            title: panel.title ?? '',
             text: panel.viz.text ?? '',
             fill: panel.viz.textStyle?.fill ?? '',
             color: panel.viz.textStyle?.color ?? '',
@@ -633,7 +634,7 @@ export function DashboardPage() {
     }
     const built: DashboardPanel = {
       ...base,
-      title: textForm.title.trim(),
+      title: trimLocalizedValue(textForm.title),
       viz: {
         ...(textEditing === 'new' ? {} : textEditing.viz),
         kind: 'text',
@@ -657,7 +658,7 @@ export function DashboardPage() {
   // A text panel is written in place: no dataset, no query, just the author's words and their look.
   const [textEditing, setTextEditing] = useState<DashboardPanel | 'new' | null>(null)
   const [textForm, setTextForm] = useState({
-    title: '',
+    title: '' as LocalizedValue,
     text: '',
     fill: '',
     color: '',
@@ -1072,13 +1073,10 @@ export function DashboardPage() {
         }
       >
         <div className="dialog-stack">
-          <Field label={t('dashboards.title')}>
-            <Input
-              value={textForm.title}
-              maxLength={120}
-              onChange={(event) => setTextForm((current) => ({ ...current, title: event.target.value }))}
-            />
-          </Field>
+          <LocalizedTextField key={textEditing === 'new' ? 'new' : textEditing?.id ?? 'closed'}
+            label={t('dashboards.panelTitle')} value={textForm.title} maxLength={120} hint={t('contentLanguage.titleHint')}
+            placeholder={(language) => pickText(textForm.title, language, textEditing && textEditing !== 'new' ? textEditing.defaultLocale : undefined) ?? ''}
+            onChange={(title) => setTextForm((current) => ({ ...current, title }))} />
           <Field label={t('dashboards.textContent')}>
             <textarea
               className="input wb-text-area"

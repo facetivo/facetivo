@@ -18,6 +18,7 @@ import {
   cn,
 } from '@console/components/ui'
 import { RoleBadge } from '../../components/RoleBadge'
+import { roleText } from '../../state/roles'
 import { ChevronDownIcon, KeyIcon, PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { ApiError, adminApi as api } from '@console/lib/api'
@@ -210,7 +211,7 @@ export function UsersPage() {
               onChange={(event) => { setRoleFilter(event.target.value); setPage(1) }}>
               <option value="all">{t('users.allRoles')}</option>
               {(rolesQuery.data?.items ?? []).map((role) => <option key={role.key} value={role.key}>
-                {role.translations?.[locale]?.name || role.name}
+                {roleText(role, 'name', locale)}
               </option>)}
             </Select>
 

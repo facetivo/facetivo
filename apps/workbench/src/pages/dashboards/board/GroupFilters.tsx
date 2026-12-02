@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Field, Input, Menu, Modal, Select, Spinner } from '@console/components/ui'
+import { LocalizedTextField, trimLocalizedValue } from '@console/components/LocalizedContent'
 import { PlusIcon } from '@console/components/icons'
 import { fieldDisplayName } from '@console/components/dataset/fields/fieldMetadata'
 import { useI18n, type MessageKey } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
 import type { DashboardFilter, DashboardSection, DatasetShape, FilterOp } from '@console/types'
-import { pickText } from '../../../chart-spec/model/text'
+import { outputLabel } from '../../../chart-spec/model/text'
 import { DEFAULT_RULES, type FilterValues } from '../model/dashboard'
 import { DashboardFilterValues } from './DashboardFilterValues'
 
@@ -64,7 +65,7 @@ export function GroupFilters({ section, home, editing, values, onValue, onChange
   const label = (column: Column) => fieldDisplayName(column, shape?.defaultLocale ?? 'en', locale)
   const nameOf = (filter: DashboardFilter) => {
     const column = columns.find((one) => one.name === filter.slot.field)
-    return pickText(filter.name ?? undefined, locale, shape?.defaultLocale) ?? (column ? label(column) : filter.slot.field)
+    return outputLabel(filter.name, column?.labels, locale, shape?.defaultLocale, shape?.defaultLocale) ?? filter.slot.field
   }
   const begin = () => {
     const column = columns.find((one) => !filters.some((filter) => filter.slot.field === one.name)) ?? columns[0]
@@ -149,9 +150,10 @@ export function GroupFilters({ section, home, editing, values, onValue, onChange
       <form className="dialog-stack" id={`group-filter-edit-${section.id}`} onSubmit={(event) => {
         event.preventDefault()
         if (!definitionColumn) return
+        const updated = { ...defined, name: trimLocalizedValue(defined.name) }
         onChange(filters.some((one) => one.id === defined.id)
-          ? filters.map((one) => one.id === defined.id ? defined : one)
-          : [...filters, defined])
+          ? filters.map((one) => one.id === defined.id ? updated : one)
+          : [...filters, updated])
         setDefined(null)
       }}>
         <Field label={t('dashboards.filterColumn')}>
@@ -159,12 +161,17 @@ export function GroupFilters({ section, home, editing, values, onValue, onChange
             const column = columns.find((one) => one.name === event.target.value)
             if (!column) return
             const kind = kindsOf(column)[0]
-            setDefined({ id: defined.id, slot: { field: column.name }, kind, op: OPERATORS[kind][0] })
+            setDefined({ id: defined.id, name: defined.name, slot: { field: column.name }, kind, op: OPERATORS[kind][0] })
           }}>
             {!definitionColumn ? <option value={defined.slot.field}>{defined.slot.field}</option> : null}
             {columns.map((one) => <option key={one.name} value={one.name}>{label(one)}</option>)}
           </Select>
         </Field>
+        <LocalizedTextField label={t('dashboards.filterName')} value={defined.name} maxLength={120}
+          hint={t('contentLanguage.chartLabelHint')}
+          placeholder={(language) => outputLabel(defined.name, definitionColumn?.labels, language,
+            shape?.defaultLocale, shape?.defaultLocale) ?? defined.slot.field}
+          onChange={(name) => setDefined({ ...defined, name })} />
         {(definitionColumn ? kindsOf(definitionColumn).length : 0) > 1 ? <Field label={t('dashboards.filterKind')}>
           <Select value={defined.kind} onChange={(event) => {
             const kind = event.target.value as DashboardFilter['kind']

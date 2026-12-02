@@ -3,8 +3,10 @@ package accounts
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/platform/authorization"
@@ -25,16 +27,18 @@ type RoleService struct {
 func NewRoleService(s *Repo) *RoleService { return &RoleService{repo: s} }
 
 type CreateRoleInput struct {
-	Key         string `json:"key"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
+	Key          string                            `json:"key"`
+	Name         string                            `json:"name"`
+	Description  string                            `json:"description"`
+	Translations map[string]domain.RoleTranslation `json:"translations"`
 }
 
 type UpdateRoleInput struct {
-	Name            *string `json:"name"`
-	Description     *string `json:"description"`
-	IsDefault       *bool   `json:"isDefault"`
-	ExpectedVersion int64   `json:"expectedVersion"`
+	Name            *string                           `json:"name"`
+	Description     *string                           `json:"description"`
+	Translations    map[string]domain.RoleTranslation `json:"translations"`
+	IsDefault       *bool                             `json:"isDefault"`
+	ExpectedVersion int64                             `json:"expectedVersion"`
 }
 
 func (s *RoleService) List(ctx context.Context, locale string) ([]domain.RoleInfo, error) {
@@ -48,29 +52,54 @@ func (s *RoleService) List(ctx context.Context, locale string) ([]domain.RoleInf
 	return roles, nil
 }
 
-// localizeRole fills the display fields from the caller's language. A locale the
-// role has no row for falls back by language prefix, then to English, then to any
-// translation present — never to the bare key unless the role has none at all.
+// localizeRole resolves each field from the reader's language, then English, then the stored translations.
 func localizeRole(role *domain.RoleInfo, locale string) {
-	if translation, ok := role.Translations[locale]; ok {
-		role.Name, role.Description = translation.Name, translation.Description
-		return
-	}
-	for tag, translation := range role.Translations {
-		if strings.HasPrefix(locale, tag) {
-			role.Name, role.Description = translation.Name, translation.Description
-			return
+	role.Name, role.Description = "", ""
+	languages := append([]string{locale, strings.SplitN(locale, "-", 2)[0], "en"}, slices.Sorted(maps.Keys(role.Translations))...)
+	for _, language := range languages {
+		translation := role.Translations[language]
+		if role.Name == "" {
+			role.Name = translation.Name
+		}
+		if role.Description == "" {
+			role.Description = translation.Description
+		}
+		if role.Name != "" && role.Description != "" {
+			break
 		}
 	}
-	if translation, ok := role.Translations["en"]; ok {
-		role.Name, role.Description = translation.Name, translation.Description
-		return
+	if role.Name == "" {
+		role.Name = role.Key
 	}
-	for _, translation := range role.Translations {
-		role.Name, role.Description = translation.Name, translation.Description
-		return
+}
+
+func normalizeRoleTranslations(translations map[string]domain.RoleTranslation, fields map[string]string) map[string]domain.RoleTranslation {
+	normalized := make(map[string]domain.RoleTranslation, len(translations))
+	for locale, entry := range translations {
+		if !domain.IsContentLocale(locale) {
+			fields["translations"] = "Write this in one of the interface languages this build supports."
+			continue
+		}
+		entry.Name = strings.TrimSpace(entry.Name)
+		entry.Description = strings.TrimSpace(entry.Description)
+		if len([]rune(entry.Name)) > 40 {
+			fields["translations."+locale+".name"] = "Keep the name under 40 characters."
+		}
+		if len([]rune(entry.Description)) > 200 {
+			fields["translations."+locale+".description"] = "Keep the description under 200 characters."
+		}
+		normalized[locale] = entry
 	}
-	role.Name, role.Description = role.Key, ""
+	return normalized
+}
+
+func roleHasName(translations map[string]domain.RoleTranslation) bool {
+	for _, entry := range translations {
+		if strings.TrimSpace(entry.Name) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // PermissionsFor is what the signed-in account may do; the API attaches it to the
@@ -226,20 +255,26 @@ func (s *RoleService) Create(ctx context.Context, actor *domain.User, locale str
 	case !roleKeyPattern.MatchString(key):
 		fields["key"] = "Use 3-32 characters: lowercase letters, digits, dash or underscore, starting with a letter."
 	}
-	switch {
-	case name == "":
+	translations := normalizeRoleTranslations(in.Translations, fields)
+	if in.Translations == nil {
+		switch {
+		case name == "":
+			fields["name"] = "A name is required."
+		case len([]rune(name)) > 40:
+			fields["name"] = "Keep the name under 40 characters."
+		}
+		if len([]rune(description)) > 200 {
+			fields["description"] = "Keep the description under 200 characters."
+		}
+		translations[locale] = domain.RoleTranslation{Name: name, Description: description}
+	} else if !roleHasName(translations) {
 		fields["name"] = "A name is required."
-	case len([]rune(name)) > 40:
-		fields["name"] = "Keep the name under 40 characters."
-	}
-	if len([]rune(description)) > 200 {
-		fields["description"] = "Keep the description under 200 characters."
 	}
 	if len(fields) > 0 {
 		return nil, httpx.ValidationError(fields)
 	}
 
-	role, err := s.repo.CreateRole(ctx, key, locale, name, description)
+	role, err := s.repo.CreateRole(ctx, key, translations)
 	switch {
 	case errors.Is(err, ErrRoleKeyTaken):
 		return nil, httpx.ValidationError(map[string]string{"key": "This key is already in use."})
@@ -264,12 +299,14 @@ func (s *RoleService) Update(ctx context.Context, actor *domain.User, locale, ke
 	}
 
 	fields := map[string]string{}
-	if current.Builtin && (in.Name != nil || in.Description != nil) {
+	if current.Builtin && (in.Name != nil || in.Description != nil || len(in.Translations) > 0) {
 		// Their text comes from the interface catalogs, so letting one instance
 		// overwrite it would only create a value nothing reads.
 		return nil, httpx.NewError(http.StatusForbidden, "role_builtin",
 			"Built-in roles keep the name and description the interface ships.")
 	}
+	translations := normalizeRoleTranslations(in.Translations, fields)
+	legacy := current.Translations[locale]
 	if in.Name != nil {
 		name := strings.TrimSpace(*in.Name)
 		if name == "" {
@@ -277,14 +314,27 @@ func (s *RoleService) Update(ctx context.Context, actor *domain.User, locale, ke
 		} else if len([]rune(name)) > 40 {
 			fields["name"] = "Keep the name under 40 characters."
 		}
-		in.Name = &name
+		legacy.Name = name
 	}
 	if in.Description != nil {
 		description := strings.TrimSpace(*in.Description)
 		if len([]rune(description)) > 200 {
 			fields["description"] = "Keep the description under 200 characters."
 		}
-		in.Description = &description
+		legacy.Description = description
+	}
+	if in.Name != nil || in.Description != nil {
+		if _, overlaps := translations[locale]; overlaps {
+			fields["translations"] = "Use one value per language."
+		}
+		translations[locale] = legacy
+	}
+	if len(translations) > 0 {
+		combined := maps.Clone(current.Translations)
+		maps.Copy(combined, translations)
+		if !roleHasName(combined) {
+			fields["name"] = "A name is required."
+		}
 	}
 	if in.IsDefault != nil && *in.IsDefault && current.Rank > actor.RankOf() {
 		fields["isDefault"] = "You cannot default new accounts to a role above your own."
@@ -296,7 +346,7 @@ func (s *RoleService) Update(ctx context.Context, actor *domain.User, locale, ke
 		in.ExpectedVersion = current.Version
 	}
 
-	role, err := s.repo.UpdateRole(ctx, key, locale, in.Name, in.Description, in.IsDefault, in.ExpectedVersion)
+	role, err := s.repo.UpdateRole(ctx, key, translations, in.IsDefault, in.ExpectedVersion)
 	switch {
 	case errors.Is(err, platformdb.ErrConflict):
 		return nil, httpx.ErrConflict

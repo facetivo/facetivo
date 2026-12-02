@@ -236,7 +236,8 @@ export function parseDashboard(value: unknown): Dashboard {
 export function isPanelForm(value: unknown): value is PanelForm {
   return object(value) && value.mode === undefined && typeof value.dataset === 'string' && strings(value.rows) && strings(value.columns) && strings(value.measures) &&
     strings(value.rightAxis) && typeof value.kind === 'string' && Object.hasOwn(SLOTS, value.kind) &&
-    typeof value.title === 'string' && typeof value.timezone === 'string' && Array.isArray(value.filters) &&
+    (typeof value.title === 'string' || object(value.title) && Object.values(value.title).every((title) => typeof title === 'string')) &&
+    typeof value.timezone === 'string' && Array.isArray(value.filters) &&
     value.filters.every(validPanelFilter) && validDefinitionFilters(value.definitionFilters) && validExpansions(value.expandArrays) && validFormat(value.format) &&
     (value.stack === undefined || ['grouped', 'stacked', 'percent'].includes(String(value.stack))) &&
     (value.order === undefined || object(value.order) && typeof value.order.by === 'string' && typeof value.order.desc === 'boolean') &&
@@ -421,7 +422,7 @@ export function asChartPanel(panel: DashboardPanel, dataset = panel.dataset ?? '
     viz: panel.viz,
     // A card drawn outside a dashboard header — the editor preview — still carries the name; a
     // dashboard card is `bare` and never draws it, so the header's word is not repeated.
-    ...(typeof panel.title === 'string' && panel.title ? { title: panel.title } : {}),
+    ...(panel.title ? { title: panel.title } : {}),
     labels: panel.labels,
     // How the panel writes its numbers down travels with it: it is the panel's own decision, not
     // something the card can infer from the answer.
@@ -701,13 +702,7 @@ export interface PanelForm {
   /** The numbers read against the right-hand axis. Carried so an edit does not move them. */
   rightAxis: string[]
   kind: ChartKind
-  title: string
-  /**
-   * The title as it was stored. A title written per language is kept as it is unless the text box
-   * was changed: opening a panel to change its colours must not flatten its Chinese and English
-   * names into whichever one the editor happened to show.
-   */
-  storedTitle?: string | Record<string, string>
+  title: Localized
   /** One zone for the panel: dimension buckets and time filter boundaries both read it. */
   timezone: string
   /** How the panel writes its numbers down. Absent is plain, unscaled, two decimals. */
@@ -832,8 +827,7 @@ function orderOf(question: DatasetPanelQuestion | undefined): PanelForm['order']
 /** What every form carries over from the stored panel, whichever way it asks. */
 function carried(panel: DashboardPanel) {
   return {
-    title: typeof panel.title === 'string' ? panel.title : '',
-    storedTitle: panel.title,
+    title: panel.title ?? '',
     timezone: panel.timezone ?? '',
     format: panel.format,
     labels: panel.labels,

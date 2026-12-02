@@ -93,7 +93,11 @@ export const dashboardDrafts = {
     const draft = value as Record<string, unknown>
     if (!isPanelForm(draft.form)) return null
     if (draft.baseVersion !== undefined && (typeof draft.baseVersion !== 'number' || !Number.isInteger(draft.baseVersion) || draft.baseVersion < 1)) return null
-    const loaded = { form: draft.form, ...(typeof draft.baseVersion === 'number' ? { baseVersion: draft.baseVersion } : {}) }
+    // Older drafts kept a translated title separately until the single title input was edited.
+    const { storedTitle, ...form } = draft.form as PanelForm & { storedTitle?: unknown }
+    if (form.title === '' && storedTitle && typeof storedTitle === 'object' && !Array.isArray(storedTitle) &&
+      Object.values(storedTitle).every((title) => typeof title === 'string')) form.title = storedTitle as Record<string, string>
+    const loaded = { form, ...(typeof draft.baseVersion === 'number' ? { baseVersion: draft.baseVersion } : {}) }
     panels.set(key, loaded)
     return loaded
   },

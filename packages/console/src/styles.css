@@ -4434,80 +4434,89 @@ select:focus-visible {
   text-align: left;
 }
 
-/* Which language the text below is being written in. One switch for a whole detail row, the way an
-   agent's editor has one for a whole page: a name and a description are two spellings of the same
-   content, so the switch sits directly above both — under the tags and the type, which read the
-   same in every language. */
-.lang-bar {
-  display: flex;
+.localized-content {
+  display: grid;
+  min-width: 0;
   grid-column: 1 / -1;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.lang-bar-row {
-  display: flex;
-  align-items: center;
   gap: 0.75rem;
 }
 
-.lang-bar-label {
-  color: var(--cui-color-text-muted);
-  font-size: 0.8125rem;
-}
-
-.lang-bar-hint {
-  margin: 0;
-  color: var(--cui-color-text-muted);
-  font-size: 0.8125rem;
-  line-height: 1.125rem;
-}
-
-/* The default language is a badge rather than a colour, because the dot beside it already means
-   something else: this language is where an empty field lands, that one has text in it. */
-.lang-tab-default {
-  padding: 0 0.25rem;
-  border-radius: 9999px;
-  background: var(--cui-color-background-muted);
-  color: var(--cui-color-text-muted);
-  font-size: 0.625rem;
-  line-height: 1.4;
-}
-
-.lang-tabs {
+.localized-content-toolbar {
   display: flex;
+  min-width: 0;
   flex-wrap: wrap;
-  gap: 0.25rem;
+  align-items: center;
+  gap: 0.375rem 0.625rem;
 }
 
-.lang-tab {
+.localized-content-label,
+.localized-content-hint {
+  color: var(--cui-color-text-muted);
+  font-size: 0.75rem;
+}
+
+.localized-content-hint {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.localized-content .localized-content-tabs {
+  max-width: 100%;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 0.1875rem;
+  padding: 0.1875rem;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: var(--cui-radii-sm);
+  background: var(--cui-color-background-muted);
+}
+
+.localized-content-tabs .tab {
   display: inline-flex;
+  min-height: 1.625rem;
   align-items: center;
   gap: 0.3125rem;
   padding: 0.1875rem 0.5rem;
-  border: 1px solid transparent;
   border-radius: var(--cui-radii-sm);
-  background: transparent;
-  color: var(--cui-color-text-muted);
   font-size: 0.8125rem;
-  cursor: pointer;
 }
 
-.lang-tab:hover {
-  background: var(--cui-color-background-hover);
-}
-
-.lang-tab[aria-selected='true'] {
-  border-color: var(--cui-color-stroke-default);
+.localized-content-tabs .tab-active {
   background: var(--cui-color-background-default);
   color: var(--cui-color-text-default);
+  box-shadow: 0 0 0 1px var(--cui-color-stroke-default);
 }
 
-.lang-tab-dot {
-  width: 4px;
-  height: 4px;
+.localized-content-tabs .tab-active::after {
+  content: none;
+}
+
+.localized-content-tabs .tab:focus-visible {
+  outline: 2px solid var(--cui-color-outline);
+  outline-offset: -2px;
+}
+
+.localized-content-default {
+  color: var(--cui-color-text-muted);
+  font-size: 0.6875rem;
+}
+
+.localized-content-filled {
+  width: 0.3125rem;
+  height: 0.3125rem;
+  flex: none;
   border-radius: 50%;
-  background: var(--cui-color-text-muted);
+  background: var(--cui-color-text-link);
+}
+
+.localized-content-fields {
+  display: grid;
+  min-width: 0;
+  gap: 0.625rem;
+}
+
+.localized-content-fields[hidden] {
+  display: none;
 }
 
 /* Multi-line fields share the input's skin, and grow downwards. */

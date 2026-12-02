@@ -374,9 +374,11 @@ try {
       await page.locator(`#ag-${id} > summary`).click()
     }
     await page.locator('.ag-scroll').evaluate(node => { node.scrollTop = 0 })
-    await page.locator('.ag-lang-tabs [role="tab"]').nth(1).click()
-    check('Content language switches independently of the interface language', await page.locator('.ag-lang-tabs [role="tab"]').nth(1).getAttribute('aria-selected') === 'true' && await page.locator('html').getAttribute('lang') !== 'zh')
-    await page.locator('.ag-lang-tabs [role="tab"]').first().click()
+    const contentLanguages = page.locator('#ag-identity .localized-content-tabs')
+    const chinese = contentLanguages.getByRole('tab', { name: /中文/ })
+    await chinese.click()
+    check('Content language switches independently of the interface language', await chinese.getAttribute('aria-selected') === 'true' && await page.locator('html').getAttribute('lang') !== 'zh')
+    await contentLanguages.getByRole('tab', { name: /English/ }).click()
     await geometry('agents 1440 light', '.access-row, .wb-row')
   })
 
@@ -469,7 +471,7 @@ try {
         const config = page.getByRole('button', { name: 'Panel settings', exact: true })
         if (await config.getAttribute('aria-expanded') === 'false') await config.click()
       }
-      const configTabs = page.locator('#wb-explore-config [role="tab"]')
+      const configTabs = page.locator('#wb-explore-config').getByRole('tablist', { name: 'Panel settings', exact: true }).getByRole('tab')
       for (let index = 0; index < await configTabs.count(); index++) {
         const tab = configTabs.nth(index)
         await tab.click()

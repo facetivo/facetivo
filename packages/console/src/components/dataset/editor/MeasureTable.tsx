@@ -4,7 +4,7 @@ import { useI18n } from '@console/i18n'
 import type { Locale } from '@console/i18n/locales'
 import type { DatasetMeasure } from '@console/types'
 import { expressionProblem, nameProblem } from '../../../lib/validation'
-import { ContentLanguageTabs } from './ContentLanguageTabs'
+import { DatasetFieldContent } from './DatasetFieldContent'
 import './column-table.css'
 
 export function MeasureTable({
@@ -149,61 +149,9 @@ export function MeasureTable({
             />
           </Field>
 
-          {/* Which language the name and the description below are written in.
-              Below the tags because those read the same in every language. */}
-          <ContentLanguageTabs
-            value={contentLocale}
-            defaultLocale={defaultLocale}
-            onChange={onContentLocale}
-            written={(language) =>
-              Boolean(
-                measure.labels?.[language]?.trim() ||
-                  measure.description?.[language]?.trim(),
-              )
-            }
-          />
-
-          {/* What a reader sees over the number. A measure is selected under its name
-              as often as a column is, so it needs the same answer. */}
-          <Field
-            label={t('datasets.displayName')}
-            htmlFor={`measure-label-${contentLocale}-${expanded}`}
-          >
-            <Input disabled={disabled}
-              id={`measure-label-${contentLocale}-${expanded}`}
-              value={measure.labels?.[contentLocale] ?? ''}
-              placeholder={measure.name}
-              onChange={(event) =>
-                onChange(expanded, {
-                  labels: { ...measure.labels, [contentLocale]: event.target.value },
-                })
-              }
-              spellCheck={false}
-            />
-          </Field>
-
-          <div className="span-2">
-            <Field
-              label={t('datasets.measureDescription')}
-              htmlFor={`measure-description-${contentLocale}-${expanded}`}
-            >
-              <textarea disabled={disabled}
-                id={`measure-description-${contentLocale}-${expanded}`}
-                className="text-area"
-                rows={2}
-                value={measure.description?.[contentLocale] ?? ''}
-                onChange={(event) =>
-                  onChange(expanded, {
-                    description: {
-                      ...measure.description,
-                      [contentLocale]: event.target.value,
-                    },
-                  })
-                }
-                spellCheck={false}
-              />
-            </Field>
-          </div>
+          <DatasetFieldContent name={measure.name} labels={measure.labels} description={measure.description}
+            descriptionLabel="datasets.measureDescription" value={contentLocale} defaultLocale={defaultLocale}
+            onLocale={onContentLocale} onChange={(patch) => onChange(expanded, patch)} disabled={disabled} />
         </div>
       </Drawer> : null}
     </div>

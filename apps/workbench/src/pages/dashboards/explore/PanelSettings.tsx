@@ -8,6 +8,7 @@ import { useState, type ReactNode } from 'react'
 import { Button, Field, Input, Select } from '@console/components/ui'
 import { ChevronDownIcon, CloseIcon, PlusIcon } from '@console/components/icons'
 import type { MessageKey } from '@console/i18n'
+import type { Locale } from '@console/i18n/locales'
 import type {
   CompareGood,
   ConditionalIcon,
@@ -25,6 +26,7 @@ import type { ChartKind } from '../../../chart-spec/model/spec'
 import { HEADER_FILLS, HEADER_INKS } from '../../../chart-spec/model/header'
 import type { Localized } from '../../../chart-spec/model/text'
 import { displaySlots, type PanelDisplay } from '../model/dashboard'
+import { LocalizedTextField } from '@console/components/LocalizedContent'
 
 type T = (key: MessageKey, params?: Record<string, string | number>) => string
 
@@ -221,6 +223,7 @@ export const CURRENCIES = ['CNY', 'USD', 'EUR', 'JPY', 'HKD', 'SGD', 'GBP']
 function FieldRow({
   name,
   shown,
+  defaultName,
   label,
   format,
   numeric,
@@ -230,6 +233,7 @@ function FieldRow({
 }: {
   name: string
   shown: string
+  defaultName: (locale: Locale) => string
   label?: Localized
   format?: PanelFieldFormat
   numeric: boolean
@@ -238,12 +242,6 @@ function FieldRow({
   t: T
 }) {
   const [open, setOpen] = useState(false)
-  const byLanguage = typeof label === 'string' ? { zh: label, en: label } : (label ?? {})
-  const setLanguage = (tag: 'zh' | 'en', text: string) => {
-    const next: Record<string, string> = { ...byLanguage, [tag]: text }
-    for (const key of Object.keys(next)) if (!next[key].trim()) delete next[key]
-    onLabel(Object.keys(next).length > 0 ? next : undefined)
-  }
   const patch = (next: Partial<PanelFieldFormat>) => {
     const merged: PanelFieldFormat = { ...format, ...next }
     for (const key of Object.keys(merged) as (keyof PanelFieldFormat)[]) {
@@ -263,14 +261,7 @@ function FieldRow({
       </button>
       {open ? (
         <div className="wb-field-row-body">
-          <div className="wb-pair">
-            <Field label={t('dashboards.fieldNameZh')}>
-              <Input value={byLanguage.zh ?? ''} placeholder={name} onChange={(event) => setLanguage('zh', event.target.value)} />
-            </Field>
-            <Field label={t('dashboards.fieldNameEn')}>
-              <Input value={byLanguage.en ?? ''} placeholder={name} onChange={(event) => setLanguage('en', event.target.value)} />
-            </Field>
-          </div>
+          <LocalizedTextField label={t('datasets.displayName')} value={label} placeholder={defaultName} onChange={onLabel} />
           {numeric ? (
             <>
               <div className="wb-pair">
@@ -426,6 +417,7 @@ function FieldRow({
 export function FieldsSection({
   keys,
   shown,
+  defaultName,
   numeric,
   labels,
   fields,
@@ -435,6 +427,7 @@ export function FieldsSection({
 }: {
   keys: string[]
   shown: (key: string) => string
+  defaultName: (key: string, locale: Locale) => string
   numeric: (key: string) => boolean
   labels?: Record<string, Localized>
   fields?: Record<string, PanelFieldFormat>
@@ -457,6 +450,7 @@ export function FieldsSection({
             key={key}
             name={key}
             shown={shown(key)}
+            defaultName={(locale) => defaultName(key, locale)}
             label={labels?.[key]}
             format={fields?.[key]}
             numeric={numeric(key)}

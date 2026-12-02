@@ -48,13 +48,15 @@ export interface RoleInfo {
 
 export interface CreateRolePayload {
   key: string
-  name: string
-  description: string
+  name?: string
+  description?: string
+  translations?: Record<string, RoleTranslation>
 }
 
 export interface UpdateRolePayload {
   name?: string
   description?: string
+  translations?: Record<string, RoleTranslation>
   isDefault?: boolean
   expectedVersion: number
 }

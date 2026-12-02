@@ -58,6 +58,14 @@ export function pickLanguage(value: Localized | undefined, locale: string): stri
   return matchTag(value, locale.toLowerCase().trim())
 }
 
+export function outputLabel(
+  own: Localized | undefined, declared: Localized | undefined, locale: string,
+  panelLocale?: string, fieldLocale?: string,
+): string | undefined {
+  return pickLanguage(own, locale) ?? pickLanguage(declared, locale) ??
+    pickText(own, locale, panelLocale) ?? pickText(declared, locale, fieldLocale)
+}
+
 function matchTag(value: Record<string, string>, tag: string): string | undefined {
   for (const [key, text] of Object.entries(value)) {
     if (key.toLowerCase().trim() !== tag) continue

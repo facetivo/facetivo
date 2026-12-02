@@ -43,10 +43,8 @@ func (r *Repo) DefaultRole(ctx context.Context) (*domain.RoleInfo, error) {
 	return scanRole(row)
 }
 
-// CreateRole appends the role after every existing one and records the text in
-// the language its author was using. Rank is the position, so it is derived, not
-// supplied.
-func (r *Repo) CreateRole(ctx context.Context, key, locale, name, description string) (*domain.RoleInfo, error) {
+// CreateRole appends the role after every existing one and stores its translations together.
+func (r *Repo) CreateRole(ctx context.Context, key string, translations map[string]domain.RoleTranslation) (*domain.RoleInfo, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("begin role create: %w", err)
@@ -64,9 +62,7 @@ func (r *Repo) CreateRole(ctx context.Context, key, locale, name, description st
 		}
 		return nil, fmt.Errorf("create role: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO role_translations (role_key, locale, name, description)
-		VALUES ($1, $2, $3, $4)`, key, locale, name, description); err != nil {
+	if err := saveRoleTranslations(ctx, tx, key, translations); err != nil {
 		return nil, fmt.Errorf("create role translation: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -75,9 +71,8 @@ func (r *Repo) CreateRole(ctx context.Context, key, locale, name, description st
 	return r.GetRole(ctx, key)
 }
 
-// UpdateRole edits one locale at a time: changing the Chinese name must not blank
-// the English one.
-func (r *Repo) UpdateRole(ctx context.Context, key, locale string, name, description *string, isDefault *bool, expectedVersion int64) (*domain.RoleInfo, error) {
+// UpdateRole writes the supplied locales in the same versioned transaction.
+func (r *Repo) UpdateRole(ctx context.Context, key string, translations map[string]domain.RoleTranslation, isDefault *bool, expectedVersion int64) (*domain.RoleInfo, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("begin role update: %w", err)
@@ -111,22 +106,27 @@ func (r *Repo) UpdateRole(ctx context.Context, key, locale string, name, descrip
 		return nil, platformdb.ErrConflict
 	}
 
-	if name != nil || description != nil {
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO role_translations (role_key, locale, name, description)
-			VALUES ($1, $2, COALESCE($3, ''), COALESCE($4, ''))
-			ON CONFLICT (role_key, locale) DO UPDATE SET
-				name        = COALESCE($3, role_translations.name),
-				description = COALESCE($4, role_translations.description)`,
-			key, locale, name, description); err != nil {
-			return nil, fmt.Errorf("update role translation: %w", err)
-		}
+	if err := saveRoleTranslations(ctx, tx, key, translations); err != nil {
+		return nil, fmt.Errorf("update role translation: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit role update: %w", err)
 	}
 	return r.GetRole(ctx, key)
+}
+
+func saveRoleTranslations(ctx context.Context, tx *sql.Tx, key string, translations map[string]domain.RoleTranslation) error {
+	for locale, entry := range translations {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO role_translations (role_key, locale, name, description)
+			VALUES ($1, $2, $3, $4)
+			ON CONFLICT (role_key, locale) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description`,
+			key, locale, entry.Name, entry.Description); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DeleteRole refuses built-ins and any role that still has members: the foreign
