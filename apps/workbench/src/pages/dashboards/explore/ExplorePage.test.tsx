@@ -122,6 +122,61 @@ it('applies edited preview conditions after the dialog is confirmed', async () =
   expect(JSON.stringify(after.fixedFilters)).toContain('west')
 })
 
+it('groups overlapping field roles and applies the action of the selected section', async () => {
+  const user = userEvent.setup()
+  mount()
+  const filters = within(await screen.findByRole('group', { name: 'datasets.flagFilterable' }))
+  const dimensions = within(screen.getByRole('group', { name: 'datasets.flagDimension' }))
+  const aggregates = within(screen.getByRole('group', { name: 'datasets.flagAggregatable' }))
+  const amountFilter = filters.getByRole('button', { name: 'amount' })
+  const amountDimension = dimensions.getByRole('button', { name: 'amount' })
+  const amountAggregate = aggregates.getByRole('button', { name: 'amount' })
+  expect(aggregates.queryByRole('button', { name: 'region' })).toBeNull()
+  expect(amountDimension).toHaveAttribute('aria-pressed', 'false')
+  expect(amountAggregate).toHaveAttribute('aria-pressed', 'true')
+
+  await user.click(amountFilter)
+  const condition = screen.getByRole('dialog', { name: 'dashboards.addCondition' })
+  expect(within(condition).getByRole('combobox', { name: 'dashboards.filterColumn' })).toHaveValue('amount')
+  await user.click(within(condition).getByRole('button', { name: 'common.cancel' }))
+  expect(amountFilter).toHaveFocus()
+
+  await user.click(amountDimension)
+  expect(amountDimension).toHaveAttribute('aria-pressed', 'true')
+  await user.click(amountAggregate)
+  expect(amountAggregate).toHaveAttribute('aria-pressed', 'false')
+  expect(amountDimension).toHaveAttribute('aria-pressed', 'true')
+
+  await user.click(filters.getByRole('button', { name: /datasets.flagFilterable/ }))
+  expect(filters.queryByRole('button', { name: 'amount' })).toBeNull()
+  await user.type(screen.getByRole('textbox', { name: 'datasets.content.searchFields' }), 'amount')
+  expect(filters.getByRole('button', { name: 'amount' })).toBeVisible()
+  expect(dimensions.queryByRole('button', { name: 'region' })).toBeNull()
+  expect(aggregates.getByRole('button', { name: 'amount' })).toBeVisible()
+})
+
+it('finds a nested field under its declared role and opens the parent for inspection', async () => {
+  const user = userEvent.setup()
+  const container = { show: false, filter: false, aggregate: false, time: false }
+  mocks.shape.mockResolvedValue({ dataset: { slug: 'orders', name: 'Orders', defaultLocale: 'en', measures: [], columns: [
+    { ...container, name: 'packages', type: 'array', element: {
+      ...container, name: 'element', type: 'struct', fields: [
+        { ...container, name: 'quantity', type: 'number', aggregate: true },
+      ],
+    } },
+  ] } })
+  mount()
+  await user.type(await screen.findByRole('textbox', { name: 'datasets.content.searchFields' }), 'quantity')
+  const group = within(await screen.findByRole('group', { name: 'datasets.flagAggregatable' }))
+  const field = group.getByRole('button', { name: 'packages' })
+  expect(field).toHaveAttribute('draggable', 'false')
+  await user.click(field)
+  const drawer = within(await screen.findByRole('dialog', { name: 'datasets.fieldProperties' }))
+  await user.click(drawer.getByRole('button', { name: 'quantity' }))
+  expect(drawer.getByText('datasets.schemaPath').nextElementSibling).toHaveTextContent('packages[].quantity')
+  expect(mocks.chart.mock.calls.at(-1)?.[0].panel.question).toEqual(buildQuestion(form))
+})
+
 it('applies a panel to its section and keeps the dashboard draft version', async () => {
   const user = userEvent.setup()
   const section = { id: 'sales', title: 'Sales', dataset: 'orders', filters: [

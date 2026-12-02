@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { CSSProperties } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { useBeforeUnload, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { workbenchApi as api } from '@console/lib/api'
@@ -21,9 +21,8 @@ import {
   PencilIcon,
 } from '@console/components/icons'
 import type { DashboardPanel, DatasetDefinition, DatasetShape, DatasetMeasure, PanelFilter } from '@console/types'
-import { allFieldNodes, columnFromShape, datasetFieldNodes, definitionReference, fieldDescription, fieldDisplayName, fieldTooltip, measureFromShape, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
+import { allFieldNodes, columnFromShape, datasetFieldNodes, definitionReference, fieldDescription, fieldDisplayName, fieldTooltip, fieldUsageLabels, measureFromShape, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
 import { DatasetFieldDrawer, DatasetFieldTree, fieldNodeMatches } from '@console/components/dataset/fields/DatasetFieldTree'
-import { FieldCatalogFilter, acceptsCatalogColumn, type FieldCatalogKind } from '@console/components/dataset/fields/FieldCatalogFilter'
 import ChartCard from '../../../chart-spec/render/ChartCard'
 import { ChartKindPreview } from '../../../chart-spec/render/ChartKindPreview'
 import { fieldLabelsOf, pickText } from '../../../chart-spec/model/text'
@@ -288,6 +287,25 @@ function newID(): string {
   return Math.random().toString(36).slice(2, 10)
 }
 
+const COLUMN_ROLES = ['filterable', 'dimension', 'aggregatable'] as const
+type ColumnRole = typeof COLUMN_ROLES[number]
+type FieldGroup = ColumnRole | 'measure' | 'definitions'
+
+function FieldSection({ label, count, expanded, onToggle, children }: {
+  label: string; count: number; expanded: boolean; onToggle: () => void; children: ReactNode
+}) {
+  const titleId = useId()
+  if (!count) return null
+  return <section role="group" aria-labelledby={titleId}>
+    <button type="button" className="wb-explore-group" aria-expanded={expanded} onClick={onToggle}>
+      <ChevronDownIcon size={12} className={expanded ? 'is-open' : ''} />
+      <span id={titleId}>{label}</span>
+      <span className="wb-explore-count">{count}</span>
+    </button>
+    {expanded ? <div className="wb-explore-list">{children}</div> : null}
+  </section>
+}
+
 /**
  * The workspace a panel is made in.
  *
@@ -327,7 +345,6 @@ export function ExplorePage() {
 
   const [form, setForm] = useState<PanelForm | null>(null)
   const [needle, setNeedle] = useState('')
-  const [fieldKind, setFieldKind] = useState<FieldCatalogKind>('all')
   const [fieldDetails, setFieldDetails] = useState<{ dataset?: string; root?: DatasetFieldNode; node?: DatasetFieldNode; measure?: DatasetMeasure; definition?: DatasetDefinition }>()
   const [problem, setProblem] = useState('')
   const [sourceOpen, setSourceOpen] = useState(false)
@@ -452,10 +469,10 @@ export function ExplorePage() {
   const [editingCondition, setEditingCondition] = useState<{ at?: number; filter: PanelFilter } | null>(null)
   const addConditionButton = useRef<HTMLButtonElement>(null)
 
-  const foldScope = JSON.stringify([fieldKind, needle.trim()])
-  const [folded, setFolded] = useState<{ scope: string; groups: Record<string, boolean> }>({ scope: '', groups: {} })
-  const foldOf = (key: string) => folded.scope === foldScope && Boolean(folded.groups[key])
-  const toggleFold = (key: string) => setFolded((current) => ({
+  const foldScope = `${form?.dataset ?? ''}:${needle.trim()}`
+  const [folded, setFolded] = useState<{ scope: string; groups: Partial<Record<FieldGroup, boolean>> }>({ scope: '', groups: {} })
+  const foldOf = (key: FieldGroup) => folded.scope === foldScope && Boolean(folded.groups[key])
+  const toggleFold = (key: FieldGroup) => setFolded((current) => ({
     scope: foldScope,
     groups: { ...(current.scope === foldScope ? current.groups : {}), [key]: !foldOf(key) },
   }))
@@ -465,7 +482,7 @@ export function ExplorePage() {
   // How a field gets into a slot, in order of how deliberate it is: the plus opens the list a slot
   // can hold, the drag puts it exactly where it is dropped, and a click on the left is the shortcut
   // to the side, which is where most fields belong.
-  const [dragging, setDragging] = useState<{ name: string; kind: 'dimension' | 'measure' } | null>(
+  const [dragging, setDragging] = useState<{ name: string; kind: 'dimension' | 'measure' | 'filterable' } | null>(
     null,
   )
 
@@ -480,10 +497,10 @@ export function ExplorePage() {
   const choices = (conditionValues.data?.rows ?? [])
     .flatMap(([value]) => value == null || value === '' ? [] : [String(value)])
 
-  const addCondition = (field?: string) => {
+  const addCondition = (field?: string, trigger = addConditionButton.current) => {
     const chosen = field ? filterableColumns.find((one) => one.name === field) : filterableColumns[0]
     if (!form || !chosen) return
-    addConditionButton.current?.focus({ preventScroll: true })
+    trigger?.focus({ preventScroll: true })
     setEditingCondition({ filter: { field: chosen.name, op: opsFor(chosen)[0], values: [] } })
   }
 
@@ -637,7 +654,6 @@ export function ExplorePage() {
       const next = emptyForm(sourceDraft)
       setForm({ ...next, title: form.title, storedTitle: form.storedTitle })
       setNeedle('')
-      setFieldKind('all')
     }
     setSourceOpen(false)
   }
@@ -845,16 +861,17 @@ export function ExplorePage() {
   const needleLower = needle.trim().toLocaleLowerCase(locale)
   const localeOfFields = shape?.defaultLocale ?? 'en'
   const matches = (...values: string[]) => values.some((value) => value.toLocaleLowerCase(locale).includes(needleLower))
-  const matchingColumns = (shape?.columns ?? []).filter((column) => {
-    const node = nodesByName.get(column.name)
-    return node && allFieldNodes([node]).some((field) =>
-      acceptsCatalogColumn(field, fieldKind) && fieldNodeMatches(field, needle, localeOfFields, locale, t))
+  const matchingColumns = fieldNodes.flatMap((root) => {
+    const nodes = allFieldNodes([root])
+    return nodes.some((node) => fieldNodeMatches(node, needle, localeOfFields, locale, t)) ? [{ root, nodes }] : []
   })
+  const columnGroups = COLUMN_ROLES.map((role) => ({
+    role,
+    columns: matchingColumns.filter(({ nodes }) => nodes.some((node) => node.role !== 'key' && node.column[role])),
+  }))
   const matchingMeasures = measures.filter((one) =>
     matches(one.name, label(one), fieldDescription(one.descriptions ?? one.description, localeOfFields, locale)))
   const matchingDefinitions = dataDefinitions.filter((one) => matches(definitionReference(one), one.description, one.expression))
-  const visibleMeasures = fieldKind === 'all' || fieldKind === 'measure' ? matchingMeasures : []
-  const visibleDefinitions = fieldKind === 'all' || fieldKind === 'definition' ? matchingDefinitions : []
   const kept = <T extends { name: string; labels?: Record<string, string> }>(list: T[]) =>
     needleLower ? list.filter((one) => matches(one.name, label(one))) : list
 
@@ -886,6 +903,39 @@ export function ExplorePage() {
     <IconButton type="button" label={t('datasets.openColumnProperties', { name })} onClick={() => inspectField(name, measure)}>
       <EyeIcon size={13} />
     </IconButton>
+
+  const renderColumn = ({ column }: DatasetFieldNode, role: ColumnRole) => {
+    const name = label(column)
+    const field = column.name
+    const kind = role === 'aggregatable' || (rawChart && role === 'dimension') ? 'measure' : role
+    const spec = `${rawChart ? 'col' : column.dataType === 'number' ? 'sum' : 'count'}:${field}`
+    const canUse = kind === 'filterable' ? filterableColumns.some((one) => one.name === field)
+      : kind === 'dimension' ? Boolean(slots?.rows && column.dimension)
+      : rawChart ? role === 'dimension' && column.dimension && column.dataType === 'number'
+      : column.aggregatable
+    const active = kind === 'filterable' ? form.filters.some((one) => one.field === field)
+      : kind === 'dimension' ? [...form.rows, ...form.columns].some((key) => key.split('@')[0] === field)
+      : form.measures.some((one) => measureFn(one) !== '' && measureBase(one) === field)
+    return <div className="wb-explore-field-row" key={field}>
+      <button type="button" className="wb-explore-field" title={fieldTooltip(name, field)}
+        aria-pressed={canUse && kind !== 'filterable' ? active : undefined}
+        aria-haspopup={!canUse || kind === 'filterable' ? 'dialog' : undefined}
+        data-on={canUse && active ? '' : undefined} draggable={canUse}
+        onDragStart={() => setDragging({ kind, name: kind === 'measure' ? spec : field })}
+        onDragEnd={() => setDragging(null)}
+        onClick={(event) => {
+          if (!canUse) inspectField(field)
+          else if (kind === 'filterable') addCondition(field, event.currentTarget)
+          else if (kind === 'dimension') pickDimension(field)
+          else pickMeasure(spec)
+        }}>
+        <span className="wb-explore-field-name">{name}</span>
+        {!canUse ? <EyeIcon size={13} /> : null}
+      </button>
+      {canUse ? fieldDetailsButton(field) : null}
+    </div>
+  }
+
   const addable = (where: 'rows' | 'columns' | 'measures'): MenuItem[] => {
     if (where !== 'measures') {
       const taken = new Set([...form.rows, ...form.columns].map((value) => value.split('@')[0]))
@@ -1089,49 +1139,19 @@ export function ExplorePage() {
           hidden={!fieldsVisible} inert={!fieldsVisible}>
           {aggregateOnly ? <p className="field-hint">{t('datasets.aggregateOnlyHint')}</p> : null}
           <div className="wb-explore-search">
-            <FieldCatalogFilter search={needle} kind={fieldKind} onSearch={setNeedle} onKind={setFieldKind} />
+            <Input aria-label={t('datasets.content.searchFields')} placeholder={t('datasets.content.searchFields')}
+              value={needle} onChange={(event) => setNeedle(event.target.value)} />
           </div>
 
-          {matchingColumns.length > 0 ? <>
-          <button type="button" className="wb-explore-group" aria-expanded={!foldOf('columns')} onClick={() => toggleFold('columns')}>
-            <ChevronDownIcon size={12} className={foldOf('columns') ? '' : 'is-open'} />
-            {t('datasets.tabColumns')}
-            <span className="wb-explore-count">{matchingColumns.length}</span>
-          </button>
-          {!foldOf('columns') ? <div className="wb-explore-list">
-            {matchingColumns.map(one => {
-              const name = label(one)
-              const asDimension = Boolean(slots?.rows && one.show)
-              const asMeasure = rawChart ? one.show && one.type === 'number' : one.aggregate
-              const canUse = asDimension || asMeasure || filterableColumns.includes(one)
-              const active = [...form.rows, ...form.columns].some(key => key.split('@')[0] === one.name) ||
-                form.measures.some(spec => spec.endsWith(`:${one.name}`))
-              return <div className="wb-explore-field-row" key={one.name}>
-                <button type="button" className="wb-explore-field" data-on={active ? '' : undefined}
-                  title={fieldTooltip(name, one.name)} draggable={canUse} disabled={!canUse}
-                  onDragStart={() => setDragging({ name: one.name, kind: 'dimension' })}
-                  onDragEnd={() => setDragging(null)}
-                  onClick={() => {
-                    if (asDimension) pickDimension(one.name)
-                    else if (asMeasure) pickMeasure(`${rawChart ? 'col' : one.type === 'number' ? 'sum' : 'count'}:${one.name}`)
-                    else addCondition(one.name)
-                  }}>
-                  <span className="wb-explore-field-name">{name}</span>
-                </button>
-                {fieldDetailsButton(one.name)}
-              </div>
-            })}
-          </div> : null}
-          </> : null}
-
-          {visibleMeasures.length > 0 ? <>
-          <button type="button" className="wb-explore-group" aria-expanded={!foldOf('measure')} onClick={() => toggleFold('measure')}>
-            <ChevronDownIcon size={12} className={foldOf('measure') ? '' : 'is-open'} />
-            {t('datasets.tabMeasures')}
-            <span className="wb-explore-count">{visibleMeasures.length}</span>
-          </button>
-          {!foldOf('measure') ? <div className="wb-explore-list">
-            {visibleMeasures.map(one => <div className="wb-explore-field-row" key={one.name}>
+          {columnGroups.map(({ role, columns }) => (
+            <FieldSection key={role} label={t(fieldUsageLabels[role])} count={columns.length}
+              expanded={!foldOf(role)} onToggle={() => toggleFold(role)}>
+              {columns.map(({ root }) => renderColumn(root, role))}
+            </FieldSection>
+          ))}
+          <FieldSection label={t('datasets.tabMeasures')} count={matchingMeasures.length}
+            expanded={!foldOf('measure')} onToggle={() => toggleFold('measure')}>
+            {matchingMeasures.map(one => <div className="wb-explore-field-row" key={one.name}>
               <button type="button" className="wb-explore-field" title={fieldTooltip(label(one), one.name)}
                 data-on={form.measures.includes(one.name) ? '' : undefined} draggable={!rawChart} disabled={rawChart}
                 onDragStart={() => setDragging({ name: one.name, kind: 'measure' })}
@@ -1139,34 +1159,27 @@ export function ExplorePage() {
                 <span className="wb-explore-field-name">{label(one)}</span>
               </button>{fieldDetailsButton(one.name, true)}
             </div>)}
-          </div> : null}
-          </> : null}
-          {visibleDefinitions.length > 0 ? <>
-            <button type="button" className="wb-explore-group" aria-expanded={!foldOf('definitions')} onClick={() => toggleFold('definitions')}>
-              <ChevronDownIcon size={12} className={foldOf('definitions') ? '' : 'is-open'} />
-              {t('datasets.dataDefinitions')}
-              <span className="wb-explore-count">{visibleDefinitions.length}</span>
-            </button>
-            {!foldOf('definitions') ? <div className="wb-explore-list">
-              {visibleDefinitions.map((definition) => {
-                const reference = definitionReference(definition)
-                const apply = definition.kind === 'filter' || acceptsMetricDefinition
-                const inspect = () => setFieldDetails({ dataset: form.dataset, definition })
-                return <div className="wb-explore-field-row" key={reference}>
-                  <button type="button" className="wb-explore-field" title={reference}
-                    aria-pressed={apply ? hasDefinition(definition) : undefined}
-                    data-on={apply && hasDefinition(definition) ? '' : undefined}
-                    onClick={apply ? () => toggleDefinition(definition) : inspect}>
-                    <span className="wb-explore-field-name">{reference}</span>
-                  </button>
-                  {apply ? <IconButton type="button" label={t('datasets.openColumnProperties', { name: reference })} onClick={inspect}>
-                    <EyeIcon size={13} />
-                  </IconButton> : null}
-                </div>
-              })}
-            </div> : null}
-          </> : null}
-          {shape && !matchingColumns.length && !visibleMeasures.length && !visibleDefinitions.length
+          </FieldSection>
+          <FieldSection label={t('datasets.dataDefinitions')} count={matchingDefinitions.length}
+            expanded={!foldOf('definitions')} onToggle={() => toggleFold('definitions')}>
+            {matchingDefinitions.map((definition) => {
+              const reference = definitionReference(definition)
+              const apply = definition.kind === 'filter' || acceptsMetricDefinition
+              const inspect = () => setFieldDetails({ dataset: form.dataset, definition })
+              return <div className="wb-explore-field-row" key={reference}>
+                <button type="button" className="wb-explore-field" title={reference}
+                  aria-pressed={apply ? hasDefinition(definition) : undefined}
+                  data-on={apply && hasDefinition(definition) ? '' : undefined}
+                  onClick={apply ? () => toggleDefinition(definition) : inspect}>
+                  <span className="wb-explore-field-name">{reference}</span>
+                </button>
+                {apply ? <IconButton type="button" label={t('datasets.openColumnProperties', { name: reference })} onClick={inspect}>
+                  <EyeIcon size={13} />
+                </IconButton> : null}
+              </div>
+            })}
+          </FieldSection>
+          {shape && columnGroups.every((group) => !group.columns.length) && !matchingMeasures.length && !matchingDefinitions.length
             ? <p className="wb-explore-empty">{t('common.nothingMatches')}</p> : null}
         </aside>
         {displayedDetails ? <DatasetFieldDrawer node={displayedDetails.node} measure={displayedDetails.measure} definition={displayedDetails.definition}
@@ -1183,7 +1196,6 @@ export function ExplorePage() {
               setFieldDetails(undefined)
             }}>{t('datasets.fieldAddCount')}</Button> : null}
           {displayedDetails.root?.children.length ? <DatasetFieldTree nodes={[displayedDetails.root]} defaultLocale={localeOfFields} search={needle}
-            accept={(node) => acceptsCatalogColumn(node, fieldKind)}
             onSelect={node => setFieldDetails({ ...displayedDetails, node })} /> : null}
         </DatasetFieldDrawer> : null}
 
@@ -1202,7 +1214,7 @@ export function ExplorePage() {
               className="wb-explore-slot"
               role="group"
               hidden={!slots?.measures}
-              data-drop={dragging ? '' : undefined}
+              data-drop={dragging && dragging.kind !== 'filterable' ? '' : undefined}
               onDragOver={(event) => {
                 // A column may be dropped here to be counted, so the browser has to be told this is a
                 // target: without preventDefault on dragover there is no drop at all, and the drag
@@ -1215,8 +1227,7 @@ export function ExplorePage() {
                 event.preventDefault()
                 // A column dropped on the numbers is counted by it: `count(channel)` is an ordinary
                 // question, and which slot a field went to is what makes it one or the other.
-                if (dragging?.kind === 'measure') placeMeasure(dragging.name)
-                else if (dragging?.kind === 'dimension') placeMeasure(dragging.name)
+                if (dragging && dragging.kind !== 'filterable') placeMeasure(dragging.name)
                 setDragging(null)
               }}
             >
@@ -1277,15 +1288,15 @@ export function ExplorePage() {
               className="wb-explore-slot wb-explore-slot-rows"
               aria-label={t('dashboards.conditions')}
               role="group"
-              data-drop={dragging?.kind === 'dimension' && filterableColumns.some((one) => one.name === dragging.name) ? '' : undefined}
+              data-drop={dragging?.kind === 'filterable' ? '' : undefined}
               onDragOver={(event) => {
-                if (dragging?.kind !== 'dimension' || !filterableColumns.some((one) => one.name === dragging.name)) return
+                if (dragging?.kind !== 'filterable') return
                 event.preventDefault()
                 event.dataTransfer.dropEffect = 'copy'
               }}
               onDrop={(event) => {
                 event.preventDefault()
-                if (dragging?.kind === 'dimension') addCondition(dragging.name)
+                if (dragging?.kind === 'filterable') addCondition(dragging.name)
                 setDragging(null)
               }}
             >
