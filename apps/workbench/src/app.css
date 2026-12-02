@@ -7284,48 +7284,6 @@ body {
   padding: 0 0.25rem 0.25rem;
 }
 
-/* A group's name is the handle that folds it: the whole row is the target, and the count says how
-   much is behind it before it is opened. */
-.wb-explore-group {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  width: 100%;
-  margin: 0.75rem 0 0.25rem;
-  padding: 0 0.5rem;
-  border: 0;
-  background: none;
-  font-size: 0.6875rem;
-  color: rgb(var(--text-tertiary));
-  text-align: left;
-  cursor: pointer;
-}
-
-.wb-explore-group:hover {
-  color: rgb(var(--text-secondary));
-}
-
-.wb-explore-group svg {
-  flex: 0 0 auto;
-  transform: rotate(-90deg);
-  transition: transform 120ms ease;
-}
-
-.wb-explore-group svg.is-open {
-  transform: rotate(0deg);
-}
-
-.wb-explore-count {
-  margin-left: auto;
-  font-variant-numeric: tabular-nums;
-  opacity: 0.75;
-}
-
-.wb-explore-list {
-  display: flex;
-  flex-direction: column;
-}
-
 /* A field is a row that can be picked: the name on the left, what kind of thing it is on the
    right, and the picked ones stay picked while the picture says what they did. */
 .wb-explore-field-row {

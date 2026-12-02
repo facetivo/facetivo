@@ -6,6 +6,7 @@
 
 import type { CompareGood, DatasetPanelQuestion, DatasetQuerySelect, PanelCompare, PanelCompareAnswer, PanelCompareQuery } from '@console/types'
 import type { PanelFormat } from './spec'
+import { dimensionFieldOf } from './field'
 
 export type CompareKind = 'yoy' | 'previous'
 
@@ -146,10 +147,10 @@ export function compareRequest(panel: {
   const grouped = group
     .map((position) => select[position - 1])
     .filter((one): one is DatasetQuerySelect => Boolean(one?.key))
-  const time = grouped.find((one) => one.expr?.kind === 'column' && one.expr.name === compare.timeField)
+  const time = grouped.find((one) => dimensionFieldOf(one.expr)?.path === compare.timeField)
   return {
     timeField: compare.timeField,
-    ...(time ? { timeKey: time.key, grain: time.expr?.grain || 'day' } : {}),
+    ...(time ? { timeKey: time.key, grain: dimensionFieldOf(time.expr)?.grain || 'day' } : {}),
     keys: grouped.filter((one) => one !== time).map((one) => one.key),
     kinds: compare.kinds,
   }

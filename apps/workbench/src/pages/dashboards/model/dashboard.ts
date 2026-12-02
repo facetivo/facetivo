@@ -26,6 +26,7 @@ import type {
 } from '@console/types'
 import { definitionReference } from '@console/components/dataset/fields/fieldMetadata'
 import { SLOTS, parseChartSpec } from '../../../chart-spec/model/spec'
+import { dimensionFieldOf, fieldExpression, fieldPathOf, isNestedField, isScalarField } from '../../../chart-spec/model/field'
 import type { ChartKind, ChartPanel, PanelFormat } from '../../../chart-spec/model/spec'
 import type { Localized } from '../../../chart-spec/model/text'
 
@@ -76,7 +77,14 @@ function validExpr(value: unknown, depth = 0): boolean {
   if (value.kind === 'definition') return depth === 0 && validDefinitionRef(value)
   if (value.kind === 'column') return typeof value.name === 'string' && value.name.trim() !== '' &&
     optionalString(value.grain) && optionalString(value.zone)
-  if (value.kind === 'literal') return typeof value.type === 'string' && typeof value.value === 'string'
+  if (value.kind === 'field') return typeof value.field === 'string' && value.field.trim() !== '' &&
+    Array.isArray(value.args) && value.args.length === 1 && object(value.args[0]) &&
+    ['column', 'field', 'index'].includes(String(value.args[0].kind)) && validExpr(value.args[0], depth + 1)
+  if (value.kind === 'index') return Array.isArray(value.args) && value.args.length === 2 &&
+    object(value.args[0]) && ['column', 'field', 'index'].includes(String(value.args[0].kind)) && validExpr(value.args[0], depth + 1) &&
+    object(value.args[1]) && value.args[1].kind === 'literal' && typeof value.args[1].type === 'string' &&
+    isScalarField(value.args[1].type) && validExpr(value.args[1], depth + 1)
+  if (value.kind === 'literal') return typeof value.type === 'string' && (value.type === 'text' && value.value === undefined || typeof value.value === 'string')
   if (value.kind === 'call') return typeof value.fn === 'string' && value.fn !== '' &&
     (value.distinct === undefined || typeof value.distinct === 'boolean') &&
     Array.isArray(value.args) && value.args.every((one) => validExpr(one, depth + 1))
@@ -536,11 +544,20 @@ function definitionKey(name: string, version: string): string {
   const key = `definition_${name}_v${version}`
   // Use a stable short alias for long references so it fits even on PostgreSQL.
   if (key.length <= 63) return key
+  return `definition_${fieldHash(key)}`
+}
+
+function fieldHash(key: string): string {
   let hash = 14695981039346656037n
   for (const character of key) {
-    hash = BigInt.asUintN(64, (hash ^ BigInt(character.charCodeAt(0))) * 1099511628211n)
+    hash = BigInt.asUintN(64, (hash ^ BigInt(character.codePointAt(0)!)) * 1099511628211n)
   }
-  return `definition_${hash.toString(36)}`
+  return hash.toString(36)
+}
+
+function columnKey(path: string): string {
+  if (!isNestedField(path)) return path
+  return `field_${fieldHash(path)}`
 }
 
 export function measureExpr(spec: string): { expr: DatasetQueryModel; key: string } {
@@ -552,13 +569,14 @@ export function measureExpr(spec: string): { expr: DatasetQueryModel; key: strin
   const at = spec.indexOf(':')
   const name = at <= 0 ? spec : spec.slice(at + 1)
   const fn = at <= 0 ? '' : spec.slice(0, at)
-  const target: DatasetQueryModel = { kind: 'column', name }
-  if (!fn) return { expr: target, key: spec }
+  const target = fieldExpression(name)
+  const key = columnKey(name)
+  if (!fn) return { expr: target, key }
   // `col:` is the column itself, unfolded: a scatter point and a box's quartiles are read from raw
   // values, and aggregating them first would leave one number instead of a distribution.
-  if (fn === 'col') return { expr: target, key: name }
+  if (fn === 'col') return { expr: target, key }
   if (fn === DISTINCT_COUNT) {
-    return { expr: { kind: 'call', fn: 'count', distinct: true, args: [target] }, key: `count_distinct_${name}` }
+    return { expr: { kind: 'call', fn: 'count', distinct: true, args: [target] }, key: `count_distinct_${key}` }
   }
   // A percentile is the one aggregate whose second argument is part of the choice, not of the
   // column: a menu can offer `P90` without asking somebody to type `0.9`.
@@ -568,7 +586,7 @@ export function measureExpr(spec: string): { expr: DatasetQueryModel; key: strin
       : [target]
   return {
     expr: { kind: 'call', fn, args },
-    key: fn === 'percentile' ? `p90_${name}` : `${fn}_${name}`,
+    key: fn === 'percentile' ? `p90_${key}` : `${fn}_${key}`,
   }
 }
 
@@ -594,7 +612,15 @@ export function levelsOf(form: PanelForm): string[] {
 
 /** The alias a dimension is written under: `ordered_at@month` is one name with a grain in it. */
 export function dimensionKey(spec: string): string {
-  return spec.replace('@', '_')
+  return isNestedField(spec) ? columnKey(spec) : spec.replace('@', '_')
+}
+
+function dimensionExpression(spec: string): DatasetQueryModel {
+  const [path, grain] = spec.split('@')
+  const value = fieldExpression(path)
+  if (!grain) return value
+  if (value.kind === 'column') return { ...value, grain }
+  return { kind: 'call', fn: 'date_trunc', args: [{ kind: 'literal', type: 'text', value: grain }, value] }
 }
 
 /** The editable fields of a dashboard panel, including its query and display settings. */
@@ -742,12 +768,15 @@ function orderOf(question: DatasetPanelQuestion | undefined): PanelForm['order']
   const expr = order.expr
   const select = question?.select ?? []
   const group = question?.group ?? []
-  const groupedNames = new Set(group.map((at) => select[at - 1]?.expr?.name).filter(Boolean))
+  const groupedNames = new Set(group.map((at) => dimensionFieldOf(select[at - 1]?.expr)?.path).filter(Boolean))
   if (expr.kind === 'definition' && validDefinitionRef(expr)) {
     return { by: definitionReference(expr), desc: Boolean(order.desc) }
   }
+  const dimension = dimensionFieldOf(expr)
+  if (dimension && groupedNames.has(dimension.path)) return { by: '', desc: Boolean(order.desc) }
   if (expr.kind === 'call' && expr.fn) {
-    const column = expr.args?.[0]?.name ?? ''
+    const column = fieldPathOf(expr.args?.[0])
+    if (!column) return { by: '', desc: Boolean(order.desc) }
     // `percentile` is written with its share, which the form names `percentile:column`.
     const aggregate = expr.fn === 'count' && expr.distinct ? DISTINCT_COUNT : expr.fn
     return { by: `${aggregate}:${column}`, desc: Boolean(order.desc) }
@@ -778,7 +807,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
   // aggregate. Reading only `viz.x` left a table with no rows at all, which made the editor think
   // the panel was incomplete and kept Apply disabled.
   const ungrouped = select
-    .filter((one) => !one.expr?.fn && one.expr.kind !== 'definition')
+    .filter((one) => dimensionFieldOf(one.expr))
     .map((one) => one.key ?? one.expr?.name ?? '')
     .filter((one) => one !== '')
   // A number panel has no axis, so every selection in one is a measure. Anything else starts with
@@ -789,21 +818,20 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
   const axis = [panel.viz.x, panel.viz.split, ...(panel.viz.path ?? [])].filter(
     (one): one is string => Boolean(one),
   )
+  const groupedKeys = (panel.question?.group ?? []).map((at) => select[at - 1]?.key).filter((key): key is string => Boolean(key))
   const keys =
     panel.viz.kind === 'scatter' ||
     panel.viz.kind === 'number' ||
     panel.viz.kind === 'gauge' ||
     panel.viz.kind === 'histogram'
       ? []
-      : axis.length > 0
-        ? axis
-        : select.some((one) => one.expr.kind === 'definition')
-          ? (panel.question?.group ?? []).map((at) => select[at - 1]?.key).filter((key): key is string => Boolean(key))
-          : ungrouped
+      : groupedKeys.length > 0 ? groupedKeys : axis.length > 0 ? axis : ungrouped
   // A grain is read back off the column, which is where the tree keeps it.
   const specOf = (key: string) => {
     const expr = select.find((one) => one.key === key)?.expr
-    if (expr?.name && expr.grain) return `${expr.name}@${expr.grain}`
+    const field = dimensionFieldOf(expr)
+    if (field?.grain) return `${field.path}@${field.grain}`
+    if (field && isNestedField(field.path)) return field.path
     return key
   }
   // The split is what the top of the table is; everything else the drawing names down the side.
@@ -817,16 +845,17 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     .map((one) => {
       if (one.expr.kind === 'definition' && validDefinitionRef(one.expr)) return definitionReference(one.expr)
       const call = one.expr?.fn
-      const column = one.expr?.args?.[0]?.name
+      const column = fieldPathOf(one.expr.args?.[0])
       if (call === 'count' && one.expr?.distinct && column) return `${DISTINCT_COUNT}:${column}`
       if (call === 'percentile' && column && one.key?.startsWith('p90_')) return `percentile:${column}`
-      if (panel.viz.kind === 'scatter' && one.expr?.name) return `col:${one.expr.name}`
-      return call && column ? `${call}:${column}` : (one.expr?.name ?? '')
+      const field = fieldPathOf(one.expr)
+      if (field && (isNestedField(field) || panel.viz.kind === 'scatter' || panel.viz.kind === 'histogram')) return `col:${field}`
+      return call && column ? `${call}:${column}` : (field ?? '')
     })
     .filter((one) => one !== '' && !axes.includes(one))
   return {
     dataset: panel.dataset ?? '',
-    measures,
+    measures: panel.viz.kind === 'boxplot' ? measures.slice(0, 1) : measures,
     rows,
     columns,
     stack: panel.viz.stack,
@@ -922,15 +951,7 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
   // A level may carry a grain — `ordered_at@month` — and then it is not the column but the bucket of
   // it. The grain is a field of the column, not a function around it: the tree has said `grain`
   // since the beginning, and every dialect already knows how to round a moment.
-  const select: DatasetQuerySelect[] = levels.map((key) => {
-    const at = key.indexOf('@')
-    const expr: DatasetQueryModel = {
-      kind: 'column',
-      name: at < 0 ? key : key.slice(0, at),
-    }
-    if (at >= 0) expr.grain = key.slice(at + 1)
-    return { expr, key: dimensionKey(key) }
-  })
+  const select: DatasetQuerySelect[] = levels.map((key) => ({ expr: dimensionExpression(key), key: dimensionKey(key) }))
   // Taken: a key names one column, and the dataset writes it as an alias. Naming the same value
   // twice — once as an axis, once as a number — is a question the server refuses.
   const taken = new Set(levels.map(dimensionKey))
@@ -943,11 +964,11 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
           kind: 'call',
           fn: 'percentile',
           args: [
-            { kind: 'column', name: column },
+            fieldExpression(column),
             { kind: 'literal', type: 'number', value: String(share) },
           ],
         },
-        key: `p${String(share).replace('.', '')}_${column}`,
+        key: `p${String(share).replace('.', '')}_${columnKey(column)}`,
       })
     }
     return { select, ...filters, group: levels.map((_, at) => at + 1) }
@@ -957,7 +978,7 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
   if (form.kind === 'histogram') {
     const column = measureBase(measures.find(Boolean) ?? '')
     const question: DatasetPanelQuestion = {
-      select: column ? [{ expr: { kind: 'column', name: column }, key: column }] : [],
+      select: column ? [{ expr: fieldExpression(column), key: columnKey(column) }] : [],
       ...filters,
     }
     if (form.limit) question.limit = form.limit
@@ -979,20 +1000,13 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
     question.group = levels.map((_, at) => at + 1)
     // Ordered by what the axis *is*: a bucketed column is not the column, and ordering by the raw
     // one is a column the grouping does not have.
-    const head = levels[0]
     const by = form.order?.by
-    const cut = head.indexOf('@')
-    const ordered: DatasetQueryModel = {
-      kind: 'column',
-      name: cut < 0 ? head : head.slice(0, cut),
-    }
-    if (cut >= 0) ordered.grain = head.slice(cut + 1)
     // Ordered by a number when one was named — `ORDER BY sum(amount) DESC` is a grouped query's own
     // right, and it is what makes "the biggest first" mean anything.
     question.order = [
       by
         ? { expr: measureExpr(by).expr, desc: form.order?.desc ?? false }
-        : { expr: ordered, desc: form.order?.desc ?? false },
+        : { expr: dimensionExpression(levels[0]), desc: form.order?.desc ?? false },
     ]
   }
   return question
@@ -1027,7 +1041,7 @@ function slotsOf(form: PanelForm): ChartPanel['viz'] {
   // A histogram names the column whose values it bins: the raw column, never a fold of it.
   if (form.kind === 'histogram') {
     const column = measureBase(form.measures.find(Boolean) ?? '')
-    return { kind: 'histogram', series: [{ key: column, type: 'bar' }] }
+    return { kind: 'histogram', series: [{ key: columnKey(column), type: 'bar' }] }
   }
   // The side names the axis, the top cuts it: the first of each is what a drawing points at.
   const rawAxis = form.rows.filter(Boolean)[0]

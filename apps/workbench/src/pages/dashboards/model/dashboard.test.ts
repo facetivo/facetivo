@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { DashboardBody, DashboardFilter, DashboardPanel } from '@console/types'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
+import { mapKeySuffix } from '../../../chart-spec/model/field'
 import { buildQuestion, datasetOf, DISTINCT_COUNT, emptyForm, figure, isDashboardBody, groupConditions, parseDashboardBody, readPanelForm } from './dashboard'
 
 const panel: DashboardPanel = { id: 'one', x: 0, y: 0, w: 6, h: 7, dataset: 'orders',
@@ -44,6 +45,60 @@ describe('dashboard external input validation', () => {
 })
 
 describe('filter and chart editing semantics', () => {
+  it('round-trips typed map keys without interpreting key text as a field, aggregation or time grain', () => {
+    const key = 'a:b@x.[]"雪'
+    const root = 'delivery' + mapKeySuffix({ type: 'text', value: key })
+    const numeric = 'scores' + mapKeySuffix({ type: 'number', value: '9007199254740993' })
+    const form = {
+      ...emptyForm('orders'), rows: [`${root}.region`], measures: [`sum:${numeric}`],
+      order: { by: `sum:${numeric}`, desc: true },
+      filters: [{ field: `${root}.provider`, op: 'eq' as const, values: ['express'] }],
+    }
+    const question = buildQuestion(form)
+    const stored = { ...panel, question, viz: figure(form), filters: form.filters }
+    expect(isDashboardBody({ ...body, panels: [stored] })).toBe(true)
+    expect(question.select[0].expr).toEqual({ kind: 'field', field: 'region', args: [{ kind: 'index', args: [
+      { kind: 'column', name: 'delivery' }, { kind: 'literal', type: 'text', value: key },
+    ] }] })
+    expect(question.select[1].expr.args?.[0].args?.[1]).toEqual({ kind: 'literal', type: 'number', value: '9007199254740993' })
+    const reopened = readPanelForm(stored)
+    expect(reopened).toMatchObject({ rows: form.rows, measures: form.measures, order: form.order, filters: form.filters })
+    expect(buildQuestion(reopened)).toEqual(question)
+  })
+
+  it('round-trips Struct leaves in axes, aggregate inputs and original filter paths', () => {
+    const form = {
+      ...emptyForm('orders'), kind: 'table' as const,
+      rows: ['delivery.zone', 'delivery.shipped_on@month', 'delivery.shipped_on_month'],
+      measures: ['sum:delivery.metrics.amount'], order: { by: 'sum:delivery.metrics.amount', desc: true },
+      filters: [{ field: 'delivery.provider', op: 'eq' as const, values: ['express'] }],
+    }
+    const question = buildQuestion(form)
+    const stored = { ...panel, question, viz: figure(form), filters: form.filters }
+    expect(isDashboardBody({ ...body, panels: [stored] })).toBe(true)
+    expect(question.select.map((one) => one.expr.kind)).toEqual(['field', 'call', 'field', 'call'])
+    expect(new Set(question.select.map((one) => one.key)).size).toBe(4)
+    expect(question.select[3].expr.args).toEqual([{ kind: 'field', field: 'amount', args: [
+      { kind: 'field', field: 'metrics', args: [{ kind: 'column', name: 'delivery' }] },
+    ] }])
+    const reopened = readPanelForm(stored)
+    expect(reopened).toMatchObject({ rows: form.rows, measures: form.measures, order: form.order, filters: form.filters })
+    expect(buildQuestion(reopened)).toEqual(question)
+  })
+
+  it.each(['scatter', 'histogram', 'boxplot'] as const)('keeps Struct inputs when reopening a %s', (kind) => {
+    const form = { ...emptyForm('orders'), kind,
+      ...(kind === 'boxplot' ? { rows: ['delivery.zone'], measures: ['sum:delivery.amount'] }
+        : { measures: kind === 'scatter' ? ['col:delivery.amount', 'col:delivery.count'] : ['col:delivery.amount'] }),
+    }
+    const question = buildQuestion(form)
+    const stored = { ...panel, question, viz: figure(form) }
+    expect(isDashboardBody({ ...body, panels: [stored] })).toBe(true)
+    const reopened = readPanelForm(stored)
+    expect(reopened.measures).toHaveLength(form.measures.length)
+    expect(buildQuestion(reopened)).toEqual(question)
+  })
+
   it('compiles numeric and text group conditions against their declared operators', () => {
     const filters: DashboardFilter[] = [
       { id: 'abcd', kind: 'number', slot: { field: 'amount' }, op: 'gte' },

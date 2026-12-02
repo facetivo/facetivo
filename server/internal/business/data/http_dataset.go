@@ -168,8 +168,18 @@ func (h *Handler) DatasetShape(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) DatasetColumnValues(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	result, err := h.datasets.columnValues(r.Context(), httpx.Actor(r.Context()), r.PathValue("slug"),
-		strings.TrimSpace(query.Get("group")), strings.TrimSpace(query.Get("domainId")), query.Get("field"))
+	actor, slug := httpx.Actor(r.Context()), r.PathValue("slug")
+	group, domainID, field := strings.TrimSpace(query.Get("group")), strings.TrimSpace(query.Get("domainId")), query.Get("field")
+	if query.Get("mapKeys") == "true" {
+		keys, err := h.datasets.mapKeys(r.Context(), actor, slug, group, domainID, field)
+		if err != nil {
+			httpx.Fail(w, r, err)
+			return
+		}
+		httpx.JSON(w, http.StatusOK, map[string]any{"items": keys})
+		return
+	}
+	result, err := h.datasets.columnValues(r.Context(), actor, slug, group, domainID, field)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

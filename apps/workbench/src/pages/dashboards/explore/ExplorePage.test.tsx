@@ -11,13 +11,13 @@ import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { buildQuestion, emptyForm, figure } from '../model/dashboard'
 import { ExplorePage } from './ExplorePage'
 
-const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), datasets: vi.fn(), shape: vi.fn(), values: vi.fn(), chart: vi.fn(), phone: false,
+const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), datasets: vi.fn(), shape: vi.fn(), values: vi.fn(), keys: vi.fn(), chart: vi.fn(), phone: false,
   width: 1440, observers: new Set<(entries: Array<{ contentRect: { width: number } }>) => void>(),
 }))
 vi.mock('@console/lib/analytics', () => ({ press: () => {} }))
 vi.mock('@console/lib/api', () => ({ workbenchApi: {
   dashboard: mocks.dashboard, listDatasets: mocks.datasets, datasetShape: mocks.shape,
-  listColumnValues: mocks.values,
+  listColumnValues: mocks.values, listMapKeys: mocks.keys,
 } }))
 vi.mock('@console/i18n', () => ({ useI18n: () => ({ locale: 'en', t: (key: string) => key, fieldText: () => ({}) }) }))
 vi.mock('../../../state/space', () => ({ useSpace: () => ({ homeKey: '', href: (path: string) => `/s/me${path}` }) }))
@@ -44,6 +44,7 @@ beforeEach(() => {
   localStorage.removeItem('wb.pane.explore.config')
   mocks.phone = false
   mocks.width = 1440
+  mocks.keys.mockReset()
   mocks.observers.clear()
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
   vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId = 1 })
@@ -175,6 +176,73 @@ it('finds a nested field under its declared role and opens the parent for inspec
   await user.click(drawer.getByRole('button', { name: 'quantity' }))
   expect(drawer.getByText('datasets.schemaPath').nextElementSibling).toHaveTextContent('packages[].quantity')
   expect(mocks.chart.mock.calls.at(-1)?.[0].panel.question).toEqual(buildQuestion(form))
+})
+
+it('adds an authorized map value for a known key without requesting the list of keys', async () => {
+  const user = userEvent.setup()
+  const container = { show: false, filter: false, aggregate: false, time: false }
+  mocks.shape.mockResolvedValue({ dataset: { slug: 'orders', name: 'Orders', defaultLocale: 'en', mapLookup: true, measures: [], columns: [
+    { ...container, name: 'region', type: 'text', show: true, filter: true },
+    { ...container, name: 'shipping', type: 'map', key: { ...container, name: '', type: 'text' }, value: {
+      ...container, name: '', type: 'struct', fields: [
+        { ...container, name: 'quantity', type: 'number', aggregate: true },
+        { ...container, name: 'carrier', type: 'text', filter: true },
+      ],
+    } },
+  ] } })
+  mount()
+  await user.type(await screen.findByRole('textbox', { name: 'datasets.content.searchFields' }), 'quantity')
+  const aggregates = within(await screen.findByRole('group', { name: 'datasets.flagAggregatable' }))
+  await user.click(aggregates.getByRole('button', { name: 'dashboards.mapAddKeysFor' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'dashboards.mapLookup' }))
+  await user.type(dialog.getByRole('textbox'), 'express')
+  await user.click(dialog.getByRole('button', { name: 'dashboards.add' }))
+  await user.click(dialog.getByRole('button', { name: 'dashboards.mapShowKeys' }))
+  expect(mocks.keys).not.toHaveBeenCalled()
+  expect(aggregates.queryByRole('button', { name: 'carrier' })).toBeNull()
+  await user.click(aggregates.getByRole('button', { name: 'quantity' }))
+  expect(mocks.chart.mock.calls.at(-1)?.[0].panel.question.select.at(-1).expr).toEqual({
+    kind: 'call', fn: 'sum', args: [{ kind: 'field', field: 'quantity', args: [{ kind: 'index', args: [
+      { kind: 'column', name: 'shipping' }, { kind: 'literal', type: 'text', value: 'express' },
+    ] }] }],
+  })
+})
+
+it('opens the same Map icon before and after adding several shared keys', async () => {
+  const user = userEvent.setup()
+  const field = { show: false, filter: false, aggregate: false, time: false }
+  mocks.shape.mockResolvedValue({ dataset: { slug: 'orders', name: 'Orders', defaultLocale: 'en', mapLookup: true, measures: [], columns: [
+    { ...field, name: 'shipping', type: 'map', keys: true, key: { ...field, name: '', type: 'text' }, value: {
+      ...field, name: '', type: 'number', show: true, filter: true, aggregate: true,
+    } },
+  ] } })
+  mocks.keys.mockResolvedValue({ items: ['express', 'standard'] })
+  mount()
+  const dimensions = within(await screen.findByRole('group', { name: 'datasets.flagDimension' }))
+  const aggregate = within(screen.getByRole('group', { name: 'datasets.flagAggregatable' }))
+  const trigger = dimensions.getByRole('button', { name: 'dashboards.mapAddKeysFor' })
+  expect(dimensions.queryByRole('button', { name: 'shipping' })).toBeNull()
+  await user.click(trigger)
+  const dialog = within(await screen.findByRole('dialog', { name: 'dashboards.mapLookup' }))
+  await user.click(await dialog.findByRole('checkbox', { name: 'express' }))
+  const key = dialog.getByRole('textbox')
+  await user.type(key, 'stand')
+  expect(dialog.queryByRole('checkbox', { name: 'express' })).toBeNull()
+  await user.click(dialog.getByRole('checkbox', { name: 'standard' }))
+  await user.click(dialog.getByRole('button', { name: 'dashboards.mapShowKeys' }))
+  expect(dimensions.getByRole('button', { name: '["express"]' })).toBeVisible()
+  expect(dimensions.getByRole('button', { name: '["standard"]' })).toBeVisible()
+  expect(dimensions.getByRole('button', { name: 'dashboards.mapAddKeysFor' })).toBe(trigger)
+  expect(trigger).toHaveFocus()
+  await user.click(aggregate.getByRole('button', { name: 'shipping' }))
+  expect(aggregate.getByRole('button', { name: '["standard"]' })).toBeVisible()
+  await user.click(trigger)
+  const reopened = within(await screen.findByRole('dialog', { name: 'dashboards.mapLookup' }))
+  expect(await reopened.findByRole('checkbox', { name: 'express' })).toBeDisabled()
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog', { name: 'dashboards.mapLookup' })).toBeNull()
+  expect(trigger).toHaveFocus()
+  expect(mocks.keys).toHaveBeenCalledTimes(1)
 })
 
 it('applies a panel to its section and keeps the dashboard draft version', async () => {

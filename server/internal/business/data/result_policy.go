@@ -2,6 +2,10 @@ package data
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/facetivo/facetivo/server/internal/platform/querylang"
 
@@ -30,26 +34,86 @@ func (s *DatasetService) columnValues(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return nil, err
 	}
-	for _, column := range dataset.Columns {
-		if column.Name != field || !enumerableColumn(column) {
+	column, value, ok := querylang.ResolveDatasetField(dataset, field)
+	if !ok || !enumerableColumn(column) {
+		return nil, httpx.ValidationError(map[string]string{"field": "Choose a published dimension available for value lists."})
+	}
+	key := value.OutputName()
+	// A literal key can contain control characters or be long. It does not become a SQL alias.
+	if strings.Contains(field, "[") {
+		key = "value"
+	}
+	return s.readColumnChoices(ctx, actor, dataset, domainID, domain.Question{
+		From: domain.Source{Dataset: dataset.Slug}, Distinct: true, Limit: 500,
+		Select: []domain.Select{{Expr: value, Key: key}},
+		Order:  []domain.Sort{{Expr: value}},
+	})
+}
+
+func (s *DatasetService) mapKeys(ctx context.Context, actor *domain.User,
+	slug, groupID, domainID, field string) ([]string, error) {
+	if err := s.RequireQueryGroup(ctx, actor, groupID); err != nil {
+		return nil, err
+	}
+	dataset, err := s.loadDataset(ctx, actor, slug, groupID)
+	if err != nil {
+		return nil, err
+	}
+	column, expr, ok := querylang.ResolveDatasetField(dataset, field)
+	if !ok || !column.AllowMapKeys {
+		return nil, httpx.ValidationError(map[string]string{"field": "Choose a map that allows listing its keys."})
+	}
+	result, err := s.readColumnChoices(ctx, actor, dataset, domainID, domain.Question{
+		From: domain.Source{Dataset: dataset.Slug}, Limit: 50,
+		Select: []domain.Select{{Key: "keys", Expr: domain.Expr{Kind: domain.ExprCall, Fn: "map_keys", Args: []domain.Expr{expr}}}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	// StarRocks returns an array as JSON text through the MySQL protocol. Preserve numeric keys
+	// losslessly and cap the sample presented by the picker.
+	keys := make([]string, 0)
+	seen := make(map[string]bool)
+	for _, row := range result.Rows {
+		if len(row) == 0 || row[0] == nil {
 			continue
 		}
-		value := domain.Expr{Kind: domain.ExprColumn, Name: column.Name}
-		question := domain.Question{
-			From: domain.Source{Dataset: dataset.Slug}, Distinct: true, Limit: 500,
-			Select: []domain.Select{{Expr: value, Key: column.Name}},
-			Order:  []domain.Sort{{Expr: value}},
+		entries, typed := row[0].([]any)
+		if !typed {
+			reader := json.NewDecoder(strings.NewReader(fmt.Sprint(row[0])))
+			reader.UseNumber()
+			if err := reader.Decode(&entries); err != nil {
+				return nil, fmt.Errorf("read map key sample: %w", err)
+			}
 		}
-		plan, err := s.prepareResult(ctx, actor, question, map[string]*domain.Dataset{dataset.Slug: dataset}, domainID, true)
-		if err != nil {
-			return nil, err
+		for _, entry := range entries {
+			if entry != nil {
+				key := fmt.Sprint(entry)
+				if !seen[key] {
+					keys = append(keys, key)
+					seen[key] = true
+				}
+			}
+			if len(keys) == 100 {
+				slices.Sort(keys)
+				return keys, nil
+			}
 		}
-		result, err := s.queryChecked(ctx, actor, plan)
-		if err != nil {
-			return nil, err
-		}
-		result.SQL, result.Source = "", ""
-		return result, nil
 	}
-	return nil, httpx.ValidationError(map[string]string{"field": "Choose a published dimension available for value lists."})
+	slices.Sort(keys)
+	return keys, nil
+}
+
+func (s *DatasetService) readColumnChoices(ctx context.Context, actor *domain.User,
+	dataset *domain.Dataset, domainID string, question domain.Question) (*domain.QueryResult, error) {
+	plan, err := s.prepareResult(ctx, actor, question, map[string]*domain.Dataset{dataset.Slug: dataset}, domainID, true)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.queryChecked(ctx, actor, plan)
+	if err != nil {
+		return nil, err
+	}
+	result.SQL, result.Source = "", ""
+	return result, nil
 }

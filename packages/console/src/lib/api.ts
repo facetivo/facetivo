@@ -947,6 +947,11 @@ export const workbenchApi = {
       field, ...(groupId ? { group: groupId } : {}), ...(domainId ? { domainId } : {}),
     })}`),
 
+  listMapKeys: (slug: string, field: string, groupId = '') =>
+    workbenchRequest<{ items: string[] }>(`/datasets/${encodeURIComponent(slug)}/values?${new URLSearchParams({
+      field, mapKeys: 'true', ...(groupId ? { group: groupId } : {}),
+    })}`),
+
   // What a drawing reads before it knows what to put over a column: the columns by the name a
   // question writes, and the display name each carries. The answer only carries keys.
   // What a panel's field list reads before it knows what to offer: the columns by the name a

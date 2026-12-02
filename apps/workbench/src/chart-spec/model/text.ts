@@ -9,6 +9,8 @@
 // the same question, so they are resolved the same way.
 
 import type { DatasetPanelQuestion, DatasetShape } from '@console/types'
+import { fieldDisplayName } from '@console/components/dataset/fields/fieldMetadata'
+import { describeField, dimensionFieldOf, fieldPathLabel, fieldPathOf, isNestedField } from './field'
 
 /** A string or a map of text by language tag. */
 export type Localized = string | Record<string, string>
@@ -83,7 +85,20 @@ export function fieldLabelsOf(
   }
 
   for (const entry of question?.select ?? []) {
-    const text = entry.expr.kind === 'definition' ? '@' + entry.expr.name : byName.get(entry.expr.name || entry.expr.args?.[0]?.name || '')
+    const path = dimensionFieldOf(entry.expr)?.path ?? fieldPathOf(entry.expr.args?.[0])
+    if (path && isNestedField(path)) {
+      const steps = describeField(shape, path)
+      if (steps.length) {
+        const fallback = shape?.defaultLocale ?? 'en'
+        const locales = new Set([fallback, ...steps.flatMap(({ column }) => Object.keys(column.labels ?? {}))])
+        labels[entry.key] = Object.fromEntries([...locales].map((locale) => [locale,
+          fieldPathLabel(shape, path, (column) => fieldDisplayName(column, fallback, locale))]))
+      } else {
+        labels[entry.key] = path
+      }
+      continue
+    }
+    const text = entry.expr.kind === 'definition' ? '@' + entry.expr.name : byName.get(path ?? '')
     if (text) labels[entry.key] = text
   }
   return labels

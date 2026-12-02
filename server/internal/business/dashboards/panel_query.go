@@ -13,6 +13,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/facetivo/facetivo/server/internal/platform/querylang"
 	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
 	"github.com/facetivo/facetivo/server/internal/platform/sqlparse"
 )
@@ -172,7 +173,7 @@ func panelQuestion(panel structuredPanelQuery, conditions []panelCondition, decl
 }
 
 func applyPanelZone(expr *domain.Expr, zone string) {
-	if expr.Grain != "" && expr.Zone == "" {
+	if expr.Zone == "" && (expr.Grain != "" || expr.Kind == domain.ExprCall && expr.Fn == "date_trunc") {
 		expr.Zone = zone
 	}
 }
@@ -187,11 +188,11 @@ func panelPredicates(panel structuredPanelQuery, conditions []panelCondition, de
 			continue
 		}
 		seen[string(identity)] = true
-		column, ok := columnOf(decl, strings.TrimSpace(item.Field))
-		if !ok || !column.Filterable {
+		column, expr, ok := filterableField(decl, strings.TrimSpace(item.Field))
+		if !ok {
 			return nil, fmt.Errorf("filter field %q is unavailable on this dataset", item.Field)
 		}
-		predicates := panelComparison(column, item.Op, item.Values, panel.TimeZone)
+		predicates := panelComparison(expr, column, item.Op, item.Values, panel.TimeZone)
 		if len(predicates) == 0 {
 			return nil, fmt.Errorf("invalid filter comparison on %q", item.Field)
 		}
@@ -200,8 +201,7 @@ func panelPredicates(panel structuredPanelQuery, conditions []panelCondition, de
 	return where, nil
 }
 
-func panelComparison(column domain.DatasetColumn, op string, values []string, zone string) []domain.Expr {
-	left := domain.Expr{Kind: domain.ExprColumn, Name: column.Name}
+func panelComparison(left domain.Expr, column domain.DatasetColumn, op string, values []string, zone string) []domain.Expr {
 	binary := func(op string, right domain.Expr) domain.Expr {
 		return domain.Expr{Kind: domain.ExprBinary, Op: op, Args: []domain.Expr{left, right}}
 	}
@@ -270,13 +270,16 @@ func panelComparison(column domain.DatasetColumn, op string, values []string, zo
 	return []domain.Expr{binary(op, literal(values[0]))}
 }
 
-func columnOf(decl *domain.Dataset, name string) (domain.DatasetColumn, bool) {
-	for _, one := range decl.Columns {
-		if one.Name == name {
-			return one, true
-		}
+func filterableField(decl *domain.Dataset, path string) (domain.DatasetColumn, domain.Expr, bool) {
+	column, expr, ok := querylang.ResolveDatasetField(decl, path)
+	if !ok || !column.Filterable || expr.Kind != domain.ExprColumn && !querylang.IsScalar(column.DataType) {
+		return domain.DatasetColumn{}, domain.Expr{}, false
 	}
-	return domain.DatasetColumn{}, false
+	switch column.DataType {
+	case datasource.TypeArray, datasource.TypeStruct, datasource.TypeMap:
+		return domain.DatasetColumn{}, domain.Expr{}, false
+	}
+	return column, expr, true
 }
 
 // inPanelZone moves a filter's constant into the clock the column was written in. The column itself

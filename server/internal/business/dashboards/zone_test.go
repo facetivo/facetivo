@@ -94,6 +94,31 @@ func TestPanelZoneReachesConditions(t *testing.T) {
 	}
 }
 
+func TestStructFilterUsesTheLeafTypeAndPermissions(t *testing.T) {
+	decl := &domain.Dataset{Columns: []domain.DatasetColumn{
+		{Name: "delivery", DataType: datasource.TypeStruct, Filterable: true, Fields: []domain.DatasetColumn{
+			zonedColumn(datasource.TypeDateTime),
+			{Name: "private", DataType: datasource.TypeText},
+			{Name: "items", DataType: datasource.TypeArray, Element: &domain.DatasetColumn{
+				DataType: datasource.TypeStruct, Fields: []domain.DatasetColumn{zonedColumn(datasource.TypeDateTime)},
+			}},
+		}},
+	}}
+	panel := structuredPanelQuery{TimeZone: "Asia/Shanghai"}
+	condition := panelCondition{Field: "delivery.ordered_on", Op: domain.OpGte, Values: []string{"2026-11-03"}}
+	where, err := panelPredicates(panel, []panelCondition{condition}, decl)
+	if err != nil || len(where) != 1 || where[0].Args[0].Kind != domain.ExprField ||
+		where[0].Args[0].OutputName() != condition.Field || where[0].Args[1].Value != "2026-11-02 16:00:00" {
+		t.Fatalf("the filter did not resolve the leaf in its own timezone: %+v, %v", where, err)
+	}
+	for _, path := range []string{"delivery.private", "delivery.unknown", "delivery.items.ordered_on"} {
+		condition.Field = path
+		if _, err := panelPredicates(panel, []panelCondition{condition}, decl); err == nil {
+			t.Fatalf("accepted unsupported field %q", path)
+		}
+	}
+}
+
 // A boundary that moves stays a step back from now inside the statement, and says the same thing
 // every time it is written. The answer is cached against the statement, so a boundary worked out
 // into a timestamp would be a different question every minute — a cache that never hits.

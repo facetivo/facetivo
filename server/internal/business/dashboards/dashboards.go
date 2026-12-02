@@ -187,28 +187,17 @@ func (s *Service) Update(ctx context.Context, actor *domain.User, id string,
 // checkDashboardSources checks newly selected datasets and changed filter definitions using the
 // dashboard's workspace grants. Existing definitions can still be rearranged after a grant changes.
 func (s *Service) checkDashboardSources(ctx context.Context, actor *domain.User, groupID string, body, previous *domain.DashboardBody) error {
-	type filterField struct {
-		kind     string
-		temporal bool
-		public   bool
-	}
-	loaded := make(map[string]map[string]filterField)
-	fieldsOf := func(slug string) (map[string]filterField, error) {
-		if fields, ok := loaded[slug]; ok {
-			return fields, nil
+	loaded := make(map[string]*domain.Dataset)
+	datasetOf := func(slug string) (*domain.Dataset, error) {
+		if decl, ok := loaded[slug]; ok {
+			return decl, nil
 		}
-		shape, err := s.declarations.Shape(ctx, actor, slug, groupID)
+		decl, err := s.declarations.Describe(ctx, actor, slug, groupID)
 		if err != nil {
 			return nil, err
 		}
-		fields := make(map[string]filterField)
-		for _, col := range shape.Columns {
-			if col.Filter && col.Type != "array" && col.Type != "struct" && col.Type != "map" {
-				fields[col.Name] = filterField{kind: col.Type, temporal: col.Time, public: col.Show}
-			}
-		}
-		loaded[slug] = fields
-		return fields, nil
+		loaded[slug] = decl
+		return decl, nil
 	}
 	oldSections := make(map[string]domain.DashboardSection)
 	for _, section := range previous.Sections {
@@ -220,26 +209,26 @@ func (s *Service) checkDashboardSources(ctx context.Context, actor *domain.User,
 		if old.Dataset == section.Dataset && reflect.DeepEqual(old.Filters, section.Filters) {
 			continue
 		}
-		fields, err := fieldsOf(section.Dataset)
+		decl, err := datasetOf(section.Dataset)
 		if err != nil {
 			return err
 		}
 		for j, filter := range section.Filters {
-			col, ok := fields[filter.Slot.Field]
+			col, expr, ok := filterableField(decl, filter.Slot.Field)
 			path := fmt.Sprintf("body.sections[%d].filters[%d]", i, j)
-			if !ok {
+			if !ok || expr.Kind != domain.ExprColumn {
 				errors[path+".slot"] = "Select a filterable field from the group's dataset."
 				continue
 			}
 			switch filter.Kind {
 			case "date":
-				ok = col.kind != "time" && (col.temporal || col.kind == "date" || col.kind == "datetime" || col.kind == "instant")
+				ok = col.DataType != "time" && (col.Temporal || col.DataType == "date" || col.DataType == "datetime" || col.DataType == "instant")
 			case "number":
-				ok = col.kind == "number" && !col.temporal
+				ok = col.DataType == "number" && !col.Temporal
 			case "enum":
-				ok = col.public && (col.kind == "text" || col.kind == "boolean") && !col.temporal
+				ok = col.Dimension && (col.DataType == "text" || col.DataType == "boolean") && !col.Temporal
 			case "text":
-				ok = col.kind == "text" && !col.temporal
+				ok = col.DataType == "text" && !col.Temporal
 			}
 			if !ok {
 				errors[path+".kind"] = "Choose a filter control compatible with this field."
@@ -259,12 +248,12 @@ func (s *Service) checkDashboardSources(ctx context.Context, actor *domain.User,
 		if dataset == previous.DatasetOf(old) && reflect.DeepEqual(old.Filters, panel.Filters) {
 			continue
 		}
-		fields, err := fieldsOf(dataset)
+		decl, err := datasetOf(dataset)
 		if err != nil {
 			return err
 		}
 		for j, filter := range panel.Filters {
-			if _, ok := fields[filter.Field]; !ok {
+			if _, _, ok := filterableField(decl, filter.Field); !ok {
 				errors[fmt.Sprintf("body.panels[%d].filters[%d].field", i, j)] = "Select a filterable field from the panel's dataset."
 			}
 		}

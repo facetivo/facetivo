@@ -8,6 +8,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
+	"github.com/facetivo/facetivo/server/internal/platform/dialect"
 	"github.com/facetivo/facetivo/server/internal/platform/querylang"
 )
 
@@ -30,6 +31,7 @@ type datasetShape struct {
 	// when their own language has none. A drawing needs it for the same reason a reader does.
 	DefaultLocale string `json:"defaultLocale"`
 	Engine        string `json:"engine"`
+	MapLookup     bool   `json:"mapLookup,omitempty"`
 	// EngineNotes is what that engine does differently, said once, next to the columns it applies to.
 	EngineNotes  string                    `json:"engineNotes,omitempty"`
 	SQLFunctions []querylang.SQLCapability `json:"sqlFunctions,omitempty"`
@@ -113,6 +115,9 @@ func shapeOf(item *domain.Dataset) datasetShape {
 	engine := shape.Engine
 	if engine == "" {
 		engine = "local"
+	}
+	if writer, ok := dialect.For(datasource.Engine(engine)); ok && writer.Index != nil {
+		_, shape.MapLookup = writer.Index("collection", "key", datasource.TypeMap)
 	}
 	shape.SQLFunctions = querylang.Functions(engine)
 	shape.SQLFeatures = querylang.SyntaxCapabilities(engine)

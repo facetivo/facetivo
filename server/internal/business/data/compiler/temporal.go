@@ -186,6 +186,9 @@ func (r *resolver) analyzeGrain(e domain.Expr, path string, inside bool) (expres
 	if at.DataType == "" {
 		at.DataType = value.returns
 	}
+	if e.Zone != "" {
+		at.Target = e.Zone
+	}
 	sql := operation(path, "this database cannot read that value by the "+unit.Value, queryplan.TruncateTime, unit.Value, value.plan)
 	sql.Moment = at
 	out := value

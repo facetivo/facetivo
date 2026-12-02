@@ -1316,6 +1316,7 @@ export interface DatasetDefinition extends DatasetDefinitionRef {
  * name each carries. It is what a panel's field list reads before it knows what to offer.
  */
 export interface DatasetShape extends DatasetMetadata {
+  mapLookup?: boolean
   defaultLocale: string
   columns: DatasetColumnShape[]
   measures: DatasetMeasureShape[]
@@ -1650,7 +1651,7 @@ export interface SQLPanelCompareRequest {
 
 /** A condition a panel carries itself: one country, one channel, one slice of a warehouse. */
 export interface PanelFilter {
-  /** A filterable field of the panel’s dataset. */
+  /** A filterable column or a path selecting a declared Struct or Map leaf. */
   field: string
   /**
    * `range` reads two values, a start and an end: it is what a moment is asked about. `contains` is

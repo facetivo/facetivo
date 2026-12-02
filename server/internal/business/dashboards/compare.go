@@ -394,8 +394,10 @@ func (s *Service) compareStructuredPanel(ctx context.Context, actor *domain.User
 		if period == nil {
 			return s.queryStructuredPanel(ctx, actor, groupID, panel, conditions)
 		}
-		window := append(withoutTime(conditions, field), spanConditions(field, *period)...)
-		return s.queryStructuredPanel(ctx, actor, groupID, panel, window)
+		window := append(withoutTime(bounds, field), spanConditions(field, *period)...)
+		periodPanel := panel
+		periodPanel.Filters = nil
+		return s.queryStructuredPanel(ctx, actor, groupID, periodPanel, window)
 	})
 }
 
