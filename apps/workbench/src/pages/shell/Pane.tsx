@@ -186,6 +186,7 @@ export interface WorkPaneProps {
   /** Collection-wide actions available on the index and while its directory is visible. */
   listAction?: ReactNode
   children: ReactNode
+  /** A side pane alongside both the page head and body. */
   auxiliary?: ReactNode
   expanded?: boolean
 }
@@ -264,8 +265,8 @@ export function WorkPane({
         </aside>
         {!directory && !compact && visible.list && !expanded ? <PanelResize resize={panelResize} label={label} /> : null}
         {directory ? null : <div ref={detailRef} tabIndex={-1} className={`wb-view${expanded || compact && !visible.detail ? ' wb-step-aside' : ''}`} inert={expanded || !visible.detail}>{children}</div>}
-        {auxiliary}
       </div>
+      {auxiliary}
     </main>
   )
 }

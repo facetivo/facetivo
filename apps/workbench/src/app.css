@@ -3025,24 +3025,6 @@ body {
   display: none;
 }
 
-/* Expanded artifacts retain the shared title row and its controls. */
-@media (min-width: 768px) {
-  .wb-artifacts-expanded .wb-chat-pane .wb-aui-thread,
-  .wb-artifacts-expanded .wb-chat-pane .wb-conversation,
-  .wb-artifacts-expanded .wb-chat-layout > .wb-chat-thread {
-    display: none;
-  }
-}
-
-.wb-artifacts-expanded .wb-resize {
-  display: none;
-}
-
-.wb-artifacts-expanded .wb-artifacts {
-  width: auto;
-  flex: 1;
-}
-
 .wb-artifacts {
   display: flex;
   width: var(--artifacts-width);
@@ -3953,93 +3935,6 @@ body {
 }
 
 /* The composer's left corner: a plus that opens what the agent has been told to keep. */
-.wb-add {
-  display: flex;
-  width: 1.75rem;
-  height: 1.75rem;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 1px solid rgb(var(--border-light));
-  border-radius: 9999px;
-  background: transparent;
-  color: rgb(var(--text-secondary));
-  cursor: pointer;
-  transition: background var(--theme-motion-fast) ease, color var(--theme-motion-fast) ease;
-}
-
-.wb-add:hover:not(:disabled) {
-  background: rgb(var(--surface-secondary));
-  color: rgb(var(--text-primary));
-}
-
-.wb-add:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-/* The list that opens from it: what was kept, then the two places it is kept in. Portalled,
-   like every other popover here, because the composer clips its own overflow. */
-.wb-add-panel {
-  position: fixed;
-  z-index: 70;
-  width: min(19rem, calc(100vw - 1rem));
-  padding: 0.3rem;
-  border: 1px solid rgb(var(--border-light));
-  border-radius: var(--theme-surface-radius);
-  background: rgb(var(--surface-primary));
-  box-shadow: 0 16px 32px -12px rgb(0 0 0 / 0.35), 0 2px 8px -4px rgb(0 0 0 / 0.2);
-}
-
-.wb-add-group {
-  padding: 0.35rem 0.5rem 0.25rem;
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
-}
-
-.wb-add-row {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem;
-  border: 0;
-  border-radius: var(--theme-control-radius);
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.wb-add-row:hover:not(:disabled) {
-  background: rgb(var(--surface-secondary));
-}
-
-.wb-add-row:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.wb-add-row-text {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 0.1rem;
-}
-
-.wb-add-row-title {
-  color: rgb(var(--text-primary));
-  font-size: var(--font-size-sm);
-}
-
-.wb-add-row-meta {
-  overflow: hidden;
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* What the agent has been told to keep, read back: search, then the entries. There is nothing
    to type here — the writing is the model's, through a tool, and a second hand in the same
    column with no way to tell the two apart afterwards is worse than not being able to write. */

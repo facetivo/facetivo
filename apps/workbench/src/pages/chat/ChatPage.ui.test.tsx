@@ -101,7 +101,7 @@ it('new home renders one heading, a real composer and only the selected agent co
   expect(document.querySelector('.wb-landing > .wb-hint')).toBeNull()
   expect(screen.queryByText('Review the supplied data')).toBeNull()
   const agentControl = await screen.findByRole('button', { name: 'workbench.agent: workbench.defaultAgent' })
-  expect(agentControl.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(editor.compareDocumentPosition(agentControl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   await user.click(agentControl)
   const agentDialog = screen.getByRole('dialog', { name: 'workbench.agent' })
   await user.click(within(agentDialog).getByRole('button', { name: /Configured analyst/ }))
@@ -220,12 +220,12 @@ it('repositions an open agent picker inside the visual viewport when the keyboar
   expect(trigger).toHaveFocus()
 })
 
-it('keeps model and agent names in the composer without kind prefixes or duplicated plus-menu entries', async () => {
+it('keeps model and agent names in the bottom toolbar and out of More actions', async () => {
   const user = userEvent.setup()
   setup()
   const agent = await screen.findByRole('button', { name: 'workbench.agent: workbench.defaultAgent' })
   const model = await screen.findByRole('button', { name: 'workbench.model: Model' })
-  const pickers = document.querySelector('.wb-chat-home-composer .wb-composer-pickers')!
+  const pickers = document.querySelector('.wb-composer-bar .wb-composer-pickers')!
   expect(pickers).toContainElement(agent)
   expect(pickers).toContainElement(model)
   expect(agent).toHaveTextContent('workbench.defaultAgent')
@@ -384,7 +384,7 @@ it('pastes a picture at the caret as message content without creating an attachm
   expect(document.querySelector('.wb-composer-attachments, input[type="file"]')).toBeNull()
 })
 
-it('stages presets from the plus menu without overwriting or sending the current message', async () => {
+it('searches and stages presets from More actions without overwriting or sending the current message', async () => {
   const user = userEvent.setup()
   const preset = { id: 'preset', ownerId: 'u', key: 'review', title: 'Review preset', kind: 'guideline' as const,
     body: '', enabled: true, version: 1, createdAt: '', updatedAt: '' }
@@ -400,6 +400,12 @@ it('stages presets from the plus menu without overwriting or sending the current
   await user.click(screen.getByRole('button', { name: 'workbench.moreActions' }))
   await user.click(await screen.findByRole('button', { name: /presets.title/ }))
   const menu = screen.getByRole('dialog', { name: 'presets.title' })
+  const search = within(menu).getByRole('textbox', { name: 'presets.search' })
+  expect(search).toHaveFocus()
+  await user.type(search, 'no matches')
+  expect(within(menu).getByText('presets.emptyFiltered')).toBeVisible()
+  await user.clear(search)
+  await user.type(search, 'review')
   await user.click(await within(menu).findByRole('button', { name: /Review preset.*workbench.presetInstall/ }))
   await within(menu).findByText('workbench.presetPendingInstall')
   expect(install).not.toHaveBeenCalled()

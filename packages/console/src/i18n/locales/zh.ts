@@ -402,7 +402,7 @@ export const zh: Record<MessageKey, string> = {
   'presets.name': '标题',
   'presets.body': '正文',
   'common.save': '保存',
-  'workbench.presetDropHint': '点击卸下',
+  'workbench.presetDropHint': '移除',
   'workbench.presetInstalled': '已装配',
   'workbench.presetDropped': '已卸下',
   'workbench.presetUnknown': '没有这个预设',

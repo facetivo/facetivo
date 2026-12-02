@@ -10,7 +10,7 @@ export interface ModelChoice {
   model: ProviderModel
 }
 
-export function usePickerPopover() {
+export function usePickerPopover(widthRem = 20) {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -29,7 +29,7 @@ export function usePickerPopover() {
       const right = left + (viewport?.width ?? window.innerWidth)
       const bottom = top + (viewport?.height ?? window.innerHeight)
       const fontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
-      const width = Math.max(0, Math.min(20 * fontSize, right - left - 16))
+      const width = Math.max(0, Math.min(widthRem * fontSize, right - left - 16))
       const above = rect.top - top > bottom - rect.bottom
       const edge = above ? Math.min(bottom - 8, Math.max(top + 8, rect.top - 6))
         : Math.max(top + 8, Math.min(bottom - 8, rect.bottom + 6))
@@ -51,7 +51,7 @@ export function usePickerPopover() {
       window.visualViewport?.removeEventListener('resize', place)
       window.visualViewport?.removeEventListener('scroll', place)
     }
-  }, [open, close])
+  }, [open, close, widthRem])
   useEffect(() => {
     if (!positioned) return
     const control = panel.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]:not(:disabled)')
@@ -100,7 +100,7 @@ export function AgentPicker({ agents, current, disabled, onPick }: {
     </button>)}
   </div>
   return <div className="wb-picker">
-    <button type="button" ref={trigger} className="wb-picker-trigger" disabled={disabled}
+    <button type="button" ref={trigger} className="wb-picker-trigger" disabled={disabled} title={label}
       aria-label={`${t('workbench.agent')}: ${label}`} aria-controls={open ? panelId : undefined}
       aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
       <span className="wb-picker-label">{label}</span>
@@ -134,6 +134,7 @@ export function ModelPicker({ choices, current, fallbackLabel, contextWindow, ef
   const groups = new Map<string, ModelChoice[]>()
   for (const choice of choices) groups.set(choice.providerId, [...(groups.get(choice.providerId) ?? []), choice])
   const model = current?.model
+  const label = model?.displayName || model?.id || fallbackLabel || t('workbench.noModels')
   const options = <>
     {[...groups].map(([id, items]) => <div className="wb-popover-group" key={id}>
       <div className="wb-popover-group-label">{items[0].providerName}</div>
@@ -161,10 +162,10 @@ export function ModelPicker({ choices, current, fallbackLabel, contextWindow, ef
     </div> : null}
   </>
   return <div className="wb-picker">
-    <button type="button" ref={trigger} className="wb-picker-trigger" disabled={disabled || !choices.length}
-      aria-label={`${t('workbench.model')}: ${model?.displayName || model?.id || fallbackLabel || t('workbench.noModels')}`}
+    <button type="button" ref={trigger} className="wb-picker-trigger" disabled={disabled || !choices.length} title={label}
+      aria-label={`${t('workbench.model')}: ${label}`}
       aria-controls={open ? panelId : undefined} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
-      <span className="wb-picker-label">{model?.displayName || model?.id || fallbackLabel || t('workbench.noModels')}</span>
+      <span className="wb-picker-label">{label}</span>
       <ChevronDownIcon size={14} />
     </button>
     {open && anchor ? createPortal(<>

@@ -375,15 +375,28 @@ try {
       if (width >= 768) {
         const panel = page.locator('.wb-artifacts')
         await panel.waitFor()
+        const bounds = () => page.evaluate(() => {
+          const rect = selector => {
+            const box = document.querySelector(selector).getBoundingClientRect()
+            return { left: box.left, top: box.top, right: box.right, bottom: box.bottom }
+          }
+          return { pane: rect('.wb-artifacts'), tabs: rect('.wb-artifacts > .wb-tabs'),
+            head: rect('.wb-chat-pane > .wb-main-head'), main: rect('.wb-chat-pane') }
+        })
+        const aligned = ({ pane, tabs, head, main }) => head.right <= pane.left &&
+          Math.abs(head.top - tabs.top) <= 1 && Math.abs(head.bottom - tabs.bottom) <= 1 &&
+          Math.abs(pane.bottom - main.bottom) <= 1
+        const split = await bounds()
+        check(`${width}px artifact tabs run alongside the conversation header`, aligned(split), split)
         await panel.getByRole('button', { name: 'Widen the right panel', exact: true }).click()
         await page.waitForFunction(() => document.querySelector('.wb-artifacts')?.getAttribute('data-expanded') === 'true')
-        const geometry = await page.evaluate(() => {
-          const rect = selector => { const box = document.querySelector(selector).getBoundingClientRect(); return { x: box.x, y: box.y, w: box.width, h: box.height } }
-          return { pane: rect('.wb-artifacts'), body: rect('.wb-main-body'), main: rect('.wb-page-host'),
-            auxiliaryInsideMain: !!document.querySelector('.wb-main-body > .wb-artifacts') }
-        })
-        check(`${width}px maximized auxiliary fills main content box`, geometry.auxiliaryInsideMain && Math.abs(geometry.pane.x - geometry.body.x) <= 1 &&
-          Math.abs(geometry.pane.w - geometry.body.w) <= 1 && Math.abs(geometry.pane.h - geometry.body.h) <= 1, geometry)
+        const expanded = await bounds()
+        check(`${width}px maximized artifacts fill the workspace`, ['left', 'top', 'right', 'bottom'].every(edge =>
+          Math.abs(expanded.pane[edge] - expanded.main[edge]) <= 1), expanded)
+        await panel.getByRole('button', { name: 'Restore the panel width', exact: true }).click()
+        const restored = await bounds()
+        check(`${width}px restoring artifacts realigns the headers`, aligned(restored), restored)
+        await panel.getByRole('button', { name: 'Widen the right panel', exact: true }).click()
         await page.locator('#wb-navigation a[href$="/doc"]').click()
         await ready('.ag-empty-title')
         check(`${width}px switching to Documents after maximization is not blank`,

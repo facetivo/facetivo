@@ -387,7 +387,9 @@ try {
     check('Workbench home has one task heading and no generic starters', await page.getByRole('heading', { name: 'Start something', exact: true }).count() === 1 && await page.locator('.wb-starter').count() === 0)
     const writing = await page.locator('.wb-rich-input').boundingBox(), toolbar = await page.locator('.wb-composer-bar').boundingBox()
     const pickers = await page.locator('.wb-composer-pickers').boundingBox()
-    check('Workbench home puts Agent selection above the writing area', pickers.y + pickers.height <= writing.y && writing.y + writing.height <= toolbar.y, { pickers, writing, toolbar })
+    check('Agent and model share the toolbar below the writing area', writing.y + writing.height <= toolbar.y &&
+      pickers.y >= toolbar.y && pickers.y + pickers.height <= toolbar.y + toolbar.height &&
+      await page.locator('.wb-composer-bar .wb-picker').count() === 2, { pickers, writing, toolbar })
     await page.getByRole('button', { name: /^Agent:/ }).click()
     const agentName = fixture.agent.name.en || fixture.agent.name[fixture.agent.defaultLocale]
     await page.getByRole('dialog', { name: 'Agent', exact: true }).locator('.wb-popover-row').filter({ hasText: agentName }).click()
