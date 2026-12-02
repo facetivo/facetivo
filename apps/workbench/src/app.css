@@ -7723,11 +7723,25 @@ body {
 
 /* A field is a row that can be picked: the name on the left, what kind of thing it is on the
    right, and the picked ones stay picked while the picture says what they did. */
+.wb-explore-field-row {
+  display: flex;
+  align-items: center;
+  gap: .125rem;
+  min-width: 0;
+}
+
+.wb-explore-field-row > .icon-btn {
+  flex: none;
+  width: 1.625rem;
+  height: 1.625rem;
+}
+
 .wb-explore-field {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 1.75rem;
   padding: 0 0.5rem;
   border: 0;
@@ -7749,6 +7763,7 @@ body {
 
 .wb-explore-field-name {
   min-width: 0;
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -7756,7 +7771,11 @@ body {
 
 .wb-explore-field-type {
   margin-left: auto;
-  flex: none;
+  flex: 0 0 auto;
+  max-width: 36%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 0.6875rem;
   color: rgb(var(--text-tertiary));
 }
@@ -7813,10 +7832,11 @@ body {
    the plus is the first thing after the label — the same x as the first field above. */
 .wb-explore-chips {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   flex-wrap: wrap;
   gap: 0.375rem;
   min-width: 0;
+  max-width: 100%;
 }
 
 /* A field is something to pick up, not only something to click: the click is the shortcut to the
@@ -8136,6 +8156,8 @@ body {
 .wb-explore-chip-pick {
   position: relative;
   display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
   align-items: center;
   gap: 0.125rem;
   padding: 0 0.25rem 0 0.375rem;
@@ -8143,6 +8165,8 @@ body {
 
 .wb-explore-chip-pick-main {
   display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
   align-items: center;
   gap: 0.25rem;
   height: 100%;
@@ -8154,8 +8178,21 @@ body {
   cursor: pointer;
 }
 
+.wb-explore-chip-label {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wb-explore-chip-pick-main svg,
+.wb-explore-chip-grain {
+  flex: none;
+}
+
 .wb-explore-chip-drop {
   width: 1rem;
+  flex: none;
   padding: 0;
   border: 0;
   background: transparent;
@@ -9666,34 +9703,6 @@ body {
 
 .tool-dataset summary {
   cursor: pointer;
-}
-
-.tool-dataset-fields {
-  min-width: 0;
-  margin: 0.25rem 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.tool-dataset-fields .tool-dataset-fields {
-  padding-inline-start: 0.625rem;
-}
-
-.tool-dataset-fields > li {
-  padding-block: 0.25rem;
-  border-top: 1px solid rgb(var(--border-light) / 0.6);
-}
-
-.tool-dataset-field {
-  display: flex;
-  min-width: 0;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.25rem 0.5rem;
-}
-
-.tool-dataset-field > span {
-  color: rgb(var(--text-tertiary));
 }
 
 .tool-section::before {

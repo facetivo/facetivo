@@ -1,0 +1,125 @@
+.dataset-field-tree {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.dataset-field-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: .375rem;
+  min-height: 2rem;
+  border-bottom: 1px solid var(--cui-color-stroke-default);
+}
+
+.dataset-field-name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  gap: .125rem;
+}
+
+.dataset-field-toggle,
+.dataset-field-label {
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  padding: .375rem .125rem;
+  font: inherit;
+}
+
+.dataset-field-toggle,
+.dataset-field-spacer {
+  flex: 0 0 1.125rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dataset-field-toggle[aria-expanded='true'] > svg {
+  transform: rotate(90deg);
+}
+
+.dataset-field-label,
+.dataset-field-type {
+  display: block;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dataset-field-label {
+  flex: 1;
+  text-align: start;
+}
+
+.dataset-field-label:hover {
+  color: var(--cui-color-accent);
+}
+
+.dataset-field-type {
+  flex: 0 1 auto;
+  max-width: 28%;
+  color: var(--cui-color-text-muted);
+  font-size: .75rem;
+}
+
+.dataset-field-actions {
+  display: flex;
+  flex: none;
+}
+
+.dataset-field-properties {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: .8125rem;
+}
+
+.dataset-field-properties dl {
+  display: grid;
+  gap: .25rem;
+  margin: 0;
+}
+
+.dataset-field-properties dt,
+.dataset-field-detail-label {
+  color: var(--cui-color-text-muted);
+  font-size: .75rem;
+}
+
+.dataset-field-properties dd {
+  margin: 0 0 .75rem;
+  min-width: 0;
+}
+
+.dataset-field-properties code,
+.dataset-field-properties pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dataset-field-properties pre {
+  padding: .5rem;
+  margin: .25rem 0;
+  background: var(--cui-color-background-muted);
+}
+
+.dataset-field-reference {
+  display: flex;
+  align-items: flex-start;
+  gap: .25rem;
+}
+
+.dataset-field-reference code {
+  min-width: 0;
+  flex: 1;
+}
+
+.dataset-field-reference .icon-btn {
+  flex: none;
+}

@@ -3,6 +3,7 @@ import { useBeforeUnload, useBlocker, useNavigate, useParams, useSearchParams } 
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { workbenchApi as api, ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
+import { fieldDisplayName } from '@console/components/dataset/fieldMetadata'
 import type { MessageKey } from '@console/i18n'
 import { Button, EmptyState, Field, Input, Menu, Modal, Select, Spinner } from '@console/components/ui'
 import type {
@@ -89,7 +90,7 @@ const OPS: Record<DashboardFilter['kind'], { value: FilterOp; key: MessageKey }[
 /** How many dashboards the column holds before its bottom asks for the next page. */
 const PAGE_SIZE = 20
 /** One column a dashboard filter may start on. */
-type FilterColumn = DatasetShape['columns'][number]
+type FilterColumn = DatasetShape['columns'][number] & { defaultLocale: string }
 
 interface Draft {
   grid: { columns: number; rowHeight: number; gap: number }
@@ -830,27 +831,33 @@ export function DashboardPage() {
   })
 
   // Available filter columns must be declared for both display and filtering.
-  const filterColumns = [
-    ...new Map(
-      [...shapes.values()]
-        .flatMap((shape) => shape.columns)
-        .filter((one) => one.filter && one.show)
-        .map((one) => [one.name, one]),
-    ).values(),
-  ]
+  const filterColumns = new Map<string, FilterColumn>()
+  for (const shape of shapes.values()) {
+    for (const column of shape.columns) {
+      if (column.filter && column.show && !filterColumns.has(column.name)) {
+        filterColumns.set(column.name, { ...column, defaultLocale: shape.defaultLocale })
+      }
+    }
+  }
+  const columns = [...filterColumns.values()]
+  const columnLabel = (column: FilterColumn) => fieldDisplayName(column, column.defaultLocale, locale)
+  const filterLabel = (filter: DashboardFilter) => {
+    const column = filterColumns.get(filter.slot.field)
+    return pickText(filter.name, locale, column?.defaultLocale) ?? (column ? columnLabel(column) : filter.slot.field)
+  }
 
   const makeFilter = (chosen?: FilterColumn): DashboardFilter => {
     // Default to an unused column, then the first available one. SQL-only boards start with an empty field.
     const column =
       chosen ??
-      filterColumns.find((one) => !filters.some((filter) => filter.slot.field === one.name)) ??
-      filterColumns[0]
+      columns.find((one) => !filters.some((filter) => filter.slot.field === one.name)) ??
+      columns[0]
     return {
       id: newID(),
       slot: { field: column?.name ?? '' },
       kind: column ? kindOf(column.type) : 'text',
       op: OPS[column ? kindOf(column.type) : 'text'][0].value,
-      ...(column ? { name: pickText(column.labels, locale) ?? column.name } : {}),
+      ...(column?.labels ? { name: column.labels } : {}),
     }
   }
 
@@ -1095,9 +1102,9 @@ export function DashboardPage() {
                 </Button>
               }
               items={
-                filterColumns.length > 0
-                  ? filterColumns.map((column) => ({
-                      label: pickText(column.labels, locale) ?? column.name,
+                columns.length > 0
+                  ? columns.map((column) => ({
+                      label: columnLabel(column),
                       onSelect: () => addFilterEntry(column),
                     }))
                   : [{ label: t('dashboards.addFilter'), onSelect: () => addFilterEntry() }]
@@ -1189,20 +1196,11 @@ export function DashboardPage() {
             }}
           >
             {filterRow.filters.map((filter) => {
-          // The columns the panels can be narrowed by, in the order the declarations list them. Two
-          // datasets may both call a column `region`; a filter names a column, so it appears once —
-          // what it widens to is decided when a panel runs.
-          const columns = [...shapes.values()]
-            .flatMap((shape) => shape.columns)
-            // A column that may be compared and may be shown: a key is filterable, but a filter on
-            // it offers a list of ids nobody may read, and a condition on ids is not a question.
-            .filter((one) => one.filter && one.show)
-            .filter((one, at, all) => all.findIndex((two) => two.name === one.name) === at)
           const ops = OPS[filter.kind] ?? []
           const held = values[filter.id] ?? []
-          const named = columns.find((one) => one.name === filter.slot.field)
+          const named = filterColumns.get(filter.slot.field)
           const op = ops.find((one) => one.value === (filter.op ?? ops[0]?.value)) ?? ops[0]
-          const filterName = pickText(filter.name, locale) ?? pickText(named?.labels, locale) ?? filter.slot.field
+          const filterName = filterLabel(filter)
           const selection = held.length === 1 || (op?.value === 'eq' && held.length > 0) ? held[0] : held.length > 1
             ? t('dashboards.filterPicked', { count: held.length }) : t('dashboards.filterAll')
           return (
@@ -1227,18 +1225,18 @@ export function DashboardPage() {
                     trigger={
                       <span className="wb-filter-trigger">
                         <span className="wb-filter-name">
-                          {pickText(named?.labels, locale) ?? filter.slot.field}
+                          {named ? columnLabel(named) : filter.slot.field}
                         </span>
                         <ChevronDownIcon size={11} />
                       </span>
                     }
                     items={columns.map((one) => ({
-                      label: pickText(one.labels, locale) ?? one.name,
+                      label: columnLabel(one),
                       checked: one.name === filter.slot.field,
                       onSelect: () =>
                         patchFilter(filter.id, {
                           slot: { field: one.name },
-                          name: pickText(one.labels, locale) ?? one.name,
+                          name: one.labels,
                           kind: kindOf(one.type),
                           op: OPS[kindOf(one.type)][0].value,
                         }),
@@ -1357,7 +1355,7 @@ export function DashboardPage() {
                   <input
                     type="text"
                     className="wb-dashboard-filter-input"
-                    aria-label={filter.slot.field}
+                    aria-label={filterName}
                     value={held[0] ?? ''}
                     placeholder={t('dashboards.any')}
                     onChange={(event) => putValue(filter.id, [event.target.value])}
@@ -1529,8 +1527,7 @@ export function DashboardPage() {
 
       {activeFilter ? <DashboardFilterValues
         key={activeFilter.id}
-        name={pickText(activeFilter.name, locale) ??
-          pickText(shapes.get(activeDataset)?.columns.find((column) => column.name === activeField)?.labels, locale) ?? activeField}
+        name={filterLabel(activeFilter)}
         values={(enumQuery.data?.rows ?? []).flatMap(([value]) => value == null || value === '' ? [] : [String(value)])}
         selected={values[activeFilter.id] ?? []}
         multiple={activeFilter.op !== 'eq'}

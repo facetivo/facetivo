@@ -1,5 +1,4 @@
-.dataset-sql-fields > header,
-.dataset-sql-field-row {
+.dataset-sql-fields > header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   min-width: 0;
@@ -29,39 +28,6 @@
   color: var(--cui-color-accent);
   background: var(--cui-color-background-secondary);
 }
-
-.dataset-sql-field-row .btn {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 0.375rem;
-  min-width: 0;
-  block-size: 2rem;
-  padding-inline: 0.25rem;
-  text-align: start;
-  color: var(--cui-color-text-default);
-}
-
-.dataset-sql-field-row .btn > svg { color: var(--cui-color-text-muted); }
-.dataset-sql-field-row .btn[aria-expanded='false'] > svg { transform: rotate(-90deg); }
-.dataset-sql-field-row .btn[aria-expanded='true'] { background: var(--cui-color-background-hover); }
-
-.dataset-sql-field-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dataset-sql-field-detail {
-  margin-block-end: 4px;
-  padding: 6px 8px;
-  border-inline-start: 2px solid var(--cui-color-stroke-default);
-  overflow-wrap: anywhere;
-}
-
-.dataset-sql-field-detail p { margin: 0 0 4px; }
-.dataset-sql-field-detail-label { font-weight: 600; }
-.dataset-sql-field-detail pre { margin: 4px 0 0; font-size: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 @media (min-width: 901px) {
   .sql-workbench-page .sql-workbench-catalog { flex-basis: clamp(15.5rem, 24vw, 20rem); }

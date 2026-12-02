@@ -61,8 +61,8 @@ beforeEach(() => {
   mocks.datasets.mockResolvedValue({ items: [{ slug: 'orders', name: 'Orders', canQuery: true }, { slug: 'denied', name: 'Denied', canQuery: false }], total: 2 })
   mocks.domains.mockResolvedValue({ items: [{ id: 'commerce', name: 'Commerce', datasetCount: 1 }], standaloneCount: 0 })
   mocks.shape.mockResolvedValue({ dataset: { slug: 'orders', name: 'Orders', defaultLocale: 'en', measures: [], columns: [
-    { name: 'region', type: 'text', show: true, filter: true, aggregate: false, join: false, time: false },
-    { name: 'amount', type: 'number', show: true, filter: true, aggregate: true, join: false, time: false },
+    { name: 'region', type: 'text', show: true, filter: true, aggregate: false, time: false },
+    { name: 'amount', type: 'number', show: true, filter: true, aggregate: true, time: false },
   ] } })
   mocks.values.mockResolvedValue({ rows: [['east'], ['west']] })
   mocks.statement.mockResolvedValue({ columns: ['amount'], rows: [[1]] })
@@ -260,7 +260,7 @@ it('shows available dataset sources directly without exposing datasets lacking q
   await user.click(within(dialog).getByRole('button', { name: 'dashboards.apply' }))
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(mocks.datasets).toHaveBeenCalledWith({ home: '', pageSize: 100 })
-  await waitFor(() => expect(mocks.shape).toHaveBeenCalledWith('orders', { group: '' }))
+  await waitFor(() => expect(mocks.shape).toHaveBeenCalledWith('orders', { group: '', expressions: true }))
 })
 
 it('keeps the source SQL dialog draft while resizing a narrow container without premature execution', async () => {

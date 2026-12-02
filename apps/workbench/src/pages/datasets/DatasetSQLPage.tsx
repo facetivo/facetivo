@@ -7,12 +7,12 @@ import { matchesDatasetDomain } from '@console/components/dataset/DatasetDomainP
 import { SQLWorkbench } from '@console/components/sql/SQLWorkbench'
 import { useI18n } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
+import { allFieldNodes, columnFromShape, datasetFieldNodes, quoteFieldName as quote } from '@console/components/dataset/fieldMetadata'
+import { fieldTypeLabel } from '@console/components/dataset/DatasetFieldTree'
 import { DatasetSQLFields } from './DatasetSQLFields'
 import type { DirectoryView } from './DatasetsPage'
 import { useSpace } from '../../state/space'
 import { nextPage, useLoaded } from '../../paging'
-
-const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"'
 
 export function DatasetSQLPage() {
   const space = useSpace()
@@ -57,7 +57,8 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
   const inspected = shape.data?.dataset && matchesDatasetDomain(shape.data.dataset, domainId) ? shape.data.dataset : undefined
   const completions = [
     ...datasets.map((one) => ({ label: one.slug, text: quote(one.slug), detail: one.name })),
-    ...(inspected?.columns ?? []).map((one) => ({ label: one.name, text: quote(one.name), detail: one.type })),
+    ...allFieldNodes(datasetFieldNodes((inspected?.columns ?? []).map(columnFromShape))).flatMap(node =>
+      node.sql ? [{ label: node.path, text: node.sql, detail: fieldTypeLabel(node.column, t) }] : []),
     ...(inspected?.measures ?? []).map((one) => ({ label: one.name, text: quote(one.name) })),
     ...(inspected?.dataDefinitions ?? []).map((one) => ({ label: '@' + one.name, text: '@' + one.name, detail: t('datasets.dataDefinitions') })),
     ...(inspected ? shape.data?.sqlFunctions ?? [] : []).map((one) => ({ label: one.name, text: `${one.name}(`, detail: one.signature })),

@@ -954,3 +954,23 @@ func TestStructuredDatasetQuestionUsesTheAuthorizedSnapshotBeforeCache(t *testin
 		t.Fatalf("a revoked grant reached the builder or cache: %d, %v", buildCalls, state.reads)
 	}
 }
+
+func TestFieldInspectorMetadataPreservesNestedFormatAndTranslations(t *testing.T) {
+	leaf := domain.DatasetColumn{
+		Name: "tick", NativeType: "BIGINT", DataType: "number", Temporal: true,
+		Format:      json.RawMessage(`{"kind":"epoch","unit":"ms","note":"storage metadata"}`),
+		Description: map[string]string{"en": "Clock tick", "zh": "时间戳"},
+	}
+	column := domain.DatasetColumn{Name: "payload", DataType: "struct", Fields: []domain.DatasetColumn{leaf}}
+	projected := columnShapeOf(column, "en")
+	got := projected.Fields[0]
+	if got.Description != "Clock tick" || got.Descriptions["zh"] != "时间戳" || got.NativeType != "" ||
+		!strings.Contains(string(got.Format), `"unit":"ms"`) || strings.Contains(string(got.Format), "storage metadata") {
+		t.Fatalf("unexpected agent field description: %+v", got)
+	}
+	fillColumnMetadata(&projected, column)
+	got = projected.Fields[0]
+	if got.NativeType != leaf.NativeType || string(got.Format) != string(leaf.Format) {
+		t.Fatalf("Workbench lost published metadata: %+v", got)
+	}
+}

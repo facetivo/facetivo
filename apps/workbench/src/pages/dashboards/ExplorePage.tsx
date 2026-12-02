@@ -11,9 +11,10 @@ import { useSpace } from '../../state/space'
 import { dashboardDrafts } from '../../state/dashboardDraft'
 import { PageHead, useUnsavedNavigation, usePaneOpen, useContainerWidth, usePanelResize, PanelResize, PANEL_HANDLE_WIDTH } from '../shell/Pane'
 import { useShell } from '../shell/Shell'
-import { Button, Combobox, Field, Input, Modal, Select, Spinner } from '@console/components/ui'
+import { Button, Combobox, Field, IconButton, Input, Modal, Select, Spinner } from '@console/components/ui'
 import {
   CheckIcon,
+  EyeIcon,
   ChevronDownIcon,
   NotePenIcon,
   MaximizeIcon,
@@ -23,7 +24,9 @@ import {
   RefreshIcon,
   SchemaIcon,
 } from '@console/components/icons'
-import type { DashboardPanel, DatasetAnswer, DatasetShape, PanelFilter } from '@console/types'
+import type { DashboardPanel, DatasetAnswer, DatasetShape, DatasetMeasure, PanelFilter } from '@console/types'
+import { allFieldNodes, columnFromShape, datasetFieldNodes, fieldDisplayName, fieldTooltip, measureFromShape, type DatasetFieldNode } from '@console/components/dataset/fieldMetadata'
+import { DatasetFieldDrawer, DatasetFieldTree, fieldNodeMatches, fieldTypeLabel } from '@console/components/dataset/DatasetFieldTree'
 import ChartCard, { validateAnswer } from '../../chart-spec/ChartCard'
 import { KindIcon } from '../../chart-spec/kinds'
 import { fieldLabelsOf, pickText } from '../../chart-spec/text'
@@ -56,6 +59,17 @@ import { CompareSection, CURRENCIES, FieldsSection, StyleSection } from './Panel
 
 // What a moment can be rounded to. The words are the platform's; each engine writes them its own
 // way, which is the whole reason `bucket` exists as a function and not as a format string.
+const AGGREGATE_LABELS: Record<string, MessageKey> = {
+  col: 'dashboards.aggregateRaw',
+  count: 'dashboards.aggregateCount',
+  [DISTINCT_COUNT]: 'dashboards.aggregateCountDistinct',
+  sum: 'dashboards.aggregateSum',
+  avg: 'dashboards.aggregateAvg',
+  max: 'dashboards.aggregateMax',
+  min: 'dashboards.aggregateMin',
+  percentile: 'dashboards.aggregateP90',
+}
+
 // How a moment is stored decides what it can be cut into: a string can be sliced to a day or a
 // month but a week is not a substring of anything, and a date has no hours. The server refuses the
 // rest; offering them here would be offering a refusal.
@@ -261,6 +275,7 @@ export function ExplorePage() {
   const [form, setForm] = useState<PanelForm | null>(null)
   const [link, setLink] = useState('')
   const [needle, setNeedle] = useState('')
+  const [fieldDetails, setFieldDetails] = useState<{ dataset?: string; root?: DatasetFieldNode; node?: DatasetFieldNode; measure?: DatasetMeasure }>()
   const [problem, setProblem] = useState('')
   // A new panel starts by asking the author to choose a declared dataset or a SQL statement.
   const [sourceMode, setSourceMode] = useState<'choose' | 'dataset' | 'sql' | null>(null)
@@ -362,8 +377,8 @@ export function ExplorePage() {
   const draftDomain = sourceDraft?.domainId ?? ''
   const sourceDatasets = draftDomain ? datasets.filter((one) => one.domainId === draftDomain) : datasets
   const shapeQuery = useQuery({
-    queryKey: ['dataset-shape', homeKey, form?.dataset ?? ''],
-    queryFn: () => api.datasetShape(form!.dataset, { group: homeKey }),
+    queryKey: ['dataset-shape', homeKey, form?.dataset ?? '', 'metadata'],
+    queryFn: () => api.datasetShape(form!.dataset, { group: homeKey, expressions: true }),
     enabled: form?.mode === 'dataset' && Boolean(form?.dataset),
     staleTime: Infinity,
   })
@@ -395,9 +410,6 @@ export function ExplorePage() {
   // it: `sum(quantity)` is a real question, and the dataset already answered "yes, it may".
   // A number that may be added up is a measure whether or not it is also a point in time.
   const summable = (shape?.columns ?? []).filter((one) => one.aggregate)
-  // Every other column. It cannot name a row and cannot be added up, but `count(order_no)` is a
-  // question about it — and on a table of 277 columns, most of them are here.
-  const others = (shape?.columns ?? []).filter((one) => !one.show && !one.aggregate)
 
   const conditionSummary = (one: PanelFilter) => {
     const field = fieldOf(one.field)
@@ -510,14 +522,14 @@ export function ExplorePage() {
     requestAnimationFrame(() => addConditionButton.current?.focus({ preventScroll: true }))
   }
 
-  // A field is read under its display name, in the reader's language, then the dataset's, then
-  // whichever language wrote one — the same order a chart's header uses. A field nobody named is
-  // printed under the machine name it is asked with.
   const label = useCallback(
     (one?: { labels?: Record<string, string>; name: string }) =>
-      pickText(one?.labels, locale, shape?.defaultLocale) ?? one?.name ?? '',
+      one ? fieldDisplayName(one, shape?.defaultLocale ?? 'en', locale) : '',
     [locale, shape?.defaultLocale],
   )
+  const fieldNodes = datasetFieldNodes((shape?.columns ?? []).map(columnFromShape))
+  const nodesByName = new Map(fieldNodes.map(node => [node.column.name, node]))
+  const displayedDetails = fieldDetails?.dataset === form?.dataset ? fieldDetails : undefined
 
   // A chip's menu closes on a click elsewhere or on Escape, like any other menu: the only way out
   // of one should not be picking something from it.
@@ -964,11 +976,31 @@ export function ExplorePage() {
     if (SLOTS[kind].x) return namers >= 1
     return true
   }
-  const needleLower = needle.trim().toLowerCase()
+  const needleLower = needle.trim().toLocaleLowerCase(locale)
   const kept = <T extends { name: string; labels?: Record<string, string> }>(list: T[]) =>
-    needleLower
-      ? list.filter((one) => `${one.name} ${label(one)}`.toLowerCase().includes(needleLower))
-      : list
+    needleLower ? list.filter(one => {
+      const node = nodesByName.get(one.name)
+      return node ? allFieldNodes([node]).some(child => fieldNodeMatches(child, needle, shape?.defaultLocale ?? 'en', locale, t))
+        : `${one.name} ${label(one)}`.toLocaleLowerCase(locale).includes(needleLower)
+    }) : list
+
+  const inspectField = (name: string, measure = false) => {
+    if (measure) {
+      const metadata = measures.find(one => one.name === name)
+      if (metadata) setFieldDetails({ dataset: form?.dataset, measure: measureFromShape(metadata) })
+    } else {
+      const root = nodesByName.get(name)
+      if (root) setFieldDetails({ dataset: form?.dataset, root, node: root })
+    }
+  }
+  const fieldDetailsButton = (name: string, measure = false) =>
+    <IconButton type="button" label={t('datasets.openColumnProperties', { name })} onClick={() => inspectField(name, measure)}>
+      <EyeIcon size={13} />
+    </IconButton>
+  const exploreFieldType = (name: string) => {
+    const node = nodesByName.get(name)
+    return node ? fieldTypeLabel(node.column, t) : ''
+  }
 
   // Offer only fields the slot accepts and has room for.
   const addable = (where: 'rows' | 'columns' | 'measures') => {
@@ -1063,8 +1095,10 @@ export function ExplorePage() {
                 onClick={() => setMenu(open ? null : { kind: 'dimension', where, at })}
               >
                 <ChevronDownIcon size={11} />
-                {label(field) || column}
-                {grain ? ` · ${t(GRAINS[grain as keyof typeof GRAINS] ?? 'dashboards.grainRaw')}` : ''}
+                <span className="wb-explore-chip-label" title={fieldTooltip(label(field) || column, column)}>
+                  {label(field) || column}
+                </span>
+                {grain ? <span className="wb-explore-chip-grain">{t(GRAINS[grain as keyof typeof GRAINS] ?? 'dashboards.grainRaw')}</span> : null}
               </button>
               {open ? (
                 <div className="wb-explore-menu" role="menu">
@@ -1141,9 +1175,9 @@ export function ExplorePage() {
                 key={one.key}
                 type="button"
                 className="wb-explore-menuitem"
-                onClick={() => addField(where, one.spec)}
+                onClick={() => addField(where, one.spec)} title={one.label}
               >
-                {one.label}
+                <span className="wb-explore-chip-label">{one.label}</span>
               </button>
             ))}
           </div>
@@ -1245,148 +1279,60 @@ export function ExplorePage() {
             />
           </div>
 
-          {/* Two groups, because a field's meaning is not obvious from its name: this one names a
-              thing, that one is a number somebody may add up. Which slot accepts it is still decided
-              at the slot — a column dragged onto the numbers is counted. */}
-          <button
-            type="button"
-            className="wb-explore-group"
-            aria-expanded={!foldOf('dimension')}
-            onClick={() => toggleFold('dimension')}
-          >
-            <ChevronDownIcon size={12} className={foldOf('dimension') ? '' : 'is-open'} />
-            {t('dashboards.dimension')}
-            <span className="wb-explore-count">{kept(dimensions).length}</span>
+          <button type="button" className="wb-explore-group" aria-expanded={!foldOf('columns')} onClick={() => toggleFold('columns')}>
+            <ChevronDownIcon size={12} className={foldOf('columns') ? '' : 'is-open'} />
+            {t('datasets.tabColumns')}
+            <span className="wb-explore-count">{kept(shape?.columns ?? []).length}</span>
           </button>
-          {foldOf('dimension') ? null : (
-          <div className="wb-explore-list">
-            {kept(dimensions).map((one) => {
-              const on = [...form.rows, ...form.columns].some((key) => key.split('@')[0] === one.name)
-              return (
-                <button
-                  key={one.name}
-                  type="button"
-                  className="wb-explore-field"
-                  data-on={on ? '' : undefined}
-                  title={t('dashboards.fieldDragHint')}
-                  draggable
+          {!foldOf('columns') ? <div className="wb-explore-list">
+            {kept(shape?.columns ?? []).map(one => {
+              const name = label(one)
+              const active = [...form.rows, ...form.columns].some(key => key.split('@')[0] === one.name) ||
+                form.measures.some(spec => spec.endsWith(`:${one.name}`))
+              return <div className="wb-explore-field-row" key={one.name}>
+                <button type="button" className="wb-explore-field" data-on={active ? '' : undefined}
+                  title={fieldTooltip(name, one.name)} draggable={one.show || one.aggregate}
                   onDragStart={() => setDragging({ name: one.name, kind: 'dimension' })}
                   onDragEnd={() => setDragging(null)}
-                  onClick={() => pickDimension(one.name)}
-                >
-                  <span className="wb-explore-field-name">{label(one)}</span>
-                  <span className="wb-explore-field-type">
-                    {one.time ? t('dashboards.fieldTime') : one.type}
-                  </span>
+                  onClick={() => one.show ? pickDimension(one.name) : pickMeasure(`count:${one.name}`)}>
+                  <span className="wb-explore-field-name">{name}</span>
+                  <span className="dataset-field-type wb-explore-field-type">{exploreFieldType(one.name)}</span>
                 </button>
-              )
+                {fieldDetailsButton(one.name)}
+              </div>
             })}
-            {kept(dimensions).length === 0 ? (
-              <p className="wb-explore-empty">{t('dashboards.noFields')}</p>
-            ) : null}
-          </div>
-          )}
+            {!kept(shape?.columns ?? []).length ? <p className="wb-explore-empty">{t('dashboards.noFields')}</p> : null}
+          </div> : null}
 
-          {/* A column that may be folded is not a measure: a measure is already folded, and folding it
-              again is not a question anybody can ask. Two lists, because they answer differently. */}
-          <button
-            type="button"
-            className="wb-explore-group"
-            aria-expanded={!foldOf('aggregatable')}
-            onClick={() => toggleFold('aggregatable')}
-          >
-            <ChevronDownIcon size={12} className={foldOf('aggregatable') ? '' : 'is-open'} />
-            {t('dashboards.aggregatable')}
-            <span className="wb-explore-count">{kept(summable).length}</span>
-          </button>
-          {foldOf('aggregatable') ? null : (
-          <div className="wb-explore-list">
-            {kept(summable).map((one) => (
-              <button
-                key={`agg-${one.name}`}
-                type="button"
-                className="wb-explore-field"
-                data-on={form.measures.some((spec) => spec.endsWith(`:${one.name}`)) ? '' : undefined}
-                title={t('dashboards.measureColumnHint')}
-                draggable
-                onDragStart={() => setDragging({ name: one.name, kind: 'dimension' })}
-                onDragEnd={() => setDragging(null)}
-                onClick={() => pickMeasure(`count:${one.name}`)}
-              >
-                <span className="wb-explore-field-name">{label(one)}</span>
-                <span className="wb-explore-field-type">{one.type}</span>
-              </button>
-            ))}
-            {kept(summable).length === 0 ? (
-              <p className="wb-explore-empty">{t('dashboards.noMeasures')}</p>
-            ) : null}
-          </div>
-          )}
-
-          <button
-            type="button"
-            className="wb-explore-group"
-            aria-expanded={!foldOf('measure')}
-            onClick={() => toggleFold('measure')}
-          >
+          <button type="button" className="wb-explore-group" aria-expanded={!foldOf('measure')} onClick={() => toggleFold('measure')}>
             <ChevronDownIcon size={12} className={foldOf('measure') ? '' : 'is-open'} />
-            {t('dashboards.measure')}
+            {t('datasets.tabMeasures')}
             <span className="wb-explore-count">{kept(measures).length}</span>
           </button>
-          {foldOf('measure') ? null : (
-          <div className="wb-explore-list">
-            {kept(measures).map((one) => (
-              <button
-                key={one.name}
-                type="button"
-                className="wb-explore-field"
-                data-on={form.measures.includes(one.name) ? '' : undefined}
-                title={t('dashboards.measureDragHint')}
-                draggable
+          {!foldOf('measure') ? <div className="wb-explore-list">
+            {kept(measures).map(one => <div className="wb-explore-field-row" key={one.name}>
+              <button type="button" className="wb-explore-field" title={fieldTooltip(label(one), one.name)}
+                data-on={form.measures.includes(one.name) ? '' : undefined} draggable
                 onDragStart={() => setDragging({ name: one.name, kind: 'measure' })}
-                onDragEnd={() => setDragging(null)}
-                onClick={() => pickMeasure(one.name)}
-              >
+                onDragEnd={() => setDragging(null)} onClick={() => pickMeasure(one.name)}>
                 <span className="wb-explore-field-name">{label(one)}</span>
-                <span className="wb-explore-field-type">#</span>
-              </button>
-            ))}
-            {kept(measures).length === 0 ? (
-              <p className="wb-explore-empty">{t('dashboards.noMeasures')}</p>
-            ) : null}
-          </div>
-          )}
-
-          {/* Everything nobody described. On a wide table this is most of it, and counting a row by
-              any of these is a question that needs no declaration. */}
-          <button
-            type="button"
-            className="wb-explore-group"
-            aria-expanded={!foldOf('other')}
-            onClick={() => toggleFold('other')}
-          >
-            <ChevronDownIcon size={12} className={foldOf('other') ? '' : 'is-open'} />
-            {t('dashboards.otherColumns')}
-            <span className="wb-explore-count">{kept(others).length}</span>
-          </button>
-          {foldOf('other') ? null : (
-          <div className="wb-explore-list">
-            {kept(others).map((one) => (
-              <button
-                key={`other-${one.name}`}
-                type="button"
-                className="wb-explore-field"
-                data-on={form.measures.some((spec) => spec.endsWith(`:${one.name}`)) ? '' : undefined}
-                title={t('dashboards.countColumnHint')}
-                onClick={() => pickMeasure(`count:${one.name}`)}
-              >
-                <span className="wb-explore-field-name">{label(one)}</span>
-                <span className="wb-explore-field-type">{one.type}</span>
-              </button>
-            ))}
-          </div>
-          )}
+                <span className="dataset-field-type wb-explore-field-type">{t('datasets.fieldMeasure')}</span>
+              </button>{fieldDetailsButton(one.name, true)}
+            </div>)}
+            {!kept(measures).length ? <p className="wb-explore-empty">{t('dashboards.noMeasures')}</p> : null}
+          </div> : null}
         </aside>
+        {displayedDetails ? <DatasetFieldDrawer node={displayedDetails.node} measure={displayedDetails.measure}
+          defaultLocale={shape?.defaultLocale ?? 'en'} onClose={() => setFieldDetails(undefined)}>
+          {displayedDetails.node?.depth === 0 && displayedDetails.node.column.dimension && displayedDetails.node.column.aggregatable ?
+            <Button type="button" size="sm" onClick={() => {
+              pickMeasure(`count:${displayedDetails.node!.column.name}`)
+              setFieldDetails(undefined)
+            }}>{t('datasets.fieldAddCount')}</Button> : null}
+          {displayedDetails.root?.children.length ? <DatasetFieldTree nodes={[displayedDetails.root]} defaultLocale={shape?.defaultLocale ?? 'en'}
+            onSelect={node => setFieldDetails({ ...displayedDetails, node })} /> : null}
+        </DatasetFieldDrawer> : null}
+
 
         {!compact && fieldsVisible ? <PanelResize resize={fieldsResize} label={t('dashboards.mobileFields')} /> : null}
 
@@ -1453,10 +1399,10 @@ export function ExplorePage() {
                       }
                     >
                       <ChevronDownIcon size={11} />
-                      {measureFn(name) === DISTINCT_COUNT
-                        ? `${t('dashboards.aggregateCountDistinct')} · `
-                        : measureFn(name) ? `${measureFn(name)} · ` : ''}
-                      {measureLabel(name)}
+                      <span className="wb-explore-chip-label" title={fieldTooltip(measureLabel(name), measureBase(name))}>
+                        {AGGREGATE_LABELS[measureFn(name)] ? `${t(AGGREGATE_LABELS[measureFn(name)])} · ` : ''}
+                        {measureLabel(name)}
+                      </span>
                     </button>
                     {menu?.kind === 'measure' && menu.at === at ? (
                       <div className="wb-explore-menu" role="menu">
@@ -1558,9 +1504,9 @@ export function ExplorePage() {
                         key={one.key}
                         type="button"
                         className="wb-explore-menuitem"
-                        onClick={() => addField('measures', one.spec)}
+                        onClick={() => addField('measures', one.spec)} title={one.label}
                       >
-                        {one.label}
+                        <span className="wb-explore-chip-label">{one.label}</span>
                       </button>
                     ))}
                   </div>
@@ -2084,7 +2030,6 @@ function shapeOfAnswer(answer?: DatasetAnswer): DatasetShape | undefined {
       show: true,
       filter: true,
       aggregate: numeric,
-      join: false,
       time: false,
     }
   })

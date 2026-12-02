@@ -1270,13 +1270,20 @@ export interface DatasetPayload extends DatasetMetadata {
 export interface DatasetColumnShape {
   name: string
   type: string
+  nativeType?: string
+  format?: Record<string, unknown>
+  fields?: DatasetColumnShape[]
+  element?: DatasetColumnShape
+  key?: DatasetColumnShape
+  value?: DatasetColumnShape
+  keys?: boolean
   expression?: string
   show: boolean
   filter: boolean
   aggregate: boolean
-  join: boolean
   time: boolean
   description?: string
+  descriptions?: Record<string, string>
   labels?: Record<string, string>
   tags?: string[]
 }
@@ -1286,6 +1293,7 @@ export interface DatasetMeasureShape {
   name: string
   expression?: string
   description?: string
+  descriptions?: Record<string, string>
   labels?: Record<string, string>
   tags?: string[]
 }

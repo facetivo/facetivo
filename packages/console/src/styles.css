@@ -2000,6 +2000,17 @@ select:focus-visible {
   padding: 1.5rem 1.5rem 0.75rem;
 }
 
+.drawer-header > div:first-child,
+.modal-header > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.drawer-header > .icon-btn,
+.modal-header > .icon-btn {
+  flex: none;
+}
+
 .modal-title,
 .drawer-title {
   font-size: 1rem;

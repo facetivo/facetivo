@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -101,20 +102,23 @@ type datasetShape struct {
 
 // columnShape says what a column may be used for, in the words of the thing a question does with it.
 type columnShape struct {
-	Name       string `json:"name"`
-	Type       string `json:"type"`
-	Expression string `json:"expression,omitempty"`
+	Name       string          `json:"name"`
+	Type       string          `json:"type"`
+	Expression string          `json:"expression,omitempty"`
+	NativeType string          `json:"nativeType,omitempty"`
+	Format     json.RawMessage `json:"format,omitempty"`
 	// Containers must not grant permissions to child fields.
-	Show        bool          `json:"show"`
-	Filter      bool          `json:"filter"`
-	Aggregate   bool          `json:"aggregate"`
-	Time        bool          `json:"time"`
-	Fields      []columnShape `json:"fields,omitempty"`
-	Element     *columnShape  `json:"element,omitempty"`
-	Key         *columnShape  `json:"key,omitempty"`
-	Value       *columnShape  `json:"value,omitempty"`
-	Keys        bool          `json:"keys"`
-	Description string        `json:"description,omitempty"`
+	Show         bool              `json:"show"`
+	Filter       bool              `json:"filter"`
+	Aggregate    bool              `json:"aggregate"`
+	Time         bool              `json:"time"`
+	Fields       []columnShape     `json:"fields,omitempty"`
+	Element      *columnShape      `json:"element,omitempty"`
+	Key          *columnShape      `json:"key,omitempty"`
+	Value        *columnShape      `json:"value,omitempty"`
+	Keys         bool              `json:"keys"`
+	Description  string            `json:"description,omitempty"`
+	Descriptions map[string]string `json:"descriptions,omitempty"`
 	// Labels is the display name per language. A question is written with `name`; a table is read
 	// under `labels`, and a panel that wants neither says so with its own label.
 	Labels map[string]string `json:"labels,omitempty"`
@@ -123,16 +127,16 @@ type columnShape struct {
 
 // measureShape is a number the dataset declares, already aggregated.
 type measureShape struct {
-	Name        string            `json:"name"`
-	Expression  string            `json:"expression,omitempty"`
-	Description string            `json:"description,omitempty"`
-	Labels      map[string]string `json:"labels,omitempty"`
-	Tags        []string          `json:"tags,omitempty"`
+	Name         string            `json:"name"`
+	Expression   string            `json:"expression,omitempty"`
+	Description  string            `json:"description,omitempty"`
+	Descriptions map[string]string `json:"descriptions,omitempty"`
+	Labels       map[string]string `json:"labels,omitempty"`
+	Tags         []string          `json:"tags,omitempty"`
 }
 
-// oneDescription is the description a question works from. A model reads one language, so the map
-// is resolved before it is handed over: the dataset's default language, then whatever is written if
-// that one is empty. Sending the map would invite a question to answer in both.
+// oneDescription provides the legacy single-language description. The UI uses Descriptions
+// to select the reader's language and falls back to the dataset's default.
 func oneDescription(text map[string]string, defaultLocale string) string {
 	if value := domain.LocalizedText(text, defaultLocale, defaultLocale); value != "" {
 		return value
@@ -165,9 +169,9 @@ func shapeOf(item *domain.Dataset) datasetShape {
 	for _, measure := range item.Measures {
 		shape.Measures = append(shape.Measures, measureShape{
 			Name:        measure.Name,
-			Description: oneDescription(measure.Description, item.DefaultLocale),
-			Labels:      measure.Labels,
-			Tags:        measure.Tags,
+			Description: oneDescription(measure.Description, item.DefaultLocale), Descriptions: measure.Description,
+			Labels: measure.Labels,
+			Tags:   measure.Tags,
 		})
 	}
 	engine := shape.Engine
@@ -184,7 +188,21 @@ func columnShapeOf(column domain.DatasetColumn, defaultLocale string) columnShap
 		Name: column.Name, Type: column.DataType,
 		Show: column.Dimension, Filter: column.Filterable, Aggregate: column.Aggregatable,
 		Time: column.Temporal, Keys: column.AllowMapKeys,
-		Description: oneDescription(column.Description, defaultLocale), Labels: column.Labels, Tags: column.Tags,
+		Description: oneDescription(column.Description, defaultLocale), Descriptions: column.Description, Labels: column.Labels, Tags: column.Tags,
+	}
+	if len(column.Format) > 0 && column.Temporal {
+		var format map[string]json.RawMessage
+		if json.Unmarshal(column.Format, &format) == nil {
+			semantic := map[string]json.RawMessage{}
+			for _, key := range []string{"kind", "layout", "unit", "tz"} {
+				if value, ok := format[key]; ok {
+					semantic[key] = value
+				}
+			}
+			if len(semantic) > 0 {
+				shape.Format, _ = json.Marshal(semantic)
+			}
+		}
 	}
 	if column.Fields != nil {
 		shape.Fields = make([]columnShape, 0, len(column.Fields))
@@ -238,13 +256,30 @@ func (s *DatasetService) describeShape(ctx context.Context, actor *domain.User,
 	}
 	if expressions {
 		for i, column := range item.Columns {
-			shape.Columns[i].Expression = column.Expression
+			fillColumnMetadata(&shape.Columns[i], column)
 		}
 		for i, measure := range item.Measures {
 			shape.Measures[i].Expression = measure.Expression
 		}
 	}
 	return shape, nil
+}
+
+// fillColumnMetadata enriches the Workbench inspector with the published field metadata.
+func fillColumnMetadata(shape *columnShape, column domain.DatasetColumn) {
+	shape.Expression, shape.NativeType, shape.Format = column.Expression, column.NativeType, column.Format
+	for i := range column.Fields {
+		fillColumnMetadata(&shape.Fields[i], column.Fields[i])
+	}
+	if column.Element != nil {
+		fillColumnMetadata(shape.Element, *column.Element)
+	}
+	if column.Key != nil {
+		fillColumnMetadata(shape.Key, *column.Key)
+	}
+	if column.Value != nil {
+		fillColumnMetadata(shape.Value, *column.Value)
+	}
 }
 
 // tableReference is one table's own definition, as its engine states it, and the dataset that led
@@ -361,7 +396,7 @@ func NewDatasetDescribeTool(datasets *DatasetService) tooling.Tool {
 			"before asking a dataset anything. Take every name in a question from here. "+
 			"Fields, array elements and map values carry their own declarations. Use original field paths "+
 			"such as profile.spending.total, orders[1].amount or metrics['key'].amount. Array indices start at 1. "+
-			"Published array fields support row expansion on engines starrocks and postgresql. "+
+			"Published array fields support row expansion on StarRocks, ClickHouse and PostgreSQL. "+
 			"Read element and its fields for their usage permissions. Without an element declaration, use expansion to count rows.",
 		func(ctx context.Context, in datasetDescribeIn) (any, error) {
 			rt, ok := tooling.RuntimeFrom(ctx)

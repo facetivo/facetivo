@@ -184,6 +184,25 @@ it('keeps filter values in reading mode and preserves dirty drafts and saving af
   expect(mocks.update).not.toHaveBeenCalled()
 })
 
+it('preserves the translations of a new dataset filter and keeps existing names', async () => {
+  const labels = { en: 'Region', zh: '区域' }
+  mocks.shape.mockResolvedValue({ dataset: { slug: 'orders', defaultLocale: 'zh',
+    columns: [{ name: 'region', type: 'text', filter: true, show: true, labels }],
+  } })
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, panels: [{
+    ...panel, sql: undefined, dataset: 'orders', question: { select: [{ key: 'region', expr: { kind: 'column', name: 'region' } }] },
+  }], filterRows: [{ filters: [{ id: 'existing', name: 'Business area', slot: { field: 'region' }, kind: 'text' }] }] } } })
+  const user = userEvent.setup()
+  mount()
+  await user.click(await screen.findByRole('button', { name: 'common.edit' }))
+  await user.click(screen.getByRole('button', { name: 'dashboards.addFilter' }))
+  await user.click(await screen.findByRole('menuitem', { name: 'Region' }))
+  const filters = dashboardDrafts.get('', 'test')?.body.filterRows?.[0].filters
+  expect(filters?.map(filter => filter.name)).toEqual(['Business area', labels])
+  await user.click(screen.getByRole('button', { name: 'dashboards.done' }))
+  expect(screen.getByRole('textbox', { name: 'Business area' })).toBeVisible()
+})
+
 it('applies enum values on confirmation and keeps an explicitly cleared default in the URL', async () => {
   mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, panels: [{
     ...panel, sql: undefined, dataset: 'orders', question: { select: [{ key: 'region', expr: { kind: 'column', name: 'region' } }] },

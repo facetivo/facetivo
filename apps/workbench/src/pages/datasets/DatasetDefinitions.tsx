@@ -1,11 +1,13 @@
 import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, IconButton, Input, Modal, Select, Spinner } from '@console/components/ui'
-import { ChevronDownIcon, CopyIcon, PencilIcon, PlusIcon, TrashIcon } from '@console/components/icons'
+import { PencilIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
 import type { DatasetDefinition } from '@console/types'
-import { copyText } from '../../clipboard'
+import { DatasetFieldDrawer, DatasetFieldEntry } from '@console/components/dataset/DatasetFieldTree'
+import { DatasetFieldReference } from '@console/components/dataset/DatasetFieldReference'
+import { definitionKindLabel } from '@console/components/dataset/fieldMetadata'
 
 const newDefinition: DatasetDefinition = { name: '', kind: 'metric', description: '', expression: '', version: 0 }
 
@@ -20,8 +22,7 @@ export function DatasetDefinitions({ home, dataset, canEdit }: {
   const listing = useQuery({ queryKey: key, queryFn: () => api.datasetDefinitions(home, dataset) })
   const [draft, setDraft] = useState<DatasetDefinition>()
   const [retiring, setRetiring] = useState<DatasetDefinition>()
-  const [expanded, setExpanded] = useState('')
-  const [copied, setCopied] = useState('')
+  const [selected, setSelected] = useState<DatasetDefinition>()
   const form = useId()
 
   const changed = () => {
@@ -52,17 +53,20 @@ export function DatasetDefinitions({ home, dataset, canEdit }: {
     {listing.isError ? <div role="alert"><p className="field-error">{errorText(listing.error)}</p>
       <Button size="sm" onClick={() => void listing.refetch()}>{t('common.retry')}</Button></div> : null}
     {listing.isSuccess && !listing.data.items.length ? <p className="muted">{t('datasets.dataDefinitionEmpty')}</p> : null}
-    {listing.data?.items.length ? <table className="wb-dataset-fields-table wb-dataset-definition-table">
-      <thead><tr><th>{t('datasets.dataDefinitionKey')}</th><th>{t('sql.fieldKind')}</th>
-        <th><span className="wb-visually-hidden">{t('common.actions')}</span></th></tr></thead>
-      <tbody>{listing.data.items.map((one) => {
-        const reference = '@' + one.name
-        return <DefinitionRow key={one.name} definition={one} open={expanded === one.name}
-          copied={copied === one.name} canEdit={canEdit} toggle={() => setExpanded(expanded === one.name ? '' : one.name)}
-          copy={async () => { if (await copyText(reference)) setCopied(one.name) }}
-          edit={() => edit(one)} retire={() => { retire.reset(); setRetiring(one) }} />
-      })}</tbody>
-    </table> : null}
+    {listing.data?.items.length ? <ul className="dataset-field-tree">
+      {listing.data.items.map(definition => {
+        const reference = '@' + definition.name
+        return <DatasetFieldEntry key={definition.name} name={reference} type={t(definitionKindLabel(definition))}
+          onSelect={() => setSelected(definition)}>
+          <DatasetFieldReference value={reference} label={t('datasets.content.copyField', { name: reference })} />
+          {canEdit ? <>
+            <IconButton label={t('datasets.dataDefinitionEdit')} onClick={() => edit(definition)}><PencilIcon size={14} /></IconButton>
+            <IconButton label={t('datasets.dataDefinitionRetire')} onClick={() => { retire.reset(); setRetiring(definition) }}><TrashIcon size={14} /></IconButton>
+          </> : null}
+        </DatasetFieldEntry>
+      })}
+    </ul> : null}
+    {selected ? <DatasetFieldDrawer definition={selected} defaultLocale="en" onClose={() => setSelected(undefined)} /> : null}
     {draft ? <Modal open title={t(draft.version ? 'datasets.dataDefinitionEdit' : 'datasets.dataDefinitionNew')}
       busy={save.isPending} onClose={() => setDraft(undefined)}
       footer={<>
@@ -110,39 +114,4 @@ export function DatasetDefinitions({ home, dataset, canEdit }: {
       {retire.isError ? <p role="alert" className="field-error">{errorText(retire.error)}</p> : null}
     </Modal> : null}
   </section>
-}
-
-function DefinitionRow({ definition, open, canEdit, copied, toggle, copy, edit, retire }: {
-  definition: DatasetDefinition
-  open: boolean
-  canEdit: boolean
-  copied: boolean
-  toggle: () => void
-  copy: () => void
-  edit: () => void
-  retire: () => void
-}) {
-  const { t } = useI18n()
-  const reference = '@' + definition.name
-  return <>
-    <tr>
-      <td><button className="wb-dataset-field-name" type="button" aria-expanded={open} onClick={toggle}>
-        <ChevronDownIcon size={11} />
-        <code title={reference}>{reference}</code>
-      </button></td>
-      <td>{t(definition.kind === 'metric' ? 'datasets.dataDefinitionMetric' : 'datasets.dataDefinitionFilter')}</td>
-      <td><div className="wb-dataset-definition-actions">
-        <IconButton label={copied ? t('shared.copied') : t('datasets.content.copyField', { name: reference })} onClick={copy}><CopyIcon size={14} /></IconButton>
-        {canEdit ? <>
-          <IconButton label={t('datasets.dataDefinitionEdit')} onClick={edit}><PencilIcon size={14} /></IconButton>
-          <IconButton label={t('datasets.dataDefinitionRetire')} onClick={retire}><TrashIcon size={14} /></IconButton>
-        </> : null}
-      </div></td>
-    </tr>
-    {open ? <tr><td colSpan={3}><div className="wb-dataset-field-detail">
-      {definition.description ? <p>{definition.description}</p> : null}
-      <pre>{definition.expression}</pre>
-      <p className="muted">{t('datasets.dataDefinitionVersion', { version: definition.version })}</p>
-    </div></td></tr> : null}
-  </>
 }
