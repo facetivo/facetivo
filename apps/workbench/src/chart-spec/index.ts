@@ -2,5 +2,5 @@
 //
 // A reply, a document and a dashboard panel all come through here, so there is exactly one
 // answer to "what is a chart" and exactly one place a fence is refused.
-export { default as ChartBlock } from './ChartBlock'
-export * from './spec'
+export { default as ChartBlock } from './render/ChartBlock'
+export * from './model/spec'

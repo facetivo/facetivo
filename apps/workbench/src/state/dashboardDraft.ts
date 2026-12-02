@@ -1,5 +1,5 @@
 import type { DashboardBody } from '@console/types'
-import { isDashboardBody, parseDashboardBody, isPanelForm, type PanelForm } from '../pages/dashboards/dashboard'
+import { isDashboardBody, parseDashboardBody, isPanelForm, type PanelForm } from '../pages/dashboards/model/dashboard'
 
 export interface DashboardDraft {
   name: string

@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/facetivo/facetivo/server/internal/business/conversations/store"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
@@ -17,13 +19,13 @@ func TestEstimateHangsOnTheLastMeasurement(t *testing.T) {
 		{Seq: 3, Role: domain.RoleUser, Content: strings.Repeat("c", 300)},
 		{Seq: 4, Role: domain.RoleToolResult, Content: strings.Repeat("d", 300)},
 	}
-	measured := Calibration{Tokens: 1000, Chars: 600, Seq: 2}
+	measured := store.Calibration{Tokens: 1000, Chars: 600, Seq: 2}
 	if got := estimateTokens(history, measured, 3); got != 1000+100+100+1 {
 		t.Fatalf("two messages of 300 characters at 3 per token is 200 tokens over the base: got %d", got)
 	}
 
 	// Nothing measured yet: everything is the delta, and a conversation one step old is nothing.
-	if got := estimateTokens(history, Calibration{}, 3); got != 400 {
+	if got := estimateTokens(history, store.Calibration{}, 3); got != 400 {
 		t.Fatalf("with no measurement the whole transcript is the estimate: got %d", got)
 	}
 
@@ -42,7 +44,7 @@ func TestChartRowsCountAgainstTheContextBudget(t *testing.T) {
 	if got := carried(history); got != chars {
 		t.Fatalf("chart contributes %d characters, want %d", got, chars)
 	}
-	calibration := Calibration{Tokens: 100, Seq: 1}
+	calibration := store.Calibration{Tokens: 100, Seq: 1}
 	if got, want := estimateTokens(history, calibration, 3), 101+chars/3; got != want {
 		t.Fatalf("estimated %d tokens with the chart, want %d", got, want)
 	}

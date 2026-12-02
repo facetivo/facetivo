@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useI18n } from '@console/i18n'
 import type { DatasetColumnShape, DatasetDefinition, DatasetMeasure, DatasetMeasureShape } from '@console/types'
-import { columnFromShape, datasetFieldNodes, definitionKindLabel, definitionReference, fieldDisplayName, measureFromShape, type DatasetFieldNode } from '@console/components/dataset/fieldMetadata'
-import { DatasetFieldDrawer, DatasetFieldTree, DatasetFieldEntry } from '@console/components/dataset/DatasetFieldTree'
+import { columnFromShape, datasetFieldNodes, definitionKindLabel, definitionReference, fieldDisplayName, measureFromShape, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
+import { DatasetFieldDrawer, DatasetFieldTree, DatasetFieldEntry } from '@console/components/dataset/fields/DatasetFieldTree'
 import { flag, list, object, text } from './shared'
 
 function fields(value: unknown): Record<string, unknown>[] {

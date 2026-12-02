@@ -17,7 +17,7 @@ vi.mock('@console/i18n', () => ({ useI18n: () => ({
 vi.mock('@console/state/auth', () => ({ useAuth: () => ({ user: { id: 'account-a' } }) }))
 vi.mock('@console/state/theme', () => ({ useTheme: () => ({ choice: 'light' }) }))
 vi.mock('../../state/space', () => ({ useSpaceOrNull: () => null }))
-vi.mock('../Markdown', () => ({ default: ({ text }: { text: string }) => <div>{text}</div> }))
+vi.mock('../content/Markdown', () => ({ default: ({ text }: { text: string }) => <div>{text}</div> }))
 vi.mock('./HtmlPane', () => ({ default: ({ running }: { running: boolean }) => <div>{running ? 'Running' : 'Static'}</div> }))
 vi.mock('./SourceEditor', () => ({ default: ({ value, onChange, label }: { value: string; onChange: (value: string) => void; label: string }) =>
   <textarea aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} />,

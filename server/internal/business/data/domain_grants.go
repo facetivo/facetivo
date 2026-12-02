@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/facetivo/facetivo/server/internal/business/audit"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/authorization"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
@@ -140,7 +142,7 @@ func (s *DatasetService) replaceDomainGrants(ctx context.Context, actor *domain.
 	if err := tx.Commit(); err != nil {
 		return access, err
 	}
-	recordAudit(ctx, s.repo, actor, domain.AuditDatasetDomain, id, name, domain.AuditGrants,
-		diff(fieldChange{"grants", before, access.Grants}))
+	s.repo.audit.Record(ctx, actor, domain.AuditDatasetDomain, id, name, domain.AuditGrants,
+		audit.Diff(audit.FieldChange{Field: "grants", Before: before, After: access.Grants}))
 	return access, nil
 }

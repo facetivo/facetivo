@@ -10,6 +10,9 @@ import (
 	"time"
 )
 
+// DefaultQueryTimeout is the wall-clock budget for a source query without an explicit timeout.
+const DefaultQueryTimeout = 5 * time.Minute
+
 // Limits is what one statement is allowed to cost. Both halves are policy rather than
 // capability: the connection can do more, and this is where a platform decides it should not.
 type Limits struct {

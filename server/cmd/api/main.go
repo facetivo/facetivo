@@ -12,6 +12,16 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/facetivo/facetivo/server/internal/business/data/sources"
+
+	"github.com/facetivo/facetivo/server/internal/business/data/sqlruns"
+
+	"github.com/facetivo/facetivo/server/internal/business/conversations/harness"
+	"github.com/facetivo/facetivo/server/internal/business/conversations/store"
+
+	"github.com/facetivo/facetivo/server/internal/business/analytics"
+	"github.com/facetivo/facetivo/server/internal/business/audit"
+
 	"github.com/facetivo/facetivo/server/internal/business/agents"
 	"github.com/facetivo/facetivo/server/internal/business/connectors"
 
@@ -41,6 +51,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
 	"github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/secret"
+	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 )
 
 // How long the query log stays in the database. A statement record is read for "what touched this
@@ -133,10 +144,12 @@ func main() {
 	// this and the tool it reaches with is registered with the conversation service.
 	sourcePool := datasource.NewPool(5*time.Minute, 4)
 	defer sourcePool.Close()
-	dataRepo := data.NewRepo(conn)
-	sources := data.NewSources(dataRepo, accountsRepo, groupsService, cipher, sourcePool)
-	datasets := data.NewDatasets(dataRepo, accountsRepo, groupsService, sources)
-	sqlRuns := data.NewSQLRuns(dataRepo, sources, datasets, accountsRepo.GetByID)
+	auditRepo := audit.NewRepo(conn)
+	analyticsRepo := analytics.NewRepo(conn)
+	dataRepo := data.NewRepo(conn, auditRepo)
+	sourceService := sources.NewSources(sources.NewRepo(conn, auditRepo), accountsRepo, groupsService, cipher, sourcePool)
+	datasets := data.NewDatasets(dataRepo, accountsRepo, groupsService, sourceService)
+	sqlRuns := sqlruns.New(sqlruns.NewRepo(conn, auditRepo), sourceService, datasets, accountsRepo, accountsRepo.GetByID)
 	sqlRunContext, stopSQLRuns := context.WithCancel(ctx)
 	waitSQLRuns := sqlRuns.Start(sqlRunContext)
 	defer func() {
@@ -162,7 +175,7 @@ func main() {
 	dashboardsService := dashboards.New(dashboardsRepo, groupsService, datasets)
 	// The catalogue holds the preset tools, and installing a preset writes a conversation's record of
 	// what it works under — so the conversation exists before the catalogue that can change it.
-	threads := conversations.New(conversations.NewRepo(conn), providersService, nil, users).
+	threads := conversations.New(store.NewRepo(conn), providersService, nil, users).
 		WithPresets(presetsService).
 		WithSpaces(groupsService)
 	// A note belongs to a thread, and the thread decides who may read it.
@@ -200,13 +213,13 @@ func main() {
 	objectsService := objects.New(objectsRepo, groupsService)
 	// Bytes a call puts away, and bytes a turn carries in: the same store, read from both ends.
 	threads.WithPutter(objectsService).WithPictures(objectsService).WithObjects(objectsService)
-	toolset := conversations.NewToolRegistry(conversations.HarnessTools(),
+	toolset := tooling.NewToolRegistry(harness.HarnessTools(),
 		memories.MemoryTools(memory), notes.NoteTools(notesService),
 		data.DatasetTools(datasets),
 		objects.Tools(objectsService),
 		documents.DocumentTools(documentsService), conversations.PresetTools(presetsService, threads),
 		dashboards.DashboardProvider(dashboardsService),
-		conversations.ContextTools())
+		harness.ContextTools())
 	threads.WithTools(toolset)
 
 	titleRepo := titles.NewRepo(conn)
@@ -252,7 +265,7 @@ func main() {
 			case <-sweep.C:
 				// The answer cache is a cache: rows are deleted for being old, not for being
 				// wrong, and nothing reads them by name afterwards.
-				if pruned, err := dataRepo.PruneAnswers(ctx); err != nil {
+				if pruned, err := datasets.PruneAnswers(ctx); err != nil {
 					logger.Warn("could not prune cached answers", "error", err)
 				} else if pruned > 0 {
 					logger.Info("pruned cached answers", "count", pruned)
@@ -270,14 +283,14 @@ func main() {
 				// Thirty days of statements. The audit trail is deliberately not swept: it is a
 				// digest chain, and its head is what makes the rest checkable — while it grows by a
 				// handful of rows a week rather than thousands a day.
-				if pruned, err := dataRepo.PruneQueries(ctx, time.Now().UTC().AddDate(0, 0, -queryLogRetentionDays)); err != nil {
+				if pruned, err := auditRepo.PruneQueries(ctx, time.Now().UTC().AddDate(0, 0, -queryLogRetentionDays)); err != nil {
 					logger.Warn("could not prune the query log", "error", err)
 				} else if pruned > 0 {
 					logger.Info("pruned the query log", "rows", pruned, "days", queryLogRetentionDays)
 				}
 				// Ninety days of page events. What outlives them is the daily rollup, which is a
 				// count per route rather than a record per visit.
-				if pruned, err := dataRepo.PruneEvents(ctx, time.Now().UTC().AddDate(0, 0, -eventRetentionDays)); err != nil {
+				if pruned, err := analyticsRepo.PruneEvents(ctx, time.Now().UTC().AddDate(0, 0, -eventRetentionDays)); err != nil {
 					logger.Warn("could not prune events", "error", err)
 				} else if pruned > 0 {
 					logger.Info("pruned events", "rows", pruned, "days", eventRetentionDays)
@@ -289,7 +302,8 @@ func main() {
 	server := &http.Server{
 		Addr: cfg.Addr,
 		Handler: api.New(cfg, users, groupsService, roles, providers.NewHandler(providersService),
-			data.NewHandler(sources, datasets, sqlRuns), dashboards.NewHandler(dashboardsService),
+			data.NewHandler(datasets), sources.NewHandler(sourceService), dashboards.NewHandler(dashboardsService), sqlruns.NewHandler(sqlRuns),
+			audit.NewHandler(audit.New(auditRepo, accountsRepo)), analytics.NewHandler(analytics.New(analyticsRepo, accountsRepo)),
 			agents.NewHandler(agentsService, threads),
 			documents.NewHandler(documentsService), threads, presetsService, titles.NewHandler(titlesService),
 			memories.NewHandler(memory), notes.NewHandler(notesService),

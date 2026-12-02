@@ -15,6 +15,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/facetivo/facetivo/server/internal/business/data/definitions"
+
+	"github.com/facetivo/facetivo/server/internal/business/data/testquery"
+
+	"github.com/facetivo/facetivo/server/internal/business/audit"
+	"github.com/facetivo/facetivo/server/internal/business/data/sources"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
@@ -350,7 +357,7 @@ func TestDatasetToolsShareRuntimeGroupScope(t *testing.T) {
 
 func TestDatasetToolsApplyDomainAccessAndGroupAdmission(t *testing.T) {
 	s, state := newDatasetGroupService(t)
-	state.domainGrants[testDomainID+":team"] = true
+	state.domainGrants[testquery.DomainID+":team"] = true
 	state.admission["team"] = map[string]bool{"orders-id": true}
 	actor := &domain.User{ID: "reader", Role: domain.RoleMember}
 	ctx := tooling.WithRuntime(context.Background(), tooling.Runtime{Actor: actor, GroupID: "team"})
@@ -375,13 +382,13 @@ func TestDatasetToolsApplyDomainAccessAndGroupAdmission(t *testing.T) {
 	_, err := ask.Invoke(ctx, statement)
 	requireDatasetGroupForbidden(t, err)
 
-	state.admission["team"][testDomainID] = true
+	state.admission["team"][testquery.DomainID] = true
 	assertListed(true)
 	if _, err := ask.Invoke(ctx, statement); err != nil {
 		t.Fatal(err)
 	}
 
-	delete(state.domainGrants, testDomainID+":team")
+	delete(state.domainGrants, testquery.DomainID+":team")
 	assertListed(false)
 	_, err = ask.Invoke(ctx, statement)
 	requireDatasetGroupForbidden(t, err)
@@ -466,7 +473,7 @@ func TestAskSQLGroupScopeCoversEveryJoinAndNestedSource(t *testing.T) {
 					delete(state.groupGrants, id+":team")
 					state.personalGrants[id+":reader"] = true
 				}
-				_, err := s.AskSQLInDomain(context.Background(), &domain.User{ID: "reader"}, "team", testDomainID, text)
+				_, err := s.AskSQLInDomain(context.Background(), &domain.User{ID: "reader"}, "team", testquery.DomainID, text)
 				if denied != "" {
 					requireDatasetGroupForbidden(t, err)
 					if state.reads["cache"] != 0 {
@@ -510,7 +517,7 @@ func TestDatasetAskToolRequiresExplicitDomainForMultipleDatasets(t *testing.T) {
 	if state.reads["cache"] != 0 {
 		t.Fatal("a missing domain must be refused before cache lookup")
 	}
-	input.DomainID = testDomainID
+	input.DomainID = testquery.DomainID
 	withDomain, err := json.Marshal(input)
 	if err != nil {
 		t.Fatal(err)
@@ -590,7 +597,7 @@ type datasetGroupConnector struct {
 	personalGrants map[string]bool
 	groupGrants    map[string]bool
 	domainGrants   map[string]bool
-	definitions    map[definitionScope]map[string]domain.DataDefinition
+	definitions    map[definitions.Scope]map[string]domain.DataDefinition
 	admission      map[string]map[string]bool
 	reads          map[string]int
 	permissions    map[string]bool
@@ -611,7 +618,7 @@ func newDatasetGroupService(t *testing.T) (*DatasetService, *datasetGroupConnect
 	}
 	for slug, id := range map[string]string{"orders": "orders-id", "personal_orders": "personal-orders-id"} {
 		state.items[slug] = &domain.Dataset{
-			ID: id, Slug: slug, Name: slug, DataSourceID: "warehouse-id", DomainID: testDomainID, Kind: domain.DatasetPhysical,
+			ID: id, Slug: slug, Name: slug, DataSourceID: "warehouse-id", DomainID: testquery.DomainID, Kind: domain.DatasetPhysical,
 			Table: slug, DefaultLocale: "en", Enabled: true, Restricted: true, Version: 1,
 			SourceEngine: "postgresql",
 			Columns:      []domain.DatasetColumn{{Name: "id", DataType: "number", Dimension: true, Filterable: true, Tags: []string{}}},
@@ -621,7 +628,8 @@ func newDatasetGroupService(t *testing.T) (*DatasetService, *datasetGroupConnect
 	db := sql.OpenDB(state)
 	t.Cleanup(func() { _ = db.Close() })
 	repo, authz, scopes := testData(db)
-	service := NewDatasets(repo, authz, scopes, nil)
+	sourceService := sources.NewSources(sources.NewRepo(db, audit.NewRepo(db)), authz, scopes, nil, nil)
+	service := NewDatasets(repo, authz, scopes, sourceService)
 	// This harness is about which datasets a group may read, not about who may join what: every
 	// dataset in it stands in for the same table.
 
@@ -768,7 +776,7 @@ func (c *datasetGroupConn) QueryContext(_ context.Context, query string, args []
 	case strings.Contains(query, "FROM dataset_measures WHERE dataset_id = $1"):
 		return &datasetGroupRows{count: 7}, nil
 	case strings.Contains(query, "FROM dataset_definitions d JOIN"):
-		if item, ok := state.definitions[definitionScope{kind: domain.PrincipalType(arg(0)), id: arg(1)}][arg(2)]; ok {
+		if item, ok := state.definitions[definitions.Scope{Kind: domain.PrincipalType(arg(0)), ID: arg(1)}][arg(2)]; ok {
 			if arg(3) == "" || arg(3) == item.Name {
 				return datasetGroupRow(item.Name, item.Kind, item.Description, item.Expression, item.Version), nil
 			}
@@ -943,12 +951,12 @@ func TestStructuredDatasetQuestionUsesTheAuthorizedSnapshotBeforeCache(t *testin
 		}
 		return domain.Question{Select: []domain.Select{{Key: "id", Expr: domain.Expr{Kind: domain.ExprColumn, Name: "id"}}}}, nil
 	}
-	result, err := s.QueryStructuredDataset(context.Background(), actor, "team", testDomainID, "orders", build)
+	result, err := s.QueryStructuredDataset(context.Background(), actor, "team", testquery.DomainID, "orders", build)
 	if err != nil || !result.Cached {
 		t.Fatalf("bound panel did not use the answer cache: %v, %v", result, err)
 	}
 	delete(state.groupGrants, "orders-id:team")
-	_, err = s.QueryStructuredDataset(context.Background(), actor, "team", testDomainID, "orders", build)
+	_, err = s.QueryStructuredDataset(context.Background(), actor, "team", testquery.DomainID, "orders", build)
 	requireDatasetGroupForbidden(t, err)
 	if buildCalls != 1 || state.reads["cache"] != 1 {
 		t.Fatalf("a revoked grant reached the builder or cache: %d, %v", buildCalls, state.reads)

@@ -33,7 +33,7 @@ type presetDropIn struct {
 
 func NewPresetListTool(p *presets.Service, c *Service) tooling.Tool {
 	return tooling.Define("preset_list", presetListPrompt, func(ctx context.Context, _ presetListIn) (any, error) {
-		rt, ok := runtimeFrom(ctx)
+		rt, ok := tooling.RuntimeFrom(ctx)
 		if !ok {
 			return nil, errors.New("presets work inside a run")
 		}
@@ -71,7 +71,7 @@ func NewPresetListTool(p *presets.Service, c *Service) tooling.Tool {
 
 func NewPresetInstallTool(c *Service) tooling.Tool {
 	return tooling.Define("preset_install", presetInstallPrompt, func(ctx context.Context, in presetInstallIn) (any, error) {
-		rt, ok := runtimeFrom(ctx)
+		rt, ok := tooling.RuntimeFrom(ctx)
 		if !ok {
 			return nil, errors.New("presets work inside a run")
 		}
@@ -85,7 +85,7 @@ func NewPresetInstallTool(c *Service) tooling.Tool {
 
 func NewPresetDropTool(c *Service) tooling.Tool {
 	return tooling.Define("preset_drop", presetDropPrompt, func(ctx context.Context, in presetDropIn) (any, error) {
-		rt, ok := runtimeFrom(ctx)
+		rt, ok := tooling.RuntimeFrom(ctx)
 		if !ok {
 			return nil, errors.New("presets work inside a run")
 		}

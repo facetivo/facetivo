@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/facetivo/facetivo/server/internal/business/conversations/store"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/provider"
 )
@@ -109,7 +111,7 @@ func charsPerToken(tokens, chars int) float64 {
 // nothing here adds them: charging the window for a second copy of them would compact early for no
 // reason. The delta is a few messages by construction — one step's worth — so the ratio it is
 // converted with is the conversation's own, measured a moment ago.
-func estimateTokens(history []domain.Message, calibration Calibration, ratio float64) int {
+func estimateTokens(history []domain.Message, calibration store.Calibration, ratio float64) int {
 	if calibration.Tokens <= 0 {
 		// Nothing measured yet: the first request of a conversation. There is no base to add to,
 		// so the whole of what would be sent is estimated — and a conversation one step old is

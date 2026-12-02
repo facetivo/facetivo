@@ -40,7 +40,7 @@ import type {
 import AgentGlyph, { AGENT_ICONS } from './AgentGlyph'
 import { AgentDataScopeDialog } from './AgentDataScopeDialog'
 import ShareAgentDialog from './ShareAgentDialog'
-import ToolGlyph from '../ToolGlyph'
+import ToolGlyph from '../../pages/chat/thread/ToolGlyph'
 import '../../pages/configuration.css'
 
 const MAX_STARTERS = 4

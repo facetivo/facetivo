@@ -1,13 +1,14 @@
 package conversations
 
 import (
-	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/facetivo/facetivo/server/internal/business/conversations/harness"
+
 	"github.com/facetivo/facetivo/server/internal/business/memories"
 	"github.com/facetivo/facetivo/server/internal/business/notes"
+	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 
 	"github.com/facetivo/facetivo/server/internal/business/data"
 	"github.com/facetivo/facetivo/server/internal/business/documents"
@@ -15,15 +16,15 @@ import (
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
-func testRegistry(t *testing.T) *ToolRegistry {
+func testRegistry(t *testing.T) *tooling.ToolRegistry {
 	t.Helper()
-	return NewToolRegistry(HarnessTools(),
+	return tooling.NewToolRegistry(harness.HarnessTools(),
 		memories.MemoryTools(nil),
 		notes.NoteTools(nil),
 		data.DatasetTools(nil),
 		documents.DocumentTools(documents.New(nil, nil, nil)),
 		PresetTools(nil, nil),
-		ContextTools(),
+		harness.ContextTools(),
 	)
 }
 
@@ -61,7 +62,7 @@ func TestTwoProvidersCannotOfferTheSameTool(t *testing.T) {
 			t.Fatal("a duplicate tool name was accepted")
 		}
 	}()
-	NewToolRegistry(nil, memories.MemoryTools(nil), memories.MemoryTools(nil))
+	tooling.NewToolRegistry(nil, memories.MemoryTools(nil), memories.MemoryTools(nil))
 }
 
 // The prompt is a constant: every tool the registry has appears in it, and nothing in it says
@@ -69,7 +70,7 @@ func TestTwoProvidersCannotOfferTheSameTool(t *testing.T) {
 // rewritten every time the answer changed.
 func TestThePromptListsEveryToolAndNoState(t *testing.T) {
 	registry := testRegistry(t)
-	prompt := Prompt("", registry.Catalogue(), registry.Instructions(), true)
+	prompt := harness.Prompt("", registry.Catalogue(), registry.Instructions(), true)
 
 	for _, entry := range registry.Catalogue() {
 		if !strings.Contains(prompt, "- "+entry.Name+" — ") {
@@ -81,7 +82,7 @@ func TestThePromptListsEveryToolAndNoState(t *testing.T) {
 			t.Fatalf("the prompt carries disclosure state (%q) and will be rewritten with it", said)
 		}
 	}
-	if Prompt("", registry.Catalogue(), registry.Instructions(), true) != prompt {
+	if harness.Prompt("", registry.Catalogue(), registry.Instructions(), true) != prompt {
 		t.Fatal("two assemblies of the same prompt differ")
 	}
 }
@@ -89,8 +90,8 @@ func TestThePromptListsEveryToolAndNoState(t *testing.T) {
 // A registry with no providers must produce a prompt with no domain sections at all: the harness
 // knows about tools and asking, and nothing about what any domain is for.
 func TestTheHarnessNamesNoDomains(t *testing.T) {
-	registry := NewToolRegistry(HarnessTools())
-	prompt := Prompt("", registry.Catalogue(), registry.Instructions(), true)
+	registry := tooling.NewToolRegistry(harness.HarnessTools())
+	prompt := harness.Prompt("", registry.Catalogue(), registry.Instructions(), true)
 	for _, word := range []string{"## Memory", "## Notes", "## Data", "## Datasets"} {
 		if strings.Contains(prompt, word) {
 			t.Fatalf("the harness wrote a section of its own about %q", word)
@@ -101,7 +102,7 @@ func TestTheHarnessNamesNoDomains(t *testing.T) {
 // A tool disclosed later is appended to the request's tools rather than inserted: the array is a
 // cache prefix, and a refresh of an old tool must not move it.
 func TestToolsAreOrderedByFirstDisclosure(t *testing.T) {
-	registry := NewToolRegistry(HarnessTools(), memories.MemoryTools(nil))
+	registry := tooling.NewToolRegistry(harness.HarnessTools(), memories.MemoryTools(nil))
 
 	// The harness's two have never been disclosed, and are older than any turn.
 	if got := names(registry.Specs(map[string]domain.ToolDisclosure{
@@ -247,35 +248,3 @@ func TestTheToolListingIsInSourceOrder(t *testing.T) {
 // The clock is a tool, not a line in the prompt. What it answers has to carry the zone and the
 // same instant in UTC, because "now" without either is a number that only means something to the
 // server that wrote it.
-func TestTheContextToolReportsTheClockAndTheInterfaceLanguage(t *testing.T) {
-	value, err := NewContextTool().Invoke(
-		withRuntime(context.Background(), ToolRuntime{Locale: "zh-cn"}),
-		json.RawMessage(`{}`))
-	if err != nil {
-		t.Fatalf("context tool: %v", err)
-	}
-	out, ok := value.(contextOut)
-	if !ok {
-		t.Fatalf("context tool returned %T", value)
-	}
-	for name, got := range map[string]string{
-		"now": out.Now, "date": out.Date, "weekday": out.Weekday,
-		"timeZone": out.TimeZone, "utcOffset": out.UTCOffset, "utc": out.UTC,
-	} {
-		if got == "" {
-			t.Errorf("context tool left %s empty", name)
-		}
-	}
-	if out.TimeZone == "Local" {
-		t.Error("the context tool reported the unnamed location instead of a zone or offset")
-	}
-	if out.InterfaceLanguage != "zh-cn" {
-		t.Errorf("interface language = %q, want the request's tag", out.InterfaceLanguage)
-	}
-
-	provider := ContextTools()
-	if provider.Name() != "context" || len(provider.Tools()) != 1 ||
-		provider.Tools()[0].Name() != "context" {
-		t.Fatalf("the builtin source offered %s%v", provider.Name(), provider.Tools())
-	}
-}

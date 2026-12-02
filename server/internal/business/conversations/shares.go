@@ -42,48 +42,6 @@ func shareTerm(days int) (time.Duration, bool) {
 	return 0, false
 }
 
-// ShareItem is one published message: what it said, and — when the sharer said so — the calls behind
-// it, already flattened into what a reader needs.
-type ShareItem struct {
-	Position int          `json:"position"`
-	Role     string       `json:"role"`
-	Content  string       `json:"content"`
-	Tools    []SharedTool `json:"tools,omitempty"`
-}
-
-// SharedTool is a call as a reader sees it: no result message id, no version, no bookkeeping.
-type SharedTool struct {
-	Name      string `json:"name"`
-	Arguments string `json:"arguments,omitempty"`
-	Result    string `json:"result,omitempty"`
-	Status    string `json:"status"`
-	ErrorCode string `json:"errorCode,omitempty"`
-}
-
-// Share is what a link resolves to.
-type Share struct {
-	Token     string      `json:"token"`
-	Title     string      `json:"title"`
-	CreatedAt time.Time   `json:"createdAt"`
-	Items     []ShareItem `json:"items"`
-	// CreatedBy and RevokedAt are the author's business rather than a reader's: the reader endpoint
-	// reads them to answer "is this still shared", and never sends them back out.
-	CreatedBy string     `json:"-"`
-	RevokedAt *time.Time `json:"-"`
-	// ExpiresAt is the other way a link stops working, and it is worth saying out loud on the page.
-	ExpiresAt time.Time `json:"expiresAt"`
-}
-
-// ShareSummary is one link as its author sees it in a list.
-type ShareSummary struct {
-	Token        string    `json:"token"`
-	Title        string    `json:"title"`
-	Items        int       `json:"items"`
-	IncludeTools bool      `json:"includeTools"`
-	CreatedAt    time.Time `json:"createdAt"`
-	ExpiresAt    time.Time `json:"expiresAt"`
-}
-
 type CreateShareInput struct {
 	MessageIDs   []string `json:"messageIds"`
 	IncludeTools bool     `json:"includeTools"`
@@ -100,7 +58,7 @@ type CreateShareInput struct {
 // Share publishes the messages this person chose. Only the conversation's author may share it, and
 // only messages that are actually in it: a share is a selection of what exists, not a new message.
 func (s *Service) Share(ctx context.Context, actor *domain.User, conversationID string,
-	in CreateShareInput) (*Share, error) {
+	in CreateShareInput) (*domain.Share, error) {
 	conversation, err := s.Get(ctx, actor, conversationID)
 	if err != nil {
 		return nil, err
@@ -120,7 +78,7 @@ func (s *Service) Share(ctx context.Context, actor *domain.User, conversationID 
 	}
 	if len(ids) > shareMessageLimit {
 		return nil, httpx.ValidationError(map[string]string{
-			"messageIds": fmt.Sprintf("Share at most %d messages at a time.", shareMessageLimit),
+			"messageIds": fmt.Sprintf("domain.Share at most %d messages at a time.", shareMessageLimit),
 		})
 	}
 	term, ok := shareTerm(in.ExpiresInDays)
@@ -165,7 +123,7 @@ func (s *Service) Share(ctx context.Context, actor *domain.User, conversationID 
 	}
 	httpx.Logger(ctx).Info("conversation shared", "actor_id", actor.ID,
 		"conversation_id", conversationID, "items", len(items), "tools", in.IncludeTools)
-	return &Share{Token: token, Title: title, CreatedAt: time.Now().UTC(),
+	return &domain.Share{Token: token, Title: title, CreatedAt: time.Now().UTC(),
 		ExpiresAt: expiresAt, Items: items}, nil
 }
 
@@ -177,9 +135,9 @@ func (s *Service) Share(ctx context.Context, actor *domain.User, conversationID 
 // the data that was queried — it travels only when the sharer said the SQL goes with the answer,
 // because otherwise a page that looks like a chat is quietly publishing a table.
 func (s *Service) publishItems(ctx context.Context, conversationID string,
-	messages []domain.Message, includeTools bool) ([]ShareItem, error) {
+	messages []domain.Message, includeTools bool) ([]domain.ShareItem, error) {
 	sortMessagesBySeq(messages)
-	items := make([]ShareItem, 0, len(messages))
+	items := make([]domain.ShareItem, 0, len(messages))
 	for _, message := range messages {
 		if message.Role == domain.RoleReasoning || message.Role == domain.RoleToolCall {
 			continue
@@ -188,14 +146,14 @@ func (s *Service) publishItems(ctx context.Context, conversationID string,
 			continue
 		}
 		position := len(items)
-		item := ShareItem{Position: position, Role: string(message.Role), Content: message.Content}
+		item := domain.ShareItem{Position: position, Role: string(message.Role), Content: message.Content}
 		if includeTools && message.Role == domain.RoleToolResult && message.ToolCallID != "" {
 			calls, err := s.repo.ToolCallsByIDs(ctx, conversationID, []string{message.ToolCallID})
 			if err != nil {
 				return nil, err
 			}
 			for _, call := range calls {
-				item.Tools = append(item.Tools, SharedTool{
+				item.Tools = append(item.Tools, domain.SharedTool{
 					Name: call.Name, Arguments: call.Arguments, Result: call.Result,
 					Status: string(call.Status), ErrorCode: call.ErrorCode,
 				})
@@ -210,7 +168,7 @@ func (s *Service) publishItems(ctx context.Context, conversationID string,
 // rewrites the references to the copies. A reader of a share has no right to the conversation's
 // objects, and giving them one would mean the link outlived its own expiry: the bytes go with it.
 func (s *Service) forkImages(ctx context.Context, actor *domain.User, token string,
-	items []ShareItem) ([]ShareItem, error) {
+	items []domain.ShareItem) ([]domain.ShareItem, error) {
 	if s.objects == nil {
 		return items, nil
 	}
@@ -259,7 +217,7 @@ func ShareObjectPrefix(token string) string { return "share/" + token + "/" }
 
 // Shared is what a link resolves to, and it needs no account: the token is the whole authorization,
 // which is why it is long, random, and revocable.
-func (s *Service) Shared(ctx context.Context, token string) (*Share, error) {
+func (s *Service) Shared(ctx context.Context, token string) (*domain.Share, error) {
 	share, err := s.repo.ShareByToken(ctx, token)
 	if errors.Is(err, platformdb.ErrNotFound) {
 		return nil, httpx.ErrNotFound
@@ -302,7 +260,7 @@ func (s *Service) SharedObject(ctx context.Context, token, objectID string) (*do
 }
 
 // Shares is the links this conversation has, newest first, for the page that manages them.
-func (s *Service) Shares(ctx context.Context, actor *domain.User, conversationID string) ([]ShareSummary, error) {
+func (s *Service) Shares(ctx context.Context, actor *domain.User, conversationID string) ([]domain.ShareSummary, error) {
 	if _, err := s.Get(ctx, actor, conversationID); err != nil {
 		return nil, err
 	}

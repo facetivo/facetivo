@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/facetivo/facetivo/server/internal/business/conversations/store"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
@@ -44,11 +46,11 @@ type ConversationSnapshot struct {
 
 func turnError(err error) error {
 	switch {
-	case errors.Is(err, platformdb.ErrConflict), errors.Is(err, ErrLeaseLost):
+	case errors.Is(err, platformdb.ErrConflict), errors.Is(err, platformdb.ErrLeaseLost):
 		return httpx.NewError(http.StatusConflict, "turn_conflict", "The turn or interaction conflicts with current state.")
 	case errors.Is(err, platformdb.ErrNotFound):
 		return httpx.ErrNotFound
-	case errors.Is(err, ErrResync):
+	case errors.Is(err, store.ErrResync):
 		return httpx.NewError(http.StatusConflict, "resync_required", "Reload the conversation snapshot and reconnect using its cursor.")
 	default:
 		return httpx.PublicError(err)
@@ -142,7 +144,7 @@ func (s *Service) sees(ctx context.Context, conversation *domain.Conversation) b
 
 func (s *Service) Snapshot(ctx context.Context, actor *domain.User, cid string) (*ConversationSnapshot, error) {
 	var snapshot ConversationSnapshot
-	err := s.repo.ReadSnapshot(ctx, func(read *Repo) error {
+	err := s.repo.ReadSnapshot(ctx, func(read *store.Repo) error {
 		// Only the conversation's own rows have to come from this one transaction: the assembly is a
 		// column on the conversation, so it is read here, while the preset texts it names are the
 		// library's and are read from the service as usual.
@@ -220,7 +222,7 @@ func (s *Service) CancelTurn(ctx context.Context, actor *domain.User, id string)
 	t, err = s.repo.CancelTurn(ctx, t)
 	return t, turnError(err)
 }
-func (s *Service) RespondInteraction(ctx context.Context, actor *domain.User, id string, in RespondInput) (*domain.Turn, error) {
+func (s *Service) RespondInteraction(ctx context.Context, actor *domain.User, id string, in store.RespondInput) (*domain.Turn, error) {
 	call, err := s.repo.GetToolCall(ctx, id)
 	if err != nil {
 		return nil, turnError(err)
@@ -291,7 +293,7 @@ func (s *Service) RunExecutor(ctx context.Context) {
 	}
 }
 func (s *Service) executeTurn(parent context.Context, turn *domain.Turn) {
-	ctx, cancel := context.WithCancel(WithTurnLease(parent, turn))
+	ctx, cancel := context.WithCancel(store.WithTurnLease(parent, turn))
 	defer cancel()
 	done := make(chan struct{})
 	heartbeatDone := make(chan struct{})

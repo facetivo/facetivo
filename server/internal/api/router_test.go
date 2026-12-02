@@ -5,6 +5,15 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/facetivo/facetivo/server/internal/business/data/sources"
+
+	"github.com/facetivo/facetivo/server/internal/business/data/sqlruns"
+
+	"github.com/facetivo/facetivo/server/internal/business/conversations/transport"
+
+	"github.com/facetivo/facetivo/server/internal/business/analytics"
+	"github.com/facetivo/facetivo/server/internal/business/audit"
+
 	"github.com/facetivo/facetivo/server/internal/business/accounts"
 	"github.com/facetivo/facetivo/server/internal/business/agents"
 	"github.com/facetivo/facetivo/server/internal/business/connectors"
@@ -33,11 +42,15 @@ func newRouteTestAPI(mode string) *API {
 		roles:            &accounts.RoleService{},
 		providers:        &providers.Handler{},
 		dataHandler:      &data.Handler{},
+		sources:          &sources.Handler{},
+		sqlRuns:          &sqlruns.Handler{},
+		audit:            &audit.Handler{},
+		analytics:        &analytics.Handler{},
 		dashboards:       &dashboards.Handler{},
 		agents:           &agents.Handler{},
 		documents:        &documents.Handler{},
 		conversations:    &conversations.Service{},
-		conversationHTTP: conversations.NewHandler(&conversations.Service{}),
+		conversationHTTP: transport.NewHandler(&conversations.Service{}),
 		connectors:       &connectors.ConnectorService{},
 		presets:          &presets.Service{},
 		titles:           &titles.Handler{},

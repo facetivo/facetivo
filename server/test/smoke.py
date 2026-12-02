@@ -322,12 +322,18 @@ check("rename group", status, 200)
 check("remove member", call("DELETE", f"/groups/{gid}/members/{uid}", None, token)[0], 204)
 check("remove missing member", call("DELETE", f"/groups/{gid}/members/{uid}", None, token)[0], 404)
 
-# A plain member cannot manage groups.
+# A member may create their own group. Existing groups keep their own permissions.
 status, peer = call("POST", "/users", {"name": "Plain Member", "username": "plain" + stamp, **way_in(subject("plain")), "role": "member"}, token)
 peer_id = peer["user"]["id"] if peer else ""
 peer_token = enter("plain" + stamp, subject("plain"))
-check("member cannot create group", call("POST", "/groups", {"name": "Nope " + stamp}, peer_token)[0], 403)
-check("member cannot read group members", call("GET", f"/groups/{gid}/members", None, peer_token)[0], 200)
+status, owned_group = call("POST", "/groups", {"name": "Member group " + stamp}, peer_token)
+check("member can create a group", status, 201)
+if status == 201:
+    owned_id = owned_group["group"]["id"]
+    check("member can delete their group", call("DELETE", f"/groups/{owned_id}?version=1", None, peer_token)[0], 204)
+check("member cannot rename another group",
+      call("PATCH", f"/groups/{gid}", {"name": "Other group " + stamp, "expectedVersion": 2}, peer_token)[0], 403)
+check("member can read group members", call("GET", f"/groups/{gid}/members", None, peer_token)[0], 200)
 
 if MODE != "external":
     # Somebody else's secret can be replaced by whoever may edit them.
@@ -342,8 +348,7 @@ if MODE != "external":
           call("GET", "/memories", None, handed_back)[0], 403)
     peer_token = enter("plain" + stamp, subject("plain"), "reset-by-admin")
 
-# Memory is a person's own list: reading it needs nothing but a session, writing it needs a
-# capability, and the match is a substring rather than anything cleverer.
+# Memory reads and writes are scoped to the signed-in account.
 status, made = call("POST", "/memories", {"content": "Smoke: the warehouse is StarRocks " + stamp}, token)
 memory_id = made["memory"]["id"] if made else ""
 check("create memory", status, 201)
@@ -353,7 +358,13 @@ check("search memories by text", len(found["items"]) if found else -1, 1)
 check("search is case-insensitive", len(call("GET", "/memories?query=starrocks%20" + stamp, None, token)[1]["items"]), 1)
 check("search misses other text", len(call("GET", "/memories?query=nothing-here", None, token)[1]["items"]), 0)
 check("update memory", call("PATCH", f"/memories/{memory_id}", {"content": "Smoke: edited " + stamp}, token)[0], 200)
-check("member cannot write memory", call("POST", "/memories", {"content": "nope"}, peer_token)[0], 403)
+status, peer_memory = call("POST", "/memories", {"content": "Member memory " + stamp}, peer_token)
+check("member can write their own memory", status, 201)
+check("member cannot edit another person's memory",
+      call("PATCH", f"/memories/{memory_id}", {"content": "Other account"}, peer_token)[0], 404)
+if status == 201:
+    peer_memory_id = peer_memory["memory"]["id"]
+    check("delete member memory", call("DELETE", f"/memories/{peer_memory_id}", None, peer_token)[0], 204)
 check("delete memory", call("DELETE", f"/memories/{memory_id}", None, token)[0], 204)
 check("deleted memory gone", call("GET", f"/memories?query={stamp}", None, token)[1]["items"], [])
 

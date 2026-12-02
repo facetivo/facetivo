@@ -11,6 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/facetivo/facetivo/server/internal/business/conversations/harness"
+
+	"github.com/facetivo/facetivo/server/internal/business/conversations/store"
+
 	"github.com/facetivo/facetivo/server/internal/business/accounts"
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
@@ -28,7 +32,7 @@ func TestTurnPostgresMixedDeltaAndContextProjection(t *testing.T) {
 	if err != nil || turn == nil {
 		t.Fatal(err)
 	}
-	writer := WithTurnLease(ctx, turn)
+	writer := store.WithTurnLease(ctx, turn)
 	client := stepClient{run: func(emit func(provider.Delta) error) (provider.StreamResult, error) {
 		if err := emit(provider.Delta{Reasoning: "reason", Text: "answer"}); err != nil {
 			return provider.StreamResult{}, err
@@ -141,7 +145,7 @@ func TestTurnPostgresExecutorCancelToolDoesNotRetry(t *testing.T) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	})
-	s.tools = NewToolRegistry(append(HarnessTools(), tool))
+	s.tools = tooling.NewToolRegistry(append(harness.HarnessTools(), tool))
 	ctx := context.Background()
 	if _, err := s.SubmitTurn(ctx, user, c.ID, SubmitTurnInput{ClientMessageID: "tool-cancel", Content: "test"}, ""); err != nil {
 		t.Fatal(err)
@@ -192,7 +196,7 @@ func TestTurnPostgresExecutorIdentityReload(t *testing.T) {
 	}
 	user.Status = domain.StatusActive
 	user.RoleRank = 999
-	if err := s.executeSteps(WithTurnLease(ctx, turn), turn); !errors.Is(err, httpx.ErrForbidden) {
+	if err := s.executeSteps(store.WithTurnLease(ctx, turn), turn); !errors.Is(err, httpx.ErrForbidden) {
 		t.Fatalf("executor trusted a modified in-memory identity: %v", err)
 	}
 	loaded, err := accountsRepo.GetByID(ctx, user.ID)

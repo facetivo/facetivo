@@ -3,6 +3,8 @@ package conversations
 import (
 	"context"
 
+	"github.com/facetivo/facetivo/server/internal/business/conversations/harness"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
@@ -52,7 +54,7 @@ func (s *Service) ContextUsage(ctx context.Context, actor *domain.User,
 	if err != nil {
 		return usage, err
 	}
-	systemChars := len([]rune(Prompt(s.withInstalled(ctx, conversation), tools.Catalogue(),
+	systemChars := len([]rune(harness.Prompt(s.withInstalled(ctx, conversation), tools.Catalogue(),
 		tools.Instructions(), conversation.Asks)))
 	toolsChars := 0
 	for _, spec := range tools.Specs(resident) {

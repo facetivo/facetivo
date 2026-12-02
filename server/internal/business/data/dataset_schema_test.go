@@ -13,6 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/facetivo/facetivo/server/internal/business/data/schema"
+
+	"github.com/facetivo/facetivo/server/internal/business/audit"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 )
@@ -47,8 +51,8 @@ func TestDatasetColumnSchemaWritesInDatasetVersionTransaction(t *testing.T) {
 			state := &datasetSchemaWriteConnector{fixture: datasetSnapshotFixture("dataset-1", 1)}
 			db := sql.OpenDB(state)
 			t.Cleanup(func() { _ = db.Close() })
-			repo := NewRepo(db)
-			columns, err := normalizeDatasetColumns([]domain.DatasetColumn{datasetNestedFixture()})
+			repo := NewRepo(db, audit.NewRepo(db))
+			columns, err := schema.Normalize([]domain.DatasetColumn{datasetNestedFixture()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -92,7 +96,7 @@ func TestDatasetColumnSchemaWriteJSONFailureRollsBackVersion(t *testing.T) {
 	column := datasetNestedFixture()
 	column.Fields[0].Format = json.RawMessage(`invalid-json`)
 	columns := []domain.DatasetColumn{column}
-	_, err := NewRepo(db).UpdateDataset(context.Background(), "dataset-1", DatasetWrite{Columns: &columns}, 1)
+	_, err := NewRepo(db, audit.NewRepo(db)).UpdateDataset(context.Background(), "dataset-1", DatasetWrite{Columns: &columns}, 1)
 	if err == nil || !strings.Contains(err.Error(), "encode dataset column") || state.commits != 0 || state.rollbacks != 1 || state.columnTx != 0 || state.fixture.Version != 1 {
 		t.Fatalf("JSON failure did not roll back the version: err=%v state=%+v", err, state)
 	}
@@ -141,11 +145,11 @@ func TestDatasetColumnSchemaPostgresMigrationRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacy, err := datasetColumnsIn(ctx, tx, id)
-	if err != nil || len(legacy) != 1 || legacy[0].DataType != "map<text,number>" || hasColumnSchema(legacy[0]) ||
+	if err != nil || len(legacy) != 1 || legacy[0].DataType != "map<text,number>" || schema.HasChildren(legacy[0]) ||
 		!legacy[0].Dimension || legacy[0].Filterable || legacy[0].Aggregatable {
 		t.Fatalf("legacy row migration failed: %+v, %v", legacy, err)
 	}
-	columns, err := normalizeDatasetColumns([]domain.DatasetColumn{datasetNestedFixture()})
+	columns, err := schema.Normalize([]domain.DatasetColumn{datasetNestedFixture()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +189,7 @@ func TestDatasetColumnSchemaPostgresMigrationRoundTrip(t *testing.T) {
 		t.Fatalf("jsonb round trip lost schema, changed content or expanded permissions: got=%s want=%s expression=%q", readSchema, wantSchema, profile.Expression)
 	}
 	opaqueID := platformdb.NewID()
-	opaque, err := normalizeDatasetColumns([]domain.DatasetColumn{
+	opaque, err := schema.Normalize([]domain.DatasetColumn{
 		{Name: "opaque_struct", DataType: "struct", NativeType: "STRUCT"},
 		{Name: "opaque_map", DataType: "map", NativeType: "MAP"},
 		{Name: "opaque_array", DataType: "array", NativeType: "ARRAY"},
@@ -201,13 +205,20 @@ func TestDatasetColumnSchemaPostgresMigrationRoundTrip(t *testing.T) {
 		t.Fatalf("unknown containers could not complete an SQL round trip: %+v, %v", readOpaque, err)
 	}
 	for _, column := range readOpaque {
-		if hasColumnSchema(column) || column.Temporal || column.Dimension || column.Filterable || column.Aggregatable || column.AllowMapKeys {
+		if schema.HasChildren(column) || column.Temporal || column.Dimension || column.Filterable || column.Aggregatable || column.AllowMapKeys {
 			t.Fatalf("unknown container schema was guessed or permissions were expanded: %+v", column)
 		}
 	}
+	// A null format means an omitted format, as it does on publication.
+	if _, err := tx.ExecContext(ctx, `UPDATE dataset_columns SET column_schema = $2::jsonb
+		WHERE dataset_id = $1 AND name = 'Profile'`, id, `{"fields":[{"name":"f","dataType":"text","format":null}]}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := datasetColumnsIn(ctx, tx, id); err != nil {
+		t.Fatalf("nested null format was refused: %v", err)
+	}
 	for _, schema := range []string{
 		`{"fields":42}`, `{"fields":[null]}`, `{"fields":[]}`,
-		`{"fields":[{"name":"f","dataType":"text","format":null}]}`,
 		`{"fields":[{"name":"f","dataType":"array","dimension":true}]}`,
 		`{"fields":[{"name":"f","dataType":"map","key":{"dataType":"text"}}]}`,
 		`{"fields":[{"name":"f","dataType":"text","expression":"secret"}]}`,
@@ -228,11 +239,11 @@ func TestDatasetColumnSchemaPostgresMigrationRoundTrip(t *testing.T) {
 		t.Fatal("explicit unknown array was granted permissions in the real database")
 	}
 	budgetID := platformdb.NewID()
-	large := domain.DatasetColumn{Name: "large", DataType: "struct", Fields: make([]domain.DatasetColumn, maxDatasetColumnNodes-1)}
+	large := domain.DatasetColumn{Name: "large", DataType: "struct", Fields: make([]domain.DatasetColumn, schema.MaxColumnNodes-1)}
 	for i := range large.Fields {
 		large.Fields[i] = domain.DatasetColumn{Name: fmt.Sprintf("f%d", i), DataType: "text"}
 	}
-	budgetColumns, err := normalizeDatasetColumns([]domain.DatasetColumn{large})
+	budgetColumns, err := schema.Normalize([]domain.DatasetColumn{large})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +253,7 @@ func TestDatasetColumnSchemaPostgresMigrationRoundTrip(t *testing.T) {
 	if _, err := datasetColumnsIn(ctx, tx, budgetID); err != nil {
 		t.Fatalf("valid 4096-node schema was rejected in the real SQL database: %v", err)
 	}
-	extra, err := normalizeDatasetColumns([]domain.DatasetColumn{{Name: "extra", DataType: "array", Element: &domain.DatasetColumn{DataType: "text"}}})
+	extra, err := schema.Normalize([]domain.DatasetColumn{{Name: "extra", DataType: "array", Element: &domain.DatasetColumn{DataType: "text"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,9 +360,24 @@ func (c *datasetSchemaWriteConn) QueryContext(_ context.Context, query string, a
 	}
 }
 
+type datasetSchemaWriteTx struct{ conn *datasetSchemaWriteConn }
+
+func (tx *datasetSchemaWriteTx) Commit() error {
+	tx.conn.state.commits++
+	tx.conn.state.fixture.ID = tx.conn.id
+	tx.conn.state.fixture.Version = tx.conn.version
+	tx.conn.tx = 0
+	return nil
+}
+func (tx *datasetSchemaWriteTx) Rollback() error {
+	tx.conn.state.rollbacks++
+	tx.conn.tx = 0
+	return nil
+}
+
 func TestANullFormatIsAnEmptyBag(t *testing.T) {
 	null := json.RawMessage("null")
-	columns, err := normalizeDatasetColumns([]domain.DatasetColumn{{
+	columns, err := schema.Normalize([]domain.DatasetColumn{{
 		Name: "profile", DataType: "struct", Format: null,
 		Fields: []domain.DatasetColumn{
 			{Name: "name", DataType: "text", Format: null},
@@ -371,19 +397,4 @@ func TestANullFormatIsAnEmptyBag(t *testing.T) {
 	if err != nil || strings.Contains(string(raw), `"format":null`) {
 		t.Fatalf("a saved schema still carries null: %s, %v", raw, err)
 	}
-}
-
-type datasetSchemaWriteTx struct{ conn *datasetSchemaWriteConn }
-
-func (tx *datasetSchemaWriteTx) Commit() error {
-	tx.conn.state.commits++
-	tx.conn.state.fixture.ID = tx.conn.id
-	tx.conn.state.fixture.Version = tx.conn.version
-	tx.conn.tx = 0
-	return nil
-}
-func (tx *datasetSchemaWriteTx) Rollback() error {
-	tx.conn.state.rollbacks++
-	tx.conn.tx = 0
-	return nil
 }

@@ -38,7 +38,7 @@ Use the `/api/workbench` prefix for the paths below. The original `/api` prefix 
 
 The turn-creation transaction writes only the Turn + user message, without reserving a visible empty answer; separate assistant/reasoning segments are opened when the background model produces output. A tool-only step may leave an empty assistant storage row, which the UI does not render as an answer.
 
-See the route registrations in `server/internal/api/workbench_routes.go` and the handlers in `server/internal/business/conversations`.
+See the route registrations in `server/internal/api/workbench_routes.go` and the handlers in `server/internal/business/conversations/transport`.
 
 ## 3. Snapshot as a consistent read baseline
 
@@ -54,7 +54,7 @@ Snapshot reads the conversation, messages, tools, latest turn, pending, context,
 
 Load the snapshot first, then subscribe to events using its cursor; new commits between the two HTTP requests remain replayable, with no message-loss window between snapshot and subscription.
 
-Implementation: `server/internal/service/turns.go:75`, `server/internal/store/turn_store.go:142`, `server/internal/store/turn_store.go:567`.
+Implementation: `server/internal/business/conversations/turns.go`, `server/internal/business/conversations/store/turns.go`.
 
 ## 4. SSE and replay
 
@@ -96,7 +96,7 @@ A cursor beyond the latest position or a gap in the replay sequence returns **40
 
 Before opening the stream, the server completes authentication, conversation ownership, cursor/initial replay, and Flusher checks; failures use the ordinary HTTP error envelope. DB/write errors after opening the stream end the connection rather than injecting a v1 `error` frame; execution failures are expressed through persistent `turn.upsert` events. The browser must check HTTP status/errors first, then verify `Content-Type` and the body, rather than treating 401/403 JSON as SSE.
 
-Implementation: `server/internal/api/turn_handlers.go:57`, `server/internal/store/turn_store.go:530`, `apps/workbench/src/stream.ts:6`.
+Implementation: `server/internal/business/conversations/transport/turns.go`, `server/internal/business/conversations/store/turns.go`, `apps/workbench/src/stream.ts:6`.
 
 ## 5. Persistence, execution, and fencing
 
@@ -113,7 +113,7 @@ Terminal `tools[]` and `tool.upsert.tool` contain only `resultMessageId`, withou
 
 Events are a replayable UI mutation log, **not full event sourcing**: entity tables remain authoritative, old history is not backfilled into events, and changes such as feedback do not all emit events; replay cannot restore model checkpoints or automatically redo tools. Single-copy result storage does not imply exactly-once external side effects.
 
-Implementation: `server/internal/db/migrations/20261031110000_conversation_turns.sql:21`, `server/internal/store/turn_store.go:236`, `server/internal/service/turns.go:171`, `server/internal/store/tool_store.go:83`.
+Implementation: `server/internal/platform/db/migrations/20261031110000_conversation_turns.sql:21`, `server/internal/business/conversations/store/turns.go`, `server/internal/business/conversations/turns.go`, `server/internal/business/conversations/store/tools.go`.
 
 ## 6. Control commands and idempotency
 
@@ -133,7 +133,7 @@ Already emitted content is retained, with unfinished segments marked `partial/us
 
 An identical `requestId` + complete body (including expectedVersion/action/content) for the same interaction replays **the originally saved response turn**; a different body, another requestId, an old version, or a cancelled/already handled interaction returns 409. Retrying the original request must not change the choice, body, or key; interactions are not answered through ordinary new user messages or assistant-ui `addResult`.
 
-Implementation: `server/internal/store/turn_store.go:184`, `server/internal/store/turn_store.go:354`, `server/internal/store/turn_store.go:441`.
+Implementation: `server/internal/business/conversations/store/turns.go`, `server/internal/business/conversations/store/turns.go`.
 
 ## 7. assistant-ui projection and local state
 
@@ -154,7 +154,7 @@ Workbench pins `@assistant-ui/react` to **0.15.32**, using `useExternalStoreRunt
 - `SelectionToolbarPrimitive.Quote` and the answer menu can quote text into `ComposerPrimitive.Quote/QuoteText/QuoteDismiss`. Submission converts the quote into Markdown blockquote text in the existing `content` field, so it reaches the model and persists without a new endpoint or a claimed server-side reply relation. Quote state is local to the current composer. These controls are unavailable during active execution.
 - `replacesThrough` is projected separately as a summary boundary, without fabricating a user turn. `documentId/artifact.ref` in tool results can open existing artifact panels, with workspace verification; this does not imply support for an attachment protocol or incremental artifact events.
 
-Implementation: `apps/workbench/package.json:14`, `apps/workbench/src/pages/chat/ChatPage.tsx:315`, `apps/workbench/src/pages/chat/conversationStore.ts:102`, `apps/workbench/src/pages/chat/conversationProjection.ts:84`, `apps/workbench/src/pages/chat/ConversationThread.tsx:62`.
+Implementation: `apps/workbench/package.json:14`, `apps/workbench/src/pages/chat/ChatPage.tsx:315`, `apps/workbench/src/pages/chat/state/conversationStore.ts:102`, `apps/workbench/src/pages/chat/state/conversationProjection.ts:84`, `apps/workbench/src/pages/chat/thread/ConversationThread.tsx:62`.
 
 ## 8. Error boundaries
 
@@ -174,7 +174,7 @@ Failures before opening the stream and command failures uniformly return `{"erro
 
 Execution errors are stored in Turn `errorCode/errorMessage` and returned through `turn.upsert`; there is no v1 `retryable` field or one terminal error frame per request. Common codes: `upstream_unavailable`, `upstream_auth`, `upstream_rate_limited`, `upstream_rejected`, `upstream_stalled`, `tool_budget`; cancellation uses `user_cancelled`, and lease/process interruption uses `lease_expired/process_stopped`. Ordinary tool failures record tool failed + result, and the model may continue, **without necessarily failing the turn**. No retry strategy may unilaterally re-execute a terminal turn.
 
-Implementation: `server/internal/httpx/respond.go:45`, `server/internal/api/middleware.go:31`, `server/internal/service/turns.go:37`, `server/internal/service/conversations.go:413`.
+Implementation: `server/internal/platform/httpx/respond.go:45`, `server/internal/api/middleware.go:31`, `server/internal/business/conversations/turns.go`, `server/internal/business/conversations/conversations.go`.
 
 ## 9. Upgrade and capability boundaries
 
@@ -186,9 +186,9 @@ Conversation group sharing, attachments/branches, multiple candidates, model che
 
 ## 10. Verification entry points
 
-- `apps/workbench/src/pages/chat/conversation.test.ts:27`: prefixes/full replacement, duplicate and gapped cursors, out-of-order ACKs, stable IDs, tool/summary/feedback projection, bounded reconnection, and actual API request shapes. The test source is retained, with no standalone npm execution entry point.
-- `apps/workbench/src/pages/chat/conversation.ssr.test.ts`: real assistant-ui Provider, message primitives, all six tool states, waiting state, and editable drafts. The test source is retained, with no standalone npm execution entry point; this is not browser visual/scroll acceptance testing.
-- `server/internal/api/turn_handlers_test.go:8`: query/header cursor precedence and format.
-- `server/internal/store/turn_store_integration_test.go:75`, `server/internal/store/turn_hardening_integration_test.go:15`: concurrent idempotency, active mutual exclusion, CAS, lease fencing, consistent snapshots of prefixes, no re-execution after expiry, and authoritative tool results.
-- `server/internal/service/turns_integration_test.go:86`, `server/internal/service/turn_hardening_integration_test.go:21`: reasoning/signature privacy, mixed delta/context, first-token/tool cancellation, and execution decoupled from submission requests.
-- `server/internal/db/turn_migration_integration_test.go:13`: legacy database upgrades, prefix retention and interruption of in-flight tools. PostgreSQL cases require explicit configuration of an isolated `TURN_TEST_DATABASE_URL` and skip when it is not configured; a successful ordinary `go test` must not be treated as migration or real HTTP end-to-end verification.
+- `apps/workbench/src/pages/chat/state/conversation.test.ts:27`: prefixes/full replacement, duplicate and gapped cursors, out-of-order ACKs, stable IDs, tool/summary/feedback projection, bounded reconnection, and actual API request shapes.
+- `apps/workbench/src/pages/chat/thread/conversation.ssr.test.ts`: real assistant-ui Provider, message primitives, all six tool states, waiting state, and editable drafts.
+- `server/internal/business/conversations/transport/turns_test.go`: query/header cursor precedence and format.
+- `server/internal/business/conversations/store/turns_test.go`, `server/internal/business/conversations/store/turn_fence_test.go`: concurrent idempotency, active mutual exclusion, CAS, lease fencing, consistent snapshots of prefixes, no re-execution after expiry, and authoritative tool results.
+- `server/internal/business/conversations/turns_integration_test.go`, `server/internal/business/conversations/turn_hardening_integration_test.go`: reasoning/signature privacy, mixed delta/context, first-token/tool cancellation, and execution decoupled from submission requests.
+- `server/internal/platform/db/turn_migration_integration_test.go:13`: legacy database upgrades, prefix retention and interruption of in-flight tools. PostgreSQL cases require explicit configuration of an isolated `TURN_TEST_DATABASE_URL` and skip when it is not configured; a successful ordinary `go test` must not be treated as migration or real HTTP end-to-end verification.

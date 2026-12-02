@@ -240,3 +240,11 @@ func (c DatasetColumn) TimeZone() string {
 	zone, _ := bag["tz"].(string)
 	return strings.TrimSpace(zone)
 }
+
+// BindingIdentity identifies the same dataset across query declarations and cached answers.
+func (item *Dataset) BindingIdentity() string {
+	if item.ID != "" {
+		return item.ID
+	}
+	return "slug:" + item.Slug
+}

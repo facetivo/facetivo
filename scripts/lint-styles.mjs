@@ -8,8 +8,8 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 
 // Allow only dynamic properties set by source code, not prefix exemptions such as --wb-*.
 export const dynamicProperties = new Map([
-  ['--pic-hue', 'apps/workbench/src/components/InlineMessage.tsx'],
-  ['--wb-span', 'apps/workbench/src/chart-spec/ChartCard.tsx'],
+  ['--pic-hue', 'apps/workbench/src/pages/chat/thread/InlineMessage.tsx'],
+  ['--wb-span', 'apps/workbench/src/chart-spec/render/ChartCard.tsx'],
 ])
 
 const inlineOverrides = new Map([

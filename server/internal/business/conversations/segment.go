@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/facetivo/facetivo/server/internal/business/conversations/store"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 )
@@ -17,7 +19,7 @@ import (
 // Text is batched into chunks so a token does not cost an INSERT, and the row is compacted from
 // its chunks once the next role starts or the step ends.
 type segments struct {
-	repo     *Repo
+	repo     *store.Repo
 	cid      string
 	writeCtx func() (context.Context, context.CancelFunc)
 
@@ -31,7 +33,7 @@ type segments struct {
 	reasoningAt   time.Time
 }
 
-func newSegments(st *Repo, cid string, writeCtx func() (context.Context, context.CancelFunc)) *segments {
+func newSegments(st *store.Repo, cid string, writeCtx func() (context.Context, context.CancelFunc)) *segments {
 	return &segments{repo: st, cid: cid, writeCtx: writeCtx,
 		lastFlush: time.Now(), reasoningAt: time.Now()}
 }
@@ -74,7 +76,7 @@ func (s *segments) close() error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.repo.CompactMessage(ctx, s.current.ID, Compact{
+	if _, err := s.repo.CompactMessage(ctx, s.current.ID, store.Compact{
 		Content: text,
 		Status:  domain.MessageComplete,
 	}, s.current.Version); err != nil && !errors.Is(err, platformdb.ErrConflict) {

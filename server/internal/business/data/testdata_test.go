@@ -3,6 +3,8 @@ package data
 import (
 	"testing"
 
+	"github.com/facetivo/facetivo/server/internal/business/audit"
+
 	"database/sql"
 
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
@@ -17,7 +19,7 @@ import (
 func testData(db *sql.DB) (*Repo, authorization.Overrides, groupScope) {
 	accountsRepo := accounts.NewRepo(db)
 	users := accounts.NewUserService(accountsRepo, "", true)
-	return NewRepo(db), accountsRepo, groups.New(groups.NewRepo(db), users, accountsRepo)
+	return NewRepo(db, audit.NewRepo(db)), accountsRepo, groups.New(groups.NewRepo(db), users, accountsRepo)
 }
 
 // testRegistry is the catalogue these tools are offered through: the same one a run holds, built

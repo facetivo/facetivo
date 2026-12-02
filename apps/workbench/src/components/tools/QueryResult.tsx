@@ -3,7 +3,7 @@ import { useI18n } from '@console/i18n'
 import { DownloadIcon } from '@console/components/icons'
 import { Modal } from '@console/components/ui'
 import { downloadCsv, queryCellText } from './csv'
-import Markdown from '../Markdown'
+import Markdown from '../content/Markdown'
 import { flag, list, object, text } from './shared'
 
 export function queryStatement(input: Record<string, unknown>): string | undefined {

@@ -14,6 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/facetivo/facetivo/server/internal/business/conversations/harness"
+
+	"github.com/facetivo/facetivo/server/internal/business/conversations/store"
+	"github.com/facetivo/facetivo/server/internal/platform/tooling"
+
 	"github.com/facetivo/facetivo/server/internal/business/accounts"
 	"github.com/facetivo/facetivo/server/internal/business/providers"
 
@@ -61,7 +66,7 @@ func serviceTurnFixture(t *testing.T, baseURL string) (*Service, *accounts.Repo,
 	}
 	t.Cleanup(func() { conn.Close() })
 	accountsRepo := accounts.NewRepo(conn)
-	repo := NewRepo(conn)
+	repo := store.NewRepo(conn)
 	user, err := accountsRepo.Create(ctx, accounts.CreateParams{Username: "worker-" + key, Name: "Test worker", Role: domain.RoleOwner, Status: domain.StatusActive})
 	if err != nil {
 		t.Fatal(err)
@@ -71,13 +76,13 @@ func serviceTurnFixture(t *testing.T, baseURL string) (*Service, *accounts.Repo,
 	if err != nil {
 		t.Fatal(err)
 	}
-	conversation, err := repo.CreateConversation(ctx, user.ID, ConversationWrite{Title: "Test conversation", ProviderID: p.ID, ModelID: "mock", Asks: true})
+	conversation, err := repo.CreateConversation(ctx, user.ID, store.ConversationWrite{Title: "Test conversation", ProviderID: p.ID, ModelID: "mock", Asks: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	users := accounts.NewUserService(accountsRepo, "", true)
 	providerService := providers.NewService(providerRepo, accountsRepo, nil)
-	return New(repo, providerService, NewToolRegistry(HarnessTools()), users), accountsRepo, user, conversation
+	return New(repo, providerService, tooling.NewToolRegistry(harness.HarnessTools()), users), accountsRepo, user, conversation
 }
 
 type stepClient struct {
@@ -100,7 +105,7 @@ func TestTurnPostgresReasoningFlushAndPrivateSignature(t *testing.T) {
 	if err != nil || turn == nil || turn.ID != submitted.Turn.ID {
 		t.Fatalf("claim: %+v %v", turn, err)
 	}
-	writer := WithTurnLease(ctx, turn)
+	writer := store.WithTurnLease(ctx, turn)
 	if err := s.repo.AdvanceTurn(writer, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +148,7 @@ func TestTurnPostgresReasoningTailAndCancellationKeepOutput(t *testing.T) {
 	if err != nil || turn == nil {
 		t.Fatal(err)
 	}
-	writer := WithTurnLease(ctx, turn)
+	writer := store.WithTurnLease(ctx, turn)
 	if err := s.repo.AdvanceTurn(writer, 1); err != nil {
 		t.Fatal(err)
 	}

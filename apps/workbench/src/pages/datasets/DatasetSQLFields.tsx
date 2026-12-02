@@ -3,8 +3,8 @@ import { Button, IconButton, Input, Menu } from '@console/components/ui'
 import { FunnelIcon, PlusIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { DatasetDefinition, DatasetMeasure, DatasetShape } from '@console/types'
-import { allFieldNodes, columnFromShape, datasetFieldNodes, definitionKindLabel, definitionReference, fieldDescription, fieldDisplayName, fieldUsageLabels, measureFromShape, type DatasetFieldNode } from '@console/components/dataset/fieldMetadata'
-import { DatasetFieldDrawer, DatasetFieldTree, DatasetFieldEntry, fieldNodeMatches } from '@console/components/dataset/DatasetFieldTree'
+import { allFieldNodes, columnFromShape, datasetFieldNodes, definitionKindLabel, definitionReference, fieldDescription, fieldDisplayName, fieldUsageLabels, measureFromShape, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
+import { DatasetFieldDrawer, DatasetFieldTree, DatasetFieldEntry, fieldNodeMatches } from '@console/components/dataset/fields/DatasetFieldTree'
 import './dataset-sql-fields.css'
 
 const roles = {

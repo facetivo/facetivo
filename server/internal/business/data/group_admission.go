@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/facetivo/facetivo/server/internal/business/audit"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
@@ -200,10 +202,10 @@ func (s *DatasetService) replaceGroupAdmission(ctx context.Context, actor *domai
 	if err := tx.Commit(); err != nil {
 		return policy, err
 	}
-	recordAudit(ctx, s.repo, actor, domain.AuditGroup, groupID, name, domain.AuditUpdate, diff(
-		fieldChange{"mode", before.Mode, policy.Mode},
-		fieldChange{"datasets", before.Datasets, policy.Datasets},
-		fieldChange{"domains", before.Domains, policy.Domains},
+	s.repo.audit.Record(ctx, actor, domain.AuditGroup, groupID, name, domain.AuditUpdate, audit.Diff(
+		audit.FieldChange{Field: "mode", Before: before.Mode, After: policy.Mode},
+		audit.FieldChange{Field: "datasets", Before: before.Datasets, After: policy.Datasets},
+		audit.FieldChange{Field: "domains", Before: before.Domains, After: policy.Domains},
 	))
 	return policy, nil
 }

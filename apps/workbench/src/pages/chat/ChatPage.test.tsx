@@ -5,9 +5,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { workbenchApi as api } from '@console/lib/api'
 import type { ConversationSnapshot } from '@console/types'
-import type { ConversationState } from './conversationStore'
-import type ChatComposer from '../../components/ChatComposer'
-import RichComposer from '../../components/RichComposer'
+import type { ConversationState } from './state/conversationStore'
+import type ChatComposer from './composer/ChatComposer'
+import RichComposer from './composer/RichComposer'
 
 const fixture = vi.hoisted(() => ({
   push: vi.fn(), collapse: vi.fn(), acquire: vi.fn(() => true), release: vi.fn(), dispatch: vi.fn(), reconnect: vi.fn(), follow: vi.fn(),
@@ -31,8 +31,8 @@ vi.mock('../shell/Pane', async () => {
     PanelBar: ({ label }: { label: string }) => <div>{label}</div>,
   }
 })
-vi.mock('./conversationStore', async (original) => {
-  const actual = await original<typeof import('./conversationStore')>()
+vi.mock('./state/conversationStore', async (original) => {
+  const actual = await original<typeof import('./state/conversationStore')>()
   const store = (id: string | null) => ({ acquire: fixture.acquire, release: fixture.release, dispatch: fixture.dispatch,
     reconnect: fixture.reconnect, follow: fixture.follow, getState: () => fixture.states.get(id)! })
   return { ...actual, useConversationStore: (_scope: string, id: string | null) => ({ store: store(id), state: fixture.states.get(id)! }),
@@ -58,7 +58,7 @@ vi.mock('@assistant-ui/react', () => {
     },
   }
 })
-vi.mock('../../components/ChatComposer', () => ({ default: (props: Parameters<typeof ChatComposer>[0]) => <div>
+vi.mock('./composer/ChatComposer', () => ({ default: (props: Parameters<typeof ChatComposer>[0]) => <div>
   <RichComposer handle={props.richRef} value={props.draft} onChange={props.onDraft} onSend={props.onSubmit}
     onPasteFiles={props.onAddImages} placeholder="Edit" />
   <button type="button" onClick={() => props.onAddImages([new File(['image'], 'image.png', { type: 'image/png' })])}>Add image</button>
@@ -67,8 +67,8 @@ vi.mock('../../components/ChatComposer', () => ({ default: (props: Parameters<ty
   {props.uploading ? <span role="status">Uploading</span> : null}
 </div> }))
 vi.mock('@console/lib/images', () => ({ shrinkPicture: (file: File) => Promise.resolve(file) }))
-vi.mock('../../components/ScratchpadDialog', () => ({ default: () => null }))
-vi.mock('./ConversationThread', () => ({ ConversationThread: () => null }))
+vi.mock('./composer/ScratchpadDialog', () => ({ default: () => null }))
+vi.mock('./thread/ConversationThread', () => ({ ConversationThread: () => null }))
 vi.mock('../../components/artifacts/ArtifactBody', () => ({ default: () => null }))
 import { ChatPage } from './ChatPage'
 

@@ -4,7 +4,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { PresetsPage } from './PresetsPage'
 import { workbenchApi as api } from '@console/lib/api'
-import '../../components/Markdown'
+import '../../components/content/Markdown'
 
 vi.mock('@console/i18n', () => ({ useI18n: () => ({ t: (key: string) => key, errorText: (error: Error) => error.message }) }))
 vi.mock('../../state/space', () => ({ useSpace: () => ({ personal: true, key: 'me', href: (path: string) => `/s/me${path}` }) }))

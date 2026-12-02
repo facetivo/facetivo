@@ -5,9 +5,9 @@ import { PencilIcon, PlusIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
 import type { DatasetDefinition } from '@console/types'
-import { DatasetFieldDrawer, DatasetFieldEntry } from '@console/components/dataset/DatasetFieldTree'
-import { DatasetFieldReference } from '@console/components/dataset/DatasetFieldReference'
-import { definitionKindLabel } from '@console/components/dataset/fieldMetadata'
+import { DatasetFieldDrawer, DatasetFieldEntry } from '@console/components/dataset/fields/DatasetFieldTree'
+import { DatasetFieldReference } from '@console/components/dataset/fields/DatasetFieldReference'
+import { definitionKindLabel } from '@console/components/dataset/fields/fieldMetadata'
 
 const newDefinition: DatasetDefinition = { name: '', kind: 'metric', description: '', expression: '', version: 0 }
 

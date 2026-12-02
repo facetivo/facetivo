@@ -1,11 +1,11 @@
 package api
 
 func (a *API) mountWorkbench(routes surfaceRoutes) {
-	routes.scoped("POST /datasets/sql/runs", a.requireAuth(a.dataHandler.SQLRuns("workbench", "submit")))
-	routes.scoped("GET /sql/runs", a.requireAuth(a.dataHandler.SQLRuns("workbench", "list")))
-	routes.scoped("GET /sql/runs/{runID}", a.requireAuth(a.dataHandler.SQLRuns("workbench", "get")))
-	routes.scoped("POST /sql/runs/{runID}/cancel", a.requireAuth(a.dataHandler.SQLRuns("workbench", "cancel")))
-	routes.scoped("GET /sql/runs/{runID}/results/{position}", a.requireAuth(a.dataHandler.SQLRuns("workbench", "result")))
+	routes.scoped("POST /datasets/sql/runs", a.requireAuth(a.sqlRuns.SQLRuns("workbench", "submit")))
+	routes.scoped("GET /sql/runs", a.requireAuth(a.sqlRuns.SQLRuns("workbench", "list")))
+	routes.scoped("GET /sql/runs/{runID}", a.requireAuth(a.sqlRuns.SQLRuns("workbench", "get")))
+	routes.scoped("POST /sql/runs/{runID}/cancel", a.requireAuth(a.sqlRuns.SQLRuns("workbench", "cancel")))
+	routes.scoped("GET /sql/runs/{runID}/results/{position}", a.requireAuth(a.sqlRuns.SQLRuns("workbench", "result")))
 
 	routes.scoped("GET /datasets", a.requireAuth(a.dataHandler.ListWorkbenchDatasets))
 	routes.scoped("GET /datasets/{datasetID}", a.requireAuth(a.dataHandler.GetWorkbenchDataset))
@@ -70,8 +70,8 @@ func (a *API) mountWorkbench(routes surfaceRoutes) {
 	routes.handle("DELETE /objects/{objectID}", a.requireAuth(a.objects.DeleteObject))
 
 	// The workbench writes its own usage events; operational analytics reads are available only in the management plane.
-	routes.handle("POST /analytics/session", a.requireAuth(a.dataHandler.StartSession))
-	routes.handle("POST /events", a.requireAuth(a.dataHandler.RecordEvents))
+	routes.handle("POST /analytics/session", a.requireAuth(a.analytics.StartSession))
+	routes.handle("POST /events", a.requireAuth(a.analytics.RecordEvents))
 	// One door, one shape: a statement over the datasets it names. Whoever wants an answer writes the
 	// statement; this side resolves, checks and runs it.
 	routes.handle("POST /datasets/ask", a.requireAuth(a.withConversationDataScope(a.dataHandler.AskDataset)))

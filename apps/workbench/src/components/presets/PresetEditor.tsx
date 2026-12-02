@@ -7,7 +7,7 @@ import { workbenchApi as api } from '@console/lib/api'
 import type { Preset, PresetKind, PresetPayload } from '@console/types'
 import '../../pages/configuration.css'
 
-const Markdown = lazy(() => import('../Markdown'))
+const Markdown = lazy(() => import('../content/Markdown'))
 
 /**
  * One preset, edited in the place the list points at.

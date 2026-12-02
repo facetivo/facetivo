@@ -10,6 +10,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/facetivo/facetivo/server/internal/business/data/definitions"
+
+	"github.com/facetivo/facetivo/server/internal/business/data/compiler"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 	"github.com/facetivo/facetivo/server/internal/platform/sqlparse"
@@ -36,7 +40,7 @@ func (s *DatasetService) resolveSQL(ctx context.Context, actor *domain.User, gro
 }
 
 func (s *DatasetService) resolveSQLWithPins(ctx context.Context, actor *domain.User, groupID, domainID, text string, pins map[int]int64) (*domain.Question, map[string]*domain.Dataset, string, error) {
-	if err := s.requireQueryGroup(ctx, actor, groupID); err != nil {
+	if err := s.RequireQueryGroup(ctx, actor, groupID); err != nil {
 		return nil, nil, "", err
 	}
 	domainID, err := queryDomainID(domainID)
@@ -51,7 +55,7 @@ func (s *DatasetService) resolveSQLWithPins(ctx context.Context, actor *domain.U
 	if err != nil {
 		return nil, nil, "", err
 	}
-	question, err := sqlparse.ToQuestionWithDataDefinitions(query, declared, s.definitionLookup(ctx, workspaceDefinitionScope(actor, groupID), pins))
+	question, err := sqlparse.ToQuestionWithDataDefinitions(query, declared, s.definitionLookup(ctx, definitions.ForWorkspace(actor, groupID), pins))
 	if err != nil {
 		var parseError *sqlparse.Error
 		if !errors.As(err, &parseError) {
@@ -62,7 +66,7 @@ func (s *DatasetService) resolveSQLWithPins(ctx context.Context, actor *domain.U
 	return question, declared, domainID, nil
 }
 
-func (s *DatasetService) definitionLookup(ctx context.Context, scope definitionScope, pins map[int]int64) sqlparse.DataDefinitionLookup {
+func (s *DatasetService) definitionLookup(ctx context.Context, scope definitions.Scope, pins map[int]int64) sqlparse.DataDefinitionLookup {
 	type key struct {
 		dataset, name string
 		version       int64
@@ -76,7 +80,7 @@ func (s *DatasetService) definitionLookup(ctx context.Context, scope definitionS
 		k := key{dataset.ID, name, version}
 		value, found := seen[k]
 		if !found {
-			item, err := s.repo.dataDefinition(ctx, scope, dataset.ID, name, version)
+			item, err := s.repo.definitions.Get(ctx, scope, dataset.ID, name, version)
 			if errors.Is(err, sql.ErrNoRows) {
 				return domain.Expr{}, false, nil
 			}
@@ -135,7 +139,7 @@ func (s *DatasetService) declarations(ctx context.Context, actor *domain.User, g
 	seen := map[*sqlparse.Query]bool{}
 	var walk func(*sqlparse.Query, int) error
 	walk = func(q *sqlparse.Query, depth int) error {
-		if q == nil || depth > askMaxDepth {
+		if q == nil || depth > compiler.MaxDepth {
 			return httpx.ValidationError(map[string]string{"sql": "This query has too many nested sources."})
 		}
 		if seen[q] {

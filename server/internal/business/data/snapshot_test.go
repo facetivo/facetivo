@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/facetivo/facetivo/server/internal/business/audit"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
 )
 
@@ -400,7 +402,7 @@ func newDatasetSnapshotStore(t *testing.T, switchAfter string, rebindSlug bool) 
 	t.Cleanup(func() { close(stop); <-done })
 	db := sql.OpenDB(state)
 	t.Cleanup(func() { _ = db.Close() })
-	return NewRepo(db), state
+	return NewRepo(db, audit.NewRepo(db)), state
 }
 
 func (s *datasetSnapshotConnector) Connect(context.Context) (driver.Conn, error) {

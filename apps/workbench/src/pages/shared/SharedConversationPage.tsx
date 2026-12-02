@@ -4,8 +4,8 @@ import { workbenchApi as api } from '@console/lib/api'
 import { WORKBENCH_API } from '@console/lib/apiPaths'
 import { useI18n } from '@console/i18n'
 import { Spinner } from '@console/components/ui'
-import Markdown from '../../components/Markdown'
-import InlineMessage from '../../components/InlineMessage'
+import Markdown from '../../components/content/Markdown'
+import InlineMessage from '../chat/thread/InlineMessage'
 import { inlineTags, PICTURE_TAG } from '@console/lib/inlineTags'
 
 // A share is read by whoever holds the link, so this page has no account behind it and nothing to

@@ -546,7 +546,7 @@ try {
     const response = responses.find(one => one.url === error.url && one.status >= 400)
     if (error.type === 'console' && /401/.test(error.message) && error.url?.includes('/auth/me')) return { ...error, explained: 'The auth/me request has no session before login; a 401 response is expected.' }
     if (error.type === 'console' && /403/.test(error.message) && /\/api\/datasources(\?|$)/.test(error.url || '')) return { ...error, explained: 'The verification space owner lacks datasource administration permission; the source-options request at DatasetsPage.tsx:37 is rejected by the backend. The dataset directory and details use independently authorized APIs.', response }
-    if (error.type === 'console' && /422/.test(error.message) && /\/api\/panels\/ask$/.test(error.url || '')) return { ...error, response, issue: 'Unresolved: table datasets have no SourceEngine, so server/internal/business/dashboards/panel_sql.go:34 returns 422; apps/workbench/src/chart-spec/ChartCard.tsx:113 is the actual call site.' }
+    if (error.type === 'console' && /422/.test(error.message) && /\/api\/panels\/ask$/.test(error.url || '')) return { ...error, response, issue: 'Unresolved: table datasets have no SourceEngine, so server/internal/business/dashboards/panel_sql.go:34 returns 422; apps/workbench/src/chart-spec/render/ChartCard.tsx:113 is the actual call site.' }
     return { ...error, response }
   })
   const unexplained = errors.filter(one => !one.explained)

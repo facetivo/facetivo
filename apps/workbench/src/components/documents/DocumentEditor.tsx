@@ -14,7 +14,7 @@ import {
   MinimizeIcon,
   NotePenIcon,
 } from '@console/components/icons'
-import Markdown from '../Markdown'
+import Markdown from '../content/Markdown'
 import { useTheme } from '@console/state/theme'
 import { useAuth } from '@console/state/auth'
 import { Button, Modal } from '@console/components/ui'

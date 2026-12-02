@@ -6,6 +6,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/facetivo/facetivo/server/internal/business/data/sources"
+
+	"github.com/facetivo/facetivo/server/internal/business/data/sqlruns"
+
+	"github.com/facetivo/facetivo/server/internal/business/conversations/transport"
+
+	"github.com/facetivo/facetivo/server/internal/business/analytics"
+	"github.com/facetivo/facetivo/server/internal/business/audit"
+
 	"github.com/facetivo/facetivo/server/internal/business/connectors"
 	"github.com/facetivo/facetivo/server/internal/business/conversations"
 	"github.com/facetivo/facetivo/server/internal/business/presets"
@@ -39,11 +48,15 @@ type API struct {
 	roles            *accounts.RoleService
 	providers        *providers.Handler
 	dataHandler      *data.Handler
+	sources          *sources.Handler
+	sqlRuns          *sqlruns.Handler
+	audit            *audit.Handler
+	analytics        *analytics.Handler
 	dashboards       *dashboards.Handler
 	agents           *agents.Handler
 	documents        *documents.Handler
 	conversations    *conversations.Service
-	conversationHTTP *conversations.Handler
+	conversationHTTP *transport.Handler
 	connectors       *connectors.ConnectorService
 	presets          *presets.Service
 	titles           *titles.Handler
@@ -57,7 +70,8 @@ type API struct {
 
 func New(cfg config.Config, users *accounts.UserService, groups *groups.Service,
 	roles *accounts.RoleService, providers *providers.Handler,
-	dataHandler *data.Handler, dashboards *dashboards.Handler,
+	dataHandler *data.Handler, sourceHTTP *sources.Handler, dashboards *dashboards.Handler, sqlRuns *sqlruns.Handler,
+	auditHTTP *audit.Handler, analyticsHTTP *analytics.Handler,
 	agents *agents.Handler, documents *documents.Handler,
 	threads *conversations.Service, presets *presets.Service,
 	titles *titles.Handler,
@@ -65,9 +79,9 @@ func New(cfg config.Config, users *accounts.UserService, groups *groups.Service,
 	signIn *accounts.SignIn, session *auth.Session) *API {
 	return &API{
 		cfg: cfg, users: users, groups: groups, roles: roles, providers: providers,
-		dataHandler: dataHandler, agents: agents,
+		dataHandler: dataHandler, sources: sourceHTTP, sqlRuns: sqlRuns, audit: auditHTTP, analytics: analyticsHTTP, agents: agents,
 		documents:     documents,
-		conversations: threads, conversationHTTP: conversations.NewHandler(threads),
+		conversations: threads, conversationHTTP: transport.NewHandler(threads),
 		presets: presets, titles: titles, dashboards: dashboards,
 		memories: memories, notes: notes, objects: objects,
 		signIn: signIn, session: session, startedAt: time.Now(),
@@ -154,7 +168,7 @@ func (a *API) mountShared(routes surfaceRoutes) {
 	routes.handle("GET /providers", a.requireAuth(a.providers.ListProviders))
 
 	// The data catalog depends on this list, which returns a public projection without passwords.
-	routes.handle("GET /datasources", a.requireAuth(a.dataHandler.ListDataSources))
+	routes.handle("GET /datasources", a.requireAuth(a.sources.ListDataSources))
 
 	// The zone names a column may declare, read from the same database the statements resolve
 	// against. A form offers them; nothing is stored here.

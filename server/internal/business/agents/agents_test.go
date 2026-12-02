@@ -6,7 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/facetivo/facetivo/server/internal/business/conversations"
+	"github.com/facetivo/facetivo/server/internal/business/conversations/harness"
+
 	"github.com/facetivo/facetivo/server/internal/platform/tooling"
 
 	"github.com/facetivo/facetivo/server/internal/domain"
@@ -98,5 +99,5 @@ func TestLocalizedTextFallsBackToTheDefaultLocale(t *testing.T) {
 // asks whether a name exists.
 func testRegistry(t *testing.T) *tooling.ToolRegistry {
 	t.Helper()
-	return tooling.NewToolRegistry(conversations.HarnessTools())
+	return tooling.NewToolRegistry(harness.HarnessTools())
 }

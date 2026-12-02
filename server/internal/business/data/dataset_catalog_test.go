@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/facetivo/facetivo/server/internal/business/audit"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
@@ -54,7 +56,7 @@ func TestDatasetCatalogPostgresPublicationRoundTrip(t *testing.T) {
 	}
 	defer db.ExecContext(ctx, `DELETE FROM dataset_domains WHERE id=$1`, datasetDomain)
 
-	repo := NewRepo(db)
+	repo := NewRepo(db, audit.NewRepo(db))
 	write := DatasetWrite{DomainID: datasetDomain, DataSourceID: source, Kind: domain.DatasetPhysical,
 		Slug: "catalog-test-" + suffix, Name: "Catalog fixture", Schema: "warehouse", Table: "events",
 		DefaultLocale: "en", Enabled: true}

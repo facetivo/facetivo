@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/facetivo/facetivo/server/internal/business/audit"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
 	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
@@ -130,8 +132,8 @@ func (s *DatasetService) setAgentDataScope(ctx context.Context, actor *domain.Us
 	if err := tx.Commit(); err != nil {
 		return nil, 0, err
 	}
-	recordAudit(ctx, s.repo, actor, domain.AuditAgent, agentID, name, domain.AuditUpdate,
-		diff(fieldChange{"dataScope", previous, scope}))
+	s.repo.audit.Record(ctx, actor, domain.AuditAgent, agentID, name, domain.AuditUpdate,
+		audit.Diff(audit.FieldChange{Field: "dataScope", Before: previous, After: scope}))
 	return scope, version, nil
 }
 

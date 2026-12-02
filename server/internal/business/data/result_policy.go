@@ -3,6 +3,8 @@ package data
 import (
 	"context"
 
+	"github.com/facetivo/facetivo/server/internal/platform/querylang"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
@@ -14,40 +16,14 @@ func effectiveResultMode(mode domain.DatasetResultMode) domain.DatasetResultMode
 	return mode
 }
 
-// rowRelease describes the result of a query level. It survives derived sources even when
-// every selected field is omitted by the next level, because row cardinality is observable.
-type rowRelease struct {
-	required   bool
-	summarized bool
-}
-
-func (r rowRelease) join(right rowRelease, kind string) rowRelease {
-	lookup := kind == domain.JoinSemi || kind == domain.JoinAnti
-	return rowRelease{
-		required:   r.required || right.required,
-		summarized: r.summarized && (right.summarized || lookup && !right.required),
-	}
-}
-
-const aggregateResultRequired = "This query reads an Aggregate only dataset. Return an aggregate or a published measure."
-
-func selectedStatistic(values []expression, foldsRows bool) bool {
-	for _, value := range values {
-		if value.statisticResult && !value.window && (!foldsRows || value.aggregate) {
-			return true
-		}
-	}
-	return false
-}
-
 func enumerableColumn(column domain.DatasetColumn) bool {
-	return column.Dimension && column.Filterable && unionScalar(column.DataType)
+	return column.Dimension && column.Filterable && querylang.IsScalar(column.DataType)
 }
 
 // columnValues accepts one declared field and constructs the complete query on the server.
 func (s *DatasetService) columnValues(ctx context.Context, actor *domain.User,
 	slug, groupID, domainID, field string) (*domain.QueryResult, error) {
-	if err := s.requireQueryGroup(ctx, actor, groupID); err != nil {
+	if err := s.RequireQueryGroup(ctx, actor, groupID); err != nil {
 		return nil, err
 	}
 	dataset, err := s.loadDataset(ctx, actor, slug, groupID)
@@ -68,7 +44,7 @@ func (s *DatasetService) columnValues(ctx context.Context, actor *domain.User,
 		if err != nil {
 			return nil, err
 		}
-		result, err := s.sources.queryChecked(ctx, actor, plan)
+		result, err := s.queryChecked(ctx, actor, plan)
 		if err != nil {
 			return nil, err
 		}

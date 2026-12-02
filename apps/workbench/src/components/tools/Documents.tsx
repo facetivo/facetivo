@@ -1,5 +1,5 @@
 import { ArrowUpRightIcon } from '@console/components/icons'
-import Markdown from '../Markdown'
+import Markdown from '../content/Markdown'
 import HtmlDocument from '../documents/HtmlDocument'
 import { useI18n } from '@console/i18n'
 import { Chip, Note, count, list, object, text } from './shared'

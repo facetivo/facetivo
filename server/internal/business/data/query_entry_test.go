@@ -11,6 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/facetivo/facetivo/server/internal/business/audit"
+	"github.com/facetivo/facetivo/server/internal/business/data/sources"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 )
@@ -18,42 +21,42 @@ import (
 type queryEntryCase struct {
 	name       string
 	permission string
-	run        func(*SourceService, *DatasetService, *domain.User) error
+	run        func(*sources.SourceService, *DatasetService, *domain.User) error
 }
 
 func queryEntryCases() []queryEntryCase {
 	ctx := context.Background()
 	cases := []queryEntryCase{
-		{"schema", domain.PermDataSourcesUpdate, func(s *SourceService, _ *DatasetService, actor *domain.User) error {
+		{"schema", domain.PermDataSourcesUpdate, func(s *sources.SourceService, _ *DatasetService, actor *domain.User) error {
 			_, err := s.Schema(ctx, actor, "", "warehouse", "undeclared")
 			return err
 		}},
-		{"tables", domain.PermDataSourcesUpdate, func(s *SourceService, _ *DatasetService, actor *domain.User) error {
+		{"tables", domain.PermDataSourcesUpdate, func(s *sources.SourceService, _ *DatasetService, actor *domain.User) error {
 			_, err := s.Tables(ctx, actor, "warehouse", "")
 			return err
 		}},
-		{"table-columns", domain.PermDataSourcesUpdate, func(s *SourceService, _ *DatasetService, actor *domain.User) error {
+		{"table-columns", domain.PermDataSourcesUpdate, func(s *sources.SourceService, _ *DatasetService, actor *domain.User) error {
 			_, err := s.TableColumns(ctx, actor, "warehouse", "undeclared")
 			return err
 		}},
-		{"statement-columns", domain.PermDataSourcesUpdate, func(s *SourceService, _ *DatasetService, actor *domain.User) error {
+		{"statement-columns", domain.PermDataSourcesUpdate, func(s *sources.SourceService, _ *DatasetService, actor *domain.User) error {
 			_, err := s.StatementColumns(ctx, actor, "warehouse", "SELECT * FROM undeclared")
 			return err
 		}},
-		{"update-owned-workbench", domain.PermDatasetsUpdate, func(_ *SourceService, s *DatasetService, actor *domain.User) error {
+		{"update-owned-workbench", domain.PermDatasetsUpdate, func(_ *sources.SourceService, s *DatasetService, actor *domain.User) error {
 			_, err := s.Update(ctx, actor, "owned-workbench", UpdateDatasetInput{})
 			return err
 		}},
 	}
 	for _, source := range []string{"user", "agent", "dataset", "schema"} {
 		cases = append(cases, queryEntryCase{"query-" + source, domain.PermDataSourcesUpdate,
-			func(s *SourceService, _ *DatasetService, actor *domain.User) error {
+			func(s *sources.SourceService, _ *DatasetService, actor *domain.User) error {
 				_, err := s.Query(ctx, actor, "", source, "warehouse", "SELECT * FROM undeclared")
 				return err
 			}})
 	}
 	cases = append(cases, queryEntryCase{"create", domain.PermDatasetsCreate,
-		func(_ *SourceService, s *DatasetService, actor *domain.User) error {
+		func(_ *sources.SourceService, s *DatasetService, actor *domain.User) error {
 			columns := []domain.DatasetColumn{{Name: "secret", DataType: "text", Dimension: true}}
 			_, err := s.Create(ctx, actor, DatasetInput{
 				Slug: "declared", Name: "Declared dataset", DataSourceID: "warehouse-id",
@@ -64,14 +67,14 @@ func queryEntryCases() []queryEntryCase {
 	for _, kind := range []domain.DatasetKind{domain.DatasetPhysical, domain.DatasetVirtual} {
 		cases = append(cases,
 			queryEntryCase{"preview-" + string(kind), domain.PermDataSourcesUpdate,
-				func(_ *SourceService, s *DatasetService, actor *domain.User) error {
+				func(_ *sources.SourceService, s *DatasetService, actor *domain.User) error {
 					_, err := s.Preview(ctx, actor, PreviewInput{
 						DataSourceID: "warehouse-id", Kind: kind, Table: "undeclared", Statement: "SELECT * FROM undeclared",
 					})
 					return err
 				}},
 			queryEntryCase{"suggest-" + string(kind), domain.PermDataSourcesUpdate,
-				func(_ *SourceService, s *DatasetService, actor *domain.User) error {
+				func(_ *sources.SourceService, s *DatasetService, actor *domain.User) error {
 					_, err := s.Suggest(ctx, actor, SuggestDatasetInput{
 						DataSourceID: "warehouse-id", Kind: kind, Table: "undeclared", Statement: "SELECT * FROM undeclared",
 					})
@@ -105,9 +108,9 @@ func TestQueryEntriesRequireManagementCapability(t *testing.T) {
 					db := sql.OpenDB(state)
 					t.Cleanup(func() { _ = db.Close() })
 					repo, authz, scopes := testData(db)
-					sources := NewSources(repo, authz, scopes, nil, nil)
-					datasets := NewDatasets(repo, authz, scopes, sources)
-					err := entry.run(sources, datasets, &domain.User{ID: "maker", Role: actor.role})
+					sourceService := sources.NewSources(sources.NewRepo(db, audit.NewRepo(db)), authz, scopes, nil, nil)
+					datasets := NewDatasets(repo, authz, scopes, sourceService)
+					err := entry.run(sourceService, datasets, &domain.User{ID: "maker", Role: actor.role})
 					if actor.allowed {
 						// A sentinel stops authorized lookup before any real connection opens.
 						if !errors.Is(err, errQueryEntryLookup) || state.lookupReads != 1 {
@@ -134,7 +137,7 @@ func TestQueryEntriesRequireManagementCapability(t *testing.T) {
 func TestQueryEntriesRejectNilActor(t *testing.T) {
 	for _, entry := range queryEntryCases() {
 		t.Run(entry.name, func(t *testing.T) {
-			err := entry.run(&SourceService{}, &DatasetService{}, nil)
+			err := entry.run(&sources.SourceService{}, &DatasetService{}, nil)
 			var forbidden *httpx.Error
 			if !errors.As(err, &forbidden) || forbidden.Status != http.StatusForbidden {
 				t.Fatalf("unauthenticated calls must return 403 before store access: %v", err)

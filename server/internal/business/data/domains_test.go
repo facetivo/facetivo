@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/facetivo/facetivo/server/internal/business/data/testquery"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
 )
@@ -20,10 +22,10 @@ func TestQueriesWithMultipleDatasetsRequireOneDomain(t *testing.T) {
 	}
 	question := domain.Question{
 		From:   domain.Source{Dataset: "orders", As: "o"},
-		Select: selectOne(call("count"), "n"),
+		Select: testquery.Select(testquery.Call("count"), "n"),
 		Joins: []domain.Join{{
 			As: "c", Source: domain.Source{Dataset: "customers"},
-			On: binary(domain.OpEq, on("o", "key"), on("c", "key")),
+			On: testquery.Binary(domain.OpEq, testquery.On("o", "key"), testquery.On("c", "key")),
 		}},
 	}
 	for _, test := range []struct {
@@ -49,7 +51,7 @@ func TestQueriesWithMultipleDatasetsRequireOneDomain(t *testing.T) {
 			if test.self {
 				asked.Joins[0].Source.Dataset = "orders"
 			}
-			_, fields := resolveInDomain(t, datasource.PostgreSQL, sets, asked, test.expected)
+			_, fields := testquery.ResolveInDomain(t, datasource.PostgreSQL, sets, asked, test.expected)
 			if len(fields) == 0 && test.refused == "" {
 				return
 			}

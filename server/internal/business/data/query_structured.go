@@ -11,7 +11,7 @@ import (
 // The same snapshot is used for filter construction, compilation and the answer cache.
 func (s *DatasetService) QueryStructuredDataset(ctx context.Context, actor *domain.User, groupID, domainID, slug string,
 	build func(*domain.Dataset) (domain.Question, error)) (*domain.QueryResult, error) {
-	if err := s.requireQueryGroup(ctx, actor, groupID); err != nil {
+	if err := s.RequireQueryGroup(ctx, actor, groupID); err != nil {
 		return nil, err
 	}
 	domainID, err := queryDomainID(domainID)

@@ -1,0 +1,93 @@
+package sources
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/facetivo/facetivo/server/internal/domain"
+)
+
+// DatasourceGrants is who may query through one connection, with names.
+//
+// Read for a page rather than for a check, which is why it is allowed to join: a list of uuids
+// is a list nobody can act on, and the ids are the only thing the grants table knows.
+func (r *Repo) DatasourceGrants(ctx context.Context, datasourceID string) ([]domain.DatasourceGrant, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT g.principal_type, g.principal_id,
+			COALESCE(CASE g.principal_type WHEN 'user' THEN u.name ELSE t.name END, '')
+		FROM datasource_grants g
+		LEFT JOIN users u ON g.principal_type = 'user' AND u.id = g.principal_id
+		LEFT JOIN groups t ON g.principal_type = 'group' AND t.id = g.principal_id
+		WHERE g.datasource_id = $1
+		ORDER BY g.principal_type, 3`, datasourceID)
+	if err != nil {
+		return nil, fmt.Errorf("list data source grants: %w", err)
+	}
+	defer rows.Close()
+
+	grants := make([]domain.DatasourceGrant, 0, 4)
+	for rows.Next() {
+		var grant domain.DatasourceGrant
+		if err := rows.Scan(&grant.PrincipalType, &grant.PrincipalID, &grant.Name); err != nil {
+			return nil, fmt.Errorf("scan data source grant: %w", err)
+		}
+		grants = append(grants, grant)
+	}
+	return grants, rows.Err()
+}
+
+// ReplaceDatasourceGrants writes the whole list, in one transaction.
+//
+// Replace rather than add-and-remove: a page showing four names and a request that says "these
+// four" is one decision, and expressing it as a diff is how two administrators undo each other.
+func (r *Repo) ReplaceDatasourceGrants(ctx context.Context, datasourceID, grantedBy string,
+	grants []domain.DatasourceGrant) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin grant replace: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM datasource_grants WHERE datasource_id = $1`, datasourceID); err != nil {
+		return fmt.Errorf("clear data source grants: %w", err)
+	}
+
+	var author any
+	if grantedBy != "" {
+		author = grantedBy
+	}
+	for _, grant := range grants {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO datasource_grants (datasource_id, principal_type, principal_id, granted_by)
+			VALUES ($1, $2, $3, $4)
+			ON CONFLICT (datasource_id, principal_type, principal_id) DO NOTHING`,
+			datasourceID, string(grant.PrincipalType), grant.PrincipalID, author); err != nil {
+			return fmt.Errorf("grant data source to %s: %w", grant.PrincipalType, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit grant replace: %w", err)
+	}
+	return nil
+}
+
+// CanQueryDatasourceFor checks whether the given principal has a grant on the connection.
+func (r *Repo) CanQueryDatasourceFor(ctx context.Context, datasourceID, principalType,
+	principalID string) (bool, error) {
+	if principalID == "" {
+		return false, nil
+	}
+	var allowed bool
+	err := r.db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM datasource_grants g
+			WHERE g.datasource_id = $1
+			  AND g.principal_type = $2
+			  AND g.principal_id = $3
+		)`, datasourceID, principalType, principalID).Scan(&allowed)
+	if err != nil {
+		return false, fmt.Errorf("check data source grant: %w", err)
+	}
+	return allowed, nil
+}

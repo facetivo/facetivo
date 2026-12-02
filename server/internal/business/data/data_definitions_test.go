@@ -6,6 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/facetivo/facetivo/server/internal/business/data/definitions"
+
+	"github.com/facetivo/facetivo/server/internal/business/data/testquery"
+
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
 	"github.com/facetivo/facetivo/server/internal/platform/sqlparse"
@@ -15,11 +19,11 @@ func TestDataDefinitionsUseOnlyTheCurrentWorkspace(t *testing.T) {
 	s, store := newDatasetGroupService(t)
 	store.personalGrants["orders-id:reader"] = true
 	store.personalGrants["orders-id:other"] = true
-	store.definitions = map[definitionScope]map[string]domain.DataDefinition{
-		{kind: domain.PrincipalUser, id: "reader"}: {
+	store.definitions = map[definitions.Scope]map[string]domain.DataDefinition{
+		{Kind: domain.PrincipalUser, ID: "reader"}: {
 			"orders-id": {Name: "score", Kind: "metric", Expression: "count(*) * 2", Version: 1},
 		},
-		{kind: domain.PrincipalGroup, id: "team"}: {
+		{Kind: domain.PrincipalGroup, ID: "team"}: {
 			"orders-id": {Name: "score", Kind: "metric", Expression: "count(*) * 3", Version: 1},
 		},
 	}
@@ -57,7 +61,7 @@ func TestDataDefinitionsUseOnlyTheCurrentWorkspace(t *testing.T) {
 }
 
 func TestDataDefinitionExpansionKeepsDatasetPermissions(t *testing.T) {
-	datasets := fixture()
+	datasets := testquery.Fixture()
 	orders := datasets["orders"]
 	orders.Columns = append(orders.Columns, domain.DatasetColumn{Name: "private_amount", DataType: datasource.TypeNumber})
 	lookup := func(dataset *domain.Dataset, name string, _ int64, _ int) (domain.Expr, bool, error) {
@@ -84,12 +88,12 @@ func TestDataDefinitionExpansionKeepsDatasetPermissions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		written, fields := resolveWith(t, datasource.PostgreSQL, datasets, *q)
+		written, fields := testquery.Resolve(t, datasource.PostgreSQL, datasets, *q)
 		if len(fields) != 0 {
 			t.Fatalf("refused: %v", fields)
 		}
 		for _, fragment := range []string{"sum(o.amount) AS published", "sum(o.amount) - 1 AS lhs", "sum(p.amount) - 1 AS rhs", "p.status = 'paid'"} {
-			if !strings.Contains(unquoted(written), fragment) {
+			if !strings.Contains(testquery.Unquoted(written), fragment) {
 				t.Errorf("missing %q in %s", fragment, written)
 			}
 		}
@@ -114,7 +118,7 @@ func TestDataDefinitionExpansionKeepsDatasetPermissions(t *testing.T) {
 				}
 				return
 			}
-			sql, fields := resolveWith(t, datasource.PostgreSQL, datasets, *q)
+			sql, fields := testquery.Resolve(t, datasource.PostgreSQL, datasets, *q)
 			for _, field := range fields {
 				if strings.Contains(field, tc.refusal) {
 					return
@@ -132,14 +136,14 @@ func TestDataDefinitionExpansionKeepsDatasetPermissions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sql, fields := resolveWith(t, datasource.PostgreSQL, datasets, *q); len(fields) != 0 || !strings.Contains(sql, "WITH") {
+		if sql, fields := testquery.Resolve(t, datasource.PostgreSQL, datasets, *q); len(fields) != 0 || !strings.Contains(sql, "WITH") {
 			t.Fatalf("got %s %v", sql, fields)
 		}
 	})
 }
 
 func TestPublishedMeasureBindsPrivateAggregateToEachAlias(t *testing.T) {
-	sets := fixture()
+	sets := testquery.Fixture()
 	item := sets["orders"]
 	item.Columns = append(item.Columns, domain.DatasetColumn{Name: "private_amount", DataType: datasource.TypeNumber})
 	body, err := sqlparse.ParseDatasetExpression("sum(private_amount)", item)
@@ -165,8 +169,8 @@ func TestPublishedMeasureBindsPrivateAggregateToEachAlias(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			sql, fields := resolveWith(t, datasource.PostgreSQL, sets, *q)
-			if !strings.Contains(unquoted(sql), tc.output) && !strings.Contains(fields["select[0]"], tc.output) {
+			sql, fields := testquery.Resolve(t, datasource.PostgreSQL, sets, *q)
+			if !strings.Contains(testquery.Unquoted(sql), tc.output) && !strings.Contains(fields["select[0]"], tc.output) {
 				t.Fatalf("got %s %v, want %q", sql, fields, tc.output)
 			}
 		})
@@ -184,9 +188,9 @@ func TestPinnedDataDefinitionPreservesSQLTokens(t *testing.T) {
 		if version == 0 {
 			pins[insertion] = 2
 		}
-		return call("sum", column("amount")), true, nil
+		return testquery.Call("sum", testquery.Column("amount")), true, nil
 	}
-	if _, err := sqlparse.ToQuestionWithDataDefinitions(q, fixture(), lookup); err != nil {
+	if _, err := sqlparse.ToQuestionWithDataDefinitions(q, testquery.Fixture(), lookup); err != nil {
 		t.Fatal(err)
 	}
 	want := "with a as (select @revenue#2 /* comment */ as v from orders) select v, 'a@b' as literal from a"

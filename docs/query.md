@@ -148,13 +148,14 @@ SQL callers use `/api/workbench/datasets/ask`, the SQL workbench run endpoints, 
 against the authorized Dataset declarations. The SQL workbench retains its query run lifecycle.
 
 1. `platform/sqlparse` handles SQL grammar, normalization and scope definition expansion.
-2. `business/data` resolves sources, function types, field lineage, grouping and the published
-   Dataset result policy. Grouping compares resolved expression structure.
+2. `business/data/queryscope` collects the authorized dataset declarations and verifies domain and
+   connection membership. `business/data/compiler` resolves names, function types, field lineage,
+   grouping, and the published dataset result policy.
 3. `platform/queryplan` holds the bound plan and rewrites typed time boundaries into the declared
    storage representation. The partition field stays bare. All relative boundaries in one plan
    share a clock.
-4. `platform/dialect` lowers the plan into engine SQL. The in-process table executor consumes the
-   same rewritten plan.
+4. `platform/dialect` lowers the plan into engine SQL. `business/data/localquery` runs the
+   same rewritten plan over in-process tables.
 
 Register an ordinary function in `platform/querylang/functions.go`. The entry declares its
 signature, types, aggregate behavior, lineage policy and allowed modifiers. Portable calls use
@@ -164,4 +165,5 @@ The Agent's language guide and Workbench SQL completion read the same registry.
 
 Query forms with their own grammar or row behavior, including CTEs, grouping sets, windows,
 and array expansion, use explicit nodes and dedicated validation. Their capability descriptions
-live in `platform/querylang/features.go`. Admin Datasource SQL uses the direct connection path.
+live in `platform/querylang/features.go`. Admin Datasource SQL uses `business/data/sources`.
+The worker, policies, and results for both SQL workbenches live in `business/data/sqlruns`.

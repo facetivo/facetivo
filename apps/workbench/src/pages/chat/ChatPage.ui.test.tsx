@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { workbenchApi as api } from '@console/lib/api'
 import * as images from '@console/lib/images'
 import type { Agent, Conversation, ConversationSnapshot, ConversationTurn, Provider } from '@console/types'
-import { makeOptimistic, type ConversationState } from './conversationStore'
+import { makeOptimistic, type ConversationState } from './state/conversationStore'
 
 const fixture = vi.hoisted(() => ({
   states: new Map<string | null, ConversationState>(),
@@ -24,14 +24,14 @@ vi.mock('../../state/space', async (original) => ({ ...await original<object>(),
 vi.mock('../shell/Shell', () => ({ useShell: () => ({
   phone: false, shellWidth: 1400, railWidth: 240, artifactsExpanded: false, setArtifactsExpanded: fixture.collapse,
 }) }))
-vi.mock('./conversationStore', async (original) => {
-  const actual = await original<typeof import('./conversationStore')>()
+vi.mock('./state/conversationStore', async (original) => {
+  const actual = await original<typeof import('./state/conversationStore')>()
   const store = (id: string | null) => ({ acquire: () => true, release: () => {}, dispatch: fixture.dispatch,
     reconnect: fixture.reconnect, follow: () => {}, getState: () => fixture.states.get(id)! })
   return { ...actual, useConversationStore: (_scope: string, id: string | null) => ({ store: store(id), state: fixture.states.get(id)! }),
     getConversationStore: (_scope: string, id: string) => store(id) }
 })
-vi.mock('../../components/ScratchpadDialog', () => ({ default: () => null }))
+vi.mock('./composer/ScratchpadDialog', () => ({ default: () => null }))
 vi.mock('../../components/artifacts/ArtifactBody', () => ({ default: () => null }))
 import { ChatPage } from './ChatPage'
 

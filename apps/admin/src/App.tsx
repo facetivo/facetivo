@@ -1,23 +1,23 @@
 import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { AppLayout } from './layouts/AppLayout'
-import { AccessPage } from './pages/AccessPage'
-import { ChangePasswordPage } from './pages/ChangePasswordPage'
+import { AccessPage } from './pages/access/AccessPage'
+import { ChangePasswordPage } from './pages/auth/ChangePasswordPage'
 import { DashboardPage } from './pages/DashboardPage'
-import { DataSourcesPage } from './pages/DataSourcesPage'
-import { AuditPage } from './pages/AuditPage'
-import { InsightsPage } from './pages/InsightsPage'
-import { PersonPage } from './pages/PersonPage'
-import { QueryLogPage } from './pages/QueryLogPage'
-import { DatasetsPage } from './pages/DatasetsPage'
-import { LoginPage } from './pages/LoginPage'
+import { DataSourcesPage } from './pages/datasources/DataSourcesPage'
+import { AuditPage } from './pages/observability/AuditPage'
+import { InsightsPage } from './pages/observability/InsightsPage'
+import { PersonPage } from './pages/people/PersonPage'
+import { QueryLogPage } from './pages/observability/QueryLogPage'
+import { DatasetsPage } from './pages/datasets/DatasetsPage'
+import { LoginPage } from './pages/auth/LoginPage'
 import { ProvidersPage } from './pages/ProvidersPage'
-import { UsersPage } from './pages/UsersPage'
+import { UsersPage } from './pages/people/UsersPage'
 import { useAuth } from '@console/state/auth'
 import { Spinner } from '@console/components/ui'
 import { authDestination } from './lib/auth-navigation'
 
-const DataSourceSQLPage = lazy(() => import('./pages/DataSourceSQLPage').then((module) => ({ default: module.DataSourceSQLPage })))
+const DataSourceSQLPage = lazy(() => import('./pages/datasources/DataSourceSQLPage').then((module) => ({ default: module.DataSourceSQLPage })))
 
 function RequireAuth() {
   const { user, ready, config } = useAuth()

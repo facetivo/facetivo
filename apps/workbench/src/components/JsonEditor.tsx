@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { monaco, observeEditorTheme, syncEditorTheme } from './editor'
+import { monaco, observeEditorTheme, syncEditorTheme } from './editor/editor'
 // The JSON language is a service, not a grammar: it brings the tokeniser, the folding rules and the
 // squiggle that says a comma is out of place.
 import 'monaco-editor/language/json/monaco.contribution'
