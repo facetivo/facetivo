@@ -19,7 +19,8 @@ vi.mock('@console/lib/api', () => ({ workbenchApi: {
   dashboard: mocks.dashboard, listDatasets: mocks.datasets, datasetShape: mocks.shape,
   listColumnValues: mocks.values, listMapKeys: mocks.keys,
 } }))
-vi.mock('@console/i18n', () => ({ useI18n: () => ({ locale: 'en', t: (key: string) => key, fieldText: () => ({}) }) }))
+vi.mock('@console/i18n', () => ({ useI18n: () => ({ locale: 'en', t: (key: string, args?: { name?: string }) =>
+  key.startsWith('dashboards.array') && args?.name ? `${key} ${args.name}` : key, fieldText: () => ({}) }) }))
 vi.mock('../../../state/space', () => ({ useSpace: () => ({ homeKey: '', href: (path: string) => `/s/me${path}` }) }))
 vi.mock('../../shell/Shell', () => ({ useShell: () => ({ phone: mocks.phone }) }))
 vi.mock('../../../chart-spec/render/ChartCard', () => ({
@@ -42,6 +43,7 @@ function mount(panel = true) {
 
 beforeEach(() => {
   localStorage.removeItem('wb.pane.explore.config')
+  localStorage.removeItem('wb.dashboard.skip-multiple-array-warning')
   mocks.phone = false
   mocks.width = 1440
   mocks.keys.mockReset()
@@ -176,6 +178,36 @@ it('finds a nested field under its declared role and opens the parent for inspec
   await user.click(drawer.getByRole('button', { name: 'quantity' }))
   expect(drawer.getByText('datasets.schemaPath').nextElementSibling).toHaveTextContent('packages[].quantity')
   expect(mocks.chart.mock.calls.at(-1)?.[0].panel.question).toEqual(buildQuestion(form))
+})
+
+it('warns about parallel array expansions and remembers the choice only when confirmed', async () => {
+  const user = userEvent.setup()
+  const container = { type: 'array', show: false, filter: true, aggregate: false, time: false, element: {
+    name: '', type: 'text', show: true, filter: true, aggregate: false, time: false,
+  } }
+  const shape = (await mocks.shape()).dataset
+  mocks.shape.mockResolvedValue({ sqlFeatures: [{ name: 'UNNEST' }], sqlFunctions: [{ name: 'array_contains' }],
+    dataset: { ...shape, columns: [...shape.columns, ...['tags', 'channels', 'regions'].map((name) => ({ ...container, name }))] } })
+  mount()
+  const dimensions = within(await screen.findByRole('group', { name: 'datasets.flagDimension' }))
+  const warnings = () => within(screen.getByRole('dialog', { name: 'dashboards.arrayWarningTitle' }))
+  const expand = (path: string) => user.click(dimensions.getByRole('button', { name: `dashboards.arrayAnalyzeFor ${path}` }))
+  await expand('tags')
+  expect(warnings().getByText('dashboards.arrayWarningRemove')).toBeVisible()
+  expect(warnings().queryByRole('checkbox')).toBeNull()
+  await user.click(warnings().getByRole('button', { name: 'dashboards.arrayWarningContinue' }))
+  await expand('channels')
+  await user.click(warnings().getByRole('checkbox'))
+  await user.click(warnings().getByRole('button', { name: 'common.cancel' }))
+  expect(dashboardDrafts.getPanel('', board.id, 'panel')?.form.expandArrays).toEqual(['tags'])
+  await expand('channels')
+  expect(warnings().getByRole('checkbox')).not.toBeChecked()
+  await user.click(warnings().getByRole('checkbox'))
+  await user.click(warnings().getByRole('button', { name: 'dashboards.arrayWarningContinue' }))
+  await expand('regions')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(dashboardDrafts.getPanel('', board.id, 'panel')?.form.expandArrays).toEqual(['tags', 'channels', 'regions'])
+  expect(localStorage.getItem('wb.dashboard.skip-multiple-array-warning')).toBe('1')
 })
 
 it('adds an authorized map value for a known key without requesting the list of keys', async () => {

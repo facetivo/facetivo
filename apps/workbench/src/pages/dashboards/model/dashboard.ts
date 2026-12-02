@@ -26,7 +26,7 @@ import type {
 } from '@console/types'
 import { definitionReference } from '@console/components/dataset/fields/fieldMetadata'
 import { SLOTS, parseChartSpec } from '../../../chart-spec/model/spec'
-import { dimensionFieldOf, fieldExpression, fieldPathOf, isNestedField, isScalarField } from '../../../chart-spec/model/field'
+import { arrayParents, dimensionFieldOf, EXPANDED_COUNT, EXPANDED_COUNT_KEY, fieldExpression, fieldPathOf, isNestedField, isScalarField } from '../../../chart-spec/model/field'
 import type { ChartKind, ChartPanel, PanelFormat } from '../../../chart-spec/model/spec'
 import type { Localized } from '../../../chart-spec/model/text'
 
@@ -43,6 +43,9 @@ const integer = (value: unknown, min: number, max: number): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
 const optionalString = (value: unknown) => value === undefined || typeof value === 'string'
 const OPERATORS = ['eq', 'ne', 'in', 'not_in', 'gt', 'gte', 'lt', 'lte', 'contains', 'not_contains', 'like', 'not_like', 'range', 'last']
+function validExpansions(value: unknown): boolean {
+  return value === undefined || strings(value) && value.every((path) => path.trim() !== '') && new Set(value).size === value.length
+}
 
 function validFormat(value: unknown): boolean {
   if (value === undefined) return true
@@ -92,7 +95,8 @@ function validExpr(value: unknown, depth = 0): boolean {
 }
 
 function validQuestion(value: unknown): boolean {
-  if (!object(value) || !Array.isArray(value.select) || value.select.length === 0 || !validDefinitionFilters(value.definitionFilters)) return false
+  if (!object(value) || !Array.isArray(value.select) || value.select.length === 0 ||
+      !validDefinitionFilters(value.definitionFilters) || !validExpansions(value.expandArrays)) return false
   const keys = new Set<string>()
   for (const one of value.select) {
     if (!object(one) || typeof one.key !== 'string' || !one.key || keys.has(one.key) || !validExpr(one.expr)) return false
@@ -132,7 +136,8 @@ function validViz(raw: unknown): boolean {
 
 function validPanelFilter(value: unknown): boolean {
   return object(value) && typeof value.field === 'string' && value.field.trim() !== '' &&
-    typeof value.op === 'string' && OPERATORS.includes(value.op) && value.op !== 'like' && value.op !== 'not_like' && strings(value.values)
+    typeof value.op === 'string' && (value.op === 'has_element' || OPERATORS.includes(value.op)) &&
+    value.op !== 'like' && value.op !== 'not_like' && strings(value.values)
 }
 
 function validFilter(value: unknown): value is DashboardFilter {
@@ -232,7 +237,7 @@ export function isPanelForm(value: unknown): value is PanelForm {
   return object(value) && value.mode === undefined && typeof value.dataset === 'string' && strings(value.rows) && strings(value.columns) && strings(value.measures) &&
     strings(value.rightAxis) && typeof value.kind === 'string' && Object.hasOwn(SLOTS, value.kind) &&
     typeof value.title === 'string' && typeof value.timezone === 'string' && Array.isArray(value.filters) &&
-    value.filters.every(validPanelFilter) && validDefinitionFilters(value.definitionFilters) && validFormat(value.format) &&
+    value.filters.every(validPanelFilter) && validDefinitionFilters(value.definitionFilters) && validExpansions(value.expandArrays) && validFormat(value.format) &&
     (value.stack === undefined || ['grouped', 'stacked', 'percent'].includes(String(value.stack))) &&
     (value.order === undefined || object(value.order) && typeof value.order.by === 'string' && typeof value.order.desc === 'boolean') &&
     (value.limit === undefined || integer(value.limit, 1, 1_000_000))
@@ -561,6 +566,7 @@ function columnKey(path: string): string {
 }
 
 export function measureExpr(spec: string): { expr: DatasetQueryModel; key: string } {
+  if (spec === EXPANDED_COUNT) return { expr: { kind: 'call', fn: 'count', args: [] }, key: EXPANDED_COUNT_KEY }
   const reference = /^@([a-z_][a-z0-9_]*)#([1-9][0-9]*)$/.exec(spec)
   if (reference) {
     const [, name, pinned] = reference
@@ -601,6 +607,37 @@ export function measureFn(spec: string): string {
   return at < 0 ? '' : spec.slice(0, at)
 }
 
+export function supportsElementGrain(spec: string): boolean {
+  return !spec || spec === EXPANDED_COUNT || measureFn(spec) === DISTINCT_COUNT || measureFn(spec) === 'col' ||
+    arrayParents(measureBase(spec)).length > 0
+}
+
+export function arrayGrainChange(form: PanelForm, path: string) {
+  const previous = form.expandArrays ?? []
+  const removing = previous.includes(path)
+  const depends = (field: string) => arrayParents(field.split('@')[0]).includes(path)
+  const expanded = removing ? previous.filter((one) => one !== path && !depends(one)) : [...previous, path]
+  const removeMeasure = (spec: string) => removing
+    ? depends(measureBase(spec)) || spec === EXPANDED_COUNT && expanded.length === 0
+    : !supportsElementGrain(spec)
+  const removed = form.measures.filter(removeMeasure)
+  const rows = form.rows.filter((one) => !removing || !depends(one))
+  const columns = form.columns.filter((one) => !removing || !depends(one))
+  const filters = form.filters.filter((one) => !removing || !depends(one.field))
+  const multiplies = !removing && previous.some((one) => !depends(one) && !arrayParents(path).includes(one))
+  return {
+    removing, multiplies, removed,
+    dropsSelections: Boolean(removed.length || rows.length !== form.rows.length || columns.length !== form.columns.length || filters.length !== form.filters.length),
+    next: {
+      expandArrays: expanded.length ? expanded : undefined,
+      measures: form.measures.filter((one) => !removeMeasure(one)),
+      order: form.order?.by && removeMeasure(form.order.by) ? { ...form.order, by: '' } : form.order,
+      rightAxis: form.rightAxis.filter((key) => !removed.some((spec) => measureKey(spec) === key)),
+      rows, columns, filters,
+    } satisfies Partial<PanelForm>,
+  }
+}
+
 export function measureKey(spec: string): string {
   return measureExpr(spec).key
 }
@@ -626,6 +663,7 @@ function dimensionExpression(spec: string): DatasetQueryModel {
 /** The editable fields of a dashboard panel, including its query and display settings. */
 export interface PanelForm {
   dataset: string
+  expandArrays?: string[]
   /**
    * The values down the side, outermost first.
    *
@@ -766,6 +804,9 @@ function orderOf(question: DatasetPanelQuestion | undefined): PanelForm['order']
   const order = question?.order?.[0]
   if (!order) return undefined
   const expr = order.expr
+  if (question?.expandArrays?.length && expr.kind === 'call' && expr.fn === 'count' && !expr.args?.length) {
+    return { by: EXPANDED_COUNT, desc: Boolean(order.desc) }
+  }
   const select = question?.select ?? []
   const group = question?.group ?? []
   const groupedNames = new Set(group.map((at) => dimensionFieldOf(select[at - 1]?.expr)?.path).filter(Boolean))
@@ -846,6 +887,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
       if (one.expr.kind === 'definition' && validDefinitionRef(one.expr)) return definitionReference(one.expr)
       const call = one.expr?.fn
       const column = fieldPathOf(one.expr.args?.[0])
+      if (panel.question?.expandArrays?.length && call === 'count' && !one.expr.args?.length) return EXPANDED_COUNT
       if (call === 'count' && one.expr?.distinct && column) return `${DISTINCT_COUNT}:${column}`
       if (call === 'percentile' && column && one.key?.startsWith('p90_')) return `percentile:${column}`
       const field = fieldPathOf(one.expr)
@@ -855,6 +897,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     .filter((one) => one !== '' && !axes.includes(one))
   return {
     dataset: panel.dataset ?? '',
+    expandArrays: panel.question?.expandArrays,
     measures: panel.viz.kind === 'boxplot' ? measures.slice(0, 1) : measures,
     rows,
     columns,
@@ -942,7 +985,10 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
     columns: slots.columns ? form.columns : [],
   }
   const measures = slots.measures ? form.measures : []
-  const filters = form.definitionFilters?.length ? { definitionFilters: form.definitionFilters } : {}
+  const inputs = {
+    ...(form.definitionFilters?.length ? { definitionFilters: form.definitionFilters } : {}),
+    ...(form.expandArrays?.length ? { expandArrays: form.expandArrays } : {}),
+  }
 
   // A number and a gauge are one figure: they group by nothing. Everything else groups by every
   // level the panel names — the rows first, then whatever it put across the top.
@@ -971,7 +1017,7 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
         key: `p${String(share).replace('.', '')}_${columnKey(column)}`,
       })
     }
-    return { select, ...filters, group: levels.map((_, at) => at + 1) }
+    return { select, ...inputs, group: levels.map((_, at) => at + 1) }
   }
   // A histogram is the spread of one column's raw values: folding them first would leave one number
   // to cut into bins. The bins themselves are drawn from the rows, not asked for.
@@ -979,7 +1025,7 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
     const column = measureBase(measures.find(Boolean) ?? '')
     const question: DatasetPanelQuestion = {
       select: column ? [{ expr: fieldExpression(column), key: columnKey(column) }] : [],
-      ...filters,
+      ...inputs,
     }
     if (form.limit) question.limit = form.limit
     return question
@@ -992,7 +1038,7 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
     select.push({ expr: built.expr, key: built.key })
   }
 
-  const question: DatasetPanelQuestion = { select, ...filters }
+  const question: DatasetPanelQuestion = { select, ...inputs }
   // A panel that asked for 60 rows keeps asking for 60: opening it for a change is not a reason to
   // pull the whole table.
   if (form.limit) question.limit = form.limit

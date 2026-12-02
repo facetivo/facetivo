@@ -44,6 +44,7 @@ func structuredPanelOf(panel structuredPanelQuery) (structuredPanelQuery, error)
 type dashboardQuestion struct {
 	domain.Question
 	DefinitionFilters []domain.DataDefinitionRef `json:"definitionFilters,omitempty"`
+	ExpandArrays      []string                   `json:"expandArrays,omitempty"`
 }
 
 func readPanelQuestion(raw json.RawMessage) (dashboardQuestion, error) {
@@ -65,53 +66,60 @@ func readPanelQuestion(raw json.RawMessage) (dashboardQuestion, error) {
 			return question, fmt.Errorf("select a versioned filter definition")
 		}
 	}
-	expressions := append([][]domain.Expr{question.Where, question.Having, question.GroupKeys}, question.GroupSets...)
-	for _, selection := range question.Select {
-		expressions = append(expressions, []domain.Expr{selection.Expr})
-	}
-	for _, sort := range question.Order {
-		expressions = append(expressions, []domain.Expr{sort.Expr})
-	}
-	for _, list := range expressions {
-		for _, expr := range list {
-			if expr.Kind == domain.ExprDataDefinition && (!sqlparse.ValidDataDefinitionName(expr.Name) || expr.DefinitionVersion <= 0) {
-				return question, fmt.Errorf("select a versioned data definition")
-			}
-			if panelExprHasSource(expr) {
-				return question, sourcesError
-			}
+	for _, expr := range panelExpressions(&question.Question) {
+		if expr.Kind == domain.ExprDataDefinition && (!sqlparse.ValidDataDefinitionName(expr.Name) || expr.DefinitionVersion <= 0) {
+			return question, fmt.Errorf("select a versioned data definition")
+		}
+		if walkPanelExpr(expr, func(node *domain.Expr) bool { return node.From != "" || node.Query != nil }) {
+			return question, sourcesError
 		}
 	}
 	return question, nil
 }
 
-func panelExprHasSource(expr domain.Expr) bool {
-	if expr.From != "" || expr.Query != nil {
+func panelExpressions(question *domain.Question) []*domain.Expr {
+	var expressions []*domain.Expr
+	for i := range question.Select {
+		expressions = append(expressions, &question.Select[i].Expr)
+	}
+	for i := range question.Order {
+		expressions = append(expressions, &question.Order[i].Expr)
+	}
+	for _, list := range append([][]domain.Expr{question.Where, question.Having, question.GroupKeys}, question.GroupSets...) {
+		for i := range list {
+			expressions = append(expressions, &list[i])
+		}
+	}
+	return expressions
+}
+
+func walkPanelExpr(expr *domain.Expr, visit func(*domain.Expr) bool) bool {
+	if visit(expr) {
 		return true
 	}
-	for _, arg := range expr.Args {
-		if panelExprHasSource(arg) {
+	for i := range expr.Args {
+		if walkPanelExpr(&expr.Args[i], visit) {
 			return true
 		}
 	}
-	for _, arm := range expr.Whens {
-		if panelExprHasSource(arm.Cond) || panelExprHasSource(arm.Then) {
+	for i := range expr.Whens {
+		if walkPanelExpr(&expr.Whens[i].Cond, visit) || walkPanelExpr(&expr.Whens[i].Then, visit) {
 			return true
 		}
 	}
 	for _, child := range []*domain.Expr{expr.Else, expr.Filter} {
-		if child != nil && panelExprHasSource(*child) {
+		if child != nil && walkPanelExpr(child, visit) {
 			return true
 		}
 	}
 	if expr.Window != nil {
-		for _, arg := range expr.Window.Partition {
-			if panelExprHasSource(arg) {
+		for i := range expr.Window.Partition {
+			if walkPanelExpr(&expr.Window.Partition[i], visit) {
 				return true
 			}
 		}
-		for _, sort := range expr.Window.Order {
-			if panelExprHasSource(sort.Expr) {
+		for i := range expr.Window.Order {
+			if walkPanelExpr(&expr.Window.Order[i].Expr, visit) {
 				return true
 			}
 		}
@@ -139,6 +147,14 @@ func panelQuestion(panel structuredPanelQuery, conditions []panelCondition, decl
 		return domain.Question{}, err
 	}
 	question := input.Question
+	arrays, joins, err := panelArraySources(decl, input.ExpandArrays)
+	if err != nil {
+		return question, err
+	}
+	if len(joins) != 0 {
+		question.From.As = "panel_source"
+		question.Joins = joins
+	}
 	for _, ref := range input.DefinitionFilters {
 		question.Where = append(question.Where, domain.Expr{
 			Kind: domain.ExprDataDefinition, Name: ref.Name, DefinitionVersion: ref.Version,
@@ -164,12 +180,93 @@ func panelQuestion(panel structuredPanelQuery, conditions []panelCondition, decl
 	for i := range question.Order {
 		applyPanelZone(&question.Order[i].Expr, zone)
 	}
-	where, err := panelPredicates(panel, panelConditions(panel.Filters, conditions), decl)
+	if err := bindPanelElements(&question, decl, arrays); err != nil {
+		return question, err
+	}
+	where, err := panelPredicates(panel, panelConditions(panel.Filters, conditions), decl, arrays)
 	if err != nil {
 		return question, err
 	}
 	question.Where = append(question.Where, where...)
 	return question, nil
+}
+
+func bindPanelElements(question *domain.Question, decl *domain.Dataset, arrays map[string]domain.Expr) error {
+	bind := func(expr *domain.Expr) bool {
+		path, element := strings.CutSuffix(expr.Name, "[]")
+		if expr.Kind != domain.ExprColumn || !element {
+			return false
+		}
+		binding, ok := arrays[path]
+		if ok {
+			expr.From, expr.Name = binding.From, binding.Name
+		}
+		return !ok
+	}
+	for _, expr := range panelExpressions(question) {
+		if walkPanelExpr(expr, bind) {
+			return fmt.Errorf("expand the array before querying one of its elements")
+		}
+	}
+	if len(arrays) == 0 {
+		return nil
+	}
+	measures := make(map[string]bool, len(decl.Measures))
+	for _, measure := range decl.Measures {
+		measures[measure.Name] = true
+	}
+	usesOriginalMeasure := func(expr *domain.Expr) bool {
+		if expr.Kind == domain.ExprColumn {
+			return expr.From == "" && measures[expr.Name]
+		}
+		if expr.Kind == domain.ExprDataDefinition {
+			return true
+		}
+		name := strings.ToLower(strings.TrimSpace(expr.Fn))
+		fn, ok := querylang.Function(name)
+		if expr.Kind != domain.ExprCall || !ok || !fn.Aggregate || name == "count" && expr.Distinct {
+			return false
+		}
+		for i := range expr.Args {
+			if walkPanelExpr(&expr.Args[i], func(arg *domain.Expr) bool { return arg.Kind == domain.ExprColumn && arg.From == "" }) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, selectItem := range question.Select {
+		if walkPanelExpr(&selectItem.Expr, usesOriginalMeasure) {
+			return fmt.Errorf("use an element-grain measure or count distinct original rows in a panel with expanded arrays")
+		}
+	}
+	for _, sort := range question.Order {
+		if walkPanelExpr(&sort.Expr, usesOriginalMeasure) {
+			return fmt.Errorf("sort by an element-grain measure or a count of distinct original rows")
+		}
+	}
+	return nil
+}
+
+func panelArraySources(decl *domain.Dataset, paths []string) (map[string]domain.Expr, []domain.Join, error) {
+	if len(paths) == 0 {
+		return nil, nil, nil
+	}
+	arrays := make(map[string]domain.Expr, len(paths))
+	joins := make([]domain.Join, 0, len(paths))
+	for _, path := range paths {
+		if _, exists := arrays[path]; exists {
+			return nil, nil, fmt.Errorf("array %q is already expanded", path)
+		}
+		column, expr, ok := querylang.ResolveDatasetFieldWithArrays(decl, path, arrays)
+		if !ok || column.DataType != datasource.TypeArray || column.Element == nil {
+			return nil, nil, fmt.Errorf("array %q is unavailable for expansion", path)
+		}
+		alias := fmt.Sprintf("panel_array_%d", len(joins)+1)
+		const element = "array_element"
+		joins = append(joins, domain.Join{Kind: domain.JoinCross, As: alias, Source: domain.Source{Unnest: &expr, Element: element}})
+		arrays[path] = domain.Expr{Kind: domain.ExprColumn, From: alias, Name: element}
+	}
+	return arrays, joins, nil
 }
 
 func applyPanelZone(expr *domain.Expr, zone string) {
@@ -179,7 +276,7 @@ func applyPanelZone(expr *domain.Expr, zone string) {
 }
 
 // Each distinct condition narrows the panel, including both bounds of a date range.
-func panelPredicates(panel structuredPanelQuery, conditions []panelCondition, decl *domain.Dataset) ([]domain.Expr, error) {
+func panelPredicates(panel structuredPanelQuery, conditions []panelCondition, decl *domain.Dataset, arrays map[string]domain.Expr) ([]domain.Expr, error) {
 	var where []domain.Expr
 	seen := map[string]bool{}
 	for _, item := range conditions {
@@ -188,7 +285,7 @@ func panelPredicates(panel structuredPanelQuery, conditions []panelCondition, de
 			continue
 		}
 		seen[string(identity)] = true
-		column, expr, ok := filterableField(decl, strings.TrimSpace(item.Field))
+		column, expr, ok := panelFilterField(decl, strings.TrimSpace(item.Field), item.Op, arrays)
 		if !ok {
 			return nil, fmt.Errorf("filter field %q is unavailable on this dataset", item.Field)
 		}
@@ -202,6 +299,10 @@ func panelPredicates(panel structuredPanelQuery, conditions []panelCondition, de
 }
 
 func panelComparison(left domain.Expr, column domain.DatasetColumn, op string, values []string, zone string) []domain.Expr {
+	if op == "has_element" {
+		value := domain.Expr{Kind: domain.ExprLiteral, Type: column.DataType, Value: inPanelZone(values[0], column, zone)}
+		return []domain.Expr{{Kind: domain.ExprCall, Fn: "array_contains", Args: []domain.Expr{left, value}}}
+	}
 	binary := func(op string, right domain.Expr) domain.Expr {
 		return domain.Expr{Kind: domain.ExprBinary, Op: op, Args: []domain.Expr{left, right}}
 	}
@@ -271,7 +372,17 @@ func panelComparison(left domain.Expr, column domain.DatasetColumn, op string, v
 }
 
 func filterableField(decl *domain.Dataset, path string) (domain.DatasetColumn, domain.Expr, bool) {
-	column, expr, ok := querylang.ResolveDatasetField(decl, path)
+	return panelFilterField(decl, path, "", nil)
+}
+
+func panelFilterField(decl *domain.Dataset, path, op string, arrays map[string]domain.Expr) (domain.DatasetColumn, domain.Expr, bool) {
+	column, expr, ok := querylang.ResolveDatasetFieldWithArrays(decl, path, arrays)
+	if op == "has_element" {
+		if ok && column.Filterable && column.DataType == datasource.TypeArray && column.Element != nil && querylang.IsScalar(column.Element.DataType) {
+			return *column.Element, expr, true
+		}
+		return domain.DatasetColumn{}, domain.Expr{}, false
+	}
 	if !ok || !column.Filterable || expr.Kind != domain.ExprColumn && !querylang.IsScalar(column.DataType) {
 		return domain.DatasetColumn{}, domain.Expr{}, false
 	}

@@ -245,15 +245,23 @@ func (s *Service) checkDashboardSources(ctx context.Context, actor *domain.User,
 		}
 		dataset := body.DatasetOf(panel)
 		old := oldPanels[panel.ID]
-		if dataset == previous.DatasetOf(old) && reflect.DeepEqual(old.Filters, panel.Filters) {
+		question, _ := readPanelQuestion(panel.Question)
+		oldQuestion, _ := readPanelQuestion(old.Question)
+		if dataset == previous.DatasetOf(old) && reflect.DeepEqual(old.Filters, panel.Filters) &&
+			slices.Equal(oldQuestion.ExpandArrays, question.ExpandArrays) {
 			continue
 		}
 		decl, err := datasetOf(dataset)
 		if err != nil {
 			return err
 		}
+		arrays, _, err := panelArraySources(decl, question.ExpandArrays)
+		if err != nil {
+			errors[fmt.Sprintf("body.panels[%d].question.expandArrays", i)] = err.Error()
+			continue
+		}
 		for j, filter := range panel.Filters {
-			if _, _, ok := filterableField(decl, filter.Field); !ok {
+			if _, _, ok := panelFilterField(decl, filter.Field, filter.Op, arrays); !ok {
 				errors[fmt.Sprintf("body.panels[%d].filters[%d].field", i, j)] = "Select a filterable field from the panel's dataset."
 			}
 		}
@@ -649,7 +657,7 @@ func checkPanelFilters(fields map[string]string, path string, filters []domain.D
 			if len(filter.Values) == 0 || slices.Contains(filter.Values, "") {
 				fields[item+".values"] = "Enter one or more filter values."
 			}
-		case domain.OpEq, domain.OpNe, domain.OpGt, domain.OpGte, domain.OpLt, domain.OpLte, "contains", "not_contains":
+		case domain.OpEq, domain.OpNe, domain.OpGt, domain.OpGte, domain.OpLt, domain.OpLte, "contains", "not_contains", "has_element":
 			if len(filter.Values) != 1 || !nonemptyFilterValue(filter.Values[0]) {
 				fields[item+".values"] = "Enter a filter value."
 			}

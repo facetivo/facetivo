@@ -1141,6 +1141,7 @@ export interface DatasetQuerySelect {
 /** The structured single-dataset query accepted by the dashboard panel endpoints. */
 export interface DatasetPanelQuestion {
   definitionFilters?: DatasetDefinitionRef[]
+  expandArrays?: string[]
   select: DatasetQuerySelect[]
   group?: number[]
   groupKeys?: DatasetQueryModel[]
@@ -1658,7 +1659,7 @@ export interface PanelFilter {
    * what a reader means; how the database spells it (`LIKE '%…%'`) is the server's business, which is
    * why `like` is not one of these.
    */
-  op: 'eq' | 'ne' | 'in' | 'not_in' | 'gt' | 'gte' | 'lt' | 'lte' | 'range' | 'last' | 'contains' | 'not_contains'
+  op: 'eq' | 'ne' | 'in' | 'not_in' | 'gt' | 'gte' | 'lt' | 'lte' | 'range' | 'last' | 'contains' | 'not_contains' | 'has_element'
   /** Always strings: the value is what the column holds, and the literal is written from its type. */
   values: string[]
 }

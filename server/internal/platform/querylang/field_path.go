@@ -11,6 +11,12 @@ import (
 // ResolveDatasetField resolves a panel reference against the published schema. The reference can
 // traverse structs and select map values by a typed literal. The compiler checks how it is used.
 func ResolveDatasetField(dataset *domain.Dataset, path string) (domain.DatasetColumn, domain.Expr, bool) {
+	return ResolveDatasetFieldWithArrays(dataset, path, nil)
+}
+
+// ResolveDatasetFieldWithArrays also follows [] into array elements registered by the caller.
+// The map keys are array paths, without their final [].
+func ResolveDatasetFieldWithArrays(dataset *domain.Dataset, path string, arrays map[string]domain.Expr) (domain.DatasetColumn, domain.Expr, bool) {
 	name, rest := fieldName(path)
 	column, ok := namedField(dataset.Columns, name)
 	expr := domain.Expr{Kind: domain.ExprColumn, Name: name}
@@ -24,6 +30,15 @@ func ResolveDatasetField(dataset *domain.Dataset, path string) (domain.DatasetCo
 			column, ok = namedField(column.Fields, name)
 			expr = domain.Expr{Kind: domain.ExprField, Field: name, Args: []domain.Expr{expr}}
 		case '[':
+			if after, element := strings.CutPrefix(rest, "[]"); element {
+				var binding domain.Expr
+				binding, ok = arrays[path[:len(path)-len(rest)]]
+				if !ok || column.DataType != datasource.TypeArray || column.Element == nil {
+					return domain.DatasetColumn{}, domain.Expr{}, false
+				}
+				column, expr, rest = *column.Element, binding, after
+				continue
+			}
 			var key domain.Expr
 			key, rest, ok = mapSelector(rest[1:])
 			if ok {

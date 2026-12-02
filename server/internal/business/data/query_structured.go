@@ -32,8 +32,9 @@ func (s *DatasetService) QueryStructuredDataset(ctx context.Context, actor *doma
 	if err != nil {
 		return nil, err
 	}
-	if (question.From != (domain.Source{}) && question.From != (domain.Source{Dataset: decl.Slug})) ||
-		len(question.Joins)+len(question.With)+len(question.UnionAll) != 0 {
+	validBase := question.From == (domain.Source{Dataset: question.From.Dataset, As: question.From.As}) &&
+		(question.From.Dataset == "" || question.From.Dataset == decl.Slug)
+	if !validBase || len(question.With)+len(question.UnionAll) != 0 || !onlyArrayExpansions(question.Joins) {
 		return nil, httpx.ValidationError(map[string]string{"from.dataset": "A structured panel reads its selected dataset. Use Dataset SQL for multiple sources."})
 	}
 	if err := s.bindStructuredDefinitions(ctx, definitions.ForWorkspace(actor, groupID), decl, &question); err != nil {
@@ -41,6 +42,17 @@ func (s *DatasetService) QueryStructuredDataset(ctx context.Context, actor *doma
 	}
 	question.From.Dataset = decl.Slug
 	return s.runCachedDatasetQuery(ctx, actor, question, map[string]*domain.Dataset{decl.Slug: decl}, domainID)
+}
+
+func onlyArrayExpansions(joins []domain.Join) bool {
+	for _, join := range joins {
+		source := join.Source
+		if join.Kind != domain.JoinCross || source.Unnest == nil ||
+			source != (domain.Source{Unnest: source.Unnest, Element: source.Element}) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *DatasetService) bindStructuredDefinitions(ctx context.Context, scope definitions.Scope,

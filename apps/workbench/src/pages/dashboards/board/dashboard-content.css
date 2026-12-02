@@ -575,6 +575,45 @@
   font-size: 0.75rem;
 }
 
+.wb-explore-array-action {
+  flex: none;
+  padding: 0.125rem 0.25rem;
+  border: 0;
+  border-radius: var(--theme-control-radius);
+  background: transparent;
+  color: rgb(var(--link));
+  font: inherit;
+  font-size: 0.6875rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wb-explore-array-action:hover,
+.wb-explore-array-action[aria-pressed="true"] {
+  background: rgb(var(--surface-nav-selected));
+}
+
+.wb-explore-array-grain .wb-explore-chip {
+  min-width: 0;
+  background: rgb(var(--surface-nav-selected));
+}
+
+.wb-explore-array-warning p {
+  margin: 0;
+}
+
+.wb-explore-array-remember {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+
+.wb-explore-array-remember input {
+  flex: none;
+  accent-color: rgb(var(--link));
+}
+
 .wb-explore-content .wb-explore-chips,
 .wb-explore-content .wb-explore-condition-list {
   flex: 1;

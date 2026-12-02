@@ -15,6 +15,7 @@ import { Button, Combobox, Field, IconButton, Input, Menu, Modal, Select, Spinne
 import {
   EyeIcon,
   ChevronDownIcon,
+  FunnelIcon,
   KeyIcon,
   MaximizeIcon,
   PanelLeftIcon,
@@ -27,11 +28,12 @@ import { DatasetFieldDrawer, DatasetFieldTree, fieldNodeMatches } from '@console
 import ChartCard from '../../../chart-spec/render/ChartCard'
 import { ChartKindPreview } from '../../../chart-spec/render/ChartKindPreview'
 import { fieldLabelsOf, pickText } from '../../../chart-spec/model/text'
-import { fieldParents, fieldPathLabel, fieldPathOf, isScalarField, mapKeySuffix, mapKeysOf } from '../../../chart-spec/model/field'
+import { arrayParents, EXPANDED_COUNT, fieldParents, fieldPathLabel, fieldPathOf, isScalarField, mapKeySuffix, mapKeysOf } from '../../../chart-spec/model/field'
 import { useDashboardDatasets } from '../model/datasets'
 import '../board/dashboard-content.css'
 import {
   answerKeys,
+  arrayGrainChange,
   asChartPanel,
   parseDashboardBody,
   parseDashboard,
@@ -50,6 +52,7 @@ import {
   groupConditions,
   readFilters,
   readPanelForm,
+  supportsElementGrain,
   type PanelForm,
   editorSlots,
 } from '../model/dashboard'
@@ -107,7 +110,10 @@ const OP_TEXT: Record<PanelFilter['op'], MessageKey> = {
   range: 'dashboards.opRange',
   contains: 'dashboards.opContains',
   not_contains: 'dashboards.opNotContains',
+  has_element: 'dashboards.arrayMembership',
 }
+
+const ARRAY_WARNING_PREF = 'wb.dashboard.skip-multiple-array-warning'
 
 /**
  * The control a moment wants: a date, a date and a time, or a time of day. The native inputs size
@@ -145,6 +151,7 @@ function ConditionEditor({
   const [entry, setEntry] = useState('')
   const columnSelect = useRef<HTMLSelectElement>(null)
   const field = columns.find((two) => two.name === one.field)
+  const valueField = field?.type === 'array' ? field.element : field
   const range = one.op === 'range'
   const relative = one.op === 'last'
   const multiple = one.op === 'in' || one.op === 'not_in'
@@ -162,11 +169,16 @@ function ConditionEditor({
         <option key={span} value={`now-${span}`}>{t(LAST_SPAN_TEXT[span] ?? 'dashboards.lastDays')}</option>
       ))}
     </Select>
-  ) : field?.time || ['date', 'datetime', 'instant', 'time'].includes(field?.type ?? '') ? (
-    <Input type={momentInput(field?.type)} value={one.values[0] ?? ''}
+  ) : field?.type === 'array' && valueField?.type === 'boolean' ? (
+    <Select value={one.values[0] ?? ''} onChange={(event) => onChange({ values: [event.target.value] })}>
+      <option value="">{t('dashboards.conditionValue')}</option>
+      <option value="true">true</option><option value="false">false</option>
+    </Select>
+  ) : valueField?.time || ['date', 'datetime', 'instant', 'time'].includes(valueField?.type ?? '') ? (
+    <Input type={momentInput(valueField?.type)} value={one.values[0] ?? ''}
       onChange={(event) => onChange({ values: range ? [event.target.value, one.values[1] ?? ''] : [event.target.value] })} />
   ) : (
-    <Input type={field?.type === 'number' ? 'number' : 'text'} step={field?.type === 'number' ? 'any' : undefined}
+    <Input type={valueField?.type === 'number' ? 'number' : 'text'} step={valueField?.type === 'number' ? 'any' : undefined}
       value={multiple ? entry : (one.values[0] ?? '')} placeholder={t('dashboards.conditionValue')}
       list={choices.length ? valuesId : undefined}
       onChange={(event) => multiple ? setEntry(event.target.value) : onChange({ values: [event.target.value] })}
@@ -263,6 +275,7 @@ function ConditionEditor({
  * size, and anything else by being one of a set or by containing something.
  */
 function opsFor(field?: { time?: boolean; type?: string }): PanelFilter['op'][] {
+  if (field?.type === 'array') return ['has_element']
   // A moment is a span or a bound; a number is a value or a bound; anything else is a value, a set, or
   // something it contains.
   // A moment is asked about as a span, a bound, or a span that moves: "the last seven days" is not
@@ -354,6 +367,7 @@ export function ExplorePage() {
     scope: string; path: string; role: ColumnRole; type: string; list: boolean; anchor: HTMLButtonElement
   }>()
   const [mapPaths, setMapPaths] = useState<{ scope: string; paths: string[] }>({ scope: '', paths: [] })
+  const [pendingArray, setPendingArray] = useState<{ path: string; role: ColumnRole; warn: boolean; remember: boolean }>()
   const [fieldDetails, setFieldDetails] = useState<{ dataset?: string; root?: DatasetFieldNode; node?: DatasetFieldNode; measure?: DatasetMeasure; definition?: DatasetDefinition }>()
   const [problem, setProblem] = useState('')
   const [sourceOpen, setSourceOpen] = useState(false)
@@ -413,6 +427,7 @@ export function ExplorePage() {
     const resolved = section ? { ...opened, dataset: section.dataset, timezone: '' } : opened
     setForm(resolved)
     setEditingCondition(null)
+    setPendingArray(undefined)
     setSourceDraft(resolved.dataset)
     setSourceOpen(!section && !resolved.dataset)
     setProblem('')
@@ -427,6 +442,9 @@ export function ExplorePage() {
     staleTime: Infinity,
   })
   const shape = shapeQuery.data?.dataset
+  const arraySupported = Boolean(shapeQuery.data?.sqlFeatures?.some((one) => one.name === 'UNNEST'))
+  const membershipSupported = Boolean(shapeQuery.data?.sqlFunctions?.some((one) => one.name === 'array_contains'))
+  const elementGrain = Boolean(form?.expandArrays?.length)
   const mapScope = `${address}:${form?.dataset ?? ''}`
   const mapKeys = useMemo(() => {
     const paths = form ? [
@@ -434,19 +452,23 @@ export function ExplorePage() {
       ...form.columns.map((one) => one.split('@')[0]),
       ...form.measures.map(measureBase),
       ...form.filters.map((one) => one.field),
+      ...(form.expandArrays ?? []),
       form.display.compare?.timeField ?? '',
     ] : []
     if (mapPaths.scope === mapScope) paths.push(...mapPaths.paths)
     return mapKeysOf(paths)
   }, [form, mapPaths, mapScope])
-  const catalog = useMemo(() => buildFieldCatalog(shape?.columns ?? [], mapKeys, Boolean(shape?.mapLookup)), [shape, mapKeys])
-  const columns = useMemo(() => catalogColumns(catalog), [catalog])
+  const expandArrays = form?.expandArrays
+  const catalog = useMemo(() => buildFieldCatalog(shape?.columns ?? [], {
+    keys: mapKeys, mapSupported: Boolean(shape?.mapLookup), arraySupported, membershipSupported, expanded: expandArrays ?? [],
+  }), [shape, mapKeys, arraySupported, membershipSupported, expandArrays])
+  const columns = useMemo(() => catalogColumns(catalog, membershipSupported), [catalog, membershipSupported])
   const fieldsByName = useMemo(() => new Map(columns.map((column) => [column.name, column])), [columns])
-  const filterableColumns = columns.filter((column) => column.filter && isScalarField(column.type))
+  const filterableColumns = columns.filter((column) => column.filter && (isScalarField(column.type) || column.type === 'array'))
 
   // A column can be offered as both a dimension and an aggregate, such as Group by quantity and Sum of quantity.
   const aggregateOnly = shape?.resultMode === 'aggregate'
-  const dimensions = columns.filter((one) => one.show && one.type !== 'struct')
+  const dimensions = columns.filter((one) => one.show && one.type !== 'array')
   const measures = shape?.measures ?? []
   const dataDefinitions = shape?.dataDefinitions ?? []
   // Nothing until the panel is known: drawing every slot first and narrowing after is a page that
@@ -455,7 +477,7 @@ export function ExplorePage() {
   // A column the dataset says may be added up is a number even when nobody declared a measure for
   // it: `sum(quantity)` is a real question, and the dataset already answered "yes, it may".
   // A number that may be added up is a measure whether or not it is also a point in time.
-  const summable = columns.filter((one) => one.aggregate && one.type === 'number')
+  const summable = columns.filter((one) => one.aggregate && one.type === 'number' && (!elementGrain || arrayParents(one.name).length))
 
   const conditionSummary = (one: PanelFilter) => {
     const name = fieldLabel(one.field)
@@ -514,7 +536,7 @@ export function ExplorePage() {
     queryKey: ['dataset-values', homeKey, form?.dataset ?? '', conditionField?.name ?? ''],
     queryFn: () => api.listColumnValues(form!.dataset, conditionField!.name, homeKey),
     enabled: Boolean(form?.dataset && conditionField?.show &&
-      ['text', 'boolean'].includes(conditionField.type) && !conditionField.time),
+      ['text', 'boolean'].includes(conditionField.type) && !conditionField.time && !arrayParents(conditionField.name).length),
     staleTime: 60_000,
   })
   const choices = (conditionValues.data?.rows ?? [])
@@ -618,7 +640,7 @@ export function ExplorePage() {
   }
 
   const rawChart = form?.kind === 'scatter' || form?.kind === 'histogram'
-  const acceptsMetricDefinition = !rawChart && form?.kind !== 'boxplot'
+  const acceptsMetricDefinition = !elementGrain && !rawChart && form?.kind !== 'boxplot'
   const oneMeasure = form?.kind === 'number' || form?.kind === 'histogram' || Boolean(form && SLOTS[form.kind].series === 1)
 
   const placeMeasure = (spec: string) => {
@@ -632,7 +654,8 @@ export function ExplorePage() {
     const declared = measures.some((one) => one.name === spec) || spec.startsWith('@')
     const field = fieldOf(measureBase(spec))
     if (rawChart && (!field?.show || field.type !== 'number')) return
-    const folded = rawChart ? `col:${measureBase(spec)}` : declared || spec.includes(':') ? spec : `count:${spec}`
+    const count = elementGrain && !arrayParents(spec).length ? DISTINCT_COUNT : 'count'
+    const folded = rawChart ? `col:${measureBase(spec)}` : declared || spec.includes(':') ? spec : `${count}:${spec}`
     if (form.measures.includes(folded)) return
     pickMeasure(folded)
   }
@@ -640,6 +663,7 @@ export function ExplorePage() {
   const pickMeasure = (name: string) => {
     if (!form) return
     if (name.startsWith('@') && !acceptsMetricDefinition) return
+    if (elementGrain && !supportsElementGrain(name)) return
     if (form.kind === 'scatter' || form.kind === 'histogram') name = `col:${measureBase(name)}`
     // A scatter plots columns, so the column is what goes in — `sum:amount` would be one point.
     if (form.measures.includes(name)) {
@@ -659,7 +683,8 @@ export function ExplorePage() {
       const isRaw = (value: PanelForm['kind']) => value === 'scatter' || value === 'histogram'
       const keep = isRaw(current.kind) === isRaw(kind)
       const single = kind === 'number' || kind === 'histogram' || SLOTS[kind].series === 1
-      const compatible = keep ? current.measures.filter((spec) => kind !== 'boxplot' || !spec.startsWith('@')) : []
+      const compatible = keep ? current.measures.filter((spec) => kind !== 'boxplot' ||
+        !spec.startsWith('@') && (!current.expandArrays?.length || arrayParents(measureBase(spec)).length)) : []
       const measures = single ? compatible.slice(0, 1) : compatible
       return { ...current, kind, measures, rightAxis: keep && !single ? current.rightAxis : [] }
     })
@@ -678,13 +703,14 @@ export function ExplorePage() {
       setForm({ ...next, title: form.title, storedTitle: form.storedTitle })
       setNeedle('')
       setPendingMap(undefined)
+      setPendingArray(undefined)
     }
     setSourceOpen(false)
   }
 
-  const measureLabel = (spec: string) =>
-    label(measures.find((one) => one.name === measureBase(spec))) ||
-    fieldLabel(measureBase(spec))
+  const expandedCountLabel = t((expandArrays?.length ?? 0) > 1 ? 'dashboards.expandedRowCount' : 'dashboards.elementCount')
+  const measureLabel = (spec: string) => spec === EXPANDED_COUNT ? expandedCountLabel
+    : label(measures.find((one) => one.name === measureBase(spec))) || fieldLabel(measureBase(spec))
 
   const setMeasureFn = (at: number, fn: string) => {
     if (!form) return
@@ -732,7 +758,8 @@ export function ExplorePage() {
     return !grouped && fieldOf(fieldPathOf(entry.expr) ?? '')?.type === 'number'
   }
   const numericKeys = keysOfAnswer.filter(isNumeric)
-  const compareTimes = filterableColumns.filter((one) => one.time).map((one) => ({ value: one.name, text: fieldLabel(one.name) }))
+  const compareTimes = filterableColumns.filter((one) => one.time && !arrayParents(one.name).length)
+    .map((one) => ({ value: one.name, text: fieldLabel(one.name) }))
   const patchDisplay = (next: Partial<PanelForm['display']>) =>
     setForm((current) => (current ? { ...current, display: { ...current.display, ...next } } : current))
 
@@ -882,6 +909,7 @@ export function ExplorePage() {
   const needleLower = needle.trim().toLocaleLowerCase(locale)
   const localeOfFields = shape?.defaultLocale ?? 'en'
   const matches = (...values: string[]) => values.some((value) => value.toLocaleLowerCase(locale).includes(needleLower))
+  const showExpandedCount = elementGrain && !rawChart && form.kind !== 'boxplot' && matches(expandedCountLabel)
   const columnGroups = COLUMN_ROLES.map((role) => ({
     role,
     columns: fieldsForRole(catalog, role, (field) => field.key ? matches(field.key.value, field.path)
@@ -921,16 +949,33 @@ export function ExplorePage() {
   const toggleBranch = (key: string, open: boolean) => setBranches((current) => ({ scope: foldScope,
     open: { ...(current.scope === foldScope ? current.open : {}), [key]: open },
   }))
-  const renderColumn = ({ path, node, root, column, depth, key: mapKey, children, lookup }: CatalogField, role: ColumnRole): ReactNode => {
-    const name = mapKey ? `[${mapKey.type === 'text' ? JSON.stringify(mapKey.value) : mapKey.value}]` : label(column)
+  const applyArrayChange = (path: string, role: ColumnRole) => {
+    const change = arrayGrainChange(form, path)
+    patch(change.next)
+    if (!change.removing) toggleBranch(`${role}:${path}`, true)
+    setPendingArray(undefined)
+  }
+  const requestArrayChange = (path: string, role: ColumnRole) => {
+    const change = arrayGrainChange(form, path)
+    let skipWarning = false
+    try { skipWarning = localStorage.getItem(ARRAY_WARNING_PREF) === '1' } catch { /* storage is optional */ }
+    const warn = change.multiplies && !skipWarning
+    if (warn || change.dropsSelections) setPendingArray({ path, role, warn, remember: false })
+    else applyArrayChange(path, role)
+  }
+  const arrayChange = pendingArray ? arrayGrainChange(form, pendingArray.path) : undefined
+  const renderColumn = ({ path, node, root, column, depth, key: mapKey, children, lookup, array }: CatalogField, role: ColumnRole): ReactNode => {
+    const name = mapKey ? `[${mapKey.type === 'text' ? JSON.stringify(mapKey.value) : mapKey.value}]`
+      : node.role === 'element' ? t('dashboards.arrayElement') : label(column)
+    const inScope = arrayParents(path).every((parent) => expandArrays?.includes(parent))
     const inspect = () => setFieldDetails({ dataset: form.dataset, root, node })
     const title = fieldTooltip(mapKey ? fieldLabel(path) : name, path)
     const inset = { paddingInlineStart: `min(${depth * 20}px, 3.75rem)` }
-    if (children.length || lookup) {
+    if (children.length || lookup || array) {
       const key = `${role}:${path}`
       const picking = pendingMap?.scope === mapScope && pendingMap.path === path && pendingMap.role === role
       const opened = (branches.scope === foldScope ? branches.open[key] : undefined) ??
-        Boolean(needleLower || selectedPaths[role].some((field) => field.startsWith(`${path}.`) || field.startsWith(`${path}[`)))
+        Boolean(array?.expanded || needleLower || selectedPaths[role].some((field) => field.startsWith(`${path}.`) || field.startsWith(`${path}[`)))
       return <div key={path} role={mapKey ? 'group' : undefined} aria-label={mapKey ? fieldLabel(path) : undefined}>
         <div className="wb-explore-field-row" style={inset}>
           {children.length ? <button type="button" className="wb-explore-field wb-explore-field-branch"
@@ -940,24 +985,34 @@ export function ExplorePage() {
           </button> : <span className="wb-explore-field wb-explore-map-label" title={title}>
             <span className="wb-explore-field-name">{name}</span>
           </span>}
-          {lookup ? <IconButton type="button" label={t('dashboards.mapAddKeysFor', { name: fieldLabel(path) })}
+          {lookup && inScope ? <IconButton type="button" label={t('dashboards.mapAddKeysFor', { name: fieldLabel(path) })}
             aria-haspopup="dialog" aria-expanded={picking} aria-controls={picking ? mapPickerId : undefined}
             onClick={(event) => setPendingMap(picking ? undefined : {
               scope: mapScope, path, role, type: lookup.type, list: lookup.list, anchor: event.currentTarget,
             })}>
             <KeyIcon size={14} />
           </IconButton> : null}
+          {array?.expandable && inScope ? <button type="button" className="wb-explore-array-action"
+            aria-label={t(array.expanded ? 'dashboards.arrayStopFor' : 'dashboards.arrayAnalyzeFor', { name: fieldLabel(path) })}
+            title={t(array.expanded ? 'dashboards.arrayStopFor' : 'dashboards.arrayAnalyzeFor', { name: fieldLabel(path) })}
+            aria-pressed={array.expanded} onClick={() => requestArrayChange(path, role)}>
+            {t(array.expanded ? 'dashboards.arrayExpanded' : 'dashboards.arrayAnalyze')}
+          </button> : null}
+          {role === 'filterable' && array?.membership && inScope ? <IconButton type="button"
+            label={t('dashboards.arrayMembershipFor', { name: fieldLabel(path) })} aria-haspopup="dialog"
+            onClick={(event) => addCondition(path, event.currentTarget)}><FunnelIcon size={13} /></IconButton> : null}
           {fieldDetailsButton(mapKey ? fieldLabel(path) : path, inspect)}
         </div>
         {opened ? children.map((child) => renderColumn(child, role)) : null}
       </div>
     }
     const kind = role === 'aggregatable' || (rawChart && role === 'dimension') ? 'measure' : role
-    const spec = `${rawChart ? 'col' : column.type === 'number' ? 'sum' : 'count'}:${path}`
-    const canUse = fieldsByName.has(path) && (kind === 'filterable' ? column.filter && isScalarField(column.type)
+    const atElement = arrayParents(path).length > 0
+    const spec = `${rawChart ? 'col' : elementGrain && !atElement ? DISTINCT_COUNT : column.type === 'number' ? 'sum' : 'count'}:${path}`
+    const canUse = inScope && fieldsByName.has(path) && (kind === 'filterable' ? column.filter && isScalarField(column.type)
       : kind === 'dimension' ? Boolean(slots?.rows && column.show)
       : rawChart ? role === 'dimension' && column.show && column.type === 'number'
-      : column.aggregate)
+      : column.aggregate && (form.kind !== 'boxplot' || !elementGrain || atElement))
     const active = selectedPaths[role].includes(path)
     return <div className="wb-explore-field-row" key={path} style={inset}>
       <button type="button" className="wb-explore-field" title={title}
@@ -992,7 +1047,9 @@ export function ExplorePage() {
     }
     const taken = new Set(form.measures.filter(Boolean))
     return [
-      ...kept(measures).filter((one) => !taken.has(one.name))
+      ...(elementGrain && form.kind !== 'boxplot' && !taken.has(EXPANDED_COUNT)
+        ? [{ label: expandedCountLabel, onSelect: () => pickMeasure(EXPANDED_COUNT) }] : []),
+      ...kept(elementGrain ? [] : measures).filter((one) => !taken.has(one.name))
         .map((one) => ({ label: label(one), onSelect: () => pickMeasure(one.name) })),
       ...matchingDefinitions.filter((one) => acceptsMetricDefinition && one.kind === 'metric' && !taken.has(definitionReference(one)))
         .map((one) => ({ label: definitionReference(one), onSelect: () => toggleDefinition(one) })),
@@ -1017,8 +1074,12 @@ export function ExplorePage() {
       if (!aggregateOnly && column.show && form.rows.length + form.columns.length === 0) {
         available.push(['col', 'dashboards.aggregateRaw'])
       }
-      if (column.show || column.aggregate) available.push(['count', 'dashboards.aggregateCount'], [DISTINCT_COUNT, 'dashboards.aggregateCountDistinct'])
-      if (column.aggregate && column.type === 'number') available.push(
+      const elementColumn = !elementGrain || arrayParents(column.name).length > 0
+      if (column.show || column.aggregate) {
+        if (elementColumn) available.push(['count', 'dashboards.aggregateCount'])
+        available.push([DISTINCT_COUNT, 'dashboards.aggregateCountDistinct'])
+      }
+      if (elementColumn && column.aggregate && column.type === 'number') available.push(
         ['sum', 'dashboards.aggregateSum'], ['avg', 'dashboards.aggregateAvg'], ['max', 'dashboards.aggregateMax'],
         ['min', 'dashboards.aggregateMin'], ['percentile', 'dashboards.aggregateP90'],
       )
@@ -1187,8 +1248,16 @@ export function ExplorePage() {
           </div>
 
           {columnGroups.map(({ role, columns }) => (
-            <FieldSection key={role} label={t(fieldUsageLabels[role])} count={columns.reduce((total, field) => total + field.count, 0)}
+            <FieldSection key={role} label={t(fieldUsageLabels[role])}
+              count={columns.reduce((total, field) => total + field.count, role === 'aggregatable' && showExpandedCount ? 1 : 0)}
               expanded={!foldOf(role)} onToggle={() => toggleFold(role)}>
+              {role === 'aggregatable' && showExpandedCount ?
+                <div className="wb-explore-field-row">
+                  <button type="button" className="wb-explore-field" aria-pressed={form.measures.includes(EXPANDED_COUNT)}
+                    data-on={form.measures.includes(EXPANDED_COUNT) ? '' : undefined} onClick={() => pickMeasure(EXPANDED_COUNT)}>
+                    <span className="wb-explore-field-name">{expandedCountLabel}</span>
+                  </button>
+                </div> : null}
               {columns.map((field) => renderColumn(field, role))}
             </FieldSection>
           ))}
@@ -1196,7 +1265,7 @@ export function ExplorePage() {
             expanded={!foldOf('measure')} onToggle={() => toggleFold('measure')}>
             {matchingMeasures.map(one => <div className="wb-explore-field-row" key={one.name}>
               <button type="button" className="wb-explore-field" title={fieldTooltip(label(one), one.name)}
-                data-on={form.measures.includes(one.name) ? '' : undefined} draggable={!rawChart} disabled={rawChart}
+                data-on={form.measures.includes(one.name) ? '' : undefined} draggable={!rawChart && !elementGrain} disabled={rawChart || elementGrain}
                 onDragStart={() => setDragging({ name: one.name, kind: 'measure' })}
                 onDragEnd={() => setDragging(null)} onClick={() => pickMeasure(one.name)}>
                 <span className="wb-explore-field-name">{label(one)}</span>
@@ -1233,7 +1302,7 @@ export function ExplorePage() {
               setFieldDetails(undefined)
             }}>{t(hasDefinition(displayedDetails.definition) ? 'dashboards.remove' : 'dashboards.add')}</Button>
           ) : null}
-          {!rawChart && displayedDetails.node?.depth === 0 && displayedDetails.node.column.dimension && displayedDetails.node.column.aggregatable ?
+          {!elementGrain && !rawChart && displayedDetails.node?.depth === 0 && displayedDetails.node.column.dimension && displayedDetails.node.column.aggregatable ?
             <Button type="button" size="sm" onClick={() => {
               pickMeasure(`count:${displayedDetails.node!.column.name}`)
               setFieldDetails(undefined)
@@ -1249,6 +1318,17 @@ export function ExplorePage() {
           aria-label={singlePane ? undefined : t('dashboards.mobilePreview')} aria-labelledby={singlePane ? 'wb-explore-mobile-preview' : undefined}
           hidden={!previewVisible} inert={!previewVisible}>
           <div className="wb-explore-slots">
+            {elementGrain ? <div className="wb-explore-slot wb-explore-array-grain">
+              <span className="wb-explore-slot-name">{t('dashboards.arrayGrain')}</span>
+              <div className="wb-explore-chips">
+                {expandArrays?.map((path) => <span key={path} className="wb-explore-chip">
+                  <span className="wb-explore-chip-label" title={fieldLabel(path)}>{fieldLabel(path)}[]</span>
+                  <button type="button" className="wb-explore-chip-drop"
+                    aria-label={t('dashboards.arrayStopFor', { name: fieldLabel(path) })}
+                    onClick={() => requestArrayChange(path, 'dimension')}>×</button>
+                </span>)}
+              </div>
+            </div> : null}
             {/* Only the slots this kind reads: a pie has no second dimension, a number has no
                 axis, and a field put there would never reach the picture. */}
             {slots?.rows ? axisSlot('rows') : null}
@@ -1710,6 +1790,31 @@ export function ExplorePage() {
           setBranches((previous) => ({ scope, open: { ...(previous.scope === scope ? previous.open : {}), ...opened } }))
           setPendingMap(undefined)
         }} onClose={() => setPendingMap(undefined)} /> : null}
+
+      {pendingArray && arrayChange ? <Modal open size="sm" onClose={() => setPendingArray(undefined)}
+        title={t(arrayChange.removing ? 'dashboards.arrayRemoveTitle' : 'dashboards.arrayWarningTitle')}
+        description={arrayChange.removing ? t('dashboards.arrayRemoveDetails') : undefined}
+        footer={<>
+          <Button onClick={() => setPendingArray(undefined)}>{t('common.cancel')}</Button>
+          <Button variant="primary" onClick={() => {
+            if (pendingArray.warn && pendingArray.remember) {
+              try { localStorage.setItem(ARRAY_WARNING_PREF, '1') } catch { /* storage is optional */ }
+            }
+            applyArrayChange(pendingArray.path, pendingArray.role)
+          }}>{t(arrayChange.removing ? 'dashboards.remove' : 'dashboards.arrayWarningContinue')}</Button>
+        </>}>
+        {!arrayChange.removing ? <div className="dialog-stack wb-explore-array-warning">
+          {pendingArray.warn ? <p>{t('dashboards.arrayWarningMultiply')}</p> : null}
+          {arrayChange.removed.length ? <p>{t('dashboards.arrayWarningRemove', {
+            names: new Intl.ListFormat(locale).format(arrayChange.removed.map(measureLabel)),
+          })}</p> : null}
+          {pendingArray.warn ? <label className="wb-explore-array-remember">
+            <input type="checkbox" checked={pendingArray.remember}
+              onChange={(event) => setPendingArray({ ...pendingArray, remember: event.target.checked })} />
+            {t('dashboards.arrayWarningDontShow')}
+          </label> : null}
+        </div> : null}
+      </Modal> : null}
 
       <Modal open={sourceOpen && !section} onClose={() => setSourceOpen(false)} size="sm"
         title={t('dashboards.dataset')} description={form.dataset ? t('dashboards.sourceHint') : undefined}

@@ -25,12 +25,12 @@ func TestDateBoundsAndMultipleConditionsOnOneColumnSurvive(t *testing.T) {
 		{Field: "ordered_on", Op: "gte", Values: []string{"2026-11-03"}},
 		{Field: "ordered_on", Op: "lt", Values: []string{"2026-11-04"}},
 	}
-	where, _ := panelPredicates(structuredPanelQuery{}, conditions, decl)
+	where, _ := panelPredicates(structuredPanelQuery{}, conditions, decl, nil)
 	if len(where) != 2 || where[0].Op != domain.OpGte || where[1].Op != domain.OpLt {
 		t.Fatalf("both date bounds must apply: %v", where)
 	}
 	duplicate := append(conditions, conditions[0])
-	where, _ = panelPredicates(structuredPanelQuery{}, duplicate, decl)
+	where, _ = panelPredicates(structuredPanelQuery{}, duplicate, decl, nil)
 	if len(where) != 2 {
 		t.Fatalf("only exactly duplicate conditions should be removed: %v", where)
 	}
@@ -88,7 +88,7 @@ func TestPanelZoneReachesConditions(t *testing.T) {
 	conditions := []panelCondition{
 		{Field: "ordered_on", Op: domain.OpGte, Values: []string{"2026-11-03"}},
 	}
-	where, _ := panelPredicates(panel, conditions, decl)
+	where, _ := panelPredicates(panel, conditions, decl, nil)
 	if len(where) != 1 || where[0].Args[1].Value != "2026-11-02 16:00:00" {
 		t.Fatalf("the boundary did not move: %v", where)
 	}
@@ -106,14 +106,14 @@ func TestStructFilterUsesTheLeafTypeAndPermissions(t *testing.T) {
 	}}
 	panel := structuredPanelQuery{TimeZone: "Asia/Shanghai"}
 	condition := panelCondition{Field: "delivery.ordered_on", Op: domain.OpGte, Values: []string{"2026-11-03"}}
-	where, err := panelPredicates(panel, []panelCondition{condition}, decl)
+	where, err := panelPredicates(panel, []panelCondition{condition}, decl, nil)
 	if err != nil || len(where) != 1 || where[0].Args[0].Kind != domain.ExprField ||
 		where[0].Args[0].OutputName() != condition.Field || where[0].Args[1].Value != "2026-11-02 16:00:00" {
 		t.Fatalf("the filter did not resolve the leaf in its own timezone: %+v, %v", where, err)
 	}
 	for _, path := range []string{"delivery.private", "delivery.unknown", "delivery.items.ordered_on"} {
 		condition.Field = path
-		if _, err := panelPredicates(panel, []panelCondition{condition}, decl); err == nil {
+		if _, err := panelPredicates(panel, []panelCondition{condition}, decl, nil); err == nil {
 			t.Fatalf("accepted unsupported field %q", path)
 		}
 	}
@@ -130,12 +130,12 @@ func TestAMovingBoundaryStaysTheSameWords(t *testing.T) {
 		conditions := []panelCondition{
 			{Field: "ordered_on", Op: "last", Values: []string{span}},
 		}
-		where, _ := panelPredicates(panel, conditions, decl)
+		where, _ := panelPredicates(panel, conditions, decl, nil)
 		if len(where) != 1 || where[0].Op != domain.OpGte || where[0].Args[1].Fn != "date_sub" ||
 			where[0].Args[1].Args[2].Fn != "now" {
 			t.Fatalf("%s: produced %+v", span, where)
 		}
-		again, _ := panelPredicates(panel, conditions, decl)
+		again, _ := panelPredicates(panel, conditions, decl, nil)
 		if !reflect.DeepEqual(again, where) {
 			t.Fatalf("%s: the predicate changed: %+v and %+v", span, where, again)
 		}

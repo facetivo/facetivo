@@ -10,7 +10,8 @@
 
 import type { DatasetPanelQuestion, DatasetShape } from '@console/types'
 import { fieldDisplayName } from '@console/components/dataset/fields/fieldMetadata'
-import { describeField, dimensionFieldOf, fieldPathLabel, fieldPathOf, isNestedField } from './field'
+import { catalogs, locales } from '@console/i18n/locales'
+import { describeField, dimensionFieldOf, EXPANDED_COUNT_KEY, fieldPathLabel, fieldPathOf, isNestedField } from './field'
 
 /** A string or a map of text by language tag. */
 export type Localized = string | Record<string, string>
@@ -85,6 +86,11 @@ export function fieldLabelsOf(
   }
 
   for (const entry of question?.select ?? []) {
+    if (question?.expandArrays?.length && entry.key === EXPANDED_COUNT_KEY && entry.expr.fn === 'count' && !entry.expr.args?.length) {
+      const key = question.expandArrays.length === 1 ? 'dashboards.elementCount' : 'dashboards.expandedRowCount'
+      labels[entry.key] = Object.fromEntries(locales.map((locale) => [locale, catalogs[locale].messages[key]]))
+      continue
+    }
     const path = dimensionFieldOf(entry.expr)?.path ?? fieldPathOf(entry.expr.args?.[0])
     if (path && isNestedField(path)) {
       const steps = describeField(shape, path)

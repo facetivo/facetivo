@@ -1,6 +1,8 @@
 import type { DatasetColumnShape, DatasetQueryModel, DatasetShape } from '@console/types'
 
 const scalarTypes = ['text', 'number', 'boolean', 'date', 'datetime', 'instant', 'time']
+export const EXPANDED_COUNT = '$expanded_rows'
+export const EXPANDED_COUNT_KEY = 'expanded_row_count'
 
 export function isScalarField(type: string): boolean {
   return scalarTypes.includes(type)
@@ -12,7 +14,12 @@ export function isNestedField(path: string): boolean {
 
 export interface MapKey { type: string; value: string }
 
-type PathPart = string | MapKey
+const arrayElement = Symbol('array element')
+type PathPart = string | MapKey | typeof arrayElement
+
+export function arrayParents(path: string): string[] {
+  return fieldParents(path).filter((parent) => path.slice(parent.length).startsWith('[]'))
+}
 
 export function mapKeySuffix({ type, value }: MapKey): string {
   // Keep the delimiters of the editor's measure and grain specs out of the reference.
@@ -21,7 +28,7 @@ export function mapKeySuffix({ type, value }: MapKey): string {
 }
 
 function pathParts(path: string): PathPart[] | undefined {
-  const token = /(?:\.([^.[\]]+)|\[(?:([a-z]+) )?("(?:[^"\\]|\\.)*")\])/y
+  const token = /(?:\.([^.[\]]+)|(\[\])|\[(?:([a-z]+) )?("(?:[^"\\]|\\.)*")\])/y
   const root = /^[^.[\]]*/.exec(path)![0]
   const parts: PathPart[] = [root]
   for (let offset = root.length; offset < path.length; offset = token.lastIndex) {
@@ -29,11 +36,12 @@ function pathParts(path: string): PathPart[] | undefined {
     const match = token.exec(path)
     if (!match) return
     if (match[1] !== undefined) parts.push(match[1])
+    else if (match[2]) parts.push(arrayElement)
     else {
       try {
-        const type = match[2] ?? 'text'
+        const type = match[3] ?? 'text'
         if (!isScalarField(type)) return
-        parts.push({ type, value: JSON.parse(match[3]) })
+        parts.push({ type, value: JSON.parse(match[4]) })
       } catch { return }
     }
   }
@@ -47,7 +55,10 @@ export function mapShape(column: DatasetColumnShape): { key: string; value: Data
 }
 
 export function fieldExpression(path: string): DatasetQueryModel {
-  const [name, ...fields] = pathParts(path) ?? [path]
+  const parts = pathParts(path) ?? [path]
+  const elementAt = parts.lastIndexOf(arrayElement)
+  const name = elementAt < 0 ? parts[0] : parts.slice(0, elementAt + 1).reduce(appendPath, '')
+  const fields = parts.slice(Math.max(0, elementAt) + 1).filter((part) => part !== arrayElement)
   return fields.reduce<DatasetQueryModel>((base, field) => typeof field === 'string'
     ? { kind: 'field', field, args: [base] }
     : { kind: 'index', args: [base, { kind: 'literal', ...field }] }, { kind: 'column', name: String(name) })
@@ -79,7 +90,7 @@ export function dimensionFieldOf(expr: DatasetQueryModel | undefined): { path: s
 
 export function describeField(shape: DatasetShape | undefined, path: string) {
   const parts = pathParts(path)
-  const steps: { column: DatasetColumnShape; key?: MapKey }[] = []
+  const steps: { column: DatasetColumnShape; key?: MapKey; element?: boolean }[] = []
   let columns = shape?.columns
   let parent: DatasetColumnShape | undefined
   for (const part of parts ?? []) {
@@ -87,6 +98,10 @@ export function describeField(shape: DatasetShape | undefined, path: string) {
       parent = columns?.find((one) => one.name === part)
       if (!parent) return []
       steps.push({ column: parent })
+    } else if (part === arrayElement) {
+      if (parent?.type !== 'array' || !parent.element) return []
+      parent = parent.element
+      steps.push({ column: parent, element: true })
     } else {
       const map = parent && mapShape(parent)
       if (!map || map.key !== part.type) return []
@@ -99,9 +114,15 @@ export function describeField(shape: DatasetShape | undefined, path: string) {
 }
 
 export function fieldPathLabel(shape: DatasetShape | undefined, path: string, label: (column: DatasetColumnShape) => string): string {
-  return describeField(shape, path).reduce((text, { column, key }) => key
+  return describeField(shape, path).reduce((text, { column, key, element }) => key
     ? `${text}[${key.type === 'text' ? JSON.stringify(key.value) : key.value}]`
+    : element ? `${text}[]`
     : `${text ? `${text} › ` : ''}${label(column)}`, '') || path
+}
+
+function appendPath(parent: string, part: PathPart): string {
+  if (typeof part === 'string') return parent ? `${parent}.${part}` : part
+  return parent + (part === arrayElement ? '[]' : mapKeySuffix(part))
 }
 
 export function fieldParents(path: string): string[] {
@@ -109,7 +130,7 @@ export function fieldParents(path: string): string[] {
   let parent = ''
   for (const part of pathParts(path) ?? []) {
     if (parent) parents.push(parent)
-    parent = typeof part === 'string' ? (parent ? `${parent}.${part}` : part) : parent + mapKeySuffix(part)
+    parent = appendPath(parent, part)
   }
   return parents
 }
@@ -120,13 +141,11 @@ export function mapKeysOf(paths: string[]): Map<string, MapKey[]> {
   for (const path of paths) {
     let parent = ''
     for (const part of pathParts(path) ?? []) {
-      if (typeof part === 'string') {
-        parent = parent ? `${parent}.${part}` : part
-      } else {
+      if (typeof part !== 'string' && part !== arrayElement) {
         const entries = keys.get(parent) ?? []
         if (!entries.some((entry) => entry.type === part.type && entry.value === part.value)) keys.set(parent, [...entries, part])
-        parent += mapKeySuffix(part)
       }
+      parent = appendPath(parent, part)
     }
   }
   return keys
