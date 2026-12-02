@@ -1664,6 +1664,7 @@ export const en = {
   'dashboards.groupEnterText': 'Enter text',
   'dashboards.groupChooseDataset': 'Choose a dataset',
   'dashboards.chartType': 'Chart type',
+  'dashboards.chartTypeSamples': 'Sample data',
   'dashboards.newSection': 'New panel group',
   'dashboards.emptySection': 'No panels yet.',
   'dashboards.sectionName': 'Group name',

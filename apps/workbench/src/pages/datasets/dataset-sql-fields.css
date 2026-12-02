@@ -28,20 +28,6 @@
   white-space: nowrap;
 }
 
-.dataset-sql-field-filters {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0.25rem;
-}
-
-.dataset-sql-field-filters .input { min-width: 0; padding-inline: 0.5rem; }
-
-.dataset-sql-field-filters .menu-trigger[data-filter-active] {
-  color: var(--cui-color-accent);
-  background: var(--cui-color-background-secondary);
-}
-
 @media (min-width: 901px) {
   .sql-workbench-page .sql-workbench-catalog { flex-basis: clamp(15.5rem, 24vw, 20rem); }
 }

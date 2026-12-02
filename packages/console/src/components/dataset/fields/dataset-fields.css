@@ -123,3 +123,20 @@
 .dataset-field-reference .icon-btn {
   flex: none;
 }
+
+.dataset-field-catalog-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .25rem;
+}
+
+.dataset-field-catalog-search .input {
+  min-width: 0;
+  padding-inline: .5rem;
+}
+
+.dataset-field-catalog-search .menu-trigger[data-filter-active] {
+  color: var(--cui-color-accent);
+  background: var(--cui-color-background-secondary);
+}

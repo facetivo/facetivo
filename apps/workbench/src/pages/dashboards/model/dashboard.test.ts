@@ -68,6 +68,25 @@ describe('filter and chart editing semantics', () => {
     expect(buildQuestion(form)).not.toHaveProperty('order')
   })
 
+  it('reopens versioned metric and filter definitions without losing their roles', () => {
+    const measure = '@gross_total#2'
+    const filters = [{ name: 'business_orders', version: 3 }]
+    const form = { ...emptyForm('orders'), kind: 'table' as const, rows: ['region'], measures: [measure],
+      order: { by: measure, desc: true }, definitionFilters: filters }
+    const question = buildQuestion(form)
+    const metric = { kind: 'definition', name: 'gross_total', version: 2 }
+    expect(question).toMatchObject({
+      definitionFilters: filters, select: [{ key: 'region' }, { key: 'definition_gross_total_v2', expr: metric }],
+      order: [{ expr: metric, desc: true }],
+    })
+    const stored = { ...panel, viz: figure(form), question }
+    expect(isDashboardBody({ ...body, panels: [stored] })).toBe(true)
+    expect(readPanelForm(stored)).toMatchObject({ measures: [measure], rows: ['region'], definitionFilters: filters, order: form.order })
+    const long = buildQuestion({ ...form, kind: 'number', measures: [`@${'a'.repeat(64)}#9`] }).select[0]
+    expect(long.key.length).toBeLessThanOrEqual(63)
+    expect(long.expr.name).toBe('a'.repeat(64))
+  })
+
   it('saves and reopens distinct counts in both measures and sort order', () => {
     const measure = `${DISTINCT_COUNT}:customer`
     const form = { ...emptyForm('orders'), kind: 'bar' as const, rows: ['region'], measures: [measure],

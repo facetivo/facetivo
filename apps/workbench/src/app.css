@@ -7479,17 +7479,6 @@ body {
   white-space: nowrap;
 }
 
-.wb-explore-field-type {
-  margin-left: auto;
-  flex: 0 0 auto;
-  max-width: 36%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.6875rem;
-  color: rgb(var(--text-tertiary));
-}
-
 .wb-explore-empty {
   padding: 0 0.5rem;
   font-size: 0.75rem;

@@ -10,6 +10,7 @@ import type {
   DashboardFilter,
   DashboardSection,
   DashboardPanel,
+  DatasetDefinitionRef,
   DatasetPanelQuestion,
   DatasetQueryModel,
   DatasetQuerySelect,
@@ -23,6 +24,7 @@ import type {
   PanelTotals,
   QueryFilter,
 } from '@console/types'
+import { definitionReference } from '@console/components/dataset/fields/fieldMetadata'
 import { SLOTS, parseChartSpec } from '../../../chart-spec/model/spec'
 import type { ChartKind, ChartPanel, PanelFormat } from '../../../chart-spec/model/spec'
 import type { Localized } from '../../../chart-spec/model/text'
@@ -60,8 +62,18 @@ function validMetadata(value: Record<string, unknown>): boolean {
     title: value.title, labels: value.labels, format: value.format, defaultLocale: value.defaultLocale })).ok
 }
 
+function validDefinitionRef(value: unknown): value is DatasetDefinitionRef {
+  return object(value) && typeof value.name === 'string' && /^[a-z_][a-z0-9_]{0,63}$/.test(value.name) &&
+    integer(value.version, 1, Number.MAX_SAFE_INTEGER)
+}
+
+function validDefinitionFilters(value: unknown): boolean {
+  return value === undefined || (Array.isArray(value) && value.every(validDefinitionRef))
+}
+
 function validExpr(value: unknown, depth = 0): boolean {
   if (!object(value) || depth > 24 || value.from !== undefined || value.query !== undefined) return false
+  if (value.kind === 'definition') return depth === 0 && validDefinitionRef(value)
   if (value.kind === 'column') return typeof value.name === 'string' && value.name.trim() !== '' &&
     optionalString(value.grain) && optionalString(value.zone)
   if (value.kind === 'literal') return typeof value.type === 'string' && typeof value.value === 'string'
@@ -72,7 +84,7 @@ function validExpr(value: unknown, depth = 0): boolean {
 }
 
 function validQuestion(value: unknown): boolean {
-  if (!object(value) || !Array.isArray(value.select) || value.select.length === 0) return false
+  if (!object(value) || !Array.isArray(value.select) || value.select.length === 0 || !validDefinitionFilters(value.definitionFilters)) return false
   const keys = new Set<string>()
   for (const one of value.select) {
     if (!object(one) || typeof one.key !== 'string' || !one.key || keys.has(one.key) || !validExpr(one.expr)) return false
@@ -212,7 +224,7 @@ export function isPanelForm(value: unknown): value is PanelForm {
   return object(value) && value.mode === undefined && typeof value.dataset === 'string' && strings(value.rows) && strings(value.columns) && strings(value.measures) &&
     strings(value.rightAxis) && typeof value.kind === 'string' && Object.hasOwn(SLOTS, value.kind) &&
     typeof value.title === 'string' && typeof value.timezone === 'string' && Array.isArray(value.filters) &&
-    value.filters.every(validPanelFilter) && validFormat(value.format) &&
+    value.filters.every(validPanelFilter) && validDefinitionFilters(value.definitionFilters) && validFormat(value.format) &&
     (value.stack === undefined || ['grouped', 'stacked', 'percent'].includes(String(value.stack))) &&
     (value.order === undefined || object(value.order) && typeof value.order.by === 'string' && typeof value.order.desc === 'boolean') &&
     (value.limit === undefined || integer(value.limit, 1, 1_000_000))
@@ -520,7 +532,23 @@ export const DISTINCT_COUNT = 'count distinct'
  * having declared a measure for it — and it is the only spelling that survives a round trip through
  * a select key, because a key is a plain name and `sum(quantity)` is not.
  */
+function definitionKey(name: string, version: string): string {
+  const key = `definition_${name}_v${version}`
+  // Use a stable short alias for long references so it fits even on PostgreSQL.
+  if (key.length <= 63) return key
+  let hash = 14695981039346656037n
+  for (const character of key) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(character.charCodeAt(0))) * 1099511628211n)
+  }
+  return `definition_${hash.toString(36)}`
+}
+
 export function measureExpr(spec: string): { expr: DatasetQueryModel; key: string } {
+  const reference = /^@([a-z_][a-z0-9_]*)#([1-9][0-9]*)$/.exec(spec)
+  if (reference) {
+    const [, name, pinned] = reference
+    return { expr: { kind: 'definition', name, version: Number(pinned) }, key: definitionKey(name, pinned) }
+  }
   const at = spec.indexOf(':')
   const name = at <= 0 ? spec : spec.slice(at + 1)
   const fn = at <= 0 ? '' : spec.slice(0, at)
@@ -603,6 +631,7 @@ export interface PanelForm {
   order?: { by: string; desc: boolean }
   /** What this panel insists on, whatever the dashboard narrows. */
   filters: PanelFilter[]
+  definitionFilters?: DatasetDefinitionRef[]
   /** How many rows the answer may hold, when the panel asked for a bound. */
   limit?: number
   /** The numbers read against the right-hand axis. Carried so an edit does not move them. */
@@ -714,6 +743,9 @@ function orderOf(question: DatasetPanelQuestion | undefined): PanelForm['order']
   const select = question?.select ?? []
   const group = question?.group ?? []
   const groupedNames = new Set(group.map((at) => select[at - 1]?.expr?.name).filter(Boolean))
+  if (expr.kind === 'definition' && validDefinitionRef(expr)) {
+    return { by: definitionReference(expr), desc: Boolean(order.desc) }
+  }
   if (expr.kind === 'call' && expr.fn) {
     const column = expr.args?.[0]?.name ?? ''
     // `percentile` is written with its share, which the form names `percentile:column`.
@@ -746,7 +778,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
   // aggregate. Reading only `viz.x` left a table with no rows at all, which made the editor think
   // the panel was incomplete and kept Apply disabled.
   const ungrouped = select
-    .filter((one) => !one.expr?.fn)
+    .filter((one) => !one.expr?.fn && one.expr.kind !== 'definition')
     .map((one) => one.key ?? one.expr?.name ?? '')
     .filter((one) => one !== '')
   // A number panel has no axis, so every selection in one is a measure. Anything else starts with
@@ -765,7 +797,9 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
       ? []
       : axis.length > 0
         ? axis
-        : ungrouped
+        : select.some((one) => one.expr.kind === 'definition')
+          ? (panel.question?.group ?? []).map((at) => select[at - 1]?.key).filter((key): key is string => Boolean(key))
+          : ungrouped
   // A grain is read back off the column, which is where the tree keeps it.
   const specOf = (key: string) => {
     const expr = select.find((one) => one.key === key)?.expr
@@ -781,6 +815,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
   const measures = select
     .filter((one) => !one.key || !keys.includes(one.key))
     .map((one) => {
+      if (one.expr.kind === 'definition' && validDefinitionRef(one.expr)) return definitionReference(one.expr)
       const call = one.expr?.fn
       const column = one.expr?.args?.[0]?.name
       if (call === 'count' && one.expr?.distinct && column) return `${DISTINCT_COUNT}:${column}`
@@ -799,6 +834,7 @@ export function readPanelForm(panel: DashboardPanel): PanelForm {
     // nowhere else, and a form that did not read it dropped it on the next apply.
     order: orderOf(panel.question),
     filters: panel.filters ?? [],
+    definitionFilters: panel.question?.definitionFilters,
     limit: panel.question?.limit,
     rightAxis: (panel.viz.series ?? [])
       .filter((one) => one.axis === 'right')
@@ -877,6 +913,7 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
     columns: slots.columns ? form.columns : [],
   }
   const measures = slots.measures ? form.measures : []
+  const filters = form.definitionFilters?.length ? { definitionFilters: form.definitionFilters } : {}
 
   // A number and a gauge are one figure: they group by nothing. Everything else groups by every
   // level the panel names — the rows first, then whatever it put across the top.
@@ -913,7 +950,7 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
         key: `p${String(share).replace('.', '')}_${column}`,
       })
     }
-    return { select, group: levels.map((_, at) => at + 1) }
+    return { select, ...filters, group: levels.map((_, at) => at + 1) }
   }
   // A histogram is the spread of one column's raw values: folding them first would leave one number
   // to cut into bins. The bins themselves are drawn from the rows, not asked for.
@@ -921,6 +958,7 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
     const column = measureBase(measures.find(Boolean) ?? '')
     const question: DatasetPanelQuestion = {
       select: column ? [{ expr: { kind: 'column', name: column }, key: column }] : [],
+      ...filters,
     }
     if (form.limit) question.limit = form.limit
     return question
@@ -933,7 +971,7 @@ export function buildQuestion(form: PanelForm): DatasetPanelQuestion {
     select.push({ expr: built.expr, key: built.key })
   }
 
-  const question: DatasetPanelQuestion = { select }
+  const question: DatasetPanelQuestion = { select, ...filters }
   // A panel that asked for 60 rows keeps asking for 60: opening it for a change is not a reason to
   // pull the whole table.
   if (form.limit) question.limit = form.limit

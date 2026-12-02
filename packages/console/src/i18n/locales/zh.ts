@@ -1636,6 +1636,7 @@ export const zh: Record<MessageKey, string> = {
   'dashboards.groupEnterText': '输入文本',
   'dashboards.groupChooseDataset': '选择数据集',
   'dashboards.chartType': '图表类型',
+  'dashboards.chartTypeSamples': '缩略图使用示例数据',
   'dashboards.newSection': '新建面板组',
   'dashboards.emptySection': '还没有面板。',
   'dashboards.sectionName': '分组名称',

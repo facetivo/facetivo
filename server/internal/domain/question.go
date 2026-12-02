@@ -101,8 +101,10 @@ type Expr struct {
 	// Kind is one of the constants below.
 	Kind string `json:"kind" enum:"column,field,index,literal,call,binary,unary,case,list" desc:"Which kind of node this is. The fields below that matter follow from it."`
 	// Name is a column or a measure of the source this expression names.
-	Name  string `json:"name,omitempty" desc:"A column or a measure of the source this expression names."`
-	Field string `json:"field,omitempty" desc:"One field of the base value. Field nodes take args=[base]; index nodes take args=[base,selector]."`
+	Name string `json:"name,omitempty" desc:"A column or a measure of the source this expression names."`
+	// DefinitionVersion is used by the structured panel binder before compilation.
+	DefinitionVersion int64  `json:"version,omitempty"`
+	Field             string `json:"field,omitempty" desc:"One field of the base value. Field nodes take args=[base]; index nodes take args=[base,selector]."`
 	// From is which source the name belongs to: empty means this question's own, and anything else
 	// is the `as` of a joined answer. It is a field rather than a `a.b` string because a name is not
 	// a path, and writing one as text would be parsing again — the one thing this tree exists to
@@ -162,8 +164,10 @@ type When struct {
 	Then Expr `json:"then" desc:"What the case answers when it holds."`
 }
 
-// The kinds of expression node. Every one of them is rendered by the dialect except `column`, whose
-// SQL depends on the dataset that declares it.
+// ExprDataDefinition is resolved to an ordinary expression by the structured dataset binder.
+const ExprDataDefinition = "definition"
+
+// The expression kinds accepted by the compiler.
 const (
 	ExprColumn  = "column"
 	ExprField   = "field"

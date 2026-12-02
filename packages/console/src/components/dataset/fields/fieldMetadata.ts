@@ -1,4 +1,4 @@
-import type { DatasetColumn, DatasetColumnShape, DatasetDefinition, DatasetMeasure, DatasetMeasureShape } from '@console/types'
+import type { DatasetColumn, DatasetColumnShape, DatasetDefinition, DatasetDefinitionRef, DatasetMeasure, DatasetMeasureShape } from '@console/types'
 
 type Field = Pick<DatasetColumn, 'dataType' | 'element' | 'key' | 'value'>
 
@@ -143,7 +143,7 @@ export function measureFromShape(shape: DatasetMeasureShape): DatasetMeasure {
     description: shape.descriptions ?? (shape.description ? { '': shape.description } : {}) }
 }
 
-export function definitionReference(definition: DatasetDefinition) {
+export function definitionReference(definition: DatasetDefinitionRef) {
   return `@${definition.name}${definition.version > 0 ? `#${definition.version}` : ''}`
 }
 

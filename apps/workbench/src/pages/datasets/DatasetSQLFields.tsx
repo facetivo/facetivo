@@ -1,32 +1,20 @@
 import { useState } from 'react'
-import { Button, IconButton, Input, Menu } from '@console/components/ui'
-import { FunnelIcon, PlusIcon } from '@console/components/icons'
+import { Button, IconButton } from '@console/components/ui'
+import { PlusIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { DatasetDefinition, DatasetMeasure, DatasetShape } from '@console/types'
-import { allFieldNodes, columnFromShape, datasetFieldNodes, definitionKindLabel, definitionReference, fieldDescription, fieldDisplayName, fieldUsageLabels, measureFromShape, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
+import { allFieldNodes, columnFromShape, datasetFieldNodes, definitionKindLabel, definitionReference, fieldDescription, fieldDisplayName, measureFromShape, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
 import { DatasetFieldDrawer, DatasetFieldTree, DatasetFieldEntry, fieldNodeMatches } from '@console/components/dataset/fields/DatasetFieldTree'
+import { FieldCatalogFilter, acceptsCatalogColumn, type FieldCatalogKind } from '@console/components/dataset/fields/FieldCatalogFilter'
 import './dataset-sql-fields.css'
-
-const roles = {
-  ...fieldUsageLabels, computed: 'sql.computedColumns', measure: 'datasets.tabMeasures', definition: 'datasets.dataDefinitions',
-} as const
-
-type Filter = 'all' | keyof typeof roles
-const filters: Filter[] = ['all', ...Object.keys(roles) as (keyof typeof roles)[]]
 
 export function DatasetSQLFields({ dataset, insertName }: { dataset: DatasetShape; insertName: (name: string, literal?: boolean) => void }) {
   const { t, locale } = useI18n()
-  const [filter, setFilter] = useState<Filter>('all')
+  const [filter, setFilter] = useState<FieldCatalogKind>('all')
   const [search, setSearch] = useState('')
   const [selection, setSelection] = useState<{ node?: DatasetFieldNode; measure?: DatasetMeasure; definition?: DatasetDefinition }>()
-  const roleLabel = (role: Filter) => t(role === 'all' ? 'sql.allFields' : roles[role])
-  const filterLabel = `${t('sql.fieldKind')} · ${roleLabel(filter)}`
   const nodes = datasetFieldNodes(dataset.columns.map(columnFromShape))
-  const acceptsColumn = ({ column, role }: DatasetFieldNode) => {
-    if (filter === 'all') return true
-    if (role === 'key' || filter === 'measure' || filter === 'definition') return false
-    return filter === 'computed' ? Boolean(column.expression) : column[filter]
-  }
+  const acceptsColumn = (node: DatasetFieldNode) => acceptsCatalogColumn(node, filter)
   const term = search.trim().toLocaleLowerCase(locale)
   const matches = (...values: string[]) => values.some(value => value.toLocaleLowerCase(locale).includes(term))
   const measures = filter === 'all' || filter === 'measure' ? dataset.measures.map(measureFromShape).filter(measure =>
@@ -47,15 +35,7 @@ export function DatasetSQLFields({ dataset, insertName }: { dataset: DatasetShap
       <IconButton type="button" label={t('sql.insertReference')} onClick={() => insertName(dataset.slug)}><PlusIcon size={15} /></IconButton>
     </header>
     {dataset.resultMode === 'aggregate' ? <p className="field-hint">{t('datasets.aggregateOnlyHint')}</p> : null}
-    <div className="dataset-sql-field-filters">
-      <Input aria-label={t('datasets.content.searchFields')} placeholder={t('datasets.content.searchFields')}
-        value={search} onChange={event => setSearch(event.target.value)} />
-      <Menu label={t('sql.fieldKind')} panelWidth={176}
-        trigger={<IconButton label={filterLabel} aria-label={filterLabel} data-filter-active={filter !== 'all' || undefined}>
-          <FunnelIcon size={15} />
-        </IconButton>}
-        items={filters.map(value => ({ label: roleLabel(value), checked: filter === value, onSelect: () => setFilter(value) }))} />
-    </div>
+    <FieldCatalogFilter search={search} kind={filter} onSearch={setSearch} onKind={setFilter} />
 
     {showsColumns ? <DatasetFieldTree nodes={nodes} defaultLocale={dataset.defaultLocale} search={search} accept={acceptsColumn}
       onSelect={node => setSelection({ node })} actions={node => node.sql ? insertButton(node.depth ? node.path : node.column.name, () => insertColumn(node)) : null} /> : null}

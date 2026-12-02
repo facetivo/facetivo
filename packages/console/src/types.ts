@@ -1099,7 +1099,8 @@ export interface DatasetSQLCapability {
 }
 
 export interface DatasetQueryModel {
-  kind: 'column' | 'field' | 'index' | 'literal' | 'call' | 'binary' | 'unary' | 'case' | 'list'
+  kind: 'column' | 'field' | 'index' | 'literal' | 'call' | 'binary' | 'unary' | 'case' | 'list' | 'definition'
+  version?: number
   name?: string
   field?: string
   from?: string
@@ -1139,6 +1140,7 @@ export interface DatasetQuerySelect {
 
 /** The structured single-dataset query accepted by the dashboard panel endpoints. */
 export interface DatasetPanelQuestion {
+  definitionFilters?: DatasetDefinitionRef[]
   select: DatasetQuerySelect[]
   group?: number[]
   groupKeys?: DatasetQueryModel[]
@@ -1298,12 +1300,15 @@ export interface DatasetMeasureShape {
   tags?: string[]
 }
 
-export interface DatasetDefinition {
+export interface DatasetDefinitionRef {
   name: string
+  version: number
+}
+
+export interface DatasetDefinition extends DatasetDefinitionRef {
   kind: 'metric' | 'filter'
   description: string
   expression: string
-  version: number
 }
 
 /**

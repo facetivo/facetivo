@@ -14,6 +14,7 @@ import (
 	"github.com/facetivo/facetivo/server/internal/platform/datasource"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
 	"github.com/facetivo/facetivo/server/internal/platform/queryplan"
+	"github.com/facetivo/facetivo/server/internal/platform/sqlparse"
 )
 
 type structuredPanelQuery struct {
@@ -39,8 +40,13 @@ func structuredPanelOf(panel structuredPanelQuery) (structuredPanelQuery, error)
 	return panel, nil
 }
 
-func readPanelQuestion(raw json.RawMessage) (domain.Question, error) {
-	var question domain.Question
+type dashboardQuestion struct {
+	domain.Question
+	DefinitionFilters []domain.DataDefinitionRef `json:"definitionFilters,omitempty"`
+}
+
+func readPanelQuestion(raw json.RawMessage) (dashboardQuestion, error) {
+	var question dashboardQuestion
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&question); err != nil {
@@ -53,6 +59,11 @@ func readPanelQuestion(raw json.RawMessage) (domain.Question, error) {
 	if question.From != (domain.Source{}) || len(question.Joins)+len(question.With)+len(question.UnionAll) != 0 {
 		return question, sourcesError
 	}
+	for _, ref := range question.DefinitionFilters {
+		if !sqlparse.ValidDataDefinitionName(ref.Name) || ref.Version <= 0 {
+			return question, fmt.Errorf("select a versioned filter definition")
+		}
+	}
 	expressions := append([][]domain.Expr{question.Where, question.Having, question.GroupKeys}, question.GroupSets...)
 	for _, selection := range question.Select {
 		expressions = append(expressions, []domain.Expr{selection.Expr})
@@ -62,6 +73,9 @@ func readPanelQuestion(raw json.RawMessage) (domain.Question, error) {
 	}
 	for _, list := range expressions {
 		for _, expr := range list {
+			if expr.Kind == domain.ExprDataDefinition && (!sqlparse.ValidDataDefinitionName(expr.Name) || expr.DefinitionVersion <= 0) {
+				return question, fmt.Errorf("select a versioned data definition")
+			}
 			if panelExprHasSource(expr) {
 				return question, sourcesError
 			}
@@ -119,9 +133,15 @@ func (s *Service) queryStructuredPanel(ctx context.Context, actor *domain.User, 
 // panelQuestion adds dashboard inputs to the structured query. It leaves function and field
 // semantics to Dataset compilation.
 func panelQuestion(panel structuredPanelQuery, conditions []panelCondition, decl *domain.Dataset) (domain.Question, error) {
-	question, err := readPanelQuestion(panel.Question)
+	input, err := readPanelQuestion(panel.Question)
 	if err != nil {
-		return question, err
+		return domain.Question{}, err
+	}
+	question := input.Question
+	for _, ref := range input.DefinitionFilters {
+		question.Where = append(question.Where, domain.Expr{
+			Kind: domain.ExprDataDefinition, Name: ref.Name, DefinitionVersion: ref.Version,
+		})
 	}
 	zone := strings.TrimSpace(panel.TimeZone)
 	if zone != "" {

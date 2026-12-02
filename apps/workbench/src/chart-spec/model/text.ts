@@ -74,17 +74,16 @@ export function fieldLabelsOf(
   question?: DatasetPanelQuestion,
 ): Record<string, Localized> {
   const labels: Record<string, Localized> = {}
-  if (!shape) return labels
 
   const byName = new Map<string, Localized>()
-  for (const one of [...shape.columns, ...shape.measures]) {
+  for (const one of [...(shape?.columns ?? []), ...(shape?.measures ?? [])]) {
     if (!one.labels || Object.keys(one.labels).length === 0) continue
     byName.set(one.name, one.labels)
     labels[one.name] = one.labels
   }
 
   for (const entry of question?.select ?? []) {
-    const text = byName.get(entry.expr.name || entry.expr.args?.[0]?.name || '')
+    const text = entry.expr.kind === 'definition' ? '@' + entry.expr.name : byName.get(entry.expr.name || entry.expr.args?.[0]?.name || '')
     if (text) labels[entry.key] = text
   }
   return labels

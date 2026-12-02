@@ -788,6 +788,7 @@ export interface MenuSelect {
 
 export interface MenuItem {
   label: string
+  title?: string
   icon?: ReactNode
   tone?: 'default' | 'danger'
   disabled?: boolean
@@ -990,6 +991,7 @@ export function Menu({
                 <button
                   key={item.label}
                   type="button"
+                  title={item.title}
                   tabIndex={-1}
                   role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
                   aria-checked={item.checked}

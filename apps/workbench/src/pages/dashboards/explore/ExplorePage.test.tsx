@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { Dashboard } from '@console/types'
+import { ThemeProvider } from '@console/state/theme'
 import type { ComponentProps } from 'react'
 import type ChartCard from '../../../chart-spec/render/ChartCard'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
@@ -36,7 +37,7 @@ function mount(panel = true) {
     { path: '/s/me/dashboard/:id/explore/:panelId?', element: <ExplorePage /> },
     { path: '/s/me/dashboard/:id', element: <h1>Dashboard draft</h1> },
   ], { initialEntries: [`/s/me/dashboard/explore-test/explore${panel ? '/panel' : ''}`] })
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RouterProvider router={router} /></QueryClientProvider>)
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ThemeProvider><RouterProvider router={router} /></ThemeProvider></QueryClientProvider>)
 }
 
 beforeEach(() => {
@@ -69,7 +70,8 @@ it('switches configuration tabs with the keyboard while preserving the title dra
   const tabs = await screen.findByRole('tablist', { name: 'dashboards.mobileConfig' })
   const chart = within(tabs).getByRole('tab', { name: 'dashboards.tabChart' })
   await user.click(chart)
-  expect(screen.getByRole('combobox', { name: 'dashboards.chartType' })).toHaveValue('bar')
+  const shapes = screen.getByRole('radiogroup', { name: 'dashboards.chartType' })
+  expect(within(shapes).getByRole('radio', { name: 'dashboards.chartBar' })).toBeChecked()
   await user.keyboard('{ArrowRight}')
   expect(within(tabs).getByRole('tab', { name: 'dashboards.tabContent' }).getAttribute('aria-selected')).toBe('true')
   const title = screen.getByPlaceholderText('dashboards.panelTitlePlaceholder')
@@ -82,6 +84,21 @@ it('switches configuration tabs with the keyboard while preserving the title dra
   await user.click(within(tabs).getByRole('tab', { name: 'dashboards.tabContent' }))
   expect((screen.getByPlaceholderText('dashboards.panelTitlePlaceholder') as HTMLInputElement).value).toBe('New panel title')
   expect(dashboardDrafts.getPanel('', board.id, 'panel')?.form.title).toBe('New panel title')
+})
+
+it('changes the preview shape without dropping compatible fields and filters', async () => {
+  const user = userEvent.setup()
+  mount()
+  await screen.findByTestId('preview-result')
+  const shapes = await screen.findByRole('radiogroup', { name: 'dashboards.chartType' })
+  expect(within(shapes).getByRole('radio', { name: 'dashboards.chartScatter' })).toBeDisabled()
+  within(shapes).getByRole('radio', { name: 'dashboards.chartBar' }).focus()
+  await user.keyboard('{ArrowRight}')
+  expect(within(shapes).getByRole('radio', { name: 'dashboards.chartLine' })).toBeChecked()
+  expect(mocks.chart.mock.calls.at(-1)?.[0]).toMatchObject({
+    panel: { viz: { kind: 'line' }, question: buildQuestion(form) },
+    fixedFilters: form.filters,
+  })
 })
 
 it('applies edited preview conditions after the dialog is confirmed', async () => {
@@ -183,6 +200,14 @@ it('resizes both side panels and restores their visibility, widths and title dra
   fireEvent.pointerUp(window)
   expect(fields).toHaveAttribute('aria-valuenow', '276')
   expect(config).toHaveAttribute('aria-valuenow', '336')
+  expect(fields).toHaveAttribute('aria-valuemax', '520')
+  fireEvent.keyDown(fields, { key: 'End' })
+  expect(localStorage.getItem('wb.pane.width:explore.fields')).toBe('520')
+  fireEvent.doubleClick(fields)
+  expect(fields).toHaveAttribute('aria-valuenow', '220')
+  fireEvent.pointerDown(fields, { button: 0, clientX: 100 })
+  fireEvent.pointerMove(window, { clientX: 156 })
+  fireEvent.pointerUp(window)
   const preview = screen.getByTestId('preview-result')
   await user.click(screen.getByRole('button', { name: 'dashboards.mobileFields' }))
   expect(document.getElementById('wb-explore-fields')).toHaveAttribute('hidden')
