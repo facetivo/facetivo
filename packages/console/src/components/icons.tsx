@@ -21,6 +21,13 @@ function Svg({ size = 16, children, ...rest }: IconProps) {
   )
 }
 
+export const InfoIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 11v5m0-8h.01" />
+  </Svg>
+)
+
 export const StarIcon = (props: IconProps) => (
   <Svg {...props}>
     <path d="m12 2.8 2.8 5.7 6.3.9-4.6 4.4 1.1 6.3-5.6-3-5.6 3 1.1-6.3-4.6-4.4 6.3-.9z" />

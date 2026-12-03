@@ -1,4 +1,4 @@
-import { useId, type ReactNode, type UIEventHandler } from 'react'
+import { useId, type ComponentProps, type ReactNode, type UIEventHandler } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { Button, Spinner } from '@console/components/ui'
 import { SearchIcon } from '@console/components/icons'
@@ -6,11 +6,13 @@ import { useI18n } from '@console/i18n'
 import { PanelSearch } from '../pages/shell/Pane'
 import './resource-directory.css'
 
-/** The same collection fills the directory route and the narrower editor sidebar. */
-export function DirectoryToolbar({ views, children }: { views?: ReactNode; children: ReactNode }) {
-  return <div className="resource-directory-tools" data-has-views={views ? true : undefined}>
-    {views}
-    {children}
+/** Search leads the toolbar in both the full-page directory and its sidebar. */
+export function DirectoryToolbar({ controls, ...search }: Omit<ComponentProps<typeof PanelSearch>, 'icon'> & {
+  controls?: ReactNode
+}) {
+  return <div className="resource-directory-tools" data-has-controls={controls ? true : undefined}>
+    <PanelSearch {...search} icon={<SearchIcon size={15} />} />
+    {controls}
   </div>
 }
 
@@ -25,8 +27,7 @@ interface DirectoryResultsProps {
   children: ReactNode
 }
 
-export function ResourceDirectory({ views, label, search, onSearch, placeholder, ...results }: DirectoryResultsProps & {
-  views?: ReactNode
+export function ResourceDirectory({ label, search, onSearch, placeholder, ...results }: DirectoryResultsProps & {
   label: string
   search: string
   onSearch: (value: string) => void
@@ -34,10 +35,9 @@ export function ResourceDirectory({ views, label, search, onSearch, placeholder,
 }) {
   const { columns, count, pending, error } = results
   return <div className="resource-directory">
-    <DirectoryToolbar views={views}>
-      <PanelSearch value={search} onChange={onSearch} placeholder={placeholder} icon={<SearchIcon size={15} />} />
-      {!columns && !pending && !error && count !== undefined ? <span className="resource-directory-count" aria-label={`${label} (${count})`}>{count}</span> : null}
-    </DirectoryToolbar>
+    <DirectoryToolbar value={search} onChange={onSearch} placeholder={placeholder}
+      controls={!columns && !pending && !error && count !== undefined
+        ? <span className="resource-directory-count" aria-label={`${label} (${count})`}>{count}</span> : null} />
     <DirectoryResults {...results} />
   </div>
 }

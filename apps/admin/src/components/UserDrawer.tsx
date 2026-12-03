@@ -196,7 +196,7 @@ export function UserDrawer({
           <Field
             label={t('drawer.username')}
             htmlFor="user-username"
-            hint={t('drawer.usernameHint')}
+            help={t('drawer.usernameHint')}
             error={fields.username}
           >
             <Input
@@ -252,7 +252,7 @@ export function UserDrawer({
             <Field
               label={t('drawer.subject')}
               htmlFor="user-subject"
-              hint={t('drawer.subjectHint')}
+              help={t('drawer.subjectHint')}
               error={fields.subject}
             >
               <Input

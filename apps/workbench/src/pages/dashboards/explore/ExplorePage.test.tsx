@@ -341,6 +341,8 @@ it('applies a panel to its section and keeps the dashboard draft version', async
   await user.clear(within(dialog).getByPlaceholderText('dashboards.conditionValue'))
   await user.type(within(dialog).getByPlaceholderText('dashboards.conditionValue'), 'canceled')
   await user.click(within(dialog).getByRole('button', { name: 'common.cancel' }))
+  const discard = within(screen.getByRole('dialog', { name: 'common.discardChangesTitle' }))
+  await user.click(discard.getByRole('button', { name: 'common.discard' }))
   expect(filter).toHaveTextContent('east')
   const tabs = await screen.findByRole('tablist', { name: 'dashboards.mobileConfig' })
   await user.click(within(tabs).getByRole('tab', { name: 'dashboards.tabContent' }))

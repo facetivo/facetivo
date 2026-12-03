@@ -1,12 +1,12 @@
 import { Fragment, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDownIcon, DashboardIcon, FolderIcon, MoreIcon, PlusIcon, SearchIcon } from '@console/components/icons'
+import { ChevronDownIcon, DashboardIcon, FolderIcon, MoreIcon, PlusIcon } from '@console/components/icons'
 import { Button, EmptyState, Field, Input, Menu, Modal, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useToast } from '@console/state/toast'
 import type { DashboardFolder, DashboardSummary } from '@console/types'
 import LoadMore from '../../../components/LoadMore'
-import { PanelBar, PanelSearch } from '../../shell/Pane'
+import { DirectoryToolbar } from '../../../components/ResourceDirectory'
 
 /**
  * Where dashboards are, as a tree: folders may hold folders, dashboards sit at the leaves.
@@ -201,9 +201,10 @@ export default function DashboardsPanel({
   const top = items.filter((one) => !one.folderId || !folders.some((folder) => folder.id === one.folderId))
 
   return (
-    <>
-      {!index ? <PanelBar label={t('dashboards.title')} count={total} /> : null}
-      <PanelSearch value={search} onChange={onSearch} placeholder={t('dashboards.searchPlaceholder')} icon={<SearchIcon size={15} />} />
+    <div className="resource-directory">
+      <DirectoryToolbar value={search} onChange={onSearch} placeholder={t('dashboards.searchPlaceholder')}
+        controls={!index && total > 0
+          ? <span className="resource-directory-count" aria-label={t('workbench.resultCount', { count: total })}>{total}</span> : null} />
       {createSlot ? createPortal(
         <Menu label={t('dashboards.create')} panelWidth={176}
           trigger={<Button variant={index ? 'primary' : 'secondary'} size="sm" loading={pending} iconLabel={t('dashboards.create')} icon={<PlusIcon size={16} />} />}
@@ -283,6 +284,6 @@ export default function DashboardsPanel({
         <p className="field-hint">{t('dashboards.folderDeleteHint')}</p>
         {problem ? <p className="field-error" role="alert">{problem}</p> : null}
       </Modal>
-    </>
+    </div>
   )
 }

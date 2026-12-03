@@ -8,6 +8,7 @@ import {
   Combobox,
   Field,
   IconButton,
+  InfoTip,
   Input,
   Modal,
   Select,
@@ -837,15 +838,13 @@ export default function AgentEditor({
 
             <div className="ag-switch-row">
               <div className="ag-switch-text">
-                <p className="ag-switch-title">{t('agents.toolsAll')}</p>
-                <p className="ag-switch-hint">
-                  {form.toolsAll
-                    ? t('agents.toolsAllHint')
-                    : t('agents.toolsSelected', {
-                        count: form.tools.length,
-                        total: allToolNames.length,
-                      })}
-                </p>
+                <div className="heading-with-info">
+                  <p className="ag-switch-title">{t('agents.toolsAll')}</p>
+                  <InfoTip label={t('agents.toolsAll')}>{t('agents.toolsAllHint')}</InfoTip>
+                </div>
+                {!form.toolsAll ? <p className="ag-switch-hint">
+                  {t('agents.toolsSelected', { count: form.tools.length, total: allToolNames.length })}
+                </p> : null}
               </div>
               <Toggle
                 checked={form.toolsAll}
@@ -949,11 +948,13 @@ export default function AgentEditor({
           </details>
 
           {scopeGroup ? <section id="ag-data-scope" className="ag-section">
-            <header className="ag-section-head"><h2 className="ag-section-title">{t('agents.dataScope')}</h2></header>
+            <header className="ag-section-head"><div className="heading-with-info">
+              <h2 className="ag-section-title">{t('agents.dataScope')}</h2>
+              <InfoTip label={t('agents.dataScope')}>{t(agent?.customDataScope ? 'agents.dataScopeHint' : 'agents.dataScopeInheritHint')}</InfoTip>
+            </div></header>
             <div className="ag-switch-row">
               <div className="ag-switch-text">
                 <p className="ag-switch-title">{t(agent?.customDataScope ? 'agents.dataScopeCustom' : 'agents.dataScopeInherit')}</p>
-                <p className="ag-switch-hint">{t(agent?.customDataScope ? 'agents.dataScopeHint' : 'agents.dataScopeInheritHint')}</p>
                 {creating && canConfigureScope ? <p className="ag-switch-hint">{t('agents.dataScopeAfterCreate')}</p> : null}
               </div>
               {canConfigureScope && agent ? <Button size="sm" disabled={dirty || save.isPending || remove.isPending || conflict}
@@ -1009,7 +1010,9 @@ export default function AgentEditor({
                 <ChevronDownIcon size={14} />
               </summary>
               <div className="ag-grid">
-                <Field label={t('agents.visibility')} htmlFor="ag-visibility">
+                <Field label={t('agents.visibility')} htmlFor="ag-visibility"
+                  help={form.visibility === 'private' ? t('agents.visibilityPrivateHint') : undefined}
+                  hint={form.visibility === 'platform' ? t('agents.visibilityPlatformHint') : undefined}>
                   <Select
                     id="ag-visibility"
                     value={form.visibility}
@@ -1022,15 +1025,10 @@ export default function AgentEditor({
                   </Select>
                 </Field>
               </div>
-              <p className="ag-note">
-                {form.visibility === 'platform'
-                  ? t('agents.visibilityPlatformHint')
-                  : t('agents.visibilityPrivateHint')}
-              </p>
               <div className="ag-share-row">
-                <div className="ag-switch-text">
+                <div className="heading-with-info">
                   <p className="ag-switch-title">{t('agents.grants')}</p>
-                  <p className="ag-switch-hint">{t('agents.grantsHint')}</p>
+                  <InfoTip label={t('agents.grants')}>{t('agents.grantsHint')}</InfoTip>
                 </div>
                 <Button variant="secondary" size="sm" onClick={() => setShareOpen(true)}>
                   {t('agents.manageSharing')}
@@ -1048,7 +1046,6 @@ export default function AgentEditor({
               <div className="ag-danger">
                 <div className="ag-switch-text">
                   <p className="ag-danger-title">{t('agents.delete')}</p>
-                  <p className="ag-switch-hint">{t('agents.deleteDescription')}</p>
                 </div>
                 <Button
                   variant="danger"

@@ -155,18 +155,6 @@
   width: 100%;
 }
 
-.wb-page-host .wb-pane-bar {
-  height: 2.25rem;
-  padding-inline: 0.75rem;
-}
-
-.wb-page-host .wb-pane-label {
-  letter-spacing: 0;
-  color: rgb(var(--text-secondary));
-  font-size: 0.875rem;
-  font-weight: 500;
-}
-
 .wb-page-host .wb-pane-search {
   height: var(--wb-control-height);
   margin: 0 0.625rem 0.625rem;
@@ -279,6 +267,22 @@
   min-height: 7rem;
   line-height: 1.7;
 }
+
+.wb-scope-picker {
+  display: grid;
+  min-width: 0;
+  gap: 0.625rem;
+}
+
+.wb-scope-tools {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.wb-scope-tools .wb-pane-search { flex: 1; min-width: 0; margin: 0; }
+.wb-scope-tools [aria-pressed='true'] { color: rgb(var(--link)); background: rgb(var(--surface-nav-selected)); }
+.wb-scope-state { padding-block: 0.5rem; }
 
 .wb-admission-choices {
   max-height: 15rem;

@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Field, Modal, Select, Spinner } from '@console/components/ui'
+import { Button, Field, InfoTip, Select, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
-import type { GroupDataAdmission as Admission, GroupDataChoice } from '@console/types'
-import { DataScopeChoices } from './DataScopeChoices'
+import type { GroupDataAdmission as Admission } from '@console/types'
+import { ConfigurationDrawer } from '../../components/ConfigurationDrawer'
+import { DataScopeChoices, sameDataSelections } from './DataScopeChoices'
 
 export function GroupDataAdmission({ groupId }: { groupId: string }) {
   const { t, errorText } = useI18n()
@@ -13,9 +14,9 @@ export function GroupDataAdmission({ groupId }: { groupId: string }) {
   const query = useQuery({ queryKey: admissionKey, queryFn: () => api.groupDataAdmission(groupId) })
 
   return <section className="wb-settings-section wb-group-data">
-    <div className="wb-settings-head">
+    <div className="heading-with-info">
       <h2 className="wb-settings-title">{t('spaces.dataAdmission')}</h2>
-      <p className="wb-settings-hint">{t('spaces.dataAdmissionHint')}</p>
+      <InfoTip label={t('spaces.dataAdmission')}>{t('spaces.dataAdmissionHint')}</InfoTip>
     </div>
     {query.isPending ? <Spinner /> : null}
     {query.isError ? <p className="wb-settings-error" role="alert">{errorText(query.error)}{' '}
@@ -28,7 +29,7 @@ export function GroupDataAdmission({ groupId }: { groupId: string }) {
       </div>
       {editing ? <AdmissionDialog groupId={groupId} initial={query.data}
         onClose={() => setEditing(false)}
-        onReload={() => query.refetch().then(({ data }) => data)} /> : null}
+        onReload={() => query.refetch().then((result) => result.isSuccess ? result.data : undefined)} /> : null}
     </> : null}
   </section>
 }
@@ -61,30 +62,23 @@ function AdmissionDialog({ groupId, initial, onClose, onReload }: {
   const saving = save.isPending || reloading
   const selectedOnly = draft.mode === 'selected'
   const conflict = save.error instanceof ApiError && save.error.status === 409
-  const sameChoices = (before: GroupDataChoice[], after: GroupDataChoice[]) =>
-    before.length === after.length && before.every((item) => after.some((other) => other.id === item.id))
-  const dirty = draft.mode !== baseline.mode || !sameChoices(baseline.datasets, draft.datasets) || !sameChoices(baseline.domains, draft.domains)
+  const dirty = draft.mode !== baseline.mode || (selectedOnly && !sameDataSelections(baseline, draft))
 
-  return <Modal open size="md" title={t('spaces.dataAdmission')} busy={saving} onClose={() => { if (!saving) onClose() }}
-    footer={<>
-      <Button variant="ghost" disabled={saving} onClick={onClose}>{t('common.cancel')}</Button>
-      <Button variant="primary" disabled={!dirty || saving || conflict} loading={save.isPending} onClick={() => save.mutate()}>
-        {t('common.saveChanges')}
-      </Button>
-    </>}>
-    <div className="form-stack">
-      <Field label={t('spaces.dataAdmissionMode')} htmlFor="space-admission-mode">
+  return <ConfigurationDrawer title={t('spaces.dataAdmission')} busy={saving} dirty={dirty} onClose={onClose}
+    canSave={dirty && !conflict} onSave={() => save.mutate()}>
+      <Field label={t('spaces.dataAdmissionMode')} htmlFor="space-admission-mode"
+        help={selectedOnly ? t('spaces.dataAdmissionSelectedHint') : undefined}>
         <Select id="space-admission-mode" value={draft.mode} disabled={saving} onChange={(event) => setDraft({ ...draft, mode: event.target.value as Admission['mode'] })}>
           <option value="all">{t('spaces.dataAdmissionAll')}</option>
           <option value="selected">{t('spaces.dataAdmissionSelected')}</option>
         </Select>
       </Field>
       {selectedOnly ? <DataScopeChoices groupId={groupId} draft={draft} saving={saving}
-          label={t('spaces.dataAdmissionSelected')} hint={t('spaces.dataAdmissionSelectedHint')} empty={t('spaces.dataAdmissionNone')}
+          empty={t('spaces.dataAdmissionNone')}
           onChange={(choices) => setDraft({ ...draft, ...choices })} /> : null}
       {save.error ? <div><p role="alert" className="field-error">
         {Object.values(fieldText(save.error)).join(' ') || errorText(save.error)}
-      </p>{conflict ? <Button size="sm" disabled={saving} onClick={async () => {
+      </p>{conflict ? <Button type="button" size="sm" disabled={saving} onClick={async () => {
         setReloading(true)
         try {
           const updated = await onReload()
@@ -93,6 +87,5 @@ function AdmissionDialog({ groupId, initial, onClose, onReload }: {
           setReloading(false)
         }
       }}>{t('datasets.reloadAccess')}</Button> : null}</div> : null}
-    </div>
-  </Modal>
+  </ConfigurationDrawer>
 }

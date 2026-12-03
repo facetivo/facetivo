@@ -8,7 +8,7 @@ A Workbench URL identifies the current space and resource. The shell owns space 
 | --- | --- | --- |
 | Browse a collection and open an item | `WorkPane` with `directoryIndex` | Collection URL, list content, selected route, collection actions and detail editor |
 | Search a collection of links | `ResourceDirectory` and `ResourceDirectoryLink` | Search state, optional column labels, row names, metadata and destinations |
-| Browse a hierarchy | `WorkPane`, `PanelSearch` and a domain-specific tree | Parentage, ordering, tree commands and accessible names |
+| Browse a hierarchy | `WorkPane`, `DirectoryToolbar` and a domain-specific tree | Parentage, ordering, tree commands and accessible names |
 | Work in a full-width tool | `PageHead` and a route-owned body | Title, target, actions and editor |
 | Open an inspector beside an editor | `usePanelResize` and `PanelResize` | Side, width limits, storage key and the focused item |
 | Edit a form or show a dialog | `@console/components/ui` | Labels, validation, actions and save policy |
@@ -29,12 +29,22 @@ The page host provides one primary background for lists, reading views, editors 
 
 Directory rows use one line. The name has priority over secondary columns as space decreases. Provide the full name through the link or button, and let descriptions and long values wrap in details. Use container queries for panes that the reader can resize independently of the viewport. Supply interface strings through both locale catalogs. Resource names and user-authored text retain their own content-language rules.
 
+Use `DirectoryToolbar` for directory search. Start the field on the same inset as the page title, one content gap below the divider. Any view switch or status follows search in reading order and moves below it when space runs out. The same toolbar uses the narrower inset when shown beside a detail pane.
+
 Use icons alone for familiar toolbar actions when the surrounding page identifies the object. Give each icon action a localized accessible name and a tooltip. Keep visible labels for choices where wording communicates the outcome, including publishing and confirming a removal.
+
+Put supplemental explanations in `Field.help` or `InfoTip` beside the relevant label or heading. Keep validation, loading and empty states, and consequential changes visible. Use `Field.hint` for instructions that affect the current action and make those short. On dialogs, use `help` for reference text and `description` for the identity of the item or the outcome being confirmed.
 
 ## Data and editing
 
 Searchable paginated directories use `useDirectoryQuery` for the server term. Include the space, filter and term in the query key. Counts and pagination belong to the same authorized query. The document library keeps its search and view in the URL and paginates individual pages. Its outline paginates root nodes together with their descendants and filters the loaded branches.
 
+The full dataset directory owns the domain filter. The detail sidebar lists datasets from the selected dataset's domain, or from the standalone collection. Its search uses that scope. Closing details restores the full directory's last filters.
+
 An editor owns its draft, revision and save semantics. The document editor provides the same preview, draft and publication behavior inside Documents and conversation artifacts. The dashboard editor owns layout and filters. The dataset SQL workbench uses the compliant query runner. These behaviors can evolve independently of the shell.
+
+Use a single drawer to inspect or configure a saved item alongside its list. Keep filtering, counts and creation in the list toolbar. Use a modal for confirming a destructive operation or choosing a temporary filter value. A configuration drawer with unsaved changes asks before closing. Its footer applies the draft to the owning editor or saves it through the API, matching the label on the action.
+
+Use the shared Monaco code field for embedded SQL expressions, raw JSON and Markdown source. Associate help and validation messages with the field. Keep code in collection rows to a single-line preview that opens the editor.
 
 The document reading view gives the title and body the main content area. Document settings show who can read the published page. In edit mode the owner of a personal document can change its audience. Group documents inherit access from their group. Editing exposes the draft title, source and preview layout, save state and Publish action. Both views render the same article component. Report filters belong inside the article and refresh the data for the figures that use them.

@@ -181,7 +181,7 @@ export function GroupDialog({
             {/* The space's section of the prompt: what this team works by, said once for the space
                 rather than in every thread answered in it. */}
             <Field label={t('access.instructions')} htmlFor="access-group-instructions"
-              hint={t('access.instructionsHint')}>
+              help={t('access.instructionsHint')}>
               <textarea
                 id="access-group-instructions"
                 className="textarea"

@@ -46,13 +46,13 @@ vi.mock('monaco-editor/language/json/monaco.contribution', () => ({}))
 vi.mock('monaco-editor/editor/contrib/suggest/browser/suggestController', () => ({}))
 vi.mock('monaco-editor/editor/contrib/snippet/browser/snippetController2', () => ({}))
 import SourceEditor from '../documents/SourceEditor'
-import { JsonEditor } from '../JsonEditor'
+import CodeEditor from '@console/components/editor/CodeEditor'
 
 it('Source/JSON external sync does not report input, user edits do, and independent models are disposed', () => {
   const sourceChange = vi.fn(), jsonChange = vi.fn()
   const content = (value: string) => <I18nProvider>
     <SourceEditor value={value} onChange={sourceChange} theme="light" label="Document" format="markdown" />
-    <JsonEditor value={value} onChange={jsonChange} />
+    <CodeEditor id="json" label="JSON" language="json" value={value} onChange={jsonChange} />
   </I18nProvider>
   const before = mocks.instances.length
   const view = render(content('Original'))
@@ -75,7 +75,7 @@ it('Source/JSON external sync does not report input, user edits do, and independ
 it('editors do not override the shared theme and JSON requests always route to the JSON worker', async () => {
   document.documentElement.dataset.theme = 'dark'
   render(<I18nProvider><SourceEditor value="" onChange={() => {}} theme="dark" label="Document" format="html" />
-    <JsonEditor value="{}" onChange={() => {}} /></I18nProvider>)
+    <CodeEditor id="json" label="JSON" language="json" value="{}" onChange={() => {}} /></I18nProvider>)
   expect(mocks.defineTheme.mock.calls.every(([name]) => name === 'facetivo-workbench')).toBe(true)
   const environment = (self as unknown as { MonacoEnvironment: { getWorker: (_module: string, label: string) => { kind: string } } }).MonacoEnvironment
   expect(environment.getWorker('', 'json').kind).toBe('json')

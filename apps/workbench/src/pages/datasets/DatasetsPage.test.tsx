@@ -49,13 +49,17 @@ function mount(path = '/s/team/datasets') {
     { path: '/s/team/datasets/:id', element: <DatasetsPage /> },
     { path: '/s/team/datasets/sql', element: <DatasetSQLPage /> },
   ], { initialEntries: [path] })
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><I18nProvider><RouterProvider router={router} /></I18nProvider></QueryClientProvider>)
+  render(<div className="wb-page-host"><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <I18nProvider><RouterProvider router={router} /></I18nProvider>
+  </QueryClientProvider></div>)
   return router
 }
 
 function mockMixedCatalog() {
   const standalone = Array.from({ length: 5 }, (_, index) => ({ ...dataset, id: `wide-${index}`, slug: `wide_${index}`, name: `Wide table ${index}` }))
-  const commerce = Array.from({ length: 10 }, (_, index) => ({ ...second, id: `commerce-${index}`, slug: `commerce_${index}`, name: `Commerce table ${index}`, domainId: 'commerce' }))
+  const commerce = Array.from({ length: 10 }, (_, index) => ({
+    ...second, id: `commerce-${index}`, slug: `commerce_${index}`, name: `Commerce table ${index}`, domainId: 'commerce', domainName: 'Commerce',
+  }))
   const sections = [
     { domainId: 'commerce', domainName: 'Commerce', items: commerce },
     { domainId: '', domainName: '', items: standalone },
@@ -79,18 +83,18 @@ it('keeps catalog headers and rows on the same tracks as the dataset pane narrow
   const list = row.closest('.wb-dataset-directory-scroll')!
   const header = list.querySelector('.wb-dataset-columns')!
   const search = screen.getByRole('textbox', { name: 'Search datasets' })
-  const css = postcss.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'datasets-content.css'), 'utf8'))
+  const directory = dirname(fileURLToPath(import.meta.url))
+  const css = postcss.parse(readFileSync(resolve(directory, 'datasets-content.css'), 'utf8'))
+  const sharedCss = postcss.parse(readFileSync(resolve(directory, '../../components/resource-directory.css'), 'utf8'))
   const stylesheet = document.createElement('style')
   document.head.append(stylesheet)
   try {
     // jsdom has no layout engine. Apply each actual breakpoint's rules to the mounted directory.
-    stylesheet.textContent = css.nodes.filter(node => node.type === 'rule').join('\n')
+    stylesheet.textContent = [...css.nodes, ...sharedCss.nodes].filter(node => node.type === 'rule').join('\n')
     const container = css.nodes.find(node => node.type === 'rule' && node.nodes.some(decl =>
       decl.type === 'decl' && decl.prop === 'container' && decl.value === 'dataset-list / inline-size'))
     expect(container?.type === 'rule' && list.matches(container.selector)).toBe(true)
-    const mobile = css.nodes.find(node => node.type === 'atrule' && node.name === 'media' && node.params === '(max-width: 767px)')
-    expect(mobile?.type).toBe('atrule')
-    if (mobile?.type === 'atrule') stylesheet.textContent += mobile.nodes?.join('\n')
+    expect(search.closest('.resource-directory-tools')).toBeInTheDocument()
     expect(getComputedStyle(search.parentElement!).flexGrow).toBe('1')
 
     for (const [width, count, tracks] of [
@@ -112,7 +116,7 @@ it('keeps catalog headers and rows on the same tracks as the dataset pane narrow
   }
 })
 
-it('shows only unassigned datasets in Standalone and closes an out-of-scope inspector', async () => {
+it('keeps domain filters in the full directory and scopes details to sibling datasets', async () => {
   mockMixedCatalog()
   mount()
   const filters = await screen.findByRole('navigation', { name: 'Dataset filters' })
@@ -126,14 +130,29 @@ it('shows only unassigned datasets in Standalone and closes an out-of-scope insp
   fireEvent.click(within(directory).getByRole('button', { name: /^Commerce table 0/ }))
   expect(await screen.findByRole('region', { name: 'Dataset' })).toBeVisible()
   expect(await screen.findByRole('heading', { level: 1, name: 'Commerce table 0' })).toBeVisible()
+  await waitFor(() => expect(api.listDatasetCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ domainId: 'commerce' })))
+  expect(within(directory).getByRole('heading', { name: 'Commerce' })).toBeVisible()
+  expect(within(directory).queryByRole('navigation', { name: 'Dataset filters' })).toBeNull()
+  expect(await within(directory).findAllByRole('button', { name: /^Commerce table/ })).toHaveLength(10)
+  expect(within(directory).queryAllByRole('button', { name: /^Wide table/ })).toHaveLength(0)
 
-  fireEvent.click(within(filters).getByRole('button', { name: /^Standalone datasets\s*5$/ }))
+  fireEvent.click(within(directory).getByRole('link', { name: 'All datasets' }))
+  const indexFilters = await screen.findByRole('navigation', { name: 'Dataset filters' })
+  fireEvent.click(within(indexFilters).getByRole('button', { name: /^Standalone datasets\s*5$/ }))
   await waitFor(() => expect(api.listDatasetCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ domainId: '' })))
   expect(await within(directory).findAllByRole('button', { name: /^Wide table/ })).toHaveLength(5)
   expect(within(directory).queryAllByRole('button', { name: /^Commerce table/ })).toHaveLength(0)
   expect(screen.queryByRole('region', { name: 'Dataset' })).toBeNull()
 
-  fireEvent.click(within(filters).getByRole('button', { name: /^Commerce\s*10$/ }))
+  fireEvent.click(within(directory).getByRole('button', { name: /^Wide table 0/ }))
+  expect(await screen.findByRole('heading', { level: 1, name: 'Wide table 0' })).toBeVisible()
+  expect(within(directory).getByRole('heading', { name: 'Standalone datasets' })).toBeVisible()
+  expect(within(directory).queryByRole('navigation', { name: 'Dataset filters' })).toBeNull()
+  expect(await within(directory).findAllByRole('button', { name: /^Wide table/ })).toHaveLength(5)
+  expect(within(directory).queryAllByRole('button', { name: /^Commerce table/ })).toHaveLength(0)
+
+  fireEvent.click(within(directory).getByRole('link', { name: 'All datasets' }))
+  fireEvent.click(await within(directory).findByRole('button', { name: /^Commerce\s*10$/ }))
   expect(await within(directory).findAllByRole('button', { name: /^Commerce table/ })).toHaveLength(10)
   expect(within(directory).queryAllByRole('button', { name: /^Wide table/ })).toHaveLength(0)
 })
@@ -166,7 +185,9 @@ it('opens an inline inspector instead of a blocking modal and keeps the director
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(await within(inspector).findByRole('tab', { name: 'Columns 2' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('region', { name: 'Dataset directory' })).toBeVisible()
-  fireEvent.click(within(inspector).getByRole('button', { name: 'Next dataset' }))
+  const next = within(inspector).getByRole('button', { name: 'Next dataset' })
+  await waitFor(() => expect(next).toBeEnabled())
+  fireEvent.click(next)
   await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Customers' })).toBeVisible())
   fireEvent.click(within(inspector).getByRole('button', { name: 'Close' }))
   await waitFor(() => expect(screen.queryByRole('region', { name: 'Dataset' })).toBeNull())
@@ -228,6 +249,30 @@ it('finds a measure by its displayed label', async () => {
 })
 
 it.each([
+  { dataset, filter: 'missing', columnsMessage: 'Nothing matches', measuresMessage: 'Nothing matches' },
+  {
+    dataset: { ...dataset, columns: [], columnCount: 0, measures: [], measureCount: 0 },
+    filter: ' ',
+    columnsMessage: 'No columns are declared.',
+    measuresMessage: 'No measures are declared.',
+  },
+])('uses the same empty row for field lists with search "$filter"', async ({ dataset, filter, columnsMessage, measuresMessage }) => {
+  vi.mocked(api.dataset).mockResolvedValue({ dataset })
+  mount('/s/team/datasets/orders')
+  const inspector = within(await screen.findByRole('region', { name: 'Dataset' }))
+  const search = await inspector.findByRole('textbox', { name: 'Find a field…' })
+
+  fireEvent.change(search, { target: { value: filter } })
+  expect(inspector.getByRole('status')).toHaveClass('dataset-field-empty')
+  expect(inspector.getByRole('status')).toHaveTextContent(columnsMessage)
+
+  fireEvent.click(inspector.getByRole('tab', { name: `Measures ${dataset.measureCount}` }))
+  fireEvent.change(search, { target: { value: filter } })
+  expect(inspector.getByRole('status')).toHaveClass('dataset-field-empty')
+  expect(inspector.getByRole('status')).toHaveTextContent(measuresMessage)
+})
+
+it.each([
   { width: 1440, useDirectory: false, expected: { dataset: 'orders', domainId: 'commerce' } },
   { width: 390, useDirectory: true, expected: { domainId: 'commerce' } },
 ])('opens SQL once with the visible dataset context at $width pixels', async ({ width, useDirectory, expected }) => {
@@ -238,20 +283,29 @@ it.each([
   await screen.findByRole('heading', { name: 'Orders' })
   if (useDirectory) {
     fireEvent.click(screen.getByRole('button', { name: 'Back to Datasets' }))
-    fireEvent.click(await screen.findByRole('button', { name: /^Commerce/ }))
+    expect(within(screen.getByRole('region', { name: 'Dataset directory' })).getByRole('heading', { name: 'Commerce' })).toBeVisible()
   }
   fireEvent.click(screen.getByRole('button', { name: 'SQL query' }))
   await screen.findByRole('heading', { name: 'SQL workspace' })
   expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual(expected)
 })
 
-it('returns from a SQL run to the same dataset and directory filters', async () => {
+it('restores the sidebar search after SQL and the full directory filters after closing', async () => {
   vi.mocked(api.dataset).mockResolvedValue({ dataset: { ...dataset, domainId: 'commerce', domainName: 'Commerce' } })
   vi.mocked(api.datasetShape).mockResolvedValue({ dataset: { name: 'Orders', slug: 'orders', domainId: 'commerce', defaultLocale: 'en', columns: [], measures: [] } })
   vi.mocked(api.listDatasetDomains).mockResolvedValue({ items: [{ id: 'commerce', name: 'Commerce', datasetCount: 1, description: '' }], standaloneCount: 1 })
-  const router = mount('/s/team/datasets/orders')
-  await screen.findByRole('heading', { name: 'Orders' })
+  vi.mocked(api.listDatasetCatalog).mockImplementation(async ({ q }) => ({
+    sections: q === 'today' ? [] : [{ domainId: 'commerce', domainName: 'Commerce', items: [{ ...dataset, domainId: 'commerce' }] }],
+    total: q === 'today' ? 0 : 1,
+    page: 1,
+    pageSize: 20,
+  }))
+  const router = mount()
   fireEvent.click(await screen.findByRole('button', { name: /^Commerce/ }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search datasets' }), { target: { value: 'orders' } })
+  fireEvent.click(await screen.findByRole('button', { name: /^Orders/ }))
+  await screen.findByRole('heading', { name: 'Orders' })
+  expect(screen.getByRole('textbox', { name: 'Search datasets' })).toHaveValue('')
   fireEvent.change(screen.getByRole('textbox', { name: 'Search datasets' }), { target: { value: 'today' } })
   fireEvent.click(screen.getByRole('button', { name: 'SQL query' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Open a run' }))
@@ -259,8 +313,10 @@ it('returns from a SQL run to the same dataset and directory filters', async () 
   fireEvent.click(screen.getByRole('link', { name: 'Back to datasets' }))
   expect(await screen.findByRole('heading', { name: 'Orders' })).toBeVisible()
   expect(screen.getByRole('textbox', { name: 'Search datasets' })).toHaveValue('today')
-  expect(await screen.findByRole('button', { name: /^Commerce/ })).toHaveAttribute('aria-pressed', 'true')
   expect(screen.getByRole('button', { name: 'SQL query' })).toHaveFocus()
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+  expect(screen.getByRole('textbox', { name: 'Search datasets' })).toHaveValue('orders')
+  expect(await screen.findByRole('button', { name: /^Commerce/ })).toHaveAttribute('aria-pressed', 'true')
 })
 
 it('server-side directory search does not unmount the selected dataset inspector', async () => {

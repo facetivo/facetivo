@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, IconButton } from '@console/components/ui'
+import { Button, IconButton, InfoTip } from '@console/components/ui'
 import { PlusIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { DatasetDefinition, DatasetMeasure, DatasetShape } from '@console/types'
@@ -34,7 +34,10 @@ export function DatasetSQLFields({ dataset, insertName }: { dataset: DatasetShap
       <h3 title={dataset.name}>{dataset.name}</h3>
       <IconButton type="button" label={t('sql.insertReference')} onClick={() => insertName(dataset.slug)}><PlusIcon size={15} /></IconButton>
     </header>
-    {dataset.resultMode === 'aggregate' ? <p className="field-hint">{t('datasets.aggregateOnlyHint')}</p> : null}
+    {dataset.resultMode === 'aggregate' ? <div className="heading-with-info">
+      <span className="field-hint">{t('datasets.aggregateOnly')}</span>
+      <InfoTip label={t('datasets.aggregateOnly')}>{t('datasets.aggregateOnlyHint')}</InfoTip>
+    </div> : null}
     <FieldCatalogFilter search={search} kind={filter} onSearch={setSearch} onKind={setFilter} />
 
     {showsColumns ? <DatasetFieldTree nodes={nodes} defaultLocale={dataset.defaultLocale} search={search} accept={acceptsColumn}

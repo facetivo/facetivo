@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react'
 import Editor, { type OnMount } from '@monaco-editor/react'
 import type { editor, IPosition } from 'monaco-editor/editor/editor.api'
-import 'monaco-editor/editor/contrib/suggest/browser/suggestController'
 import '../../lib/monaco'
 import { observeEditorTheme, syncEditorTheme, workbenchEditorTheme } from '../../lib/workbenchEditorTheme'
 

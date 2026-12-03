@@ -262,16 +262,9 @@
   flex-direction: column;
 }
 
-.configuration-preset #preset-body {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 22rem;
+.configuration-preset #preset-edit-panel > .code-field {
   flex: 1;
-  padding: 0.875rem;
-  border-radius: var(--theme-control-radius);
-  font-size: 0.875rem;
-  line-height: 1.65;
-  resize: vertical;
+  min-height: 22rem;
 }
 
 .preset-preview {

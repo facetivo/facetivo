@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { PlusIcon, TrashIcon } from '@console/components/icons'
 import { Button, Drawer, Field, IconButton, Input, Select } from '@console/components/ui'
+import { CodeField } from '@console/components/editor/CodeField'
 import { useI18n } from '@console/i18n'
 import type { Locale } from '@console/i18n/locales'
 import type { DatasetColumn } from '@console/types'
@@ -380,7 +381,7 @@ function ColumnProperties({ row, columns, disabled, defaultLocale,
           <div className="span-2">
             <Field
               label={t('datasets.allowMapKeys')}
-              hint={t('datasets.allowMapKeysHint')}
+              help={t('datasets.allowMapKeysHint')}
             >
               <label className="cell-row">
                 <input
@@ -452,15 +453,13 @@ function ColumnProperties({ row, columns, disabled, defaultLocale,
               label={t('datasets.columnExpression')}
               htmlFor={`expression-${id}`}
             >
-              <Input disabled={disabled}
+              <CodeField readOnly={disabled}
                 id={`expression-${id}`}
-                className="mono"
+                label={t('datasets.columnExpression')}
+                language="sql"
                 value={column.expression}
                 placeholder="amount * fx_rate"
-                onChange={(event) =>
-                  change({ expression: event.target.value })
-                }
-                spellCheck={false}
+                onChange={(expression) => change({ expression })}
               />
             </Field>
           </div>

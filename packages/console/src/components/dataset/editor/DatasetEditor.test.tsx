@@ -31,6 +31,12 @@ vi.mock('../../../i18n', () => ({
 }))
 vi.mock('../../../lib/api', () => ({ adminApi: mocks.api, ApiError: class extends Error { fields = {} } }))
 vi.mock('../../../lib/analytics', () => ({ press: vi.fn() }))
+vi.mock('@console/components/editor/CodeField', () => ({
+  CodeField: ({ id, label, value, readOnly, invalid, descriptionId, onChange }: {
+    id?: string; label: string; value: string; readOnly?: boolean; invalid?: boolean; descriptionId?: string; onChange: (value: string) => void
+  }) => <textarea id={id} aria-label={label} aria-invalid={invalid || undefined} aria-describedby={descriptionId} value={value}
+    readOnly={readOnly} onChange={(event) => onChange(event.target.value)} />,
+}))
 vi.mock('../../../state/auth', () => ({ useAuth: () => ({ can: () => true, user: { id: 'editor' } }) }))
 vi.mock('../../../state/toast', () => ({ useToast: () => ({ push: mocks.push }) }))
 vi.mock('../../../lib/monaco', () => ({}))
@@ -178,12 +184,13 @@ describe('dataset editing permissions and saving', () => {
     await user.click(drawer.getByRole('button', { name: 'common.close' }))
     await user.click(screen.getByRole('tab', { name: /datasets.tabMeasures/ }))
     expect(screen.getByDisplayValue('revenue')).toBeDisabled()
-    expect(screen.getByDisplayValue('SUM(amount)')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'datasets.measureProperties' })).toHaveTextContent('SUM(amount)')
     expect(screen.getByRole('button', { name: 'datasets.addMeasure' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'datasets.measureProperties' }))
     const measureDrawer = within(screen.getByRole('dialog', { name: 'datasets.measureProperties' }))
     expect(measureDrawer.getByLabelText('datasets.displayName')).toBeDisabled()
     expect(measureDrawer.getByLabelText('datasets.measureExpression')).toHaveValue('SUM(amount)')
+    expect(measureDrawer.getByLabelText('datasets.measureExpression')).toHaveAttribute('readonly')
     await user.click(measureDrawer.getByRole('button', { name: 'common.close' }))
     await user.click(screen.getByRole('tab', { name: 'datasets.tabAccess' }))
     await screen.findByText('Reader')
@@ -437,7 +444,7 @@ describe('dataset JSON import boundaries', () => {
     await waitFor(() => expect(screen.getByLabelText('datasets.name')).toHaveValue('Original'))
     await user.click(screen.getByRole('button', { name: 'datasets.importFromFile' }))
     const file = datasetFileOf({ ...dataset, columns: [{ ...column, name: 'extra' }, column], rows: [[11, 22]] })
-    fireEvent.change(screen.getByLabelText('JSON editor'), { target: { value: JSON.stringify(file) } })
+    fireEvent.change(screen.getByLabelText('datasets.importPasteHint'), { target: { value: JSON.stringify(file) } })
     await user.click(await screen.findByRole('button', { name: 'datasets.importApply' }))
     await user.click(screen.getByRole('button', { name: 'common.saveChanges' }))
     await waitFor(() => expect(mocks.api.updateDataset).toHaveBeenCalledWith(dataset.id, expect.objectContaining({ rows: [[22, 11]] })))
@@ -483,19 +490,20 @@ describe('dataset JSON import boundaries', () => {
     expect(() => parse(JSON.stringify({ ...file, dataset: { ...file.dataset, columns: [{ ...column, dataType: 'array', element: column }] } }))).toThrow('datasets.importSchemaAnonymous')
   })
 
-  it('import errors reuse localized messages while disabled state blocks import and reuses theme border styles', async () => {
+  it('associates localized import errors with the editor and blocks applying when disabled', async () => {
     const user = userEvent.setup()
     const onApply = vi.fn()
     const view = render(<DatasetImportSection target={null} onApply={onApply} />)
     await user.click(screen.getByRole('button', { name: 'datasets.importFromFile' }))
-    fireEvent.change(screen.getByLabelText('JSON editor'), { target: { value: '{' } })
+    const editor = screen.getByLabelText('datasets.importPasteHint')
+    fireEvent.change(editor, { target: { value: '{' } })
     await screen.findByText('JSON: error.validationFailed')
-    fireEvent.change(screen.getByLabelText('JSON editor'), { target: { value: JSON.stringify(datasetFileOf(dataset)) } })
+    expect(editor).toHaveAccessibleDescription('JSON: error.validationFailed')
+    fireEvent.change(editor, { target: { value: JSON.stringify(datasetFileOf(dataset)) } })
     await screen.findByRole('button', { name: 'datasets.importApply' })
-    expect(screen.getByLabelText('JSON editor').parentElement).toHaveClass('sql-editor')
-    expect(screen.getByLabelText('JSON editor').parentElement).not.toHaveAttribute('style')
+    expect(editor).not.toHaveAttribute('aria-invalid')
     view.rerender(<DatasetImportSection target={null} onApply={onApply} disabled />)
-    expect(screen.getByLabelText('JSON editor')).toHaveAttribute('readonly')
+    expect(editor).toHaveAttribute('readonly')
     expect(screen.getByRole('button', { name: 'datasets.importApply' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'datasets.importApply' }))
     expect(onApply).not.toHaveBeenCalled()

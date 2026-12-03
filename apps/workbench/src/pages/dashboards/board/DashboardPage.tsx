@@ -4,7 +4,8 @@ import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-quer
 import { workbenchApi as api, ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n'
-import { Button, Combobox, Field, Input, Menu, Modal, Select, Spinner } from '@console/components/ui'
+import { Button, Combobox, Field, Input, Menu, Modal, Select, Spinner, Textarea } from '@console/components/ui'
+import { CodeField } from '@console/components/editor/CodeField'
 import { LocalizedTextField, trimLocalizedValue, type LocalizedValue } from '@console/components/LocalizedContent'
 import type {
   Dashboard,
@@ -14,6 +15,7 @@ import type {
   DashboardSection,
   DashboardTheme,
 } from '@console/types'
+import { ConfigurationDrawer } from '../../../components/ConfigurationDrawer'
 import ChartCard from '../../../chart-spec/render/ChartCard'
 import type { ChartChrome } from '../../../chart-spec/render/ChartCard'
 import { BoardPalette } from '../../../chart-spec/render/palette'
@@ -24,7 +26,6 @@ import { useSpace } from '../../../state/space'
 import { useDirectoryQuery, nextPage, useLoaded } from '../../../paging'
 import { PageHead, useHeadSlot, WorkPane } from '../../shell/Pane'
 import './dashboard-content.css'
-import { JsonEditor } from '../../../components/JsonEditor'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { DashboardGrid } from './DashboardGrid'
 import { GroupFilters } from './GroupFilters'
@@ -58,6 +59,16 @@ interface Draft {
   panels: DashboardPanel[]
   sections?: DashboardSection[]
   theme?: DashboardTheme
+}
+
+const emptyTextPanel = {
+  title: '' as LocalizedValue,
+  text: '',
+  fill: '',
+  color: '',
+  size: 16,
+  weight: 'normal' as 'normal' | 'medium' | 'bold',
+  align: 'left' as 'left' | 'center' | 'right',
 }
 
 function fromBoard(dashboard: Dashboard): Draft {
@@ -600,21 +611,18 @@ export function DashboardPage() {
   }
 
   const openText = (panel?: DashboardPanel) => {
-    setTextForm(
-      panel
-        ? {
-            title: panel.title ?? '',
-            text: panel.viz.text ?? '',
-            fill: panel.viz.textStyle?.fill ?? '',
-            color: panel.viz.textStyle?.color ?? '',
-            size: panel.viz.textStyle?.size ?? 16,
-            weight: panel.viz.textStyle?.weight ?? 'normal',
-            align: panel.viz.textStyle?.align ?? 'left',
-          }
-        : { title: '', text: '', fill: '', color: '', size: 16, weight: 'normal', align: 'left' },
-    )
-    const size = panel?.viz.textStyle?.size ?? 16
-    setTextSizeText(String(size))
+    const next = panel ? {
+      title: panel.title ?? '',
+      text: panel.viz.text ?? '',
+      fill: panel.viz.textStyle?.fill ?? '',
+      color: panel.viz.textStyle?.color ?? '',
+      size: panel.viz.textStyle?.size ?? 16,
+      weight: panel.viz.textStyle?.weight ?? 'normal',
+      align: panel.viz.textStyle?.align ?? 'left',
+    } : { ...emptyTextPanel }
+    textBaseline.current = next
+    setTextForm(next)
+    setTextSizeText(String(next.size))
     setTextEditing(panel ?? 'new')
   }
 
@@ -652,19 +660,12 @@ export function DashboardPage() {
     setTextEditing(null)
   }
 
-  const [settings, setSettings] = useState(false)
+  const [settings, setSettings] = useState<Pick<Draft, 'description' | 'theme'>>()
 
   // A text panel is written in place: no dataset, no query, just the author's words and their look.
   const [textEditing, setTextEditing] = useState<DashboardPanel | 'new' | null>(null)
-  const [textForm, setTextForm] = useState({
-    title: '' as LocalizedValue,
-    text: '',
-    fill: '',
-    color: '',
-    size: 16,
-    weight: 'normal' as 'normal' | 'medium' | 'bold',
-    align: 'left' as 'left' | 'center' | 'right',
-  })
+  const [textForm, setTextForm] = useState(emptyTextPanel)
+  const textBaseline = useRef(emptyTextPanel)
   const [textSizeText, setTextSizeText] = useState('16')
   const [sectionEditing, setSectionEditing] = useState<DashboardSection | 'new' | null>(null)
   const [sectionDeleting, setSectionDeleting] = useState<DashboardSection | null>(null)
@@ -848,7 +849,7 @@ export function DashboardPage() {
               <span className="wb-dashboard-settings" title={t('dashboards.more')}><MoreIcon size={16} /></span>
             }
             items={[
-              { label: t('dashboards.menuSettings'), onSelect: () => setSettings(true) },
+              { label: t('dashboards.menuSettings'), onSelect: () => setSettings({ description: draft.description, theme: draft.theme }) },
               ...(dirty ? [{ label: t('dashboards.discard'), disabled: saving, onSelect: discard }] : []),
               { label: t('dashboards.menuJson'), onSelect: () => setJsonOpen(true) },
               { label: t('dashboards.menuDelete'), tone: 'danger', onSelect: () => setConfirming(true) },
@@ -1043,26 +1044,16 @@ export function DashboardPage() {
           </Field> : null}
         </form>
       </Modal>
-      <Modal
-        open={textEditing !== null}
-        onClose={() => setTextEditing(null)}
-        title={t('dashboards.textPanel')}
-        size="md"
-        footer={
-          <>
-            <Button onClick={() => setTextEditing(null)}>{t('common.cancel')}</Button>
-            <Button variant="primary" onClick={saveText}>{t('common.save')}</Button>
-          </>
-        }
-      >
-        <div className="dialog-stack">
+      {textEditing !== null ? <ConfigurationDrawer title={t('dashboards.textPanel')} onClose={() => setTextEditing(null)}
+        dirty={JSON.stringify(textBaseline.current) !== JSON.stringify(textForm) || textSizeText !== String(textBaseline.current.size)}
+        onSave={saveText} saveLabel={t('common.save')}>
           <LocalizedTextField key={textEditing === 'new' ? 'new' : textEditing?.id ?? 'closed'}
             label={t('dashboards.panelTitle')} value={textForm.title} maxLength={120} hint={t('contentLanguage.titleHint')}
             placeholder={(language) => pickText(textForm.title, language, textEditing && textEditing !== 'new' ? textEditing.defaultLocale : undefined) ?? ''}
             onChange={(title) => setTextForm((current) => ({ ...current, title }))} />
-          <Field label={t('dashboards.textContent')}>
-            <textarea
-              className="input wb-text-area"
+          <Field label={t('dashboards.textContent')} htmlFor="dashboard-text-content">
+            <Textarea id="dashboard-text-content" data-autofocus
+              className="wb-text-area"
               rows={8}
               value={textForm.text}
               placeholder={t('dashboards.textDefault')}
@@ -1141,8 +1132,7 @@ export function DashboardPage() {
               <option value="right">{t('dashboards.textAlignRight')}</option>
             </Select>
           </Field>
-        </div>
-      </Modal>
+      </ConfigurationDrawer> : null}
       <Modal
         open={confirming}
         onClose={() => { if (!deleting) setConfirming(false) }}
@@ -1158,55 +1148,35 @@ export function DashboardPage() {
         {deleteProblem ? <p className="field-error" role="alert">{deleteProblem}</p> : null}
       </Modal>
 
-      <Modal
-        open={settings}
-        onClose={() => {
-          setSettings(false)
-          setJsonProblem('')
-        }}
-        title={t('dashboards.settings')}
-        footer={
-          <Button variant="primary" onClick={() => setSettings(false)}>
-            {t('dashboards.apply')}
-          </Button>
-        }
-      >
-        <div className="dialog-stack">
-          <Field label={t('dashboards.description')}>
-            <Input
-              value={draft.description}
-              maxLength={500}
-              onChange={(event) => commit({ ...draft, description: event.target.value })}
-            />
-          </Field>
-          <Field label={t('dashboards.palette')}>
-            {/* Four swatches each: the colours are the choice. */}
-            <div className="wb-palettes" role="radiogroup" aria-label={t('dashboards.palette')}>
-              {PALETTES.map((one) => (
-                <button
-                  key={one.value}
-                  type="button"
-                  role="radio"
-                  className="wb-palette"
-                  data-palette={one.value}
-                  aria-checked={palette === one.value}
-                  data-on={palette === one.value ? '' : undefined}
-                  onClick={() =>
-                    commit({ ...draft, theme: one.value === 'default' ? undefined : { palette: one.value } })
-                  }
-                >
-                  <span className="wb-palette-swatches" aria-hidden="true">
-                    {[1, 2, 3, 4].map((at) => (
-                      <i key={at} style={{ background: `rgb(var(--chart-series-${at}))` }} />
-                    ))}
-                  </span>
-                  {t(one.key)}
-                </button>
-              ))}
-            </div>
-          </Field>
-        </div>
-      </Modal>
+      {settings ? <ConfigurationDrawer title={t('dashboards.settings')}
+        onClose={() => setSettings(undefined)} saveLabel={t('dashboards.apply')}
+        dirty={settings.description !== draft.description || (settings.theme?.palette ?? 'default') !== palette}
+        onSave={() => {
+          if (settings.description !== draft.description || (settings.theme?.palette ?? 'default') !== palette) {
+            commit({ ...draft, ...settings })
+          }
+          setSettings(undefined)
+        }}>
+        <Field label={t('dashboards.description')}>
+          <Input data-autofocus value={settings.description} maxLength={500}
+            onChange={(event) => setSettings({ ...settings, description: event.target.value })} />
+        </Field>
+        <Field label={t('dashboards.palette')}>
+          <div className="wb-palettes" role="radiogroup" aria-label={t('dashboards.palette')}>
+            {PALETTES.map((one) => (
+              <button key={one.value} type="button" role="radio" className="wb-palette" data-palette={one.value}
+                aria-checked={(settings.theme?.palette ?? 'default') === one.value}
+                data-on={(settings.theme?.palette ?? 'default') === one.value ? '' : undefined}
+                onClick={() => setSettings({ ...settings, theme: one.value === 'default' ? undefined : { palette: one.value } })}>
+                <span className="wb-palette-swatches" aria-hidden="true">
+                  {[1, 2, 3, 4].map((at) => <i key={at} style={{ background: `rgb(var(--chart-series-${at}))` }} />)}
+                </span>
+                {t(one.key)}
+              </button>
+            ))}
+          </div>
+        </Field>
+      </ConfigurationDrawer> : null}
 
       <Modal
         open={jsonOpen}
@@ -1269,14 +1239,15 @@ export function DashboardPage() {
                 </Button>
               </span>
             </div>
-            <JsonEditor
+            <CodeField language="json" label={t('dashboards.jsonTitle')} height="min(30rem, 58vh)"
+              invalid={Boolean(jsonProblem)} descriptionId={jsonProblem ? 'dashboard-json-problem' : undefined}
               value={json}
               onChange={(next) => {
                 setJson(next)
                 setJsonProblem('')
               }}
             />
-            {jsonProblem ? <p className="wb-json-problem">{jsonProblem}</p> : null}
+            {jsonProblem ? <p className="wb-json-problem" id="dashboard-json-problem" role="alert">{jsonProblem}</p> : null}
           </div>
         </div>
       </Modal>

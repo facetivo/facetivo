@@ -110,7 +110,7 @@ function GroupPanel() {
         <Field label={t('groups.name')} htmlFor="space-name"><Input id="space-name" disabled={readonly || saving} value={name} onChange={(event) => setName(event.target.value)} /></Field>
         <Field label={t('spaces.description')} htmlFor="space-description"><Input id="space-description" disabled={readonly || saving} value={description} onChange={(event) => setDescription(event.target.value)} /></Field>
       </div>
-      <Field label={t('spaces.notes')} hint={t('spaces.notesHint')} htmlFor="space-instructions">
+      <Field label={t('spaces.notes')} help={t('spaces.notesHint')} htmlFor="space-instructions">
         <textarea id="space-instructions" className="textarea" disabled={readonly || saving} rows={5} value={instructions}
           placeholder={t('spaces.notesPlaceholder')}
           onChange={(event) => setInstructions(event.target.value)} />

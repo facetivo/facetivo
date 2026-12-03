@@ -286,36 +286,6 @@
   min-height: 0;
 }
 
-/* What the list is, and the one thing that can be done to all of it. Not a band: the page has the
-   only band on the screen. */
-.wb-pane-bar {
-  display: flex;
-  height: 2.5rem;
-  flex: none;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0 0.5rem 0 0.875rem;
-}
-
-.wb-pane-label {
-  min-width: 0;
-  flex: 0 1 auto;
-  overflow: hidden;
-  color: rgb(var(--text-secondary));
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wb-pane-count {
-  flex: none;
-  color: rgb(var(--text-tertiary));
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-}
-
 .wb-pane-empty {
   margin: 0;
   padding: 0.375rem 0.5rem;
@@ -2199,7 +2169,6 @@
 
 /* Only two labels in this frame can grow with a language: this one and the section title.
    Both truncate rather than wrap — a wrapped label makes the bar two lines tall. */
-.wb-pane-label,
 .wb-title {
   overflow: hidden;
   white-space: nowrap;
@@ -5393,115 +5362,6 @@
   background: rgb(var(--surface-tertiary));
 }
 
-/* The sharing dialog: current grants on top, a search and its two result groups below. */
-.ag-share-dialog {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
-.ag-share-label {
-  margin: 0 0 0.375rem;
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-}
-
-.ag-share-grants {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.ag-share-grant {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.375rem 0.5rem;
-  border: 1px solid rgb(var(--border-light));
-  border-radius: var(--theme-control-radius);
-}
-
-.ag-share-grant-name {
-  overflow: hidden;
-  flex: 1;
-  min-width: 0;
-  font-size: var(--font-size-sm);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.ag-share-grant-type {
-  flex: none;
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
-}
-
-.ag-share-loading {
-  display: flex;
-  justify-content: center;
-  padding: 1rem;
-}
-
-.ag-share-results {
-  display: flex;
-  max-height: 16rem;
-  flex-direction: column;
-  gap: 0.75rem;
-  overflow-y: auto;
-}
-
-.ag-share-group {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.ag-share-result {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.4375rem 0.5rem;
-  border: 1px solid transparent;
-  border-radius: var(--theme-control-radius);
-  background: transparent;
-  color: rgb(var(--text-primary));
-  text-align: left;
-  cursor: pointer;
-}
-
-.ag-share-result:hover {
-  border-color: rgb(var(--border-light));
-  background: rgb(var(--surface-secondary));
-}
-
-.ag-share-result-main {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.ag-share-result-name {
-  overflow: hidden;
-  font-size: var(--font-size-sm);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.ag-share-result-meta {
-  overflow: hidden;
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
 .ag-share-row {
   display: flex;
   align-items: center;
@@ -6804,14 +6664,6 @@
   display: flex;
   align-items: center;
   gap: 0.375rem;
-}
-
-/* The editor draws its own surface; the frame is the same hairline as every other input, so it reads
-   as a field rather than as a panel dropped into the dialog. */
-.wb-json-editor {
-  overflow: hidden;
-  border: 1px solid rgb(var(--border-medium));
-  border-radius: 0.5rem;
 }
 
 .wb-json-problem {

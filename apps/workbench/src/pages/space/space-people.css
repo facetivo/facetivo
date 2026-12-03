@@ -5,29 +5,17 @@
 .wb-roster {
   width: 100%;
   max-width: 72rem;
-  padding: var(--wb-content-gap) var(--wb-page-inset) 2rem;
+  padding-block-end: 2rem;
 }
 
-.wb-roster-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.625rem 1rem;
-  margin-block-end: 0.75rem;
-}
-
-.wb-roster .wb-pane-search,
 .wb-roster-add .wb-pane-search {
-  width: min(22rem, 100%);
+  width: 100%;
   min-width: 0;
   margin: 0;
 }
 
-.wb-roster-toolbar .wb-pane-search { flex: 0 1 22rem; }
-.wb-roster-toolbar .wb-pane-search input { min-width: 0; }
-.wb-roster-add .wb-pane-search { width: 100%; }
-
 .wb-roster-summary {
+  align-self: center;
   display: flex;
   flex: none;
   gap: 0.5rem;
@@ -143,8 +131,6 @@
 }
 
 @container (max-width: 359px) {
-  .wb-roster-toolbar { gap: 0.5rem; }
-
   .wb-member-list .wb-member-meta {
     position: absolute;
     width: 1px;

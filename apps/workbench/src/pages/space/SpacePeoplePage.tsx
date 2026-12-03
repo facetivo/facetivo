@@ -9,6 +9,7 @@ import { PlusIcon, SearchIcon, TrashIcon, UserPlusIcon } from '@console/componen
 import { nextPage, useDirectoryQuery, useLoaded } from '../../paging'
 import { useSpace } from '../../state/space'
 import { PageHead, PanelSearch } from '../shell/Pane'
+import { DirectoryToolbar } from '../../components/ResourceDirectory'
 import './space-people.css'
 
 export default function SpacePeoplePage() {
@@ -87,21 +88,19 @@ function Roster({ group, mayManage }: { group: Group; mayManage: boolean }) {
     }
   }
 
-  return <main className="wb-main wb-people-page">
+  return <main className="wb-main wb-people-page" data-directory-index>
     <PageHead variant="page" action={mayManage
       ? <Button size="sm" variant="primary" iconLabel={t('groups.addMember')} icon={<UserPlusIcon size={17} />} onClick={() => setAdding(true)} />
       : null}>
       <h1 className="wb-page-title">{t('spaces.people')}</h1>
     </PageHead>
     <div className="wb-view">
-      <section className="wb-roster" aria-label={t('groups.members')} aria-busy={roster.isPending}>
-        <div className="wb-roster-toolbar">
-          <PanelSearch value={search} onChange={setSearch} placeholder={t('groups.searchMembers')} icon={<SearchIcon size={15} />} />
-          <div className="wb-roster-summary" role="status">
+      <section className="resource-directory wb-roster" aria-label={t('groups.members')} aria-busy={roster.isPending}>
+        <DirectoryToolbar value={search} onChange={setSearch} placeholder={t('groups.searchMembers')}
+          controls={roster.data || !mayManage ? <div className="wb-roster-summary" role="status">
             {roster.data ? <span>{t(total === 1 ? 'groups.memberCountOne' : 'groups.memberCountOther', { count: total })}</span> : null}
             {!mayManage ? <span>{t('groups.readOnly')}</span> : null}
-          </div>
-        </div>
+          </div> : null} />
         {status ? <p className="wb-visually-hidden" role="status">{status}</p> : null}
         {roleError ? <p className="field-error" role="alert">{roleError}</p> : null}
         <table className="wb-member-list">

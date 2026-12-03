@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { DocumentFormat } from '@console/types'
-import { monaco, observeEditorTheme, syncEditorTheme } from '../editor/editor'
+import { monaco } from '@console/lib/monacoCore'
+import { observeEditorTheme, syncEditorTheme } from '@console/lib/workbenchEditorTheme'
 // Two languages, registered by name: a page is markdown or html, and the package's "all languages"
 // entry pulls every grammar in the world. Whatever a page is not costs nothing at run time, and
 // both grammars together are smaller than the editor around them.

@@ -5,6 +5,14 @@
   min-width: 0;
 }
 
+.dataset-field-empty {
+  margin: 0;
+  padding-block: 0.125rem 0.5rem;
+  color: var(--cui-color-text-muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
 .dataset-field-row {
   display: flex;
   align-items: center;

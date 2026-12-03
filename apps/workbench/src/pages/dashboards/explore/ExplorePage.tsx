@@ -11,7 +11,8 @@ import { useSpace } from '../../../state/space'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { PageHead, useUnsavedNavigation, usePaneOpen, useContainerWidth, usePanelResize, PanelResize, PanelSearch, PANEL_HANDLE_WIDTH } from '../../shell/Pane'
 import { useShell } from '../../shell/Shell'
-import { Button, Combobox, Field, IconButton, Input, Menu, Modal, Select, Spinner, type MenuItem } from '@console/components/ui'
+import { ConfigurationDrawer } from '../../../components/ConfigurationDrawer'
+import { Button, Combobox, Field, IconButton, InfoTip, Input, Menu, Modal, Select, Spinner, type MenuItem } from '@console/components/ui'
 import { languageValue, LocalizedTextField, trimLocalizedValue } from '@console/components/LocalizedContent'
 import {
   EyeIcon,
@@ -155,7 +156,7 @@ function ConditionEditor({
   onClose: () => void
 }) {
   const valuesId = useId()
-  const formId = useId()
+  const [initial] = useState(one)
   const [entry, setEntry] = useState('')
   const columnSelect = useRef<HTMLSelectElement>(null)
   const field = columns.find((two) => two.name === one.field)
@@ -198,15 +199,10 @@ function ConditionEditor({
       }} />
   )
 
-  return <Modal open onClose={onClose} title={t(onRemove ? 'dashboards.editCondition' : 'dashboards.addCondition')} initialFocusRef={columnSelect}
-    footer={<>
-      {onRemove ? <Button size="sm" variant="ghost" onClick={onRemove}>{t('dashboards.removeCondition')}</Button> : null}
-      <Button size="sm" onClick={onClose}>{t('common.cancel')}</Button>
-      <Button size="sm" variant="primary" form={formId} type="submit" disabled={!valid || (multiple && Boolean(entry.trim()))}>
-        {t('dashboards.apply')}
-      </Button>
-    </>}>
-    <form className="dialog-stack" id={formId} onSubmit={(event) => { event.preventDefault(); if (valid) onSave() }}>
+  return <ConfigurationDrawer onClose={onClose} title={t(onRemove ? 'dashboards.editCondition' : 'dashboards.addCondition')}
+    initialFocusRef={columnSelect} dirty={Boolean(entry.trim()) || JSON.stringify(one) !== JSON.stringify(initial)}
+    canSave={valid && !(multiple && entry.trim())} saveLabel={t('dashboards.apply')} onSave={onSave}
+    secondaryAction={onRemove ? <Button type="button" variant="ghost" onClick={onRemove}>{t('dashboards.removeCondition')}</Button> : null}>
       <Field label={t('dashboards.filterColumn')}>
         <Select
           ref={columnSelect}
@@ -274,8 +270,7 @@ function ConditionEditor({
           ))}
         </datalist>
       ) : null}
-    </form>
-  </Modal>
+  </ConfigurationDrawer>
 }
 
 /**
@@ -1274,7 +1269,10 @@ export function ExplorePage() {
         <aside id="wb-explore-fields" className="wb-explore-fields" role={singlePane ? 'tabpanel' : undefined}
           aria-label={singlePane ? undefined : t('dashboards.mobileFields')} aria-labelledby={singlePane ? 'wb-explore-mobile-fields' : undefined}
           hidden={!fieldsVisible} inert={!fieldsVisible}>
-          {aggregateOnly ? <p className="field-hint">{t('datasets.aggregateOnlyHint')}</p> : null}
+          {aggregateOnly ? <div className="heading-with-info">
+            <span className="field-hint">{t('datasets.aggregateOnly')}</span>
+            <InfoTip label={t('datasets.aggregateOnly')}>{t('datasets.aggregateOnlyHint')}</InfoTip>
+          </div> : null}
           <div className="wb-explore-search">
             <PanelSearch placeholder={t('datasets.content.searchFields')} value={needle} onChange={setNeedle} icon={<SearchIcon size={15} />} />
           </div>

@@ -80,7 +80,11 @@ export function DatasetFieldTree({ nodes, defaultLocale, search = '', accept = (
     </li>
   })
   return matchingPaths.size ? <ul className="dataset-field-tree">{render(nodes)}</ul>
-    : <p className="muted">{t('common.nothingMatches')}</p>
+    : <DatasetFieldEmpty>{t(searching || nodes.length ? 'common.nothingMatches' : 'datasets.content.noColumns')}</DatasetFieldEmpty>
+}
+
+export function DatasetFieldEmpty({ children }: { children: string }) {
+  return <p className="dataset-field-empty" role="status">{children}</p>
 }
 
 export function DatasetFieldEntry({ name, type, title, onSelect, children }: {

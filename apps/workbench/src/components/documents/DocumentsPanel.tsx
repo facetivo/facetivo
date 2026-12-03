@@ -8,7 +8,6 @@ import {
   EyeIcon,
   NotePenIcon,
   PlusIcon,
-  SearchIcon,
   TrashIcon,
   UsersIcon,
 } from '@console/components/icons'
@@ -17,7 +16,6 @@ import { useI18n } from '@console/i18n'
 import type { DocumentFormat, DocumentNode } from '@console/types'
 import LoadMore from '../LoadMore'
 import { DirectoryToolbar } from '../ResourceDirectory'
-import { PanelBar, PanelSearch } from '../../pages/shell/Pane'
 
 interface Props {
   indexSearch?: string
@@ -401,13 +399,10 @@ export default function DocumentsPanel({
   }
 
   return (
-    <div className="wb-doc-workspace wb-document-list">
-      {indexSearch === undefined ? <>
-        <PanelBar label={t('docs.title')} count={total} />
-        <DirectoryToolbar>
-          <PanelSearch value={search} onChange={setSearch} placeholder={t('docs.searchLoaded')} icon={<SearchIcon size={14} />} />
-        </DirectoryToolbar>
-      </> : null}
+    <div className={`wb-doc-workspace wb-document-list${indexSearch === undefined ? ' resource-directory' : ''}`}>
+      {indexSearch === undefined ? <DirectoryToolbar value={search} onChange={setSearch} placeholder={t('docs.searchLoaded')}
+        controls={total > 0
+          ? <span className="resource-directory-count" aria-label={t('workbench.resultCount', { count: total })}>{total}</span> : null} /> : null}
       <p className="wb-document-loaded" role="status">{t('docs.loadedBranches', { n: children.get('')?.length ?? 0 })}</p>
       {peek
         ? createPortal(

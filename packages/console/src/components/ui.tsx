@@ -14,6 +14,7 @@ import {
 import { createPortal } from 'react-dom'
 import type {
   ButtonHTMLAttributes,
+  CSSProperties,
   InputHTMLAttributes,
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
@@ -22,10 +23,11 @@ import type {
   Ref,
   RefObject,
   SelectHTMLAttributes,
+  TextareaHTMLAttributes,
 } from 'react'
 import { avatarTone, initials } from '../lib/format'
 import { useI18n } from '../i18n'
-import { AlertIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon } from './icons'
+import { AlertIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, InfoIcon } from './icons'
 import type { UserStatus } from '../types'
 
 export function cn(...values: Array<string | false | null | undefined>): string {
@@ -82,10 +84,78 @@ export function IconButton({
   )
 }
 
+export function InfoTip({ label, children, descriptionId }: {
+  label?: string
+  children: string
+  descriptionId?: string
+}) {
+  const { t } = useI18n()
+  const name = label ? t('common.helpFor', { label }) : t('common.help')
+  const id = useId()
+  const button = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
+  const [position, setPosition] = useState<CSSProperties>()
+  useLayer({ open, rootRef: panel, onClose: () => setOpen(false), restoreFocus: false })
+
+  useLayoutEffect(() => {
+    if (!open || !button.current || !panel.current) return
+    const anchor = button.current.getBoundingClientRect()
+    const { width, height } = panel.current.getBoundingClientRect()
+    const inset = 8
+    const gap = 4
+    const below = window.innerHeight - anchor.bottom - inset - gap
+    const above = anchor.top - inset - gap
+    const placeAbove = below < height && above > below
+    setPosition({
+      left: Math.max(inset, Math.min(anchor.left, window.innerWidth - width - inset)),
+      maxHeight: Math.max(0, placeAbove ? above : below),
+      ...(placeAbove ? { bottom: window.innerHeight - anchor.top + gap } : { top: anchor.bottom + gap }),
+    })
+
+    const dismiss = () => setOpen(false)
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node
+      if (!panel.current?.contains(target) && !button.current?.contains(target)) dismiss()
+    }
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target as Node
+      if (!panel.current?.contains(target) && !button.current?.contains(target)) dismiss()
+    }
+    const onScroll = (event: Event) => {
+      if (!panel.current?.contains(event.target as Node)) dismiss()
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('focusin', onFocusIn)
+    window.addEventListener('scroll', onScroll, true)
+    window.addEventListener('resize', dismiss)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('focusin', onFocusIn)
+      window.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('resize', dismiss)
+    }
+  }, [open, children])
+
+  return <>
+    {descriptionId ? <span id={descriptionId} hidden>{children}</span> : null}
+    <IconButton ref={button} type="button" className="info-tip-trigger" label={name} data-secondary-focus
+      aria-expanded={open} aria-controls={open ? id : undefined} aria-describedby={open ? id : undefined}
+      onClick={() => setOpen(!open)}>
+      <InfoIcon size={15} />
+    </IconButton>
+    {open ? createPortal(
+      <div ref={panel} id={id} className="info-tip-panel" style={position}>{children}</div>,
+      document.body,
+    ) : null}
+  </>
+}
+
 interface FieldProps {
   label: ReactNode
   htmlFor?: string
   hint?: string
+  help?: string
   error?: string
   children: ReactNode
 }
@@ -100,7 +170,7 @@ interface FieldContextValue {
 
 const FieldContext = createContext<FieldContextValue | null>(null)
 
-export function Field({ label, htmlFor, hint, error, children }: FieldProps) {
+export function Field({ label, htmlFor, hint, help, error, children }: FieldProps) {
   const id = useId()
   const [controls, setControls] = useState<string[]>([])
   const register = useCallback((controlId: string) => {
@@ -110,24 +180,26 @@ export function Field({ label, htmlFor, hint, error, children }: FieldProps) {
   const context = useMemo(() => ({
     htmlFor,
     labelId: `${id}-label`,
-    descriptionId: error || hint ? `${id}-description` : undefined,
+    descriptionId: cn((error || hint) && `${id}-description`, help && `${id}-help`) || undefined,
     invalid: Boolean(error),
     register,
-  }), [htmlFor, id, error, hint, register])
+  }), [htmlFor, id, error, hint, help, register])
+  const fieldLabel = <label id={context.labelId} className="field-label" htmlFor={htmlFor ?? controls[0]}>{label}</label>
   return (
     <FieldContext.Provider value={context}>
       <div className="field">
-        <label id={context.labelId} className="field-label" htmlFor={htmlFor ?? controls[0]}>
-          {label}
-        </label>
+        {help ? <div className="heading-with-info">
+          {fieldLabel}
+          <InfoTip label={typeof label === 'string' ? label : undefined} descriptionId={`${id}-help`}>{help}</InfoTip>
+        </div> : fieldLabel}
         {children}
         {error ? (
-          <p id={context.descriptionId} className="field-error">
+          <p id={`${id}-description`} className="field-error">
             <AlertIcon size={13} />
             {error}
           </p>
         ) : hint ? (
-          <p id={context.descriptionId} className="field-hint">{hint}</p>
+          <p id={`${id}-description`} className="field-hint">{hint}</p>
         ) : null}
       </div>
     </FieldContext.Provider>
@@ -161,6 +233,16 @@ interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
 export function Input({ invalid, className, ...rest }: InputProps) {
   const field = useFieldControl({ ...rest, invalid })
   return <input {...rest} {...field} className={cn('input', field['aria-invalid'] === true && 'input-invalid', className)} />
+}
+
+interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
+  invalid?: boolean
+  ref?: Ref<HTMLTextAreaElement>
+}
+
+export function Textarea({ invalid, className, ...rest }: TextareaProps) {
+  const field = useFieldControl({ ...rest, invalid })
+  return <textarea {...rest} {...field} className={cn('textarea', field['aria-invalid'] === true && 'input-invalid', className)} />
 }
 
 interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
@@ -614,13 +696,14 @@ function onLayerFocus(event: FocusEvent) {
   ;(focusableElements(layer.dialog)[0] ?? layer.dialog).focus()
 }
 
-export function useLayer({ open, rootRef, dialogRef, onClose, initialFocusRef, restoreFocusRef }: {
+export function useLayer({ open, rootRef, dialogRef, onClose, initialFocusRef, restoreFocusRef, restoreFocus = true }: {
   open: boolean
   rootRef: RefObject<HTMLElement | null>
   dialogRef?: RefObject<HTMLElement | null>
   onClose: () => void
   initialFocusRef?: RefObject<HTMLElement | null>
   restoreFocusRef?: RefObject<HTMLElement | null>
+  restoreFocus?: boolean
 }) {
   const id = useId()
   const parentId = useContext(OverlayContext)
@@ -657,9 +740,10 @@ export function useLayer({ open, rootRef, dialogRef, onClose, initialFocusRef, r
     }
     syncLayers()
     if (layer.dialog && activeDialog() === layer) {
+      const firstControl = focusableElements(layer.dialog).find((control) => !control.hasAttribute('data-secondary-focus'))
       ;(initialRef.current?.current ?? layer.dialog.querySelector<HTMLElement>('[autofocus], [data-autofocus]') ??
         (layer.dialog.contains(document.activeElement) ? document.activeElement as HTMLElement : null) ??
-        focusableElements(layer.dialog)[0] ?? layer.dialog).focus()
+        firstControl ?? layer.dialog).focus()
     }
     return () => {
       const wasTop = layers.at(-1) === layer
@@ -674,7 +758,7 @@ export function useLayer({ open, rootRef, dialogRef, onClose, initialFocusRef, r
         document.removeEventListener('keydown', onLayerKeyDown)
         document.removeEventListener('focusin', onLayerFocus)
       }
-      if (wasTop) {
+      if (wasTop && restoreFocus) {
         const remaining = activeDialog()
         if (layer.restoreFocus?.isConnected && !layer.restoreFocus.closest('[inert]') &&
           (!remaining || remaining.root.contains(layer.restoreFocus))) {
@@ -684,7 +768,7 @@ export function useLayer({ open, rootRef, dialogRef, onClose, initialFocusRef, r
         }
       }
     }
-  }, [open, id, parentId, rootRef, dialogRef, restoreFocusRef])
+  }, [open, id, parentId, rootRef, dialogRef, restoreFocusRef, restoreFocus])
   return id
 }
 
@@ -693,6 +777,7 @@ interface OverlayProps {
   onClose: () => void
   title: string
   description?: string
+  help?: string
   children?: ReactNode
   footer?: ReactNode
   busy?: boolean
@@ -712,7 +797,7 @@ export type ModalSize = 'sm' | 'md' | 'lg' | 'xl'
 type DrawerProps = OverlayProps & { insideDialog?: boolean }
 
 function OverlaySurface({
-  open, onClose, title, description, children, footer, wide, busy = false, closeDisabled = false,
+  open, onClose, title, description, help, children, footer, wide, busy = false, closeDisabled = false,
   onBeforeClose, initialFocusRef, size = 'md', side = false, insideDialog = false,
 }: DrawerProps & { size?: ModalSize; side?: boolean }) {
   const { t } = useI18n()
@@ -757,7 +842,10 @@ function OverlaySurface({
         >
           <header className={`${prefix}-header`}>
             <div>
-              <h2 id={titleId} className={`${prefix}-title`}>{title}</h2>
+              {help ? <div className="heading-with-info">
+                <h2 id={titleId} className={`${prefix}-title`}>{title}</h2>
+                <InfoTip label={title}>{help}</InfoTip>
+              </div> : <h2 id={titleId} className={`${prefix}-title`}>{title}</h2>}
               {description ? <p id={descriptionId} className={`${prefix}-description`}>{description}</p> : null}
             </div>
             <IconButton type="button" label={t('common.close')} onClick={requestClose} disabled={busy || closeDisabled}>

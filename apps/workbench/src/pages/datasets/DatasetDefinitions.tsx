@@ -1,116 +1,204 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Field, IconButton, Input, Modal, Select, Spinner } from '@console/components/ui'
-import { PencilIcon, PlusIcon, TrashIcon } from '@console/components/icons'
+import { Button, Field, Input, Modal, Select, Spinner } from '@console/components/ui'
+import { CodeField } from '@console/components/editor/CodeField'
+import { PencilIcon, PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
 import type { DatasetDefinition } from '@console/types'
-import { DatasetFieldDrawer, DatasetFieldEntry } from '@console/components/dataset/fields/DatasetFieldTree'
+import { DatasetFieldEmpty, DatasetFieldEntry, DatasetFieldProperties } from '@console/components/dataset/fields/DatasetFieldTree'
 import { DatasetFieldReference } from '@console/components/dataset/fields/DatasetFieldReference'
 import { definitionKindLabel } from '@console/components/dataset/fields/fieldMetadata'
+import { ConfigurationDrawer } from '../../components/ConfigurationDrawer'
+import { PanelSearch } from '../shell/Pane'
 
 const newDefinition: DatasetDefinition = { name: '', kind: 'metric', description: '', expression: '', version: 0 }
 
-export function DatasetDefinitions({ home, dataset, canEdit }: {
+export function DatasetDefinitions({ home, dataset, defaultLocale, canEdit }: {
   home: string
   dataset: string
+  defaultLocale: string
   canEdit: boolean
 }) {
-  const { t, errorText, fieldText } = useI18n()
+  const { t, errorText, fieldText, locale } = useI18n()
   const client = useQueryClient()
   const key = ['dataset-definitions', home, dataset]
   const listing = useQuery({ queryKey: key, queryFn: () => api.datasetDefinitions(home, dataset) })
-  const [draft, setDraft] = useState<DatasetDefinition>()
+  const [search, setSearch] = useState('')
+  const [selectedName, setSelectedName] = useState<string>()
+  const [editor, setEditor] = useState<{ original: DatasetDefinition; draft: DatasetDefinition }>()
   const [retiring, setRetiring] = useState<DatasetDefinition>()
-  const [selected, setSelected] = useState<DatasetDefinition>()
-  const form = useId()
+  const [reloading, setReloading] = useState(false)
+  const newButton = useRef<HTMLButtonElement>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
+  const id = useId()
+  const draft = editor?.draft
+  const definitions = listing.data?.items ?? []
+  const selected = definitions.find((definition) => definition.name === selectedName)
+  const term = search.trim().toLocaleLowerCase(locale)
+  const shown = definitions.filter((definition) => [`@${definition.name}`, definition.description, t(definitionKindLabel(definition))]
+    .some((part) => part.toLocaleLowerCase(locale).includes(term)))
 
-  const changed = () => {
-    setDraft(undefined)
-    setRetiring(undefined)
+  const invalidate = () => {
     for (const queryKey of [key, ['dataset-sql-shape', home], ['dataset-shape', home]]) {
       void client.invalidateQueries({ queryKey })
     }
   }
-  const save = useMutation({ mutationFn: (value: DatasetDefinition) => api.saveDatasetDefinition(home, dataset, value), onSuccess: changed })
-  const retire = useMutation({ mutationFn: (value: DatasetDefinition) => api.deleteDatasetDefinition(home, dataset, value), onSuccess: changed })
-  const edit = (value: DatasetDefinition) => { save.reset(); setDraft(value) }
-  const errors = fieldText(save.error)
-  const conflict = save.error instanceof ApiError && save.error.status === 409
-  const set = (patch: Partial<DatasetDefinition>) => {
-    if (!conflict) save.reset()
-    setDraft((current) => current && { ...current, ...patch })
+  const save = useMutation({
+    mutationFn: (value: DatasetDefinition) => api.saveDatasetDefinition(home, dataset, value),
+    onSuccess: (saved) => {
+      client.setQueryData<{ items: DatasetDefinition[] }>(key, (previous) => ({
+        items: [...(previous?.items ?? []).filter((item) => item.name !== saved.name), saved]
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      }))
+      if (!editor?.original.version) setSearch('')
+      setSelectedName(saved.name)
+      setEditor(undefined)
+      invalidate()
+    },
+  })
+  const retire = useMutation({
+    mutationFn: (value: DatasetDefinition) => api.deleteDatasetDefinition(home, dataset, value),
+    onSuccess: (_, value) => {
+      client.setQueryData<{ items: DatasetDefinition[] }>(key, (previous) =>
+        previous ? { items: previous.items.filter((item) => item.name !== value.name) } : previous)
+      setSelectedName(undefined)
+      setRetiring(undefined)
+      invalidate()
+      requestAnimationFrame(() => (searchInput.current ?? newButton.current)?.focus())
+    },
+  })
+  const openEditor = (value: DatasetDefinition) => {
+    save.reset()
+    setEditor({ original: value, draft: value })
   }
+  const closeDrawer = () => {
+    setEditor(undefined)
+    setSelectedName(undefined)
+  }
+  const conflict = save.error instanceof ApiError && save.error.status === 409
+  const retireConflict = retire.error instanceof ApiError && retire.error.status === 409
+  const fields = fieldText(save.error)
+  const invalidName = Boolean(draft?.name && !/^[a-z_][a-z0-9_]*$/.test(draft.name.trim()))
+  const dirty = Boolean(editor && (
+    editor.original.name.trim() !== draft?.name.trim() || editor.original.kind !== draft?.kind ||
+    editor.original.expression !== draft?.expression || editor.original.description !== draft?.description
+  ))
+  const set = (patch: Partial<DatasetDefinition>) => {
+    if (!conflict || !draft?.version) save.reset()
+    setEditor((current) => current && { ...current, draft: { ...current.draft, ...patch } })
+  }
+  const reload = async () => {
+    setReloading(true)
+    try {
+      const fresh = await listing.refetch()
+      if (!fresh.isSuccess) return
+      const current = fresh.data.items.find((item) => item.name === draft?.name)
+      if (current) openEditor(current)
+      else closeDrawer()
+    } finally {
+      setReloading(false)
+    }
+  }
+  const focusInput = useRef<HTMLInputElement>(null)
+  const editButton = useRef<HTMLButtonElement>(null)
+  const editingVersion = editor?.original.version
+  const focusTarget = editingVersion === undefined ? editButton : editingVersion ? undefined : focusInput
+  useEffect(() => {
+    if (!focusTarget) return
+    const frame = requestAnimationFrame(() => focusTarget.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [focusTarget, selectedName])
 
   return <section className="wb-dataset-definitions" aria-label={t('datasets.dataDefinitions')}>
-    <div className="wb-dataset-definition-toolbar">
-      <p className="field-hint">{t('datasets.dataDefinitionSQLHint')}</p>
-      {canEdit && listing.isSuccess ? <Button size="sm" icon={<PlusIcon size={14} />} onClick={() => edit(newDefinition)}>
-        {t('datasets.dataDefinitionNew')}
-      </Button> : null}
+    <div className="wb-dataset-field-toolbar wb-definition-toolbar">
+      <PanelSearch value={search} inputRef={searchInput} onChange={setSearch}
+        placeholder={t('datasets.dataDefinitionSearch')} icon={<SearchIcon size={15} />} />
+      {listing.data ? <span className="wb-definition-count">{shown.length} / {definitions.length}</span> : null}
+      {canEdit && listing.data ? <Button ref={newButton} size="sm" variant="primary" iconLabel={t('datasets.dataDefinitionNew')}
+        icon={<PlusIcon size={16} />} onClick={() => openEditor(newDefinition)} /> : null}
     </div>
-    {listing.isPending ? <Spinner /> : null}
-    {listing.isError ? <div role="alert"><p className="field-error">{errorText(listing.error)}</p>
-      <Button size="sm" onClick={() => void listing.refetch()}>{t('common.retry')}</Button></div> : null}
-    {listing.isSuccess && !listing.data.items.length ? <p className="muted">{t('datasets.dataDefinitionEmpty')}</p> : null}
-    {listing.data?.items.length ? <ul className="dataset-field-tree">
-      {listing.data.items.map(definition => {
-        const reference = '@' + definition.name
-        return <DatasetFieldEntry key={definition.name} name={reference} type={t(definitionKindLabel(definition))}
-          onSelect={() => setSelected(definition)}>
-          <DatasetFieldReference value={reference} label={t('datasets.content.copyField', { name: reference })} />
-          {canEdit ? <>
-            <IconButton label={t('datasets.dataDefinitionEdit')} onClick={() => edit(definition)}><PencilIcon size={14} /></IconButton>
-            <IconButton label={t('datasets.dataDefinitionRetire')} onClick={() => { retire.reset(); setRetiring(definition) }}><TrashIcon size={14} /></IconButton>
-          </> : null}
-        </DatasetFieldEntry>
-      })}
-    </ul> : null}
-    {selected ? <DatasetFieldDrawer definition={selected} defaultLocale="en" onClose={() => setSelected(undefined)} /> : null}
-    {draft ? <Modal open title={t(draft.version ? 'datasets.dataDefinitionEdit' : 'datasets.dataDefinitionNew')}
-      busy={save.isPending} onClose={() => setDraft(undefined)}
-      footer={<>
-        <Button variant="ghost" disabled={save.isPending} onClick={() => setDraft(undefined)}>{t('common.cancel')}</Button>
-        <Button type="submit" form={form} variant="primary" loading={save.isPending}
-          disabled={conflict || !draft.name.trim() || !draft.expression.trim()}>{t('common.saveChanges')}</Button>
-      </>}>
-      <form id={form} className="form-stack" onSubmit={(event) => {
-        event.preventDefault()
-        if (!save.isPending && !conflict && draft.name.trim() && draft.expression.trim()) {
-          save.mutate({ ...draft, name: draft.name.trim() })
-        }
-      }}>
-        <Field label={t('datasets.dataDefinitionKey')} hint={t('datasets.dataDefinitionKeyHint')} error={errors.name}>
-          <Input value={draft.name} placeholder="net_revenue" maxLength={64} className="mono" required
-            pattern="[a-z_][a-z0-9_]*" disabled={save.isPending || Boolean(draft.version)} onChange={(event) => set({ name: event.target.value })} />
+    <div className="wb-dataset-inspector-scroll">
+      {listing.isPending ? <div className="wb-dataset-notice" role="status"><Spinner /></div> : null}
+      {listing.isError ? <div className="wb-dataset-notice" role="alert"><p className="field-error">{errorText(listing.error)}</p>
+        <Button size="sm" onClick={() => void listing.refetch()}>{t('common.retry')}</Button></div> : null}
+      {listing.isSuccess && !shown.length ? <DatasetFieldEmpty>
+        {term ? t('common.nothingMatches') : t('datasets.dataDefinitionEmpty')}
+      </DatasetFieldEmpty> : null}
+      {shown.length ? <ul className="dataset-field-tree">
+        {shown.map((definition) => {
+          const reference = '@' + definition.name
+          return <DatasetFieldEntry key={definition.name} name={reference}
+            title={definition.description ? `${reference} · ${definition.description}` : reference}
+            type={t(definitionKindLabel(definition))} onSelect={() => setSelectedName(definition.name)}>
+            <DatasetFieldReference value={reference} label={t('datasets.content.copyField', { name: reference })} />
+          </DatasetFieldEntry>
+        })}
+      </ul> : null}
+    </div>
+    {draft || selected ? <ConfigurationDrawer
+      title={draft ? t(draft.version ? 'datasets.dataDefinitionEdit' : 'datasets.dataDefinitionNew') : '@' + selected?.name}
+      description={draft?.version ? '@' + draft.name : undefined}
+      help={!draft && selected ? t('datasets.dataDefinitionSQLHint') : undefined}
+      initialFocusRef={focusTarget}
+      onClose={closeDrawer} dirty={dirty} busy={save.isPending || reloading}
+      canSave={dirty && !(draft?.version && conflict) && !invalidName && Boolean(draft?.name.trim() && draft.expression.trim())}
+      onSave={draft ? () => save.mutate({ ...draft, name: draft.name.trim() }) : undefined}
+      footer={selected && canEdit ? <>
+        <Button type="button" variant="ghost" icon={<TrashIcon size={15} />} onClick={() => { retire.reset(); setRetiring(selected) }}>
+          {t('datasets.dataDefinitionRetire')}
+        </Button>
+        <Button ref={editButton} type="button" variant="primary" icon={<PencilIcon size={15} />} onClick={() => openEditor(selected)}>
+          {t('datasets.dataDefinitionEdit')}
+        </Button>
+      </> : undefined}>
+      {draft ? <>
+        <div className="wb-definition-form-row">
+          <Field label={t('datasets.dataDefinitionKey')} help={draft.version || invalidName ? undefined : t('datasets.dataDefinitionKeyHint')}
+            error={conflict && !draft.version ? t('datasets.dataDefinitionTaken') : fields.name || (invalidName ? t('datasets.dataDefinitionKeyHint') : undefined)}
+            htmlFor={id + '-name'}>
+            <Input id={id + '-name'} ref={focusInput} value={draft.name} placeholder="net_revenue" maxLength={64}
+              className="mono" required pattern="[a-z_][a-z0-9_]*" readOnly={Boolean(draft.version)}
+              disabled={save.isPending || reloading} onChange={(event) => set({ name: event.target.value })} />
+          </Field>
+          <Field label={t('sql.fieldKind')} error={fields.kind}>
+            <Select value={draft.kind} disabled={save.isPending || reloading} onChange={(event) => set({ kind: event.target.value === 'filter' ? 'filter' : 'metric' })}>
+              <option value="metric">{t('datasets.dataDefinitionMetric')}</option>
+              <option value="filter">{t('datasets.dataDefinitionFilter')}</option>
+            </Select>
+          </Field>
+        </div>
+        <Field htmlFor={id + '-expression'} label={t('datasets.columnExpression')}
+          help={t('datasets.dataDefinitionExpressionHint')} error={fields.expression}>
+          <CodeField id={id + '-expression'} label={t('datasets.columnExpression')} language="sql" autoFocus={Boolean(draft.version)}
+            placeholder={draft.kind === 'metric' ? 'SUM(amount)' : "status = 'paid'"}
+            value={draft.expression} readOnly={save.isPending || reloading} onChange={(expression) => set({ expression })} />
         </Field>
-        <Field label={t('sql.fieldKind')} error={errors.kind}>
-          <Select value={draft.kind} disabled={save.isPending} onChange={(event) => set({ kind: event.target.value === 'filter' ? 'filter' : 'metric' })}>
-            <option value="metric">{t('datasets.dataDefinitionMetric')}</option>
-            <option value="filter">{t('datasets.dataDefinitionFilter')}</option>
-          </Select>
+        <Field label={t('datasets.description')} error={fields.description}>
+          <Input value={draft.description} disabled={save.isPending || reloading} maxLength={500} onChange={(event) => set({ description: event.target.value })} />
         </Field>
-        <Field htmlFor={form + '-expression'} label={t('datasets.measureExpression')}
-          hint={t('datasets.dataDefinitionExpressionHint')} error={errors.expression}>
-          <textarea id={form + '-expression'} className="textarea mono" rows={3} spellCheck={false} required
-            placeholder={draft.kind === 'metric' ? 'SUM(amount)' : "status = 'paid'"} maxLength={4000}
-            value={draft.expression} disabled={save.isPending} onChange={(event) => set({ expression: event.target.value })} />
-        </Field>
-        <Field label={t('datasets.description')} error={errors.description}>
-          <Input value={draft.description} disabled={save.isPending} maxLength={500} onChange={(event) => set({ description: event.target.value })} />
-        </Field>
-        {save.isError && !Object.keys(errors).length ? <p role="alert" className="field-error">{errorText(save.error)}</p> : null}
-        {conflict ? <Button size="sm" onClick={() => { setDraft(undefined); void listing.refetch() }}>
-          {t('datasets.reloadAccess')}
-        </Button> : null}
-      </form>
-    </Modal> : null}
-    {retiring ? <Modal open size="sm" title={t('datasets.dataDefinitionRetire')} busy={retire.isPending}
+        {save.isError && !conflict && !Object.keys(fields).length ? <p role="alert" className="field-error">{errorText(save.error)}</p> : null}
+        {conflict && draft.version ? <div>
+          <p className="field-error" role="alert">{t('datasets.dataDefinitionConflict')}</p>
+          <Button type="button" size="sm" disabled={reloading} onClick={() => void reload()}>{t('datasets.dataDefinitionReload')}</Button>
+          {listing.isError ? <p className="field-error" role="alert">{errorText(listing.error)}</p> : null}
+        </div> : null}
+      </> : selected ? <DatasetFieldProperties definition={selected} defaultLocale={defaultLocale} /> : null}
+    </ConfigurationDrawer> : null}
+    {retiring ? <Modal open size="sm" title={t('datasets.dataDefinitionRetire')} busy={retire.isPending || reloading}
       onClose={() => setRetiring(undefined)} footer={<>
-        <Button variant="ghost" disabled={retire.isPending} onClick={() => setRetiring(undefined)}>{t('common.cancel')}</Button>
-        <Button variant="danger" loading={retire.isPending} onClick={() => retire.mutate(retiring)}>{t('datasets.dataDefinitionRetire')}</Button>
+        <Button variant="ghost" disabled={retire.isPending || reloading} onClick={() => setRetiring(undefined)}>{t('common.cancel')}</Button>
+        {retireConflict ? <Button variant="primary" loading={reloading} onClick={async () => {
+          setReloading(true)
+          try {
+            if ((await listing.refetch()).isSuccess) setRetiring(undefined)
+          } finally {
+            setReloading(false)
+          }
+        }}>{t('datasets.dataDefinitionReload')}</Button>
+          : <Button variant="danger" loading={retire.isPending} onClick={() => retire.mutate(retiring)}>{t('datasets.dataDefinitionRetire')}</Button>}
       </>}>
-      <p className="modal-copy">{t('datasets.dataDefinitionRetireHint', { name: retiring.name })}</p>
+      <p>{t('datasets.dataDefinitionRetireHint', { name: retiring.name })}</p>
       {retire.isError ? <p role="alert" className="field-error">{errorText(retire.error)}</p> : null}
     </Modal> : null}
   </section>

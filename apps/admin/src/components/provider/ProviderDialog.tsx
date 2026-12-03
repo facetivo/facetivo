@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { Button, Field, Input, Modal, Select, Tabs, Toggle, cn } from '@console/components/ui'
+import { Button, Field, InfoTip, Input, Modal, Select, Tabs, Toggle, cn } from '@console/components/ui'
 import { PlusIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n/locales'
@@ -206,14 +206,6 @@ export function ProviderDialog({
   }
 
   const canWrite = provider ? can('ai:providers:update') : can('ai:providers:create')
-  const credentialHint = clearCredential
-    ? undefined
-    : provider?.hasCredential
-      ? t('provider.apiKeyStored', { hint: provider.credentialHint })
-      : provider
-        ? t('provider.credentialMissing')
-        : undefined
-
   return (
     <Modal
       open
@@ -266,7 +258,7 @@ export function ProviderDialog({
               <Field
                 label={t('provider.slug')}
                 htmlFor="provider-slug"
-                hint={t('provider.slugHint')}
+                help={t('provider.slugHint')}
                 error={fields.slug}
               >
                 <Input
@@ -282,7 +274,7 @@ export function ProviderDialog({
             </div>
 
             <div className="form-row">
-              <Field label={t('provider.kind')} htmlFor="provider-kind" hint={t('provider.kindHint')}>
+              <Field label={t('provider.kind')} htmlFor="provider-kind" help={t('provider.kindHint')}>
                 <Select
                   id="provider-kind"
                   value={kind}
@@ -296,7 +288,7 @@ export function ProviderDialog({
                 <Field
                   label={t('provider.region')}
                   htmlFor="provider-region"
-                  hint={t('provider.regionHint')}
+                  help={t('provider.regionHint')}
                   error={fields.region}
                 >
                   <Input
@@ -318,7 +310,7 @@ export function ProviderDialog({
               <Field
                 label={t('provider.reasoningStyle')}
                 htmlFor="provider-reasoning"
-                hint={t('provider.reasoningStyleHint')}
+                help={t('provider.reasoningStyleHint')}
                 error={fields.reasoning}
               >
                 <YamlEditor
@@ -332,7 +324,7 @@ export function ProviderDialog({
             {kind === 'bedrock' ? (
               <Field
                 label={t('provider.cache')}
-                hint={t('provider.cacheHint')}
+                help={t('provider.cacheHint')}
                 htmlFor="provider-cache"
               >
                 <Toggle checked={cache} onChange={setCache} label={t('provider.cache')} />
@@ -342,7 +334,7 @@ export function ProviderDialog({
             <Field
               label={kind === 'bedrock' ? t('provider.endpoint') : t('provider.baseUrl')}
               htmlFor="provider-base"
-              hint={kind === 'bedrock' ? t('provider.endpointHint') : t('provider.baseUrlHint')}
+              help={kind === 'bedrock' ? t('provider.endpointHint') : t('provider.baseUrlHint')}
               error={fields.baseUrl}
             >
               <Input
@@ -359,7 +351,8 @@ export function ProviderDialog({
               <Field
                 label={t('provider.apiKey')}
                 htmlFor="provider-key"
-                hint={credentialHint}
+                help={!clearCredential && provider?.hasCredential ? t('provider.apiKeyStored', { hint: provider.credentialHint }) : undefined}
+                hint={!clearCredential && provider && !provider.hasCredential ? t('provider.credentialMissing') : undefined}
                 error={fields.apiKey}
               >
                 <div className="input-with-action">
@@ -598,13 +591,15 @@ export function ProviderDialog({
                           place it can be said: a composer offering to paste an image at a model that
                           cannot see it is a message that arrives as a broken attachment. */}
                       <div className="model-field">
-                        <span className="model-field-label">{t('provider.vision')}</span>
+                        <div className="heading-with-info">
+                          <span className="model-field-label">{t('provider.vision')}</span>
+                          <InfoTip label={t('provider.vision')}>{t('provider.visionHint')}</InfoTip>
+                        </div>
                         <Toggle
                           checked={model.vision}
                           onChange={(value) => updateModel(model.id, { vision: value })}
                           label={`${t('provider.vision')} ${model.id}`}
                         />
-                        <span className="field-hint">{t('provider.visionHint')}</span>
                       </div>
                     </div>
                   )

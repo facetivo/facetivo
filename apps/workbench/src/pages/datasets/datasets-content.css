@@ -7,15 +7,23 @@
 }
 
 .wb-dataset-definitions {
-  display: grid;
-  align-content: start;
-  gap: 0.75rem;
-  padding: 0.75rem 1rem;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
 }
 
-.wb-dataset-definition-toolbar {
-  flex-wrap: wrap;
-  justify-content: space-between;
+.wb-definition-count { margin-inline-start: auto; white-space: nowrap; }
+
+.wb-definition-form-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(6rem, 0.5fr);
+  gap: 0.75rem;
+}
+
+@media (max-width: 400px) {
+  .wb-definition-form-row { grid-template-columns: minmax(0, 1fr); }
 }
 
 .wb-dataset-total {
@@ -35,14 +43,10 @@
 }
 
 .wb-dataset-directory {
-  --dataset-directory-inset: 1rem;
+  --dataset-directory-inset: var(--directory-inset, 0.75rem);
+  --directory-toolbar-inset: var(--dataset-directory-inset);
   container-type: inline-size;
   flex: 1;
-}
-
-.wb-datasets-body:not([data-inspecting]) > .wb-dataset-directory,
-.wb-datasets-workspace[data-compact] .wb-dataset-directory {
-  --dataset-directory-inset: var(--wb-page-inset);
 }
 
 .wb-datasets-body[data-inspecting] > .wb-dataset-directory {
@@ -66,15 +70,6 @@
   overflow: hidden;
 }
 
-.wb-dataset-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.75rem var(--dataset-directory-inset);
-  flex: none;
-}
-
-.wb-dataset-toolbar .wb-pane-search,
 .wb-dataset-field-toolbar .wb-pane-search {
   width: min(24rem, 100%);
   margin: 0;
@@ -312,14 +307,6 @@
 }
 
 @media (max-width: 767px) {
-  .wb-dataset-toolbar {
-    gap: 0.5rem;
-  }
-
-  .wb-dataset-toolbar .wb-pane-search {
-    flex: 1;
-  }
-
   .wb-dataset-entry {
     height: 2.625rem;
   }
@@ -339,6 +326,36 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
+}
+
+.wb-dataset-sibling-head {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin: 0.75rem var(--dataset-directory-inset) 0;
+  font-size: 0.8125rem;
+}
+
+.wb-dataset-sibling-head h2 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: inherit;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-dataset-sibling-head a {
+  flex: none;
+  color: rgb(var(--link));
+  text-decoration: none;
+}
+
+.wb-dataset-sibling-head a:hover {
+  text-decoration: underline;
 }
 
 .wb-dataset-domain-description {

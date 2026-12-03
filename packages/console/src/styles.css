@@ -828,6 +828,38 @@ select:focus-visible {
   outline: none;
 }
 
+.code-field {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--cui-color-stroke-default);
+  border-radius: var(--cui-radii-sm);
+}
+
+.code-field:focus-within {
+  border-color: var(--cui-color-stroke-intense);
+}
+
+.code-field[data-invalid="true"] {
+  border-color: var(--cui-color-accent-danger);
+}
+
+.code-field-editor,
+.code-field > textarea {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.code-field > textarea {
+  padding: 6px 12px;
+  border: 0;
+  outline: none;
+  color: inherit;
+  background: var(--cui-color-background-default);
+  font: 13px / 21px ui-monospace, SFMono-Regular, Menlo, monospace;
+  resize: none;
+}
+
 .input::placeholder {
   color: var(--cui-color-text-disabled);
 }
@@ -860,6 +892,42 @@ select:focus-visible {
   font-size: 0.8125rem;
   line-height: 1.125rem;
   color: var(--cui-color-text-muted);
+}
+
+.heading-with-info {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.icon-btn.info-tip-trigger {
+  width: 1.5rem;
+  height: 1.5rem;
+  min-height: 0;
+  flex: none;
+  padding: 0;
+  color: var(--cui-color-text-muted);
+}
+
+.info-tip-trigger[aria-expanded="true"] {
+  background: var(--cui-color-background-hover);
+  color: var(--cui-color-text-default);
+}
+
+.info-tip-panel {
+  position: fixed;
+  width: min(21rem, calc(100vw - 1rem));
+  overflow: auto;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--cui-color-stroke-intense);
+  border-radius: var(--cui-radii-sm);
+  background: var(--cui-color-background-panel);
+  color: var(--cui-color-text-default);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  box-shadow: 0 3px 12px var(--cui-color-shadow);
 }
 
 .select-wrap {
@@ -4143,6 +4211,41 @@ select:focus-visible {
   width: 3rem;
 }
 
+.measure-expression-preview {
+  display: flex;
+  width: 100%;
+  min-height: 2rem;
+  align-items: center;
+  gap: 0.5rem;
+  border: 1px solid transparent;
+  border-radius: var(--cui-radii-sm);
+  padding: 0.25rem 0.5rem;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.measure-expression-preview:hover {
+  border-color: var(--cui-color-stroke-default);
+}
+
+.measure-expression-preview svg {
+  flex: none;
+  color: var(--cui-color-text-muted);
+}
+
+.measure-expression-preview span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.measure-expression-preview [data-empty] {
+  color: var(--cui-color-text-disabled);
+}
+
 /* The flags are checkboxes in a centred column: one question per column, scanned downwards. */
 .flag-box {
   width: 15px;
@@ -4635,13 +4738,6 @@ select:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-}
-
-.localized-content-hint {
-  margin: 0;
-  color: var(--cui-color-text-muted);
-  font-size: 0.75rem;
-  line-height: 1.5;
 }
 
 .localized-text-label {

@@ -662,7 +662,7 @@ export function DatasetEditor({
                 <Field
                   label={t('datasets.slug')}
                   htmlFor="dataset-slug"
-                  hint={t('datasets.slugHint')}
+                  help={t('datasets.slugHint')}
                   error={fields.slug}
                 >
                   <Input disabled={formDisabled}
@@ -677,7 +677,8 @@ export function DatasetEditor({
               </div>
 
               {domains ? <Field label={t('datasets.domain')} htmlFor="dataset-domain" error={fields.domainId}
-                hint={dataset && domainId !== (dataset.domainId ?? '') ? t('datasets.domainMembershipNotice') : !domainId ? t('datasets.standaloneHint') : undefined}>
+                help={!domainId ? t('datasets.standaloneHint') : undefined}
+                hint={dataset && domainId !== (dataset.domainId ?? '') ? t('datasets.domainMembershipNotice') : undefined}>
                 <Select id="dataset-domain" value={domainId} disabled={formDisabled} onChange={(event) => {
                   const next = domains.find((one) => one.id === event.target.value)
                   if (!next) setDataSourceId(dataSourceId)

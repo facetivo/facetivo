@@ -213,14 +213,6 @@ export function DataSourceDialog({
   }
 
   const canWrite = source ? can('data:datasources:update') : can('data:datasources:create')
-  const passwordHint = clearPassword
-    ? undefined
-    : source?.hasPassword
-      ? t('datasource.passwordStored', { hint: source.passwordHint })
-      : source
-        ? t('datasource.passwordMissing')
-        : undefined
-
   return (
     <Modal
       open
@@ -273,7 +265,7 @@ export function DataSourceDialog({
           <Field
             label={t('datasource.slug')}
             htmlFor="source-slug"
-            hint={t('datasource.slugHint')}
+            help={t('datasource.slugHint')}
             error={fields.slug}
           >
             <Input
@@ -335,7 +327,7 @@ export function DataSourceDialog({
           {selected?.supportsCatalog ? <Field
             label={t('datasource.catalog')}
             htmlFor="source-catalog"
-            hint={t('datasource.catalogHint')}
+            help={t('datasource.catalogHint')}
             error={fields.catalog}
           >
             <Input
@@ -351,7 +343,7 @@ export function DataSourceDialog({
           <Field
             label={t('datasource.database')}
             htmlFor="source-database"
-            hint={
+            help={
               selected && !selected.requiresDatabase
                 ? t('datasource.databaseOptional')
                 : undefined
@@ -383,7 +375,8 @@ export function DataSourceDialog({
           <Field
             label={t('datasource.password')}
             htmlFor="source-password"
-            hint={passwordHint}
+            help={!clearPassword && source?.hasPassword ? t('datasource.passwordStored', { hint: source.passwordHint }) : undefined}
+            hint={!clearPassword && source && !source.hasPassword ? t('datasource.passwordMissing') : undefined}
             error={fields.password}
           >
             <div className="input-with-action">

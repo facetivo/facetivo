@@ -1,5 +1,6 @@
-import { EyeIcon, PlusIcon, TrashIcon } from '@console/components/icons'
-import { Drawer, Field, IconButton, Input, cn } from '@console/components/ui'
+import { EyeIcon, PencilIcon, PlusIcon, TrashIcon } from '@console/components/icons'
+import { Drawer, Field, IconButton, InfoTip, Input, cn } from '@console/components/ui'
+import { CodeField } from '@console/components/editor/CodeField'
 import { useI18n } from '@console/i18n'
 import type { Locale } from '@console/i18n/locales'
 import type { DatasetMeasure } from '@console/types'
@@ -30,6 +31,7 @@ export function MeasureTable({
 }) {
   const { t } = useI18n()
   const measure = expanded === null ? undefined : measures[expanded]
+  const measureIssue = measure?.expression.trim() ? expressionProblem(measure.expression) : ''
 
   return (
     <div className="table-card dataset-grid">
@@ -62,15 +64,6 @@ export function MeasureTable({
               return <tr key={index} data-open={expanded === index}>
                 <td>
                   <div className="cell-row">
-                    <button
-                      type="button"
-                      className="row-expand"
-                      aria-haspopup="dialog"
-                      aria-label={t('datasets.measureProperties')}
-                      onClick={() => onExpand(expanded === index ? null : index)}
-                    >
-                      <EyeIcon size={13} />
-                    </button>
                     <input disabled={disabled}
                       className={cn('cell-input', nameIssue && 'cell-input-invalid')}
                       autoFocus={!measure.name && index === measures.length - 1}
@@ -84,14 +77,13 @@ export function MeasureTable({
                   {nameIssue ? <p className="cell-error">{t(nameIssue)}</p> : null}
                 </td>
                 <td>
-                  <input disabled={disabled}
-                    className={cn('cell-input mono', expressionIssue && 'cell-input-invalid')}
-                    value={measure.expression}
-                    placeholder="SUM(amount)"
+                  <button type="button" className={cn('measure-expression-preview', expressionIssue && 'cell-input-invalid')}
+                    aria-haspopup="dialog" aria-label={t('datasets.measureProperties')}
                     title={expressionIssue ? t(expressionIssue) : measure.expression}
-                    onChange={(event) => onChange(index, { expression: event.target.value })}
-                    spellCheck={false}
-                  />
+                    onClick={() => onExpand(index)}>
+                    {disabled ? <EyeIcon size={13} /> : <PencilIcon size={13} />}
+                    <span className="mono" data-empty={!measure.expression || undefined}>{measure.expression || 'SUM(amount)'}</span>
+                  </button>
                   {expressionIssue ? <p className="cell-error">{t(expressionIssue)}</p> : null}
                 </td>
                 <td className="col-action">
@@ -115,18 +107,21 @@ export function MeasureTable({
       {measure && expanded !== null ? <Drawer open insideDialog onClose={() => onExpand(null)}
         title={t('datasets.measureProperties')} description={measure.name}>
         <div className="column-inspector-form">
-          <Field label={t('datasets.measureExpression')} htmlFor={`measure-expression-${expanded}`}>
-            <textarea id={`measure-expression-${expanded}`} className="text-area mono" rows={4}
-              value={measure.expression} disabled={disabled} spellCheck={false}
-              onChange={event => onChange(expanded, { expression: event.target.value })} />
-          </Field>
-          {legacyMeasures?.some((one) => one.name === measure.name) ? <div className="span-2">
+          <div className="span-2">
+            <Field label={t('datasets.measureExpression')} htmlFor={`measure-expression-${expanded}`}
+              error={measureIssue ? t(measureIssue) : undefined}>
+              <CodeField id={`measure-expression-${expanded}`} label={t('datasets.measureExpression')} language="sql"
+                value={measure.expression} readOnly={disabled} placeholder="SUM(amount)"
+                onChange={(expression) => onChange(expanded, { expression })} />
+            </Field>
+          </div>
+          {legacyMeasures?.some((one) => one.name === measure.name) ? <div className="span-2 heading-with-info">
             <label className="settings-check">
               <input type="checkbox" checked={Boolean(measure.bindExpression)} disabled={disabled}
                 onChange={(event) => onChange(expanded, { bindExpression: event.target.checked })} />
               {t('datasets.measureBindLegacy')}
             </label>
-            <p className="field-hint">{t('datasets.measureBindingHint')}</p>
+            <InfoTip label={t('datasets.measureBindLegacy')}>{t('datasets.measureBindingHint')}</InfoTip>
           </div> : null}
           <Field label={t('datasets.tags')} htmlFor={`measure-tags-${expanded}`}>
             <Input disabled={disabled}

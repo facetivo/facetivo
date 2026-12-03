@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Card, Combobox, Field, Select } from '@console/components/ui'
+import { Button, Card, Combobox, Field, InfoTip, Select } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { ApiError, adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
@@ -80,9 +80,9 @@ export function TitleModelSettings() {
   return <Card className="panel">
     <div className="form-stack">
       <div className="panel-header">
-        <div>
+        <div className="heading-with-info">
           <h2 className="panel-title">{t('admin.titleModel.title')}</h2>
-          <p className="panel-subtitle">{t('admin.titleModel.description')}</p>
+          <InfoTip label={t('admin.titleModel.title')}>{t('admin.titleModel.description')}</InfoTip>
         </div>
       </div>
       {pending && !loadError ? <p className="muted" role="status">{t('admin.titleModel.loading')}</p> : null}

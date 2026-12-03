@@ -33,12 +33,12 @@
   flex: none;
 }
 
-.wb-dashboard-index .wb-pane-inner {
-  padding: var(--wb-content-gap) var(--wb-page-inset);
+.wb-dashboard-content .wb-tree {
+  min-height: 0;
+  overflow: auto;
 }
-.wb-dashboard-index .wb-pane-search {
-  width: min(24rem, 100%);
-  margin: 0 0 1rem;
+.wb-dashboard-content .wb-tree .access-row {
+  flex: none;
 }
 .wb-dashboard-index .wb-tree .access-row {
   border-bottom: 1px solid rgb(var(--border-light));

@@ -8,7 +8,8 @@ import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
 import type { MessageKey } from '@console/i18n/locales'
 import { localizedText } from '@console/lib/text'
-import { Button, Field, Input, Modal, Select } from '@console/components/ui'
+import { Button, Field, InfoTip, Input, Modal, Select } from '@console/components/ui'
+import { CodeField } from '@console/components/editor/CodeField'
 import { CheckIcon, ChevronDownIcon, ConnectorIcon, PlusIcon, SendIcon, WeComIcon, WebhookIcon, WorkbenchIcon } from '@console/components/icons'
 import type { Connector, ConnectorInput, IMConnectorSettings } from '@console/types'
 import { DiscardChangesDialog } from '../../components/DiscardChangesDialog'
@@ -242,8 +243,8 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
           !Object.values(parsed).every((value) => typeof value === 'string')) throw new Error()
         payload.headers = parsed as Record<string, string>
       } catch {
+        setHeadersExpanded(true)
         setFields({ headers: t('connector.customHeadersError') })
-        setError(t('connector.customHeadersError'))
         return
       }
     }
@@ -364,7 +365,7 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
             <div className="connector-core-row">
             <Field label={t('connector.botId')} htmlFor="connector-bot-id" error={fields.botId}>
               <Input id="connector-bot-id" required value={draft.im.botId} onChange={(e) => patchIM('botId', e.target.value)} autoComplete="off" /></Field>
-            <Field label={t('connector.secret')} htmlFor="connector-secret" error={fields.secret} hint={current ? t('connector.secretKeep') : undefined}>
+            <Field label={t('connector.secret')} htmlFor="connector-secret" error={fields.secret} help={current ? t('connector.secretKeep') : undefined}>
               <Input id="connector-secret" type="password" required={!current} value={draft.secret} onChange={(e) => patch('secret', e.target.value)} autoComplete="new-password" /></Field>
             </div>
             <a className="automation-link" href="https://developer.work.weixin.qq.com/document/path/101463" target="_blank" rel="noopener noreferrer">{t('connector.wecomDocs')}</a>
@@ -401,7 +402,7 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
               <summary className="configuration-summary"><span>{t('connector.allow')}</span>
                 <span className="configuration-inline-meta">{usersText.split(/[\s,，]+/).filter(Boolean).length}</span><ChevronDownIcon size={14} />
               </summary>
-            <Field label={t('connector.allow')} htmlFor="connector-allowed" error={fields.allowedUsers} hint={t('connector.allowHint')}>
+            <Field label={t('connector.allow')} htmlFor="connector-allowed" error={fields.allowedUsers} help={t('connector.allowHint')}>
               <textarea id="connector-allowed" className="input automation-textarea" required rows={2} onInvalid={(event) => {
                 const section = event.currentTarget.closest('details')
                 if (section) section.open = true
@@ -412,12 +413,14 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
                 placeholder="zhangsan\nlisi" />
             </Field>
             <div className="connector-group-settings">
-              <button type="button" className="connector-group-toggle" aria-expanded={groupExpanded} aria-controls="connector-group-fields" onClick={() => setGroupExpanded((expanded) => !expanded)}>
-                {t('connector.groupAccess')} <ChevronDownIcon size={14} />
-              </button>
+              <div className="heading-with-info">
+                <button type="button" className="connector-group-toggle" aria-expanded={groupExpanded} aria-controls="connector-group-fields" onClick={() => setGroupExpanded((expanded) => !expanded)}>
+                  {t('connector.groupAccess')} <ChevronDownIcon size={14} />
+                </button>
+                {!current ? <InfoTip label={t('connector.groupAccess')}>{t('connector.groupHint')}</InfoTip> : null}
+              </div>
               <div id="connector-group-fields" className="connector-group-fields" hidden={!groupExpanded}>
-                {!current && <p className="automation-hint">{t('connector.groupHint')}</p>}
-                <Field label={t('connector.mentionName')} htmlFor="connector-mention" error={fields.mentionName} hint={t('connector.mentionHint')}>
+                <Field label={t('connector.mentionName')} htmlFor="connector-mention" error={fields.mentionName} help={t('connector.mentionHint')}>
                   <Input id="connector-mention" value={draft.im.mentionName} onChange={(e) => patchIM('mentionName', e.target.value)} placeholder={t('connector.mentionPlaceholder')} /></Field>
                 {current && <Field label={t('connector.approvedGroups')} error={fields.allowedChats}>
                   <QueryFeedback pending={destinations.isPending} error={destinations.error} onRetry={() => void destinations.refetch()} />
@@ -438,23 +441,31 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
             </div>
             </details>
           </> : draft.kind === 'wecom_webhook' ? <>
-            <Field label={t('connector.webhookUrl')} htmlFor="connector-webhook-url" error={fields.webhookUrl} hint={current ? t('connector.webhookKeep') : undefined}>
+            <Field label={t('connector.webhookUrl')} htmlFor="connector-webhook-url" error={fields.webhookUrl} help={current ? t('connector.webhookKeep') : undefined}>
               <Input id="connector-webhook-url" type="password" required={!current} value={draft.webhookUrl} onChange={(e) => patch('webhookUrl', e.target.value)}
                 autoComplete="new-password" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…" /></Field>
             <a className="automation-link" href="https://open.work.weixin.qq.com/help2/pc/14931" target="_blank" rel="noopener noreferrer">{t('connector.webhookDocs')}</a>
           </> : <>
-            <Field label={t('connector.customUrl')} htmlFor="connector-custom-url" error={fields.webhookUrl} hint={current ? t('connector.customUrlKeep') : t('connector.customUrlHint')}>
+            <Field label={t('connector.customUrl')} htmlFor="connector-custom-url" error={fields.webhookUrl} help={current ? t('connector.customUrlKeep') : t('connector.customUrlHint')}>
               <Input id="connector-custom-url" type="password" required={!current} maxLength={2048} value={draft.webhookUrl}
                 onChange={(e) => patch('webhookUrl', e.target.value)} autoComplete="new-password" placeholder="https://hooks.example.com/facetivo" /></Field>
             <details className="configuration-disclosure connector-headers" open={headersExpanded}
               onToggle={(event) => setHeadersExpanded(event.currentTarget.open)}>
               <summary className="configuration-summary"><span>{t('connector.customHeaders')}</span><ChevronDownIcon size={14} /></summary>
-            <Field label={t('connector.customHeaders')} htmlFor="connector-custom-headers" error={fields.headers} hint={current ? t('connector.customHeadersKeep') : undefined}>
-              <textarea id="connector-custom-headers" className="input automation-textarea" rows={2} spellCheck={false}
-                aria-invalid={!!fields.headers} value={headersText}
-                onChange={(e) => setEditor((previous) => ({ ...previous, headersText: e.target.value }))}
-                placeholder='{"Authorization":"Bearer …"}' />
-            </Field>
+              {headersExpanded ? <div className="field">
+                <CodeField id="connector-custom-headers" label={t('connector.customHeaders')} language="json" height="7.5rem"
+                  invalid={Boolean(fields.headers)} descriptionId={fields.headers || current ? 'connector-headers-description' : undefined}
+                  value={headersText} readOnly={saving}
+                  onChange={(value) => {
+                    setEditor((previous) => ({ ...previous, headersText: value }))
+                    if (fields.headers) setFields((previous) => ({ ...previous, headers: '' }))
+                  }}
+                  placeholder='{"Authorization":"Bearer …"}' />
+                {fields.headers || current ? <p id="connector-headers-description" role={fields.headers ? 'alert' : undefined}
+                  className={fields.headers ? 'field-error' : 'field-hint'}>
+                  {fields.headers || t('connector.customHeadersKeep')}
+                </p> : null}
+              </div> : null}
             </details>
           </>}
           <label className="automation-check">

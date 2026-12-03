@@ -402,7 +402,7 @@ export function RoleDialog({
               <Field
                 label={t('access.roleKey')}
                 htmlFor="role-key"
-                hint={t('access.roleKeyHint')}
+                help={t('access.roleKeyHint')}
                 error={fields.key}
               >
                 <Input

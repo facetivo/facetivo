@@ -12,7 +12,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { Button, Combobox, Drawer, Field, Input, Menu, Modal, Select, Tabs } from './ui'
 
 vi.mock('../i18n', () => ({
-  useI18n: () => ({ t: (key: string) => key === 'common.close' ? 'Close' : key }),
+  useI18n: () => ({ t: (key: string, variables?: { label: string }) => {
+    if (key === 'common.close') return 'Close'
+    if (key === 'common.helpFor') return `More information about ${variables?.label}`
+    return key
+  } }),
 }))
 
 const items = [
@@ -20,6 +24,41 @@ const items = [
   { label: 'Unavailable', disabled: true, onSelect: vi.fn() },
   { label: 'Last', onSelect: vi.fn() },
 ]
+
+it('discloses optional help without hiding form feedback or taking focus from the form', async () => {
+  const user = userEvent.setup()
+  const onClose = vi.fn()
+  render(<Modal open title="Connection" help="Connection details." onClose={onClose}>
+    <Field label="Endpoint" help="Use the base URL." error="Enter a valid URL.">
+      <Input />
+    </Field>
+  </Modal>)
+  const trigger = screen.getByRole('button', { name: 'More information about Endpoint' })
+  const close = screen.getByRole('button', { name: 'Close' })
+  const input = screen.getByRole('textbox', { name: 'Endpoint' })
+  expect(close).toHaveFocus()
+  expect(screen.queryByText('Connection details.')).toBeNull()
+  expect(screen.getByText('Use the base URL.')).not.toBeVisible()
+  expect(screen.getByText('Enter a valid URL.')).toBeVisible()
+  expect(input).toHaveAccessibleDescription('Enter a valid URL. Use the base URL.')
+
+  trigger.focus()
+  await user.keyboard('{Enter}')
+  expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByText('Use the base URL.', { selector: '.info-tip-panel' })).toBeVisible()
+  await user.keyboard('{Escape}')
+  expect(onClose).not.toHaveBeenCalled()
+  expect(trigger).toHaveFocus()
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+
+  await user.click(trigger)
+  await user.tab()
+  expect(input).toHaveFocus()
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  await user.click(trigger)
+  await user.click(close)
+  expect(onClose).toHaveBeenCalledOnce()
+})
 
 it('names an icon-only action without drawing a caption in a toolbar or menu trigger', async () => {
   const user = userEvent.setup()

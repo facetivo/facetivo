@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } fr
 import { useI18n } from '@console/i18n'
 import { catalogs, locales, type Locale, type MessageKey } from '@console/i18n/locales'
 import { useContentLanguage } from '@console/state/contentLanguage'
-import { Field, IconButton, Input, Menu, Tabs } from './ui'
+import { Field, IconButton, InfoTip, Input, Menu, Tabs } from './ui'
 import { PlusIcon, StarIcon } from './icons'
 
 export type LocalizedValue = string | Record<string, string>
@@ -89,12 +89,12 @@ export function LocalizedContent({
       {missing.length > 1 ? <Menu label={t('contentLanguage.addLanguage')}
         trigger={<IconButton type="button" className="localized-content-add" label={t('contentLanguage.addLanguage')}><PlusIcon size={15} /></IconButton>}
         items={missing.map((language) => ({ label: catalogs[language].name, onSelect: () => addLanguage(language) }))} /> : null}
+      {hint ? <InfoTip label={t('contentLanguage.label')}>{hint}</InfoTip> : null}
     </div>
     {languages.map((one) => <div key={one} className="localized-content-fields" role="tabpanel"
       id={`${id}-panel-${one}`} aria-labelledby={`${id}-tab-${one}`} hidden={one !== language}>
       {one === language ? children(one) : null}
     </div>)}
-    {hint ? <p className="localized-content-hint">{hint}</p> : null}
   </div>
 }
 
@@ -115,7 +115,10 @@ export function LocalizedTextField({
   const primary = platformLanguage ?? locale
   const languages = [primary, ...locales.filter((language) => language !== primary)]
   return <div className="localized-text" role="group" aria-labelledby={id} aria-describedby={hint ? `${id}-hint` : undefined}>
-    <span id={id} className="localized-text-label">{label}</span>
+    <div className="heading-with-info">
+      <span id={id} className="localized-text-label">{label}</span>
+      {hint ? <InfoTip label={label} descriptionId={`${id}-hint`}>{hint}</InfoTip> : null}
+    </div>
     <div className="localized-text-fields">
       {languages.map((language) => <Field key={language}
         error={language === platformLanguage && !languageValue(value, language).trim() && trimLocalizedValue(value)
@@ -127,6 +130,5 @@ export function LocalizedTextField({
           lang={language} maxLength={maxLength} onChange={(event) => onChange(setLanguageValue(value, language, event.target.value))} />
       </Field>)}
     </div>
-    {hint ? <p id={`${id}-hint`} className="localized-content-hint">{hint}</p> : null}
   </div>
 }

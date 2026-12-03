@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Field, Modal, Select, Spinner } from '@console/components/ui'
+import { Button, Field, Select, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
-import { DataScopeChoices, type DatasetSelections } from '../../pages/space/DataScopeChoices'
+import { DataScopeChoices, sameDataSelections, type DatasetSelections } from '../../pages/space/DataScopeChoices'
+
+import { ConfigurationDrawer } from '../ConfigurationDrawer'
 
 type ScopeDraft = DatasetSelections & { custom: boolean; version: number }
 
@@ -31,19 +33,15 @@ export function AgentDataScopeDialog({ agentId, groupId, onClose }: {
   })
   const conflict = save.error instanceof ApiError && save.error.status === 409
   const busy = save.isPending || scope.isFetching
-  return <Modal open size="md" title={t('agents.dataScope')} busy={save.isPending}
-    onClose={() => { if (!save.isPending) onClose() }}
-    footer={<>
-      <Button variant="ghost" disabled={save.isPending} onClick={onClose}>{t('common.cancel')}</Button>
-      <Button variant="primary" disabled={!draft || conflict || busy} loading={save.isPending}
-        onClick={() => { if (draft) save.mutate(draft) }}>{t('common.saveChanges')}</Button>
-    </>}>
-    <div className="form-stack">
+  const dirty = Boolean(draft && scope.data && (draft.custom !== scope.data.custom || (draft.custom && !sameDataSelections(scope.data, draft))))
+  return <ConfigurationDrawer title={t('agents.dataScope')} busy={save.isPending} dirty={dirty} onClose={onClose}
+    canSave={dirty && !conflict && !busy} onSave={() => { if (draft) save.mutate(draft) }}>
       {scope.isPending ? <Spinner /> : null}
       {scope.isError ? <div><p role="alert" className="field-error">{errorText(scope.error)}</p>
-        <Button size="sm" onClick={() => void scope.refetch()}>{t('common.retry')}</Button></div> : null}
+        <Button type="button" size="sm" onClick={() => void scope.refetch()}>{t('common.retry')}</Button></div> : null}
       {value ? <>
-        <Field label={t('agents.dataScopeMode')} htmlFor="agent-data-scope-mode">
+        <Field label={t('agents.dataScopeMode')} htmlFor="agent-data-scope-mode"
+          help={t(value.custom ? 'agents.dataScopeHint' : 'agents.dataScopeInheritHint')}>
           <Select id="agent-data-scope-mode" value={value.custom ? 'custom' : 'inherit'} disabled={busy}
             onChange={(event) => setDraft({ ...value, custom: event.target.value === 'custom' })}>
             <option value="inherit">{t('agents.dataScopeInherit')}</option>
@@ -51,16 +49,13 @@ export function AgentDataScopeDialog({ agentId, groupId, onClose }: {
           </Select>
         </Field>
         {value.custom ? <DataScopeChoices groupId={groupId} draft={value} saving={busy}
-          label={t('agents.dataScopeCustom')} hint={t('agents.dataScopeHint')} empty={t('agents.dataScopeEmpty')}
-          onChange={(choices) => setDraft({ ...value, ...choices })} />
-          : <p className="field-hint">{t('agents.dataScopeInheritHint')}</p>}
+          empty={t('agents.dataScopeEmpty')} onChange={(choices) => setDraft({ ...value, ...choices })} /> : null}
       </> : null}
       {save.error ? <div><p role="alert" className="field-error">
         {Object.values(fieldText(save.error)).join(' ') || errorText(save.error)}
-      </p>{conflict ? <Button size="sm" disabled={busy} onClick={async () => {
+      </p>{conflict ? <Button type="button" size="sm" disabled={busy} onClick={async () => {
         const loaded = await scope.refetch()
         if (loaded.isSuccess) { setDraft(undefined); save.reset() }
       }}>{t('datasets.reloadAccess')}</Button> : null}</div> : null}
-    </div>
-  </Modal>
+  </ConfigurationDrawer>
 }

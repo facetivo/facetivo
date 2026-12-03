@@ -8,14 +8,14 @@ import { useAuth } from '@console/state/auth'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
 import { Button, Menu, Tabs } from '@console/components/ui'
-import { PlusIcon, SearchIcon } from '@console/components/icons'
+import { PlusIcon } from '@console/components/icons'
 import DocumentsPanel, { documentCreateItems } from '../../components/documents/DocumentsPanel'
 import { DirectoryToolbar } from '../../components/ResourceDirectory'
 import { DocumentLibrary } from '../../components/documents/DocumentLibrary'
 import DocumentEditor from '../../components/documents/DocumentEditor'
 import { nextPage, useLoaded } from '../../paging'
 import { spaceHref, spaceKeyOf, useSpace } from '../../state/space'
-import { PanelSearch, useHeadSlot, usePaneOpen, WorkPane } from '../shell/Pane'
+import { useHeadSlot, usePaneOpen, WorkPane } from '../shell/Pane'
 
 const PAGE_SIZE = 20
 
@@ -193,9 +193,7 @@ export function DocsPage() {
           trigger={<Button variant={id ? 'secondary' : 'primary'} size="sm" loading={creating} iconLabel={t('docs.new')} icon={<PlusIcon size={16} />} />} />
       </>}
       panel={id ? tree : <div className="resource-directory wb-document-library">
-        <DirectoryToolbar views={views}>
-          <PanelSearch value={search} onChange={setSearch} placeholder={t(outline ? 'docs.searchLoaded' : 'docs.searchLibrary')} icon={<SearchIcon size={15} />} />
-        </DirectoryToolbar>
+        <DirectoryToolbar controls={views} value={search} onChange={setSearch} placeholder={t(outline ? 'docs.searchLoaded' : 'docs.searchLibrary')} />
         {outline ? tree : <DocumentLibrary drafts={view === 'drafts'} search={search} />}
       </div>}
     >

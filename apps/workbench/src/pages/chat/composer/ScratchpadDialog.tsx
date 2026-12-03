@@ -88,7 +88,7 @@ export default function ScratchpadDialog({
       open={open}
       onClose={onClose}
       title={t(`${copy}` as 'workbench.memory')}
-      description={t(`${copy}Description` as 'workbench.memoryDescription')}
+      help={t(`${copy}Description` as 'workbench.memoryDescription')}
       // Wider than a form: what is being read here is prose, and the whole point of the list is
       // that a note does not have to be scrolled through one narrow column at a time.
       size="lg"

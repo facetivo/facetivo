@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import Editor from '@monaco-editor/react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { Dataset, DatasetColumn, DatasetKind, DatasetMeasure, DatasetResultMode } from '@console/types'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n'
 import { Button } from '@console/components/ui'
+import { CodeField } from '@console/components/editor/CodeField'
 import { expressionProblem, nameProblem } from '../../../lib/validation'
 
 // A dataset travels as a file: what it means, and nothing about where this deployment reads it.
@@ -378,6 +378,7 @@ interface SectionProps {
 // form, not a place of its own. Nothing here is written until the dialog is saved.
 export function DatasetImportSection({ target, onApply, disabled = false }: SectionProps) {
   const { t } = useI18n()
+  const problemId = useId()
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const [file, setFile] = useState<DatasetFile | null>(null)
@@ -449,37 +450,15 @@ export function DatasetImportSection({ target, onApply, disabled = false }: Sect
           </label>
 
           <p className="field-hint">{t('datasets.saveNotice')}</p>
-          <div className="sql-editor">
-            <Editor
-              height="150px"
-              language="json"
-              theme={document.documentElement.dataset.theme === 'dark' ? 'vs-dark' : 'light'}
-              value={text}
-              onChange={(next) => {
-                if (disabled) return
-                fileReadRef.current += 1
-                setText(next ?? '')
-                setFile(null)
-                setProblem('')
-              }}
-              options={{
-                readOnly: disabled,
-                placeholder: t('datasets.importPasteHint'),
-                minimap: { enabled: false },
-                fontSize: 12,
-                lineNumbers: 'on',
-                lineNumbersMinChars: 3,
-                glyphMargin: false,
-                wordWrap: 'on',
-                scrollBeyondLastLine: false,
-                renderLineHighlight: 'line',
-                folding: true,
-                overviewRulerLanes: 0,
-                padding: { top: 8, bottom: 8 },
-                automaticLayout: true,
-              }}
-            />
-          </div>
+          <CodeField height="150px" language="json" label={t('datasets.importPasteHint')} placeholder={t('datasets.importPasteHint')}
+            value={text} readOnly={disabled} invalid={Boolean(problem)} descriptionId={problem ? problemId : undefined}
+            onChange={(next) => {
+              if (disabled) return
+              fileReadRef.current += 1
+              setText(next)
+              setFile(null)
+              setProblem('')
+            }} />
 
           {file ? (
             <>
@@ -534,7 +513,7 @@ export function DatasetImportSection({ target, onApply, disabled = false }: Sect
           {file && file.dataset.measures.length === 0 ? (
             <p className="field-hint">{t('datasets.importNoMeasures')}</p>
           ) : null}
-          {problem ? <p className="field-error" role="alert">{problem}</p> : null}
+          {problem ? <p id={problemId} className="field-error" role="alert">{problem}</p> : null}
         </div>
       ) : null}
     </section>

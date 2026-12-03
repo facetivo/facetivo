@@ -289,18 +289,6 @@ export function WorkPane({
   )
 }
 
-export function PanelBar({ label, count }: {
-  label: string
-  count?: number
-}) {
-  return (
-    <div className="wb-pane-bar">
-      <span className="wb-pane-label">{label}</span>
-      {count ? <span className="wb-pane-count">{count}</span> : null}
-    </div>
-  )
-}
-
 export function PanelSearch({ value, onChange, placeholder, label, icon, inputRef }: {
   value: string
   onChange: (value: string) => void

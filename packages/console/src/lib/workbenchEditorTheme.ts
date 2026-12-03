@@ -11,17 +11,20 @@ export function syncEditorTheme(fallback: 'light' | 'dark' = 'light') {
   const marked = root.dataset.theme
   const dark = marked === 'dark' || marked !== 'light' && (root.classList.contains('dark') || fallback === 'dark')
   const style = getComputedStyle(root)
-  const color = (token: string, defaultValue: string) => {
+  const color = (token: string, sharedToken: string, defaultValue: string) => {
     const parts = style.getPropertyValue(token).trim().split(/\s+/).map(Number)
-    return parts.length === 3 && parts.every(n => Number.isInteger(n) && n >= 0 && n <= 255)
-      ? '#' + parts.map(n => n.toString(16).padStart(2, '0')).join('') : defaultValue
+    if (parts.length === 3 && parts.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) {
+      return '#' + parts.map(n => n.toString(16).padStart(2, '0')).join('')
+    }
+    const shared = style.getPropertyValue(sharedToken).trim()
+    return /^#[\da-f]{6}$/i.test(shared) ? shared : defaultValue
   }
-  const paper = color('--surface-primary', dark ? '#1e2531' : '#ffffff')
-  const ink = color('--text-primary', dark ? '#edf1f7' : '#1b2637')
-  const muted = color('--text-tertiary', dark ? '#abb8c9' : '#545e6e')
-  const border = color('--border-light', dark ? '#3a4456' : '#dee3eb')
-  const selected = color('--surface-nav-selected', dark ? '#2b3b5b' : '#e4ecff')
-  const link = color('--link', dark ? '#a4bfff' : '#2b53b3')
+  const paper = color('--surface-primary', '--cui-color-background-default', dark ? '#1e2531' : '#ffffff')
+  const ink = color('--text-primary', '--cui-color-text-default', dark ? '#edf1f7' : '#1b2637')
+  const muted = color('--text-tertiary', '--cui-color-text-muted', dark ? '#abb8c9' : '#545e6e')
+  const border = color('--border-light', '--cui-color-stroke-default', dark ? '#3a4456' : '#dee3eb')
+  const selected = color('--surface-nav-selected', '--cui-color-background-active', dark ? '#2b3b5b' : '#e4ecff')
+  const link = color('--link', '--cui-color-text-link', dark ? '#a4bfff' : '#2b53b3')
   const colors = {
     'editor.background': paper, 'editor.foreground': ink, 'editorGutter.background': paper,
     'editorLineNumber.foreground': muted, 'editorLineNumber.activeForeground': link,

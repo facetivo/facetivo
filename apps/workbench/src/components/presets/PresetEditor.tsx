@@ -6,6 +6,7 @@ import { TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
 import type { Preset, PresetKind, PresetPayload } from '@console/types'
+import { CodeField } from '@console/components/editor/CodeField'
 import '../../pages/configuration.css'
 
 const Markdown = lazy(() => import('../content/Markdown'))
@@ -173,8 +174,8 @@ export default function PresetEditor({
             </div>
           </div>
           <div id="preset-edit-panel" role="tabpanel" aria-labelledby="preset-edit-tab" hidden={preview}>
-            <textarea id="preset-body" aria-label={t('presets.body')} className="text-area mono" rows={18} value={body}
-              spellCheck={false} onChange={(event) => setBody(event.target.value)} />
+            <CodeField id="preset-body" label={t('presets.body')} language="markdown" height="22rem"
+              value={body} onChange={setBody} />
           </div>
           <div id="preset-preview-panel" className="preset-preview" role="tabpanel" aria-labelledby="preset-preview-tab" hidden={!preview}>
             {preview ? <Suspense fallback={<p role="status">{t('workbench.resourcesWait')}</p>}><Markdown text={body} /></Suspense> : null}

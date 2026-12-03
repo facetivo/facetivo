@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Card, Field, Select, Spinner } from '@console/components/ui'
+import { Button, Card, Field, InfoTip, Select, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { catalogs, isLocale, locales, type Locale } from '@console/i18n/locales'
 import { ApiError, adminApi } from '@console/lib/api'
@@ -58,9 +58,9 @@ export function SettingsPage() {
   return <Card className="panel">
     <form className="form-stack" onSubmit={(event) => event.preventDefault()}>
       <div className="panel-header">
-        <div>
+        <div className="heading-with-info">
           <h2 className="panel-title">{t('contentLanguage.defaultLanguage')}</h2>
-          <p className="panel-subtitle">{t('contentLanguage.defaultLanguageHint')}</p>
+          <InfoTip label={t('contentLanguage.defaultLanguage')}>{t('contentLanguage.defaultLanguageHint')}</InfoTip>
         </div>
       </div>
       {setting.isPending ? <Spinner /> : null}
