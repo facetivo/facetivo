@@ -37,7 +37,6 @@ import type { DashboardPanel, DatasetDefinition, DatasetShape, DatasetMeasure, P
 import { definitionReference, fieldDescription, fieldDisplayName, fieldTooltip, fieldUsageLabels, measureFromShape, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
 import { DatasetFieldDrawer, DatasetFieldTree, fieldNodeMatches } from '@console/components/dataset/fields/DatasetFieldTree'
 import ChartCard from '../../../chart-spec/render/ChartCard'
-import { ChartKindPreview } from '../../../chart-spec/render/ChartKindPreview'
 import { fieldLabelsOf, outputLabel, pickText, type Localized } from '../../../chart-spec/model/text'
 import { arrayParents, EXPANDED_COUNT, fieldParents, fieldPathLabel, fieldPathOf, isScalarField, mapKeySuffix, mapKeysOf } from '../../../chart-spec/model/field'
 import { useDashboardDatasets } from '../model/datasets'
@@ -64,6 +63,7 @@ import {
   groupConditions,
   readFilters,
   readPanelForm,
+  requiresColumns,
   supportsElementGrain,
   type PanelForm,
   editorSlots,
@@ -71,6 +71,7 @@ import {
 import { CompareSection, CURRENCIES, FieldsSection, Group, StyleSection } from './PanelSettings'
 import { buildFieldCatalog, catalogColumns, fieldsForRole, type CatalogField, type ColumnRole } from './panelFields'
 import { MapKeyEditor } from './MapKeyEditor'
+import { ChartTypes } from './ChartTypes'
 
 
 // What a moment can be rounded to. The words are the platform's; each engine writes them its own
@@ -339,7 +340,7 @@ function FieldSection({ kind, label, expanded, onToggle, children }: {
  * stack of dropdowns made a person scroll to compare a field with the picture it produced.
  */
 export function ExplorePage() {
-  const chartTypeId = useId()
+  const columnsSlotId = useId()
   const renameId = useId()
   const renameInput = useRef<HTMLInputElement>(null)
   const [renaming, setRenaming] = useState<{ key: string; trigger: string; original: string; name?: Localized }>()
@@ -373,6 +374,7 @@ export function ExplorePage() {
   const returnToBoard = space.href(`/dashboard/${id}${boardParams.size ? `?${boardParams}` : ''}`)
 
   const [form, setForm] = useState<PanelForm | null>(null)
+  const [columnsOpenFor, setColumnsOpenFor] = useState('')
   const [needle, setNeedle] = useState('')
   const mapPickerId = useId()
   const [pendingMap, setPendingMap] = useState<{
@@ -612,14 +614,7 @@ export function ExplorePage() {
     const same = (one: string) => one.split('@')[0] === name
     if (form[where].some(same)) return
     const level = [...form.rows, ...form.columns].find(same) ?? name
-    if (where === 'columns') {
-      // Nothing can be cut by a column before something names a row, so the first field dropped on
-      // `Columns` goes down the side — which is what it would have been anyway.
-      if (form.rows.length === 0) {
-        return patch({ rows: [level], columns: form.columns.filter((one) => !same(one)) })
-      }
-      if (form.rows.length <= 1 && same(form.rows[0])) return
-    }
+    if (where === 'columns' && form.rows.length === 1 && same(form.rows[0])) return
     patch({
       rows:
         where === 'rows'
@@ -872,26 +867,6 @@ export function ExplorePage() {
     </main>
   }
 
-  const kinds: [Exclude<PanelForm['kind'], 'text'>, string][] = [
-    ['bar', t('dashboards.chartBar')],
-    ['line', t('dashboards.chartLine')],
-    ['area', t('dashboards.chartArea')],
-    ['pie', t('dashboards.chartPie')],
-    ['sunburst', t('dashboards.chartSunburst')],
-    ['funnel', t('dashboards.chartFunnel')],
-    ['radar', t('dashboards.chartRadar')],
-    ['heatmap', t('dashboards.chartHeatmap')],
-    ['pivot', t('dashboards.chartPivot')],
-    ['waterfall', t('dashboards.chartWaterfall')],
-    ['sankey', t('dashboards.chartSankey')],
-    ['boxplot', t('dashboards.chartBoxplot')],
-    ['gauge', t('dashboards.chartGauge')],
-    ['scatter', t('dashboards.chartScatter')],
-    ['histogram', t('dashboards.chartHistogram')],
-    ['divergingBar', t('dashboards.chartDiverging')],
-    ['table', t('dashboards.chartTable')],
-    ['number', t('dashboards.chartNumber')],
-  ]
   // What the source can feed: a grid needs two things to cross, a scatter two raw numbers, a
   // histogram or a box one raw number, an axis one thing to name a row by. Before the source is
   // known nothing is greyed.
@@ -902,7 +877,7 @@ export function ExplorePage() {
   const namers = dimensions.length
   const kindFits = (kind: PanelForm['kind']) => {
     if (!shape) return true
-    if (kind === 'heatmap' || kind === 'sankey' || kind === 'pivot') return namers >= 2
+    if (requiresColumns(kind)) return namers >= 2
     if (kind === 'scatter') return !aggregateOnly && rawNumbers.length >= 2
     if (kind === 'histogram') return !aggregateOnly && rawNumbers.length >= 1
     if (kind === 'boxplot') return summed >= 1
@@ -1096,7 +1071,10 @@ export function ExplorePage() {
     if (where !== 'measures') {
       const taken = new Set([...form.rows, ...form.columns].map((value) => value.split('@')[0]))
       return kept(dimensions).filter((one) => !taken.has(one.name))
-        .map((one) => ({ label: fieldLabel(one.name), onSelect: () => placeDimension(one.name, where) }))
+        .map((one) => ({ label: fieldLabel(one.name), onSelect: () => {
+          placeDimension(one.name, where)
+          if (where === 'columns') requestAnimationFrame(() => document.getElementById(chipID(where, one.name))?.focus())
+        } }))
     }
     if (!oneMeasure && form.measures.filter(Boolean).length >= 4) return []
     if (rawChart) {
@@ -1116,12 +1094,14 @@ export function ExplorePage() {
     ]
   }
 
-  const addFieldButton = (where: 'rows' | 'columns' | 'measures') => {
+  const addFieldButton = (where: 'rows' | 'columns' | 'measures', labelled = false) => {
     const items = addable(where)
-    if (!items.length) return null
-    const hint = t(where === 'rows' ? 'dashboards.addRowHint' : where === 'columns' ? 'dashboards.addColumnHint' : 'dashboards.addMeasureHint')
+    const hint = t(labelled ? 'dashboards.chooseSplitDimension' : where === 'rows' ? 'dashboards.addRowHint'
+      : where === 'columns' ? 'dashboards.addColumnHint' : 'dashboards.addMeasureHint')
+    if (!items.length) return labelled ? <span className="wb-explore-slot-empty">{t('dashboards.noMoreFields')}</span> : null
     return <Menu label={hint} items={items.map((item) => ({ ...item, title: item.label }))} panelWidth={280} panelClassName="wb-explore-fields-menu"
-      trigger={<button type="button" className="wb-explore-add" title={hint}><PlusIcon size={14} /></button>} />
+      trigger={labelled ? <Button size="sm" variant="ghost" className="wb-explore-split-button"><PlusIcon size={14} />{hint}</Button>
+        : <button type="button" className="wb-explore-add" title={hint}><PlusIcon size={14} /></button>} />
   }
 
   const measureOptions = (name: string, at: number): MenuItem[] => {
@@ -1149,26 +1129,55 @@ export function ExplorePage() {
     return options
   }
 
+  const columnsScope = `${address}:${form.dataset}`
+  const hasColumns = form.columns.length > 0
+  const showColumns = Boolean(slots?.columns && (hasColumns || requiresColumns(form.kind) || columnsOpenFor === columnsScope))
+  const draggedDimension = dragging?.kind === 'dimension' ? dragging.name : undefined
+  const canDropDimension = dimensions.some((one) => one.name === draggedDimension)
+  const canDropInColumns = canDropDimension && (form.rows.length !== 1 || form.rows[0].split('@')[0] !== draggedDimension)
+  const splitControl = slots?.columns && !requiresColumns(form.kind) && !hasColumns ?
+    <Button size="sm" variant="ghost" className="wb-explore-split-button" data-drop={!showColumns && canDropInColumns || undefined}
+      aria-controls={columnsSlotId} aria-expanded={showColumns} title={t('dashboards.columnsHint')}
+      onClick={() => setColumnsOpenFor(showColumns ? '' : columnsScope)}
+      onDragOver={(event) => {
+        if (showColumns || !canDropInColumns) return
+        event.preventDefault()
+        event.stopPropagation()
+        event.dataTransfer.dropEffect = 'copy'
+      }}
+      onDrop={(event) => {
+        if (showColumns || !canDropInColumns || !draggedDimension) return
+        event.preventDefault()
+        event.stopPropagation()
+        placeDimension(draggedDimension, 'columns')
+        setDragging(null)
+      }}>
+      <ChevronDownIcon size={14} />{t('dashboards.splitByDimension')}
+    </Button> : null
+
   // One axis of the sheet: the side, or the top. Both are chips of the same kind; the menu on a chip
   // is where its grain is chosen and where it moves across.
-  const axisSlot = (where: 'rows' | 'columns') => (
+  const axisSlot = (where: 'rows' | 'columns', canDropHere: boolean, labelledBy?: string) => (
     <div
       className="wb-explore-slot"
       role="group"
-      data-drop={dragging?.kind === 'dimension' && dimensions.some((one) => one.name === dragging.name) ? '' : undefined}
+      aria-labelledby={labelledBy}
+      data-drop={canDropHere ? '' : undefined}
       onDragOver={(event) => {
-        if (dragging?.kind !== 'dimension' || !dimensions.some((one) => one.name === dragging.name)) return
+        if (!canDropHere) return
         event.preventDefault()
         event.dataTransfer.dropEffect = 'copy'
       }}
       onDrop={(event) => {
+        if (!canDropHere || !draggedDimension) return
         event.preventDefault()
-        if (dragging?.kind === 'dimension') placeDimension(dragging.name, where)
+        placeDimension(draggedDimension, where)
         setDragging(null)
       }}
     >
       <span
         className="wb-explore-slot-name"
+        id={labelledBy}
         title={where === 'columns' ? t('dashboards.columnsHint') : undefined}
       >
         {t(where === 'rows' ? 'dashboards.rows' : 'dashboards.columns')}
@@ -1230,7 +1239,8 @@ export function ExplorePage() {
             </span>
           )
         })}
-        {addFieldButton(where)}
+        {addFieldButton(where, where === 'columns' && !hasColumns)}
+        {where === 'rows' ? splitControl : null}
       </div>
     </div>
   )
@@ -1365,8 +1375,10 @@ export function ExplorePage() {
             </div> : null}
             {/* Only the slots this kind reads: a pie has no second dimension, a number has no
                 axis, and a field put there would never reach the picture. */}
-            {slots?.rows ? axisSlot('rows') : null}
-            {slots?.columns ? axisSlot('columns') : null}
+            {slots?.rows ? axisSlot('rows', canDropDimension) : null}
+            {slots?.columns ? <div id={columnsSlotId} hidden={!showColumns}>
+              {showColumns ? axisSlot('columns', canDropInColumns, `${columnsSlotId}-label`) : null}
+            </div> : null}
             <div
               className="wb-explore-slot"
               role="group"
@@ -1439,7 +1451,7 @@ export function ExplorePage() {
               </div>
             </div>
             <div
-              className="wb-explore-slot wb-explore-slot-rows"
+              className="wb-explore-slot"
               aria-label={t('dashboards.conditions')}
               role="group"
               data-drop={dragging?.kind === 'filterable' || dragging?.kind === 'definitionFilter' ? '' : undefined}
@@ -1567,24 +1579,7 @@ export function ExplorePage() {
           <div id="wb-explore-config-panel" role="tabpanel" aria-labelledby={`wb-explore-config-${shownTab}-tab`}>
           {shownTab === 'chart' ? (
             <>
-              <section className="wb-explore-chart-types">
-                <div className="wb-explore-chart-types-head">
-                  <h2 id={chartTypeId}>{t('dashboards.chartType')}</h2>
-                  <InfoTip label={t('dashboards.chartType')} descriptionId={`${chartTypeId}-hint`}>{t('dashboards.chartTypeSamples')}</InfoTip>
-                </div>
-                <div className="wb-explore-chart-gallery" role="radiogroup" aria-labelledby={chartTypeId}>
-                  {kinds.map(([kind, label]) => (
-                    <label key={kind} className="wb-explore-chart-choice" title={label}>
-                      <input type="radio" name={chartTypeId} value={kind} checked={form.kind === kind}
-                        disabled={form.kind !== kind && !kindFits(kind)} onChange={() => selectedKind(kind)} />
-                      <span className="wb-explore-chart-choice-content">
-                        <ChartKindPreview kind={kind} />
-                        <span>{label}</span>
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              </section>
+              <ChartTypes selected={form.kind} fits={kindFits} onSelect={selectedKind} />
               {/* A grouped answer has an order, and the useful one is usually a number's rather
                   than the axis's: "the biggest regions first" is a question about the answer. */}
               {form.rows.length > 0 ? (

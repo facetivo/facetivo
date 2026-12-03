@@ -129,6 +129,19 @@ it('scatter uses viz.x/y and reports missing axes accurately', async () => {
   await waitFor(() => expect(screen.getByTestId('drawn').textContent).toContain('"points":[[5,3]]'))
 })
 
+it.each([
+  { x: 'region', y: 'sales' },
+  { x: 'region', series: [{ key: 'sales', type: 'bar' as const }] },
+])('renders unpartitioned area charts as filled lines even with legacy series', async (viz) => {
+  const panel: ChartPanel = {
+    data: { columns: ['region', 'sales'], rows: [['North', 10], ['South', 20]] },
+    viz: { ...viz, kind: 'area' },
+  }
+  render(wrap(<ChartCard panel={panel} />))
+  const chart = JSON.parse((await screen.findByTestId('drawn')).textContent ?? '')
+  expect(chart).toMatchObject({ shape: 'cartesian', area: true, series: [{ type: 'line', values: [10, 20] }] })
+})
+
 it('pivot headers align with column-major cells and list multiple measures in order under each category', () => {
   render(wrap(<ChartCard panel={{ data: { columns: ['region', 'channel', 'sales', 'cost'], rows: [['A', 'Web', 10, 3], ['A', 'App', 20, 7]] },
     viz: { kind: 'pivot', x: 'region', split: 'channel', series: [{ key: 'sales', type: 'bar' }, { key: 'cost', type: 'bar' }] } }} />))

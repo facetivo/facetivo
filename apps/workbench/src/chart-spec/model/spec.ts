@@ -484,7 +484,8 @@ function readViz(value: unknown, where: string): { viz: ChartViz } | { problem: 
   const series = readSeries(value.series, x.name, where)
   if ('problem' in series) return { problem: series.problem }
   // One number, or none, unless the kind reads a list. `y` is the older way of naming the one.
-  const numbers = series.list ?? (y.name ? [{ key: y.name, type: 'bar' as const, axis: 'left' as const }] : undefined)
+  const implicitType = chart === 'line' || chart === 'area' ? 'line' as const : 'bar' as const
+  const numbers = series.list ?? (y.name ? [{ key: y.name, type: implicitType, axis: 'left' as const }] : undefined)
   if (rule.series === 1 && (!numbers || numbers.length !== 1)) {
     return { problem: `${where}a ${chart} draws exactly one number: name it in \`viz.y\` or \`viz.series\`` }
   }

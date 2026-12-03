@@ -151,6 +151,7 @@ function cartesianOption(
   // A legend is only worth its row when there is more than one thing to name.
   const named = series.length > 1
   const onlyLines = series.every((one) => one.type === 'line')
+  const fitLineRange = onlyLines && !area
   // Each line goes on the first series read against its axis: a reference belongs to an axis, not
   // to a series, and drawing it once is what keeps a two-series chart from showing it twice.
   const referencesOn = (at: number) => {
@@ -209,13 +210,12 @@ function cartesianOption(
     return {
       type: 'value' as const,
       show,
-      // A line is read as a shape, so it takes the range its values have. A bar is read as a
-      // length, so it starts at zero — anything else makes 3% look like a doubling.
-      scale: onlyLines,
+      // An unfilled line shows the shape of a change. Bars and areas encode magnitude from zero.
+      scale: fitLineRange,
       ...(highest !== null && highest > dataHigh && stack !== 'percent'
         ? { max: highest + Math.abs(highest) * 0.08 }
         : {}),
-      ...(lowest !== null && onlyLines && lowest < dataLow
+      ...(lowest !== null && fitLineRange && lowest < dataLow
         ? { min: lowest - Math.abs(lowest) * 0.08 }
         : {}),
       axisLine: { show: false },

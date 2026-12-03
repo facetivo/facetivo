@@ -713,8 +713,7 @@ function read(
 ): Read {
   const viz = panel.viz
   const x = viz.x ?? ''
-  // The one number a fence names with `y` is drawn as the kind says: a line chart was drawing bars
-  // because this fallback had `bar` baked into it.
+  // `y` leaves the series shape implicit. Area panels can also carry a legacy bar series.
   const numbers =
     viz.series ??
     (viz.y
@@ -989,7 +988,7 @@ function read(
     const values = answer.rows.map((row) => number(row[yi]))
     return {
       name: headers[yi] ?? one.key,
-      type: one.type,
+      type: viz.kind === 'area' ? 'line' : one.type,
       axis: one.axis ?? 'left',
       values,
       format: formatFor(one.key, panel),

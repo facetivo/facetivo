@@ -948,6 +948,10 @@ export function editorSlots(kind: ChartKind): { rows: boolean; columns: boolean;
   return { rows: rule.x, columns: rule.split, measures: rule.series !== 0 }
 }
 
+export function requiresColumns(kind: ChartKind): boolean {
+  return kind === 'pivot' || kind === 'heatmap' || kind === 'sankey'
+}
+
 /**
  * Whether a form asks enough to be drawn. A kind that names a row needs one; a scatter needs two
  * numbers; a table needs anything at all.
@@ -957,7 +961,7 @@ export function formReady(form: PanelForm): boolean {
   const numbers = form.measures.filter(Boolean).length
   if (form.kind === 'scatter') return numbers >= 2
   if (form.kind === 'table') return form.rows.some(Boolean) || numbers > 0
-  if (['pivot', 'heatmap', 'sankey'].includes(form.kind) && !form.columns.some(Boolean)) return false
+  if (requiresColumns(form.kind) && !form.columns.some(Boolean)) return false
   const needsRow = editorSlots(form.kind).rows
   return numbers > 0 && (!needsRow || form.rows.length > 0)
 }
@@ -1107,6 +1111,7 @@ function slotsOf(form: PanelForm): ChartPanel['viz'] {
       series: [{ key: measureKey(form.measures[0]), type: 'bar', axis: 'left' }],
     }
   }
+  const seriesType = form.kind === 'line' || form.kind === 'area' ? 'line' as const : 'bar' as const
   if (cut) {
     // A second dimension draws one series per value of it, in the shape this panel is drawn in: a
     // line cut by channel is a line per channel, not a row of bars. Every number the panel names is
@@ -1121,7 +1126,7 @@ function slotsOf(form: PanelForm): ChartPanel['viz'] {
       stack: form.stack ?? 'grouped',
       series: form.measures.filter(Boolean).map((spec) => ({
         key: measureKey(spec),
-        type: form.kind === 'line' || form.kind === 'area' ? ('line' as const) : ('bar' as const),
+        type: seriesType,
         axis: form.rightAxis.includes(measureKey(spec)) ? ('right' as const) : ('left' as const),
       })),
     }
@@ -1141,7 +1146,7 @@ function slotsOf(form: PanelForm): ChartPanel['viz'] {
     ...one,
     series: form.measures.map((spec) => ({
       key: measureKey(spec),
-      type: form.kind === 'line' ? ('line' as const) : ('bar' as const),
+      type: seriesType,
       axis: side(spec),
     })),
   }
