@@ -1,12 +1,12 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { Button, Field, Select, Spinner } from '@console/components/ui'
 import { ChevronLeftIcon, SchemaIcon, SearchIcon } from '@console/components/icons'
-import { matchesDatasetDomain } from '@console/components/dataset/domains/DatasetDomainPicker'
 import { SQLWorkbench } from '@console/components/sql/SQLWorkbench'
 import { useI18n } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
+import type { DatasetShape } from '@console/types'
 import { allFieldNodes, columnFromShape, datasetFieldNodes, quoteFieldName as quote } from '@console/components/dataset/fields/fieldMetadata'
 import { fieldTypeLabel } from '@console/components/dataset/fields/DatasetFieldTree'
 import { DatasetSQLFields } from './DatasetSQLFields'
@@ -14,6 +14,27 @@ import { PanelSearch, useContainerWidth } from '../shell/Pane'
 import type { DirectoryView } from './DatasetsPage'
 import { useSpace } from '../../state/space'
 import { nextPage, useDirectoryQuery, useLoaded } from '../../paging'
+
+const UNRESOLVED_SCOPE = '__unresolved__'
+
+function datasetStarter(dataset: DatasetShape | undefined) {
+  if (!dataset) return { sql: '' }
+  const fields = dataset.resultMode === 'aggregate' ? []
+    : dataset.columns.filter((column) => column.show).slice(0, 6).map((column) => quote(column.name))
+  const select = 'SELECT ' + (fields.length ? fields.join(', ') : 'COUNT(*) AS row_count')
+  const relation = quote(dataset.slug)
+  const from = select.length + '\nFROM '.length
+  return {
+    sql: `${select}\nFROM ${relation}`,
+    insert: (text: string, reference?: boolean) => {
+      if (reference) return { from, to: from + relation.length, text }
+      const index = fields.indexOf(text)
+      if (index < 0) return { from: select.length, to: select.length, text: ', ' + text }
+      const start = 'SELECT '.length + fields.slice(0, index).reduce((offset, field) => offset + field.length + 2, 0)
+      return { from: start, to: start + text.length, text }
+    },
+  }
+}
 
 export function DatasetSQLPage() {
   const space = useSpace()
@@ -26,6 +47,7 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
   const { ref, width } = useContainerWidth<HTMLElement>()
   const back = (location.state as { datasetReturn?: { id?: string; directory: DirectoryView } } | null)?.datasetReturn
   const [params, setParams] = useSearchParams()
+  const scopeSelect = useRef<HTMLSelectElement>(null)
   const slug = params.get('dataset') ?? ''
   const requestedDomain = params.get('domainId')
   const [filter, setFilter] = useState('')
@@ -39,25 +61,31 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
     enabled: Boolean(slug),
     staleTime: 60_000,
   })
-  const domainId = requestedDomain ?? seed.data?.dataset.domainId ?? ''
-  const starter = seed.data?.dataset && matchesDatasetDomain(seed.data.dataset, domainId) ? seed.data.dataset : undefined
-  const selected = selection ?? starter?.slug ?? ''
+  const seedDataset = seed.data?.dataset
+  const domainId = requestedDomain ?? seedDataset?.domainId ?? ''
+  const resolved = requestedDomain !== null || !slug || Boolean(seedDataset)
+  const scopeAvailable = resolved && (!domainId || Boolean(domains.data?.items.some((one) => one.id === domainId)))
+  const missingDomain = Boolean(domainId && domains.data && !scopeAvailable)
+  const scopeFailed = Boolean(domainId && !scopeAvailable && domains.isError)
+  const seedUnavailable = Boolean(slug && requestedDomain === null && !seedDataset && seed.isError)
+  const selected = selection ?? (scopeAvailable && (seedDataset?.domainId ?? '') === domainId ? seedDataset?.slug : undefined) ?? ''
   const catalog = useInfiniteQuery({
     queryKey: ['sql-datasets', home, domainId, query],
     queryFn: ({ pageParam }) => api.listDatasets({
       home, domainId, q: query, page: pageParam, pageSize: 40,
     }),
-    enabled: !slug || requestedDomain !== null || !seed.isPending,
+    enabled: scopeAvailable,
     initialPageParam: 1, getNextPageParam: nextPage,
   })
   const datasets = useLoaded(catalog.data).filter((one) => one.canQuery)
   const shape = useQuery({
     queryKey: ['dataset-sql-shape', home, selected],
     queryFn: () => api.datasetShape(selected, { group: home, expressions: true }),
-    enabled: Boolean(selected),
+    enabled: scopeAvailable && Boolean(selected),
     staleTime: 60_000,
   })
-  const inspected = shape.data?.dataset && matchesDatasetDomain(shape.data.dataset, domainId) ? shape.data.dataset : undefined
+  const inspected = scopeAvailable && shape.data?.dataset && (shape.data.dataset.domainId ?? '') === domainId
+    ? shape.data.dataset : undefined
   const completions = [
     ...datasets.map((one) => ({ label: one.slug, text: quote(one.slug), detail: one.name })),
     ...allFieldNodes(datasetFieldNodes((inspected?.columns ?? []).map(columnFromShape))).flatMap(node =>
@@ -67,21 +95,25 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
     ...(inspected ? shape.data?.sqlFunctions ?? [] : []).map((one) => ({ label: one.name, text: `${one.name}(`, detail: one.signature })),
     ...(inspected ? shape.data?.sqlFeatures ?? [] : []).map((one) => ({ label: one.name, text: one.name, detail: one.signature })),
   ]
-  const starterFields = starter?.resultMode === 'aggregate' ? []
-    : starter?.columns.filter((column) => column.show).slice(0, 6).map((column) => quote(column.name)) ?? []
-  const initialSQL = starter
-    ? `SELECT ${starterFields.join(', ') || 'COUNT(*) AS row_count'}\nFROM ${quote(starter.slug)}\nLIMIT 100`
-    : ''
+  const starter = datasetStarter(inspected)
   const chooseDomain = (id: string) => {
-    setSelected('')
+    setSelected(undefined)
     setParams((old) => {
       const next = new URLSearchParams(old)
-      if (id || slug) next.set('domainId', id)
-      else next.delete('domainId')
+      next.set('domainId', id)
       return next
     }, { replace: true, state: location.state })
   }
-  if (slug && seed.isPending) return <div className="wb-main"><Spinner /></div>
+  if (slug && requestedDomain === null && seed.isPending) return <div className="wb-main"><Spinner /></div>
+
+  const unlistedDomain = domainId && !scopeAvailable
+  const scopeValue = resolved ? domainId : UNRESOLVED_SCOPE
+  const scopeNotice = missingDomain || seedUnavailable || scopeFailed
+    ? <div className="sql-workbench-scope-notice" role="status">
+      <span>{t(scopeFailed ? 'sql.scopeLoadError' : seedUnavailable ? 'sql.scopeDatasetUnavailable' : 'sql.scopeUnavailableHint')}</span>
+      {scopeFailed ? <Button size="sm" onClick={() => void domains.refetch()}>{t('common.retry')}</Button> :
+        <Button size="sm" onClick={() => { chooseDomain(''); scopeSelect.current?.focus() }}>{t('sql.scopeUseStandalone')}</Button>}
+    </div> : null
 
   return <main ref={ref} className="wb-main sql-workbench-page">
     <SQLWorkbench title={t('sql.datasetTitle')} scopeKey={`workbench:${home}`} compact={width <= 900} runID={params.get('run') ?? ''}
@@ -89,34 +121,40 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
       backLink={<Link to={back?.id ? `${directory}/${encodeURIComponent(back.id)}` : directory}
         state={back ? { datasetDirectory: back.directory } : undefined}
         className="icon-btn" aria-label={t('sql.backToDatasets')} title={t('sql.backToDatasets')}><ChevronLeftIcon size={16} /></Link>}
-      target={<><Field label={t('sql.scope')}><Select value={domainId} onChange={(event) => chooseDomain(event.target.value)}>
+      target={<Field label={t('sql.scope')}><Select ref={scopeSelect} value={scopeValue} aria-invalid={missingDomain || seedUnavailable || undefined}
+        onChange={(event) => chooseDomain(event.target.value)}>
           <option value="">{t('datasets.standaloneDatasets')}</option>
-          {domainId && !domains.data?.items.some((one) => one.id === domainId) ? <option value={domainId}>{domainId}</option> : null}
+          {!resolved || unlistedDomain ? <option value={scopeValue} disabled>
+            {t(missingDomain || seedUnavailable || scopeFailed ? 'sql.scopeUnavailable' : 'sql.scopeLoading')}
+          </option> : null}
           {domains.data?.items.length ? <optgroup label={t('datasets.domain')}>
             {domains.data.items.map((one) => <option key={one.id} value={one.id}>{one.name}</option>)}
           </optgroup> : null}
-        </Select></Field>
-        {domains.isError ? <Button size="sm" onClick={() => void domains.refetch()}>{t('common.retry')}</Button> : null}
-      </>}
-      dialect="dataset" domainId={domainId || undefined} initialSQL={initialSQL}
+      </Select></Field>}
+      dialect="dataset" domainId={domainId || undefined} initialSQL={starter.sql} canRun={scopeAvailable} scopeNotice={scopeNotice}
       onLoadRun={(run) => chooseDomain(run.domainId ?? '')}
       completions={completions}
       api={{ submit: (input) => api.submitSQLRun({ ...input, groupId: home }), list: () => api.listSQLRuns({ groupId: home }),
         run: api.sqlRun, result: api.sqlResult, cancel: api.cancelSQLRun }}
       catalog={(insert) => <>
         <h2>{t('sql.catalog')}</h2>
-        <PanelSearch label={t('datasets.searchLabel')} placeholder={t('datasets.searchPlaceholder')} value={filter}
-          onChange={setFilter} icon={<SearchIcon size={15} />} />
-        {catalog.isPending ? <Spinner /> : null}
-        {catalog.isError ? <p role="alert" className="field-error">{errorText(catalog.error)}</p> : null}
-        {catalog.isSuccess && !catalog.hasNextPage && !datasets.length ? <p className="muted">{t('sql.noDatasetsInScope')}</p> : null}
-        <ul className="sql-workbench-object-list">{datasets.map((one) => <li key={one.id}>
-          <button type="button" className="sql-catalog-dataset" aria-pressed={selected === one.slug} onClick={() => setSelected(one.slug)} title={one.name + ' · ' + one.slug}><SchemaIcon size={14} /><span>{one.name}</span></button>
-        </li>)}</ul>
-        {catalog.hasNextPage ? <Button size="sm" disabled={catalog.isFetchingNextPage} onClick={() => void catalog.fetchNextPage()}>{t('common.loadMore')}</Button> : null}
-        {shape.isFetching ? <Spinner /> : shape.isError ? <p role="alert" className="field-error">{errorText(shape.error)}</p> : null}
-        {inspected && selected ? <DatasetSQLFields key={selected} dataset={inspected}
-          insertName={(name, literal) => insert(literal ? name : quote(name))} /> : null}
+        {scopeAvailable ? <>
+          <PanelSearch label={t('datasets.searchLabel')} placeholder={t('datasets.searchPlaceholder')} value={filter}
+            onChange={setFilter} icon={<SearchIcon size={15} />} />
+          {catalog.isPending ? <Spinner /> : null}
+          {catalog.isError ? <p role="alert" className="field-error">{errorText(catalog.error)}</p> : null}
+          {catalog.isSuccess && !catalog.hasNextPage && !datasets.length ? <p className="muted">{t('sql.noDatasetsInScope')}</p> : null}
+          <ul className="sql-workbench-object-list">{datasets.map((one) => <li key={one.id}>
+            <button type="button" className="sql-catalog-dataset" aria-pressed={selected === one.slug} onClick={() => setSelected(one.slug)} title={one.name}><SchemaIcon size={14} /><span>{one.name}</span></button>
+          </li>)}</ul>
+          {catalog.hasNextPage ? <Button size="sm" disabled={catalog.isFetchingNextPage} onClick={() => void catalog.fetchNextPage()}>{t('common.loadMore')}</Button> : null}
+          {shape.isFetching ? <Spinner /> : shape.isError ? <p role="alert" className="field-error">{errorText(shape.error)}</p> : null}
+          {inspected && selected ? <DatasetSQLFields key={selected} dataset={inspected}
+            insertName={(name, literal, reference) => {
+              const text = literal ? name : quote(name)
+              insert(text, starter.insert?.(text, reference))
+            }} /> : null}
+        </> : !scopeNotice ? <Spinner /> : null}
       </>} />
   </main>
 }

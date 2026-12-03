@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import * as echarts from 'echarts/core'
 import {
   BarChart,
@@ -21,9 +21,11 @@ import {
   VisualMapComponent,
 } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
+import { useI18n } from '@console/i18n'
 import { useTheme } from '@console/state/theme'
-import { chartOption, chartPalette, type Drawn } from './option'
+import { chartLegend, chartOption, chartPalette, legendMeasures, legendSwatch, type Drawn } from './option'
 import { BoardPalette } from './palette'
+import './chart-legend.css'
 
 // Only what a fence can draw is registered. The whole of echarts is about a megabyte, and this
 // app draws a table and a single number itself rather than pay for the parts that do.
@@ -48,23 +50,33 @@ echarts.use([
   CanvasRenderer,
 ])
 
-// A drawing is a canvas, not a DOM tree: what it is given is the numbers and their labels, and
-// the only two things it has to get right by itself are its size and its colours.
-//
 // It is the default export because it is loaded on demand: a conversation with no fence in it
 // should not carry a charting library, and this module is where that weight lives.
 export default function Chart({
   drawn,
+  legendDimension,
   onPick,
 }: {
   drawn: Drawn
+  legendDimension?: string
   /** What a click on a point means to whoever drew it. The chart does not know. */
   onPick?: (label: string) => void
 }) {
   const { choice } = useTheme()
+  const { t } = useI18n()
   const palette = useContext(BoardPalette)
+  const frame = useRef<HTMLDivElement>(null)
   const host = useRef<HTMLDivElement>(null)
   const chart = useRef<ReturnType<typeof echarts.init> | null>(null)
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set())
+  const entries = useMemo(() => chartLegend(drawn), [drawn])
+  const measures = useMemo(() => legendMeasures(drawn), [drawn])
+  const allHidden = entries.length > 0 && entries.every((value) => hidden.has(value))
+  const toggle = (value: string) => setHidden((current) => {
+    const next = new Set(current)
+    if (!next.delete(value)) next.add(value)
+    return next
+  })
   // The handler is read at click time rather than bound once: the card around this chart re-renders
   // whenever the dashboard's address changes, and a stale closure would filter on an old value.
   const pick = useRef(onPick)
@@ -78,8 +90,8 @@ export default function Chart({
     const created = echarts.init(element, undefined, { renderer: 'canvas' })
     chart.current = created
     created.on('click', (params) => {
-      const name = (params as { name?: unknown }).name
-      if (typeof name === 'string' && name) pick.current?.(name)
+      const { componentType, name } = params as { componentType?: string; name?: unknown }
+      if (componentType === 'series' && typeof name === 'string' && name) pick.current?.(name)
     })
     // The column is the width, so a collapsed sidebar or a narrower window re-lays-out the axes
     // instead of scaling the picture — the reason a chart is a canvas and not an image.
@@ -103,10 +115,45 @@ export default function Chart({
   // The palette is read from where the chart is, so switching the theme — the page's or the
   // board's — is a reason to draw again.
   useEffect(() => {
-    chart.current?.setOption(chartOption(drawn, chartPalette(host.current)), { notMerge: true })
+    const option = allHidden ? { animation: false } : chartOption(drawn, chartPalette(host.current), hidden)
+    chart.current?.setOption(option, { notMerge: true })
     // The export waits for this: a canvas that exists is not yet a canvas that has been drawn.
-    host.current?.setAttribute('data-drawn', '')
-  }, [drawn, choice, palette])
+    frame.current?.setAttribute('data-drawn', '')
+  }, [drawn, choice, palette, hidden, allHidden])
 
-  return <div className="wb-chart-canvas" ref={host} />
+  return (
+    <>
+      {entries.length > 0 ? (
+        <div className="wb-chart-legend">
+          <div className="wb-chart-legend-values" role="group" aria-label={legendDimension
+            ? t('workbench.chartDimensionLegend', { dimension: legendDimension })
+            : t('workbench.chartLegend')}>
+            {entries.map((value, index) => {
+              const label = value.trim() ? value : t('workbench.chartLegendBlank')
+              return (
+                <button key={value} type="button" aria-pressed={!hidden.has(value)} title={label} onClick={() => toggle(value)}>
+                  <span className="wb-chart-legend-swatch" style={{ backgroundColor: legendSwatch(index) }} aria-hidden="true" />
+                  <span className="wb-chart-legend-label">{label}</span>
+                </button>
+              )
+            })}
+          </div>
+          {measures.length > 1 ? (
+            <div className="wb-chart-legend-measures" role="group" aria-label={t('workbench.chartMeasureLegend')}>
+              {measures.map(({ key, name, type, style }) => (
+                <span className="wb-chart-legend-measure" key={key} title={name}>
+                  <span className="wb-chart-legend-mark" data-type={type} data-pattern={style.pattern} aria-hidden="true" />
+                  <span className="wb-chart-legend-label">{name}</span>
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      <div className="wb-chart-canvas wb-chart-frame" ref={frame}>
+        <div className="wb-chart-surface" ref={host} />
+        {allHidden ? <div className="wb-chart-legend-empty" role="status">{t('workbench.chartLegendEmpty')}</div> : null}
+      </div>
+    </>
+  )
 }

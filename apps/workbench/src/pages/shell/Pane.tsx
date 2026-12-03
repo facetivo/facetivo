@@ -180,6 +180,7 @@ export interface WorkPaneProps {
   /** Use the directory as the main view of the collection index. */
   directoryIndex?: boolean
   onShowList?: () => void
+  detailBack?: { label: string; onClick: () => void }
   className?: string
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -216,7 +217,7 @@ export function usePaneNavigationFocus(pathname: string, list: boolean, compact:
 }
 
 export function WorkPane({
-  label, listHref, detailSelected: selected, directoryIndex, onShowList, className,
+  label, listHref, detailSelected: selected, directoryIndex, onShowList, detailBack, className,
   open, onOpenChange, panel, head, headVariant, headSlot, action, listAction, children, auxiliary, expanded = false,
 }: WorkPaneProps) {
   const { phone } = useShell()
@@ -233,7 +234,7 @@ export function WorkPane({
   const detailSelected = selected ?? pathname.replace(/\/+$/, '') !== listHref.replace(/\/+$/, '')
   const directory = directoryIndex && !detailSelected
   const requestedList = location.state?.workPaneList === listHref
-  const listSelected = compact && detailSelected && requestedList
+  const listSelected = compact && detailSelected && requestedList && !detailBack
   const visible = panel == null ? { list: false, detail: true, switch: false } : paneVisibility(compact || Boolean(directory), detailSelected && !listSelected, open)
   const showListAction = !expanded && (!detailSelected || visible.list)
   const panelResize = usePanelResize({ storageKey: `wb.pane.width:${listHref.replace(/^\/s\/[^/]+/, '')}`, availableWidth: width })
@@ -241,7 +242,7 @@ export function WorkPane({
   const collectionAction = showListAction && listAction ? <div className="wb-main-list-actions">{listAction}</div> : null
   const splitCommands = visible.list && detailSelected && !compact && !auxiliary && width - panelResize.width >= 640
 
-  usePaneNavigationFocus(pathname, !detailSelected || requestedList, compact, visible.detail ? detailRef : panelRef)
+  usePaneNavigationFocus(pathname, !detailSelected || listSelected, compact, visible.detail ? detailRef : panelRef)
 
   const revealList = () => {
     if (!compact) onOpenChange(!open)
@@ -252,7 +253,8 @@ export function WorkPane({
     else navigate(listHref)
   }
   const switchLabel = compact ? t(listSelected ? 'workbench.layout.backToContent' : 'workbench.layout.backToList', { name: label }) : t(open ? 'workbench.layout.hideList' : 'workbench.layout.showList', { name: label })
-  const paneSwitch = visible.switch || listSelected ? <>
+  const paneSwitch = detailBack ? <button type="button" className="wb-pane-switch" aria-label={detailBack.label}
+    title={detailBack.label} onClick={detailBack.onClick}><ChevronLeftIcon size={17} /></button> : visible.switch || listSelected ? <>
     <button ref={switchRef} type="button" className="wb-pane-switch" aria-label={switchLabel} title={switchLabel}
       aria-expanded={compact ? undefined : open} aria-controls={panelId} onClick={revealList}>
       {compact ? (listSelected ? <ChevronRightIcon size={17} /> : <ChevronLeftIcon size={17} />) : <PanelLeftIcon size={17} />}

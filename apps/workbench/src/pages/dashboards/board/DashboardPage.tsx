@@ -134,6 +134,7 @@ export function DashboardPage() {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [layoutEditorOpen, setEditingLayout] = useState(false)
   const editingLayout = !readOnly && layoutEditorOpen
+  const [arranging, setArranging] = useState(false)
   const visibleBoard = readOnly && dashboard ? fromBoard(dashboard) : draft
   const [readingSections, setReadingSections] = useState<Record<string, boolean>>({})
   const [conflict, setConflict] = useState(false)
@@ -170,6 +171,7 @@ export function DashboardPage() {
   useEffect(() => {
     setDraft(null)
     setEditingLayout(false)
+    setArranging(false)
     setReadingSections({})
     setDirty(false)
     setConflict(false)
@@ -429,7 +431,8 @@ export function DashboardPage() {
       filters={groupConditions(section?.filters ?? [], values)}
       fixedFilters={panel.filters}
       onChrome={report}
-      captionless={Boolean(pickText(panel.title, locale, panel.defaultLocale))}
+      captionless={Boolean(pickText(panel.title, locale, panel.defaultLocale) || panel.question?.select.length)}
+      showRowIndex={editingLayout || Boolean(panel.question?.order?.length && panel.question.limit)}
       bare
     />
   }
@@ -684,7 +687,14 @@ export function DashboardPage() {
   const [sectionDeleting, setSectionDeleting] = useState<DashboardSection | null>(null)
   const [sectionTitle, setSectionTitle] = useState('')
   const [sectionDataset, setSectionDataset] = useState('')
-  const datasetsQuery = useDashboardDatasets(space.homeKey, boardSections.length > 0 || sectionEditing === 'new')
+  const datasetsQuery = useDashboardDatasets(space.homeKey, sectionEditing === 'new')
+  const boundDataset = sectionEditing && sectionEditing !== 'new' ? sectionEditing.dataset : ''
+  const groupDatasetQuery = useQuery({
+    queryKey: ['dataset-shape', space.homeKey, boundDataset],
+    queryFn: () => api.datasetShape(boundDataset, { group: space.homeKey }),
+    enabled: Boolean(boundDataset),
+    staleTime: 60_000,
+  })
   const addButton = useRef<HTMLButtonElement>(null)
   const [panelClipboard, setPanelClipboard] = useState<DashboardPanel | null>(readPanelClipboard)
   const [panelNote, setPanelNote] = useState('')
@@ -737,7 +747,7 @@ export function DashboardPage() {
       hasMore={Boolean(listQuery.hasNextPage)}
       onLoadMore={() => void listQuery.fetchNextPage()}
       activeId={id === '' ? null : id}
-      onSelect={(next) => navigate(space.href(`/dashboard/${next}`))}
+      href={(next) => space.href(`/dashboard/${encodeURIComponent(next)}`)}
       onNew={createDashboard}
       onNewFolder={createFolder}
       onDeleteFolder={deleteFolder}
@@ -749,7 +759,7 @@ export function DashboardPage() {
       if (listQuery.isError) void listQuery.refetch()
       if (foldersQuery.isError) void foldersQuery.refetch()
     }}>{t('common.retry')}</Button> : null}
-    {!readOnly ? <div ref={createSlot.ref} /> : null}
+    {!readOnly && !editingLayout ? <div ref={createSlot.ref} /> : null}
   </>
 
   const index = id === ''
@@ -793,9 +803,6 @@ export function DashboardPage() {
             maxLength={120}
             onChange={(event) => commit({ ...draft, name: event.target.value })}
           /> : <h1 className="wb-resource-title" title={visibleBoard.name}>{visibleBoard.name}</h1>}
-          {!readOnly && dirty ? <span className="wb-dashboard-dirty" role="status" title={t('dashboards.unsaved')}>
-            <span className="wb-visually-hidden">{t('dashboards.unsaved')}</span>
-          </span> : null}
         </div>
       }
       action={
@@ -816,15 +823,15 @@ export function DashboardPage() {
           {!readOnly ? <Button size="sm" variant={dirty || editingLayout ? 'ghost' : 'primary'} aria-pressed={editingLayout}
             iconLabel={t(editingLayout ? 'dashboards.done' : 'common.edit')}
             icon={editingLayout ? <CheckIcon size={16} /> : <PencilIcon size={16} />}
-            onClick={() => setEditingLayout((current) => !current)} /> : null}
-          {!readOnly && dirty ? <Button
-            size="sm"
-            variant="primary"
-            disabled={saving || !draft.name.trim()}
-            onClick={() => void write(draft)}
-          >
-            {t('dashboards.save')}
-          </Button> : null}
+            onClick={() => {
+              setEditingLayout(!editingLayout)
+              if (editingLayout) setArranging(false)
+            }} /> : null}
+          {!readOnly && dirty ? <div className="wb-dashboard-save">
+            <span role="status" title={t('dashboards.unsaved')} className="wb-dashboard-draft-label">{t('dashboards.boardDraftStatus')}</span>
+            <Button size="sm" variant="primary" loading={saving} disabled={saving || !draft.name.trim()}
+              onClick={() => void write(draft)}>{t('dashboards.save')}</Button>
+          </div> : null}
           {!editingLayout ? <Menu
             label={t(exporting ? 'dashboards.exporting' : 'dashboards.export')}
             trigger={<Button size="sm" variant="ghost" loading={Boolean(exporting)}
@@ -851,7 +858,8 @@ export function DashboardPage() {
         }
       >
 
-      <div className="wb-dashboard-flow" data-editing={editingLayout || undefined} data-reading-phone={readOnly || undefined}>
+      <div className="wb-dashboard-flow" data-editing={editingLayout || undefined}
+        data-arranging={editingLayout && arranging || undefined} data-reading-phone={readOnly || undefined}>
       {!readOnly && panelNote ? <div className="wb-dashboard-inline-status" role="status">{panelNote}</div> : null}
       {exportProblem ? <div className="wb-dashboard-inline-status" role="status">{exportProblem}</div> : null}
       {!readOnly && (conflict || saving) ? <div className="wb-dashboard-inline-status" role="status">
@@ -864,6 +872,11 @@ export function DashboardPage() {
       </div> : null}
       {!readOnly && saveProblem ? <p className="field-error" role="alert">{saveProblem}</p> : null}
       {visibleBoard.description ? <p className="wb-dashboard-description">{visibleBoard.description}</p> : null}
+      {editingLayout && panels.length > 0 ? <div className="wb-dashboard-arrange">
+        <Button size="sm" variant="secondary" aria-pressed={arranging} onClick={() => setArranging(!arranging)}>
+          {t(arranging ? 'dashboards.fitCanvas' : 'dashboards.arrangeLayout')}
+        </Button>
+      </div> : null}
       {sectionBlocks.length === 0 ? (
         <p className="wb-dashboard-empty">{t(readOnly ? 'dashboards.emptySection' : 'dashboards.emptyBoardHint')}</p>
       ) : (
@@ -894,60 +907,61 @@ export function DashboardPage() {
 
               const collapsed = (editingLayout ? section.collapsed : readingSections[section.id] ?? section.collapsed) ?? false
               const contentId = `dashboard-section-${section.id}`
-              const source = datasetsQuery.data?.find((one) => one.slug === section.dataset)?.name ?? section.dataset
               return (
                 <section
                   key={block.key}
                   className="wb-dashboard-section"
                   data-collapsed={collapsed || undefined}
                 >
-                  <header className="wb-dashboard-section-head">
-                    <div className="wb-dashboard-section-identity">
-                      <button
-                        type="button"
-                        className="wb-dashboard-section-toggle"
-                        aria-expanded={!collapsed}
-                        aria-controls={contentId}
-                        title={section.title}
-                        onClick={() => toggleSection(section)}
-                      >
-                        <ChevronDownIcon size={14} />
-                        <span className="wb-dashboard-section-title">{section.title}</span>
-                      </button>
-                      <span className="wb-dashboard-section-source" title={source}>{source}</span>
-                    </div>
-                    {editingLayout ? <div className="wb-dashboard-section-actions">
-                      {!collapsed ? <Button size="sm" variant="secondary" disabled={panels.length >= 60}
-                        iconLabel={t('dashboards.addDataPanel')} icon={<PlusIcon size={16} />}
-                        onClick={() => navigate(exploreHref(undefined, section))} /> : null}
-                      <Menu label={t('dashboards.more')} trigger={<Button size="sm" variant="ghost" iconLabel={t('dashboards.more')} icon={<MoreIcon size={16} />} />}
-                        items={[
-                          { label: t('dashboards.renameSection'), onSelect: () => openSection(section) },
-                          { label: t('dashboards.deleteSection'), tone: 'danger', onSelect: () => setSectionDeleting(section) },
-                        ]} />
-                    </div> : null}
-                  </header>
-                  <div id={contentId} hidden={collapsed}>
-                    {!collapsed ? <>
-                      <GroupFilters section={section} home={space.homeKey} editing={editingLayout}
-                        values={values} onValue={putValue} onChange={(next) => changeGroupFilters(section, next)} />
-                      {block.panels.length ? <DashboardGrid
-                        panels={block.panels}
-                        grid={visibleBoard.grid}
-                        editable={editingLayout}
-                        yOffset={Math.min(...block.panels.map((panel) => panel.y))}
-                        sections={boardSections}
-                        onPlace={place}
-                        onOpen={openPanel}
-                        onRemove={drop}
-                        onDuplicate={copyPanel}
-                        onCopy={copyPanelToAnotherBoard}
-                        onMoveToSection={moveToSection}
-                        canMoveToSection={canMove}
-                        renderPanel={renderBoardPanel}
-                      /> : <p className="wb-dashboard-section-empty">{t('dashboards.emptySection')}</p>}
-                    </> : null}
-                  </div>
+                  <GroupFilters section={section} home={space.homeKey} editing={editingLayout} collapsed={collapsed}
+                    values={values} onValue={putValue} onChange={(next) => changeGroupFilters(section, next)}>
+                    {({ addFilter, filterBar }) => <>
+                      <header className="wb-dashboard-section-head">
+                        <button
+                          type="button"
+                          className="wb-dashboard-section-toggle"
+                          aria-expanded={!collapsed}
+                          aria-controls={contentId}
+                          title={section.title}
+                          onClick={() => toggleSection(section)}
+                        >
+                          <ChevronDownIcon size={14} />
+                          <span className="wb-dashboard-section-title">{section.title}</span>
+                        </button>
+                        {editingLayout ? <div className="wb-dashboard-section-actions">
+                          {addFilter}
+                          {!collapsed ? <Button size="sm" variant="secondary" disabled={panels.length >= 60}
+                            iconLabel={t('dashboards.addDataPanel')} icon={<PlusIcon size={16} />}
+                            onClick={() => navigate(exploreHref(undefined, section))} /> : null}
+                          <Menu label={t('dashboards.more')} trigger={<Button size="sm" variant="ghost" iconLabel={t('dashboards.more')} icon={<MoreIcon size={16} />} />}
+                            items={[
+                              { label: t('dashboards.sectionSettings'), onSelect: () => openSection(section) },
+                              { label: t('dashboards.deleteSection'), tone: 'danger', onSelect: () => setSectionDeleting(section) },
+                            ]} />
+                        </div> : null}
+                      </header>
+                      <div id={contentId} hidden={collapsed}>
+                        {!collapsed ? <>
+                          {filterBar}
+                          {block.panels.length ? <DashboardGrid
+                            panels={block.panels}
+                            grid={visibleBoard.grid}
+                            editable={editingLayout}
+                            yOffset={Math.min(...block.panels.map((panel) => panel.y))}
+                            sections={boardSections}
+                            onPlace={place}
+                            onOpen={openPanel}
+                            onRemove={drop}
+                            onDuplicate={copyPanel}
+                            onCopy={copyPanelToAnotherBoard}
+                            onMoveToSection={moveToSection}
+                            canMoveToSection={canMove}
+                            renderPanel={renderBoardPanel}
+                          /> : <p className="wb-dashboard-section-empty">{t('dashboards.emptySection')}</p>}
+                        </> : null}
+                      </div>
+                    </>}
+                  </GroupFilters>
                 </section>
               )
             })}
@@ -1008,7 +1022,7 @@ export function DashboardPage() {
       <Modal
         open={sectionEditing !== null}
         onClose={() => setSectionEditing(null)}
-        title={t(sectionEditing === 'new' ? 'dashboards.newSection' : 'dashboards.renameSection')}
+        title={t(sectionEditing === 'new' ? 'dashboards.newSection' : 'dashboards.sectionSettings')}
         size="sm"
         footer={
           <>
@@ -1029,7 +1043,12 @@ export function DashboardPage() {
               placeholder={t('dashboards.dataset')} options={(datasetsQuery.data ?? []).map((one) => ({
                 value: one.slug, label: one.name, keywords: one.slug,
               }))} />}
-          </Field> : null}
+          </Field> : boundDataset ? <dl className="field wb-dashboard-group-dataset">
+            <dt className="field-label">{t('dashboards.dataset')}</dt>
+            <dd aria-live="polite" aria-busy={groupDatasetQuery.isPending || undefined}>
+              {groupDatasetQuery.data?.dataset.name || (groupDatasetQuery.isPending ? <Spinner /> : t('datasets.detailLoadError'))}
+            </dd>
+          </dl> : null}
         </form>
       </Modal>
       {textEditing !== null ? <ConfigurationDrawer title={t('dashboards.textPanel')} onClose={() => setTextEditing(null)}

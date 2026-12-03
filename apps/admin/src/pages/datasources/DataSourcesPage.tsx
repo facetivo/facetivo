@@ -23,11 +23,6 @@ import '../../components/resource-list.css'
 
 const PAGE_SIZE = 20
 
-function sourceLocation(source: DataSource, t: ReturnType<typeof useI18n>['t']) {
-  const { host, port, database } = source
-  return database ? t('datasources.location', { host, port, database }) : t('datasources.locationAll', { host, port })
-}
-
 export function DataSourcesPage() {
   const navigate = useNavigate()
   const { t, errorText } = useI18n()
@@ -163,7 +158,6 @@ export function DataSourcesPage() {
                 >
                   <span className="admin-resource-identity">
                     <span className="access-row-name admin-resource-name" title={source.name}>{source.name}</span>
-                    {source.slug !== source.name ? <code className="admin-resource-slug" title={source.slug}>{source.slug}</code> : null}
                   </span>
                   <span className="admin-resource-states">
                     {!source.enabled ? <span className="access-chip">{t('datasources.disabled')}</span> : null}
@@ -172,8 +166,6 @@ export function DataSourcesPage() {
                   <span className="access-row-meta admin-resource-kind">
                     {t(`dialect.${source.engine}` as MessageKey)}
                   </span>
-                  <span className="access-row-meta admin-resource-endpoint" title={sourceLocation(source, t)}>{sourceLocation(source, t)}</span>
-                  <span className="access-row-meta admin-resource-username" title={source.username}>{source.username}</span>
                 </button>
                 {can('data:datasources:query') ? (
                   <IconButton

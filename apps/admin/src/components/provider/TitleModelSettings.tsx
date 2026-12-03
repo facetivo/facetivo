@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Card, Combobox, Field, InfoTip, Select } from '@console/components/ui'
+import { Button, Combobox, Field, Modal, Select } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { ApiError, adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
@@ -17,7 +17,7 @@ async function listTitleProviders() {
   return [...providers.values()]
 }
 
-export function TitleModelSettings() {
+export function TitleModelSettings({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t, errorText, fieldText } = useI18n()
   const { can } = useAuth()
   const client = useQueryClient()
@@ -26,8 +26,8 @@ export function TitleModelSettings() {
   const [refreshError, setRefreshError] = useState('')
   const [reviewedVersion, setReviewedVersion] = useState<number>()
 
-  const title = useQuery({ queryKey: ['title-model'], queryFn: api.titleModel })
-  const providers = useQuery({ queryKey: ['providers', 'all'], queryFn: listTitleProviders, staleTime: 60_000 })
+  const title = useQuery({ queryKey: ['title-model'], queryFn: api.titleModel, enabled: open })
+  const providers = useQuery({ queryKey: ['providers', 'all'], queryFn: listTitleProviders, staleTime: 60_000, enabled: open })
   const save = useMutation({
     mutationFn: api.saveTitleModel,
     onSuccess: (result) => {
@@ -77,14 +77,13 @@ export function TitleModelSettings() {
     save.reset()
   }
 
-  return <Card className="panel">
+  return <Modal open={open} onClose={onClose} busy={save.isPending} title={t('admin.titleModel.title')}
+    help={t('admin.titleModel.description')} footer={<>
+      <span className="muted" role="status">{savedMessage ? t('admin.titleModel.saved') : ''}</span>
+      <Button variant="primary" size="sm" loading={save.isPending} disabled={blocked || conflict || !valid || !changed}
+        onClick={() => { if (draft) save.mutate(draft) }}>{t('admin.titleModel.save')}</Button>
+    </>}>
     <div className="form-stack">
-      <div className="panel-header">
-        <div className="heading-with-info">
-          <h2 className="panel-title">{t('admin.titleModel.title')}</h2>
-          <InfoTip label={t('admin.titleModel.title')}>{t('admin.titleModel.description')}</InfoTip>
-        </div>
-      </div>
       {pending && !loadError ? <p className="muted" role="status">{t('admin.titleModel.loading')}</p> : null}
       {loadError ? <div className="form-stack">
         <p className="field-error" role="alert">{errorText(loadError)}</p>
@@ -102,7 +101,7 @@ export function TitleModelSettings() {
             {(providers.data ?? []).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </Select>
         </Field>
-        <Field label={t('admin.titleModel.selectModel')} htmlFor="title-model" error={fields.modelId}>
+        {providerId ? <Field label={t('admin.titleModel.selectModel')} htmlFor="title-model" error={fields.modelId}>
           <Combobox id="title-model" value={modelId} placeholder={t('admin.titleModel.chooseModel')}
             disabled={blocked || !provider || !models.length}
             onChange={(next) => update({ modelId: next })}
@@ -110,7 +109,7 @@ export function TitleModelSettings() {
               ...(modelId && !models.some((model) => model.id === modelId) ? [{ value: modelId, label: modelId, disabled: true }] : []),
               ...models.map((model) => ({ value: model.id, label: model.displayName || model.id, keywords: model.id })),
             ]} />
-        </Field>
+        </Field> : null}
       </div> : null}
       {missing && !pending && !loadError ? <p className="field-error" role="alert">{t('admin.titleModel.unavailable')}</p> : null}
       {saved && reviewedVersion === saved.version && !conflict ? <p className="field-hint" role="status">
@@ -123,11 +122,6 @@ export function TitleModelSettings() {
       </div> : save.isError ? <p className="field-error" role="alert">
         {save.error instanceof ApiError ? errorText(save.error) : t('admin.titleModel.saveFailed')}
       </p> : null}
-      <div className="panel-actions">
-        <span className="muted" role="status">{savedMessage ? t('admin.titleModel.saved') : ''}</span>
-        <Button variant="primary" size="sm" loading={save.isPending} disabled={blocked || conflict || !valid || !changed}
-          onClick={() => { if (draft) save.mutate(draft) }}>{t('admin.titleModel.save')}</Button>
-      </div>
     </div>
-  </Card>
+  </Modal>
 }

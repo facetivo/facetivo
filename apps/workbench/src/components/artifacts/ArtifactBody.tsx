@@ -5,8 +5,8 @@ import { useI18n } from '@console/i18n'
 import { Spinner } from '@console/components/ui'
 import DocumentEditor from '../documents/DocumentEditor'
 
-export default function ArtifactBody({ documentId, scope, homeKey, readOnly }: {
-  documentId: string; scope: string; homeKey: string; readOnly?: boolean
+export default function ArtifactBody({ documentId, scope, homeKey, readOnly, showOpenDocument }: {
+  documentId: string; scope: string; homeKey: string; readOnly?: boolean; showOpenDocument?: boolean
 }) {
   const { t, errorText } = useI18n()
   const client = useQueryClient()
@@ -23,5 +23,6 @@ export default function ArtifactBody({ documentId, scope, homeKey, readOnly }: {
     <button type="button" onClick={() => void page.refetch()}>{t('workbench.loadRetry')}</button></div>
   if ((page.data.document.groupId ?? '') !== homeKey) return <p role="alert">{t('workbench.artifactNotFound')}</p>
   if (ready?.scope !== scope || ready.data !== page.data) return <Spinner />
-  return <DocumentEditor key={`${scope}:${documentId}`} id={documentId} variant="panel" readOnly={readOnly} onSaved={() => void page.refetch()} />
+  return <DocumentEditor key={`${scope}:${documentId}`} id={documentId} variant="panel" readOnly={readOnly}
+    showOpenDocument={showOpenDocument} onSaved={() => void page.refetch()} />
 }

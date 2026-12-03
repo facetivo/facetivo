@@ -5,7 +5,7 @@
 // nothing in this column carries a sentence explaining it.
 
 import { useState, type ReactNode } from 'react'
-import { Button, Drawer, Field, InfoTip, Input, Select, Toggle } from '@console/components/ui'
+import { Button, Drawer, Field, Input, Select, Toggle } from '@console/components/ui'
 import { ChevronRightIcon, CloseIcon, PlusIcon } from '@console/components/icons'
 import type { MessageKey } from '@console/i18n'
 import type { Locale } from '@console/i18n/locales'
@@ -211,7 +211,6 @@ export const CURRENCIES = ['CNY', 'USD', 'EUR', 'JPY', 'HKD', 'SGD', 'GBP']
 
 /** A column's name and format, folded to one line until it is opened. */
 function FieldRow({
-  name,
   shown,
   defaultName,
   label,
@@ -221,7 +220,6 @@ function FieldRow({
   onFormat,
   t,
 }: {
-  name: string
   shown: string
   defaultName: (locale: Locale) => string
   label?: Localized
@@ -243,14 +241,14 @@ function FieldRow({
   const changed = Boolean(label) || Boolean(format && Object.keys(format).length > 0)
   return (
     <div className="wb-field-row">
-      <button type="button" className="wb-field-row-head" title={shown === name ? shown : `${shown} · ${name}`}
+      <button type="button" className="wb-field-row-head" title={shown}
         aria-haspopup="dialog" onClick={() => setOpen(true)}>
         <span className="wb-field-row-name">{shown}</span>
         {changed ? <span className="wb-field-row-dot" aria-hidden="true" /> : null}
         <ChevronRightIcon size={14} />
       </button>
       {open ? (
-        <Drawer open className="wb-panel-field-drawer" title={shown} description={shown !== name ? name : undefined}
+        <Drawer open className="wb-panel-field-drawer" title={shown}
           onClose={() => setOpen(false)}
           footer={changed ? <Button size="sm" variant="ghost" onClick={() => { onLabel(undefined); onFormat(undefined) }}>
             {t('dashboards.fieldReset')}
@@ -430,7 +428,6 @@ export function FieldsSection({
         {keys.map((key) => (
           <FieldRow
             key={key}
-            name={key}
             shown={shown(key)}
             defaultName={(locale) => defaultName(key, locale)}
             label={labels?.[key]}
@@ -486,7 +483,6 @@ export function CompareSection({
 }) {
   const timeField = compare?.timeField ?? ''
   const kinds = compare?.kinds ?? []
-  const disabled = times.length === 0 || metrics.length === 0
   const write = (next: Partial<PanelCompare>) => {
     const merged: PanelCompare = {
       timeField: next.timeField ?? timeField ?? times[0]?.value ?? '',
@@ -518,8 +514,8 @@ export function CompareSection({
     })
   }
   return (
-    <Group title={t('dashboards.compare')} action={disabled ? <InfoTip label={t('dashboards.compare')}>{t('dashboards.compareUnavailable')}</InfoTip> : null}>
-      {disabled ? null : <div className="wb-set-stack">
+    <Group title={t('dashboards.compare')}>
+      <div className="wb-set-stack">
         <Row name={t('dashboards.compareTime')}>
           <Select
             value={timeField}
@@ -572,7 +568,7 @@ export function CompareSection({
               </Row>
             ))
           : null}
-      </div>}
+      </div>
     </Group>
   )
 }
@@ -816,6 +812,7 @@ export function StyleSection({
   numericKeys,
   shown,
   twoAxes,
+  percentStack,
   onChange,
   t,
 }: {
@@ -825,6 +822,7 @@ export function StyleSection({
   numericKeys: string[]
   shown: (key: string) => string
   twoAxes: boolean
+  percentStack: boolean
   onChange: (next: PanelDisplay) => void
   t: T
 }) {
@@ -1031,7 +1029,9 @@ export function StyleSection({
         </Group>
       ) : null}
 
-      {slots.reference ? (
+      {slots.reference && percentStack && references.length > 0 ?
+        <Group title={t('dashboards.reference')}><p className="field-hint">{t('dashboards.referenceHiddenForPercent')}</p></Group> : null}
+      {slots.reference && !percentStack ? (
         <Group
           title={t('dashboards.reference')}
           action={

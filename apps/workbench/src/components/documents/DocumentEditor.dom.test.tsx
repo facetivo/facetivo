@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createMemoryRouter, RouterProvider } from 'react-router-dom'
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { workbenchApi as api } from '@console/lib/api'
 import type { Document, DocumentDraft } from '@console/types'
@@ -208,9 +208,9 @@ it('trust queries do not inherit caches after account switches and old in-flight
 
 it('failed document deletion preserves the confirmation dialog and error for retry', async () => {
   const remove = vi.fn().mockRejectedValue(new Error('delete failed'))
-  render(<DocumentsPanel items={[published]} loading={false} fetching={false} hasMore={false}
-    groups={[]} activeId={null} viewerId="account-a" onLoadMore={() => {}} onSelect={() => {}}
-    onNew={() => {}} onMove={() => {}} onMoveHome={async () => {}} onDelete={remove} />)
+  render(<MemoryRouter><DocumentsPanel items={[published]} loading={false} fetching={false} hasMore={false}
+    groups={[]} activeId={null} viewerId="account-a" onLoadMore={() => {}} hrefFor={(id) => '/doc/' + id}
+    onNew={() => {}} onMove={() => {}} onMoveHome={async () => {}} onDelete={remove} /></MemoryRouter>)
   fireEvent.click(screen.getByRole('button', { name: 'docs.rowMenu' }))
   fireEvent.click(screen.getByText('docs.delete'))
   fireEvent.click(screen.getByRole('button', { name: 'docs.deleteConfirm' }))
@@ -224,9 +224,9 @@ it('failed document deletion preserves the confirmation dialog and error for ret
 
 it('failed document moves preserve the target and dialog without claiming success', async () => {
   const move = vi.fn().mockRejectedValue(new Error('move failed'))
-  render(<DocumentsPanel items={[published]} loading={false} fetching={false} hasMore={false}
-    groups={[{ id: 'group', name: 'Destination' }]} activeId={null} viewerId="account-a" onLoadMore={() => {}} onSelect={() => {}}
-    onNew={() => {}} onMove={() => {}} onMoveHome={move} onDelete={async () => {}} />)
+  render(<MemoryRouter><DocumentsPanel items={[published]} loading={false} fetching={false} hasMore={false}
+    groups={[{ id: 'group', name: 'Destination' }]} activeId={null} viewerId="account-a" onLoadMore={() => {}} hrefFor={(id) => '/doc/' + id}
+    onNew={() => {}} onMove={() => {}} onMoveHome={move} onDelete={async () => {}} /></MemoryRouter>)
   fireEvent.click(screen.getByRole('button', { name: 'docs.rowMenu' }))
   fireEvent.click(screen.getByText('docs.move'))
   fireEvent.click(screen.getByRole('button', { name: 'docs.moveConfirm' }))
@@ -271,34 +271,33 @@ it('filters only loaded branches, retains ancestors and matching descendants, an
     { ...published, id: 'leaf', parentId: 'child', title: 'Examples', slug: 'examples' },
     { ...published, id: 'other', title: 'Unrelated', slug: 'unrelated' },
   ]
-  const select = vi.fn()
+  const hrefFor = (id: string) => '/doc/' + id
   const load = vi.fn()
-  render(<DocumentsPanel items={nodes} loading={false} fetching={false} hasMore
-    groups={[]} activeId="child" viewerId="account-a" onLoadMore={load} onSelect={select}
-    onNew={() => {}} onMove={() => {}} onMoveHome={async () => {}} onDelete={async () => {}} />)
+  render(<MemoryRouter><DocumentsPanel items={nodes} loading={false} fetching={false} hasMore
+    groups={[]} activeId="child" viewerId="account-a" onLoadMore={load} hrefFor={hrefFor}
+    onNew={() => {}} onMove={() => {}} onMoveHome={async () => {}} onDelete={async () => {}} /></MemoryRouter>)
   fireEvent.click(screen.getAllByRole('button', { name: 'docs.collapse' })[0])
-  expect(screen.queryByRole('button', { name: 'Details' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'Details' })).not.toBeInTheDocument()
   const search = screen.getByRole('textbox', { name: 'docs.searchLoaded' })
   fireEvent.change(search, { target: { value: 'needle' } })
-  expect(screen.getByRole('button', { name: 'Guide' })).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Details' })).toHaveAttribute('aria-current', 'page')
-  expect(screen.getByRole('button', { name: 'Examples' })).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Unrelated' })).not.toBeInTheDocument()
-  expect(select).not.toHaveBeenCalled()
+  expect(screen.getByRole('link', { name: 'Guide' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Details' })).toHaveAttribute('aria-current', 'page')
+  expect(screen.getByRole('link', { name: 'Examples' })).toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'Unrelated' })).not.toBeInTheDocument()
   fireEvent.change(search, { target: { value: 'not-loaded' } })
   expect(screen.getByText('common.nothingMatches')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'common.clear' }))
   expect(search).toHaveValue('')
-  expect(screen.queryByRole('button', { name: 'Details' })).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Unrelated' })).toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'Details' })).not.toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Unrelated' })).toBeInTheDocument()
 })
 
 it('searching or clearing the loaded tree never replaces an active dirty body or draft title', async () => {
   const save = vi.spyOn(api, 'saveDraft').mockImplementation(async (_id, sent) => ({ draft: { ...draftOf(sent.body), title: sent.title } }))
   const update = vi.spyOn(api, 'updateDocument').mockResolvedValue({ document: { ...published, title: 'Draft title', body: 'Draft body', version: 2 } })
-  const select = vi.fn()
+  const hrefFor = (id: string) => '/doc/' + id
   const { editor } = await openEditor(<DocumentsPanel items={[published]} loading={false} fetching={false} hasMore={false}
-    groups={[]} activeId="doc" viewerId="account-a" onLoadMore={() => {}} onSelect={select}
+    groups={[]} activeId="doc" viewerId="account-a" onLoadMore={() => {}} hrefFor={hrefFor}
     onNew={() => {}} onMove={() => {}} onMoveHome={async () => {}} onDelete={async () => {}} />)
   fireEvent.change(editor, { target: { value: 'Draft body' } })
   const title = screen.getByRole('textbox', { name: 'docs.titleLabel' })
@@ -312,7 +311,6 @@ it('searching or clearing the loaded tree never replaces an active dirty body or
   expect(title).toHaveValue('Draft title')
   expect(screen.getByText('docs.unsaved')).toBeInTheDocument()
   expect(save).not.toHaveBeenCalled()
-  expect(select).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'docs.publish' }))
   await waitFor(() => expect(update).toHaveBeenCalledWith('doc', { title: 'Draft title', body: 'Draft body', expectedVersion: 1 }))
 })

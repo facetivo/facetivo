@@ -19,10 +19,7 @@
   white-space: nowrap;
 }
 
-.admin-resource-name,
-.admin-resource-slug,
-.admin-resource-endpoint,
-.admin-resource-username {
+.admin-resource-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -40,12 +37,6 @@
   gap: 0.5rem;
 }
 
-.admin-resource-slug {
-  max-width: 38%;
-  color: var(--cui-color-text-muted);
-  font-size: 0.75rem;
-}
-
 .admin-resource-states {
   display: flex;
   flex: none;
@@ -60,28 +51,12 @@
   flex: none;
 }
 
-.admin-resource-endpoint {
-  flex: 0 1 27%;
-}
-
 .admin-resource-description {
   flex: 0 1 40%;
 }
 
-.admin-resource-username {
-  flex: 0 1 12%;
-}
-
-@container (max-width: 56rem) {
-  .admin-resource-row .admin-resource-username {
-    display: none;
-  }
-}
-
 @container (max-width: 40rem) {
-  .admin-resource-row .admin-resource-slug,
-  .admin-resource-row .admin-resource-description,
-  .admin-resource-row .admin-resource-endpoint {
+  .admin-resource-row .admin-resource-description {
     display: none;
   }
 }

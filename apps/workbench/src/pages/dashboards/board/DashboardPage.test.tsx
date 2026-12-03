@@ -196,7 +196,7 @@ it('shows names and timestamps from the current space and opens the selected das
   expect(row.querySelector('time')?.getAttribute('dateTime')).toBe(board.updatedAt)
   expect(mocks.dashboard).not.toHaveBeenCalled()
   expect(mocks.list).toHaveBeenCalledWith({ group: '', page: 1, pageSize: 20 })
-  await user.click(within(row).getByRole('button'))
+  await user.click(within(row).getByRole('link', { name: /^Original/ }))
   await waitFor(() => expect(router.state.location.pathname).toBe('/s/me/dashboard/test'))
   expect(await screen.findByRole('heading', { name: board.name })).toBeTruthy()
 })
@@ -222,17 +222,17 @@ it('keeps matching dashboards in their folder path through search and detail loa
   const search = screen.getByRole('textbox', { name: 'dashboards.searchPlaceholder' })
   await user.type(search, 'Original')
   const regions = await screen.findByRole('list', { name: 'Regions' })
-  const result = within(regions).getByRole('button', { name: /^Original/ })
+  const result = within(regions).getByRole('link', { name: /^Original/ })
   expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull()
   await user.click(result)
   await waitFor(() => expect(mocks.dashboard).toHaveBeenCalledWith('test'))
   expect(search).toHaveValue('Original')
-  expect(within(regions).getByRole('button', { name: /^Original/ })).toHaveAttribute('aria-current', 'page')
+  expect(within(regions).getByRole('link', { name: /^Original/ })).toHaveAttribute('aria-current', 'page')
   await act(async () => finishLoading({ dashboard: board }))
   expect(await screen.findByRole('heading', { name: 'Original' })).toBeVisible()
   await user.clear(search)
   expect(await screen.findByRole('button', { name: 'Archive' })).toBeVisible()
-  expect(within(screen.getByRole('list', { name: 'Regions' })).getByRole('button', { name: /^Original/ })).toHaveAttribute('aria-current', 'page')
+  expect(within(screen.getByRole('list', { name: 'Regions' })).getByRole('link', { name: /^Original/ })).toHaveAttribute('aria-current', 'page')
 })
 
 it('resolves enum values from the group dataset and applies them only to that group', async () => {
@@ -298,6 +298,59 @@ it('shows empty sections and keeps reading-mode collapse out of the saved layout
   expect(mocks.update).toHaveBeenCalledWith(board.id, expect.objectContaining({
     body: expect.objectContaining({ sections: [{ ...section, collapsed: true }] }),
   }))
+})
+
+it('shows a group’s dataset only in settings and keeps it bound when renaming the group', async () => {
+  const section = { id: 'quarterly', title: 'Quarterly planning', dataset: 'orders', y: 0 }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, sections: [section] } } })
+  mocks.shape.mockResolvedValue({ dataset: { slug: 'orders', name: 'Warehouse order facts', columns: [] } })
+  const user = userEvent.setup()
+  mount()
+
+  const title = await screen.findByRole('button', { name: section.title })
+  const group = within(title.closest('section')!)
+  expect(screen.queryByText('Warehouse order facts')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'common.edit' }))
+  expect(group.queryByText('Warehouse order facts')).toBeNull()
+  expect(mocks.datasets).not.toHaveBeenCalled()
+
+  await user.click(group.getByRole('button', { name: 'dashboards.more' }))
+  await user.click(await screen.findByRole('menuitem', { name: 'dashboards.sectionSettings' }))
+  const settings = within(screen.getByRole('dialog', { name: 'dashboards.sectionSettings' }))
+  expect(await settings.findByText('Warehouse order facts')).toBeVisible()
+  expect(settings.queryByRole('combobox')).toBeNull()
+  const name = settings.getByRole('textbox', { name: 'dashboards.sectionName' })
+  await user.clear(name)
+  await user.type(name, 'Quarterly performance')
+  await user.click(settings.getByRole('button', { name: 'common.save' }))
+  expect(group.getByRole('button', { name: 'Quarterly performance' })).toBeVisible()
+  expect(screen.queryByText('Warehouse order facts')).toBeNull()
+  expect(dashboardDrafts.get('', board.id)?.body.sections).toEqual([{ ...section, title: 'Quarterly performance' }])
+})
+
+it('adds a group filter from the header without reserving space for an empty filter row', async () => {
+  const section = { id: 'quarterly', title: 'Quarterly planning', dataset: 'orders', y: 0 }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, sections: [section] } } })
+  mocks.shape.mockResolvedValue({ dataset: { slug: 'orders', columns: [{ name: 'region', type: 'text', filter: true, show: true }] } })
+  const user = userEvent.setup()
+  mount()
+
+  const heading = await screen.findByRole('button', { name: section.title })
+  const header = within(heading.closest('header')!)
+  expect(header.queryByRole('button', { name: 'dashboards.addFilter' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'common.edit' }))
+  expect(mocks.shape).not.toHaveBeenCalled()
+  expect(screen.queryByRole('group', { name: 'dashboards.groupFilters' })).toBeNull()
+
+  await user.click(header.getByRole('button', { name: 'dashboards.addFilter' }))
+  const drawer = within(screen.getByRole('dialog', { name: 'dashboards.addFilter' }))
+  expect(await drawer.findByRole('combobox', { name: 'dashboards.filterColumn' })).toHaveValue('region')
+  await user.click(drawer.getByRole('button', { name: 'dashboards.apply' }))
+  const filters = screen.getByRole('group', { name: 'dashboards.groupFilters' })
+  expect(within(filters).getByRole('button', { name: 'region · dashboards.filterAll' })).toBeVisible()
+  expect(within(filters).queryByRole('button', { name: 'dashboards.addFilter' })).toBeNull()
+  expect(dashboardDrafts.get('', board.id)?.body.sections?.[0].filters)
+    .toMatchObject([{ id: expect.stringMatching(/^[a-z0-9]{4,16}$/), slot: { field: 'region' } }])
 })
 
 function ChromeProbe({ report, refresh }: { report: (chrome: ChartChrome | null) => void; refresh: () => void }) {

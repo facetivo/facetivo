@@ -37,7 +37,7 @@
 .sql-workbench-target { grid-area: target; min-width: 0; }
 .sql-workbench-target > a, .sql-workbench-source { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sql-workbench-target .field { flex: 1; flex-direction: row; align-items: center; gap: 6px; }
-.sql-workbench-target .select-wrap { flex: 0 1 10rem; }
+.sql-workbench-target .select-wrap { flex: 0 1 12rem; min-width: 0; }
 .sql-workbench-target .select { text-overflow: ellipsis; }
 .sql-workbench h2 { margin: 0; font-size: .875rem; }
 .sql-workbench-body { display: flex; min-width: 0; flex: 1; gap: 12px; align-items: stretch; }
@@ -124,6 +124,21 @@
 .sql-workbench-empty, .sql-workbench-command { color: var(--cui-color-text-muted); padding: 8px 0; }
 .sql-workbench-error { padding: 6px 0; color: var(--cui-color-text-danger); white-space: pre-wrap; overflow-wrap: anywhere; }
 .sql-workbench-error p { margin: 0 0 4px; }
+.sql-workbench-scope-notice {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.75rem;
+  margin: 0 0 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--cui-radii-sm);
+  background: var(--cui-color-feedback-warning-bg);
+  color: var(--cui-color-feedback-warning-fg);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.sql-workbench-scope-notice > span { min-width: 0; }
 .sql-workbench-grid { min-width: 0; max-height: 42vh; overflow: auto; }
 .sql-workbench-grid table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: .82rem; }
 .sql-workbench-grid th, .sql-workbench-grid td {
@@ -167,7 +182,6 @@
 
 @media (max-width: 450px) {
   .sql-workbench-toolbar { gap: 6px; }
-  .sql-workbench-limit span { display: none; }
   .sql-workbench-limit select { min-width: 66px; }
 }
 

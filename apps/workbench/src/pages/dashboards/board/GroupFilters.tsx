@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Field, Input, Menu, Modal, Select, Spinner } from '@console/components/ui'
 import { LocalizedTextField, trimLocalizedValue } from '@console/components/LocalizedContent'
-import { MoreIcon, PlusIcon } from '@console/components/icons'
+import { FunnelIcon, MoreIcon } from '@console/components/icons'
 import { fieldDisplayName } from '@console/components/dataset/fields/fieldMetadata'
 import { useI18n, type MessageKey } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
@@ -36,33 +36,39 @@ function kindsOf(column: Column): DashboardFilter['kind'][] {
   return []
 }
 
-export function GroupFilters({ section, home, editing, values, onValue, onChange }: {
+export function GroupFilters({ section, home, editing, collapsed, values, onValue, onChange, children }: {
   section: DashboardSection
   home: string
   editing: boolean
+  collapsed: boolean
   values: FilterValues
   onValue: (id: string, value: string[]) => void
   onChange: (filters: DashboardFilter[]) => void
+  children: (slots: { addFilter: ReactNode; filterBar: ReactNode }) => ReactNode
 }) {
-  const { t, locale } = useI18n()
+  const { t, locale, errorText } = useI18n()
   const filters = section.filters ?? []
   const [selected, setSelected] = useState<DashboardFilter | null>(null)
-  const [defined, setDefined] = useState<DashboardFilter | null>(null)
-  const [original, setOriginal] = useState<DashboardFilter | null>(null)
-  const editDefinition = (filter: DashboardFilter) => {
-    setOriginal(filter)
-    setDefined(filter)
-  }
-  const definitionDirty = defined !== null && JSON.stringify(defined) !== JSON.stringify(original)
+  const [editor, setEditor] = useState<{ id: string; original?: DashboardFilter; draft?: DashboardFilter } | null>(null)
+  const changeDefinition = (draft: DashboardFilter) => setEditor((current) => current && { ...current, draft })
+  const adding = editor !== null && !editor.original
   const [input, setInput] = useState<string[]>([])
   const shapeQuery = useQuery({
     queryKey: ['dataset-shape', home, section.dataset],
     queryFn: () => api.datasetShape(section.dataset, { group: home }),
-    enabled: editing || filters.length !== 0,
+    enabled: !collapsed && (adding || filters.length !== 0),
     staleTime: 60_000,
   })
   const shape = shapeQuery.data?.dataset
   const columns = (shape?.columns ?? []).filter((column) => column.filter && kindsOf(column).length > 0)
+  const firstColumn = columns.find((column) => !filters.some((filter) => filter.slot.field === column.name)) ?? columns[0]
+  const firstKind = firstColumn && kindsOf(firstColumn)[0]
+  const starter: DashboardFilter | null = adding && firstKind ? {
+    id: editor.id, slot: { field: firstColumn.name }, kind: firstKind, op: OPERATORS[firstKind][0],
+  } : null
+  const baseline = editor?.original ?? starter
+  const defined = editor?.draft ?? baseline
+  const definitionDirty = defined !== baseline && JSON.stringify(defined) !== JSON.stringify(baseline)
   const enumQuery = useQuery({
     queryKey: ['dataset-values', home, section.dataset, selected?.slot.field],
     queryFn: () => api.listColumnValues(section.dataset, selected!.slot.field, home),
@@ -74,12 +80,6 @@ export function GroupFilters({ section, home, editing, values, onValue, onChange
     const column = columns.find((one) => one.name === filter.slot.field)
     return outputLabel(filter.name, column?.labels, locale, shape?.defaultLocale, shape?.defaultLocale) ?? filter.slot.field
   }
-  const begin = () => {
-    const column = columns.find((one) => !filters.some((filter) => filter.slot.field === one.name)) ?? columns[0]
-    if (!column) return
-    const kind = kindsOf(column)[0]
-    editDefinition({ id: Math.random().toString(36).slice(2, 10), slot: { field: column.name }, kind, op: OPERATORS[kind][0] })
-  }
   const apply = (next: string[]) => {
     if (!selected) return
     onValue(selected.id, next)
@@ -89,8 +89,10 @@ export function GroupFilters({ section, home, editing, values, onValue, onChange
   const date = selected?.kind === 'date'
   const invertedRange = date && Boolean(input[0] && input[1] && input[0] > input[1])
 
-  if (!editing && filters.length === 0) return null
-  return <div className="wb-group-filters" aria-label={t('dashboards.groupFilters')}>
+  const addFilter = editing && !collapsed && filters.length < 12 ? <Button type="button" size="sm" variant="ghost"
+    iconLabel={t('dashboards.addFilter')} icon={<FunnelIcon size={16} />} aria-haspopup="dialog"
+    onClick={() => setEditor({ id: Math.random().toString(36).slice(2, 10) })} /> : null
+  const filterBar = filters.length > 0 ? <div className="wb-group-filters" role="group" aria-label={t('dashboards.groupFilters')}>
     {filters.map((filter) => {
       const held = values[filter.id] ?? []
       const [from, to] = held
@@ -112,7 +114,7 @@ export function GroupFilters({ section, home, editing, values, onValue, onChange
           trigger={<Button size="sm" variant="ghost" iconLabel={t('dashboards.groupFilterSettings', { name: nameOf(filter) })}
             icon={<MoreIcon size={15} />} />}
           items={[
-            { label: t('dashboards.groupEditFilter'), onSelect: () => editDefinition(filter) },
+            { label: t('dashboards.groupEditFilter'), onSelect: () => setEditor({ id: filter.id, original: filter }) },
             ...(selection && JSON.stringify(currentDefault) !== JSON.stringify(filter.default)
               ? [{ label: t('dashboards.defaultCurrent'), onSelect: () => setDefault(currentDefault) }] : []),
             ...(filter.default != null ? [{ label: t('dashboards.defaultNone'), onSelect: () => setDefault() }] : []),
@@ -120,12 +122,9 @@ export function GroupFilters({ section, home, editing, values, onValue, onChange
           ]} /> : null}
       </div>
     })}
-    {editing ? <>
-      {shapeQuery.isPending ? <Spinner /> : shapeQuery.isError
-        ? <><span className="field-error" role="alert">{shapeQuery.error.message}</span><Button size="sm" onClick={() => void shapeQuery.refetch()}>{t('common.retry')}</Button></>
-        : columns.length === 0 ? <span className="field-hint">{t('dashboards.groupNoFilterFields')}</span>
-          : <Button className="wb-group-filter-edit" size="sm" variant="ghost" disabled={filters.length >= 12} onClick={begin}><PlusIcon size={13} />{t('dashboards.addFilter')}</Button>}
-    </> : null}
+  </div> : null
+  return <>
+    {children({ addFilter, filterBar })}
     {selected?.kind === 'enum' ? <DashboardFilterValues
       key={selected.id} name={nameOf(selected)} selected={values[selected.id] ?? []}
       values={(enumQuery.data?.rows ?? []).flatMap(([value]) => value == null || value === '' ? [] : [String(value)])}
@@ -150,23 +149,22 @@ export function GroupFilters({ section, home, editing, values, onValue, onChange
         </Field>}
       </form>
     </Modal> : null}
-    {editing && defined ? <ConfigurationDrawer
-      title={t(filters.some((one) => one.id === defined.id) ? 'dashboards.groupEditFilter' : 'dashboards.addFilter')}
-      onClose={() => setDefined(null)} dirty={definitionDirty} canSave={Boolean(definitionColumn)} saveLabel={t('dashboards.apply')}
-      onSave={() => {
+    {editing && editor ? <ConfigurationDrawer
+      title={t(adding ? 'dashboards.addFilter' : 'dashboards.groupEditFilter')}
+      onClose={() => setEditor(null)} dirty={definitionDirty} canSave={Boolean(definitionColumn)} saveLabel={t('dashboards.apply')}
+      onSave={defined ? () => {
         if (!definitionColumn) return
         const updated = { ...defined, name: trimLocalizedValue(defined.name) }
-        onChange(filters.some((one) => one.id === defined.id)
-          ? filters.map((one) => one.id === defined.id ? updated : one)
-          : [...filters, updated])
-        setDefined(null)
-      }}>
+        onChange(adding ? [...filters, updated] : filters.map((one) => one.id === defined.id ? updated : one))
+        setEditor(null)
+      } : undefined}>
+      {defined ? <>
         <Field label={t('dashboards.filterColumn')}>
           <Select data-autofocus value={defined.slot.field} onChange={(event) => {
             const column = columns.find((one) => one.name === event.target.value)
             if (!column) return
             const kind = kindsOf(column)[0]
-            setDefined({ id: defined.id, name: defined.name, slot: { field: column.name }, kind, op: OPERATORS[kind][0] })
+            changeDefinition({ id: defined.id, name: defined.name, slot: { field: column.name }, kind, op: OPERATORS[kind][0] })
           }}>
             {!definitionColumn ? <option value={defined.slot.field}>{defined.slot.field}</option> : null}
             {columns.map((one) => <option key={one.name} value={one.name}>{label(one)}</option>)}
@@ -176,27 +174,31 @@ export function GroupFilters({ section, home, editing, values, onValue, onChange
           hint={t('contentLanguage.chartLabelHint')}
           placeholder={(language) => outputLabel(defined.name, definitionColumn?.labels, language,
             shape?.defaultLocale, shape?.defaultLocale) ?? defined.slot.field}
-          onChange={(name) => setDefined({ ...defined, name })} />
+          onChange={(name) => changeDefinition({ ...defined, name })} />
         {(definitionColumn ? kindsOf(definitionColumn).length : 0) > 1 ? <Field label={t('dashboards.filterKind')}>
           <Select value={defined.kind} onChange={(event) => {
             const kind = event.target.value as DashboardFilter['kind']
-            setDefined({ ...defined, kind, op: OPERATORS[kind][0], default: undefined })
+            changeDefinition({ ...defined, kind, op: OPERATORS[kind][0], default: undefined })
           }}>
             <option value="enum">{t('dashboards.groupSelectValues')}</option>
             <option value="text">{t('dashboards.groupEnterText')}</option>
           </Select>
         </Field> : null}
         {OPERATORS[defined.kind].length > 1 ? <Field label={t('dashboards.filterOp')}>
-          <Select value={defined.op ?? OPERATORS[defined.kind][0]} onChange={(event) => setDefined({ ...defined, op: event.target.value as FilterOp })}>
+          <Select value={defined.op ?? OPERATORS[defined.kind][0]} onChange={(event) => changeDefinition({ ...defined, op: event.target.value as FilterOp })}>
             {OPERATORS[defined.kind].map((op) => <option key={op} value={op}>{t(OP_LABELS[op])}</option>)}
           </Select>
         </Field> : null}
         {defined.kind === 'date' ? <Field label={t('dashboards.filterDefault')}>
-          <Select value={typeof defined.default === 'string' ? defined.default : ''} onChange={(event) => setDefined({ ...defined, default: event.target.value || undefined })}>
+          <Select value={typeof defined.default === 'string' ? defined.default : ''} onChange={(event) => changeDefinition({ ...defined, default: event.target.value || undefined })}>
             <option value="">{t('dashboards.filterAll')}</option>
             {DEFAULT_RULES.map((rule) => <option key={rule} value={rule}>{t(DEFAULT_LABELS[rule])}</option>)}
           </Select>
         </Field> : null}
+      </> : shapeQuery.isPending ? <Spinner /> : shapeQuery.isError ? <div className="dialog-stack">
+        <p className="field-error" role="alert">{errorText(shapeQuery.error)}</p>
+        <Button size="sm" onClick={() => void shapeQuery.refetch()}>{t('common.retry')}</Button>
+      </div> : <p className="field-hint">{t('dashboards.groupNoFilterFields')}</p>}
     </ConfigurationDrawer> : null}
-  </div>
+  </>
 }

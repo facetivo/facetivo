@@ -354,8 +354,8 @@ export default function AgentEditor({
   // offering a save it would refuse.
   const readOnly = Boolean(editingId && agent && agent.access !== 'owner')
   const actualHomeName = !agent ? homeName : agent.groupId
-    ? space?.groups.find((group) => group.id === agent.groupId)?.name || agent.groupId
-    : agent.ownerId === user?.id ? t('spaces.personal') : agent.ownerName || agent.ownerId
+    ? space?.groups.find((group) => group.id === agent.groupId)?.name
+    : agent.ownerId === user?.id ? t('spaces.personal') : agent.ownerName
   const scopeGroup = agent?.groupId ?? (creating ? home : '')
   const canConfigureScope = Boolean(scopeGroup && scopeGroup === space?.homeKey && space.canEdit)
 
@@ -555,13 +555,13 @@ export default function AgentEditor({
   }
 
   const providerName = currentProvider?.name ?? ''
-  const modelName = currentModel?.displayName || currentModel?.id || form.modelId
+  const modelName = currentModel?.displayName || currentModel?.id
   const headerName = localizedText(form.name, contentLocale, locale)
   const defaultNameMissing = !form.name[contentLocale]?.trim()
   const accessMeta = readOnly
     ? agent?.access === 'platform'
       ? t('agents.platformAgent')
-      : t('agents.sharedBy', { name: agent?.ownerName || agent?.ownerId || '' })
+      : agent?.ownerName ? t('agents.sharedBy', { name: agent.ownerName }) : t('agents.sharedTag')
     : ''
   const meta = [...new Set([accessMeta, providerName, modelName].filter(Boolean))].join(' · ')
 
@@ -590,23 +590,23 @@ export default function AgentEditor({
         </span>
         <div className="ag-header-text">
           <h1 className="wb-resource-title" title={headerName}>{headerName.trim() || t('agents.new')}</h1>
-          <p className={`ag-header-meta${errors.name ? ' ag-header-error' : ''}`}>
+          {errors.name || meta ? <p className={`ag-header-meta${errors.name ? ' ag-header-error' : ''}`}>
             {errors.name || meta}
-          </p>
+          </p> : null}
         </div>
         {readOnly ? <span className="ag-readonly">{t('agents.readOnly')}</span> : null}
         {dirty && !readOnly ? <span className="ag-dirty">{t('agents.unsaved')}</span> : null}
         {conflict && !readOnly ? <Button size="sm" variant="secondary" disabled={save.isPending || remove.isPending} onClick={() => setReloadOpen(true)}>{t('docs.reload')}</Button> : null}
         <div className="ag-header-actions">
-          <Button
+          {editingId && agent ? <Button
             variant={readOnly ? 'primary' : 'secondary'}
             size="sm"
-            disabled={!editingId || !agent || dirty || start.isPending || save.isPending || remove.isPending}
-            title={dirty || creating ? t('agents.startChatHint') : undefined}
+            disabled={dirty || start.isPending || save.isPending || remove.isPending}
+            title={dirty ? t('agents.startChatHint') : undefined}
             onClick={() => start.mutate()}
           >
             {t('agents.startChat')}
-          </Button>
+          </Button> : null}
           {!readOnly ? (
             <Button
               variant="primary"
@@ -663,7 +663,7 @@ export default function AgentEditor({
           <section id="ag-identity" className="ag-section">
             <header className="ag-section-head">
               <h2 className="ag-section-title">{t('agents.identity')}</h2>
-              {editingId ? <span className="configuration-inline-meta">{actualHomeName}</span> : null}
+              {editingId && actualHomeName ? <span className="configuration-inline-meta" title={actualHomeName}>{actualHomeName}</span> : null}
             </header>
             <LocalizedContent primary={contentLocale} defaultLocale={contentLocale} readOnly={readOnly}
               errorLocale={errors.name || errors.description ? contentLocale : undefined}
@@ -824,9 +824,9 @@ export default function AgentEditor({
               aria-label={t('agents.instructions')}
               onChange={(event) => patch({ systemPrompt: event.target.value })}
             />
-            <p className="ag-counter">
-              {form.systemPrompt.length} / {MAX_PROMPT}
-            </p>
+            {!readOnly && form.systemPrompt.length >= MAX_PROMPT * 0.9 ? <p className="ag-counter">
+              {form.systemPrompt.length.toLocaleString(locale)} / {MAX_PROMPT.toLocaleString(locale)}
+            </p> : null}
           </section>
 
           <details id="ag-tools" className="ag-section configuration-disclosure">

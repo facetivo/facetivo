@@ -5,8 +5,8 @@ import '../../lib/monaco'
 import { observeEditorTheme, syncEditorTheme, workbenchEditorTheme } from '../../lib/workbenchEditorTheme'
 
 export interface SQLEditorHandle {
-  selection: () => { from: number; to: number }
-  insert: (text: string) => void
+  selection: () => { from: number; to: number; intentional: boolean }
+  insert: (text: string, range: { from: number; to: number }) => void
   reveal: (offset: number) => void
 }
 
@@ -29,46 +29,51 @@ export default function SQLEditor({ value, onChange, onRun, onReady, dark, workb
   const run = useRef(onRun)
   const ready = useRef(onReady)
   const choices = useRef(completions)
-  const subscription = useRef<{ dispose: () => void }>(null)
+  const subscriptions = useRef<{ dispose: () => void }[]>([])
   run.current = onRun
   ready.current = onReady
   choices.current = completions
   useEffect(() => () => {
-    subscription.current?.dispose()
+    subscriptions.current.forEach((one) => one.dispose())
     ready.current(null)
   }, [])
 
   const onMount: OnMount = (instance, monaco) => {
     const model = instance.getModel()
     if (!model) return
+    let focusedValue: string | undefined
     instance.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => run.current())
-    subscription.current = monaco.languages.registerCompletionItemProvider('sql', {
-      triggerCharacters: ['@'],
-      provideCompletionItems: (candidate: editor.ITextModel, position: IPosition) => {
-        if (candidate !== model) return { suggestions: [] }
-        const word = candidate.getWordUntilPosition(position)
-        const symbol = candidate.getLineContent(position.lineNumber)[word.startColumn - 2] === '@'
-        const range = new monaco.Range(position.lineNumber, word.startColumn - Number(symbol), position.lineNumber, word.endColumn)
-        return { suggestions: choices.current.filter((choice) => !symbol || choice.text.startsWith('@')).map((choice) => ({
-          label: choice.label, detail: choice.detail, insertText: choice.text,
-          kind: monaco.languages.CompletionItemKind.Field, range,
-        })) }
-      },
-    })
+    subscriptions.current = [
+      instance.onDidFocusEditorText(() => { focusedValue = model.getValue() }),
+      monaco.languages.registerCompletionItemProvider('sql', {
+        triggerCharacters: ['@'],
+        provideCompletionItems: (candidate: editor.ITextModel, position: IPosition) => {
+          if (candidate !== model) return { suggestions: [] }
+          const word = candidate.getWordUntilPosition(position)
+          const symbol = candidate.getLineContent(position.lineNumber)[word.startColumn - 2] === '@'
+          const range = new monaco.Range(position.lineNumber, word.startColumn - Number(symbol), position.lineNumber, word.endColumn)
+          return { suggestions: choices.current.filter((choice) => !symbol || choice.text.startsWith('@')).map((choice) => ({
+            label: choice.label, detail: choice.detail, insertText: choice.text,
+            kind: monaco.languages.CompletionItemKind.Field, range,
+          })) }
+        },
+      }),
+    ]
     ready.current({
       selection: () => {
         const selection = instance.getSelection()
-        if (!selection) return { from: 0, to: 0 }
-        return { from: model.getOffsetAt(selection.getStartPosition()), to: model.getOffsetAt(selection.getEndPosition()) }
-      },
-      insert: (text) => {
-        const range = instance.getSelection()
-        if (range) {
-          instance.pushUndoStop()
-          instance.executeEdits('sql-catalog', [{ range, text, forceMoveMarkers: true }])
-          instance.pushUndoStop()
-          instance.focus()
+        if (!selection) return { from: 0, to: 0, intentional: false }
+        return {
+          from: model.getOffsetAt(selection.getStartPosition()), to: model.getOffsetAt(selection.getEndPosition()),
+          intentional: focusedValue === model.getValue(),
         }
+      },
+      insert: (text, { from, to }) => {
+        const start = model.getPositionAt(from), end = model.getPositionAt(to)
+        const range = new monaco.Range(start.lineNumber, start.column, end.lineNumber, end.column)
+        instance.pushUndoStop()
+        instance.executeEdits('sql-catalog', [{ range, text, forceMoveMarkers: true }])
+        instance.pushUndoStop()
       },
       reveal: (offset) => {
         const position = model.getPositionAt(offset)

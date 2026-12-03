@@ -21,7 +21,7 @@ interface DirectoryResultsProps {
   error?: string
   onRetry: () => void
   empty?: string
-  columns?: { name: string; detail?: string; meta: string }
+  columns?: { name: string; detail?: string; meta?: string }
   onScroll?: UIEventHandler<HTMLDivElement>
   children: ReactNode
 }
@@ -39,11 +39,12 @@ export function ResourceDirectory({ search, onSearch, placeholder, ...results }:
 
 export function DirectoryResults({ columns, pending, error, onRetry, empty, onScroll, children }: DirectoryResultsProps) {
   const { t } = useI18n()
-  return <div className="wb-pane-scroll resource-directory-list" data-columns={columns && (columns.detail ? 3 : 2)} aria-busy={pending} onScroll={onScroll}>
+  return <div className="wb-pane-scroll resource-directory-list" data-columns={columns && (columns.meta && columns.detail ? 3 : 2)}
+    data-directory-detail-only={columns?.detail && !columns.meta || undefined} aria-busy={pending} onScroll={onScroll}>
     {columns ? <div className="resource-directory-head">
       <span>{columns.name}</span>
       {columns.detail ? <span>{columns.detail}</span> : null}
-      <span>{columns.meta}</span>
+      {columns.meta ? <span>{columns.meta}</span> : null}
     </div> : null}
     {pending ? <div className="wb-blank" role="status"><Spinner /></div> : null}
     {error ? <div role="alert" className="wb-pane-empty">{error} <Button size="sm" onClick={onRetry}>{t('workbench.loadRetry')}</Button></div> : null}

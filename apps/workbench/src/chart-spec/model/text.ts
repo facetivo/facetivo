@@ -8,10 +8,11 @@
 // The two spellings are one type and one reader, not two: a title and a panel's own label answer
 // the same question, so they are resolved the same way.
 
-import type { DatasetPanelQuestion, DatasetShape } from '@console/types'
+import type { DatasetPanelQuestion, DatasetQueryModel, DatasetShape } from '@console/types'
 import { fieldDisplayName } from '@console/components/dataset/fields/fieldMetadata'
-import { catalogs, locales } from '@console/i18n/locales'
+import { catalogs, locales, type Locale, type MessageKey } from '@console/i18n/locales'
 import { describeField, dimensionFieldOf, EXPANDED_COUNT_KEY, fieldPathLabel, fieldPathOf, isNestedField } from './field'
+import type { ChartPanel } from './spec'
 
 /** A string or a map of text by language tag. */
 export type Localized = string | Record<string, string>
@@ -75,6 +76,30 @@ function matchTag(value: Record<string, string>, tag: string): string | undefine
   return undefined
 }
 
+const AGGREGATE_LABELS: Partial<Record<string, MessageKey>> = {
+  count: 'dashboards.aggregateCount',
+  count_distinct: 'dashboards.aggregateCountDistinct',
+  sum: 'dashboards.aggregateSum',
+  avg: 'dashboards.aggregateAvg',
+  max: 'dashboards.aggregateMax',
+  min: 'dashboards.aggregateMin',
+}
+
+function aggregateLabel(expr: DatasetQueryModel): MessageKey | undefined {
+  if (expr.kind !== 'call' || !expr.fn) return
+  if (expr.fn === 'percentile') {
+    const fraction = expr.args?.[1]
+    return fraction?.kind === 'literal' && fraction.type === 'number' && Number(fraction.value) === 0.9
+      ? 'dashboards.aggregateP90' : 'dashboards.aggregatePercentile'
+  }
+  return AGGREGATE_LABELS[expr.fn === 'count' && expr.distinct ? 'count_distinct' : expr.fn]
+}
+
+function readableKey(key: string, locale: Locale): string {
+  const spaced = key.replace(/([\p{Ll}\d])(\p{Lu})/gu, '$1 $2').replaceAll('_', ' ').trim()
+  return spaced.charAt(0).toLocaleUpperCase(locale) + spaced.slice(1)
+}
+
 // A dataset declares a display name per language for each column and measure, but an answer
 // carries only the keys its question selected. Most keys are the field's own name; a bucket or an
 // aggregate is written under a derived one (`ordered_at_month`, `sum_amount`), so the question's
@@ -83,10 +108,11 @@ function matchTag(value: Record<string, string>, tag: string): string | undefine
 export function fieldLabelsOf(
   shape: DatasetShape | undefined,
   question?: DatasetPanelQuestion,
+  { semantic = false }: { semantic?: boolean } = {},
 ): Record<string, Localized> {
   const labels: Record<string, Localized> = {}
 
-  const byName = new Map<string, Localized>()
+  const byName = new Map<string, Record<string, string>>()
   for (const one of [...(shape?.columns ?? []), ...(shape?.measures ?? [])]) {
     if (!one.labels || Object.keys(one.labels).length === 0) continue
     byName.set(one.name, one.labels)
@@ -100,6 +126,24 @@ export function fieldLabelsOf(
       continue
     }
     const path = dimensionFieldOf(entry.expr)?.path ?? fieldPathOf(entry.expr.args?.[0])
+    if (semantic) {
+      const { expr } = entry
+      const source = path ?? (expr.kind === 'definition' ? expr.name : undefined)
+      const aggregate = aggregateLabel(expr)
+      const fallback = shape?.defaultLocale ?? 'en'
+      const named = source ? byName.get(source) : undefined
+      if (source || aggregate) {
+        const languages = named ? Object.keys(named).filter((tag) => pickLanguage(named, tag)) : locales
+        labels[entry.key] = Object.fromEntries(languages.map((language) => {
+          const locale = locales.find((tag) => language.toLowerCase().split('-')[0] === tag) ?? 'en'
+          const text = !source ? '' : isNestedField(source)
+            ? fieldPathLabel(shape, source, (column) => pickText(column.labels, locale, fallback) ?? readableKey(column.name, locale))
+            : pickLanguage(named, language) ?? readableKey(source, locale)
+          return [language, aggregate ? [catalogs[locale].messages[aggregate], text].filter(Boolean).join(' · ') : text]
+        }))
+        continue
+      }
+    }
     if (path && isNestedField(path)) {
       const steps = describeField(shape, path)
       if (steps.length) {
@@ -116,4 +160,24 @@ export function fieldLabelsOf(
     if (text) labels[entry.key] = text
   }
   return labels
+}
+
+/** An untitled structured panel can still say which fields it draws. */
+export function structuredChartTitle(
+  { question, viz, labels: authored, defaultLocale }: ChartPanel,
+  labels: Record<string, Localized>,
+  locale: Locale,
+  fieldLocale?: string,
+): string | undefined {
+  const select = question?.select ?? []
+  const grouped = new Set(question?.group ?? [])
+  const fieldLabel = (key: string) => outputLabel(authored?.[key], labels[key], locale, defaultLocale, fieldLocale)
+  const drawn = [...(viz.path ?? []), viz.x, viz.split].filter((key): key is string => Boolean(key))
+  const dimension = select.find((entry, index) => grouped.has(index + 1) || drawn.includes(entry.key))
+  const measure = select.find((entry, index) => !grouped.has(index + 1) && !drawn.includes(entry.key) && fieldLabel(entry.key))
+  const by = dimension && fieldLabel(dimension.key)
+  const value = measure && fieldLabel(measure.key)
+  if (value && by) return catalogs[locale].messages['dashboards.titleByDimension']
+    .replace(/\{(measure|dimension)\}/g, (_placeholder, key) => key === 'measure' ? value : by)
+  return value || by || (viz.kind === 'scatter' ? select.map((entry) => fieldLabel(entry.key)).filter(Boolean).join(' · ') : undefined) || undefined
 }

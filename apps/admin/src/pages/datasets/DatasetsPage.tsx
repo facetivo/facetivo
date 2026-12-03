@@ -166,7 +166,6 @@ export function DatasetsPage() {
                           >
                             <span className="dataset-row-identity">
                               <span className="dataset-row-name" title={dataset.name}>{dataset.name}</span>
-                              {dataset.slug !== dataset.name ? <code className="dataset-row-slug" title={dataset.slug}>{dataset.slug}</code> : null}
                             </span>
                             <span className="dataset-admin-state">
                               {dataset.enabled ? null : (

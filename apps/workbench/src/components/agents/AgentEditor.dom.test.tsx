@@ -97,7 +97,7 @@ it('new versions update the baseline when unedited and subsequent saves carry th
   await waitFor(() => expect(update).toHaveBeenCalledWith('agent', expect.objectContaining({ expectedVersion: 2 })))
 })
 
-it('shared Agent capabilities are read-only and unknown ownership displays the actual group ID rather than the URL space name', async () => {
+it('keeps a shared Agent read-only and omits the ownership label when the group name is unavailable', async () => {
   vi.mocked(api.getAgent).mockResolvedValue({ agent: { ...agent, access: 'shared', groupId: 'unavailable-group', tools: null } })
   const { name } = await openEditor()
   expect(name).toHaveAttribute('readonly')
@@ -106,7 +106,7 @@ it('shared Agent capabilities are read-only and unknown ownership displays the a
   expect(screen.getByRole('switch', { name: 'agents.toolsAll' })).toBeDisabled()
   expect(screen.getByRole('switch', { name: 'agents.asks' })).toBeDisabled()
   expect(screen.queryByRole('button', { name: 'agents.save' })).not.toBeInTheDocument()
-  expect(screen.getByText('unavailable-group')).toBeInTheDocument()
+  expect(screen.queryByText('unavailable-group')).not.toBeInTheDocument()
   expect(screen.queryByText('Wrong URL home')).not.toBeInTheDocument()
 })
 

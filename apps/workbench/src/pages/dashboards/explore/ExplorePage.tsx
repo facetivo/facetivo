@@ -37,7 +37,7 @@ import type { DashboardPanel, DatasetDefinition, DatasetShape, DatasetMeasure, P
 import { definitionReference, fieldDescription, fieldDisplayName, fieldTooltip, fieldUsageLabels, measureFromShape, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
 import { DatasetFieldDrawer, DatasetFieldTree, fieldNodeMatches } from '@console/components/dataset/fields/DatasetFieldTree'
 import ChartCard from '../../../chart-spec/render/ChartCard'
-import { fieldLabelsOf, outputLabel, pickText, type Localized } from '../../../chart-spec/model/text'
+import { fieldLabelsOf, outputLabel, pickText, structuredChartTitle, type Localized } from '../../../chart-spec/model/text'
 import { arrayParents, EXPANDED_COUNT, fieldParents, fieldPathLabel, fieldPathOf, isScalarField, mapKeySuffix, mapKeysOf } from '../../../chart-spec/model/field'
 import { useDashboardDatasets } from '../model/datasets'
 import '../board/dashboard-content.css'
@@ -723,8 +723,11 @@ export function ExplorePage() {
   const shownTab = tab === 'style' && !styled ? 'chart' : tab
   const keysOfAnswer = useMemo(() => form ? answerKeys(form) : [], [form])
   const declaredLabels = useMemo(() => fieldLabelsOf(shape, question), [shape, question])
+  const displayLabels = useMemo(() => fieldLabelsOf(shape, question, { semantic: true }), [shape, question])
   const shownName = (key: string, fallback = key) =>
     outputLabel(form?.labels?.[key], declaredLabels[key], locale, form?.defaultLocale, shape?.defaultLocale) ?? fallback
+  const outputName = (key: string, language: Locale = locale) =>
+    outputLabel(form?.labels?.[key], displayLabels[key], language, form?.defaultLocale, shape?.defaultLocale) ?? key
   const defaultFieldName = (key: string, language: Locale, own?: Localized, fallback = key) =>
     outputLabel(own, declaredLabels[key], language, form?.defaultLocale, shape?.defaultLocale) ?? fallback
   // One boxplot slot produces several percentiles. The median carries its label.
@@ -823,9 +826,7 @@ export function ExplorePage() {
         ...(section ? { section: section.id } : { dataset: form.dataset }),
         question: buildQuestion(form),
         viz: figure(form),
-        // A panel nobody named has no name: the columns it happens to read are not a title, and a
-        // string assembled out of them is one nobody can find later. It shows as untitled and can
-        // be renamed from the panel's own pencil.
+        // The display can derive a title in the reader's language when the author leaves it blank.
         title: trimLocalizedValue(form.title),
         ...(form.filters.length ? { filters: form.filters } : {}),
         ...(form.format ? { format: form.format } : {}),
@@ -1067,13 +1068,20 @@ export function ExplorePage() {
     </>
   }
 
+  const splitDimensions = dimensions.filter((field) =>
+    !form.columns.some((column) => column.split('@')[0] === field.name) &&
+    (form.rows.length !== 1 || field.name !== form.rows[0].split('@')[0]))
   const addable = (where: 'rows' | 'columns' | 'measures'): MenuItem[] => {
     if (where !== 'measures') {
       const taken = new Set([...form.rows, ...form.columns].map((value) => value.split('@')[0]))
-      return kept(dimensions).filter((one) => !taken.has(one.name))
+      const available = where === 'columns' ? splitDimensions : kept(dimensions).filter((one) => !taken.has(one.name))
+      return available
         .map((one) => ({ label: fieldLabel(one.name), onSelect: () => {
           placeDimension(one.name, where)
-          if (where === 'columns') requestAnimationFrame(() => document.getElementById(chipID(where, one.name))?.focus())
+          if (where === 'columns') {
+            const level = form.rows.find((row) => row.split('@')[0] === one.name) ?? one.name
+            requestAnimationFrame(() => document.getElementById(chipID(where, level))?.focus())
+          }
         } }))
     }
     if (!oneMeasure && form.measures.filter(Boolean).length >= 4) return []
@@ -1131,11 +1139,12 @@ export function ExplorePage() {
 
   const columnsScope = `${address}:${form.dataset}`
   const hasColumns = form.columns.length > 0
-  const showColumns = Boolean(slots?.columns && (hasColumns || requiresColumns(form.kind) || columnsOpenFor === columnsScope))
+  const canSplit = splitDimensions.length > 0
+  const showColumns = Boolean(slots?.columns && (hasColumns || requiresColumns(form.kind) || canSplit && columnsOpenFor === columnsScope))
   const draggedDimension = dragging?.kind === 'dimension' ? dragging.name : undefined
   const canDropDimension = dimensions.some((one) => one.name === draggedDimension)
   const canDropInColumns = canDropDimension && (form.rows.length !== 1 || form.rows[0].split('@')[0] !== draggedDimension)
-  const splitControl = slots?.columns && !requiresColumns(form.kind) && !hasColumns ?
+  const splitControl = slots?.columns && canSplit && !requiresColumns(form.kind) && !hasColumns ?
     <Button size="sm" variant="ghost" className="wb-explore-split-button" data-drop={!showColumns && canDropInColumns || undefined}
       aria-controls={columnsSlotId} aria-expanded={showColumns} title={t('dashboards.columnsHint')}
       onClick={() => setColumnsOpenFor(showColumns ? '' : columnsScope)}
@@ -1245,12 +1254,13 @@ export function ExplorePage() {
     </div>
   )
 
+  const sourceName = shape?.name ?? datasets.find((entry) => entry.slug === form.dataset)?.name
   const source = <div className="wb-explore-dataset">
     {section ? <>
       <span title={section.title}>{section.title}</span>
-      <strong title={form.dataset}>{shape?.name ?? form.dataset}</strong>
+      {sourceName ? <strong title={sourceName}>{sourceName}</strong> : null}
     </> : <Button size="sm" variant="secondary" onClick={openSource} title={t('dashboards.editSource')}>
-      <SchemaIcon size={14} /><span>{shape?.name ?? (form.dataset || t('dashboards.groupChooseDataset'))}</span>
+      <SchemaIcon size={14} /><span>{sourceName ?? t(form.dataset ? 'dashboards.dataset' : 'dashboards.groupChooseDataset')}</span>
       <PencilIcon size={13} />
     </Button>}
   </div>
@@ -1274,13 +1284,11 @@ export function ExplorePage() {
           <button type="button" className="wb-pane-switch" aria-label={t(focused ? 'dashboards.exitFocusCanvas' : 'dashboards.focusCanvas')}
             title={t(focused ? 'dashboards.exitFocusCanvas' : 'dashboards.focusCanvas')} aria-pressed={focused} aria-controls="wb-explore-preview"
             onClick={() => setFocused(!focused)}><MaximizeIcon size={17} /></button>
+          {dirty ? <span className="wb-visually-hidden" role="status">{t('dashboards.unsaved')}</span> : null}
           <Button size="sm" variant="primary" disabled={!ready} onClick={apply}>{t('dashboards.savePanel')}</Button>
         </div>}>
         <div className="wb-dashboard-heading"><h1 className="wb-explore-title">{editing ? t('dashboards.exploreEdit') : t('dashboards.exploreNew')}</h1>
-          {compact ? null : source}
-          {dirty ? <span className="wb-dashboard-dirty" role="status" title={t('dashboards.unsaved')}>
-            <span className="wb-visually-hidden">{t('dashboards.unsaved')}</span>
-          </span> : null}</div>
+          {compact ? null : source}</div>
       </PageHead>
       {problem ? <p className="field-error" role="alert">{problem}</p> : null}
       <Modal open={navigation.blocker.state === 'blocked'} onClose={navigation.cancel}
@@ -1585,7 +1593,7 @@ export function ExplorePage() {
               {form.rows.length > 0 ? (
                 <Group title={t('dashboards.querySettings')}>
                   <Field label={t('dashboards.order')}>
-                    <div className="wb-explore-pair">
+                    <div className="wb-explore-order">
                       <Select
                         value={form.order?.by ?? ''}
                         onChange={(event) =>
@@ -1644,7 +1652,7 @@ export function ExplorePage() {
                         value={form.stack ?? 'grouped'}
                         onChange={(event) => patch({ stack: event.target.value as PanelForm['stack'] })}
                       >
-                        <option value="grouped">{t('dashboards.stackGrouped')}</option>
+                        <option value="grouped">{t(form.kind === 'area' ? 'dashboards.stackOverlay' : 'dashboards.stackGrouped')}</option>
                         <option value="stacked">{t('dashboards.stackStacked')}</option>
                         <option value="percent">{t('dashboards.stackPercent')}</option>
                       </Select>
@@ -1725,13 +1733,14 @@ export function ExplorePage() {
               <LocalizedTextField tabs label={t('dashboards.panelTitle')} value={form.title} maxLength={120}
                 hint={t('contentLanguage.titleHint')}
                 placeholder={(language) => (!languageValue(form.title, language).trim() && pickText(form.title, language, form.defaultLocale)) ||
+                  (preview && structuredChartTitle(preview, displayLabels, language, shape?.defaultLocale)) ||
                   t('dashboards.panelTitlePlaceholder')}
                 onChange={(title) => patch({ title })} />
 
               <FieldsSection
                 keys={keysOfAnswer}
-                shown={shownName}
-                defaultName={(key, language) => defaultFieldName(key, language, form.labels?.[key])}
+                shown={outputName}
+                defaultName={outputName}
                 numeric={isNumeric}
                 labels={form.labels}
                 fields={form.display.fields}
@@ -1740,11 +1749,11 @@ export function ExplorePage() {
                 t={t}
               />
 
-              {displaySlots(form.kind).compare ? (
+              {displaySlots(form.kind).compare && compareTimes.length > 0 && numericKeys.length > 0 ? (
                 <CompareSection
                   compare={form.display.compare}
                   times={compareTimes}
-                  metrics={numericKeys.map((key) => ({ key, text: shownName(key) }))}
+                  metrics={numericKeys.map((key) => ({ key, text: outputName(key) }))}
                   grain={false}
                   onChange={(compare) => patchDisplay({ compare })}
                   t={t}
@@ -1771,8 +1780,9 @@ export function ExplorePage() {
               display={form.display}
               keys={keysOfAnswer}
               numericKeys={numericKeys}
-              shown={shownName}
+              shown={outputName}
               twoAxes={form.rightAxis.length > 0}
+              percentStack={SLOTS[form.kind].stack && form.columns.length > 0 && form.stack === 'percent'}
               onChange={(display) => patch({ display })}
               t={t}
             />

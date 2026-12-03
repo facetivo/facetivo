@@ -502,7 +502,7 @@ try {
     check('Dashboard directory shows modification dates', await page.locator('.wb-dashboard-index .wb-leaf').filter({ hasText: fixture.dashboard.name }).locator('time').isVisible())
     await geometry('dashboards index 1440 light', '.wb-tree .wb-directory-entry', 'page')
     await shot('dashboards-index')
-    await page.locator('.wb-dashboard-index .wb-leaf button').filter({ hasText: fixture.dashboard.name }).click()
+    await page.locator('.wb-dashboard-index .wb-leaf').getByRole('link', { name: fixture.dashboard.name }).click()
     await ready('.wb-dashboard-flow')
     await ready('.wb-dashboard-card')
     check('Initial Dashboard View hides editing and deletion controls', await page.locator('.wb-dashboard-name').count() === 0 && await page.locator('.wb-dashboard-card-head [aria-label="Edit panel"]').count() === 0)

@@ -99,22 +99,13 @@
   white-space: nowrap;
 }
 
-.dataset-row-name, .dataset-row-slug {
+.dataset-row-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .dataset-row-name { font-weight: 500; }
-
-.dataset-row-slug {
-  flex: 0 1 auto;
-  max-width: 38%;
-  padding: 0;
-  color: var(--cui-color-text-muted);
-  background: transparent;
-  font-size: 0.75rem;
-}
 
 .dataset-admin-rows {
   container: dataset-admin-list / inline-size;
@@ -144,10 +135,6 @@
 .dataset-admin-kind { flex: none; }
 .dataset-admin-state { display: inline-flex; flex: none; gap: 0.25rem; }
 .dataset-admin-state:empty { display: none; }
-
-@container dataset-admin-list (max-width: 640px) {
-  .dataset-admin-rows .dataset-row-slug { display: none; }
-}
 
 @container dataset-admin-list (max-width: 460px) {
   .dataset-admin-rows .access-row-main,

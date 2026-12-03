@@ -1,5 +1,6 @@
 import { useId, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { ChevronDownIcon, ChevronRightIcon, DashboardIcon, FolderIcon, PlusIcon } from '@console/components/icons'
 import { Button, EmptyState, Field, Input, Menu, Modal, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
@@ -29,7 +30,7 @@ export default function DashboardsPanel({
   hasMore,
   onLoadMore,
   activeId,
-  onSelect,
+  href,
   onNew,
   onNewFolder,
   onDeleteFolder,
@@ -48,13 +49,14 @@ export default function DashboardsPanel({
   hasMore: boolean
   onLoadMore: () => void
   activeId: string | null
-  onSelect: (id: string) => void
+  href: (id: string) => string
   onNew: (folderId: string | null) => Promise<void>
   onNewFolder: (name: string, parentId: string | null) => Promise<void>
   onDeleteFolder: (id: string) => Promise<void>
   onMove: (id: string, folderId: string | null) => Promise<void>
 }) {
   const { t, locale, errorText } = useI18n()
+  const location = useLocation()
   const index = activeId === null
   const filtered = query !== ''
   const canMove = !readOnly && !filtered
@@ -139,17 +141,20 @@ export default function DashboardsPanel({
         setOver(null)
       }}
     >
-      <button
-        type="button"
+      <Link
+        to={one.id === activeId ? location.pathname + location.search + location.hash : href(one.id)}
+        replace={one.id === activeId}
+        state={one.id === activeId ? { ...location.state, workPaneList: undefined } : undefined}
         className="wb-row-main"
+        draggable={false}
         aria-current={one.id === activeId ? 'page' : undefined}
-        onClick={() => onSelect(one.id)}
+        aria-label={one.name}
       >
         <span className="wb-row-twist" aria-hidden="true" />
         <DashboardIcon size={15} />
         <span className="wb-row-name wb-leaf-name" title={one.name}>{one.name}</span>
         {index ? <time className="wb-directory-entry-meta" dateTime={one.updatedAt}>{new Date(one.updatedAt).toLocaleDateString(locale)}</time> : null}
-      </button>
+      </Link>
     </div>
   )
 

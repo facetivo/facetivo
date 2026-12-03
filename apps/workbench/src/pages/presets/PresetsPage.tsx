@@ -82,7 +82,7 @@ export function PresetsPage() {
             {items.map((preset) => <ResourceDirectoryLink key={preset.id}
               href={space.href(`/presets/${encodeURIComponent(preset.key)}`)} current={!creating && preset.key === routedKey}
               icon={<KeyIcon size={16} />} name={preset.title} detail={t(`presets.kind.${preset.kind}`)}
-              meta={`/${preset.key}`} title={`${preset.title} · /${preset.key} · ${t(`presets.kind.${preset.kind}`)}`} />)}
+              meta={routedKey || creating ? undefined : `/${preset.key}`} title={`${preset.title} · /${preset.key} · ${t(`presets.kind.${preset.kind}`)}`} />)}
             {presetsQuery.hasNextPage ? <LoadMore fetching={presetsQuery.isFetchingNextPage} onReach={() => void presetsQuery.fetchNextPage()} /> : null}
           </ResourceDirectory>
         }

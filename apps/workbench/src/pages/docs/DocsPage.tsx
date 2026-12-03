@@ -100,9 +100,6 @@ export function DocsPage() {
     return false
   }
 
-  // A page is opened by its id: a name is only unique inside one tree.
-  const openDocument = (id: string) => navigate(space.href(`/doc/${encodeURIComponent(id)}`))
-
   // A drop: the tree is redrawn from the answer rather than patched, because a move renumbers the
   // siblings it left and the ones it joined, and guessing that locally is how a tree drifts.
   const moveDocument = async (target: string, parentId: string | null, beforeId: string | null) => {
@@ -187,7 +184,7 @@ export function DocsPage() {
     hasMoreGroups={space.hasMoreGroups}
     onLoadMoreGroups={space.loadMoreGroups}
     onRetryGroups={space.retryGroups}
-    onSelect={openDocument}
+    hrefFor={(id) => space.href(`/doc/${encodeURIComponent(id)}`)}
     onNew={(parentId, format) => void createDocument(parentId, format)}
     onMove={(target, parentId, beforeId) => void moveDocument(target, parentId, beforeId)}
     onMoveHome={moveDocumentHome}

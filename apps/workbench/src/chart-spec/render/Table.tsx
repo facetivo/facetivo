@@ -50,6 +50,7 @@ export function Table({
   locale,
   viz,
   compare,
+  withRowIndex = true,
 }: {
   answer: DatasetAnswer
   headers: string[]
@@ -59,6 +60,7 @@ export function Table({
   /** What a dashboard panel adds: table style, column formats, rules, totals, comparisons. */
   viz?: ChartViz
   compare?: PanelCompareAnswer | null
+  withRowIndex?: boolean
 }) {
   const { t, locale: uiLocale } = useI18n()
   const reading = locale ?? uiLocale
@@ -213,18 +215,14 @@ export function Table({
         >
           <thead>
             <tr>
-              <th className="wb-chart-index" scope="col">
-                #
-              </th>
+              {withRowIndex ? <th className="wb-chart-index" scope="col">#</th> : null}
               {slots.map(head)}
             </tr>
           </thead>
           <tbody>
             {visible.map((row, rowAt) => (
               <tr key={row}>
-                <th className="wb-chart-index" scope="row">
-                  {start + rowAt + 1}
-                </th>
+                {withRowIndex ? <th className="wb-chart-index" scope="row">{start + rowAt + 1}</th> : null}
                 {slots.map((slot, at) => {
                   if (slot.type === 'change' && compare && comparing) {
                     const scale = pointsScale(formatFor(answer.columns[slot.column], { viz, format }))
@@ -263,7 +261,7 @@ export function Table({
           {totals && viz?.totals ? (
             <tfoot>
               <tr>
-                <th className="wb-chart-index" scope="row" />
+                {withRowIndex ? <th className="wb-chart-index" scope="row" /> : null}
                 {slots.map((slot, at) => {
                   if (slot.type === 'share') {
                     return (

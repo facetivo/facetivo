@@ -369,6 +369,9 @@ try {
       if (width >= 768) {
         const panel = page.locator('.wb-artifacts')
         await panel.waitFor()
+        check(`${width}px artifact toolbar offers one link to the full document`,
+          await panel.getByRole('link', { name: 'Open as page', exact: true }).count() === 1 &&
+          await panel.getByRole('link', { name: 'Open document', exact: true }).count() === 0)
         const bounds = () => page.evaluate(() => {
           const rect = selector => {
             const box = document.querySelector(selector).getBoundingClientRect()
@@ -397,6 +400,13 @@ try {
           await page.locator('.wb-document-library').isVisible() && await page.locator('.wb-artifacts').count() === 0)
       } else {
         check('Phone artifact route occupies primary content', await page.locator('.aui-artifact-route').isVisible())
+        check('Phone readers have a single link to the full document', await page.getByRole('link', { name: 'Open document', exact: true }).count() === 1)
+        await page.getByRole('button', { name: 'Back to conversation', exact: true }).click()
+        await ready('.wb-composer')
+        const attachments = page.getByRole('button', { name: 'Open attachments', exact: true })
+        check('Phone artifact back returns focus to the attachments button', await attachments.evaluate(button => button === document.activeElement))
+        await attachments.click()
+        await ready('.wb-doc-head')
         await page.locator('.wb-global-head .wb-pane-switch').click()
         await ready('.wb-mobile-navigation:not([hidden])')
         await page.locator('#wb-navigation a[href$="/doc"]').click()

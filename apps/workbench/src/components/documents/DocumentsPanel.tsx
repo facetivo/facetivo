@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
+import { Link, useLocation } from 'react-router-dom'
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -41,7 +42,7 @@ interface Props {
    *  to nobody else. */
   viewerId: string | null
   creating?: boolean
-  onSelect: (id: string) => void
+  hrefFor: (id: string) => string
   onNew: (parentId: string | null, format: DocumentFormat) => void
   onMove: (id: string, parentId: string | null, beforeId: string | null) => void
   /** A page changing home: into a group, or back to the person's own tree (nil). */
@@ -88,13 +89,14 @@ export default function DocumentsPanel({
   onRetryGroups,
   viewerId,
   creating = false,
-  onSelect,
+  hrefFor,
   onNew,
   onMove,
   onMoveHome,
   onDelete,
 }: Props) {
   const { t, errorText } = useI18n()
+  const location = useLocation()
   const [closed, setClosed] = useState<Set<string>>(new Set())
   const [search, setSearch] = useState('')
   const query = (indexSearch ?? search).trim().toLocaleLowerCase()
@@ -329,11 +331,12 @@ export default function DocumentsPanel({
             ) : (
               <span className="wb-row-twist" />
             )}
-            <button
-              type="button"
+            <Link
               className="wb-row-main"
               aria-current={node.id === activeId ? 'page' : undefined}
-              onClick={() => onSelect(node.id)}
+              to={node.id === activeId ? location.pathname + location.search + location.hash : hrefFor(node.id)}
+              replace={node.id === activeId}
+              state={node.id === activeId ? { ...location.state, workPaneList: undefined } : undefined}
               onMouseEnter={(event) => {
                 const label = event.currentTarget.querySelector('.wb-row-name')
                 // Only what was cut: a tooltip over a title nobody had to shorten is noise that
@@ -366,7 +369,7 @@ export default function DocumentsPanel({
                   ) : null}
                 </span>
               </span>
-            </button>
+            </Link>
             {/* One menu for the row, not two icons: a title column already gives up width to the
                 twist and the mark, and a second control on hover re-cuts the text under the
                 pointer. The menu is what the row does to the page it names. */}

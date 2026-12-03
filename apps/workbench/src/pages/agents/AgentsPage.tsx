@@ -70,7 +70,7 @@ export function AgentsPage() {
         head={agentId ? null : <h1 className="wb-page-title">{t('agents.title')}</h1>}
         listAction={!creating ? <Button variant={agentId ? 'secondary' : 'primary'} size="sm" iconLabel={t('agents.new')} icon={<PlusIcon size={16} />} onClick={openNewAgent} /> : null}
         panel={
-          <ResourceDirectory columns={{ name: t('agents.name'), detail: t('agents.description'), meta: t('agents.model') }}
+          <ResourceDirectory columns={{ name: t('agents.name'), detail: t('agents.description') }}
             placeholder={t('agents.search')}
             search={search} onSearch={setSearch} pending={agentsQuery.isPending}
             error={agentsQuery.isError ? errorText(agentsQuery.error) : undefined}
@@ -82,8 +82,8 @@ export function AgentsPage() {
               const access = agent.access === 'platform' ? t('agents.platformTag') : agent.access === 'shared' ? t('agents.sharedTag') : ''
               return <ResourceDirectoryLink key={agent.id} href={space.href(`/agents/${encodeURIComponent(agent.id)}`)}
                 current={agent.id === agentId} name={name} icon={<AgentGlyph icon={agent.icon} size={16} />}
-                tag={access} detail={description} meta={agent.modelId}
-                title={[name, description, agent.modelId, access].filter(Boolean).join(' · ')} />
+                tag={access} detail={description}
+                title={[name, description, access].filter(Boolean).join(' · ')} />
             })}
             {agentsQuery.hasNextPage ? <LoadMore fetching={agentsQuery.isFetchingNextPage} onReach={() => void agentsQuery.fetchNextPage()} /> : null}
           </ResourceDirectory>

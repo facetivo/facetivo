@@ -15,8 +15,12 @@ import { DatasetSQLPage } from './DatasetSQLPage'
 
 vi.mock('../../state/space', () => ({ useSpace: () => ({ homeKey: 'team', href: (path: string) => `/s/team${path}` }) }))
 vi.mock('@console/components/sql/SQLWorkbench', () => ({
-  SQLWorkbench: ({ target, backLink, openRun, catalog }: { backLink?: React.ReactNode; target: React.ReactNode; openRun: (id: string) => void; catalog: (insert: (text: string) => void) => React.ReactNode }) =>
+  SQLWorkbench: ({ target, backLink, openRun, catalog, scopeNotice, canRun }: {
+    backLink?: React.ReactNode; target: React.ReactNode; openRun: (id: string) => void
+    catalog: (insert: (text: string) => void) => React.ReactNode; scopeNotice?: React.ReactNode; canRun: boolean
+  }) =>
     <>{backLink}<h1>SQL workspace</h1>{target}<button type="button" onClick={() => openRun('run-1')}>Open a run</button>
+      <button type="button" disabled={!canRun}>Run</button>{scopeNotice}
       <aside aria-label="SQL catalog">{catalog(() => {})}</aside></>,
 }))
 const column = (name: string): DatasetColumn => ({ name, labels: { en: name }, description: { en: `${name} description` }, dataType: 'number', nativeType: 'numeric', expression: '', dimension: true, filterable: true, aggregatable: true, temporal: false, format: {}, position: 0 })
@@ -79,7 +83,7 @@ function mockMixedCatalog() {
 
 it('uses the shared directory row and keeps a track for dataset identity at narrow widths', async () => {
   mount()
-  const row = await screen.findByRole('button', { name: /^Orders/ })
+  const row = await screen.findByRole('link', { name: /^Orders/ })
   const list = row.closest('.wb-dataset-directory-scroll')!
   const search = screen.getByRole('textbox', { name: 'Search datasets' })
   const directory = dirname(fileURLToPath(import.meta.url))
@@ -112,38 +116,38 @@ it('keeps domain filters in the full directory and scopes details to sibling dat
   const directory = screen.getByRole('region', { name: 'Dataset directory' })
   expect(within(filters).getByRole('button', { name: 'All datasets' })).toHaveAttribute('aria-pressed', 'true')
   const standaloneGroup = (await within(directory).findByRole('heading', { name: 'Standalone datasets' })).closest('section')!
-  expect(within(standaloneGroup).getAllByRole('button', { name: /^Wide table/ })).toHaveLength(5)
-  expect(within(standaloneGroup).queryAllByRole('button', { name: /^Commerce table/ })).toHaveLength(0)
-  expect(within(directory).getAllByRole('button', { name: /^Commerce table/ })).toHaveLength(10)
+  expect(within(standaloneGroup).getAllByRole('link', { name: /^Wide table/ })).toHaveLength(5)
+  expect(within(standaloneGroup).queryAllByRole('link', { name: /^Commerce table/ })).toHaveLength(0)
+  expect(within(directory).getAllByRole('link', { name: /^Commerce table/ })).toHaveLength(10)
 
-  fireEvent.click(within(directory).getByRole('button', { name: /^Commerce table 0/ }))
+  fireEvent.click(within(directory).getByRole('link', { name: /^Commerce table 0/ }))
   expect(await screen.findByRole('region', { name: 'Dataset' })).toBeVisible()
   expect(await screen.findByRole('heading', { level: 1, name: 'Commerce table 0' })).toBeVisible()
   await waitFor(() => expect(api.listDatasetCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ domainId: 'commerce' })))
   expect(within(directory).getByRole('heading', { name: 'Commerce' })).toBeVisible()
   expect(within(directory).queryByRole('navigation', { name: 'Dataset filters' })).toBeNull()
-  expect(await within(directory).findAllByRole('button', { name: /^Commerce table/ })).toHaveLength(10)
-  expect(within(directory).queryAllByRole('button', { name: /^Wide table/ })).toHaveLength(0)
+  expect(await within(directory).findAllByRole('link', { name: /^Commerce table/ })).toHaveLength(10)
+  expect(within(directory).queryAllByRole('link', { name: /^Wide table/ })).toHaveLength(0)
 
   fireEvent.click(within(directory).getByRole('link', { name: 'All datasets' }))
   const indexFilters = await screen.findByRole('navigation', { name: 'Dataset filters' })
   fireEvent.click(within(indexFilters).getByRole('button', { name: 'Standalone datasets' }))
   await waitFor(() => expect(api.listDatasetCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ domainId: '' })))
-  expect(await within(directory).findAllByRole('button', { name: /^Wide table/ })).toHaveLength(5)
-  expect(within(directory).queryAllByRole('button', { name: /^Commerce table/ })).toHaveLength(0)
+  expect(await within(directory).findAllByRole('link', { name: /^Wide table/ })).toHaveLength(5)
+  expect(within(directory).queryAllByRole('link', { name: /^Commerce table/ })).toHaveLength(0)
   expect(screen.queryByRole('region', { name: 'Dataset' })).toBeNull()
 
-  fireEvent.click(within(directory).getByRole('button', { name: /^Wide table 0/ }))
+  fireEvent.click(within(directory).getByRole('link', { name: /^Wide table 0/ }))
   expect(await screen.findByRole('heading', { level: 1, name: 'Wide table 0' })).toBeVisible()
   expect(within(directory).getByRole('heading', { name: 'Standalone datasets' })).toBeVisible()
   expect(within(directory).queryByRole('navigation', { name: 'Dataset filters' })).toBeNull()
-  expect(await within(directory).findAllByRole('button', { name: /^Wide table/ })).toHaveLength(5)
-  expect(within(directory).queryAllByRole('button', { name: /^Commerce table/ })).toHaveLength(0)
+  expect(await within(directory).findAllByRole('link', { name: /^Wide table/ })).toHaveLength(5)
+  expect(within(directory).queryAllByRole('link', { name: /^Commerce table/ })).toHaveLength(0)
 
   fireEvent.click(within(directory).getByRole('link', { name: 'All datasets' }))
   fireEvent.click(await within(directory).findByRole('button', { name: 'Commerce' }))
-  expect(await within(directory).findAllByRole('button', { name: /^Commerce table/ })).toHaveLength(10)
-  expect(within(directory).queryAllByRole('button', { name: /^Wide table/ })).toHaveLength(0)
+  expect(await within(directory).findAllByRole('link', { name: /^Commerce table/ })).toHaveLength(10)
+  expect(within(directory).queryAllByRole('link', { name: /^Wide table/ })).toHaveLength(0)
 })
 
 it('keeps the SQL catalog and field inspector inside the selected scope', async () => {
@@ -156,31 +160,48 @@ it('keeps the SQL catalog and field inspector inside the selected scope', async 
   const catalog = screen.getByRole('complementary', { name: 'SQL catalog' })
   expect(scope).toHaveValue('commerce')
   expect(await within(catalog).findAllByRole('button', { name: /^Commerce table/ })).toHaveLength(10)
-  expect(within(catalog).getByRole('heading', { name: 'Commerce table 0' })).toBeVisible()
+  expect(within(catalog).getByRole('region', { name: 'Fields for Commerce table 0' })).toBeVisible()
+  expect(within(catalog).queryByRole('heading', { name: 'Commerce table 0' })).toBeNull()
 
   fireEvent.change(scope, { target: { value: '' } })
   expect(new URLSearchParams(router.state.location.search).get('domainId')).toBe('')
   await waitFor(() => expect(api.listDatasets).toHaveBeenLastCalledWith(expect.objectContaining({ domainId: '' })))
   expect(await within(catalog).findAllByRole('button', { name: /^Wide table/ })).toHaveLength(5)
   expect(within(catalog).queryAllByRole('button', { name: /^Commerce table/ })).toHaveLength(0)
-  expect(within(catalog).queryByRole('heading', { name: 'Commerce table 0' })).toBeNull()
+  expect(within(catalog).queryByRole('region', { name: 'Fields for Commerce table 0' })).toBeNull()
+})
+
+it('requires an explicit scope choice when a SQL domain link is stale', async () => {
+  mockMixedCatalog()
+  const domainId = '77000000-8622-4ecc-a51a-960c29e04cdd'
+  const router = mount('/s/team/datasets/sql?domainId=' + domainId)
+  const scope = await screen.findByRole('combobox', { name: 'Query scope' })
+  expect(await within(scope).findByRole('option', { name: 'Unavailable scope' })).toBeDisabled()
+  expect(within(scope).queryByRole('option', { name: domainId })).toBeNull()
+  expect(scope).toHaveValue(domainId)
+  expect(screen.getByRole('button', { name: 'Run' })).toBeDisabled()
+  expect(api.listDatasets).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Use standalone datasets' }))
+  expect(new URLSearchParams(router.state.location.search).get('domainId')).toBe('')
+  await waitFor(() => expect(api.listDatasets).toHaveBeenLastCalledWith(expect.objectContaining({ domainId: '' })))
+  expect(scope).toHaveFocus()
 })
 
 it('opens an inline inspector instead of a blocking modal and keeps the directory usable', async () => {
   const router = mount()
-  fireEvent.click(await screen.findByRole('button', { name: /^Orders/ }))
+  fireEvent.click(await screen.findByRole('link', { name: /^Orders/ }))
   const inspector = await screen.findByRole('region', { name: 'Dataset' })
   expect(router.state.location.pathname).toBe('/s/team/datasets/orders')
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(await within(inspector).findByRole('tab', { name: 'Columns' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('region', { name: 'Dataset directory' })).toBeVisible()
-  const next = within(inspector).getByRole('button', { name: 'Next dataset' })
+  const next = await screen.findByRole('button', { name: 'Next dataset' })
   await waitFor(() => expect(next).toBeEnabled())
   fireEvent.click(next)
   await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Customers' })).toBeVisible())
-  fireEvent.click(within(inspector).getByRole('button', { name: 'Close' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
   await waitFor(() => expect(screen.queryByRole('region', { name: 'Dataset' })).toBeNull())
-  expect(screen.getByRole('button', { name: /^Customers/ })).toHaveFocus()
+  expect(screen.getByRole('link', { name: /^Customers/ })).toHaveFocus()
 })
 
 it('filters declared fields locally and expands their meaning without issuing data queries', async () => {
@@ -292,7 +313,7 @@ it('restores the sidebar search after SQL and the full directory filters after c
   const router = mount()
   fireEvent.click(await screen.findByRole('button', { name: /^Commerce/ }))
   fireEvent.change(screen.getByRole('textbox', { name: 'Search datasets' }), { target: { value: 'orders' } })
-  fireEvent.click(await screen.findByRole('button', { name: /^Orders/ }))
+  fireEvent.click(await screen.findByRole('link', { name: /^Orders/ }))
   await screen.findByRole('heading', { name: 'Orders' })
   expect(screen.getByRole('textbox', { name: 'Search datasets' })).toHaveValue('')
   fireEvent.change(screen.getByRole('textbox', { name: 'Search datasets' }), { target: { value: 'today' } })
@@ -310,12 +331,12 @@ it('restores the sidebar search after SQL and the full directory filters after c
 
 it('server-side directory search does not unmount the selected dataset inspector', async () => {
   mount('/s/team/datasets/orders')
-  const inspector = await screen.findByRole('region', { name: 'Dataset' })
+  await screen.findByRole('region', { name: 'Dataset' })
   await screen.findByRole('heading', { level: 1, name: 'Orders' })
   fireEvent.change(screen.getByRole('textbox', { name: 'Search datasets' }), { target: { value: 'missing' } })
   await waitFor(() => expect(api.listDatasetCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ home: 'team', q: 'missing' })))
   expect(screen.getByRole('heading', { level: 1, name: 'Orders' })).toBeVisible()
-  expect(within(inspector).getByRole('button', { name: 'Next dataset' })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: 'Next dataset' })).toBeNull()
 })
 
 it('resizes and collapses the directory without replacing the selected field inspector', async () => {
@@ -358,6 +379,7 @@ it('field copy reports success only after clipboard confirmation', async () => {
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: write } })
   mount('/s/team/datasets/orders')
   const inspector = await screen.findByRole('region', { name: 'Dataset' })
+  fireEvent.click(await within(inspector).findByRole('tab', { name: 'About' }))
   const copy = await within(inspector).findByRole('button', { name: 'Copy dataset reference' })
   fireEvent.click(copy)
   await waitFor(() => expect(write).toHaveBeenCalledWith('orders'))

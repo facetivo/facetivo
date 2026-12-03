@@ -8,7 +8,7 @@ import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
 import type { MessageKey } from '@console/i18n/locales'
 import { localizedText } from '@console/lib/text'
-import { Button, Field, InfoTip, Input, Modal, Select } from '@console/components/ui'
+import { Button, Field, InfoTip, Input, Modal, Select, Textarea } from '@console/components/ui'
 import { CodeField } from '@console/components/editor/CodeField'
 import { CheckIcon, ChevronDownIcon, ConnectorIcon, PlusIcon, SendIcon, WeComIcon, WebhookIcon, WorkbenchIcon } from '@console/components/icons'
 import type { Connector, ConnectorInput, IMConnectorSettings } from '@console/types'
@@ -312,7 +312,9 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
   const head = <header className="configuration-resource-head configuration-connector-head">
     <h1 className="wb-resource-title" title={draft.name.trim() || current?.name}>{draft.name.trim() || current?.name || t(editingId ? 'connector.title' : 'connector.new')}</h1>
     {current ? <span className="configuration-inline-meta">{t(connectionTypes.find((option) => option.kind === current.kind)?.title ?? 'connector.title')}</span> : null}
-    {dirty ? <span className="configuration-dirty">{t('agents.unsaved')}</span> : null}
+    {dirty ? <span className="configuration-dirty connector-dirty" title={t('agents.unsaved')} role="status">
+      <span className="wb-visually-hidden">{t('agents.unsaved')}</span>
+    </span> : null}
     <Button type="submit" form="connector-settings" variant="primary" size="sm" loading={saving} disabled={deleting || !visibleKind}>{t('common.save')}</Button>
   </header>
 
@@ -379,13 +381,16 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
                 <option value="">{t('connector.pickAgent')}</option>
                 {draft.im.agentId && !agentItems.some((agent) => agent.id === draft.im.agentId) &&
                   <option value={draft.im.agentId}>
-                    {selectedAgent.data ? localizedText(selectedAgent.data.agent.name, selectedAgent.data.agent.defaultLocale, locale) : draft.im.agentId}
+                    {selectedAgent.data ? localizedText(selectedAgent.data.agent.name, selectedAgent.data.agent.defaultLocale, locale) :
+                      selectedAgent.isFetching ? t('docs.loading') : t('connector.agentUnavailable')}
                   </option>}
                 {agentItems.map((agent) => <option key={agent.id} value={agent.id}>{localizedText(agent.name, agent.defaultLocale, locale)}</option>)}
               </Select>
             </Field>
             </div>
             <QueryFeedback pending={agents.isPending} error={agents.error} onRetry={() => void agents.refetch()} />
+            {agents.isSuccess && !agents.isFetching && agents.data.total === 0 && agentQuery ?
+              <p className="field-hint" role="status">{t('agents.emptyFiltered')}</p> : null}
             {needsSelectedAgent && <QueryFeedback pending={selectedAgent.isFetching} error={selectedAgent.error} onRetry={() => void selectedAgent.refetch()} />}
             {(agentPage > 1 || agents.data && agents.data.total > agents.data.pageSize) && <div className="automation-actions">
               <Button type="button" disabled={agentPage === 1 || agents.isFetching}
@@ -401,10 +406,10 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
             <details className="configuration-disclosure connector-access" open={accessExpanded}
               onToggle={(event) => setAccessExpanded(event.currentTarget.open)}>
               <summary className="configuration-summary"><span>{t('connector.allow')}</span>
-                <span className="configuration-inline-meta">{usersText.split(/[\s,，]+/).filter(Boolean).length}</span><ChevronDownIcon size={14} />
+                <ChevronDownIcon size={14} />
               </summary>
-            <Field label={t('connector.allow')} htmlFor="connector-allowed" error={fields.allowedUsers} help={t('connector.allowHint')}>
-              <textarea id="connector-allowed" className="input automation-textarea" required rows={2} onInvalid={(event) => {
+            <Field label={t('connector.allow')} hideLabel htmlFor="connector-allowed" error={fields.allowedUsers} hint={t('connector.allowHint')}>
+              <Textarea id="connector-allowed" className="automation-textarea" required rows={2} onInvalid={(event) => {
                 const section = event.currentTarget.closest('details')
                 if (section) section.open = true
                 setAccessExpanded(true)

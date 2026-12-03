@@ -1,0 +1,131 @@
+.wb-chart-legend {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.375rem;
+  overflow-x: auto;
+  padding: 0.125rem 0.625rem;
+  scrollbar-width: thin;
+}
+
+.wb-chart-legend-values,
+.wb-chart-legend-measures {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.125rem;
+}
+
+.wb-chart-legend-measures {
+  padding-inline-start: 0.375rem;
+  border-inline-start: 1px solid rgb(var(--border-medium));
+}
+
+.wb-chart-legend button,
+.wb-chart-legend-measure {
+  display: inline-flex;
+  flex: none;
+  max-width: 12rem;
+  min-height: 1.5rem;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0 0.375rem;
+  border: 0;
+  border-radius: var(--theme-control-radius);
+  background: transparent;
+  color: rgb(var(--text-secondary));
+  font: inherit;
+  font-size: var(--font-size-xs);
+}
+
+.wb-chart-legend button {
+  cursor: pointer;
+}
+
+.wb-chart-legend button:hover {
+  background: rgb(var(--surface-hover));
+  color: rgb(var(--text-primary));
+}
+
+.wb-chart-legend button:focus-visible {
+  outline: 2px solid rgb(var(--focus-control));
+  outline-offset: -2px;
+}
+
+.wb-chart-legend button[aria-pressed='false'] .wb-chart-legend-swatch {
+  opacity: 0.35;
+}
+
+.wb-chart-legend button[aria-pressed='false'] .wb-chart-legend-label {
+  text-decoration: line-through;
+}
+
+.wb-chart-legend-swatch {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+}
+
+.wb-chart-legend-mark {
+  flex: none;
+  width: 0.625rem;
+  height: 0.5rem;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.wb-chart-legend-mark[data-type='bar'][data-pattern='diagonal'] {
+  background: repeating-linear-gradient(45deg, currentColor 0 1px, transparent 1px 3px);
+}
+
+.wb-chart-legend-mark[data-type='bar'][data-pattern='dots'] {
+  background: radial-gradient(circle, currentColor 30%, transparent 35%) 0 0 / 3px 3px;
+}
+
+.wb-chart-legend-mark[data-type='bar'][data-pattern='stripes'] {
+  background: repeating-linear-gradient(currentColor 0 1px, transparent 1px 3px);
+}
+
+.wb-chart-legend-mark[data-type='line'] {
+  width: 0.75rem;
+  height: 2px;
+}
+
+.wb-chart-legend-mark[data-type='line'][data-pattern='diagonal'] {
+  background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 6px);
+}
+
+.wb-chart-legend-mark[data-type='line'][data-pattern='dots'] {
+  background: repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 3px);
+}
+
+.wb-chart-legend-mark[data-type='line'][data-pattern='stripes'] {
+  background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 6px, currentColor 6px 7px, transparent 7px 9px);
+}
+
+.wb-chart-legend-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-chart-frame {
+  position: relative;
+}
+
+.wb-chart-surface {
+  position: absolute;
+  inset: 0;
+}
+
+.wb-chart-legend-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 0.75rem;
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-sm);
+  text-align: center;
+}

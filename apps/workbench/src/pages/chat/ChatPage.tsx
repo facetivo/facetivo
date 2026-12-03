@@ -509,6 +509,15 @@ function ConversationPage({ scope, activeId, store, state }: {
   }
   const emptyTurn = inFlight && !snapshot?.items.some((message) => message.turnId === turn?.id && message.role !== 'user' && (message.content || message.reasoning)) && !snapshot?.tools.some((tool) => tool.turnId === turn?.id)
   const artifactOnly = narrow && artifactRoute !== null
+  const artifactHeading = useRef<HTMLHeadingElement>(null)
+  const artifactTrigger = useRef<HTMLButtonElement>(null)
+  const previousArtifactOnly = useRef(artifactOnly)
+  useEffect(() => {
+    if (previousArtifactOnly.current === artifactOnly) return
+    previousArtifactOnly.current = artifactOnly
+    if (artifactOnly) artifactHeading.current?.focus({ preventScroll: true })
+    else if (narrow) artifactTrigger.current?.focus({ preventScroll: true })
+  }, [artifactOnly, narrow])
   const connectionLabel = state.connection === 'reconnecting' ? t('workbench.reconnecting')
     : state.connection === 'disconnected' ? t('workbench.disconnected') : ''
 
@@ -519,6 +528,7 @@ function ConversationPage({ scope, activeId, store, state }: {
     ? state.interaction : null
   return <AssistantRuntimeProvider runtime={runtime}>
     <WorkPane label={t('workbench.history')} listHref={space.href('/history')} className="wb-chat-pane"
+      detailBack={artifactOnly ? { label: t('workbench.backToConversation'), onClick: artifacts.close } : undefined}
       headVariant={activeId ? 'workspace' : 'page'}
       auxiliary={artifacts.open && !narrow ? <>
       <div className="wb-resize" role="separator" aria-orientation="vertical" aria-label={t('workbench.resizeArtifacts')} tabIndex={0}
@@ -531,8 +541,8 @@ function ConversationPage({ scope, activeId, store, state }: {
           if (!artifactsExpanded) press('chat.artifact.open')
           setArtifactsExpanded(!artifactsExpanded)
         }} onClose={artifacts.close}
-        onOpenFull={openTab?.docId ? () => navigate(space.href(`/doc/${encodeURIComponent(openTab.docId!)}`)) : undefined}>
-        {openTab?.docId ? <ArtifactBody documentId={openTab.docId} scope={scope} homeKey={homeKey} readOnly={phone} />
+        documentHref={openTab?.docId ? space.href(`/doc/${encodeURIComponent(openTab.docId)}`) : undefined}>
+        {openTab?.docId ? <ArtifactBody documentId={openTab.docId} scope={scope} homeKey={homeKey} readOnly={phone} showOpenDocument={false} />
           : <PagePicker pages={pages} loading={documents.isPending} error={documents.error}
             onRetry={() => void documents.refetch()} onPick={openArtifact} />}
       </ArtifactsPanel>
@@ -542,7 +552,7 @@ function ConversationPage({ scope, activeId, store, state }: {
         if (open && artifacts.hideHistory) artifacts.close()
         setHistoryOpen(open)
       }}
-      head={active ? <>
+      head={artifactOnly ? <h1 className="wb-page-title" ref={artifactHeading} tabIndex={-1}>{t('workbench.artifacts')}</h1> : active ? <>
         <input className="wb-title wb-resource-title" value={titleDraft} title={titleDraft} aria-label={t('workbench.renameTitle')} spellCheck={false}
           onFocus={() => { cancelledTitle.current = false }}
           onChange={(event) => setTitleDraft(event.target.value)} onBlur={commitTitle} onKeyDown={(event) => {
@@ -552,18 +562,14 @@ function ConversationPage({ scope, activeId, store, state }: {
           }} />
         {active.agentName ? <span className="wb-agent-chip"><RobotIcon size={12} /><span title={active.agentName}>{active.agentName}</span></span> : null}
       </> : <h1 className={activeId ? 'wb-resource-title' : 'wb-page-title'}>{t(activeId ? 'workbench.contextConversation' : 'nav.conversations')}</h1>}
-      action={activeId ? <>
+      action={artifactOnly ? null : activeId ? <>
         <IconButton label={t('workbench.new')} onClick={() => navigate(space.href())}><PlusIcon size={16} /></IconButton>
         <IconButton label={t('shared.title')} onClick={() => setShareOpen(true)}><ShareIcon size={16} /></IconButton>
-        <IconButton label={artifactOnly || artifacts.open ? t('workbench.collapseArtifacts') : t('workbench.expandArtifacts')}
-          aria-pressed={artifactOnly || artifacts.open}
+        <IconButton ref={artifactTrigger} label={narrow ? t('workbench.openAttachments') : artifacts.open ? t('workbench.collapseArtifacts') : t('workbench.expandArtifacts')}
+          aria-pressed={narrow ? undefined : artifacts.open}
           onClick={() => {
-            // One control, both ways. On a phone this used to only ever open, so leaving the
-            // document needed a second button somewhere else; a button that cannot be pressed
-            // again is half a button.
             if (narrow) {
-              if (artifactOnly) artifacts.close()
-              else if (openTab?.docId) openArtifact(openTab.docId)
+              if (openTab?.docId) openArtifact(openTab.docId)
               else setSearch((previous) => { const next = new URLSearchParams(previous); next.set('artifact', ''); return next })
               return
             }

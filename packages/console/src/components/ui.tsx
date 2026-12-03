@@ -1157,11 +1157,14 @@ export function Pagination({
   const to = Math.min(total, page * pageSize)
   const { t } = useI18n()
 
+  const canPaginate = pageCount > 1 || page > 1
+  if (!canPaginate && !note) return null
+
   return (
     <div className="pagination">
       <p className="pagination-label">{t('pagination.label', { from, to, total })}</p>
       {note ? <span className="pagination-note">{note}</span> : null}
-      <div className="pagination-controls">
+      {canPaginate ? <div className="pagination-controls">
         <button
           className="icon-btn"
           aria-label={t('pagination.previous')}
@@ -1181,7 +1184,7 @@ export function Pagination({
         >
           <ChevronRightIcon size={15} />
         </button>
-      </div>
+      </div> : null}
     </div>
   )
 }

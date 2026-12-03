@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { expect, it, vi } from 'vitest'
+import { I18nProvider } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
 import { artifactBudget, useArtifactWorkspace } from './useArtifactWorkspace'
 
@@ -9,7 +10,7 @@ function setup(scope = 'account:home', route: string | null = 'beyond-first-page
   vi.spyOn(api, 'listDocuments').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 100 })
   vi.spyOn(api, 'getDocument').mockImplementation(async (id) => ({ document: { id, title: `Details ${id}`, groupId: 'home' } }) as Awaited<ReturnType<typeof api.getDocument>>)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}><I18nProvider>{children}</I18nProvider></QueryClientProvider>
   const setSearch = vi.fn()
   const setNarrow = vi.fn()
   const collapse = vi.fn()
@@ -52,6 +53,13 @@ it('account and space switches do not persist old tabs into the new scope', asyn
   expect(view.result.current.tabs).toEqual([])
   expect(JSON.parse(localStorage.getItem('facetivo.artifact:second:home')!).tabs).toEqual([])
   expect(JSON.parse(localStorage.getItem('facetivo.artifact:first:home')!).tabs[0].docId).toBe('beyond-first-page')
+})
+
+it('labels unavailable artifact tabs without exposing their ID', async () => {
+  const view = setup('account:home', null)
+  vi.mocked(api.getDocument).mockRejectedValueOnce(new Error('Document unavailable'))
+  view.rerender({ ...view.props, route: 'inaccessible-id' })
+  await waitFor(() => expect(view.result.current.strip[0]?.label).toBe('Document unavailable'))
 })
 
 it('space budgets subtract history width, temporarily hide history when needed and use artifact routes in narrow containers', () => {

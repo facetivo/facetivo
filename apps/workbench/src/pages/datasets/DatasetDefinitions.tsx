@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Field, Input, Modal, Select, Spinner } from '@console/components/ui'
+import { Button, Field, Input, Modal, Select, Spinner, Textarea } from '@console/components/ui'
 import { CodeField } from '@console/components/editor/CodeField'
 import { PencilIcon, PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
@@ -174,7 +174,7 @@ export function DatasetDefinitions({ home, dataset, defaultLocale, canEdit }: {
             value={draft.expression} readOnly={save.isPending || reloading} onChange={(expression) => set({ expression })} />
         </Field>
         <Field label={t('datasets.description')} error={fields.description}>
-          <Input value={draft.description} disabled={save.isPending || reloading} maxLength={500} onChange={(event) => set({ description: event.target.value })} />
+          <Textarea value={draft.description} rows={3} disabled={save.isPending || reloading} maxLength={500} onChange={(event) => set({ description: event.target.value })} />
         </Field>
         {save.isError && !conflict && !Object.keys(fields).length ? <p role="alert" className="field-error">{errorText(save.error)}</p> : null}
         {conflict && draft.version ? <div>

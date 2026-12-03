@@ -365,7 +365,7 @@ describe('responsive style regressions', () => {
     const mobileExplore: string[] = []
     const hidden: string[] = []
     dashboard.walkRules((rule) => {
-      if (rule.selector === '.wb-dashboard-content .wb-dashboard-grid' && rule.parent instanceof postcss.AtRule &&
+      if (rule.selector === '.wb-dashboard-flow:not([data-arranging]) .wb-dashboard-grid' && rule.parent instanceof postcss.AtRule &&
         rule.parent.name === 'container' && rule.parent.params.startsWith('dashboard-canvas')) {
         rule.walkDecls('grid-auto-rows', (decl) => { mobileGrid.push(decl.value) })
       }

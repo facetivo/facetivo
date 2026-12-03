@@ -1,5 +1,6 @@
 import { useId, useRef } from 'react'
 import type { ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import {
   ArrowUpRightIcon,
   CloseIcon,
@@ -35,7 +36,7 @@ export default function ArtifactsPanel({
   onNewTab,
   onToggleExpanded,
   onClose,
-  onOpenFull,
+  documentHref,
 }: {
   width: number
   expanded: boolean
@@ -47,8 +48,7 @@ export default function ArtifactsPanel({
   onNewTab: () => void
   onToggleExpanded: () => void
   onClose: () => void
-  /** Absent when what is inside already fills the window, or has no page of its own. */
-  onOpenFull?: () => void
+  documentHref?: string
 }) {
   const { t } = useI18n()
   const panelId = useId()
@@ -132,10 +132,10 @@ export default function ArtifactsPanel({
           <PlusIcon size={14} />
         </button>
         <div className="wb-tabs-actions">
-          {onOpenFull ? (
-            <IconButton label={t('workbench.openAsPage')} onClick={onOpenFull}>
+          {documentHref ? (
+            <Link className="icon-btn" to={documentHref} aria-label={t('workbench.openAsPage')} title={t('workbench.openAsPage')}>
               <ArrowUpRightIcon size={15} />
-            </IconButton>
+            </Link>
           ) : null}
           <IconButton
             label={expanded ? t('workbench.restoreArtifacts') : t('workbench.maximizeArtifacts')}

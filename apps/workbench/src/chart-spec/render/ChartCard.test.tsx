@@ -142,6 +142,34 @@ it.each([
   expect(chart).toMatchObject({ shape: 'cartesian', area: true, series: [{ type: 'line', values: [10, 20] }] })
 })
 
+it('keeps all measures, their axes and missing cells in a split chart', async () => {
+  const panel: ChartPanel = {
+    data: { columns: ['region', 'channel', 'sales', 'orders'], rows: [['North', 'Direct', 30, 5], ['North', 'Partner', 10, 7], ['South', 'Direct', 20, 6]] },
+    viz: { kind: 'bar', x: 'region', split: 'channel', stack: 'percent',
+      series: [{ key: 'sales', type: 'bar' }, { key: 'orders', type: 'bar', axis: 'right' }],
+    },
+  }
+  render(wrap(<ChartCard panel={panel} />))
+  const chart = JSON.parse((await screen.findByTestId('drawn')).textContent ?? '')
+  expect(chart).toMatchObject({ labels: ['North', 'South'], stack: 'percent', series: [
+    { name: 'sales · Direct', axis: 'left', stackGroup: 'sales', values: [30, 20] },
+    { name: 'sales · Partner', axis: 'left', stackGroup: 'sales', values: [10, null] },
+    { name: 'orders · Direct', axis: 'right', stackGroup: 'orders', values: [5, 6] },
+    { name: 'orders · Partner', axis: 'right', stackGroup: 'orders', values: [7, null] },
+  ] })
+})
+
+it('shows all results when multiple records would occupy the same chart cell', () => {
+  render(wrap(<ChartCard panel={{
+    data: { columns: ['region', 'channel', 'month', 'rate'], rows: [['North', 'Direct', 'Jan', 0.5], ['North', 'Direct', 'Feb', 0.4]] },
+    viz: { kind: 'bar', x: 'region', split: 'channel', y: 'rate' },
+  }} />))
+  expect(screen.getByText('workbench.chartDuplicateGroups')).toBeVisible()
+  expect(screen.getByRole('table')).toHaveTextContent('Jan')
+  expect(screen.getByRole('table')).toHaveTextContent('Feb')
+  expect(screen.queryByTestId('drawn')).not.toBeInTheDocument()
+})
+
 it('pivot headers align with column-major cells and list multiple measures in order under each category', () => {
   render(wrap(<ChartCard panel={{ data: { columns: ['region', 'channel', 'sales', 'cost'], rows: [['A', 'Web', 10, 3], ['A', 'App', 20, 7]] },
     viz: { kind: 'pivot', x: 'region', split: 'channel', series: [{ key: 'sales', type: 'bar' }, { key: 'cost', type: 'bar' }] } }} />))

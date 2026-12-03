@@ -9,6 +9,12 @@ export interface DrawnSeries {
   name: string
   type: 'bar' | 'line'
   axis: 'left' | 'right'
+  /** Split series of the same measure stack together. */
+  stackGroup?: string
+  /** The legend selects this split value across all measures and axes. */
+  dimensionValue?: string
+  /** On a multi-measure split, the measure's name without the dimension value. */
+  measureLabel?: string
   /** A gap is a row the answer had no number for; it is drawn as a gap, not as a zero. */
   values: (number | null)[]
   /** How this series' numbers are written where they are read whole: the tooltip. */
@@ -106,10 +112,11 @@ function tooltipLine(
   format: PanelFormat | undefined,
   changes: string[] | undefined,
   locale: string,
+  share?: string,
 ) {
   const written = value === null || value === undefined ? '—' : figure(value, format, locale)
   const compared = changes && changes.length > 0 ? ` <span style="opacity:.75">${changes.join(' · ')}</span>` : ''
-  return `${marker}${escapeHtml(name)} <b>${escapeHtml(written)}</b>${compared}`
+  return `${marker}${escapeHtml(name)} <b>${escapeHtml(share ?? written)}</b>${share ? ` (${escapeHtml(written)})` : ''}${compared}`
 }
 
 function escapeHtml(text: string): string {
@@ -126,38 +133,59 @@ function inkOn(color: string): string {
 }
 
 function cartesianOption(
-  {
-    labels,
-    series,
-    stack,
-    area,
-    references,
-    locale = 'en',
-    showValues = false,
-  }: {
-    labels: string[]
-    series: DrawnSeries[]
-    stack?: 'grouped' | 'stacked' | 'percent'
-    area?: boolean
-    references?: DrawnReference[]
-    locale?: string
-    /** Write each bar's number on the bar, with an ink that survives the bar's colour. */
-    showValues?: boolean
-  },
+  drawn: Extract<Drawn, { shape: 'cartesian' }>,
   palette: Palette,
+  hidden: ReadonlySet<string>,
 ): EChartsOption {
-  const hue = (at: number) => palette.hues[at % palette.hues.length]
-  const twoAxes = series.some((one) => one.axis === 'right')
-  // A legend is only worth its row when there is more than one thing to name.
-  const named = series.length > 1
-  const onlyLines = series.every((one) => one.type === 'line')
-  const fitLineRange = onlyLines && !area
+  const { labels, series: source, stack, area, references, locale = 'en', showValues = false } = drawn
+  const dimensions = new Map(chartLegend(drawn).map((value, index) => [value, index]))
+  const measures = new Map(legendMeasures(drawn).map(({ key, style }) => [key, style]))
+  const visible = source.flatMap((one, index) => {
+    const value = one.dimensionValue
+    if (value !== undefined && hidden.has(value)) return []
+    return [{
+      one,
+      color: legendColor(palette, value === undefined ? index : dimensions.get(value) ?? index),
+      measure: one.stackGroup === undefined ? undefined : measures.get(one.stackGroup),
+    }]
+  })
+  const series = visible.map(({ one }) => one)
+  const twoAxes = source.some((one) => one.axis === 'right')
+  const named = dimensions.size === 0 && series.length > 1
+  const onlyLines = source.every((one) => one.type === 'line')
+  const percent = stack === 'percent'
+  const stackKey = (one: DrawnSeries) => `${one.axis}:${one.stackGroup ?? ''}`
+  const stacked = (one: DrawnSeries) => percent || stack === 'stacked' && (area || one.type === 'bar')
+  const fitLineRange = onlyLines && !area && !percent
+  const percentText = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 2 })
+
+  const totals = new Map<string, number[]>()
+  if (percent) {
+    for (const one of series) {
+      const key = stackKey(one)
+      const magnitudes = totals.get(key) ?? labels.map(() => 0)
+      // Use magnitude as the denominator so positive and negative shares cannot cancel each other.
+      one.values.forEach((value, at) => { magnitudes[at] += Math.abs(value ?? 0) })
+      totals.set(key, magnitudes)
+    }
+  }
+  const plotted = series.map((one) => {
+    const magnitudes = totals.get(stackKey(one))
+    return magnitudes ? one.values.map((value, at) => value === null ? null : magnitudes[at] ? value / magnitudes[at] : 0) : one.values
+  })
+  const percentBounds = percent ? {
+    min: series.some((one) => one.values.some((value) => (value ?? 0) < 0)) ? -1 : 0,
+    max: series.some((one) => one.values.some((value) => (value ?? 0) > 0)) ? 1 : 0,
+  } : undefined
+  if (percentBounds && percentBounds.min === percentBounds.max) percentBounds.max = 1
+  // Reference values and their labels are declared in the original unit.
+  const referenceLines = percent ? [] : references ?? []
   // Each line goes on the first series read against its axis: a reference belongs to an axis, not
   // to a series, and drawing it once is what keeps a two-series chart from showing it twice.
   const referencesOn = (at: number) => {
     const side = series[at].axis
     if (series.findIndex((one) => one.axis === side) !== at) return []
-    return (references ?? []).filter((one) => (one.axis === 'right') === (side === 'right'))
+    return referenceLines.filter((one) => one.axis === side)
   }
   const markLine = (at: number) => {
     const lines = referencesOn(at)
@@ -193,34 +221,51 @@ function cartesianOption(
   const valueAxis = (show: boolean, split: boolean, side: 'left' | 'right') => {
     // The axis is written in the unit of the numbers read against it, and stretches to take in any
     // line drawn across it: a target above every bar is still a target somebody has to see.
-    const onSide = series.filter((one) => (one.axis === 'right') === (side === 'right'))
-    const format = onSide[0]?.format
-    const lines = (references ?? []).filter((one) => one.axis === side).map((one) => one.value)
-    const stacked = stack === 'stacked' && !onlyLines
-    const highs = labels.map((_, at) =>
-      stacked
-        ? onSide.reduce((total, one) => total + Math.max(0, one.values[at] ?? 0), 0)
-        : Math.max(...onSide.map((one) => one.values[at] ?? -Infinity)),
-    )
-    const lows = labels.map((_, at) => Math.min(...onSide.map((one) => one.values[at] ?? Infinity)))
-    const dataHigh = highs.length ? Math.max(...highs) : 0
-    const dataLow = lows.length ? Math.min(...lows) : 0
-    const highest = lines.length > 0 ? Math.max(...lines) : null
-    const lowest = lines.length > 0 ? Math.min(...lines) : null
+    const onSide = series.filter((one) => one.axis === side)
+    const format = source.find((one) => one.axis === side)?.format
+    const lines = referenceLines.filter((one) => one.axis === side).map((one) => one.value)
+    const bounds: { min?: number; max?: number } = percentBounds ?? {}
+    if (lines.length > 0) {
+      let dataHigh = fitLineRange ? -Infinity : 0
+      let dataLow = fitLineRange ? Infinity : 0
+      for (const at of labels.keys()) {
+        const stacks = new Map<string, { low: number; high: number }>()
+        for (const one of onSide) {
+          const value = one.values[at]
+          if (value == null) continue
+          if (stacked(one)) {
+            const key = stackKey(one)
+            const extent = stacks.get(key) ?? { low: 0, high: 0 }
+            extent.low += Math.min(0, value)
+            extent.high += Math.max(0, value)
+            stacks.set(key, extent)
+          } else {
+            dataLow = Math.min(dataLow, value)
+            dataHigh = Math.max(dataHigh, value)
+          }
+        }
+        for (const extent of stacks.values()) {
+          dataLow = Math.min(dataLow, extent.low)
+          dataHigh = Math.max(dataHigh, extent.high)
+        }
+      }
+      const highest = Math.max(...lines)
+      const lowest = Math.min(...lines)
+      if (highest > dataHigh) bounds.max = highest + Math.abs(highest) * 0.08
+      if (lowest < dataLow) bounds.min = lowest - Math.abs(lowest) * 0.08
+    }
     return {
       type: 'value' as const,
       show,
       // An unfilled line shows the shape of a change. Bars and areas encode magnitude from zero.
       scale: fitLineRange,
-      ...(highest !== null && highest > dataHigh && stack !== 'percent'
-        ? { max: highest + Math.abs(highest) * 0.08 }
-        : {}),
-      ...(lowest !== null && fitLineRange && lowest < dataLow
-        ? { min: lowest - Math.abs(lowest) * 0.08 }
-        : {}),
+      ...bounds,
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: { color: palette.text, fontSize: 11, formatter: (value: number) => axisText(value, format, locale) },
+      axisLabel: {
+        color: palette.text, fontSize: 11,
+        formatter: (value: number) => percent ? percentText.format(value) : axisText(value, format, locale),
+      },
       splitLine: { show: split, lineStyle: { color: palette.line, opacity: 0.6 } },
     }
   }
@@ -266,14 +311,18 @@ function cartesianOption(
         if (items.length === 0) return ''
         const head = escapeHtml(items[0].axisValueLabel ?? items[0].name ?? '')
         const lines = items.map((item) => {
-          const drawn = series[item.seriesIndex ?? 0]
+          const seriesIndex = item.seriesIndex ?? 0
+          const dataIndex = item.dataIndex ?? 0
+          const drawn = series[seriesIndex]
+          const share = plotted[seriesIndex]?.[dataIndex]
           return tooltipLine(
             item.marker ?? '',
             drawn?.name ?? '',
-            item.value,
+            percent ? drawn?.values[dataIndex] : item.value,
             drawn?.format,
-            drawn?.changes?.[item.dataIndex ?? 0],
+            drawn?.changes?.[dataIndex],
             locale,
+            percent && share != null ? percentText.format(share) : undefined,
           )
         })
         return [head, ...lines].join('<br/>')
@@ -292,15 +341,16 @@ function cartesianOption(
     yAxis: twoAxes
       ? [valueAxis(true, true, 'left'), valueAxis(true, false, 'right')]
       : valueAxis(true, true, 'left'),
-    series: series.map((one, at) => ({
+    series: visible.map(({ one, color, measure }, at) => ({
       name: one.name,
       type: one.type,
       yAxisIndex: one.axis === 'right' ? 1 : 0,
+      ...(stacked(one) ? { stack: stackKey(one), stackStrategy: 'samesign' as const } : {}),
       // A label inside a bar is written on the bar's own colour, so it takes the ink that survives
       // it; a label above the bar sits on the page and keeps the page's ink.
       data:
         showValues && one.type === 'bar'
-          ? one.values.map((value) => ({
+          ? plotted[at].map((value) => ({
               value,
               label: {
                 // The label sits on the bar rather than above it: a row of labels over the bars
@@ -311,31 +361,30 @@ function cartesianOption(
                     : (value ?? 0) < 0
                       ? ('insideBottom' as const)
                       : ('insideTop' as const),
-                color: inkOn(hue(at)),
+                color: inkOn(color),
               },
             }))
-          : one.values,
+          : plotted[at],
       ...markLine(at),
       // A gap where the answer had no number, rather than a line drawn through it as if it had one.
       connectNulls: false,
       ...(one.type === 'line'
         ? {
             showSymbol: one.values.length <= 24,
-            symbolSize: 4,
-            lineStyle: { width: 1.5, color: hue(at) },
-            itemStyle: { color: hue(at) },
-            ...(area ? { areaStyle: { color: hue(at), opacity: 0.16 } } : {}),
+            symbol: measure?.symbol,
+            symbolSize: measure ? 5 : 4,
+            lineStyle: { width: 1.5, color, type: measure?.line },
+            itemStyle: { color },
+            ...(area ? { areaStyle: { color, opacity: 0.16 } } : {}),
           }
         : {
             // Spacing stated as the gap, not the bar: a card is a column wide now, and three bars
             // at a fixed 36px are three sticks with a field of white between them.
             barCategoryGap: '35%',
-            // A stack is only a stack if every bar says the same thing, and a percentage stack says
-            // it over a category rather than over the whole picture.
-            ...(stack && stack !== 'grouped'
-              ? { stack: 'one', ...(stack === 'percent' ? { stackStrategy: 'all' as const } : {}) }
-              : {}),
-            itemStyle: { color: hue(at), opacity: 0.85, borderRadius: [2, 2, 0, 0] },
+            itemStyle: {
+              color, opacity: 0.85, borderRadius: [2, 2, 0, 0],
+              ...(measure?.decal ? { decal: { ...measure.decal, color: `${inkOn(color)}a0` } } : {}),
+            },
             ...(showValues
               ? {
                   label: {
@@ -346,7 +395,7 @@ function cartesianOption(
                       if (value === null || value === undefined) return ''
                       // The bar is a dozen characters wide at most: the compact form fits inside it,
                       // and the tooltip still has the whole number.
-                      return axisText(Number(value), one.format, locale)
+                      return percent ? percentText.format(Number(value)) : axisText(Number(value), one.format, locale)
                     },
                   },
                   // More bars than the card is wide is the ordinary case; the label that would sit
@@ -436,11 +485,55 @@ export type Drawn =
       locale?: string
     }
 
+export function chartLegend(drawn: Drawn): string[] {
+  if (drawn.shape === 'cartesian') {
+    return [...new Set(drawn.series.flatMap((one) => one.dimensionValue === undefined ? [] : [one.dimensionValue]))]
+  }
+  if (drawn.shape === 'slice' || drawn.shape === 'funnel') return [...new Set(drawn.slices.map((one) => one.name))]
+  if (drawn.shape === 'hierarchy') return drawn.nodes.map((one) => one.name)
+  return []
+}
+
+interface MeasureStyle {
+  pattern: 'solid' | 'diagonal' | 'dots' | 'stripes'
+  line: 'solid' | 'dashed' | 'dotted' | number[]
+  symbol: string
+  decal?: { symbol?: string; dashArrayX: number[]; dashArrayY: number[]; rotation?: number }
+}
+
+const MEASURE_STYLES: MeasureStyle[] = [
+  { pattern: 'solid', line: 'solid', symbol: 'circle' },
+  { pattern: 'diagonal', line: 'dashed', symbol: 'diamond', decal: { dashArrayX: [1, 0], dashArrayY: [2, 4], rotation: Math.PI / 4 } },
+  { pattern: 'dots', line: 'dotted', symbol: 'triangle', decal: { symbol: 'circle', dashArrayX: [2, 3], dashArrayY: [2, 3] } },
+  { pattern: 'stripes', line: [6, 2, 1, 2], symbol: 'rect', decal: { dashArrayX: [1, 0], dashArrayY: [2, 4] } },
+]
+
+export function legendMeasures(drawn: Drawn) {
+  if (drawn.shape !== 'cartesian') return []
+  const measures = new Map<string, { name: string; type: DrawnSeries['type'] }>()
+  for (const { stackGroup, measureLabel, type } of drawn.series) {
+    if (stackGroup !== undefined && measureLabel !== undefined) measures.set(stackGroup, { name: measureLabel, type })
+  }
+  return [...measures].map(([key, measure], index) => ({
+    key, ...measure, style: MEASURE_STYLES[index % MEASURE_STYLES.length],
+  }))
+}
+
+function legendColor(palette: Palette, index: number): string {
+  return palette.hues[index % palette.hues.length]
+}
+
+export function legendSwatch(index: number): string {
+  return `rgb(var(${HUE_VARS[index % HUE_VARS.length]}))`
+}
+
+const noHiddenValues: ReadonlySet<string> = new Set()
+
 /** One entry point: the drawing asks what it has been handed, not which kind asked for it. */
-export function chartOption(drawn: Drawn, palette: Palette): EChartsOption {
-  if (drawn.shape === 'slice') return pieOption(drawn.slices, palette)
-  if (drawn.shape === 'funnel') return funnelOption(drawn.slices, palette)
-  if (drawn.shape === 'hierarchy') return sunburstOption(drawn.nodes, palette)
+export function chartOption(drawn: Drawn, palette: Palette, hidden = noHiddenValues): EChartsOption {
+  if (drawn.shape === 'slice') return pieOption(visibleCategories(drawn.slices, palette, hidden), palette)
+  if (drawn.shape === 'funnel') return funnelOption(visibleCategories(drawn.slices, palette, hidden), palette)
+  if (drawn.shape === 'hierarchy') return sunburstOption(visibleCategories(drawn.nodes, palette, hidden), palette)
   if (drawn.shape === 'matrix') return matrixOption(drawn, palette)
   if (drawn.shape === 'radar') return radarOption(drawn, palette)
   if (drawn.shape === 'waterfall') return waterfallOption(drawn, palette)
@@ -451,7 +544,17 @@ export function chartOption(drawn: Drawn, palette: Palette): EChartsOption {
   if (drawn.shape === 'diverging') return divergingOption(drawn, palette)
   // A grid is a table; the app draws it, not the canvas.
   if (drawn.shape === 'grid') return {}
-  return cartesianOption(drawn, palette)
+  return cartesianOption(drawn, palette, hidden)
+}
+
+type Colored<T> = T & { itemStyle: { color: string; opacity?: number } }
+
+function visibleCategories<T extends Slice | TreeNode>(source: T[], palette: Palette, hidden: ReadonlySet<string>): Colored<T>[] {
+  const colors = new Map([...new Set(source.map((one) => one.name))].map((name, index) => [name, legendColor(palette, index)]))
+  return source.flatMap((one) => {
+    const color = colors.get(one.name) ?? palette.stroke
+    return hidden.has(one.name) ? [] : [{ ...one, itemStyle: { color } }]
+  })
 }
 
 /**
@@ -592,7 +695,7 @@ function divergingOption(
   }
 }
 
-function pieOption(slices: Slice[], palette: Palette): EChartsOption {
+function pieOption(slices: Colored<Slice>[], palette: Palette): EChartsOption {
   return {
     animation: false,
     tooltip: {
@@ -610,11 +713,10 @@ function pieOption(slices: Slice[], palette: Palette): EChartsOption {
         type: 'pie',
         radius: ['0%', '68%'],
         center: ['50%', '52%'],
-        data: slices.map((one) => ({ name: one.name, value: one.value })),
+        data: slices,
         label: { color: palette.text, fontSize: 11, formatter: '{b}' },
         labelLine: { lineStyle: { color: palette.line }, length: 8, length2: 8 },
         itemStyle: { borderColor: palette.surface, borderWidth: 1 },
-        color: palette.hues,
       },
     ],
   }
@@ -952,7 +1054,7 @@ function waterfallOption(
   }
 }
 
-function funnelOption(slices: Slice[], palette: Palette): EChartsOption {
+function funnelOption(slices: Colored<Slice>[], palette: Palette): EChartsOption {
   // Widest at the top: a funnel is read as a fall-off, so the order of the rows is the order of the
   // stages and is not sorted away.
   return {
@@ -975,7 +1077,7 @@ function funnelOption(slices: Slice[], palette: Palette): EChartsOption {
         right: '8%',
         minSize: '12%',
         gap: 2,
-        data: slices.map((one, at) => ({ name: one.name, value: one.value, itemStyle: { color: palette.hues[at % palette.hues.length] } })),
+        data: slices,
         label: { color: palette.ink, fontSize: 11, position: 'inside' },
         itemStyle: { borderColor: palette.surface, borderWidth: 1 },
       },
@@ -983,10 +1085,17 @@ function funnelOption(slices: Slice[], palette: Palette): EChartsOption {
   }
 }
 
-function sunburstOption(nodes: TreeNode[], palette: Palette): EChartsOption {
+function sunburstOption(nodes: Colored<TreeNode>[], palette: Palette): EChartsOption {
+  function branch(node: TreeNode, color: string, depth: number): Colored<TreeNode> {
+    return {
+      ...node,
+      itemStyle: { color, opacity: Math.max(0.6, 1 - depth * 0.15) },
+      children: node.children?.map((one) => branch(one, color, depth + 1)),
+    }
+  }
   const series: SunburstSeriesOption = {
     type: 'sunburst',
-    data: nodes,
+    data: nodes.map((node) => branch(node, node.itemStyle.color, 0)),
     radius: ['12%', '92%'],
     // The levels are the point: a ring is one dimension, and a slice of a ring is the next.
     // Clicking a slice zooms back out to the root; the levels are the navigation.
@@ -995,7 +1104,6 @@ function sunburstOption(nodes: TreeNode[], palette: Palette): EChartsOption {
     itemStyle: { borderColor: palette.surface, borderWidth: 1 },
     label: { color: palette.ink, fontSize: 10, rotate: 'radial' },
     levels: [{}, { r0: '12%', r: '46%' }, { r0: '46%', r: '72%' }, { r0: '72%', r: '92%' }],
-    color: palette.hues,
   }
   return {
     animation: false,

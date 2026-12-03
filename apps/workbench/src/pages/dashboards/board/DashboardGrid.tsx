@@ -4,7 +4,7 @@ import { Menu, type MenuItem } from '@console/components/ui'
 import { CopyIcon, DownloadIcon, FolderIcon, MoreIcon, PencilIcon, RefreshIcon, TrashIcon } from '@console/components/icons'
 import type { DashboardPanel, DashboardSection } from '@console/types'
 import type { ChartChrome } from '../../../chart-spec/render/ChartCard'
-import { pickText } from '../../../chart-spec/model/text'
+import { fieldLabelsOf, pickText, structuredChartTitle } from '../../../chart-spec/model/text'
 import { headerInk } from '../../../chart-spec/model/header'
 import { GRID, clampPlacement, settle } from '../model/dashboard'
 
@@ -130,10 +130,10 @@ export function DashboardGrid({
         const shown = preview && preview.id === panel.id ? preview : panel
         // A text panel may have no title at all: its body is the title, and an empty header is
         // better than the platform's word for a panel nobody named.
-        const title =
-          pickText(panel.title, locale, panel.defaultLocale) ??
-          (panel.viz.kind === 'text' ? '' : t('dashboards.untitledPanel'))
         const chromeOf = chrome[panel.id]
+        const title = pickText(panel.title, locale, panel.defaultLocale) ?? chromeOf?.title ??
+          (panel.viz.kind === 'text' ? '' :
+            structuredChartTitle(panel, fieldLabelsOf(undefined, panel.question, { semantic: true }), locale) ?? t('dashboards.untitledPanel'))
         const menu: MenuItem[] = [
           ...(chromeOf?.canRefresh ? [{ label: t('workbench.chartRefresh'), icon: <RefreshIcon size={13} />,
             onSelect: chromeOf.refresh, disabled: chromeOf.refreshing }] : []),

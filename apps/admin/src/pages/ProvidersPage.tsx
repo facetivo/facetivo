@@ -8,7 +8,7 @@ import {
   Pagination,
   Spinner,
 } from '@console/components/ui'
-import { PlusIcon, SearchIcon, TrashIcon } from '@console/components/icons'
+import { PlusIcon, SearchIcon, SettingsIcon, TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { adminApi as api } from '@console/lib/api'
 import { useAuth } from '@console/state/auth'
@@ -25,6 +25,7 @@ export function ProvidersPage() {
   const { can } = useAuth()
   const { push } = useToast()
   const queryClient = useQueryClient()
+  const [titleSettingsOpen, setTitleSettingsOpen] = useState(false)
 
   const [search, setSearch] = useState('')
   const [debounced, setDebounced] = useState('')
@@ -67,8 +68,6 @@ export function ProvidersPage() {
 
   return (
     <>
-      <TitleModelSettings />
-
       <div className="section">
         <div className="toolbar">
           <div className="toolbar-filters">
@@ -84,6 +83,9 @@ export function ProvidersPage() {
             </div>
           </div>
           <div className="toolbar-actions">
+            <Button icon={<SettingsIcon size={15} />} aria-haspopup="dialog" onClick={() => setTitleSettingsOpen(true)}>
+              {t('admin.titleModel.title')}
+            </Button>
             <Button
               variant="primary"
               icon={<PlusIcon size={15} />}
@@ -128,16 +130,9 @@ export function ProvidersPage() {
                     setEditTarget(provider)
                   }}
                 >
-                  <span className="admin-resource-identity">
-                    <span className="access-row-name admin-resource-name" title={provider.name}>{provider.name}</span>
-                    {provider.slug !== provider.name ? <code className="admin-resource-slug" title={provider.slug}>{provider.slug}</code> : null}
-                  </span>
+                  <span className="admin-resource-identity"><span className="access-row-name admin-resource-name" title={provider.name}>{provider.name}</span></span>
                   {!provider.enabled ? <span className="access-chip">{t('providers.disabled')}</span> : null}
-                  <span className="access-row-meta admin-resource-endpoint" title={provider.kind === 'bedrock' ? provider.region : provider.baseUrl}>
-                    {provider.kind === 'bedrock'
-                      ? provider.region
-                      : provider.baseUrl}
-                  </span>
+                  <span className="access-row-meta admin-resource-kind">{t(provider.kind === 'bedrock' ? 'provider.kindBedrock' : 'provider.kindOpenAI')}</span>
                 </button>
                 {can('ai:providers:delete') ? (
                   <IconButton
@@ -159,6 +154,7 @@ export function ProvidersPage() {
         ) : null}
       </div>
 
+      <TitleModelSettings open={titleSettingsOpen} onClose={() => setTitleSettingsOpen(false)} />
       {creating || editTarget ? <ProviderDialog
         provider={editTarget}
         onClose={closeDialog}

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, IconButton, Select, Spinner, Tabs } from '../ui'
+import { Button, IconButton, InfoTip, Select, Spinner, Tabs } from '../ui'
 import { ChevronLeftIcon, ChevronRightIcon, ClockIcon, CopyIcon, DownloadIcon, PanelLeftIcon, PlayIcon } from '../icons'
 import { useI18n } from '../../i18n'
 import type { SQLResultPage, SQLRun, SQLRunError, SQLRunInput } from '../../types'
@@ -21,6 +21,7 @@ function subscribeToPanelWidth(change: () => void) {
 
 const compactPanels = () => window.matchMedia(COMPACT_PANELS).matches
 type Panel = 'catalog' | 'history'
+type CatalogInsert = (text: string, starterEdit?: { from: number; to: number; text: string }) => void
 
 export interface SQLWorkbenchAPI {
   submit: (input: SQLRunInput) => Promise<{ run: SQLRun }>
@@ -32,7 +33,7 @@ export interface SQLWorkbenchAPI {
 
 export function SQLWorkbench({
   title, scopeKey, runID, openRun, api, dialect, initialSQL = '', canRun = true, script = false, catalog,
-  target, backLink, compact: containerCompact, domainId, completions, actions, onLoadRun, showTitle = true,
+  target, backLink, compact: containerCompact, domainId, completions, actions, scopeNotice, onLoadRun, showTitle = true,
 }: {
   title: string
   showTitle?: boolean
@@ -48,15 +49,25 @@ export function SQLWorkbench({
   backLink?: ReactNode
   compact?: boolean
   domainId?: string
-  catalog: (insert: (text: string) => void) => ReactNode
+  catalog: (insert: CatalogInsert) => ReactNode
+  scopeNotice?: ReactNode
   completions: SQLCompletion[]
   actions?: (statement: () => string, empty: boolean) => ReactNode
   onLoadRun?: (run: SQLRun) => void
 }) {
-  const { t, dateTime, errorText, fieldText } = useI18n()
+  const { t, locale, dateTime, errorText, fieldText } = useI18n()
   const queryClient = useQueryClient()
-  const [sql, setSQL] = useState(initialSQL)
+  const [draft, setDraft] = useState<{ sql: string; domainId?: string; starter?: string }>()
+  const sql = draft?.sql ?? initialSQL
+  const changeSQL = (value: string) => setDraft((current) => {
+    if (current?.starter === value && current.domainId === domainId) return undefined
+    if (current?.sql === value) return current
+    return current && (current.sql.trim() || current.starter !== undefined)
+      ? { ...current, sql: value }
+      : { sql: value, domainId, ...(current || !initialSQL ? {} : { starter: initialSQL }) }
+  })
   const [rows, setRows] = useState(500)
+  const previewLimitId = useId()
   const [editorSize, setEditorSize] = useState(dialect === 'dataset' ? 30 : 42)
   const drag = useRef<{ pointer: number; y: number; size: number } | null>(null)
   const editorId = useId()
@@ -86,6 +97,7 @@ export function SQLWorkbench({
   const [previous, setPrevious] = useState<string>()
   const editor = useRef<SQLEditorHandle | null>(null)
   const fallback = useRef<HTMLTextAreaElement>(null)
+  const focusedStarter = useRef<string | undefined>(undefined)
   const runRequest = useRef<{ signature: string; key: string }>(null)
   const submitting = useRef(false)
   const runKey = ['sql-run', scopeKey, runID]
@@ -110,12 +122,14 @@ export function SQLWorkbench({
     refetchInterval: (query) => query.state.data?.items.some(active) ? 2000 : false,
   })
   const submit = useMutation({
-    mutationFn: ({ input }: { input: SQLRunInput; offset: number; draft: string }) => api.submit(input),
-    onSuccess: ({ run: next }, { offset, draft }) => {
+    mutationFn: ({ input }: { input: SQLRunInput; offset: number; draft: typeof draft; sql: string }) => api.submit(input),
+    onSuccess: ({ run: next }, { input, offset, draft: performedDraft, sql: performedSQL }) => {
       if (run?.results?.length) setPrevious(run.id)
       runRequest.current = null
       queryClient.setQueryData(['sql-run', scopeKey, next.id], { run: next })
-      setSubmitted({ run: next.id, offset, draft })
+      setSubmitted({ run: next.id, offset, draft: performedSQL })
+      if (input.sql === performedSQL.trim()) setDraft((current) => current && current === performedDraft
+        ? { sql: current.sql, domainId: input.domainId } : current)
       openRun(next.id)
       void queryClient.invalidateQueries({ queryKey: listKey })
     },
@@ -131,6 +145,7 @@ export function SQLWorkbench({
 
   const selection = () => editor.current?.selection() ?? {
     from: fallback.current?.selectionStart ?? 0, to: fallback.current?.selectionEnd ?? 0,
+    intentional: focusedStarter.current === sql,
   }
   const current = () => {
     const { from, to } = selection()
@@ -140,12 +155,21 @@ export function SQLWorkbench({
     const { from, to } = current()
     return sql.slice(from, to).trim()
   }
-  const insert = (text: string) => {
-    if (editor.current) editor.current.insert(text)
-    else {
-      const { from, to } = selection()
-      setSQL(sql.slice(0, from) + text + sql.slice(to))
-    }
+  const insert: CatalogInsert = (text, starterEdit) => {
+    const caret = selection()
+    const { from, to, text: value } = !draft && !caret.intentional && starterEdit
+      ? starterEdit : { ...caret, text }
+    if (editor.current) editor.current.insert(value, { from, to })
+    else if (sql.slice(from, to) !== value) changeSQL(sql.slice(0, from) + value + sql.slice(to))
+    if (compact) setCompactPanel(null)
+    requestAnimationFrame(() => {
+      const offset = from + value.length
+      if (editor.current) editor.current.reveal(offset)
+      else if (fallback.current) {
+        fallback.current.focus()
+        fallback.current.setSelectionRange(offset, offset)
+      }
+    })
   }
   const execute = (wholeScript: boolean) => {
     if (!canRun || submitting.current) return
@@ -161,7 +185,7 @@ export function SQLWorkbench({
     submit.mutate({
       input: { sql: statement, script: wholeScript, maxRows: rows, domainId, submitKey: runRequest.current.key },
       offset: from + raw.length - raw.trimStart().length,
-      draft: sql,
+      draft, sql,
     })
   }
 
@@ -169,7 +193,8 @@ export function SQLWorkbench({
   const resultEntries = run?.results ?? []
   const hasResultError = resultEntries.some((result) => result.kind === 'error')
   const scriptStopped = run?.status === 'failed' && hasResultError && resultEntries.length > 1
-  const draftDiffers = run && (run.sql.trim() !== sql.trim() || run.domainId !== domainId)
+  const draftDiffers = run && (run.sql.trim() !== sql.trim() || (run.domainId || undefined) !== domainId || run.maxRows !== rows)
+  const movedDraft = dialect === 'dataset' && draft?.sql.trim() && draft.domainId !== domainId
   const expired = Boolean(run?.expiresAt && Date.parse(run.expiresAt) <= Date.now())
   const elapsed = run?.startedAt
     ? Math.max(0, ((run.finishedAt ? Date.parse(run.finishedAt) : Date.now()) - Date.parse(run.startedAt)) / 1000)
@@ -244,20 +269,22 @@ export function SQLWorkbench({
             {t('sql.run')}
           </Button>
           {script ? <Button size="sm" disabled={!canRun || !sql.trim() || submit.isPending} onClick={() => execute(true)}>{t('sql.runScript')}</Button> : null}
-          <div className="sql-workbench-limit"><span aria-hidden="true">{t('sql.maxRows')}</span>
-            <Select aria-label={t('sql.maxRows')} title={t('sql.maxRows')} value={rows} onChange={(event) => setRows(Number(event.target.value))}>
-              {[100, 500, 1000, 2000].map((count) => <option key={count} value={count}>{t('sql.rowCount', { count })}</option>)}
+          <div className="sql-workbench-limit"><label htmlFor={previewLimitId}>{t('sql.previewLimit')}</label>
+            <Select id={previewLimitId} value={rows} onChange={(event) => setRows(Number(event.target.value))}>
+              {[100, 500, 1000, 2000].map((count) => <option key={count} value={count}>{count.toLocaleString(locale)}</option>)}
             </Select>
+            <InfoTip label={t('sql.previewLimit')}>{t('sql.previewLimitHint')}</InfoTip>
           </div>
           {actions && canRun ? actions(selectedSQL, !sql.trim()) : null}
         </div>
+        {scopeNotice ?? (movedDraft ? <p className="sql-workbench-scope-notice" role="status">{t('sql.scopeChangedDraft')}</p> : null)}
         {issue ? <p className="sql-workbench-error" role="alert">{issue}</p> : null}
         <div id={editorId} className="sql-workbench-editor" style={{ '--editor-height': `${editorSize}vh` } as CSSProperties}>
           <Suspense fallback={<textarea ref={fallback} aria-label={t('sql.editor')} value={sql}
-            onChange={(event) => setSQL(event.target.value)} onKeyDown={(event) => {
+            onFocus={() => { focusedStarter.current = sql }} onChange={(event) => changeSQL(event.target.value)} onKeyDown={(event) => {
               if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); execute(false) }
             }} />}>
-            <Editor label={t('sql.editor')} value={sql} onChange={setSQL} onRun={() => execute(false)} onReady={(value) => { editor.current = value }}
+            <Editor label={t('sql.editor')} value={sql} onChange={changeSQL} onRun={() => execute(false)} onReady={(value) => { editor.current = value }}
               workbenchTheme={dialect === 'dataset'} dark={document.documentElement.dataset.theme === 'dark'} completions={completions} />
           </Suspense>
         </div>
@@ -294,7 +321,11 @@ export function SQLWorkbench({
                   {run.expiresAt && resultEntries.length > 0 ? <p className="muted">{t('sql.expires', { time: dateTime(run.expiresAt) })}</p> : null}
                   {draftDiffers ? <>
                     <pre aria-label={t('sql.submitted')}>{run.sql}</pre>
-                    <Button size="sm" onClick={() => { setSQL(run.sql); onLoadRun?.(run) }}>{t('sql.useStatement')}</Button>
+                    <Button size="sm" onClick={() => {
+                      setDraft({ sql: run.sql, domainId: run.domainId || undefined })
+                      setRows(run.maxRows)
+                      onLoadRun?.(run)
+                    }}>{t('sql.useStatement')}</Button>
                   </> : null}
                 </div>
               </details>

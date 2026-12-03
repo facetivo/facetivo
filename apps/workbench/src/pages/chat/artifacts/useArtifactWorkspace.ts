@@ -2,6 +2,7 @@ import { newID } from '@console/lib/id'
 import { useEffect, useRef, useState } from 'react'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { SetURLSearchParams } from 'react-router-dom'
+import { useI18n } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
 import type { ArtifactTab } from '../../../components/artifacts/ArtifactsPanel'
 
@@ -37,6 +38,7 @@ export function useArtifactWorkspace({ scope, homeKey, route, setNarrow, setSear
   setNarrow: (narrow: boolean) => void; setSearch: SetURLSearchParams
   shellWidth: number; railWidth: number; historyWidth?: number; collapse: () => void
 }) {
+  const { t } = useI18n()
   const queryClient = useQueryClient()
   const [workspace, setWorkspace] = useState(() => readWorkspace(scope))
   const current = workspace.scope === scope ? workspace : readWorkspace(scope)
@@ -70,10 +72,12 @@ export function useArtifactWorkspace({ scope, homeKey, route, setNarrow, setSear
   })) })
   const openTab = tabs.find((tab) => tab.id === activeTab) ?? tabs[0] ?? null
   const strip: ArtifactTab[] = tabs.map((tab) => {
-    const document = tab.docId ? details[ids.indexOf(tab.docId)]?.data?.document : undefined
-    return { id: tab.id, label: tab.docId
-      ? document && (document.groupId ?? '') === homeKey ? document.title : tab.docId
-      : null }
+    if (!tab.docId) return { id: tab.id, label: null }
+    const detail = details[ids.indexOf(tab.docId)]
+    const document = detail?.data?.document
+    const label = document && (document.groupId ?? '') === homeKey ? document.title
+      : detail?.isPending ? t('artifacts.document') : t('artifacts.documentUnavailable')
+    return { id: tab.id, label }
   })
   const updateRoute = (docId: string | null) => setSearch((previous) => {
     const next = new URLSearchParams(previous)

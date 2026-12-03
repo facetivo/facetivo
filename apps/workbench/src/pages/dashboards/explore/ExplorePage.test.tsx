@@ -130,7 +130,7 @@ it('discloses optional columns explicitly and keeps configured or required colum
   const user = userEvent.setup()
   mount()
   await screen.findByTestId('preview-result')
-  const split = screen.getByRole('button', { name: 'dashboards.splitByDimension' })
+  const split = await screen.findByRole('button', { name: 'dashboards.splitByDimension' })
   expect(split).toHaveAttribute('aria-expanded', 'false')
   expect(screen.queryByRole('group', { name: 'dashboards.columns' })).toBeNull()
   await user.click(split)
@@ -153,6 +153,26 @@ it('discloses optional columns explicitly and keeps configured or required colum
   await user.click(columns().getByRole('button', { name: 'dashboards.remove' }))
   expect(columns().getByRole('button', { name: 'dashboards.chooseSplitDimension' })).toBeVisible()
   expect(screen.queryByRole('button', { name: 'dashboards.splitByDimension' })).toBeNull()
+})
+
+it('omits unavailable split and comparison controls, and describes output by field and operation', async () => {
+  const user = userEvent.setup()
+  mocks.shape.mockResolvedValueOnce({ dataset: { slug: 'orders', name: 'Orders', defaultLocale: 'en', measures: [], columns: [
+    { name: 'region', labels: { en: 'Sales region' }, type: 'text', show: true, filter: true, aggregate: false, time: false },
+    { name: 'amount', labels: { en: 'Amount in USD' }, type: 'number', show: false, filter: true, aggregate: true, time: false },
+  ] } })
+  mount()
+  const catalog = within(await screen.findByRole('group', { name: 'datasets.flagDimension' }))
+  expect(await catalog.findByRole('button', { name: 'Sales region' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'dashboards.splitByDimension' })).toBeNull()
+
+  await user.click(screen.getByRole('tab', { name: 'dashboards.tabContent' }))
+  expect(screen.queryByText('dashboards.compare', { exact: true })).toBeNull()
+  const aggregate = screen.getByRole('button', { name: 'Sum · Amount in USD' })
+  expect(aggregate).toHaveAttribute('title', 'Sum · Amount in USD')
+  await user.click(aggregate)
+  const field = screen.getByRole('dialog', { name: 'Sum · Amount in USD' })
+  expect(within(field).queryByText('sum_amount', { exact: true })).toBeNull()
 })
 
 it('renames selected dimensions and aggregates in both languages without changing the query', async () => {

@@ -57,7 +57,7 @@ export function DatasetsPage() {
   usePaneNavigationFocus(location.pathname, listSelected, compact && Boolean(id), listSelected ? directoryRef : inspectorRef)
   useEffect(() => {
     if (!id && restoreRef.current && rootRef.current) {
-      const target = [...rootRef.current.querySelectorAll<HTMLButtonElement>('[data-dataset-id]')].find((one) => one.dataset.datasetId === restoreRef.current)
+      const target = [...rootRef.current.querySelectorAll<HTMLAnchorElement>('[data-dataset-id]')].find((one) => one.dataset.datasetId === restoreRef.current)
       ;(target ?? searchRef.current)?.focus({ preventScroll: true })
       restoreRef.current = null
     }
@@ -94,7 +94,7 @@ export function DatasetsPage() {
   const sections = catalogReady ? listQuery.data?.pages.flatMap((page) => page.sections) ?? [] : []
   const loaded = sections.flatMap((section) => section.items)
   const selectedDomain = domainsQuery.data?.items.find((item) => item.id === domainId)
-  const domainName = detail?.domainId ? detail.domainName || detail.domainId : t('datasets.standalone')
+  const domainName = detail?.domainId ? detail.domainName || t('datasets.domain') : t('datasets.standalone')
   const siblingScope = detail?.domainId ? domainName : t('datasets.standaloneDatasets')
   const inspectorVisible = Boolean(id) && (!compact || !listSelected)
   const heading = inspectorVisible ? detail?.name || t('datasets.detailTitle') : t('nav.datasets')
@@ -109,6 +109,7 @@ export function DatasetsPage() {
   }
   const toggleLabel = compact ? t(listSelected ? 'workbench.layout.backToContent' : 'workbench.layout.backToList', { name: t('nav.datasets') }) : t(open ? 'workbench.layout.hideList' : 'workbench.layout.showList', { name: t('nav.datasets') })
   const activeIndex = loaded.findIndex((one) => one.id === id)
+  const refreshFailed = listQuery.isError || (!id && domainsQuery.isError) || detailQuery.isError
   const refresh = () => {
     if (catalogReady) {
       if (listQuery.isFetchNextPageError) void listQuery.fetchNextPage()
@@ -132,15 +133,15 @@ export function DatasetsPage() {
     } })
   }
   const rows = (list: WorkbenchDataset[]) => <div className="wb-dataset-entries">
-    {list.map((dataset) => <button type="button" className={`wb-row wb-directory-entry wb-dataset-entry${id === dataset.id ? ' wb-row-on' : ''}`} key={dataset.id} data-dataset-id={dataset.id} data-active={id === dataset.id || undefined}
-      aria-current={id === dataset.id ? 'true' : undefined} onClick={() => select(dataset.id)}>
+    {list.map((dataset) => <Link className={`wb-row wb-directory-entry wb-dataset-entry${id === dataset.id ? ' wb-row-on' : ''}`} key={dataset.id} data-dataset-id={dataset.id} data-active={id === dataset.id || undefined}
+      aria-current={id === dataset.id ? 'page' : undefined} to={space.href(`/datasets/${encodeURIComponent(dataset.id)}`)}
+      replace={id === dataset.id} state={{ datasetDirectory: { ...view, listSelected: false, returnFocus: false } }}>
       <SchemaIcon size={15} />
       <span className="dataset-row-identity">
         <span className="wb-row-name dataset-row-name" title={dataset.name}>{dataset.name}</span>
-        {dataset.slug !== dataset.name ? <code className="dataset-row-slug" title={dataset.slug}>{dataset.slug}</code> : null}
       </span>
       <ChevronRightIcon className="wb-dataset-entry-arrow" size={13} />
-    </button>)}
+    </Link>)}
   </div>
 
   const paneSwitch = id ? <button type="button" className="wb-pane-switch" aria-label={toggleLabel} title={toggleLabel} aria-expanded={compact ? undefined : directoryVisible} aria-controls={directoryId} onClick={toggleDirectory}>
@@ -153,8 +154,16 @@ export function DatasetsPage() {
     <PageHead variant={inspectorVisible ? undefined : 'page'}
       toggle={paneSwitch}
       directoryControls={splitHeader ? <>{paneSwitch}<span>{t('nav.datasets')}</span></> : undefined} action={<>
+      {!compact && inspectorVisible ? <div className="wb-dataset-inspector-actions" role="group" aria-label={t('datasets.content.directory')}>
+        {loaded.length > 1 && activeIndex >= 0 ? <>
+          <IconButton label={t('datasets.content.previous')} disabled={activeIndex === 0} onClick={() => select(loaded[activeIndex - 1].id)}><ChevronLeftIcon size={15} /></IconButton>
+          <IconButton label={t('datasets.content.next')} disabled={activeIndex >= loaded.length - 1} onClick={() => select(loaded[activeIndex + 1].id)}><ChevronRightIcon size={15} /></IconButton>
+        </> : null}
+        <IconButton label={t('common.close')} title={t('datasets.catalogAll')} onClick={close}><CloseIcon size={16} /></IconButton>
+      </div> : null}
       <Button ref={sqlRef} size="sm" onClick={openSql}>{t('sql.open')}</Button>
-      <IconButton label={t('common.retry')} onClick={refresh} disabled={listQuery.isFetching || domainsQuery.isFetching || detailQuery.isFetching}><RefreshIcon size={15} /></IconButton>
+      {!compact || refreshFailed ? <IconButton label={t(refreshFailed ? 'common.retry' : 'common.refresh')} onClick={refresh}
+        disabled={listQuery.isFetching || domainsQuery.isFetching || detailQuery.isFetching}><RefreshIcon size={15} /></IconButton> : null}
     </>}>
       <h1 className={inspectorVisible ? 'wb-resource-title' : 'wb-page-title'} title={heading}>{heading}</h1>
     </PageHead>
@@ -196,17 +205,6 @@ export function DatasetsPage() {
       </section>
       {id && directoryVisible && !compact ? <PanelResize resize={resize} label={t('workbench.layout.resizePanel', { name: t('datasets.content.directory') })} /> : null}
       {id ? <section ref={inspectorRef} tabIndex={-1} className="wb-dataset-inspector" aria-label={t('datasets.detailTitle')} hidden={!inspectorVisible} inert={!inspectorVisible}>
-        <header className="wb-dataset-inspector-head">
-          {detail ? <div className="wb-dataset-identity"><code title={detail.slug}>{detail.slug}</code>
-            <DatasetFieldReference value={detail.slug} label={t('datasets.content.copyReference')} />
-            <span title={domainName}>{domainName}</span>
-          </div> : null}
-          <div className="wb-dataset-inspector-actions">
-            <IconButton label={t('datasets.content.previous')} disabled={activeIndex <= 0} onClick={() => select(loaded[activeIndex - 1].id)}><ChevronLeftIcon size={15} /></IconButton>
-            <IconButton label={t('datasets.content.next')} disabled={activeIndex < 0 || activeIndex >= loaded.length - 1} onClick={() => select(loaded[activeIndex + 1].id)}><ChevronRightIcon size={15} /></IconButton>
-            <IconButton label={t('common.close')} onClick={close}><CloseIcon size={16} /></IconButton>
-          </div>
-        </header>
         {detailQuery.isPending ? <div className="panel-loading"><Spinner /></div> : detailQuery.isError ? <div className="wb-dataset-notice" role="alert"><EmptyState title={t('datasets.detailLoadError')} description={errorText(detailQuery.error)} /></div> : detail ? <DatasetInspector key={`${home}:${detail.id}`} dataset={detail} domainName={domainName} /> : null}
       </section> : null}
     </div>
@@ -243,7 +241,9 @@ function DatasetInspector({ dataset, domainName }: { dataset: WorkbenchDataset; 
       {pane === 'about' ? <div className="wb-dataset-about">
         {dataset.description ? <p>{dataset.description}</p> : null}
         {!dataset.domainId ? <p>{t('datasets.standaloneHint')}</p> : null}
-        <dl><dt>{t('datasets.domain')}</dt><dd>{domainName}</dd><dt>{t('datasets.kind')}</dt><dd>{t(`datasets.kind${dataset.kind === 'table' ? 'Table' : dataset.kind === 'virtual' ? 'Virtual' : 'Physical'}`)}</dd><dt>{t('datasets.tabAccess')}</dt><dd>{t(dataset.restricted ? 'datasets.content.restricted' : 'datasets.content.unrestricted')}</dd>
+        <dl><dt>{t('datasets.content.reference')}</dt><dd className="wb-dataset-about-reference"><code>{dataset.slug}</code>
+          <DatasetFieldReference value={dataset.slug} label={t('datasets.content.copyReference')} />
+        </dd><dt>{t('datasets.domain')}</dt><dd>{domainName}</dd><dt>{t('datasets.kind')}</dt><dd>{t(`datasets.kind${dataset.kind === 'table' ? 'Table' : dataset.kind === 'virtual' ? 'Virtual' : 'Physical'}`)}</dd><dt>{t('datasets.tabAccess')}</dt><dd>{t(dataset.restricted ? 'datasets.content.restricted' : 'datasets.content.unrestricted')}</dd>
           <dt>{t('datasets.resultMode')}</dt><dd>{t(dataset.resultMode === 'aggregate' ? 'datasets.aggregateOnly' : 'datasets.allowDetail')}</dd>
         </dl>
         <details><summary>{t('datasets.content.queryLimits')}</summary><dl><dt>{t('datasets.queryTimeout')}</dt><dd>{bound(dataset.queryTimeoutSeconds)}</dd><dt>{t('datasets.answerTtl')}</dt><dd>{bound(dataset.answerTtlSeconds)}</dd><dt>{t('datasets.refresh')}</dt><dd>{bound(dataset.refreshSeconds)}</dd></dl></details>

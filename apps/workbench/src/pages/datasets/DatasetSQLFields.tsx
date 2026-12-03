@@ -8,7 +8,10 @@ import { DatasetFieldDrawer, DatasetFieldTree, DatasetFieldEntry, fieldNodeMatch
 import { FieldCatalogFilter, acceptsCatalogColumn, type FieldCatalogKind } from '@console/components/dataset/fields/FieldCatalogFilter'
 import './dataset-sql-fields.css'
 
-export function DatasetSQLFields({ dataset, insertName }: { dataset: DatasetShape; insertName: (name: string, literal?: boolean) => void }) {
+export function DatasetSQLFields({ dataset, insertName }: {
+  dataset: DatasetShape
+  insertName: (name: string, literal?: boolean, reference?: boolean) => void
+}) {
   const { t, locale } = useI18n()
   const [filter, setFilter] = useState<FieldCatalogKind>('all')
   const [search, setSearch] = useState('')
@@ -31,8 +34,8 @@ export function DatasetSQLFields({ dataset, insertName }: { dataset: DatasetShap
 
   return <section className="dataset-sql-fields" aria-label={t('sql.datasetFields', { name: dataset.name })}>
     <header>
-      <h3 title={dataset.name}>{dataset.name}</h3>
-      <IconButton type="button" label={t('sql.insertReference')} onClick={() => insertName(dataset.slug)}><PlusIcon size={15} /></IconButton>
+      <h3>{t('sql.fields')}</h3>
+      <IconButton type="button" label={t('sql.insertDatasetReference', { name: dataset.name })} onClick={() => insertName(dataset.slug, false, true)}><PlusIcon size={15} /></IconButton>
     </header>
     {dataset.resultMode === 'aggregate' ? <div className="heading-with-info">
       <span className="field-hint">{t('datasets.aggregateOnly')}</span>

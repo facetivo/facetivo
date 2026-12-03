@@ -11,9 +11,9 @@ import type { DatasetAnswer, PanelCompareAnswer, PanelFilter, QueryFilter } from
 import { change, figure, formatFor, label, pointsText } from '../model/format'
 import { Number as NumberView } from './Number'
 import { Cell, ChangeText, KIND_TEXT, scaleVars, Table, TOTALS_TEXT } from './Table'
-import type { ChartPanel, ChartViz } from '../model/spec'
+import type { ChartPanel, ChartViz, PanelFormat } from '../model/spec'
 import { binsOf, type Drawn, type DrawnReference, type DrawnSeries, type Slice, type TreeNode } from './option'
-import { fieldLabelsOf, outputLabel, pickText, type Localized } from '../model/text'
+import { fieldLabelsOf, outputLabel, pickText, structuredChartTitle, type Localized } from '../model/text'
 import { lookColumn, ruleFor, signLook } from '../model/conditional'
 import { headerInk, tableHeadProps } from '../model/header'
 import { changesAt, compareActive, comparedColumns, compareRequest, pointsScale, type Change } from '../model/compare'
@@ -28,6 +28,7 @@ const Chart = lazy(() => import('./Chart'))
 // several of these side by side, which is why the card knows nothing about rows.
 /** What a card can say about the answer it is holding, for whoever draws its header. */
 export interface ChartChrome {
+  title?: string
   rowCount: number
   /** How long the answer took, when it was timed now. A stored or written-in answer has no such
    *  number, and inventing a zero for it would be a duration for work nobody did. */
@@ -48,6 +49,7 @@ export default function ChartCard({
   onPick,
   bare = false,
   captionless = false,
+  showRowIndex = true,
   onChrome,
   refreshKey,
 }: {
@@ -72,6 +74,7 @@ export default function ChartCard({
   bare?: boolean
   /** The card around this one already names the figure, so a lone number carries no caption. */
   captionless?: boolean
+  showRowIndex?: boolean
   /** Handed the answer's facts and controls, so a header somewhere above can show them. */
   onChrome?: (chrome: ChartChrome | null) => void
 }) {
@@ -125,6 +128,13 @@ export default function ChartCard({
     if (canvas) {
       canvas.dispatchEvent(new CustomEvent('wb:capture', { bubbles: true }))
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      if (figure.querySelector('.wb-chart-legend')) {
+        out = await captureElement(card ?? figure, {
+          hidden: CARD_HIDDEN, hideCanvases: true, paintCanvases: true, clipCanvases: true, fitRect: true,
+        })
+      }
+    }
+    if (canvas && !out) {
       const bar = head ?? tools
       const surface = getComputedStyle(card ?? figure).backgroundColor
       const page = surface === 'rgba(0, 0, 0, 0)' ? '#ffffff' : surface
@@ -159,7 +169,7 @@ export default function ChartCard({
         }
       }
       ctx.drawImage(canvas, 0, headHeight, width, chartHeight)
-    } else {
+    } else if (!canvas) {
       // A table or a figure is DOM rather than a canvas: the card is serialized with its computed
       // styles into an SVG and drawn as one picture, title bar included.
       out = await captureElement(card ?? figure, { hidden: CARD_HIDDEN, expand: true })
@@ -315,16 +325,18 @@ export default function ChartCard({
     retry: false,
   })
   const fieldLabels = useMemo(
-    () => fieldLabelsOf(shapeQuery.data?.dataset, panel.question),
+    () => fieldLabelsOf(shapeQuery.data?.dataset, panel.question, { semantic: Boolean(panel.question) }),
     [shapeQuery.data?.dataset, panel.question],
   )
   const fieldLocale = shapeQuery.data?.dataset.defaultLocale
+  const fallbackTitle = !title && panel.question ? structuredChartTitle(panel, fieldLabels, locale, fieldLocale) : undefined
 
   // Reported upwards rather than drawn here: the card's header is somebody else's row.
   const chrome = useMemo<ChartChrome | null>(
     () =>
       drawn || askLive || panel.viz.kind === 'text'
         ? {
+            title: fallbackTitle,
             rowCount: drawn?.rowCount ?? 0,
             elapsedMs: askLive ? drawn?.elapsedMs : undefined,
             hasSql: Boolean(drawn?.sql ?? panel.sql),
@@ -336,7 +348,7 @@ export default function ChartCard({
             exportPicture: drawn || panel.viz.kind === 'text' ? copyPicture : undefined,
           }
         : null,
-    [drawn, chromeRefreshing, sqlOpen, askLive, refresh, toggleSql, panel.sql, panel.viz.kind, copyPicture],
+    [fallbackTitle, drawn, chromeRefreshing, sqlOpen, askLive, refresh, toggleSql, panel.sql, panel.viz.kind, copyPicture],
   )
   // The callback is read at report time: a header that re-renders must not re-report.
   const report = useRef(onChrome)
@@ -455,6 +467,7 @@ export default function ChartCard({
           answer={drawn}
           compare={compared}
           captionless={captionless}
+          showRowIndex={showRowIndex}
           locale={locale}
           fieldLabels={fieldLabels}
           fieldLocale={fieldLocale}
@@ -548,6 +561,7 @@ function Body({
   answer,
   compare,
   captionless,
+  showRowIndex,
   locale,
   fieldLabels,
   fieldLocale,
@@ -557,6 +571,7 @@ function Body({
   answer: DatasetAnswer
   compare: PanelCompareAnswer | null
   captionless: boolean
+  showRowIndex: boolean
   locale: string
   fieldLabels: Record<string, Localized>
   fieldLocale?: string
@@ -593,6 +608,7 @@ function Body({
       locale={locale}
       viz={panel.viz}
       compare={compare}
+      withRowIndex={showRowIndex}
     />
   )
 
@@ -632,6 +648,10 @@ function Body({
   if (read_.needsRaw) {
     return <p className="wb-chart-note">{t('workbench.chartNeedsRaw')}</p>
   }
+  if (read_.duplicateGroups) return <>
+    <p className="wb-chart-note" role="status">{t('workbench.chartDuplicateGroups')}</p>
+    {tableOf()}
+  </>
   if (read_.missing !== undefined) {
     return (
       <p className="wb-chart-note wb-chart-bad">
@@ -659,9 +679,16 @@ function Body({
 
   // The box is held open while the library loads, so the sentence under the fence does not
   // jump once the picture arrives.
+  const legendKey = drawn.shape === 'cartesian' ? panel.viz.split : panel.viz.x
+  const legendDimension = legendKey ? headers[answer.columns.indexOf(legendKey)] : undefined
   return (
     <Suspense fallback={<div className="wb-chart-canvas" />}>
-      <Chart drawn={drawn} onPick={onPick} />
+      <Chart
+        key={JSON.stringify([panel.dataset ?? panel.objectId ?? panel.sql, drawn.shape, legendKey])}
+        drawn={drawn}
+        legendDimension={legendDimension}
+        onPick={onPick}
+      />
     </Suspense>
   )
 }
@@ -687,6 +714,8 @@ function headersOf(
 
 /** What reading an answer produced, or why it could not produce anything. */
 interface Read {
+  /** More than one result for the same pair would overwrite a cell. */
+  duplicateGroups?: boolean
   /** The key the answer does not have, when the spec named one it does not have. */
   missing?: string
   /** A grid or a flow with no second dimension has nothing to shade or route between. */
@@ -859,6 +888,15 @@ function read(
   }
 
   const xi = at(x)
+  if (viz.split) {
+    const si = at(viz.split)
+    const pairs = new Set<string>()
+    for (const row of answer.rows) {
+      const pair = JSON.stringify([name(row[xi]), name(row[si])])
+      if (pairs.has(pair)) return { duplicateGroups: true }
+      pairs.add(pair)
+    }
+  }
 
   // A pivot is the one drawing that takes several numbers: each gets its own band of columns.
   if (viz.kind === 'pivot') {
@@ -947,61 +985,75 @@ function read(
     }
   }
 
-  // A split is one number seen under a second dimension: the answer arrives one row per pair, and
-  // the picture wants one series per value of the split.
+  const comparing = compare && compareActive(viz.compare) ? viz.compare : undefined
+  const comparedIndices = comparing ? comparedColumns(answer.columns, comparing) : []
+  const comparisonsFor = (column: number, format: PanelFormat | undefined, rows: (number | undefined)[]) => {
+    if (!compare || !comparing || !comparedIndices.includes(column)) return undefined
+    const scale = pointsScale(format)
+    return rows.map((row) => row === undefined ? [] : changesAt(compare, comparing, row, column, scale)
+      .map((change) => changeLine(change, locale, words)))
+  }
+
+  // A split creates one series per group and measure. Keep the source row for comparisons.
   if (viz.split) {
     const si = at(viz.split)
-    const yi = at(numbers[0].key)
-    const categories: string[] = []
-    const groups: string[] = []
-    const cells = new Map<string, number | null>()
-    for (const row of answer.rows) {
+    const categories = new Set<string>()
+    const groups = new Map<string, Map<string, number>>()
+    answer.rows.forEach((row, index) => {
       const category = name(row[xi])
       const group = name(row[si])
-      if (!categories.includes(category)) categories.push(category)
-      if (!groups.includes(group)) groups.push(group)
-      cells.set(`${category}\u0000${group}`, number(row[yi]))
-    }
+      categories.add(category)
+      const groupedRows = groups.get(group) ?? new Map<string, number>()
+      groupedRows.set(category, index)
+      groups.set(group, groupedRows)
+    })
+    const labels = [...categories]
+    const series = numbers.flatMap(({ key, axis }) => {
+      const column = at(key)
+      const format = formatFor(key, panel)
+      const measureLabel = numbers.length > 1 ? headers[column] ?? key : undefined
+      return [...groups].map(([group, groupRows]): DrawnSeries => {
+        const rows = labels.map((category) => groupRows.get(category))
+        return {
+          name: measureLabel === undefined ? group : `${measureLabel} · ${group}`,
+          type: viz.kind === 'line' || viz.kind === 'area' ? 'line' : 'bar',
+          axis: axis ?? 'left',
+          stackGroup: key,
+          dimensionValue: group,
+          measureLabel,
+          values: rows.map((row) => row === undefined ? null : number(answer.rows[row][column])),
+          format,
+          changes: comparisonsFor(column, format, rows),
+        }
+      })
+    })
     return {
       drawn: {
         shape: 'cartesian',
-        labels: categories,
+        labels,
         stack: viz.stack ?? 'grouped',
         area: viz.kind === 'area',
         showValues: Boolean(viz.showValues),
-        series: groups.map((group) => ({
-          name: group,
-          // The pivot decides how many series; the panel decides what shape they are.
-          type: viz.kind === 'line' || viz.kind === 'area' ? 'line' : 'bar',
-          axis: 'left',
-          values: categories.map((category) => cells.get(`${category}\u0000${group}`) ?? null),
-          format: formatFor(numbers[0].key, panel),
-        })),
+        references: referencesOf(viz, series, locale),
+        locale,
+        series,
       },
     }
   }
 
   const labels = answer.rows.map((row) => name(row[xi]))
-  const comparing = compare && compareActive(viz.compare) ? viz.compare : undefined
+  const comparisonRows = comparing ? answer.rows.map((_, row) => row) : []
   const series: DrawnSeries[] = numbers.map((one) => {
     const yi = at(one.key)
     const values = answer.rows.map((row) => number(row[yi]))
+    const format = formatFor(one.key, panel)
     return {
       name: headers[yi] ?? one.key,
       type: viz.kind === 'area' ? 'line' : one.type,
       axis: one.axis ?? 'left',
       values,
-      format: formatFor(one.key, panel),
-      // How each point compares, written once here: the tooltip is where a reader asks.
-      ...(comparing && comparedColumns(answer.columns, comparing).includes(yi)
-        ? {
-            changes: answer.rows.map((_, row) =>
-              changesAt(compare!, comparing, row, yi, pointsScale(formatFor(one.key, panel))).map((change) =>
-                changeLine(change, locale, words),
-              ),
-            ),
-          }
-        : {}),
+      format,
+      changes: comparisonsFor(yi, format, comparisonRows),
     }
   })
   return {

@@ -116,6 +116,10 @@
     --directory-tracks: 1.125rem minmax(0, 2fr) minmax(0, 1.4fr) minmax(0, 1fr);
   }
 
+  .resource-directory-list[data-directory-detail-only] {
+    --directory-tracks: 1.125rem minmax(0, 1fr) minmax(0, 1fr);
+  }
+
   [data-directory-index] .resource-directory-list[data-columns] :is(.resource-directory-row, .resource-directory-head) {
     display: grid;
     grid-template-columns: var(--directory-tracks);
@@ -187,7 +191,7 @@
 }
 
 @container (min-width: 600px) {
-  .resource-directory-head > :last-child,
+  .resource-directory-list:not([data-directory-detail-only]) .resource-directory-head > :last-child,
   .resource-directory-list[data-columns] .resource-directory-meta {
     justify-self: end;
     text-align: end;

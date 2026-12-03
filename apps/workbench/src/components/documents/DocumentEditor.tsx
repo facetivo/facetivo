@@ -61,6 +61,7 @@ export default function DocumentEditor({
   variant = 'page',
   initialEdit = false,
   readOnly = false,
+  showOpenDocument = true,
 }: {
   // The page's identity: a URL carries this, not the name it is called by, because a name only
   // means something inside one tree.
@@ -74,6 +75,7 @@ export default function DocumentEditor({
   // the whole surface, and it then draws the row itself.
   initialEdit?: boolean
   readOnly?: boolean
+  showOpenDocument?: boolean
   headSlot?: HTMLElement | null
   // Where the page is being shown, not what it is: `page` is the whole window, `panel` is the
   // column beside a conversation. It changes the chrome's padding and nothing else — how many
@@ -729,7 +731,7 @@ export default function DocumentEditor({
         <span className="wb-doc-kind" title={t(format === 'html' ? 'docs.formatHtml' : 'docs.formatMarkdown')}>
           {format === 'html' ? <CodeIcon size={17} /> : <NotePenIcon size={17} />}
         </span>
-        {reading ? readOnly && variant === 'page' ? <span className="wb-document-location">{t('docs.title')}</span> : space ? (
+        {reading ? readOnly && variant === 'page' ? <span className="wb-document-location">{t('docs.title')}</span> : space && showOpenDocument ? (
           <Link className="wb-document-location" to={space.href(variant === 'panel' ? `/doc/${encodeURIComponent(id)}` : '/doc')}>
             {t(variant === 'panel' ? 'docs.openDocument' : 'docs.title')}{variant === 'panel' ? <ArrowUpRightIcon size={13} /> : null}
           </Link>
@@ -754,7 +756,7 @@ export default function DocumentEditor({
           </button>
         </> : null}
         <Menu label={t('docs.documentMenu')} items={[
-          ...(readOnly && space ? [{
+          ...(space ? [{
             label: t('workbench.copyLink'), icon: <ShareIcon size={15} />, onSelect: async () => {
               const url = new URL(space.href(`/doc/${encodeURIComponent(id)}`), window.location.origin)
               if (variant === 'page') url.hash = window.location.hash
