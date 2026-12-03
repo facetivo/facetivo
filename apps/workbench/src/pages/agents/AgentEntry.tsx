@@ -6,6 +6,7 @@ import { press } from '@console/lib/analytics'
 import { workbenchApi as api } from '@console/lib/api'
 import { useToast } from '@console/state/toast'
 import { spaceHref, spaceKeyOf, useSpace } from '../../state/space'
+import { workspaceRouteID } from '../../routing/workspaceUrl'
 
 /**
  * An agent's own address: the page a link to an agent opens.
@@ -15,7 +16,7 @@ import { spaceHref, spaceKeyOf, useSpace } from '../../state/space'
  * nothing behind it, and it opened threads written before a thread had to live in the agent's space.
  */
 export function AgentEntry() {
-  const { agentId } = useParams()
+  const agentId = workspaceRouteID(useParams().agentId)
   const navigate = useNavigate()
   const space = useSpace()
   const { push } = useToast()

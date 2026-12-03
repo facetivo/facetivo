@@ -23,6 +23,7 @@ import { ChevronDownIcon, DownloadIcon, MoreIcon, PencilIcon, PlusIcon } from '@
 import { pickText } from '../../../chart-spec/model/text'
 import { press } from '@console/lib/analytics'
 import { useSpace } from '../../../state/space'
+import { workspaceRouteID } from '../../../routing/workspaceUrl'
 import { useDirectoryQuery, nextPage, useLoaded } from '../../../paging'
 import { PageHead, useHeadSlot, WorkPane } from '../../shell/Pane'
 import './dashboard-content.css'
@@ -104,7 +105,7 @@ function newID(): string {
 }
 
 export function DashboardPage() {
-  const { id = '' } = useParams()
+  const id = workspaceRouteID(useParams().id ?? '')
   const { t, locale, errorText, fieldText } = useI18n()
   const space = useSpace()
   const navigate = useNavigate()

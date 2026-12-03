@@ -6,7 +6,7 @@ import { useAuth } from '@console/state/auth'
 import { FirstPasswordPage } from './pages/FirstPassword'
 import { LoginPage } from './pages/Login'
 import { RequireUser, Shell, safeReturnTo } from './pages/shell/Shell'
-import { LegacyRedirect, SpaceHome, SpaceProvider, rememberedSpace, useSpace } from './state/space'
+import { LegacyRedirect, PERSONAL_SPACE, SpaceHome, SpaceProvider, rememberedSpace, spaceHref, useSpace } from './state/space'
 
 const ConversationHistoryPage = lazy(() => import('./pages/chat/ConversationHistory').then((module) => ({ default: module.ConversationHistoryPage })))
 const ChatPage = lazy(() => import('./pages/chat/ChatPage').then((module) => ({ default: module.ChatPage })))
@@ -27,7 +27,7 @@ function page(element: ReactNode) {
   return <Suspense fallback={<main className="wb-main"><div className="wb-blank" role="status"><Spinner /></div></main>}>{element}</Suspense>
 }
 
-// Every address names a space first: `/s/me/...` is the person's own, `/s/<groupId>/...` is that
+// Every address names a space first: `/s/me/...` is the person's own, `/s/<groupRef>/...` is that
 // group's. Which space you are in is not a filter on a page — it is what the page is, so it lives in
 // the address, survives a reload, and can be linked to.
 //
@@ -36,10 +36,15 @@ function page(element: ReactNode) {
 // the shell learns about it.
 function PersonalConnectorsPage() {
   const space = useSpace()
+  const location = useLocation()
   const { connectorId } = useParams()
   return space.personal
     ? page(<ConnectorsPage />)
-    : <Navigate to={`/s/me/connectors${connectorId ? `/${encodeURIComponent(connectorId)}` : ''}`} replace />
+    : <Navigate to={{
+      pathname: spaceHref(PERSONAL_SPACE, `/connectors${connectorId ? `/${encodeURIComponent(connectorId)}` : ''}`),
+      search: location.search,
+      hash: location.hash,
+    }} state={location.state} replace />
 }
 
 export function App() {
@@ -60,7 +65,7 @@ export function App() {
       <Route path="/shared/:token" element={page(<SharedConversationPage />)} />
       <Route
         path="/login"
-        element={user ? <Navigate to={safeReturnTo(location.search, `/s/${rememberedSpace(user.id)}`)} replace /> : <LoginPage />}
+        element={user ? <Navigate to={safeReturnTo(location.search, spaceHref(rememberedSpace(user.id)))} replace /> : <LoginPage />}
       />
       <Route element={<RequireUser />}>
         <Route

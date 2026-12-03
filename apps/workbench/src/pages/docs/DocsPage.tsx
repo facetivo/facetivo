@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useToast } from '@console/state/toast'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { workbenchApi as api } from '@console/lib/api'
@@ -15,6 +15,7 @@ import { DocumentLibrary } from '../../components/documents/DocumentLibrary'
 import DocumentEditor from '../../components/documents/DocumentEditor'
 import { nextPage, useLoaded } from '../../paging'
 import { spaceHref, spaceKeyOf, useSpace } from '../../state/space'
+import { workspaceRouteID } from '../../routing/workspaceUrl'
 import { useHeadSlot, usePaneOpen, WorkPane } from '../shell/Pane'
 
 const PAGE_SIZE = 20
@@ -28,7 +29,8 @@ export function DocsPage() {
   const [creating, setCreating] = useState(false)
   const creatingNow = useRef(false)
   const { user } = useAuth()
-  const { id } = useParams()
+  const id = workspaceRouteID(useParams().id)
+  const { search: locationSearch, hash: locationHash, state: locationState } = useLocation()
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const view = params.get('view') === 'outline' ? 'outline' : params.get('view') === 'drafts' ? 'drafts' : 'all'
@@ -69,8 +71,12 @@ export function DocsPage() {
   useEffect(() => {
     if (!id || !actual || spaceKeyOf(actual.groupId) === space.key) return
     if (actual.groupId ? !space.groups.some((group) => group.id === actual.groupId) : actual.ownerId !== user?.id) return
-    navigate(spaceHref(spaceKeyOf(actual.groupId), `/doc/${encodeURIComponent(id)}`), { replace: true })
-  }, [actual, id, navigate, space.key, space.groups, user?.id])
+    navigate({
+      pathname: spaceHref(spaceKeyOf(actual.groupId), `/doc/${encodeURIComponent(id)}`),
+      search: locationSearch,
+      hash: locationHash,
+    }, { replace: true, state: locationState })
+  }, [actual, id, navigate, space.key, space.groups, user?.id, locationSearch, locationHash, locationState])
 
   const items = useLoaded(documentsQuery.data)
   const containsActive = (root: string) => {

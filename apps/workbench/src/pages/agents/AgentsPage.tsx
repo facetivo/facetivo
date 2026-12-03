@@ -14,13 +14,14 @@ import AgentGlyph from '../../components/agents/AgentGlyph'
 import '../configuration.css'
 import { useDirectoryQuery, nextPage, useLoaded } from '../../paging'
 import { spaceHref, spaceKeyOf, useSpace } from '../../state/space'
+import { workspaceRouteID } from '../../routing/workspaceUrl'
 import { useHeadSlot, usePaneOpen, useUnsavedNavigation, WorkPane } from '../shell/Pane'
 
 const PAGE_SIZE = 20
 
 export function AgentsPage() {
   const { t, locale, errorText } = useI18n()
-  const { agentId } = useParams()
+  const agentId = workspaceRouteID(useParams().agentId)
   const navigate = useNavigate()
   const space = useSpace()
   const [dirty, setDirty] = useState(false)

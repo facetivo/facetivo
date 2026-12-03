@@ -8,6 +8,7 @@ import type { Group } from '@console/types'
 import { useI18n } from '@console/i18n'
 import { Button, Spinner } from '@console/components/ui'
 import { nextPage, useLoaded } from '../paging'
+import { shortenWorkspaceURL, workspaceRouteID } from '../routing/workspaceUrl'
 
 export const PERSONAL_SPACE = 'me'
 const rememberedKey = (userId?: string) => `facetivo.space${userId ? `:${userId}` : ''}`
@@ -55,7 +56,7 @@ const SpaceContext = createContext<Space | null>(null)
 export const spaceKeyOf = (groupId?: string | null) => groupId || PERSONAL_SPACE
 
 export function spaceHref(key: string, path = ''): string {
-  return `/s/${encodeURIComponent(spaceKeyOf(key))}${path === '' || path === '/' ? '' : path}`
+  return shortenWorkspaceURL(`/s/${encodeURIComponent(spaceKeyOf(key))}${path === '' || path === '/' ? '' : path}`)
 }
 
 export function useSpace(): Space {
@@ -72,8 +73,9 @@ export function SpaceProvider({ children }: { children: ReactNode }) {
   const { space = PERSONAL_SPACE } = useParams<{ space?: string }>()
   const { user } = useAuth()
   const { t, errorText } = useI18n()
+  const location = useLocation()
   const navigate = useNavigate()
-  const key = space || PERSONAL_SPACE
+  const key = workspaceRouteID(space || PERSONAL_SPACE)
   const { query, groups } = useSpaces()
   const access = useQuery({
     queryKey: ['groups', 'access', key, user?.id],
@@ -120,6 +122,11 @@ export function SpaceProvider({ children }: { children: ReactNode }) {
     <p>{t('spaces.unavailableText')}</p>
     <Button onClick={() => navigate(spaceHref(PERSONAL_SPACE), { replace: true })}>{t('spaces.backToPersonal')}</Button>
   </div>
+  const canonicalPath = shortenWorkspaceURL(location.pathname)
+  if (canonicalPath !== location.pathname) {
+    return <Navigate to={{ pathname: canonicalPath, search: location.search, hash: location.hash }}
+      state={location.state} replace />
+  }
   return <SpaceContext.Provider value={value}>{children}</SpaceContext.Provider>
 }
 
@@ -127,7 +134,8 @@ export function LegacyRedirect() {
   const location = useLocation()
   const { user } = useAuth()
   const suffix = location.pathname === '/' ? '' : location.pathname
-  return <Navigate to={`${spaceHref(rememberedSpace(user?.id))}${suffix}${location.search}${location.hash}`} replace />
+  return <Navigate to={spaceHref(rememberedSpace(user?.id), suffix + location.search + location.hash)}
+    state={location.state} replace />
 }
 
 export function SpaceHome() {

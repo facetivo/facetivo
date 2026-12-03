@@ -8,6 +8,7 @@ import { press } from '@console/lib/analytics'
 import type { Locale, MessageKey } from '@console/i18n/locales'
 import { SLOTS, type PanelUnit } from '../../../chart-spec/model/spec'
 import { useSpace } from '../../../state/space'
+import { workspaceRouteID } from '../../../routing/workspaceUrl'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { PageHead, useUnsavedNavigation, usePaneOpen, useContainerWidth, usePanelResize, PanelResize, PanelSearch, PANEL_HANDLE_WIDTH } from '../../shell/Pane'
 import { useShell } from '../../shell/Shell'
@@ -343,7 +344,8 @@ export function ExplorePage() {
   const renameInput = useRef<HTMLInputElement>(null)
   const [renaming, setRenaming] = useState<{ key: string; trigger: string; original: string; name?: Localized }>()
   const { homeKey } = useSpace()
-  const { id = '', panelId } = useParams()
+  const { id: boardRef = '', panelId } = useParams()
+  const id = workspaceRouteID(boardRef)
   const { t, locale } = useI18n()
   const space = useSpace()
   const navigate = useNavigate()

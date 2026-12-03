@@ -14,6 +14,7 @@ import { CheckIcon, ChevronDownIcon, ConnectorIcon, PlusIcon, SendIcon, WeComIco
 import type { Connector, ConnectorInput, IMConnectorSettings } from '@console/types'
 import { DiscardChangesDialog } from '../../components/DiscardChangesDialog'
 import { useSpace } from '../../state/space'
+import { workspaceRouteID } from '../../routing/workspaceUrl'
 import { useHeadSlot, usePaneOpen, useUnsavedNavigation, WorkPane } from '../shell/Pane'
 import { ResourceDirectory, ResourceDirectoryLink } from '../../components/ResourceDirectory'
 import '../configuration.css'
@@ -83,7 +84,7 @@ function QueryFeedback({ pending, error, onRetry }: {
 
 export function ConnectorsPage() {
   const { t, locale, errorText } = useI18n()
-  const { connectorId } = useParams()
+  const connectorId = workspaceRouteID(useParams().connectorId)
   const navigate = useNavigate()
   const space = useSpace()
   const [open, setOpen] = usePaneOpen('connectors')

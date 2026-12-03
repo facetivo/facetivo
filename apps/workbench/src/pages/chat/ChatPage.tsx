@@ -2,7 +2,7 @@ import './chat-content.css'
 import { newID } from '@console/lib/id'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { AssistantRuntimeProvider, SelectionToolbarPrimitive, SuggestionPrimitive, ThreadPrimitive, useExternalStoreRuntime } from '@assistant-ui/react'
 import { IconButton, Spinner } from '@console/components/ui'
 import { ArrowUpRightIcon, ChevronDownIcon, ClockIcon, PanelRightIcon, PlusIcon, RobotIcon, ShareIcon, WorkbenchIcon } from '@console/components/icons'
@@ -27,7 +27,8 @@ import { useShell } from '../shell/Shell'
 import { ResourceDirectoryLink } from '../../components/ResourceDirectory'
 import { ConversationHistory, useConversations } from './ConversationHistory'
 import { WorkPane, usePaneOpen } from '../shell/Pane'
-import { useSpace } from '../../state/space'
+import { spaceHref, useSpace } from '../../state/space'
+import { workspaceRouteID } from '../../routing/workspaceUrl'
 import { ConversationThread } from './thread/ConversationThread'
 import { QuestionPanel, questionDraftKey, type ModelChoice } from './composer/ChatControls'
 import ChatComposer, { type StagedPreset } from './composer/ChatComposer'
@@ -49,14 +50,19 @@ function sqlBlockCount(content: string): number {
 }
 
 export function ChatPage() {
-  const { conversationId } = useParams()
+  const conversationId = workspaceRouteID(useParams().conversationId)
+  const location = useLocation()
   const space = useSpace()
   const { user } = useAuth()
   const scope = `${user!.id}:${space.key}`
   const { store, state } = useConversationStore(scope, conversationId ?? null)
   const targetSpace = state.snapshot ? conversationSpaceKey(state.snapshot.conversation.groupId) : space.key
   if (targetSpace !== space.key) {
-    return <Navigate to={`/s/${encodeURIComponent(targetSpace)}/c/${encodeURIComponent(conversationId!)}`} replace />
+    return <Navigate to={{
+      pathname: spaceHref(targetSpace, `/c/${encodeURIComponent(conversationId!)}`),
+      search: location.search,
+      hash: location.hash,
+    }} state={location.state} replace />
   }
   return <ConversationPage key={`${scope}:${conversationId ?? 'new'}`} scope={scope} activeId={conversationId ?? null} store={store} state={state} />
 }

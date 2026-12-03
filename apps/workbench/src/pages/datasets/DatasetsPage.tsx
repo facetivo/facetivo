@@ -12,6 +12,7 @@ import { useDirectoryQuery, nextPage } from '../../paging'
 import { PageHead, PanelResize, PanelSearch, useContainerWidth, usePaneNavigationFocus, usePanelResize, usePaneOpen } from '../shell/Pane'
 import { DirectoryToolbar } from '../../components/ResourceDirectory'
 import { useSpace } from '../../state/space'
+import { workspaceRouteID } from '../../routing/workspaceUrl'
 import { DatasetDomainPicker } from '@console/components/dataset/domains/DatasetDomainPicker'
 import { allFieldNodes, datasetFieldNodes, fieldDescription, fieldDisplayName, type DatasetFieldNode } from '@console/components/dataset/fields/fieldMetadata'
 import { DatasetFieldReference, FieldPathCopy } from '@console/components/dataset/fields/DatasetFieldReference'
@@ -28,7 +29,7 @@ export function DatasetsPage() {
   const space = useSpace()
   const navigate = useNavigate()
   const location = useLocation()
-  const { id } = useParams<{ id?: string }>()
+  const id = workspaceRouteID(useParams().id)
   const home = space.homeKey
   const view: DirectoryView = (location.state as { datasetDirectory?: DirectoryView } | null)?.datasetDirectory ?? { search: '' }
   const detailSearch = view.detailSearch ?? ''

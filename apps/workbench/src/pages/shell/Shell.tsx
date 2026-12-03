@@ -9,6 +9,7 @@ import {
 } from '@console/components/icons'
 import { installPageTracking, pageChanged } from '@console/lib/analytics'
 import { rememberedSpace, spaceHref, useSpace } from '../../state/space'
+import { workspaceURLWithUUIDs } from '../../routing/workspaceUrl'
 import type { MessageKey } from '@console/i18n/locales/en'
 import { AccountMenu } from './AccountMenu'
 import { SpaceSwitcher } from './SpaceSwitcher'
@@ -122,7 +123,7 @@ export function Shell() {
     try { localStorage.setItem('wb.sidebar.collapsed', sidebarPreference ? '1' : '0') } catch { /* Keep the session preference. */ }
   }, [sidebarPreference])
   useEffect(() => installPageTracking(), [])
-  useEffect(() => { pageChanged(location.pathname) }, [location.pathname])
+  useEffect(() => { pageChanged(workspaceURLWithUUIDs(location.pathname)) }, [location.pathname])
   useEffect(() => {
     const measure = () => {
       const narrow = window.innerWidth < 768

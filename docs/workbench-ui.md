@@ -2,6 +2,8 @@
 
 A Workbench URL identifies the current space and resource. The shell owns space switching, the account menu and primary navigation. Each route owns its data and its page commands. The same components render personal and group spaces.
 
+Workbench links encode UUID path segments as 22-character Base64URL codes with alphanumeric starts. Use `spaceHref` or `space.href` to build links and `workspaceRouteID` to read UUID parameters. Existing UUID links are accepted and replaced with the short form after entering the space. API calls, cache keys and analytics use UUIDs. Personal space, preset keys, panel IDs, share tokens, query strings and fragments keep their own formats.
+
 ## Choosing a page structure
 
 | User task | Component | Module supplies |
