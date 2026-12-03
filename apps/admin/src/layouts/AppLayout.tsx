@@ -4,21 +4,22 @@ import { useQuery } from '@tanstack/react-query'
 import { cn, Avatar, IconButton, Menu } from '@console/components/ui'
 import { RoleBadge } from '../components/RoleBadge'
 import {
-  NotePenIcon,
-  SettingsIcon,
-  SchemaIcon,
-  AccessIcon,
-  ArrowLeftIcon,
-  ArrowRightIcon,
+  BrandMark,
+  ClockIcon,
+  CloseIcon,
+  CodeIcon,
+  DatabaseIcon,
   KeyIcon,
   LogOutIcon,
+  MenuIcon,
   MoonIcon,
   OverviewIcon,
-  PulseIcon,
+  PanelLeftIcon,
   ProviderIcon,
-  BrandMark,
-  CloseIcon,
-  DatabaseIcon,
+  PulseIcon,
+  RolesIcon,
+  SchemaIcon,
+  SettingsIcon,
   SunIcon,
   UsersIcon,
 } from '@console/components/icons'
@@ -56,8 +57,8 @@ const navigation: { label: MessageKey | null; items: NavEntry[] }[] = [
     label: 'nav.platform',
     items: [
       { to: '/users', key: 'nav.users', icon: <UsersIcon size={16} /> },
-      { to: '/access', key: 'nav.access', icon: <AccessIcon size={16} /> },
-      { to: '/audit', key: 'nav.audit', icon: <AccessIcon size={16} /> },
+      { to: '/access', key: 'nav.access', icon: <RolesIcon size={16} /> },
+      { to: '/audit', key: 'nav.audit', icon: <ClockIcon size={16} /> },
       { to: '/settings', key: 'nav.settings', icon: <SettingsIcon size={16} />, needs: 'platform:settings:update' },
     ],
   },
@@ -72,7 +73,7 @@ const navigation: { label: MessageKey | null; items: NavEntry[] }[] = [
     items: [
       { to: '/datasources', key: 'nav.datasources', icon: <DatabaseIcon size={16} /> },
       { to: '/datasets', key: 'nav.datasets', icon: <SchemaIcon size={16} /> },
-      { to: '/query-log', key: 'nav.queryLog', icon: <NotePenIcon size={16} /> },
+      { to: '/query-log', key: 'nav.queryLog', icon: <CodeIcon size={16} /> },
     ],
   },
 ]
@@ -91,10 +92,12 @@ export function AppLayout() {
   const navigate = useNavigate()
   const health = useQuery({ queryKey: ['health'], queryFn: api.health, staleTime: 60_000 })
 
-
   const [collapsed, setCollapsed] = useState(() => {
-    const stored = localStorage.getItem(STORAGE_KEY)
-    return stored === null ? true : stored === 'true'
+    try {
+      return localStorage.getItem(STORAGE_KEY) !== 'false'
+    } catch {
+      return true
+    }
   })
   const [mobile, setMobile] = useState(() => window.matchMedia(MOBILE_NAV).matches)
   const [navigationOpen, setNavigationOpen] = useState(false)
@@ -105,12 +108,15 @@ export function AppLayout() {
   const mobileNavOpen = mobile && navigationOpen
   const desktopCollapsed = !mobile && collapsed
 
-  const toggleSidebar = useCallback(() => {
-    setCollapsed((value) => {
-      localStorage.setItem(STORAGE_KEY, String(!value))
-      return !value
-    })
-  }, [])
+  const toggleSidebar = useCallback(() => setCollapsed((value) => !value), [])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, String(collapsed))
+    } catch {
+      // The sidebar still works when the browser blocks storage.
+    }
+  }, [collapsed])
 
   useEffect(() => {
     const media = window.matchMedia(MOBILE_NAV)
@@ -124,7 +130,7 @@ export function AppLayout() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || mobile) return
+      if (event.defaultPrevented || event.repeat || mobile) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'b') {
         event.preventDefault()
         toggleSidebar()
@@ -142,25 +148,28 @@ export function AppLayout() {
     if (!mobileNavOpen) return
     const nav = navRef.current
     const trigger = navTrigger.current
-    navClose.current?.focus()
+    const close = navClose.current
+    close?.focus({ preventScroll: true })
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || !nav?.contains(document.activeElement)) return
       if (event.key === 'Escape') {
         event.preventDefault()
         setNavigationOpen(false)
       } else if (event.key === 'Tab') {
-        const controls = nav.querySelectorAll<HTMLElement>('button:not([hidden]):not(:disabled), a[href]')
-        const boundary = event.shiftKey ? controls[0] : controls[controls.length - 1]
+        const links = nav.querySelectorAll<HTMLAnchorElement>('a[href]')
+        const last = links[links.length - 1] ?? close
+        const boundary = event.shiftKey ? close : last
         if (document.activeElement === boundary) {
           event.preventDefault()
-          ;(event.shiftKey ? controls[controls.length - 1] : controls[0])?.focus()
+          const target = event.shiftKey ? last : close
+          target?.focus()
         }
       }
     }
     document.addEventListener('keydown', onKey)
     return () => {
       document.removeEventListener('keydown', onKey)
-      if (trigger?.getClientRects().length) trigger.focus()
+      if (trigger?.getClientRects().length) trigger.focus({ preventScroll: true })
     }
   }, [mobileNavOpen])
 
@@ -169,10 +178,11 @@ export function AppLayout() {
   const groups = navigation.map((group) => ({
     ...group,
     items: group.items.filter((item) => !item.needs || can(item.needs)),
-  }))
-  const active = navItems.find((item) => location.pathname.startsWith(item.to))
+  })).filter((group) => group.items.length > 0)
+  const active = navItems.find((item) => matchPath({ path: item.to, end: false }, location.pathname))
   const title = t(matchPath('/datasources/:dataSourceId/sql', location.pathname) ? 'sql.adminTitle' : active?.key ?? 'nav.overview')
   const nextLocale = locales[(locales.indexOf(locale) + 1) % locales.length]
+  const toggleLabel = t(collapsed ? 'layout.expandSidebar' : 'layout.collapseSidebar')
 
   const signOut = async () => {
     if (signingOut) return
@@ -192,7 +202,7 @@ export function AppLayout() {
       <aside
         id="admin-navigation"
         ref={navRef}
-        className={cn('sidebar', desktopCollapsed && 'sidebar-collapsed', mobileNavOpen && 'sidebar-open')}
+        className={cn('sidebar', collapsed && 'sidebar-collapsed', mobileNavOpen && 'sidebar-open')}
         role={mobileNavOpen ? 'dialog' : undefined}
         aria-modal={mobileNavOpen || undefined}
         aria-hidden={mobile && !mobileNavOpen || undefined}
@@ -203,74 +213,72 @@ export function AppLayout() {
           <span className="brand-mark" aria-hidden="true">
             <BrandMark size={20} />
           </span>
-          <span className="brand-text">
-            <span className="brand-name">Facetivo</span>
-          </span>
+          <span className="brand-name sidebar-label">Facetivo</span>
           {mobile ? <IconButton ref={navClose} type="button" className="sidebar-mobile-close" label={t('common.close')}
             onClick={() => setNavigationOpen(false)}><CloseIcon size={16} /></IconButton> : null}
         </div>
 
-        <nav className="nav" aria-label={t('app.primaryNav')}>
+        <nav id="admin-navigation-links" className="nav" aria-label={t('app.primaryNav')}>
           {groups.map((group) => (
-            <div className="nav-group" key={group.label ?? 'root'}>
-              {group.label ? <span className="nav-group-label">{t(group.label)}</span> : null}
-              {group.items.map((item) => {
-                const isActive = location.pathname.startsWith(item.to)
-                return (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    className={cn('nav-item', isActive && 'nav-item-active')}
-                    aria-label={desktopCollapsed ? t(item.key) : undefined}
-                    title={desktopCollapsed ? t(item.key) : undefined}
-                    onClick={() => setNavigationOpen(false)}
-                  >
-                    <span className="nav-icon">{item.icon}</span>
-                    {desktopCollapsed ? null : <span className="nav-label">{t(item.key)}</span>}
-                  </NavLink>
-                )
-              })}
+            <div className="nav-group" key={group.label ?? 'root'}
+              role={group.label ? 'group' : undefined} aria-label={group.label ? t(group.label) : undefined}>
+              {group.label ? <div className="nav-group-heading" aria-hidden="true">
+                <span className="nav-group-label sidebar-label">{t(group.label)}</span>
+              </div> : null}
+              {group.items.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  className={({ isActive }) => cn('nav-item', isActive && 'nav-item-active')}
+                  title={desktopCollapsed ? t(item.key) : undefined}
+                  onClick={() => setNavigationOpen(false)}
+                >
+                  <span className="nav-icon">{item.icon}</span>
+                  <span className="nav-label sidebar-label">{t(item.key)}</span>
+                </NavLink>
+              ))}
             </div>
           ))}
         </nav>
 
-        {!mobile ? <button
-          type="button"
-          className="sidebar-collapse"
-          onClick={toggleSidebar}
-          aria-label={collapsed ? t('layout.expandSidebar') : t('layout.collapseSidebar')}
-          title={collapsed ? t('layout.expandSidebarHint') : t('layout.collapseSidebarHint')}
-        >
-          {collapsed ? <ArrowRightIcon size={15} /> : <ArrowLeftIcon size={15} />}
-        </button> : null}
+        <div className="sidebar-footer">
+          <button
+            type="button"
+            className="nav-item sidebar-collapse"
+            aria-controls="admin-navigation-links"
+            aria-expanded={!collapsed}
+            aria-keyshortcuts="Control+B Meta+B"
+            title={t(collapsed ? 'layout.expandSidebarHint' : 'layout.collapseSidebarHint')}
+            onClick={toggleSidebar}
+          >
+            <span className="nav-icon"><PanelLeftIcon size={16} /></span>
+            <span className="nav-label sidebar-label">{toggleLabel}</span>
+          </button>
+        </div>
       </aside>
 
-      {mobileNavOpen ? (
-        <button
-          type="button"
-          className="sidebar-scrim"
-          tabIndex={-1}
-          aria-hidden="true"
-          onClick={() => setNavigationOpen(false)}
-        />
-      ) : null}
+      <button
+        type="button"
+        className={cn('sidebar-scrim', mobileNavOpen && 'sidebar-scrim-visible')}
+        tabIndex={-1}
+        aria-hidden="true"
+        onClick={() => setNavigationOpen(false)}
+      />
 
       <div className="main" inert={mobileNavOpen}>
         <header className="topbar">
           <div className="topbar-left">
-            <button
+            <IconButton
               ref={navTrigger}
               type="button"
               className="mobile-nav-toggle"
-              aria-label={t('app.toggleNav')}
+              label={t('app.toggleNav')}
               aria-expanded={mobileNavOpen}
               aria-controls="admin-navigation"
               onClick={() => setNavigationOpen(true)}
             >
-              <span />
-              <span />
-              <span />
-            </button>
+              <MenuIcon size={17} />
+            </IconButton>
             <h1 className="topbar-title">{title}</h1>
           </div>
           <div className="topbar-right">
