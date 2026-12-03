@@ -18,7 +18,7 @@ import type {
 } from '@console/types'
 import { ConfigurationDrawer } from '../../../components/ConfigurationDrawer'
 import ChartCard from '../../../chart-spec/render/ChartCard'
-import type { ChartChrome } from '../../../chart-spec/render/ChartCard'
+import type { ChartChrome, ChartDisplayFilters } from '../../../chart-spec/render/ChartCard'
 import { BoardPalette } from '../../../chart-spec/render/palette'
 import { CheckIcon, ChevronDownIcon, DownloadIcon, MoreIcon, PencilIcon, PlusIcon, ShareIcon } from '@console/components/icons'
 import { pickText } from '../../../chart-spec/model/text'
@@ -33,6 +33,7 @@ import './dashboard-content.css'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 import { DashboardGrid } from './DashboardGrid'
 import { GroupFilters } from './GroupFilters'
+import { PanelDimensionFilters } from './PanelDimensionFilters'
 import { useDashboardDatasets } from '../model/datasets'
 import { captureBoard, saveHtml, savePdf, savePng } from './export'
 import { clonePanelForBoard, readPanelClipboard, writePanelClipboard } from './panelClipboard'
@@ -137,6 +138,7 @@ export function DashboardPage() {
   const [arranging, setArranging] = useState(false)
   const visibleBoard = readOnly && dashboard ? fromBoard(dashboard) : draft
   const [readingSections, setReadingSections] = useState<Record<string, boolean>>({})
+  const [panelFilters, setPanelFilters] = useState<Record<string, { key: string; filters: ChartDisplayFilters }>>({})
   const [conflict, setConflict] = useState(false)
   /** Something in the draft is not on the dashboard yet. */
   const [dirty, setDirty] = useState(false)
@@ -173,6 +175,7 @@ export function DashboardPage() {
     setEditingLayout(false)
     setArranging(false)
     setReadingSections({})
+    setPanelFilters({})
     setDirty(false)
     setConflict(false)
     setRemote(null)
@@ -424,11 +427,25 @@ export function DashboardPage() {
 
   const boardSections = visibleBoard?.sections ?? []
   const ungrouped = panels.filter((panel) => !panel.section)
+  const displayFiltersFor = (panel: DashboardPanel, dataset: string) => {
+    const key = JSON.stringify([identity, dataset, panel.question])
+    const applied = panelFilters[panel.id]
+    return { key, filters: applied?.key === key ? applied.filters : undefined }
+  }
+  const renderPanelActions = (panel: DashboardPanel, chrome: ChartChrome | null | undefined) => {
+    const dataset = datasetOf(panel, boardSections)
+    if (!dataset || !panel.question) return null
+    const { key, filters } = displayFiltersFor(panel, dataset)
+    return <PanelDimensionFilters key={key} panel={panel} data={chrome?.displayData} filters={filters}
+      onApply={(next) => setPanelFilters((current) => ({ ...current, [panel.id]: { key, filters: next } }))} />
+  }
   const renderBoardPanel = (panel: DashboardPanel, report: (chrome: ChartChrome | null) => void) => {
     const section = boardSections.find((one) => one.id === panel.section)
+    const dataset = datasetOf(panel, boardSections)
     return <ChartCard
-      panel={asChartPanel(panel, datasetOf(panel, boardSections))}
+      panel={asChartPanel(panel, dataset)}
       filters={groupConditions(section?.filters ?? [], values)}
+      displayFilters={displayFiltersFor(panel, dataset).filters}
       fixedFilters={panel.filters}
       onChrome={report}
       captionless={Boolean(pickText(panel.title, locale, panel.defaultLocale) || panel.question?.select.length)}
@@ -901,6 +918,7 @@ export function DashboardPage() {
                   onCopy={copyPanelToAnotherBoard}
                   onMoveToSection={moveToSection}
                   canMoveToSection={canMove}
+                  renderPanelActions={renderPanelActions}
                   renderPanel={renderBoardPanel}
                 />
               )
@@ -917,32 +935,34 @@ export function DashboardPage() {
                     values={values} onValue={putValue} onChange={(next) => changeGroupFilters(section, next)}>
                     {({ addFilter, filterBar }) => <>
                       <header className="wb-dashboard-section-head">
-                        <button
-                          type="button"
-                          className="wb-dashboard-section-toggle"
-                          aria-expanded={!collapsed}
-                          aria-controls={contentId}
-                          title={section.title}
-                          onClick={() => toggleSection(section)}
-                        >
-                          <ChevronDownIcon size={14} />
-                          <span className="wb-dashboard-section-title">{section.title}</span>
-                        </button>
-                        {editingLayout ? <div className="wb-dashboard-section-actions">
-                          {addFilter}
-                          {!collapsed ? <Button size="sm" variant="secondary" disabled={panels.length >= 60}
-                            iconLabel={t('dashboards.addDataPanel')} icon={<PlusIcon size={16} />}
-                            onClick={() => navigate(exploreHref(undefined, section))} /> : null}
-                          <Menu label={t('dashboards.more')} trigger={<Button size="sm" variant="ghost" iconLabel={t('dashboards.more')} icon={<MoreIcon size={16} />} />}
-                            items={[
-                              { label: t('dashboards.sectionSettings'), onSelect: () => openSection(section) },
-                              { label: t('dashboards.deleteSection'), tone: 'danger', onSelect: () => setSectionDeleting(section) },
-                            ]} />
-                        </div> : null}
+                        <div className="wb-dashboard-section-heading">
+                          <button
+                            type="button"
+                            className="wb-dashboard-section-toggle"
+                            aria-expanded={!collapsed}
+                            aria-controls={contentId}
+                            title={section.title}
+                            onClick={() => toggleSection(section)}
+                          >
+                            <ChevronDownIcon size={14} />
+                            <span className="wb-dashboard-section-title">{section.title}</span>
+                          </button>
+                          {editingLayout ? <div className="wb-dashboard-section-actions">
+                            {addFilter}
+                            {!collapsed ? <Button size="sm" variant="ghost" disabled={panels.length >= 60}
+                              iconLabel={t('dashboards.addDataPanel')} icon={<PlusIcon size={16} />}
+                              onClick={() => navigate(exploreHref(undefined, section))} /> : null}
+                            <Menu label={t('dashboards.more')} trigger={<Button size="sm" variant="ghost" iconLabel={t('dashboards.more')} icon={<MoreIcon size={16} />} />}
+                              items={[
+                                { label: t('dashboards.sectionSettings'), onSelect: () => openSection(section) },
+                                { label: t('dashboards.deleteSection'), tone: 'danger', onSelect: () => setSectionDeleting(section) },
+                              ]} />
+                          </div> : null}
+                        </div>
+                        {collapsed ? null : filterBar}
                       </header>
                       <div id={contentId} hidden={collapsed}>
                         {!collapsed ? <>
-                          {filterBar}
                           {block.panels.length ? <DashboardGrid
                             panels={block.panels}
                             grid={visibleBoard.grid}
@@ -956,6 +976,7 @@ export function DashboardPage() {
                             onCopy={copyPanelToAnotherBoard}
                             onMoveToSection={moveToSection}
                             canMoveToSection={canMove}
+                            renderPanelActions={renderPanelActions}
                             renderPanel={renderBoardPanel}
                           /> : <p className="wb-dashboard-section-empty">{t('dashboards.emptySection')}</p>}
                         </> : null}

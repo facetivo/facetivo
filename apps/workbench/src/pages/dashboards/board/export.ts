@@ -1,8 +1,7 @@
 // One board, as one file: an image, a PDF or a self-contained HTML page.
 //
-// The board is not re-laid-out. Every visible piece — the filter bar, a section heading, a divider,
-// a card — is drawn on its own at its own size and placed where it sits on the page, so nothing can
-// drift: a chart is always painted inside the card it is in on screen.
+// Export each group or standalone card at its on-screen position and size. The group contains
+// its own header, filters, and panels, so the export keeps their common border.
 
 import { BOARD_HIDDEN, captureElement } from '../../../chart-spec/export/capture'
 
@@ -12,7 +11,7 @@ const PIECES = [
   '.wb-dashboard-filters',
   '.wb-dashboard-drill',
   '.wb-dashboard-empty',
-  '.wb-dashboard-section-head',
+  '.wb-dashboard-section',
   '.wb-dashboard-section-rule',
   '.wb-dashboard-card',
 ].join(',')

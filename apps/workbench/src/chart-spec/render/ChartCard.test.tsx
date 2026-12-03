@@ -1,23 +1,25 @@
 import { useState } from 'react'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@console/i18n'
 import { ApiError } from '@console/lib/api'
-import ChartCard, { validateAnswer, type ChartChrome } from './ChartCard'
+import type { PanelFilter, QueryFilter } from '@console/types'
+import ChartCard, { validateAnswer, type ChartChrome, type ChartDisplayFilters } from './ChartCard'
 import { parseChartSpec, type ChartPanel } from '../model/spec'
 import { ConversationChartScope } from './ConversationChartScope'
 
 const mocks = vi.hoisted(() => ({
-  home: null as null | { homeKey: string }, ask: vi.fn(), shape: vi.fn(), object: vi.fn(),
+  home: null as null | { homeKey: string }, ask: vi.fn(), compare: vi.fn(), csv: vi.fn(), shape: vi.fn(), object: vi.fn(),
 }))
 vi.mock('../../state/space', () => ({ useSpaceOrNull: () => mocks.home }))
 vi.mock('@console/i18n', async (original) => ({ ...(await original<typeof import('@console/i18n')>()),
   useI18n: () => ({ locale: 'en', t: (key: string) => key, fieldText: () => ({}) }),
 }))
 vi.mock('@console/lib/api', async (original) => ({ ...(await original<typeof import('@console/lib/api')>()),
-  workbenchApi: { askPanel: mocks.ask, askStatement: mocks.ask, datasetShape: mocks.shape, storedObjectBody: mocks.object },
+  workbenchApi: { askPanel: mocks.ask, askStatement: mocks.ask, comparePanel: mocks.compare, datasetShape: mocks.shape, storedObjectBody: mocks.object },
 }))
+vi.mock('../../components/tools/csv', () => ({ downloadCsv: mocks.csv }))
 vi.mock('./Chart', () => ({ default: ({ drawn }: { drawn: unknown }) => <pre data-testid="drawn">{JSON.stringify(drawn)}</pre> }))
 
 const data = { columns: ['amount', 'cost'], rows: [[5, 3]], rowCount: 1, truncated: false, elapsedMs: 2 }
@@ -96,6 +98,69 @@ it('only manual refreshKey changes trigger requests, not parent updates', async 
   expect(mocks.ask).toHaveBeenCalledTimes(1)
   view.rerender(wrap(<ChartCard panel={query} refreshKey={1} />, cache))
   await waitFor(() => expect(mocks.ask).toHaveBeenCalledTimes(2))
+})
+
+it('narrows the returned rows and CSV by typed result values without rerunning the panel or changing its report', async () => {
+  mocks.home = { homeKey: 'team' }
+  const rows = [[1, true, 'number and true'], ['1', true, 'string and true'], [1, 'true', 'number and string'],
+    [false, null, 'false and null'], ['', false, 'empty and false'], [null, false, 'null and false']]
+  const answer = { columns: ['region_alias', 'active', 'note'], rows, rowCount: rows.length, truncated: false, elapsedMs: 2 }
+  mocks.ask.mockResolvedValue(answer)
+  const panel = { ...query, labels: { region_alias: { en: 'Region' } } }
+  const conditions: QueryFilter[] = [{ field: 'time', op: 'gte', values: ['2026-01-01'] }]
+  const fixed: PanelFilter[] = [{ field: 'status', op: 'eq', values: ['done'] }]
+  const reports = vi.fn()
+  const cache = client()
+  const card = (displayFilters?: ChartDisplayFilters) => wrap(
+    <ChartCard panel={panel} onChrome={reports} filters={conditions} fixedFilters={fixed} displayFilters={displayFilters} />,
+    cache,
+  )
+  const view = render(card())
+  await screen.findByText('number and true')
+  await waitFor(() => expect(reports.mock.lastCall?.[0]?.displayData).toMatchObject({
+    rows, headers: ['Region', 'active', 'note'], shape: { slug: 'orders' },
+  }))
+  const rawChrome = reports.mock.lastCall?.[0]
+  const count = reports.mock.calls.length
+  expect(mocks.ask).toHaveBeenCalledWith(expect.objectContaining({ filters: fixed }), conditions, 'team')
+
+  view.rerender(card({ region_alias: [1, false], active: [true, null], ignored_alias: ['anything'] }))
+  expect(screen.getByText('number and true')).toBeVisible()
+  expect(screen.getByText('false and null')).toBeVisible()
+  expect(screen.queryByText('string and true')).toBeNull()
+  expect(screen.queryByText('number and string')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'workbench.chartCsvTitle' }))
+  expect(mocks.csv).toHaveBeenCalledWith('orders', answer.columns, [rows[0], rows[3]])
+
+  view.rerender(card({ region_alias: [null] }))
+  expect(screen.getByText('null and false')).toBeVisible()
+  expect(screen.queryByText('empty and false')).toBeNull()
+  view.rerender(card({ region_alias: [''] }))
+  expect(screen.getByText('empty and false')).toBeVisible()
+  expect(screen.queryByText('null and false')).toBeNull()
+  view.rerender(card({ region_alias: ['missing'] }))
+  expect(screen.getByText('common.nothingMatches')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'workbench.chartCsvTitle' })).toBeNull()
+  view.rerender(card({ region_alias: [] }))
+  expect(screen.getByText('null and false')).toBeVisible()
+  expect(mocks.ask).toHaveBeenCalledTimes(1)
+  expect(mocks.shape).toHaveBeenCalledTimes(1)
+  expect(reports).toHaveBeenCalledTimes(count)
+  expect(reports.mock.lastCall?.[0]).toBe(rawChrome)
+  expect(cache.getQueryCache().findAll({ queryKey: ['chart'] })).toHaveLength(1)
+})
+
+it('keeps each visible result aligned with its own previous-period values', async () => {
+  mocks.home = { homeKey: 'team' }
+  const answer = { columns: ['region', 'count'], rows: [['North', 150], ['South', 30]], rowCount: 2, truncated: false, elapsedMs: 2 }
+  mocks.compare.mockResolvedValue({ current: answer, previous: { yoy: [['North', 100], ['South', 20]] } })
+  const panel: ChartPanel = { ...query, viz: { kind: 'table', compare: { timeField: 'day', kinds: ['yoy'], metrics: [{ key: 'count', good: 'up' }] } } }
+  render(wrap(<ChartCard panel={panel} displayFilters={{ region: ['South'] }} />))
+  const row = await screen.findByRole('row', { name: /South/ })
+  expect(row).toHaveTextContent('▲50.0%')
+  expect(screen.queryByRole('row', { name: /North/ })).toBeNull()
+  expect(mocks.compare).toHaveBeenCalledTimes(1)
+  expect(mocks.compare.mock.calls[0][2]).toBeUndefined()
 })
 
 it('keeps live chart data and declarations separate for conversations in the same group', async () => {

@@ -3,15 +3,16 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider, useNavigate } from 'react-router-dom'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Dashboard, DashboardPanel } from '@console/types'
-import type { ChartChrome } from '../../../chart-spec/render/ChartCard'
+import type { ChartChrome, ChartDisplayData } from '../../../chart-spec/render/ChartCard'
 import { DashboardGrid } from './DashboardGrid'
 import { ApiError } from '@console/lib/api'
 import { DashboardPage } from './DashboardPage'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
 
-const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), update: vi.fn(), list: vi.fn(), folders: vi.fn(), shape: vi.fn(), values: vi.fn(), datasets: vi.fn(), chart: vi.fn(), phone: false }))
+const mocks = vi.hoisted(() => ({ dashboard: vi.fn(), update: vi.fn(), list: vi.fn(), folders: vi.fn(), shape: vi.fn(), values: vi.fn(),
+  datasets: vi.fn(), chart: vi.fn(), displayData: new Map<string, ChartDisplayData>(), phone: false }))
 vi.mock('@console/lib/analytics', () => ({ press: () => {} }))
 vi.mock('@console/lib/api', async (original) => ({ ...(await original<typeof import('@console/lib/api')>()), workbenchApi: {
   dashboard: mocks.dashboard, updateDashboard: mocks.update, listDashboards: mocks.list, listFolders: mocks.folders,
@@ -33,7 +34,19 @@ vi.mock('../../shell/Pane', async (original) => ({
   PageHead: ({ children }: { children: React.ReactNode }) => <header>{children}</header>,
 }))
 vi.mock('@console/state/toast', () => ({ useToast: () => ({ push: vi.fn() }) }))
-vi.mock('../../../chart-spec/render/ChartCard', () => ({ default: (props: unknown) => { mocks.chart(props); return <div>Chart body</div> } }))
+vi.mock('../../../chart-spec/render/ChartCard', () => ({ default: function ChartCardMock(props: {
+  panel: { title: string }; onChrome: (chrome: ChartChrome) => void
+}) {
+  mocks.chart(props)
+  const report = useRef(props.onChrome)
+  report.current = props.onChrome
+  const displayData = mocks.displayData.get(props.panel.title)
+  useEffect(() => {
+    if (displayData) report.current({ displayData, rowCount: displayData.rows.length, hasSql: false, sqlOpen: false,
+      refreshing: false, canRefresh: false, refresh: () => {}, toggleSql: () => {} })
+  }, [displayData])
+  return <div>Chart body</div>
+} }))
 
 const board: Dashboard = { id: 'test', slug: 'test', name: 'Original', description: 'Original description',
   version: 3, createdBy: 'owner', createdAt: '2026-11-01', updatedAt: '2026-11-01',
@@ -65,6 +78,8 @@ async function nameEditor(user: ReturnType<typeof userEvent.setup>) {
 }
 
 beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  mocks.displayData.clear()
   mocks.phone = false
   dashboardDrafts.clear('', 'test')
   mocks.dashboard.mockResolvedValue({ dashboard: board })
@@ -75,6 +90,8 @@ beforeEach(() => {
   mocks.datasets.mockResolvedValue({ items: [{ slug: 'orders', name: 'Orders' }], total: 1 })
   mocks.values.mockResolvedValue({ rows: [['east'], ['west']] })
 })
+
+afterEach(() => vi.unstubAllGlobals())
 
 it('preserves name/description/body/baseVersion when returning from Explore to Dashboard editing', async () => {
   dashboardDrafts.set('', 'test', { name: 'Planned', description: 'Planned description', body: board.body, baseVersion: 2 })
@@ -353,6 +370,88 @@ it('adds a group filter from the header without reserving space for an empty fil
     .toMatchObject([{ id: expect.stringMatching(/^[a-z0-9]{4,16}$/), slot: { field: 'region' } }])
 })
 
+it('keeps each panel’s visible rows independent of the group and fixed query conditions', async () => {
+  const section = { id: 'sales', title: 'Sales', dataset: 'orders', y: 0, filters: [
+    { id: 'team', slot: { field: 'team' }, kind: 'enum' as const, default: ['retail'] },
+  ] }
+  const question = { select: [{ key: 'market', expr: { kind: 'column' as const, name: 'region' } }], group: [1], limit: 2 }
+  const fixed = [{ field: 'active', op: 'eq' as const, values: ['true'] }]
+  const target = { ...panel, id: 'target', section: section.id, dataset: undefined, title: 'Regional orders', question, filters: fixed, viz: { kind: 'table' as const } }
+  const sibling = { ...target, id: 'sibling', x: 6, title: 'Other orders' }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, sections: [section], panels: [target, sibling] } } })
+  mocks.shape.mockResolvedValue({ dataset: { slug: 'orders', defaultLocale: 'en', measures: [], columns: [{ name: 'region', type: 'text', show: true, filter: true }] } })
+  const result = { columns: ['market'], headers: ['Region'], rows: [['North'], ['South']] }
+  mocks.displayData.set('Regional orders', result)
+  mocks.displayData.set('Other orders', result)
+  const user = userEvent.setup()
+  const router = mount()
+  const card = within((await screen.findByText('Regional orders')).closest('section')!)
+  const button = await card.findByRole('button', { name: 'dashboards.panelDimensionFilters' })
+  const otherButton = within(screen.getByText('Other orders').closest('section')!).getByRole('button', { name: 'dashboards.panelDimensionFilters' })
+  expect(mocks.values).not.toHaveBeenCalled()
+  await user.click(button)
+  let drawer = within(screen.getByRole('dialog', { name: 'dashboards.panelDimensionFilters' }))
+  expect(drawer.getByText('Region')).toBeVisible()
+  expect(drawer.queryByRole('combobox')).toBeNull()
+  expect(drawer.getByRole('checkbox', { name: 'North' })).toHaveFocus()
+  expect(screen.getByRole('dialog')).not.toHaveAttribute('aria-modal')
+  await user.click(await drawer.findByRole('checkbox', { name: 'South' }))
+  await user.keyboard('{Escape}')
+  expect(button).toHaveFocus()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  await user.click(button)
+  drawer = within(screen.getByRole('dialog', { name: 'dashboards.panelDimensionFilters' }))
+  expect(drawer.getByRole('checkbox', { name: 'South' })).not.toBeChecked()
+  await user.click(await drawer.findByRole('checkbox', { name: 'North' }))
+  expect(button).not.toHaveAttribute('data-filtered')
+  mocks.chart.mockClear()
+  await user.click(drawer.getByRole('button', { name: 'dashboards.apply' }))
+  const group = { field: 'team', op: 'in', values: ['retail'] }
+  expect(mocks.chart).toHaveBeenCalledWith(expect.objectContaining({ panel: expect.objectContaining({ title: target.title }),
+    fixedFilters: fixed, filters: [group], displayFilters: { market: ['North'] } }))
+  expect(mocks.chart).toHaveBeenCalledWith(expect.objectContaining({ panel: expect.objectContaining({ title: sibling.title }),
+    fixedFilters: fixed, filters: [group], displayFilters: undefined }))
+  expect(mocks.values).not.toHaveBeenCalled()
+  expect(button).toHaveAttribute('data-filtered', 'true')
+  expect(otherButton).not.toHaveAttribute('data-filtered')
+  expect(button).toHaveFocus()
+  expect(dashboardDrafts.get('', board.id)).toBeNull()
+  expect(router.state.location.search).not.toContain('North')
+
+  await user.click(button)
+  drawer = within(screen.getByRole('dialog', { name: 'dashboards.panelDimensionFilters' }))
+  await user.click(drawer.getByRole('button', { name: 'dashboards.panelClearDimensions' }))
+  await user.click(drawer.getByRole('button', { name: 'dashboards.apply' }))
+  expect(button).not.toHaveAttribute('data-filtered')
+  expect(mocks.update).not.toHaveBeenCalled()
+})
+
+it('keeps values picked from returned rows across dimension switches', async () => {
+  const fields = ['sku', 'active', 'region']
+  const question = { select: fields.map((name) => ({ key: name, expr: { kind: 'column' as const, name } })), group: [1, 2, 3] }
+  const target = { ...panel, title: 'Products', question, viz: { kind: 'table' as const } }
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, body: { ...board.body, panels: [target] } } })
+  const sku = '9007199254740993'
+  mocks.displayData.set('Products', { columns: fields, headers: ['Sku', 'Active', 'Region'], rows: [[sku, false, ' New region ']] })
+  const user = userEvent.setup()
+  mount()
+  await user.click(await screen.findByRole('button', { name: 'dashboards.panelDimensionFilters' }))
+  const drawer = within(screen.getByRole('dialog', { name: 'dashboards.panelDimensionFilters' }))
+  const dimension = drawer.getByRole('combobox', { name: 'dashboards.dimension' })
+  await user.click(drawer.getByRole('checkbox', { name: sku }))
+  await user.selectOptions(dimension, 'active')
+  await user.click(drawer.getByRole('checkbox', { name: 'dashboards.filterFalse' }))
+  expect(mocks.values).not.toHaveBeenCalled()
+  await user.selectOptions(dimension, 'region')
+  await user.click(drawer.getByRole('checkbox', { name: 'New region' }))
+  await user.selectOptions(dimension, 'sku')
+  expect(drawer.getByRole('checkbox', { name: sku })).toBeChecked()
+  mocks.chart.mockClear()
+  await user.click(drawer.getByRole('button', { name: 'dashboards.apply' }))
+  expect(mocks.chart).toHaveBeenCalledWith(expect.objectContaining({ filters: [],
+    displayFilters: { sku: [sku], active: [false], region: [' New region '] } }))
+})
+
 function ChromeProbe({ report, refresh }: { report: (chrome: ChartChrome | null) => void; refresh: () => void }) {
   const initial = useRef({ report, refresh })
   useEffect(() => {
@@ -371,6 +470,7 @@ it('shows card editing controls only in configuration mode and keeps manual refr
   expect(screen.queryByRole('button', { name: 'dashboards.editPanel' })).toBeNull()
   expect(container.querySelector('.wb-dashboard-card-grip')).toBeNull()
   await user.click(screen.getByRole('button', { name: 'dashboards.panelActions' }))
+  expect(screen.getByRole('menuitem', { name: 'workbench.chartSql' })).toBeVisible()
   await user.click(screen.getByRole('menuitem', { name: 'workbench.chartRefresh' }))
   expect(refresh).toHaveBeenCalledTimes(1)
   rerender(<DashboardGrid {...props} editable />)
