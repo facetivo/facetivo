@@ -2,8 +2,7 @@ import { allFieldNodes, columnFromShape, datasetFieldNodes, type DatasetFieldNod
 import type { DatasetColumnShape } from '@console/types'
 import { arrayParents, isScalarField, mapKeySuffix, mapShape, type MapKey } from '../../../chart-spec/model/field'
 
-export const COLUMN_ROLES = ['filterable', 'dimension', 'aggregatable'] as const
-export type ColumnRole = typeof COLUMN_ROLES[number]
+export type ColumnRole = 'dimension' | 'aggregatable' | 'filterable'
 
 export interface CatalogField {
   path: string

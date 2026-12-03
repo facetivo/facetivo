@@ -69,7 +69,7 @@ import {
   editorSlots,
 } from '../model/dashboard'
 import { CompareSection, CURRENCIES, FieldsSection, Group, StyleSection } from './PanelSettings'
-import { buildFieldCatalog, catalogColumns, COLUMN_ROLES, fieldsForRole, type CatalogField, type ColumnRole } from './panelFields'
+import { buildFieldCatalog, catalogColumns, fieldsForRole, type CatalogField, type ColumnRole } from './panelFields'
 import { MapKeyEditor } from './MapKeyEditor'
 
 
@@ -313,21 +313,21 @@ type FieldGroup = ColumnRole | 'measure' | 'definitions'
 
 const fieldGroupIcons = { dimension: SchemaIcon, filterable: FunnelIcon, aggregatable: PulseIcon, measure: StarIcon, definitions: NotePenIcon }
 
-function FieldSection({ kind, label, hasFields, expanded, onToggle, children }: {
-  kind: FieldGroup; label: string; hasFields: boolean; expanded: boolean; onToggle: () => void; children: ReactNode
+function FieldSection({ kind, label, expanded, onToggle, children }: {
+  kind: FieldGroup; label: string; expanded: boolean; onToggle: () => void; children: ReactNode
 }) {
   const titleId = useId()
-  if (!hasFields) return null
+  const listId = `${titleId}-fields`
   const Icon = fieldGroupIcons[kind]
   return <section className="wb-explore-field-section" role="group" aria-labelledby={titleId}>
     <h2 className="wb-explore-group-heading">
-      <button type="button" className="wb-explore-group" aria-expanded={expanded} onClick={onToggle}>
+      <button type="button" className="wb-explore-group" aria-expanded={expanded} aria-controls={listId} onClick={onToggle}>
         <Icon size={15} />
         <span id={titleId} className="wb-explore-group-label">{label}</span>
         <ChevronDownIcon size={13} />
       </button>
     </h2>
-    {expanded ? <div className="wb-explore-list">{children}</div> : null}
+    <div id={listId} className="wb-explore-list" hidden={!expanded}>{children}</div>
   </section>
 }
 
@@ -526,13 +526,8 @@ export function ExplorePage() {
   const addConditionButton = useRef<HTMLButtonElement>(null)
 
   const foldScope = `${form?.dataset ?? ''}:${needle.trim()}`
-  const [folded, setFolded] = useState<{ scope: string; groups: Partial<Record<FieldGroup, boolean>> }>({ scope: '', groups: {} })
+  const [fieldSection, setFieldSection] = useState<{ dataset: string; query: string; kind: FieldGroup | null }>()
   const [branches, setBranches] = useState<{ scope: string; open: Record<string, boolean> }>({ scope: '', open: {} })
-  const foldOf = (key: FieldGroup) => folded.scope === foldScope && Boolean(folded.groups[key])
-  const toggleFold = (key: FieldGroup) => setFolded((current) => ({
-    scope: foldScope,
-    groups: { ...(current.scope === foldScope ? current.groups : {}), [key]: !foldOf(key) },
-  }))
 
   const [tab, setTab] = useState<'chart' | 'content' | 'style'>('chart')
 
@@ -918,14 +913,23 @@ export function ExplorePage() {
   const localeOfFields = shape?.defaultLocale ?? 'en'
   const matches = (...values: string[]) => values.some((value) => value.toLocaleLowerCase(locale).includes(needleLower))
   const showExpandedCount = elementGrain && !rawChart && form.kind !== 'boxplot' && matches(expandedCountLabel)
-  const columnGroups = COLUMN_ROLES.map((role) => ({
-    role,
-    columns: fieldsForRole(catalog, role, (field) => field.key ? matches(field.key.value, field.path)
-      : fieldNodeMatches(field.node, needle, localeOfFields, locale, t)),
-  }))
+  const columnsFor = (role: ColumnRole) => fieldsForRole(catalog, role, (field) => field.key ? matches(field.key.value, field.path)
+    : fieldNodeMatches(field.node, needle, localeOfFields, locale, t))
+  const columnGroups = { dimension: columnsFor('dimension'), aggregatable: columnsFor('aggregatable'), filterable: columnsFor('filterable') }
   const matchingMeasures = measures.filter((one) =>
     matches(one.name, label(one), fieldDescription(one.descriptions ?? one.description, localeOfFields, locale)))
   const matchingDefinitions = dataDefinitions.filter((one) => matches(definitionReference(one), one.description, one.expression))
+  const fieldSections: { kind: FieldGroup; label: MessageKey; hasFields: boolean }[] = [
+    { kind: 'dimension', label: fieldUsageLabels.dimension, hasFields: columnGroups.dimension.length > 0 },
+    { kind: 'aggregatable', label: fieldUsageLabels.aggregatable, hasFields: columnGroups.aggregatable.length > 0 || showExpandedCount },
+    { kind: 'measure', label: 'datasets.tabMeasures', hasFields: matchingMeasures.length > 0 },
+    { kind: 'definitions', label: 'dashboards.fieldGroupDefinitions', hasFields: matchingDefinitions.length > 0 },
+    { kind: 'filterable', label: 'dashboards.fieldGroupFilters', hasFields: columnGroups.filterable.length > 0 },
+  ]
+  const currentFieldSection = fieldSection?.dataset === form.dataset ? fieldSection : undefined
+  const expandedFieldGroup = currentFieldSection?.query === needleLower ? currentFieldSection.kind
+    : fieldSections.find((group) => group.kind === currentFieldSection?.kind && group.hasFields)?.kind
+      ?? fieldSections.find((group) => group.hasFields)?.kind ?? 'dimension'
   const kept = <T extends { name: string; labels?: Record<string, string> }>(list: T[]) =>
     needleLower ? list.filter((one) => matches(one.name, label(one))) : list
 
@@ -1050,6 +1054,42 @@ export function ExplorePage() {
         else addMeasure(spec)
       } : undefined, active)}
     </div>
+  }
+
+  const renderFieldGroup = (kind: FieldGroup) => {
+    if (kind === 'measure') return matchingMeasures.map((one) => {
+      const name = label(one)
+      const selected = form.measures.includes(one.name)
+      const canAdd = !rawChart && !elementGrain && canAddMeasure && !selected
+      return <div className="wb-explore-field-row" key={one.name}>
+        {catalogEntry(name, fieldTooltip(name, one.name), () => setFieldDetails({ dataset: form.dataset, measure: measureFromShape(one) }),
+          canAdd ? { name: one.name, kind: 'measure' } : null)}
+        {addFieldAction(name, canAdd ? () => addMeasure(one.name) : undefined, selected)}
+      </div>
+    })
+    if (kind === 'definitions') return matchingDefinitions.map((definition) => {
+      const reference = definitionReference(definition)
+      const selected = hasDefinition(definition)
+      const canAdd = !selected && (definition.kind === 'filter' || acceptsMetricDefinition && canAddMeasure)
+      return <div className="wb-explore-field-row" key={reference}>
+        {catalogEntry(reference, reference, () => setFieldDetails({ dataset: form.dataset, definition }),
+          canAdd ? definition.kind === 'filter' ? { kind: 'definitionFilter', definition } : { kind: 'measure', name: reference } : null)}
+        {addFieldAction(reference, canAdd ? () => addDefinition(definition) : undefined, selected)}
+      </div>
+    })
+    return <>
+      {kind === 'aggregatable' && showExpandedCount ?
+        <div className="wb-explore-field-row" role="group" aria-label={expandedCountLabel}
+          draggable={canAddMeasure && !form.measures.includes(EXPANDED_COUNT)}
+          onDragStart={() => setDragging({ name: EXPANDED_COUNT, kind: 'measure' })} onDragEnd={() => setDragging(null)}>
+          <span className="wb-explore-field wb-explore-catalog-label">
+            <span className="wb-explore-field-name">{expandedCountLabel}</span>
+          </span>
+          {addFieldAction(expandedCountLabel, canAddMeasure && !form.measures.includes(EXPANDED_COUNT)
+            ? () => addMeasure(EXPANDED_COUNT) : undefined, form.measures.includes(EXPANDED_COUNT))}
+        </div> : null}
+      {columnGroups[kind].map((field) => renderColumn(field, kind))}
+    </>
   }
 
   const addable = (where: 'rows' | 'columns' | 'measures'): MenuItem[] => {
@@ -1272,51 +1312,14 @@ export function ExplorePage() {
             <PanelSearch placeholder={t('datasets.content.searchFields')} value={needle} onChange={setNeedle} icon={<SearchIcon size={15} />} />
           </div>
 
-          {columnGroups.map(({ role, columns }) => (
-            <FieldSection key={role} kind={role} label={t(fieldUsageLabels[role])}
-              hasFields={columns.length > 0 || role === 'aggregatable' && showExpandedCount}
-              expanded={!foldOf(role)} onToggle={() => toggleFold(role)}>
-              {role === 'aggregatable' && showExpandedCount ?
-                <div className="wb-explore-field-row" role="group" aria-label={expandedCountLabel}
-                  draggable={canAddMeasure && !form.measures.includes(EXPANDED_COUNT)}
-                  onDragStart={() => setDragging({ name: EXPANDED_COUNT, kind: 'measure' })} onDragEnd={() => setDragging(null)}>
-                  <span className="wb-explore-field wb-explore-catalog-label">
-                    <span className="wb-explore-field-name">{expandedCountLabel}</span>
-                  </span>
-                  {addFieldAction(expandedCountLabel, canAddMeasure && !form.measures.includes(EXPANDED_COUNT)
-                    ? () => addMeasure(EXPANDED_COUNT) : undefined, form.measures.includes(EXPANDED_COUNT))}
-                </div> : null}
-              {columns.map((field) => renderColumn(field, role))}
+          {fieldSections.map(({ kind, label, hasFields }) => {
+            const expanded = expandedFieldGroup === kind
+            return <FieldSection key={kind} kind={kind} label={t(label)} expanded={expanded}
+              onToggle={() => setFieldSection({ dataset: form.dataset, query: needleLower, kind: expanded ? null : kind })}>
+              {expanded && (hasFields ? renderFieldGroup(kind) : shape
+                ? <p className="wb-explore-empty">{t(needleLower ? 'common.nothingMatches' : 'dashboards.fieldGroupEmpty')}</p> : null)}
             </FieldSection>
-          ))}
-          <FieldSection kind="measure" label={t('datasets.tabMeasures')} hasFields={matchingMeasures.length > 0}
-            expanded={!foldOf('measure')} onToggle={() => toggleFold('measure')}>
-            {matchingMeasures.map((one) => {
-              const name = label(one)
-              const selected = form.measures.includes(one.name)
-              const canAdd = !rawChart && !elementGrain && canAddMeasure && !selected
-              return <div className="wb-explore-field-row" key={one.name}>
-                {catalogEntry(name, fieldTooltip(name, one.name), () => setFieldDetails({ dataset: form.dataset, measure: measureFromShape(one) }),
-                  canAdd ? { name: one.name, kind: 'measure' } : null)}
-                {addFieldAction(name, canAdd ? () => addMeasure(one.name) : undefined, selected)}
-              </div>
-            })}
-          </FieldSection>
-          <FieldSection kind="definitions" label={t('datasets.dataDefinitions')} hasFields={matchingDefinitions.length > 0}
-            expanded={!foldOf('definitions')} onToggle={() => toggleFold('definitions')}>
-            {matchingDefinitions.map((definition) => {
-              const reference = definitionReference(definition)
-              const selected = hasDefinition(definition)
-              const canAdd = !selected && (definition.kind === 'filter' || acceptsMetricDefinition && canAddMeasure)
-              return <div className="wb-explore-field-row" key={reference}>
-                {catalogEntry(reference, reference, () => setFieldDetails({ dataset: form.dataset, definition }),
-                  canAdd ? definition.kind === 'filter' ? { kind: 'definitionFilter', definition } : { kind: 'measure', name: reference } : null)}
-                {addFieldAction(reference, canAdd ? () => addDefinition(definition) : undefined, selected)}
-              </div>
-            })}
-          </FieldSection>
-          {shape && !showExpandedCount && columnGroups.every((group) => !group.columns.length) && !matchingMeasures.length && !matchingDefinitions.length
-            ? <p className="wb-explore-empty">{t('common.nothingMatches')}</p> : null}
+          })}
         </aside>
         {displayedDetails ? <DatasetFieldDrawer node={displayedDetails.node} measure={displayedDetails.measure} definition={displayedDetails.definition}
           defaultLocale={shape?.defaultLocale ?? 'en'} onClose={() => setFieldDetails(undefined)}
@@ -1806,6 +1809,7 @@ export function ExplorePage() {
             ...(previous.scope === mapScope ? previous.paths : []), ...paths,
           ])] }))
           setNeedle('')
+          setFieldSection({ dataset: form.dataset, query: '', kind: pendingMap.role })
           const scope = `${form.dataset}:`
           const opened = Object.fromEntries(paths.flatMap((path) => [...fieldParents(path), path]).map((parent) => [`${pendingMap.role}:${parent}`, true]))
           setBranches((previous) => ({ scope, open: { ...(previous.scope === scope ? previous.open : {}), ...opened } }))
