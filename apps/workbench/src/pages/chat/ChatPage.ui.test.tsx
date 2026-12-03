@@ -34,6 +34,7 @@ vi.mock('./state/conversationStore', async (original) => {
 vi.mock('./composer/ScratchpadDialog', () => ({ default: () => null }))
 vi.mock('../../components/artifacts/ArtifactBody', () => ({ default: () => null }))
 import { ChatPage } from './ChatPage'
+import { ConversationHistoryPage } from './ConversationHistory'
 
 const conversation: Conversation = {
   id: 'c1', title: 'A saved conversation', providerId: 'p', modelId: 'model', version: 1,
@@ -79,11 +80,12 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 function setup(path = '/s/me') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><Routes>
+    <Route path="/s/me/history" element={<ConversationHistoryPage />} />
     <Route path="/s/me" element={<ChatPage />} /><Route path="/s/me/c/:conversationId" element={<ChatPage />} />
   </Routes></MemoryRouter></QueryClientProvider>)
 }
 
-it('new home renders one heading, a real composer and only the selected agent configured starters', async () => {
+it('new home uses the shared page heading and keeps the task composer and selected agent starters together', async () => {
   const user = userEvent.setup()
   sessionStorage.setItem('facetivo.chat.draft:u:me:new', 'Keep this draft')
   const create = vi.spyOn(api, 'createConversation').mockResolvedValue({ conversation })
@@ -92,8 +94,13 @@ it('new home renders one heading, a real composer and only the selected agent co
     message: makeOptimistic('c1', 'submitted', 'Review the supplied data') })
   setup()
   const editor = screen.getByRole('textbox', { name: 'workbench.placeholder' })
+  const pageHead = document.querySelector<HTMLElement>('.wb-main-head')!
+  expect(pageHead).toHaveAttribute('data-variant', 'page')
+  expect(within(pageHead).getByRole('heading', { level: 1, name: 'nav.conversations' })).toHaveClass('wb-page-title')
+  expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+  expect(within(pageHead).getByRole('link', { name: 'workbench.history' })).toHaveAttribute('href', '/s/me/history')
   expect(screen.getAllByRole('heading', { name: 'workbench.homeTitle' })).toHaveLength(1)
-  expect(screen.getByRole('heading', { name: 'workbench.homeTitle' })).toHaveClass('wb-landing-title')
+  expect(screen.getByRole('heading', { level: 2, name: 'workbench.homeTitle' })).toHaveClass('wb-landing-title')
   const landing = document.querySelector('.wb-landing')!
   expect(landing.firstElementChild?.contains(screen.getByRole('heading', { name: 'workbench.homeTitle' }))).toBe(true)
   expect(landing.children[1]).toHaveClass('wb-chat-home-composer')
@@ -119,8 +126,34 @@ it('new home renders one heading, a real composer and only the selected agent co
   await waitFor(() => expect(submit).toHaveBeenCalledWith('c1', expect.objectContaining({ content: 'Review the supplied data' })))
   expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: 'agent', providerId: 'p', modelId: 'model' }))
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'workbench.renameTitle' })).toHaveValue(conversation.title))
+  const detailHead = document.querySelector<HTMLElement>('.wb-main-head')!
+  expect(detailHead).toHaveAttribute('data-variant', 'workspace')
+  expect(within(detailHead).getByRole('textbox', { name: 'workbench.renameTitle' })).toHaveClass('wb-resource-title')
+  expect(within(detailHead).getByRole('button', { name: 'shared.title' }).closest('.wb-main-slot')).toBeNull()
   expect(document.querySelector('.wb-landing')).toBeNull()
   expect(document.querySelector('.wb-conversation > .wb-composer-band')?.contains(screen.getByRole('textbox', { name: 'workbench.placeholder' }))).toBe(true)
+})
+
+it('links recent work from the home composer and searches history without loading the chat runtime', async () => {
+  const user = userEvent.setup()
+  const home = setup()
+  const recent = await screen.findByRole('link', { name: conversation.title })
+  expect(recent).toHaveAttribute('href', '/s/me/c/c1')
+  expect(screen.getByRole('link', { name: 'workbench.history' })).toHaveAttribute('href', '/s/me/history')
+  home.unmount()
+  vi.clearAllMocks()
+  setup('/s/me/history')
+  expect(screen.getByRole('link', { name: 'workbench.new' })).toHaveAttribute('href', '/s/me')
+  const head = document.querySelector<HTMLElement>('.wb-main-head')!
+  expect(head).toHaveAttribute('data-variant', 'page')
+  expect(within(head).getByRole('heading', { name: 'workbench.history', level: 1 })).toHaveClass('wb-page-title')
+  expect(document.querySelector('.resource-directory-head')).toHaveTextContent('workbench.contextConversation')
+  expect(document.querySelector('.resource-directory-head')).toHaveTextContent('workbench.lastActivity')
+  expect(screen.queryByRole('textbox', { name: 'workbench.placeholder' })).toBeNull()
+  await user.type(screen.getByRole('textbox', { name: 'workbench.searchHistory' }), 'saved')
+  await waitFor(() => expect(api.listConversations).toHaveBeenCalledWith(expect.objectContaining({ q: 'saved' })))
+  expect(api.listProviders).not.toHaveBeenCalled()
+  expect(api.listAgents).not.toHaveBeenCalled()
 })
 
 it('resizing preserves the writing minimum and leaves room for the toolbar', async () => {
@@ -146,7 +179,7 @@ it('no enabled provider is a compact inline status without replacing or disablin
   vi.spyOn(api, 'listProviders').mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 100 })
   sessionStorage.setItem('facetivo.chat.draft:u:me:new', 'Draft without a provider')
   setup()
-  const info = await screen.findByRole('status')
+  const info = await within(document.querySelector<HTMLElement>('.wb-composer')!).findByRole('status')
   expect(info.closest('.wb-composer')).not.toBeNull()
   expect(info).toHaveAttribute('role', 'status')
   expect(screen.getByRole('textbox', { name: 'workbench.placeholder' })).toHaveTextContent('Draft without a provider')
@@ -157,9 +190,8 @@ it('no enabled provider is a compact inline status without replacing or disablin
 it('history keeps title, time and a keyboard-focusable delete action in the same row', async () => {
   const user = userEvent.setup()
   const remove = vi.spyOn(api, 'deleteConversation').mockResolvedValue(undefined)
-  setup()
-  await user.click(screen.getByRole('button', { name: /workbench.layout.* workbench.history/ }))
-  const title = await screen.findByRole('button', { name: conversation.title })
+  setup('/s/me/history')
+  const title = await screen.findByRole('link', { name: conversation.title })
   const row = title.closest('.wb-chat-history-row')!
   expect(row.children).toHaveLength(3)
   expect(row.querySelector('time')).toHaveAttribute('dateTime', conversation.updatedAt)
@@ -326,7 +358,7 @@ it('running turns expose a stop action and explicit status while preserving the 
   sessionStorage.setItem('facetivo.chat.draft:u:me:c1', 'Next message draft')
   const cancel = vi.spyOn(api, 'cancelTurn').mockResolvedValue({ turn: { ...runningTurn, status: 'cancelled' } })
   setup('/s/me/c/c1')
-  expect(screen.getByRole('status')).toHaveTextContent('workbench.working')
+  expect(within(document.querySelector<HTMLElement>('.wb-conversation')!).getByRole('status')).toHaveTextContent('workbench.working')
   expect(screen.queryByRole('button', { name: 'workbench.send' })).toBeNull()
   await user.click(screen.getByRole('button', { name: 'workbench.stop' }))
   await waitFor(() => expect(cancel).toHaveBeenCalledExactlyOnceWith('turn'))

@@ -22,9 +22,9 @@ export function GroupDataAdmission({ groupId }: { groupId: string }) {
       <Button size="sm" onClick={() => void query.refetch()}>{t('common.retry')}</Button></p> : null}
     {query.data ? <>
       <div className="wb-settings-actions">
-        <Button onClick={() => setEditing(true)}>{t('spaces.dataAdmissionEdit')}</Button>
         <span className="wb-settings-note">{query.data.mode === 'all' ? t('spaces.dataAdmissionAll')
           : t('spaces.dataAdmissionSummary', { datasets: query.data.datasets.length, domains: query.data.domains.length })}</span>
+        <Button size="sm" onClick={() => setEditing(true)}>{t('spaces.dataAdmissionEdit')}</Button>
       </div>
       {editing ? <AdmissionDialog groupId={groupId} initial={query.data}
         onClose={() => setEditing(false)}
@@ -73,8 +73,8 @@ function AdmissionDialog({ groupId, initial, onClose, onReload }: {
       </Button>
     </>}>
     <div className="form-stack">
-      <Field label={t('spaces.dataAdmissionMode')}>
-        <Select value={draft.mode} disabled={saving} onChange={(event) => setDraft({ ...draft, mode: event.target.value as Admission['mode'] })}>
+      <Field label={t('spaces.dataAdmissionMode')} htmlFor="space-admission-mode">
+        <Select id="space-admission-mode" value={draft.mode} disabled={saving} onChange={(event) => setDraft({ ...draft, mode: event.target.value as Admission['mode'] })}>
           <option value="all">{t('spaces.dataAdmissionAll')}</option>
           <option value="selected">{t('spaces.dataAdmissionSelected')}</option>
         </Select>

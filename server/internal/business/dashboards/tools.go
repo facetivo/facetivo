@@ -85,7 +85,7 @@ func NewDashboardListTool(service *Service) tooling.Tool {
 				return nil, fmt.Errorf("dashboards are not reachable from this run")
 			}
 			// One page, because a list in a tool result is read rather than scrolled.
-			listed, err := service.List(ctx, rt.Actor, 1, dashboardToolPage)
+			listed, err := service.List(ctx, rt.Actor, nil, "", 1, dashboardToolPage)
 			if err != nil {
 				return nil, err
 			}

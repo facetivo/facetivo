@@ -1,12 +1,12 @@
 import { Fragment, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDownIcon, DashboardIcon, FolderIcon, PlusIcon } from '@console/components/icons'
-import { Button, Field, Input, Menu, Modal, Spinner } from '@console/components/ui'
+import { ChevronDownIcon, DashboardIcon, FolderIcon, MoreIcon, PlusIcon, SearchIcon } from '@console/components/icons'
+import { Button, EmptyState, Field, Input, Menu, Modal, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useToast } from '@console/state/toast'
 import type { DashboardFolder, DashboardSummary } from '@console/types'
 import LoadMore from '../../../components/LoadMore'
-import { PanelBar } from '../../shell/Pane'
+import { PanelBar, PanelSearch } from '../../shell/Pane'
 
 /**
  * Where dashboards are, as a tree: folders may hold folders, dashboards sit at the leaves.
@@ -18,6 +18,9 @@ import { PanelBar } from '../../shell/Pane'
 export default function DashboardsPanel({
   items,
   total,
+  search,
+  onSearch,
+  filtered,
   folders,
   loading,
   error,
@@ -35,6 +38,9 @@ export default function DashboardsPanel({
   items: DashboardSummary[]
   /** How many the reader may open, arrived or not: folders are their own count. */
   total: number
+  search: string
+  onSearch: (value: string) => void
+  filtered: boolean
   folders: DashboardFolder[]
   loading: boolean
   error?: unknown
@@ -49,7 +55,8 @@ export default function DashboardsPanel({
   onDeleteFolder: (id: string) => Promise<void>
   onMove: (id: string, folderId: string | null) => Promise<void>
 }) {
-  const { t, errorText } = useI18n()
+  const { t, locale, errorText } = useI18n()
+  const index = activeId === null
   const { push } = useToast()
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [naming, setNaming] = useState<{ parentId: string | null } | null>(null)
@@ -95,7 +102,7 @@ export default function DashboardsPanel({
   const row = (one: DashboardSummary, depth: number) => (
     <div
       className={`access-row wb-leaf${one.id === activeId ? ' is-active' : ''}`}
-      role="group"
+      role="listitem"
       key={one.id}
       draggable
       onDragStart={() => setDragging(one.id)}
@@ -118,6 +125,10 @@ export default function DashboardsPanel({
           <DashboardIcon size={14} className="wb-row-icon" />
           <span className="wb-leaf-name" title={one.name}>{one.name}</span>
         </span>
+        {index ? <>
+          <span className="wb-board-panel-count">{t('dashboards.panelCount', { count: one.panelCount })}</span>
+          <time dateTime={one.updatedAt} title={one.updatedAt}>{new Date(one.updatedAt).toLocaleDateString(locale)}</time>
+        </> : null}
       </button>
     </div>
   )
@@ -132,7 +143,7 @@ export default function DashboardsPanel({
       <Fragment key={folder.id}>
         <div
           className={`access-row wb-fold${over === folder.id ? ' is-drop' : ''}`}
-          role="group"
+          role="listitem"
           onDragOver={(event) => {
             // It stops here: the list behind this row would otherwise claim the same drop and take
             // the dashboard back out to the top.
@@ -163,7 +174,7 @@ export default function DashboardsPanel({
             label={folder.name}
             panelWidth={168}
             trigger={
-              <span className="wb-fold-more">⋯</span>
+              <span className="wb-fold-more"><MoreIcon size={15} /></span>
             }
             items={[
               { label: t('dashboards.new'), onSelect: () => { void run(() => onNew(folder.id)) } },
@@ -191,10 +202,11 @@ export default function DashboardsPanel({
 
   return (
     <>
-      <PanelBar label={t('dashboards.title')} count={total} />
+      {!index ? <PanelBar label={t('dashboards.title')} count={total} /> : null}
+      <PanelSearch value={search} onChange={onSearch} placeholder={t('dashboards.searchPlaceholder')} icon={<SearchIcon size={15} />} />
       {createSlot ? createPortal(
         <Menu label={t('dashboards.create')} panelWidth={176}
-          trigger={<Button variant="primary" size="sm" loading={pending} icon={<PlusIcon size={14} />}>{t('dashboards.create')}</Button>}
+          trigger={<Button variant={index ? 'primary' : 'secondary'} size="sm" loading={pending} iconLabel={t('dashboards.create')} icon={<PlusIcon size={16} />} />}
           items={[
             { label: t('dashboards.new'), onSelect: () => { void run(() => onNew(null), t('dashboards.new')) } },
             { label: t('dashboards.newFolder'), onSelect: () => { setProblem(''); setNaming({ parentId: null }) } },
@@ -207,10 +219,13 @@ export default function DashboardsPanel({
         <div className="panel-loading">
           <Spinner />
         </div>
+      ) : !items.length && (!folders.length || filtered) ? (
+        <EmptyState title={t(filtered ? 'common.nothingMatches' : 'dashboards.emptyTitle')} description={t(filtered ? 'dashboards.emptyFilteredHint' : 'dashboards.emptyHint')} />
       ) : (
         <div
           className={`access-list wb-tree${over === 'top' ? ' is-drop' : ''}`}
-          role="group"
+          role="list"
+          aria-label={t('dashboards.title')}
           onDragOver={(event) => {
             event.preventDefault()
             setOver('top')
@@ -220,9 +235,14 @@ export default function DashboardsPanel({
             dropOn(null)
           }}
         >
-          {roots.map((one) => branch(one, 0))}
-          {top.map((one) => row(one, 0))}
-          {hasMore ? <LoadMore fetching={fetching} onReach={onLoadMore} /> : null}
+          {filtered ? items.map((one) => row(one, 0)) : <>
+            {roots.map((one) => branch(one, 0))}
+            {top.map((one) => row(one, 0))}
+          </>}
+          {hasMore ? <>
+            <LoadMore fetching={fetching} onReach={onLoadMore} />
+            <Button size="sm" disabled={fetching} onClick={onLoadMore}>{t('common.loadMore')}</Button>
+          </> : null}
         </div>
       )}
 

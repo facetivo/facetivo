@@ -7,7 +7,7 @@ import { loader } from '@monaco-editor/react'
 // an internal network, so the editor ships with it: the core, SQL highlighting (monarch, so no
 // language service of its own) and the single worker the core asks for.
 const environment = self as typeof self & { MonacoEnvironment?: monaco.Environment }
-environment.MonacoEnvironment = {
+environment.MonacoEnvironment ??= {
   getWorker: () => new EditorWorker(),
 }
 

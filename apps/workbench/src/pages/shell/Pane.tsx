@@ -2,8 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode, Ref, RefObject } from 'react'
 import { useBeforeUnload, useBlocker, useLocation, useNavigate } from 'react-router-dom'
 import type { NavigateOptions } from 'react-router-dom'
-import { CloseIcon, PanelLeftIcon } from '@console/components/icons'
-import { Button, Modal } from '@console/components/ui'
+import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, PanelLeftIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { useShell } from './Shell'
 
@@ -52,14 +51,15 @@ export function useUnsavedNavigation(dirty: boolean) {
     event.preventDefault()
     event.returnValue = ''
   })
+  const cancel = () => { if (blocker.state === 'blocked') blocker.reset() }
+  const discard = () => { if (blocker.state === 'blocked') blocker.proceed() }
   return {
-    blocker,
+    blocker, cancel, discard,
+    discardPrompt: { open: blocker.state === 'blocked', onKeepEditing: cancel, onDiscard: discard },
     afterSave: (target: string, options?: NavigateOptions) => {
       accepted.current = true
       navigate(target, options)
     },
-    cancel: () => { if (blocker.state === 'blocked') blocker.reset() },
-    discard: () => { if (blocker.state === 'blocked') blocker.proceed() },
   }
 }
 
@@ -152,16 +152,21 @@ export function PanelResize({ resize, label }: { resize: ReturnType<typeof usePa
     data-resizing={resize.resizing || undefined} onPointerDown={resize.onPointerDown} onKeyDown={resize.onKeyDown} onDoubleClick={resize.onDoubleClick} />
 }
 
-export function PageHead({ toggle, slotRef, slotHidden = false, action, children }: {
+type PageHeadVariant = 'page' | 'workspace'
+
+export function PageHead({ variant = 'workspace', toggle, directoryControls, slotRef, slotHidden = false, action, children }: {
+  variant?: PageHeadVariant
   toggle?: ReactNode
+  /** Controls aligned above an open directory in a split view. */
+  directoryControls?: ReactNode
   slotRef?: Ref<HTMLDivElement>
   slotHidden?: boolean
   action?: ReactNode
   children?: ReactNode
 }) {
   return (
-    <div className="wb-main-head">
-      {toggle}
+    <div className="wb-main-head" data-variant={variant}>
+      {directoryControls ? <div className="wb-directory-commands">{directoryControls}</div> : toggle}
       <div className="wb-main-slot" ref={slotRef} hidden={slotHidden} inert={slotHidden} style={slotHidden ? { display: 'none' } : undefined}>{children}</div>
       {action}
     </div>
@@ -178,8 +183,9 @@ export interface WorkPaneProps {
   className?: string
   open: boolean
   onOpenChange: (open: boolean) => void
-  panel: ReactNode
+  panel?: ReactNode
   head?: ReactNode
+  headVariant?: PageHeadVariant
   headSlot?: HeadSlot
   /** What the page does to the whole of itself: saving, settings, the rest of it. */
   action?: ReactNode
@@ -199,9 +205,19 @@ export function paneVisibility(phone: boolean, detailSelected: boolean, open: bo
   }
 }
 
+/** Transfer focus when navigating between compact views. Leave initial load and resizing to the browser. */
+export function usePaneNavigationFocus(pathname: string, list: boolean, compact: boolean, target: RefObject<HTMLElement | null>) {
+  const previous = useRef({ pathname, list })
+  useEffect(() => {
+    const changed = previous.current.pathname !== pathname || previous.current.list !== list
+    previous.current = { pathname, list }
+    if (changed && compact) target.current?.focus({ preventScroll: true })
+  }, [pathname, list, compact, target])
+}
+
 export function WorkPane({
   label, listHref, detailSelected: selected, directoryIndex, onShowList, className,
-  open, onOpenChange, panel, head, headSlot, action, listAction, children, auxiliary, expanded = false,
+  open, onOpenChange, panel, head, headVariant, headSlot, action, listAction, children, auxiliary, expanded = false,
 }: WorkPaneProps) {
   const { phone } = useShell()
   const { t } = useI18n()
@@ -216,16 +232,16 @@ export function WorkPane({
   const compact = phone || width < 720
   const detailSelected = selected ?? pathname.replace(/\/+$/, '') !== listHref.replace(/\/+$/, '')
   const directory = directoryIndex && !detailSelected
-  const listSelected = compact && detailSelected && location.state?.workPaneList === listHref
-  const visible = paneVisibility(compact || Boolean(directory), detailSelected && !listSelected, open)
+  const requestedList = location.state?.workPaneList === listHref
+  const listSelected = compact && detailSelected && requestedList
+  const visible = panel == null ? { list: false, detail: true, switch: false } : paneVisibility(compact || Boolean(directory), detailSelected && !listSelected, open)
   const showListAction = !expanded && (!detailSelected || visible.list)
   const panelResize = usePanelResize({ storageKey: `wb.pane.width:${listHref.replace(/^\/s\/[^/]+/, '')}`, availableWidth: width })
 
-  useEffect(() => {
-    if (!compact) return
-    const target = visible.detail ? detailRef.current : panelRef.current
-    target?.focus({ preventScroll: true })
-  }, [compact, pathname, visible.detail])
+  const collectionAction = showListAction && listAction ? <div className="wb-main-list-actions">{listAction}</div> : null
+  const splitCommands = visible.list && detailSelected && !compact && !auxiliary && width - panelResize.width >= 640
+
+  usePaneNavigationFocus(pathname, !detailSelected || requestedList, compact, visible.detail ? detailRef : panelRef)
 
   const revealList = () => {
     if (!compact) onOpenChange(!open)
@@ -236,62 +252,41 @@ export function WorkPane({
     else navigate(listHref)
   }
   const switchLabel = compact ? t(listSelected ? 'workbench.layout.backToContent' : 'workbench.layout.backToList', { name: label }) : t(open ? 'workbench.layout.hideList' : 'workbench.layout.showList', { name: label })
+  const paneSwitch = visible.switch || listSelected ? <>
+    <button ref={switchRef} type="button" className="wb-pane-switch" aria-label={switchLabel} title={switchLabel}
+      aria-expanded={compact ? undefined : open} aria-controls={panelId} onClick={revealList}>
+      {compact ? (listSelected ? <ChevronRightIcon size={17} /> : <ChevronLeftIcon size={17} />) : <PanelLeftIcon size={17} />}
+    </button>
+    {listSelected ? <h1 className="wb-page-title">{label}</h1> : null}
+  </> : null
 
   return (
     <main ref={mainRef} className={`wb-main${className ? ` ${className}` : ''}`} data-pane={visible.list ? 'open' : 'closed'} data-compact={compact || undefined} data-expanded={expanded || undefined} data-resizing={panelResize.resizing || undefined} data-list-view={compact && !visible.detail || undefined}
       data-directory-index={directory || undefined}
       style={{ '--pane-width': `${panelResize.width}px` } as CSSProperties}>
       <PageHead
+        variant={directory || listSelected ? 'page' : headVariant}
+        directoryControls={splitCommands ? <>{paneSwitch}{collectionAction}</> : undefined}
+        toggle={paneSwitch}
         action={<>
-          {showListAction && listAction ? <div className="wb-main-list-actions">{listAction}</div> : null}
+          {splitCommands ? null : collectionAction}
           {listSelected ? null : action}
         </>}
         slotRef={headSlot?.ref}
         slotHidden={listSelected}
-        toggle={visible.switch || listSelected ? (<>
-          <button ref={switchRef} type="button" className="wb-pane-switch" aria-label={switchLabel} title={switchLabel}
-            aria-expanded={compact ? undefined : open} aria-controls={panelId}
-            onClick={revealList}>
-            <PanelLeftIcon size={17} />
-          </button>
-          {listSelected ? <h1 className="wb-page-title">{label}</h1> : null}
-        </>) : null}
       >
         {head}
       </PageHead>
       <div className="wb-main-body">
-        <aside id={panelId} ref={panelRef} tabIndex={-1} className={`wb-pane${expanded || compact && !visible.list ? ' wb-step-aside' : ''}`} aria-label={label} inert={expanded || !visible.list}>
+        {panel != null ? <aside id={panelId} ref={panelRef} tabIndex={-1} className={`wb-pane${expanded || compact && !visible.list ? ' wb-step-aside' : ''}`} aria-label={label} inert={expanded || !visible.list}>
           <div className="wb-pane-inner">{panel}</div>
-        </aside>
+        </aside> : null}
         {!directory && !compact && visible.list && !expanded ? <PanelResize resize={panelResize} label={label} /> : null}
         {directory ? null : <div ref={detailRef} tabIndex={-1} className={`wb-view${expanded || compact && !visible.detail ? ' wb-step-aside' : ''}`} inert={expanded || !visible.detail}>{children}</div>}
       </div>
       {auxiliary}
     </main>
   )
-}
-
-export function ResourceLanding({ icon, title, description, children }: {
-  icon?: ReactNode
-  title: string
-  description?: string
-  children?: ReactNode
-}) {
-  return <section className="wb-resource-landing">
-    <header className="wb-resource-landing-head">
-      {icon ? <span className="wb-resource-landing-icon" aria-hidden="true">{icon}</span> : null}
-      <div><h2>{title}</h2>{description ? <p>{description}</p> : null}</div>
-    </header>
-    {children ? <div className="wb-resource-landing-body">{children}</div> : null}
-  </section>
-}
-
-export function UnsavedDialog({ navigation }: { navigation: ReturnType<typeof useUnsavedNavigation> }) {
-  const { t } = useI18n()
-  return <Modal open={navigation.blocker.state === 'blocked'} onClose={navigation.cancel} title={t('agents.unsavedTitle')} size="sm"
-    footer={<><Button onClick={navigation.cancel}>{t('agents.keepEditing')}</Button><Button variant="danger" onClick={navigation.discard}>{t('agents.discard')}</Button></>}>
-    <p>{t('agents.unsaved')}</p>
-  </Modal>
 }
 
 export function PanelBar({ label, count }: {
@@ -306,21 +301,24 @@ export function PanelBar({ label, count }: {
   )
 }
 
-export function PanelSearch({ value, onChange, placeholder, icon }: {
+export function PanelSearch({ value, onChange, placeholder, label, icon, inputRef }: {
   value: string
   onChange: (value: string) => void
   placeholder: string
+  label?: string
+  inputRef?: RefObject<HTMLInputElement | null>
   icon: ReactNode
 }) {
   const { t } = useI18n()
-  const inputRef = useRef<HTMLInputElement>(null)
+  const fallbackRef = useRef<HTMLInputElement>(null)
+  const ref = inputRef ?? fallbackRef
   return (
     <div className="wb-pane-search">
       {icon}
-      <input ref={inputRef} value={value} placeholder={placeholder} aria-label={placeholder}
+      <input ref={ref} value={value} placeholder={placeholder} aria-label={label ?? placeholder}
         onKeyDown={(event) => { if (event.key === 'Escape' && value) { event.stopPropagation(); onChange('') } }}
         onChange={(event) => onChange(event.target.value)} />
-      {value ? <button className="wb-search-clear" type="button" aria-label={t('common.clear')} onClick={() => { onChange(''); inputRef.current?.focus() }}><CloseIcon size={12} /></button> : null}
+      {value ? <button className="wb-search-clear" type="button" aria-label={t('common.clear')} onClick={() => { onChange(''); ref.current?.focus() }}><CloseIcon size={12} /></button> : null}
     </div>
   )
 }

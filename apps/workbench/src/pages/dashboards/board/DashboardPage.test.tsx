@@ -30,9 +30,8 @@ vi.mock('../../shell/Pane', async (original) => ({
   ...(await original<typeof import('../../shell/Pane')>()),
   WorkPane: ({ head, action, listAction, panel, children }: Record<string, React.ReactNode>) => <main>{head}{action}{listAction}{panel}{children}</main>,
   PageHead: ({ children }: { children: React.ReactNode }) => <header>{children}</header>,
-  ResourceLanding: ({ title, children }: { title: string; children: React.ReactNode }) => <section><h2>{title}</h2>{children}</section>,
 }))
-vi.mock('./DashboardsPanel', () => ({ default: () => <aside /> }))
+vi.mock('@console/state/toast', () => ({ useToast: () => ({ push: vi.fn() }) }))
 vi.mock('../../../chart-spec/render/ChartCard', () => ({ default: (props: unknown) => { mocks.chart(props); return <div>Chart body</div> } }))
 
 const board: Dashboard = { id: 'test', slug: 'test', name: 'Original', description: 'Original description',
@@ -88,6 +87,31 @@ it('preserves name/description/body/baseVersion when returning from Explore to D
   await user.click(await screen.findByRole('button', { name: 'Return' }))
   expect((await screen.findByRole('textbox', { name: 'dashboards.name' }) as HTMLInputElement).value).toBe('Edited')
   expect(dashboardDrafts.get('', 'test')).toMatchObject({ name: 'Edited', description: 'Planned description', baseVersion: 2, body: board.body })
+})
+
+it('renames an untitled dashboard from its heading and saves changes to description and palette alongside it', async () => {
+  mocks.dashboard.mockResolvedValue({ dashboard: { ...board, name: 'Untitled dashboard' } })
+  const user = userEvent.setup()
+  mount()
+  expect(await screen.findByRole('heading', { name: 'Untitled dashboard' })).toBeVisible()
+  const name = await nameEditor(user)
+  await user.clear(name)
+  expect(screen.getByRole('button', { name: 'dashboards.save' })).toBeDisabled()
+  await user.type(name, 'Regional orders')
+  await user.click(screen.getByRole('button', { name: 'dashboards.more' }))
+  await user.click(await screen.findByRole('menuitem', { name: 'dashboards.menuSettings' }))
+  const settings = within(screen.getByRole('dialog', { name: 'dashboards.settings' }))
+  expect(settings.queryByRole('textbox', { name: 'dashboards.name' })).not.toBeInTheDocument()
+  const description = settings.getByRole('textbox', { name: 'dashboards.description' })
+  await user.clear(description)
+  await user.type(description, 'Daily regional totals')
+  await user.click(settings.getByRole('radio', { name: 'dashboards.paletteCool' }))
+  await user.click(settings.getByRole('button', { name: 'dashboards.apply' }))
+  expect(mocks.update).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'dashboards.save' }))
+  await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('test', expect.objectContaining({
+    name: 'Regional orders', description: 'Daily regional totals', body: expect.objectContaining({ theme: { palette: 'cool' } }),
+  })))
 })
 
 it('saves only the snapshot at click time and keeps edits made while awaiting the response dirty', async () => {

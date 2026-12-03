@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
-import { Button, Field, Input, Select, Spinner } from '@console/components/ui'
-import { ChevronLeftIcon } from '@console/components/icons'
+import { Button, Field, Select, Spinner } from '@console/components/ui'
+import { ChevronLeftIcon, SchemaIcon, SearchIcon } from '@console/components/icons'
 import { matchesDatasetDomain } from '@console/components/dataset/domains/DatasetDomainPicker'
 import { SQLWorkbench } from '@console/components/sql/SQLWorkbench'
 import { useI18n } from '@console/i18n'
@@ -10,9 +10,10 @@ import { workbenchApi as api } from '@console/lib/api'
 import { allFieldNodes, columnFromShape, datasetFieldNodes, quoteFieldName as quote } from '@console/components/dataset/fields/fieldMetadata'
 import { fieldTypeLabel } from '@console/components/dataset/fields/DatasetFieldTree'
 import { DatasetSQLFields } from './DatasetSQLFields'
+import { PanelSearch, useContainerWidth } from '../shell/Pane'
 import type { DirectoryView } from './DatasetsPage'
 import { useSpace } from '../../state/space'
-import { nextPage, useLoaded } from '../../paging'
+import { nextPage, useDirectoryQuery, useLoaded } from '../../paging'
 
 export function DatasetSQLPage() {
   const space = useSpace()
@@ -22,11 +23,13 @@ export function DatasetSQLPage() {
 function DatasetSQL({ home, directory }: { home: string; directory: string }) {
   const { t, errorText } = useI18n()
   const location = useLocation()
+  const { ref, width } = useContainerWidth<HTMLElement>()
   const back = (location.state as { datasetReturn?: { id?: string; directory: DirectoryView } } | null)?.datasetReturn
   const [params, setParams] = useSearchParams()
   const slug = params.get('dataset') ?? ''
   const requestedDomain = params.get('domainId')
   const [filter, setFilter] = useState('')
+  const query = useDirectoryQuery(filter)
   const [selection, setSelected] = useState<string>()
   const domains = useQuery({ queryKey: ['dataset-domains', 'workbench', home],
     queryFn: () => api.listDatasetDomains(home), staleTime: 60_000 })
@@ -40,9 +43,9 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
   const starter = seed.data?.dataset && matchesDatasetDomain(seed.data.dataset, domainId) ? seed.data.dataset : undefined
   const selected = selection ?? starter?.slug ?? ''
   const catalog = useInfiniteQuery({
-    queryKey: ['sql-datasets', home, domainId, filter],
+    queryKey: ['sql-datasets', home, domainId, query],
     queryFn: ({ pageParam }) => api.listDatasets({
-      home, domainId, q: filter, page: pageParam, pageSize: 40,
+      home, domainId, q: query, page: pageParam, pageSize: 40,
     }),
     enabled: !slug || requestedDomain !== null || !seed.isPending,
     initialPageParam: 1, getNextPageParam: nextPage,
@@ -80,13 +83,13 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
   }
   if (slug && seed.isPending) return <div className="wb-main"><Spinner /></div>
 
-  return <div className="wb-main sql-workbench-page">
-    <SQLWorkbench title={t('sql.datasetTitle')} scopeKey={`workbench:${home}`} runID={params.get('run') ?? ''}
+  return <main ref={ref} className="wb-main sql-workbench-page">
+    <SQLWorkbench title={t('sql.datasetTitle')} scopeKey={`workbench:${home}`} compact={width <= 900} runID={params.get('run') ?? ''}
       openRun={(run) => setParams((old) => { const next = new URLSearchParams(old); next.set('run', run); return next }, { state: location.state })}
-      target={<><Link to={back?.id ? `${directory}/${encodeURIComponent(back.id)}` : directory}
+      backLink={<Link to={back?.id ? `${directory}/${encodeURIComponent(back.id)}` : directory}
         state={back ? { datasetDirectory: back.directory } : undefined}
-        className="icon-btn" aria-label={t('sql.backToDatasets')} title={t('sql.backToDatasets')}><ChevronLeftIcon size={16} /></Link>
-        <Field label={t('sql.scope')}><Select value={domainId} onChange={(event) => chooseDomain(event.target.value)}>
+        className="icon-btn" aria-label={t('sql.backToDatasets')} title={t('sql.backToDatasets')}><ChevronLeftIcon size={16} /></Link>}
+      target={<><Field label={t('sql.scope')}><Select value={domainId} onChange={(event) => chooseDomain(event.target.value)}>
           <option value="">{t('datasets.standaloneDatasets')}</option>
           {domainId && !domains.data?.items.some((one) => one.id === domainId) ? <option value={domainId}>{domainId}</option> : null}
           {domains.data?.items.length ? <optgroup label={t('datasets.domain')}>
@@ -101,17 +104,19 @@ function DatasetSQL({ home, directory }: { home: string; directory: string }) {
       api={{ submit: (input) => api.submitSQLRun({ ...input, groupId: home }), list: () => api.listSQLRuns({ groupId: home }),
         run: api.sqlRun, result: api.sqlResult, cancel: api.cancelSQLRun }}
       catalog={(insert) => <>
-        <Input aria-label={t('datasets.searchLabel')} placeholder={t('datasets.searchPlaceholder')} value={filter} onChange={(event) => setFilter(event.target.value)} />
+        <h2>{t('sql.catalog')}</h2>
+        <PanelSearch label={t('datasets.searchLabel')} placeholder={t('datasets.searchPlaceholder')} value={filter}
+          onChange={setFilter} icon={<SearchIcon size={15} />} />
         {catalog.isPending ? <Spinner /> : null}
         {catalog.isError ? <p role="alert" className="field-error">{errorText(catalog.error)}</p> : null}
         {catalog.isSuccess && !catalog.hasNextPage && !datasets.length ? <p className="muted">{t('sql.noDatasetsInScope')}</p> : null}
         <ul className="sql-workbench-object-list">{datasets.map((one) => <li key={one.id}>
-          <button type="button" className="btn btn-ghost btn-sm" aria-pressed={selected === one.slug} onClick={() => setSelected(one.slug)} title={one.slug}>{one.name}</button>
+          <button type="button" className="sql-catalog-dataset" aria-pressed={selected === one.slug} onClick={() => setSelected(one.slug)} title={one.name + ' · ' + one.slug}><SchemaIcon size={14} /><span>{one.name}</span></button>
         </li>)}</ul>
         {catalog.hasNextPage ? <Button size="sm" disabled={catalog.isFetchingNextPage} onClick={() => void catalog.fetchNextPage()}>{t('common.loadMore')}</Button> : null}
         {shape.isFetching ? <Spinner /> : shape.isError ? <p role="alert" className="field-error">{errorText(shape.error)}</p> : null}
         {inspected && selected ? <DatasetSQLFields key={selected} dataset={inspected}
           insertName={(name, literal) => insert(literal ? name : quote(name))} /> : null}
       </>} />
-  </div>
+  </main>
 }

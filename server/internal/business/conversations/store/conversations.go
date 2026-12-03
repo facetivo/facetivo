@@ -56,7 +56,7 @@ type ConversationWrite struct {
 // A page is taken from a place in the order, not from an offset: `cursor` is the id of the
 // last row already shown, and the page after it is whatever sorts below it by (updated_at,
 // id). Offsets shift under a reader whenever a conversation is touched.
-func (r *Repo) ListConversations(ctx context.Context, userID, cursor, groupID string,
+func (r *Repo) ListConversations(ctx context.Context, userID, cursor, groupID, search string,
 	limit int) ([]domain.Conversation, error) {
 	query := `SELECT ` + conversationColumns + ` FROM conversations c WHERE c.created_by = $1`
 	args := []any{userID}
@@ -65,6 +65,10 @@ func (r *Repo) ListConversations(ctx context.Context, userID, cursor, groupID st
 	} else {
 		args = append(args, groupID)
 		query += fmt.Sprintf(` AND c.group_id = $%d::uuid`, len(args))
+	}
+	if search != "" {
+		args = append(args, search)
+		query += fmt.Sprintf(` AND strpos(lower(c.title), lower($%d)) > 0`, len(args))
 	}
 	if cursor != "" {
 		args = append(args, cursor)

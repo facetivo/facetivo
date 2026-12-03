@@ -1,11 +1,11 @@
 import './chat-content.css'
 import { newID } from '@console/lib/id'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { AssistantRuntimeProvider, SelectionToolbarPrimitive, SuggestionPrimitive, ThreadPrimitive, useExternalStoreRuntime } from '@assistant-ui/react'
-import { Button, IconButton, Modal, Spinner } from '@console/components/ui'
-import { ChevronDownIcon, PanelRightIcon, RobotIcon, ShareIcon, TrashIcon } from '@console/components/icons'
+import { IconButton, Spinner } from '@console/components/ui'
+import { ArrowUpRightIcon, ChevronDownIcon, ClockIcon, PanelRightIcon, PlusIcon, RobotIcon, ShareIcon, WorkbenchIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import type { Agent, ChatMessage } from '@console/types'
 import { press } from '@console/lib/analytics'
@@ -24,7 +24,9 @@ import ArtifactsPanel from '../../components/artifacts/ArtifactsPanel'
 import ArtifactBody from '../../components/artifacts/ArtifactBody'
 import PagePicker from '../../components/artifacts/PagePicker'
 import { useShell } from '../shell/Shell'
-import { WorkPane, PanelBar, usePaneOpen } from '../shell/Pane'
+import { ResourceDirectoryLink } from '../../components/ResourceDirectory'
+import { ConversationHistory, useConversations } from './ConversationHistory'
+import { WorkPane, usePaneOpen } from '../shell/Pane'
 import { useSpace } from '../../state/space'
 import { ConversationThread } from './thread/ConversationThread'
 import { QuestionPanel, questionDraftKey, type ModelChoice } from './composer/ChatControls'
@@ -67,8 +69,6 @@ function ConversationPage({ scope, activeId, store, state }: {
   const { push } = useToast()
   const space = useSpace()
   const navigate = useNavigate()
-  const { pathname } = useLocation()
-  const historyRoute = pathname === space.href('/history')
   const queryClient = useQueryClient()
   const { shellWidth, railWidth, artifactsExpanded, setArtifactsExpanded } = useShell()
   useEffect(() => () => setArtifactsExpanded(false), [setArtifactsExpanded])
@@ -98,11 +98,7 @@ function ConversationPage({ scope, activeId, store, state }: {
   }, [])
   const notifyError = (error: unknown) => push('error', t('workbench.turnFailed'), errorText(error))
   const homeKey = space.personal ? '' : space.key
-  const conversations = useInfiniteQuery({
-    queryKey: ['conversations', homeKey, scope],
-    queryFn: ({ pageParam }) => api.listConversations({ cursor: pageParam || undefined, group: homeKey }),
-    initialPageParam: '', getNextPageParam: (page) => page.nextCursor || undefined,
-  })
+  const conversations = useConversations()
   const threads = useMemo(() => conversations.data?.pages.flatMap((page) => page.items) ?? [], [conversations.data])
   const providers = useQuery({ queryKey: ['providers'], queryFn: () => api.listProviders({ pageSize: 100 }) })
   // The agents this space offers as a way to start a thread. Read once per space, not per keystroke.
@@ -157,8 +153,6 @@ function ConversationPage({ scope, activeId, store, state }: {
 
   const [titleDraft, setTitleDraft] = useState('')
   const cancelledTitle = useRef(false)
-  const [deleteTarget, setDeleteTarget] = useState<Conversation | null>(null)
-  const deleteRequest = useRef(false)
   useEffect(() => setTitleDraft(active?.title ?? ''), [active?.id, active?.title])
   const rename = useMutation({
     mutationFn: (input: { conversation: Conversation; title: string }) => api.updateConversation(input.conversation.id, {
@@ -173,19 +167,6 @@ function ConversationPage({ scope, activeId, store, state }: {
     const title = titleDraft.trim()
     if (!title || title === active.title) { setTitleDraft(active.title); return }
     rename.mutate({ conversation: active, title })
-  }
-  const remove = useMutation({
-    mutationFn: (conversation: Conversation) => api.deleteConversation(conversation.id, conversation.version),
-    onSuccess: (_result, conversation) => {
-      setDeleteTarget(null)
-      if (activeId === conversation.id) navigate(space.href(''))
-      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
-    }, onError: notifyError,
-  })
-  const confirmDelete = () => {
-    if (!deleteTarget || deleteRequest.current) return
-    deleteRequest.current = true
-    remove.mutate(deleteTarget, { onSettled: () => { deleteRequest.current = false } })
   }
   const applyChoice = async (choice: ModelChoice, contextWindow: number, reasoningEffort: ReasoningEffort) => {
     if (inFlight || state.submission || !store.acquire()) return
@@ -489,7 +470,7 @@ function ConversationPage({ scope, activeId, store, state }: {
 
   const artifacts = useArtifactWorkspace({ scope, homeKey, route: artifactRoute, setNarrow,
     setSearch, shellWidth, railWidth,
-    historyWidth: historyOpen || historyRoute ? 20 * parseFloat(getComputedStyle(document.documentElement).fontSize) : 0,
+    historyWidth: activeId && historyOpen ? 20 * parseFloat(getComputedStyle(document.documentElement).fontSize) : 0,
     collapse: () => setArtifactsExpanded(false) })
   const { documents, pages, openTab, strip, openArtifact, newTab, closeTab } = artifacts
   useEffect(() => {
@@ -532,6 +513,7 @@ function ConversationPage({ scope, activeId, store, state }: {
     ? state.interaction : null
   return <AssistantRuntimeProvider runtime={runtime}>
     <WorkPane label={t('workbench.history')} listHref={space.href('/history')} className="wb-chat-pane"
+      headVariant={activeId ? 'workspace' : 'page'}
       auxiliary={artifacts.open && !narrow ? <>
       <div className="wb-resize" role="separator" aria-orientation="vertical" aria-label={t('workbench.resizeArtifacts')} tabIndex={0}
         onPointerDown={artifacts.resize} onKeyDown={(event) => {
@@ -550,24 +532,24 @@ function ConversationPage({ scope, activeId, store, state }: {
       </ArtifactsPanel>
     </> : null}
       expanded={artifactsExpanded && !narrow}
-      detailSelected={!historyRoute} open={historyRoute || historyOpen && !artifacts.hideHistory} onOpenChange={(open) => {
+      detailSelected open={historyOpen && !artifacts.hideHistory} onOpenChange={(open) => {
         if (open && artifacts.hideHistory) artifacts.close()
         setHistoryOpen(open)
-        if (historyRoute && !open) navigate(space.href())
       }}
-      head={historyRoute ? <h1 className="wb-page-title">{t('workbench.history')}</h1> : <header className="wb-header wb-chat-header">
-        {active ? <input className="wb-title" value={titleDraft} aria-label={t('workbench.renameTitle')} spellCheck={false}
+      head={active ? <>
+        <input className="wb-title wb-resource-title" value={titleDraft} title={titleDraft} aria-label={t('workbench.renameTitle')} spellCheck={false}
           onFocus={() => { cancelledTitle.current = false }}
           onChange={(event) => setTitleDraft(event.target.value)} onBlur={commitTitle} onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return
             if (event.key === 'Enter') event.currentTarget.blur()
             if (event.key === 'Escape') { cancelledTitle.current = true; setTitleDraft(active.title); event.currentTarget.blur() }
-          }} /> : null}
-        <div className="wb-header-spacer" />
-        {activeId ? <IconButton label={t('shared.title')} onClick={() => setShareOpen(true)}><ShareIcon size={16} /></IconButton> : null}
-        {active?.agentName ? <span className="wb-agent-chip"><RobotIcon size={12} />{active.agentName}</span> : null}
-        {activeId ? <IconButton
-          label={artifactOnly || artifacts.open ? t('workbench.collapseArtifacts') : t('workbench.expandArtifacts')}
+          }} />
+        {active.agentName ? <span className="wb-agent-chip"><RobotIcon size={12} /><span title={active.agentName}>{active.agentName}</span></span> : null}
+      </> : <h1 className={activeId ? 'wb-resource-title' : 'wb-page-title'}>{t(activeId ? 'workbench.contextConversation' : 'nav.conversations')}</h1>}
+      action={activeId ? <>
+        <IconButton label={t('workbench.new')} onClick={() => navigate(space.href())}><PlusIcon size={16} /></IconButton>
+        <IconButton label={t('shared.title')} onClick={() => setShareOpen(true)}><ShareIcon size={16} /></IconButton>
+        <IconButton label={artifactOnly || artifacts.open ? t('workbench.collapseArtifacts') : t('workbench.expandArtifacts')}
           aria-pressed={artifactOnly || artifacts.open}
           onClick={() => {
             // One control, both ways. On a phone this used to only ever open, so leaving the
@@ -582,34 +564,10 @@ function ConversationPage({ scope, activeId, store, state }: {
             artifacts.setOpen(!artifacts.open)
             if (artifacts.open) setArtifactsExpanded(false)
           }}
-        ><PanelRightIcon size={16} /></IconButton> : null}
-      </header>}
-      panel={<><PanelBar label={t('workbench.history')} count={threads.length} />
-        <div className="wb-pane-scroll" onScroll={(event) => {
-          const node = event.currentTarget
-          if (node.scrollHeight - node.scrollTop - node.clientHeight < 240 && conversations.hasNextPage && !conversations.isFetching && !conversations.isError) void conversations.fetchNextPage()
-        }}>
-          {conversations.isPending ? <div className="wb-blank"><Spinner /></div>
-            : conversations.isError && !conversations.data ? <div role="alert">{errorText(conversations.error)}<button type="button" onClick={() => void conversations.refetch()}>{t('workbench.loadRetry')}</button></div>
-            : threads.length ? threads.map((item) => <div key={item.id} className={`wb-row wb-chat-history-row${item.id === activeId ? ' wb-row-on' : ''}`}>
-              <button type="button" className="wb-row-main" aria-current={item.id === activeId ? 'page' : undefined}
-                title={item.title} onClick={() => navigate(space.href(`/c/${item.id}`))}>
-                <span className="wb-row-name">{item.title}</span>
-              </button>
-              <time className="wb-row-aside" dateTime={item.updatedAt}>{relative(item.updatedAt)}</time>
-              <button type="button" className="wb-row-action" aria-label={`${t('common.delete')} ${item.title}`} disabled={remove.isPending} onClick={() => { remove.reset(); setDeleteTarget(item) }}><TrashIcon size={13} /></button>
-            </div>) : <p className="wb-pane-empty">{t('workbench.emptyDescription')}</p>}
-          {conversations.isError && conversations.data ? <div role="alert">{errorText(conversations.error)}
-            {!conversations.isFetchNextPageError ? <button type="button" disabled={conversations.isFetching}
-              onClick={() => void conversations.refetch()}>{t('workbench.loadRetry')}</button> : null}
-          </div> : null}
-          {conversations.isFetchNextPageError || conversations.hasNextPage ? <button type="button"
-            disabled={conversations.isFetching} onClick={() => void conversations.fetchNextPage()}>
-            {t(conversations.isFetchNextPageError ? 'workbench.loadRetry' : 'workbench.loadMore')}
-          </button> : null}
-          {conversations.isFetchingNextPage ? <Spinner /> : null}
-        </div>
-      </>}>
+        ><PanelRightIcon size={16} /></IconButton>
+      </> : <Link className="btn btn-secondary btn-sm btn-icon" to={space.href('/history')}
+          aria-label={t('workbench.history')} title={t('workbench.history')}><ClockIcon size={16} /></Link>}
+      panel={activeId ? <ConversationHistory activeId={activeId} /> : undefined}>
       <ThreadPrimitive.Root className="wb-conversation wb-content-chat wb-aui-thread aui-thread" data-new={!activeId || undefined} data-stream-paused={state.connection !== 'connected' || undefined} style={artifactOnly ? { display: 'none' } : undefined}>
         {connectionLabel ? <div className="wb-connection-state aui-connection" data-state={state.connection} role="status">
           {connectionLabel}{state.error ? <span>{errorText(state.error)}</span> : null}
@@ -628,7 +586,7 @@ function ConversationPage({ scope, activeId, store, state }: {
               <button type="button" onClick={store.reconnect}>{t('workbench.loadRetry')}</button></div> : <Spinner />}</div> : <>
               {!showThread ? <>
                 <header className="wb-landing-intro">
-                  <h1 className="wb-landing-title">{t('workbench.homeTitle')}</h1>
+                  <h2 className="wb-landing-title">{t('workbench.homeTitle')}</h2>
                   <p>{t('workbench.homeDescription')}</p>
                 </header>
                 <div className="wb-composer-band wb-chat-home-composer">{composer}</div>
@@ -660,8 +618,14 @@ function ConversationPage({ scope, activeId, store, state }: {
               {!inFlight && !state.busy && !state.submission && suggestions.length ? <div className="wb-starters">
                 {!showThread ? <h2 className="wb-starters-title">{t('workbench.homeStarters')}</h2> : null}
                 <ThreadPrimitive.Suggestions>{() => <SuggestionPrimitive.Trigger send={false} clearComposer className="wb-starter"
-                  onClick={() => composerRef.current?.focus()}><SuggestionPrimitive.Title /></SuggestionPrimitive.Trigger>}</ThreadPrimitive.Suggestions>
+                  onClick={() => composerRef.current?.focus()}><span><SuggestionPrimitive.Title /></span><ArrowUpRightIcon size={14} /></SuggestionPrimitive.Trigger>}</ThreadPrimitive.Suggestions>
               </div> : null}
+              {!activeId && !showThread && threads.length ? <section className="wb-chat-recent">
+                <h2 className="wb-starters-title">{t('workbench.recentConversations')}</h2>
+                {threads.slice(0, 3).map((item) => <ResourceDirectoryLink key={item.id} href={space.href(`/c/${item.id}`)}
+                  name={item.title} icon={<WorkbenchIcon size={15} />}
+                  meta={<time dateTime={item.updatedAt}>{relative(item.updatedAt)}</time>} />)}
+              </section> : null}
               {sending || running ? <div className="wb-stream-status" data-state={running ? turn?.status : 'submitting'} role="status" aria-live="polite">
                 <span className="wb-stream-marker" aria-hidden="true"><span /><span /><span /></span>
                 <span>{!running ? t('workbench.submitting') : state.connection !== 'connected' ? t('workbench.streamPaused') : turn?.status === 'queued'
@@ -706,12 +670,6 @@ function ConversationPage({ scope, activeId, store, state }: {
             onRetry={() => void documents.refetch()} onPick={openArtifact} />}
       </section> : null}
     </WorkPane>
-    {deleteTarget ? <Modal open title={t('workbench.deleteTitle')} onClose={() => { if (!deleteRequest.current) setDeleteTarget(null) }}
-      footer={<><Button variant="ghost" disabled={remove.isPending} onClick={() => setDeleteTarget(null)}>{t('common.cancel')}</Button>
-        <Button variant="danger" loading={remove.isPending} disabled={remove.isPending} onClick={confirmDelete}>{t('common.delete')}</Button></>}>
-      <p>{t('workbench.deleteHint', { title: deleteTarget.title })}</p>
-      {remove.isError ? <p role="alert">{errorText(remove.error)}</p> : null}
-    </Modal> : null}
     {shareOpen && activeId ? <ShareDialog conversationId={activeId} scope={scope}
       // What the text itself carries. The toggle below governs tool payloads; a SQL block written
       // into the answer is prose, and it goes with the prose — so the dialog says so out loud.

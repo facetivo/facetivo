@@ -1,25 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { workbenchApi as api } from '@console/lib/api'
 import type { DatasetAnswer } from '@console/types'
 import type { ThemeChoice } from '@console/state/theme'
 import { FRAME_BRIDGE, openBridge } from './frameBridge'
 import type { FrameAnswer } from './frameBridge'
 import { useSpace } from '../../state/space'
-
-// What a failed ask leaves behind: the code, the sentence, the paths that were refused, the name
-// the page gave the control, and the question it sent.
-//
-// It travels up to the pane rather than being shown here: a page is somebody's document, and the
-// application's own notices belong on the application's edge, not inside the text.
-export interface AskFailure {
-  code: string
-  message: string
-  fields: Record<string, string>
-  /** The page's own name for what it was reading — a control, a card, a table. */
-  label: string
-  /** The query the page built, clipped: it is the page's own construction, not the answer's. */
-  query: string
-}
+import { reportQueryNotices, type AskFailure } from './reportQueryNotices'
+export type { AskFailure } from './reportQueryNotices'
 
 // A question a page builds can be a page long, and a report is read by a person and a model with
 // better things to spend their context on. Enough to recognise the shape, with the cut marked.
@@ -231,17 +218,11 @@ export default function ScriptedDocument({
     [text, theme],
   )
 
-  // An edit is a new page: whatever the last one failed at is not a fact about this one.
+  useLayoutEffect(() => () => unlink.current?.(), [page])
   useEffect(() => {
     onFailure?.(null)
-  }, [text, onFailure])
-
-  // A reloaded page is a new document with a new channel: the one from the page before it belongs
-  // to a window that no longer exists, and is closed rather than left open.
-  useEffect(() => () => unlink.current?.(), [])
-
-  // Leaving the page leaves its failures behind: the notice belongs to the document on screen.
-  useEffect(() => () => onFailure?.(null), [onFailure])
+    return () => onFailure?.(null)
+  }, [page, onFailure])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -254,8 +235,6 @@ export default function ScriptedDocument({
     return () => window.removeEventListener('message', onMessage)
   }, [])
 
-  // What a failure is worth handing on. Two of these lines are the server's — the code, the
-  // sentence, the refused paths — and two are the page's: the name it gave the control and the
   return (
     <iframe
       ref={frame}
@@ -271,15 +250,17 @@ export default function ScriptedDocument({
         if (!element) return
         element.contentWindow?.postMessage({ facetivoAskHeight: true }, '*')
         unlink.current?.()
-        unlink.current = openBridge(element, {
+        const notices = reportQueryNotices(onFailure)
+        const disconnect = openBridge(element, {
           ask: async (sql, label, domainId) => {
+            const settleNotice = notices.begin(label ? 'label:' + label : JSON.stringify([domainId, sql]))
             // The reader's own credentials, through the same request a chart fence makes: a page
             // asks, and what it is allowed to see is answered by what the reader is allowed to see.
             try {
               // The page writes a statement; it names the dataset it reads itself, so nothing is
               // assembled here.
               const answer = await api.askStatement(sql, homeKey, domainId)
-              onFailure?.(null)
+              settleNotice(null)
               return {
                 columns: answer.columns,
                 rows: answer.rows,
@@ -293,7 +274,7 @@ export default function ScriptedDocument({
                 message?: string
                 fields?: Record<string, string>
               }
-              onFailure?.({
+              settleNotice({
                 code: refused.code ?? 'failed',
                 message: refused.message ?? String(error),
                 fields: refused.fields ?? {},
@@ -345,6 +326,10 @@ export default function ScriptedDocument({
             }
           },
         })
+        unlink.current = () => {
+          notices.close()
+          disconnect()
+        }
       }}
       style={{ height }}
     />

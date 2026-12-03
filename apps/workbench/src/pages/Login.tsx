@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button, Field, Input, Spinner } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
-import brandMark from '../brand-mark.svg'
+import { AccountPage } from '../components/AccountPage'
 
 // Two doors: this deployment's own form, or the one it points at.
 export function LoginPage() {
@@ -12,10 +12,6 @@ export function LoginPage() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const heading = <h1 className="login-title wb-login-title">
-    <img src={brandMark} alt="" width={28} height={28} />Facetivo Workbench
-  </h1>
-
   const submit = async (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
     setBusy(true)
@@ -34,63 +30,54 @@ export function LoginPage() {
   // password a process that trusts an issuer will refuse.
   if (!config) {
     return (
-      <div className="login-shell">
-        <div className="login-card">
-          {heading}
-          {configFailed ? (
-            <p className="login-hint">{t('auth.configFailed')}</p>
-          ) : (
-            <Spinner />
-          )}
-        </div>
-      </div>
+      <AccountPage title={t('auth.signIn')}>
+        {configFailed ? (
+          <p className="login-hint" role="alert">{t('auth.configFailed')}</p>
+        ) : (
+          <Spinner />
+        )}
+      </AccountPage>
     )
   }
 
   if (config.mode !== 'standalone') {
     return (
-      <div className="login-shell">
-        <div className="login-card">
-          {heading}
-          <p className="login-hint">{t('auth.subtitle')}</p>
-          {config.loginUrl ? (
-            <Button variant="primary" onClick={() => window.location.assign(config.loginUrl as string)}>
-              {t('auth.continue')}
-            </Button>
-          ) : (
-            <p className="login-hint">{t('auth.externalMissing')}</p>
-          )}
-        </div>
-      </div>
+      <AccountPage title={t('auth.signIn')}>
+        <p className="login-hint">{t('auth.subtitle')}</p>
+        {config.loginUrl ? (
+          <Button variant="primary" onClick={() => window.location.assign(config.loginUrl as string)}>
+            {t('auth.continue')}
+          </Button>
+        ) : (
+          <p className="login-hint">{t('auth.externalMissing')}</p>
+        )}
+      </AccountPage>
     )
   }
 
   return (
-    <div className="login-shell">
-      <form className="login-card" onSubmit={submit}>
-        {heading}
-        <Field label={t('auth.identifier')} htmlFor="identifier">
-          <Input
-            id="identifier"
-            value={identifier}
-            onChange={(event) => setIdentifier(event.target.value)}
-            autoComplete="username"
-          />
-        </Field>
-        <Field label={t('auth.password')} htmlFor="password">
-          <Input
-            id="password"
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            autoComplete="current-password"
-          />
-        </Field>
-        {error ? <p className="field-error">{error}</p> : null}
-        <Button variant="primary" type="submit" loading={busy} disabled={!identifier || !password}>
-          {t('auth.continue')}
-        </Button>
-      </form>
-    </div>
+    <AccountPage title={t('auth.signIn')} onSubmit={submit}>
+      <Field label={t('auth.identifier')} htmlFor="identifier">
+        <Input
+          id="identifier"
+          value={identifier}
+          onChange={(event) => setIdentifier(event.target.value)}
+          autoComplete="username"
+        />
+      </Field>
+      <Field label={t('auth.password')} htmlFor="password">
+        <Input
+          id="password"
+          type="password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          autoComplete="current-password"
+        />
+      </Field>
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
+      <Button variant="primary" type="submit" loading={busy} disabled={!identifier || !password}>
+        {t('auth.continue')}
+      </Button>
+    </AccountPage>
   )
 }

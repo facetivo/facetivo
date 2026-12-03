@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useToast } from '@console/state/toast'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { workbenchApi as api } from '@console/lib/api'
@@ -7,13 +7,15 @@ import type { DocumentFormat, DocumentNode } from '@console/types'
 import { useAuth } from '@console/state/auth'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
-import { Button, Menu } from '@console/components/ui'
-import { CodeIcon, NotePenIcon, PlusIcon } from '@console/components/icons'
+import { Button, Menu, Tabs } from '@console/components/ui'
+import { PlusIcon, SearchIcon } from '@console/components/icons'
 import DocumentsPanel, { documentCreateItems } from '../../components/documents/DocumentsPanel'
+import { DirectoryToolbar } from '../../components/ResourceDirectory'
+import { DocumentLibrary } from '../../components/documents/DocumentLibrary'
 import DocumentEditor from '../../components/documents/DocumentEditor'
 import { nextPage, useLoaded } from '../../paging'
 import { spaceHref, spaceKeyOf, useSpace } from '../../state/space'
-import { ResourceLanding, useHeadSlot, usePaneOpen, WorkPane } from '../shell/Pane'
+import { PanelSearch, useHeadSlot, usePaneOpen, WorkPane } from '../shell/Pane'
 
 const PAGE_SIZE = 20
 
@@ -21,13 +23,25 @@ const PAGE_SIZE = 20
 // title row it shares with the page — so the section owns its queries, its navigations and its two
 // surfaces; the shell only lends the sidebar and the measurements.
 export function DocsPage() {
-  const { t, relative, errorText } = useI18n()
+  const { t, errorText } = useI18n()
   const { push } = useToast()
   const [creating, setCreating] = useState(false)
   const creatingNow = useRef(false)
   const { user } = useAuth()
   const { id } = useParams()
   const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
+  const view = params.get('view') === 'outline' ? 'outline' : params.get('view') === 'drafts' ? 'drafts' : 'all'
+  const search = params.get('q') ?? ''
+  const setSearch = (value: string) => {
+    setParams((current) => {
+      const next = new URLSearchParams(current)
+      if (value) next.set('q', value)
+      else next.delete('q')
+      return next
+    }, { replace: true, preventScrollReset: true })
+  }
+  const outline = Boolean(id) || view === 'outline'
   const client = useQueryClient()
   const space = useSpace()
   const [open, setOpen] = usePaneOpen('docs')
@@ -40,6 +54,7 @@ export function DocsPage() {
   // arriving with everything filed under it, so scrolling adds branches rather than single rows.
   const documentsQuery = useInfiniteQuery({
     queryKey: ['documents', homeKey],
+    enabled: outline,
     queryFn: ({ pageParam }) =>
       api.listDocuments({ group: homeKey, page: pageParam, pageSize: PAGE_SIZE }),
     initialPageParam: 1,
@@ -58,7 +73,6 @@ export function DocsPage() {
   }, [actual, id, navigate, space.key, space.groups, user?.id])
 
   const items = useLoaded(documentsQuery.data)
-  const recent = useMemo(() => [...items].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)).slice(0, 8), [items])
   const containsActive = (root: string) => {
     const seen = new Set<string>()
     let current = id
@@ -108,7 +122,7 @@ export function DocsPage() {
         title: '', parentId, format, groupId: homeKey === '' ? null : homeKey,
       })
       void client.invalidateQueries({ queryKey: ['documents'] })
-      navigate(spaceHref(spaceKeyOf(created.groupId), `/doc/${encodeURIComponent(created.id)}`))
+      navigate(spaceHref(spaceKeyOf(created.groupId), `/doc/${encodeURIComponent(created.id)}`) + '?edit=1')
     } catch (failure) {
       push('error', t('docs.new'), errorText(failure))
     } finally {
@@ -126,66 +140,66 @@ export function DocsPage() {
     if (containsActive(node.id)) navigate(space.href('/doc'))
   }
 
+  const views = !id ? (
+    <Tabs value={view} label={t('docs.title')}
+      onChange={(view) => setParams((current) => {
+        const next = new URLSearchParams(current)
+        if (view === 'all') next.delete('view')
+        else next.set('view', view)
+        return next
+      })}
+      items={[{ value: 'all', label: t('docs.allPages') }, { value: 'drafts', label: t('docs.myDrafts') },
+        { value: 'outline', label: t('docs.outline') }]} />
+  ) : undefined
+
+  const tree = <DocumentsPanel
+    indexSearch={id ? undefined : search}
+    items={items}
+    total={total}
+    loading={documentsQuery.isPending}
+    error={outline && documentsQuery.isError ? errorText(documentsQuery.error) : undefined}
+    creating={creating}
+    fetching={documentsQuery.isFetchingNextPage}
+    hasMore={Boolean(documentsQuery.hasNextPage)}
+    onLoadMore={() => void documentsQuery.fetchNextPage()}
+    activeId={id ?? null}
+    groups={space.groups.map((group) => ({ id: group.id, name: group.name }))}
+    groupsLoading={space.groupsLoading}
+    groupsError={space.groupsError ? errorText(space.groupsError) : undefined}
+    hasMoreGroups={space.hasMoreGroups}
+    onLoadMoreGroups={space.loadMoreGroups}
+    onRetryGroups={space.retryGroups}
+    onSelect={openDocument}
+    onNew={(parentId, format) => void createDocument(parentId, format)}
+    onMove={(target, parentId, beforeId) => void moveDocument(target, parentId, beforeId)}
+    onMoveHome={moveDocumentHome}
+    viewerId={user?.id ?? null}
+    onDelete={deleteDocument}
+  />
+
   return (
     <WorkPane
       className="wb-doc-workspace"
-      label={t('docs.title')}
+      label={t(id ? 'docs.outline' : 'docs.title')}
       listHref={space.href('/doc')}
+      directoryIndex
       open={open}
       onOpenChange={setOpen}
       headSlot={head}
       head={id ? null : <h1 className="wb-page-title">{t('docs.title')}</h1>}
       listAction={<>
-        {documentsQuery.isError ? <Button size="sm" onClick={() => void documentsQuery.refetch()}>{t('docs.reload')}</Button> : null}
+        {outline && documentsQuery.isError ? <Button size="sm" onClick={() => void documentsQuery.refetch()}>{t('docs.reload')}</Button> : null}
         <Menu label={t('docs.new')} panelWidth={180} items={documentCreateItems(t, creating, (format) => void createDocument(null, format))}
-          trigger={<Button variant="primary" size="sm" loading={creating} icon={<PlusIcon size={14} />}>{t('docs.new')}</Button>} />
+          trigger={<Button variant={id ? 'secondary' : 'primary'} size="sm" loading={creating} iconLabel={t('docs.new')} icon={<PlusIcon size={16} />} />} />
       </>}
-      panel={
-        <DocumentsPanel
-          items={items}
-          total={total}
-          loading={documentsQuery.isPending}
-          error={documentsQuery.isError ? errorText(documentsQuery.error) : undefined}
-          creating={creating}
-          fetching={documentsQuery.isFetchingNextPage}
-          hasMore={Boolean(documentsQuery.hasNextPage)}
-          onLoadMore={() => void documentsQuery.fetchNextPage()}
-          activeId={id ?? null}
-          groups={space.groups.map((group) => ({ id: group.id, name: group.name }))}
-          groupsLoading={space.groupsLoading}
-          groupsError={space.groupsError ? errorText(space.groupsError) : undefined}
-          hasMoreGroups={space.hasMoreGroups}
-          onLoadMoreGroups={space.loadMoreGroups}
-          onRetryGroups={space.retryGroups}
-          onSelect={openDocument}
-          onNew={(parentId, format) => void createDocument(parentId, format)}
-          onMove={(target, parentId, beforeId) => void moveDocument(target, parentId, beforeId)}
-          onMoveHome={moveDocumentHome}
-          viewerId={user?.id ?? null}
-          onDelete={deleteDocument}
-        />
-      }
+      panel={id ? tree : <div className="resource-directory wb-document-library">
+        <DirectoryToolbar views={views}>
+          <PanelSearch value={search} onChange={setSearch} placeholder={t(outline ? 'docs.searchLoaded' : 'docs.searchLibrary')} icon={<SearchIcon size={15} />} />
+        </DirectoryToolbar>
+        {outline ? tree : <DocumentLibrary drafts={view === 'drafts'} search={search} />}
+      </div>}
     >
-      {id ? (
-        <DocumentEditor key={id} id={id} headSlot={head.node} onSaved={() => undefined} />
-      ) : (
-        <ResourceLanding title={t('docs.recentLoaded')}>
-          {documentsQuery.isPending ? <p role="status">{t('docs.loading')}</p> : null}
-          {documentsQuery.isError ? <p role="alert">{errorText(documentsQuery.error)}</p> : null}
-          {!documentsQuery.isPending && !documentsQuery.isError && !recent.length ? <p>{t('docs.empty')}</p> : null}
-          <ul className="wb-document-recent">
-            {recent.map((node) => <li key={node.id}>
-              <button type="button" onClick={() => openDocument(node.id)}>
-                {node.format === 'html' ? <CodeIcon size={16} /> : <NotePenIcon size={16} />}
-                <span className="wb-document-recent-title">{node.title || t('docs.untitled')}</span>
-                <span className="wb-document-recent-slug">#{node.slug}</span>
-                <time dateTime={node.updatedAt}>{relative(node.updatedAt)}</time>
-              </button>
-            </li>)}
-          </ul>
-          {documentsQuery.hasNextPage ? <Button variant="secondary" loading={documentsQuery.isFetchingNextPage} onClick={() => void documentsQuery.fetchNextPage()}>{t('common.loadMore')}</Button> : null}
-        </ResourceLanding>
-      )}
+      {id ? <DocumentEditor key={id} id={id} initialEdit={params.get('edit') === '1'} headSlot={head.node} onSaved={() => undefined} /> : null}
     </WorkPane>
   )
 }

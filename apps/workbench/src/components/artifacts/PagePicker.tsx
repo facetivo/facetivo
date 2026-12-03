@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { CodeIcon, NotePenIcon, SearchIcon } from '@console/components/icons'
+import { PanelSearch } from '../../pages/shell/Pane'
 import { useI18n } from '@console/i18n'
 import type { DocumentNode } from '@console/types'
 
@@ -18,7 +19,7 @@ export default function PagePicker({
   error?: unknown
   onRetry?: () => void
   loading: boolean
-  onPick: (slug: string) => void
+  onPick: (id: string) => void
 }) {
   const { t, errorText } = useI18n()
   const [query, setQuery] = useState('')
@@ -26,20 +27,12 @@ export default function PagePicker({
   const shown = useMemo(() => {
     const needle = query.trim().toLowerCase()
     if (!needle) return pages
-    return pages.filter((page) => page.title.toLowerCase().includes(needle))
+    return pages.filter((page) => page.title.toLowerCase().includes(needle) || page.slug.toLowerCase().includes(needle))
   }, [pages, query])
 
   return (
     <div className="wb-pagepick">
-      <label className="wb-pagepick-search">
-        <SearchIcon size={13} />
-        <input
-          value={query}
-          placeholder={t('artifacts.searchPages')}
-          aria-label={t('artifacts.searchPages')}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </label>
+      <PanelSearch value={query} onChange={setQuery} placeholder={t('artifacts.searchPages')} icon={<SearchIcon size={15} />} />
       {loading ? <p className="wb-pagepick-empty">{t('docs.loading')}</p> : null}
       {error ? <div role="alert">{errorText(error)}{onRetry ? <button type="button" onClick={onRetry}>{t('workbench.loadRetry')}</button> : null}</div> : null}
       {!loading && !error && pages.length === 0 ? (
@@ -52,6 +45,7 @@ export default function PagePicker({
               key={page.id}
               type="button"
               className="wb-pagepick-row"
+              title={page.title || t('docs.untitled')}
               onClick={() => onPick(page.id)}
             >
               {page.format === 'html' ? <CodeIcon size={14} /> : <NotePenIcon size={14} />}

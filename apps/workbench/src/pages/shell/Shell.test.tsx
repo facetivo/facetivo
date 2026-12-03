@@ -18,6 +18,7 @@ const group: Group = {
 }
 
 beforeEach(() => {
+  localStorage.clear()
   class Observer { observe() {} unobserve() {} disconnect() {} }
   vi.stubGlobal('ResizeObserver', Observer)
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
@@ -57,9 +58,9 @@ it('keeps the single account entry at the top right and desktop resources in the
   expect(screen.queryByRole('link', { name: 'Platform' })).not.toBeInTheDocument()
   expect(document.querySelector('a[href^="/platform"]')).toBeNull()
   const resources = screen.getByRole('complementary', { name: 'Resources' })
-  expect(resources).toContainElement(screen.getByRole('button', { name: 'Personal' }))
+  expect(document.querySelector('.wb-global-head')).toContainElement(screen.getByRole('button', { name: 'Personal' }))
   expect(within(resources).getByRole('link', { name: 'Documents' })).toHaveAttribute('href', '/s/me/doc')
-  expect(document.querySelector('.wb-global-links a')).not.toHaveAttribute('aria-current')
+  expect(within(resources).getByRole('link', { name: 'Conversations' })).toHaveAttribute('href', '/s/me')
 })
 
 it('gives phones the full content width and opens navigation only from the global header', async () => {
@@ -87,31 +88,26 @@ it('gives phones the full content width and opens navigation only from the globa
   expect(screen.getAllByRole('button', { name: 'Account menu' })).toHaveLength(1)
 })
 
-it('switches spaces through full-width mobile navigation without changing the resource type', async () => {
+it('switches spaces from the phone header without opening navigation or changing the resource type', async () => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 375 })
   mount('/s/me/doc')
-  fireEvent.click(await screen.findByRole('button', { name: 'Navigation' }))
   const personal = await screen.findByRole('button', { name: 'Personal' })
-  fireEvent.click(personal)
+  expect(document.querySelector('.wb-global-head')).toContainElement(personal)
+  fireEvent.keyDown(personal, { key: 'ArrowDown' })
   expect(screen.getByRole('menuitemradio', { name: 'Personal' })).toHaveAttribute('aria-checked', 'true')
   fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Design team' }))
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Resources' })).toBeNull())
-  fireEvent.click(await screen.findByRole('button', { name: 'Navigation' }))
   const team = await screen.findByRole('button', { name: 'Design team' })
-  const documents = screen.getByRole('link', { name: 'Documents' })
-  expect(documents).toHaveAttribute('href', '/s/team/doc')
-  expect(documents).toHaveAttribute('aria-current', 'page')
-  const people = document.querySelector('.wb-global-account a[href="/s/team/members"]')
-  expect(people).toBeInTheDocument()
-  expect(people?.closest('[inert]')).toBe(document.querySelector('.wb-global-head'))
+  expect(screen.queryByRole('dialog', { name: 'Resources' })).toBeNull()
+  expect(screen.getByRole('link', { name: 'People' })).toHaveAttribute('href', '/s/team/members')
   fireEvent.click(team)
   expect(screen.getByRole('menuitemradio', { name: 'Design team' })).toHaveAttribute('aria-checked', 'true')
   fireEvent.click(screen.getByRole('menuitemradio', { name: 'Personal' }))
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Resources' })).toBeNull())
-  fireEvent.click(await screen.findByRole('button', { name: 'Navigation' }))
+  await screen.findByRole('button', { name: 'Personal' })
+  expect(screen.queryByRole('link', { name: 'People' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Navigation' }))
   expect(screen.getByRole('link', { name: 'Documents' })).toHaveAttribute('href', '/s/me/doc')
   expect(screen.getByRole('link', { name: 'Documents' })).toHaveAttribute('aria-current', 'page')
-  expect(screen.queryByRole('link', { name: 'People' })).not.toBeInTheDocument()
+  expect(within(screen.getByRole('dialog', { name: 'Resources' })).queryByRole('button', { name: 'Personal' })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Close' }))
   expect(document.querySelector('.wb-page-host')).not.toHaveAttribute('inert')
 })
@@ -127,10 +123,21 @@ it('removes the desktop rail from the content budget when entering a phone viewp
   expect(screen.getByTestId('shell-state')).toHaveAttribute('data-content-width', '375')
   expect(screen.queryByRole('complementary', { name: 'Resources' })).toBeNull()
   expect(document.querySelector('.wb-page-host')).not.toHaveAttribute('inert')
+  Object.defineProperty(shell, 'clientWidth', { configurable: true, value: 1440 })
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
   fireEvent(window, new Event('resize'))
   expect(screen.getByTestId('shell-state')).toHaveAttribute('data-phone', 'false')
   expect(screen.getByRole('complementary', { name: 'Resources' })).not.toHaveClass('wb-rail-collapsed')
+})
+
+it('remembers the reader’s explicit rail width across visits', async () => {
+  localStorage.setItem('wb.sidebar.collapsed', '1')
+  mount()
+  const rail = await screen.findByRole('complementary', { name: 'Resources' })
+  expect(rail).toHaveClass('wb-rail-collapsed')
+  fireEvent.click(within(rail).getByRole('button', { name: 'Show section names' }))
+  expect(rail).not.toHaveClass('wb-rail-collapsed')
+  expect(localStorage.getItem('wb.sidebar.collapsed')).toBe('0')
 })
 
 it('clears artifact expansion when leaving conversation resources', async () => {
@@ -150,6 +157,7 @@ it('keeps personal resources available when the space directory fails', async ()
 
 it('resolves space-compatible resource routes and rejects unsafe login return paths', () => {
   expect(sectionFor('/doc/')).toBe('docs')
+  expect(spaceSectionPath(sectionFor('/history'), true)).toBe('/history')
   expect(spaceSectionPath('connectors', false)).toBe('')
   expect(spaceSectionPath('members', true)).toBe('')
   expect(safeReturnTo('?returnTo=%2F%2Fevil.example', '/s/me')).toBe('/s/me')

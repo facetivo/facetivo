@@ -23,9 +23,10 @@ vi.mock('../../state/space', async (original) => ({ ...await original<object>(),
   useSpace: () => ({ key: 'me', personal: true, homeKey: '', groups: [], href: (path = '') => `/s/me${path}` }),
 }))
 vi.mock('../shell/Shell', () => ({ useShell: () => ({ shellWidth: 1400, railWidth: 240, artifactsExpanded: false, setArtifactsExpanded: fixture.collapse }) }))
-vi.mock('../shell/Pane', async () => {
+vi.mock('../shell/Pane', async (original) => {
   const { useState } = await import('react')
   return {
+    ...await original<object>(),
     usePaneOpen: () => useState(false),
     WorkPane: ({ head, panel, children, open }: { head: ReactNode; panel: ReactNode; children: ReactNode; open: boolean }) => <main data-history-open={open}>{head}<aside>{panel}</aside>{children}</main>,
     PanelBar: ({ label }: { label: string }) => <div>{label}</div>,
@@ -104,7 +105,7 @@ it('uploads display temporary references and block sending, then send only real 
   const upload = vi.spyOn(api, 'uploadObject').mockReturnValue(new Promise((resolve) => { finish = resolve }))
   const submit = vi.spyOn(api, 'submitConversationTurn').mockResolvedValue({} as Awaited<ReturnType<typeof api.submitConversationTurn>>)
   setup()
-  await screen.findByRole('button', { name: 'Second conversation' })
+  await screen.findByRole('link', { name: 'Second conversation' })
   fireEvent.click(screen.getByRole('button', { name: 'Add image' }))
   await waitFor(() => expect(upload).toHaveBeenCalledOnce())
   expect(screen.getByRole('status')).toHaveTextContent('Uploading')
@@ -123,11 +124,11 @@ it('late upload results do not contaminate the draft of another conversation and
   let finish!: (value: Awaited<ReturnType<typeof api.uploadObject>>) => void
   const upload = vi.spyOn(api, 'uploadObject').mockReturnValue(new Promise((resolve) => { finish = resolve }))
   setup()
-  await screen.findByRole('button', { name: 'Second conversation' })
+  await screen.findByRole('link', { name: 'Second conversation' })
   fireEvent.click(screen.getByRole('button', { name: 'Add image' }))
   await waitFor(() => expect(upload).toHaveBeenCalledOnce())
   expect(sessionStorage.getItem('facetivo.chat.draft:u:me:c1')).toBe('Original draft')
-  fireEvent.click(screen.getByRole('button', { name: 'Second conversation' }))
+  fireEvent.click(screen.getByRole('link', { name: 'Second conversation' }))
   await act(async () => finish({ object: { id: 'late-picture' } } as Awaited<ReturnType<typeof api.uploadObject>>))
   expect(screen.getByRole('textbox', { name: 'Edit' }).textContent).toBe('Other draft')
   expect(sessionStorage.getItem('facetivo.chat.draft:u:me:c2')).toBe('Other draft')
@@ -136,7 +137,7 @@ it('late upload results do not contaminate the draft of another conversation and
 it('uploads check vision support on the execution agent model instead of the independent model selection', async () => {
   const upload = vi.spyOn(api, 'uploadObject')
   setup('/s/me')
-  await screen.findByRole('button', { name: 'Second conversation' })
+  await screen.findByRole('link', { name: 'Second conversation' })
   fireEvent.click(screen.getByRole('button', { name: 'Select a non-vision agent' }))
   fireEvent.click(screen.getByRole('button', { name: 'Add image' }))
   expect(upload).not.toHaveBeenCalled()
@@ -172,7 +173,7 @@ it('failed history pagination retains loaded items, avoids automatic retry loops
   setup()
   fireEvent.click(await screen.findByRole('button', { name: 'workbench.loadMore' }))
   await screen.findByText('Next page failed')
-  expect(screen.getByRole('button', { name: 'Initial title' })).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Initial title' })).toBeVisible()
   const calls = history.mock.calls.length
   fireEvent.scroll(document.querySelector('.wb-pane-scroll')!)
   expect(history.mock.calls.length).toBe(calls)

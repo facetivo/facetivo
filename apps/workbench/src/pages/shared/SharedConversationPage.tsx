@@ -4,6 +4,7 @@ import { workbenchApi as api } from '@console/lib/api'
 import { WORKBENCH_API } from '@console/lib/apiPaths'
 import { useI18n } from '@console/i18n'
 import { Spinner } from '@console/components/ui'
+import { WorkbenchBrand } from '../../components/WorkbenchBrand'
 import Markdown from '../../components/content/Markdown'
 import InlineMessage from '../chat/thread/InlineMessage'
 import { inlineTags, PICTURE_TAG } from '@console/lib/inlineTags'
@@ -13,7 +14,7 @@ import { inlineTags, PICTURE_TAG } from '@console/lib/inlineTags'
 // same column and the same type as the conversation it came from — a reader should not have to learn
 // a second way of reading the same thing.
 export function SharedConversationPage() {
-  const { t } = useI18n()
+  const { t, date } = useI18n()
   const { token = '' } = useParams()
   const share = useQuery({
     queryKey: ['shared', token],
@@ -24,6 +25,7 @@ export function SharedConversationPage() {
   const data = share.data?.share
   return (
     <main className="wb-shared">
+      <div className="wb-account-brand"><WorkbenchBrand full /></div>
       {share.isPending ? <div className="wb-shared-state"><Spinner /></div>
         : share.isError ? (
           <div className="wb-shared-state">
@@ -35,7 +37,7 @@ export function SharedConversationPage() {
             <header className="wb-shared-head">
               <h1 className="wb-shared-title">{data.title}</h1>
               <p className="wb-settings-hint">
-                {t('shared.readOnly')} · {t('shared.expiresOn', { date: data.expiresAt.slice(0, 10) })}
+                {t('shared.readOnly')} · {t('shared.expiresOn', { date: date(data.expiresAt) })}
               </p>
             </header>
             {data.items.map((item) => item.role === 'user'

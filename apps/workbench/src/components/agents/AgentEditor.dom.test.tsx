@@ -129,15 +129,26 @@ it('keeps core configuration visible and preserves starter drafts and unsaved st
   expect(screen.getByRole('textbox', { name: 'agents.starters English 1' })).toHaveValue('  Keep this starter  ')
 })
 
-it('opens and scrolls to the section selected in navigation without marking the form dirty', async () => {
+it('keeps both chapter controls in sync when jumping and scrolling without marking the form dirty', async () => {
   const { onDirtyChange } = await openEditor()
-  const scroll = vi.fn()
   const target = screen.getByText('agents.tools', { selector: 'summary > span' }).closest('details')!
-  target.scrollIntoView = scroll
-  fireEvent.click(screen.getByRole('link', { name: 'agents.tools' }))
+  const area = target.closest<HTMLElement>('.ag-scroll')!
+  const picker = screen.getByRole('combobox', { name: 'agents.sections' })
+  const tools = screen.getByRole('link', { name: 'agents.tools' })
+  area.scrollTo = vi.fn()
+  Object.defineProperties(area, { clientHeight: { value: 500 }, scrollHeight: { value: 1000 } })
+  expect(picker).toHaveValue('identity')
+  fireEvent.change(picker, { target: { value: 'tools' } })
   expect(target).toHaveAttribute('open')
-  expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+  expect(area.scrollTo).toHaveBeenCalledWith({ behavior: 'smooth', top: 0 })
+  expect(tools).toHaveAttribute('aria-current', 'location')
   expect(screen.getByRole('switch', { name: 'agents.toolsAll' })).toBeVisible()
+  area.scrollTop = 500
+  fireEvent.scroll(area)
+  expect(picker).toHaveValue('advanced')
+  expect(tools).not.toHaveAttribute('aria-current')
+  fireEvent.click(screen.getByRole('link', { name: 'agents.identity' }))
+  expect(picker).toHaveValue('identity')
   expect(onDirtyChange).toHaveBeenLastCalledWith(false)
 })
 

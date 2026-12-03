@@ -34,6 +34,7 @@ import type {
   DocumentDraft,
   DocumentFormat,
   DocumentNode,
+  DocumentLibraryEntry,
   DocumentPayload,
   Dataset,
   DatasetShape,
@@ -417,7 +418,7 @@ function sharedEndpoints<DatasetView>(request: typeof adminRequest) {
     groupAccess: (id: string) =>
       request<{ group: Group; canEnter: boolean; canEdit: boolean; canManage: boolean }>(`/groups/${encodeURIComponent(id)}/access`),
 
-    groupMembers: (id: string, query?: { page?: number; pageSize?: number }) =>
+    groupMembers: (id: string, query?: { q?: string; page?: number; pageSize?: number }) =>
       request<Paginated<GroupMember>>(`/groups/${id}/members${toQuery(query)}`),
 
     setGroupMemberRole: (id: string, userId: string, role: GroupMemberRole) =>
@@ -1070,6 +1071,9 @@ export const workbenchApi = {
   listDocuments: (query?: { group?: string; page?: number; pageSize?: number }) =>
     workbenchRequest<Paginated<DocumentNode>>(`/documents${toQuery(query)}`),
 
+  documentLibrary: (query: { group: string; q?: string; filter?: 'drafts'; page: number; pageSize: number }) =>
+    workbenchRequest<Paginated<DocumentLibraryEntry>>(`/documents${toQuery({ ...query, view: 'library' })}`),
+
   // Which documents run as written without asking: one document as it is, one writer's, one space's.
   // Kept by the server, so the answer is the same in every browser this person signs in from.
   documentTrusts: () =>
@@ -1145,12 +1149,13 @@ export const workbenchApi = {
       method: 'DELETE',
     }),
 
-  listConversations: (params?: { cursor?: string; limit?: number; group?: string }) =>
+  listConversations: (params?: { cursor?: string; limit?: number; group?: string; q?: string }) =>
     workbenchRequest<{ items: Conversation[]; nextCursor: string }>(
       `/conversations${toQuery({
         cursor: params?.cursor,
         limit: params?.limit,
         group: params?.group,
+        q: params?.q,
       })}`,
     ),
 
@@ -1213,7 +1218,7 @@ export const workbenchApi = {
   sharedConversation: (token: string) =>
     workbenchRequest<{ share: SharedConversation }>(`/shared/${token}`),
 
-  listDashboards: (query?: { group?: string; page?: number; pageSize?: number }) =>
+  listDashboards: (query?: { group?: string; q?: string; page?: number; pageSize?: number }) =>
     workbenchRequest<Paginated<DashboardSummary>>(`/dashboards${toQuery(query)}`),
 
   dashboard: (id: string) =>

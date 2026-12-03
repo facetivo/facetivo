@@ -199,7 +199,7 @@ const (
 
 // `groupID` is the space the page is looking at: empty for the person's own, a group for a
 // conversation started inside one.
-func (s *Service) List(ctx context.Context, actor *domain.User, cursor, groupID string,
+func (s *Service) List(ctx context.Context, actor *domain.User, cursor, groupID, search string,
 	limit int) ([]domain.Conversation, string, error) {
 	if limit <= 0 {
 		limit = defaultPageSize
@@ -207,7 +207,7 @@ func (s *Service) List(ctx context.Context, actor *domain.User, cursor, groupID 
 	if limit > maxPageSize {
 		limit = maxPageSize
 	}
-	items, err := s.repo.ListConversations(ctx, actor.ID, cursor, groupID, limit)
+	items, err := s.repo.ListConversations(ctx, actor.ID, cursor, groupID, strings.TrimSpace(search), limit)
 	if err != nil {
 		return nil, "", err
 	}

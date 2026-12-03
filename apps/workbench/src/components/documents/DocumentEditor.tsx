@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
@@ -7,17 +8,18 @@ import type { Document, DocumentDraft, DocumentFormat, DocumentVisibility } from
 import { useUnsavedNavigation } from '../../pages/shell/Pane'
 import { useSpaceOrNull } from '../../state/space'
 import {
+  ArrowUpRightIcon,
+  CopyIcon,
   CodeIcon,
-  EyeIcon,
-  EyeOffIcon,
-  MaximizeIcon,
-  MinimizeIcon,
+  SettingsIcon,
+  TrashIcon,
   NotePenIcon,
 } from '@console/components/icons'
 import Markdown from '../content/Markdown'
 import { useTheme } from '@console/state/theme'
 import { useAuth } from '@console/state/auth'
-import { Button, Modal } from '@console/components/ui'
+import { useToast } from '@console/state/toast'
+import { Button, Field, Menu, Modal, Select } from '@console/components/ui'
 import { copyText } from '../../clipboard'
 import { allow, allowedBy, declineBody, declinedBody, revokeAllowed } from './runConsent'
 import { useDocumentTrust } from '../../state/documentTrust'
@@ -37,11 +39,6 @@ const HtmlPane = lazy(() => import('./HtmlPane'))
 
 type SaveState = 'clean' | 'saving' | 'conflict' | 'failed'
 
-// Two rooms, one text. Editing is a workspace — a source pane beside the page as it is being
-// written, which is the preview: it is the same page, drawn, so there is nothing to switch to.
-// Reading looks at what was published, and is reached only by giving up the edit: a page somebody
-// is still working on is not a page to read. Which room a page opens in is not a preference: it is
-// where you are right now, and a page opens in the room a reader asked for by clicking it.
 type DocMode = 'edit' | 'read'
 
 const SPLIT_KEY = 'facetivo.docSplit'
@@ -61,6 +58,7 @@ export default function DocumentEditor({
   onSaved,
   headSlot,
   variant = 'page',
+  initialEdit = false,
 }: {
   // The page's identity: a URL carries this, not the name it is called by, because a name only
   // means something inside one tree.
@@ -72,6 +70,7 @@ export default function DocumentEditor({
   // The row this page's title belongs to: the page hands out a slot at the head of its content, and
   // the editor writes its title, its save state and its actions into it. Absent where the editor is
   // the whole surface, and it then draws the row itself.
+  initialEdit?: boolean
   headSlot?: HTMLElement | null
   // Where the page is being shown, not what it is: `page` is the whole window, `panel` is the
   // column beside a conversation. It changes the chrome's padding and nothing else — how many
@@ -79,6 +78,7 @@ export default function DocumentEditor({
   variant?: 'page' | 'panel'
 }) {
   const { t, relative, dateTime, errorText } = useI18n()
+  const { push } = useToast()
   const space = useSpaceOrNull()
   const { choice } = useTheme()
   const { user } = useAuth()
@@ -93,11 +93,8 @@ export default function DocumentEditor({
   })
 
   const [title, setTitle] = useState('')
-  // The name is what a conversation calls the page, so it is the page's own to change — and the one
-  // field a clash is expected on, because a person typed it.
-  const [renaming, setRenaming] = useState(false)
-  const [nameDraft, setNameDraft] = useState('')
-  const [nameProblem, setNameProblem] = useState('')
+  const [visibilityProblem, setVisibilityProblem] = useState('')
+  const [changingVisibility, setChangingVisibility] = useState(false)
   // How the body is read. It is decided when the page is made and never afterwards: the same
   // characters read as markdown and read as html are two different pages, and switching between
   // them is not a conversion.
@@ -146,7 +143,8 @@ export default function DocumentEditor({
   // Opening a page is reading it. Editing is a thing somebody asks for, not a place a link lands:
   // remembering the last mode meant clicking a page could put you in an editor because you happened
   // to have edited something else earlier. The mode lives for as long as this page is open.
-  const [mode, setMode] = useState<DocMode>('read')
+  const [mode, setMode] = useState<DocMode>(initialEdit ? 'edit' : 'read')
+  const [settingsOpen, setSettingsOpen] = useState(false)
   // A page that could not read its data says so here, on the pane's own edge. It is the
   // application's notice about somebody's document, so it sits outside the document: inside it, it
   // would cover the text it is describing and read as part of the page.
@@ -162,8 +160,8 @@ export default function DocumentEditor({
   // third room. Which is why the control for it sits in the preview's own corner.
   const [widePreview, setWidePreview] = useState(false)
   const [sourceOnly, setSourceOnly] = useState(false)
-  const [readSource, setReadSource] = useState(false)
-  const sourcePane = useRef<HTMLDivElement>(null)
+  const rootElement = useRef<HTMLElement>(null)
+  const headerElement = useRef<HTMLElement>(null)
   const sourceFocus = useRef<HTMLElement | null>(null)
   const panes = useRef<HTMLDivElement>(null)
   const watch = useRef<ResizeObserver | null>(null)
@@ -187,6 +185,7 @@ export default function DocumentEditor({
   // have attached the watcher to a node that is replaced the moment the page arrives — leaving the
   // layout stuck on whatever it guessed. Whichever `<main>` is on screen is watched.
   const attachRoot = useCallback((node: HTMLElement | null) => {
+    rootElement.current = node
     watch.current?.disconnect()
     if (!node) return
     const observer = new ResizeObserver(([entry]) => {
@@ -287,11 +286,14 @@ export default function DocumentEditor({
       try {
         const { draft: saved } = await api.saveDraft(id, sent)
         if (latest.current.title === sent.title && latest.current.body === sent.body) markDirty(false)
+        void client.invalidateQueries({ queryKey: ['documents', 'library'] })
         setDraftAt(saved.updatedAt)
         setHasDraft(true)
         await client.cancelQueries({ queryKey: ['document', id] })
         const cached = client.getQueryData<{ document: Document; draft: DocumentDraft | null }>(['document', id])
-        const changedElsewhere = saved.baseVersion !== baseVersion.current || Boolean(cached && cached.document.version !== baseVersion.current)
+        // A draft keeps its creation version across writes, including changes to its readership.
+        const draftBase = cached?.draft?.baseVersion ?? baseVersion.current
+        const changedElsewhere = saved.baseVersion !== draftBase || Boolean(cached && cached.document.version !== baseVersion.current)
         if (cached) {
           applied.current = { id, version: baseVersion.current, draftSeq: saved.seq }
           client.setQueryData(['document', id], { ...cached, draft: saved })
@@ -332,35 +334,8 @@ export default function DocumentEditor({
     }).catch(() => {})
   }, [id])
 
-  // Renaming is its own request: it is not the text, so it neither publishes a draft nor waits for
-  // one. A clash comes back as the field's own problem rather than as a failed save, because the
-  // person is still holding the box that caused it.
-  const commitName = async () => {
-    if (!published || !renaming || barrier.current) return
-    const chosen = nameDraft.trim().toLowerCase()
-    setRenaming(false)
-    if (chosen === '' || chosen === published.slug) return
-    try {
-      const { document: saved } = await api.updateDocument(id, {
-        slug: chosen,
-        expectedVersion: published.version,
-      })
-      const held = client.getQueryData<{ document: Document; draft: DocumentDraft | null }>(['document', id])
-      applied.current = { id, version: saved.version, draftSeq: held?.draft?.seq ?? 0 }
-      baseVersion.current = saved.version
-      setVersion(saved.version)
-      client.setQueryData(['document', id], { document: saved, draft: held?.draft ?? null })
-      setNameProblem('')
-      void client.invalidateQueries({ queryKey: ['documents'] })
-    } catch (error) {
-      setNameProblem(
-        error instanceof ApiError && error.status === 409 ? t('docs.nameTaken') : t('docs.nameBad'),
-      )
-    }
-  }
-
   const publish = useCallback(async () => {
-    if (!hasDraft || barrier.current || state === 'conflict') return
+    if (reading || !hasDraft || barrier.current || state === 'conflict') return
     barrier.current = 'publish'
     writeEpoch.current += 1
     window.clearTimeout(draftTimer.current)
@@ -401,21 +376,26 @@ export default function DocumentEditor({
     })
     writes.current = operation
     if (await operation && dirty.current) queueDraft()
-  }, [client, errorText, hasDraft, onSaved, id, version, state, markDirty, queueDraft])
+  }, [client, errorText, hasDraft, onSaved, id, version, state, markDirty, queueDraft, reading])
 
-  // The keyboard is where the hand already is: nobody writing a page reaches for a mouse to save
-  // one. It works in both rooms, because a draft can outlive the switch.
+  // The conversation and its artifact share a window. Only the editor receiving the shortcut may act.
+  const ownsShortcut = useCallback((event: KeyboardEvent) => {
+    if (reading || event.defaultPrevented) return false
+    const target = event.target
+    if (!(target instanceof Element) || target.closest('[role="dialog"], [role="menu"]')) return false
+    return rootElement.current?.contains(target) || headerElement.current?.contains(target) || (variant === 'page' && target === document.body)
+  }, [reading, variant])
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.target instanceof Element && event.target.closest('[role="dialog"]')) return
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' && ownsShortcut(event)) {
         event.preventDefault()
         void publish()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [publish])
+  }, [publish, ownsShortcut])
 
   const onBody = (next: string) => {
     if (barrier.current === 'reload') return
@@ -465,6 +445,7 @@ export default function DocumentEditor({
         if (!useDraft) await api.discardDraft(id)
         const fresh = await api.getDocument(id)
         applyServer(fresh, useDraft)
+        void client.invalidateQueries({ queryKey: ['documents', 'library'] })
         setAskingDiscard(false)
         setAskingReload(false)
         return true
@@ -513,14 +494,6 @@ export default function DocumentEditor({
     setSourceOnly(next === 'source')
   }
 
-  const togglePreview = () => {
-    if (!widePreview) {
-      const focused = document.activeElement
-      if (focused instanceof HTMLElement && sourcePane.current?.contains(focused)) sourceFocus.current = focused
-    }
-    setWidePreview((wide) => !wide)
-  }
-
   useEffect(() => {
     if (!widePreview && sourceFocus.current?.isConnected) {
       sourceFocus.current.focus({ preventScroll: true })
@@ -545,12 +518,11 @@ export default function DocumentEditor({
   // the draft, which is what Exit editing does with the same gesture.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.target instanceof Element && event.target.closest('[role="dialog"]')) return
-      if (mode === 'edit') void leaveEditing()
+      if (event.key === 'Escape' && ownsShortcut(event)) void leaveEditing()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [mode, leaveEditing])
+  }, [ownsShortcut, leaveEditing])
 
   // Reading shows the page as it is stored; the editor and its preview show what is being written.
   // Three rooms, two copies of the text, and which one is on screen is the mode.
@@ -565,30 +537,34 @@ export default function DocumentEditor({
   // else's to write, and the difference is a whole room rather than a disabled button: there is one
   // text, and a second one being typed into it would be a second page.
   const writable = published?.canEdit ?? false
-  // Who may read it is its owner's decision, for the same reason a link is.
-  const mine = published !== null && user !== null && published.ownerId === user.id
+  const canChangeAudience = !reading && writable && published?.groupId === null && published.ownerId === user?.id
+  const groupName = published?.groupId ? space?.groups.find((group) => group.id === published.groupId)?.name : undefined
+  const audience = published?.groupId
+    ? groupName ? t('docs.audienceGroupNamed', { name: groupName }) : t('docs.audienceGroup')
+    : t(published?.visibility === 'public' ? 'docs.audienceDeployment' : 'docs.audienceOwner')
 
-  // Flipping it is one field of the same row, saved the same way: against the version this pane
-  // read, so a page somebody else has edited in the meantime is a conflict rather than an overwrite.
   const setVisibility = async (next: DocumentVisibility) => {
-    if (!published || barrier.current) return
+    if (!published || !canChangeAudience || barrier.current || conflicted.current || changingVisibility || next === published.visibility) return
+    setChangingVisibility(true)
+    setVisibilityProblem('')
     try {
+      window.clearTimeout(draftTimer.current)
+      if (!await writeDraft()) throw new Error(t('docs.failed'))
       const { document: saved } = await api.updateDocument(id, {
         visibility: next,
         expectedVersion: published.version,
       })
       baseVersion.current = saved.version
       setVersion(saved.version)
-      applied.current = { id, version: saved.version, draftSeq: page.data?.draft?.seq ?? 0 }
-      client.setQueryData(['document', id], {
-        document: saved,
-        draft: page.data?.draft ?? null,
+      client.setQueryData<{ document: Document; draft: DocumentDraft | null }>(['document', id], (held) => {
+        applied.current = { id, version: saved.version, draftSeq: held?.draft?.seq ?? 0 }
+        return { document: saved, draft: held?.draft ?? null }
       })
       void client.invalidateQueries({ queryKey: ['documents'] })
-      setState('clean')
     } catch (error) {
-      setState('failed')
-      setProblem(error instanceof Error ? error.message : String(error))
+      setVisibilityProblem(errorText(error))
+    } finally {
+      setChangingVisibility(false)
     }
   }
   // A page that was never published has no published body, so reading it would show an empty room and
@@ -703,9 +679,7 @@ export default function DocumentEditor({
   const showingDraft = unpublished || (!reading && hasDraft)
   const stampKey = showingDraft ? 'docs.savedAt' : 'docs.publishedAt'
 
-  // A page that begins with its own title does not need the header to say it again. The check is
-  // literal — the first thing written is a `# ` heading whose text is the title — because guessing
-  // any further would sometimes drop a header that was the only title there was.
+  // Avoid rendering the document title twice when the body already starts with it.
   const titled = shown.split('\n').find((line) => line.trim() !== '')
   const heading = titled ? /^#\s+(.*)$/.exec(titled.trim()) : null
   const speaksForItself =
@@ -718,7 +692,6 @@ export default function DocumentEditor({
       {format === 'html' ? (
         <HtmlPane
           text={shown}
-          wanted={wantsFrame}
           running={running}
           onFailure={setAskFailure}
         />
@@ -728,163 +701,56 @@ export default function DocumentEditor({
     </Suspense>
   )
 
+  const readingTitle = (unpublished ? draft?.title : published?.title) || t('docs.untitled')
+  const article = <article className="wb-doc-reading-text" data-self-titled={speaksForItself || undefined}>
+    <header className="wb-document-article-head">
+      <h1 className="wb-doc-read-title">{reading ? readingTitle : title || t('docs.untitled')}</h1>
+      {reading && lastSavedAt && (unpublished || published?.body) ? <time dateTime={lastSavedAt} title={dateTime(lastSavedAt)}>{t(stampKey, { when: relative(lastSavedAt) })}</time> : null}
+    </header>
+    {shown ? content : reading ? <p className="wb-pane-empty">{t('docs.noPublishedContent')}</p> : null}
+  </article>
   const head = (
-      <header className="wb-doc-head wb-document-editor wb-document-pagehead" data-mode={reading ? 'read' : 'edit'}>
-        <div className="wb-document-identity">
-          {/* What the page is, first: a page read as markup is a different kind of page, and the
-            icon that says which is the one the tree uses — at the size of the title it belongs to,
-            not at the size of the timestamp beside it. */}
-        <span
-          className="wb-doc-kind"
-          title={format === 'html' ? t('docs.formatHtml') : t('docs.formatMarkdown')}
-        >
+    <header ref={headerElement} className="wb-doc-head wb-document-editor wb-document-pagehead" data-mode={reading ? 'read' : 'edit'}>
+      <div className="wb-document-identity">
+        <span className="wb-doc-kind" title={t(format === 'html' ? 'docs.formatHtml' : 'docs.formatMarkdown')}>
           {format === 'html' ? <CodeIcon size={17} /> : <NotePenIcon size={17} />}
         </span>
-
-        {reading ? (
-          <h1 className="wb-doc-read-title">{(unpublished ? draft?.title : published?.title) || t('docs.untitled')}</h1>
-        ) : (
-          <input
-            className="wb-doc-title"
-            value={title}
-            disabled={barrier.current === 'reload'}
-            placeholder={t('docs.untitled')}
-            aria-label={t('docs.titleLabel')}
-            spellCheck={false}
-            onChange={(event) => onTitle(event.target.value)}
-          />
+        {reading ? space ? (
+          <Link className="wb-document-location" to={space.href(variant === 'panel' ? `/doc/${encodeURIComponent(id)}` : '/doc')}>
+            {t(variant === 'panel' ? 'docs.openDocument' : 'docs.allPages')}{variant === 'panel' ? <ArrowUpRightIcon size={13} /> : null}
+          </Link>
+        ) : null : (
+          <input className="wb-doc-title wb-resource-title" value={title} disabled={barrier.current === 'reload'}
+            placeholder={t('docs.untitled')} aria-label={t('docs.titleLabel')} spellCheck={false}
+            onChange={(event) => onTitle(event.target.value)} />
         )}
-        {mine && published ? (
-          renaming ? (
-            <input
-              className="wb-doc-name-input"
-              // eslint-disable-next-line jsx-a11y/no-autofocus
-              autoFocus
-              value={nameDraft}
-              aria-label={t('docs.nameLabel')}
-              spellCheck={false}
-              onChange={(event) => setNameDraft(event.target.value)}
-              onBlur={() => void commitName()}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') return void commitName()
-                if (event.key === 'Escape') {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  setRenaming(false)
-                  setNameProblem('')
-                }
-              }}
-            />
-          ) : (
-            <button
-              type="button"
-              className="wb-doc-name"
-              title={nameProblem || t('docs.nameHint')}
-              data-problem={nameProblem ? 'true' : undefined}
-              onClick={() => {
-                setNameDraft(published.slug)
-                setNameProblem('')
-                setRenaming(true)
-              }}
-            >
-              #{nameProblem ? nameProblem : published.slug}
-            </button>
-          )
-        ) : published ? <span className="wb-doc-name">#{published.slug}</span> : null}
-        <span className="wb-doc-state" data-state={state} title={state === 'failed' ? problem || t('docs.failed') : lastSavedAt ? dateTime(lastSavedAt) : undefined} role="status">
-          {state === 'saving'
-            ? t('docs.saving')
-            : state === 'conflict'
-            ? t('docs.conflict')
-            : state === 'failed'
-              ? (problem || t('docs.failed'))
-              : unsaved
-                ? t('docs.unsaved')
-                : lastSavedAt
-                  ? t(stampKey, { when: relative(lastSavedAt) })
-                  : showingDraft ? t('docs.draft') : ''}
-        </span>
-        </div>
-
-        <div className="wb-document-actions">
-          <div className="wb-document-views" role="group" aria-label={t('docs.views')}>
-            {reading ? <>
-              <button type="button" aria-pressed={!readSource} onClick={() => setReadSource(false)}><EyeIcon size={13} />{t('docs.viewRead')}</button>
-              <button type="button" aria-pressed={readSource} onClick={() => setReadSource(true)}><CodeIcon size={13} />{t('docs.viewSource')}</button>
-            </> : <>
-              <button type="button" aria-pressed={!twoUp && !widePreview} onClick={() => chooseLayout('source')}>{t('docs.viewSource')}</button>
-              {roomForTwo ? <button type="button" aria-pressed={twoUp} onClick={() => chooseLayout('split')}>{t('docs.viewSplit')}</button> : null}
-              <button type="button" aria-pressed={widePreview} onClick={() => chooseLayout('preview')}>{t('docs.viewPreview')}</button>
-            </>}
-          </div>
-        {state === 'conflict' ? (
-          <button type="button" className="btn btn-ghost" onClick={() => setAskingReload(true)}>
-            {t('docs.reload')}
-          </button>
-        ) : null}
-
-        {/* Stepping out of the editor keeps the draft; it only stops being the thing in front of
-            you. It is a way out rather than a way to throw work away, so it stands beside the way to
-            throw work away and says something different: one keeps what you typed, the other
-            deletes it. Without either, the reading room would be reachable only by publishing,
-            which would make "let me look at the published page" a decision about the draft. */}
-        {!writable || reading ? null : (
-          <button
-            type="button"
-            className="wb-doc-quit"
-            onClick={() => void leaveEditing()}
-            title={t('docs.quitHint')}
-          >
-            {t('docs.quitEditing')}
-          </button>
-        )}
-
-        {!writable || reading ? null : (
-          <button
-            type="button"
-            className="wb-doc-discard"
-            onClick={() => setAskingDiscard(true)}
-            disabled={!hasDraft || state === 'saving'}
-            title={t('docs.discardHint')}
-          >
-            {t('docs.discardDraft')}
-          </button>
-        )}
-
-        {/* Into the editor, from the room that shows what was published. The way back is Exit editing,
-            because leaving an editor is not the same act as entering one. A reader who cannot write
-            has nowhere to be taken: the page opens in the reading room and that is the only room it
-            has. */}
-        {writable && reading ? (
-          <button
-            type="button"
-            className="wb-doc-mode"
-            onClick={() => chooseMode('edit')}
-            title={t('docs.editHint')}
-          >
-            <NotePenIcon size={13} />
-            {t('docs.modeEdit')}
-          </button>
-        ) : null}
-
-        {/* Publishing is the last thing in the row and the only filled button in it: it is the one
-            action that changes the page everybody else reads, and the row ends where the hand does.
-            An editor with no publish button in it would answer "can I publish this?" with silence;
-            a disabled one answers "not yet". A page somebody else wrote has none of it: there is
-            nothing here for this reader to publish. */}
-        {!writable || (reading && !hasDraft) ? null : (
-          <button
-            type="button"
-            className="wb-doc-save"
-            onClick={() => void publish()}
+      </div>
+      <div className="wb-document-actions">
+        {writable && reading ? <button type="button" className={`wb-doc-mode${hasDraft ? '' : ' btn-icon'}`}
+          aria-label={t(hasDraft ? 'docs.reviewDraft' : 'docs.modeEdit')} title={t(hasDraft ? 'docs.reviewDraft' : 'docs.modeEdit')}
+          onClick={() => chooseMode('edit')}>
+          <NotePenIcon size={16} />{hasDraft ? t('docs.reviewDraft') : null}
+        </button> : null}
+        {writable && !reading ? <>
+          <button type="button" className="wb-doc-quit" title={t('docs.quitHint')} onClick={() => void leaveEditing()}>{t('docs.quitEditing')}</button>
+          <button type="button" className="wb-doc-save" onClick={() => void publish()}
             disabled={!hasDraft || state === 'saving' || state === 'conflict'}
-            title={hasDraft ? t('docs.publishHint') : t('docs.publishNothing')}
-          >
-            {state === 'saving' ? t('docs.saving') : t('docs.publish')}
+            title={t(hasDraft ? 'docs.publishHint' : 'docs.publishNothing')}>
+            {t(barrier.current === 'publish' ? 'docs.saving' : 'docs.publish')}
           </button>
-        )}
-        </div>
-      </header>
+        </> : null}
+        <Menu label={t('docs.documentMenu')} items={[
+          { label: t('docs.settings'), icon: <SettingsIcon size={15} />, onSelect: () => setSettingsOpen(true) },
+          ...(reading ? [{ label: t('docs.copySource'), icon: <CopyIcon size={15} />, onSelect: async () => {
+            const copied = await copyText(shown)
+            push(copied ? 'success' : 'error', t(copied ? 'workbench.copied' : 'docs.copySourceFailed'))
+          } }] : []),
+          ...(wantsFrame ? [{ label: t('docs.trustSettings'), onSelect: () => setTrustOpen(true) }] : []),
+          ...(!reading && hasDraft ? [{ label: t('docs.discardDraft'), icon: <TrashIcon size={15} />, tone: 'danger' as const,
+            disabled: Boolean(barrier.current), onSelect: () => setAskingDiscard(true) }] : []),
+        ]} />
+      </div>
+    </header>
   )
 
   return (
@@ -892,28 +758,51 @@ export default function DocumentEditor({
       {headSlot ? createPortal(head, headSlot) : null}
       <main className="wb-doc wb-document-editor" data-variant={variant} ref={attachRoot}>
         {headSlot ? null : head}
-        <dl className="wb-document-properties" aria-label={t('docs.properties')}>
-          <div><dt>{t('docs.format')}</dt><dd>{format === 'html' ? t('docs.formatHtml') : t('docs.formatMarkdown')}</dd></div>
-          <div><dt>{t('docs.visibility')}</dt><dd>
-            {published?.groupId ? (space?.groups.find((group) => group.id === published.groupId)?.name || t('docs.scopeSpace')) : published ? (
-              mine && reading ? <button type="button" className="wb-doc-share" data-public={published.visibility === 'public'}
-                aria-pressed={published.visibility === 'public'} aria-label={t('docs.visibility')}
-                title={published.visibility === 'public' ? t('docs.visibilityPublicHint') : t('docs.visibilityPrivateHint')}
-                onClick={() => void setVisibility(published.visibility === 'public' ? 'private' : 'public')}>
-                {published.visibility === 'public' ? <EyeIcon size={13} /> : <EyeOffIcon size={13} />}
-                {published.visibility === 'public' ? t('docs.public') : t('docs.private')}
-              </button> : <span>{published.visibility === 'public' ? t('docs.public') : t('docs.private')}</span>
-            ) : null}
-          </dd></div>
-          <div><dt>{t('docs.scopeDocument')}</dt><dd>{writable ? t('docs.permissionEdit') : t('docs.permissionRead')}</dd></div>
-          {wantsFrame ? <div><dt>{t('docs.trustSettings')}</dt><dd><button type="button" aria-label={t('docs.trustSettings')} onClick={() => setTrustOpen(true)}>{t('common.edit')}</button></dd></div> : null}
-        </dl>
+        {!reading ? <div className="wb-document-toolbar">
+          <div className="wb-document-views" role="group" aria-label={t('docs.views')}>
+            <button type="button" aria-pressed={!twoUp && !widePreview} onClick={() => chooseLayout('source')}>{t('docs.viewSource')}</button>
+            {roomForTwo ? <button type="button" aria-pressed={twoUp} onClick={() => chooseLayout('split')}>{t('docs.viewSplit')}</button> : null}
+            <button type="button" aria-pressed={widePreview} onClick={() => chooseLayout('preview')}>{t('docs.viewPreview')}</button>
+          </div>
+          <span className="wb-doc-state" data-state={state} title={state === 'failed' ? problem || t('docs.failed') : lastSavedAt ? dateTime(lastSavedAt) : undefined} role="status">
+            {state === 'saving'
+              ? t(barrier.current === 'publish' ? 'docs.saving' : 'docs.loading')
+              : state === 'conflict'
+              ? t('docs.conflict')
+              : state === 'failed'
+                ? (problem || t('docs.failed'))
+                : unsaved
+                  ? t('docs.unsaved')
+                  : !showingDraft && !published?.body
+                    ? t('docs.noPublishedContent')
+                    : lastSavedAt
+                      ? t(stampKey, { when: relative(lastSavedAt) })
+                      : showingDraft ? t('docs.draft') : ''}
+          </span>
+        </div> : null}
+        <Modal open={settingsOpen} size="sm" title={t('docs.documentSettings')} onClose={() => { setSettingsOpen(false); setVisibilityProblem('') }}>
+          {canChangeAudience ? <Field label={t('docs.visibility')} error={visibilityProblem}>
+            <Select value={page.data.document.visibility} disabled={changingVisibility || state === 'conflict' || state === 'saving'}
+              onChange={(event) => void setVisibility(event.target.value === 'public' ? 'public' : 'private')}>
+              <option value="private">{t('docs.audienceOwner')}</option>
+              <option value="public">{t('docs.audienceDeployment')}</option>
+            </Select>
+          </Field> : <dl className="wb-document-audience">
+            <dt>{t('docs.visibility')}</dt><dd>{audience}</dd>
+          </dl>}
+        </Modal>
 
       {/* The pane's notice band: everything the application has to say about this page, above the
           page and outside its scroller. A row here does not move with the text, does not sit inside
           the document, and reads as a state — which is what makes it distinguishable from what the
           page itself drew. */}
       <div className="wb-doc-notice">
+        {state === 'conflict' ? (
+          <button type="button" className="btn btn-ghost" onClick={() => setAskingReload(true)}>
+            {t('docs.reload')}
+          </button>
+        ) : null}
+
         {unpublished ? (
           <p className="wb-doc-unpublished">{t('docs.neverPublished')}</p>
         ) : null}
@@ -996,9 +885,8 @@ export default function DocumentEditor({
         <div
           className="wb-doc-reading"
           data-format={format}
-          data-self-titled={speaksForItself || undefined}
         >
-          {readSource ? <pre className="wb-document-read-source" tabIndex={0} aria-label={t('docs.viewSource')}><code>{shown}</code></pre> : <div className="wb-doc-reading-text">{content}</div>}
+          {article}
         </div>
       ) : (
         <div
@@ -1007,7 +895,7 @@ export default function DocumentEditor({
           data-solo={!twoUp && !widePreview ? true : undefined}
           style={{ gridTemplateColumns: twoUp ? `${split}fr 5px ${100 - split}fr` : '1fr' }}
         >
-          <div className="wb-document-source" hidden={widePreview} ref={sourcePane} onFocusCapture={(event) => { sourceFocus.current = event.target }}>
+          <div className="wb-document-source" hidden={widePreview} onFocusCapture={(event) => { sourceFocus.current = event.target }}>
             <Suspense fallback={<div className="wb-doc-editor" />}>
               {barrier.current === 'reload' ? <p role="status">{t('docs.loading')}</p> : <SourceEditor
                 value={text.current}
@@ -1041,22 +929,8 @@ export default function DocumentEditor({
               onPointerCancel={endSplit}
             />
           ) : null}
-          {/* The page as it is being written, with the one control that belongs to it: how much of
-              the window it gets. In a column too narrow for two panes the source is the whole box,
-              and the same control opens the preview over it — a corner is the only place a control
-              for a region can live without becoming part of the toolbar. */}
-          <div className="wb-doc-preview-wrap" data-solo={!twoUp && !widePreview || undefined}>
-            {variant === 'page' ? <button
-              type="button"
-              className="wb-doc-zoom"
-              onClick={togglePreview}
-              aria-pressed={widePreview}
-              aria-label={widePreview ? t('docs.previewRestore') : t('docs.previewFull')}
-              title={widePreview ? t('docs.previewRestore') : t('docs.previewFull')}
-            >
-              {widePreview ? <MinimizeIcon size={13} /> : <MaximizeIcon size={13} />}
-            </button> : null}
-            {twoUp || widePreview ? <div className="wb-doc-preview">{content}</div> : null}
+          <div className="wb-doc-preview-wrap" hidden={!twoUp && !widePreview}>
+            {twoUp || widePreview ? <div className="wb-doc-preview" data-format={format}>{article}</div> : null}
           </div>
         </div>
       )}

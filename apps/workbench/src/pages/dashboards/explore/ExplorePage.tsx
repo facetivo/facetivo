@@ -9,12 +9,18 @@ import type { Locale, MessageKey } from '@console/i18n/locales'
 import { SLOTS, type PanelUnit } from '../../../chart-spec/model/spec'
 import { useSpace } from '../../../state/space'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
-import { PageHead, useUnsavedNavigation, usePaneOpen, useContainerWidth, usePanelResize, PanelResize, PANEL_HANDLE_WIDTH } from '../../shell/Pane'
+import { PageHead, useUnsavedNavigation, usePaneOpen, useContainerWidth, usePanelResize, PanelResize, PanelSearch, PANEL_HANDLE_WIDTH } from '../../shell/Pane'
 import { useShell } from '../../shell/Shell'
 import { Button, Combobox, Field, IconButton, Input, Menu, Modal, Select, Spinner, type MenuItem } from '@console/components/ui'
 import { languageValue, LocalizedTextField, trimLocalizedValue } from '@console/components/LocalizedContent'
 import {
   EyeIcon,
+  ChevronLeftIcon,
+  SchemaIcon,
+  SearchIcon,
+  PulseIcon,
+  NotePenIcon,
+  StarIcon,
   ChevronDownIcon,
   FunnelIcon,
   KeyIcon,
@@ -308,14 +314,18 @@ function newID(): string {
 
 type FieldGroup = ColumnRole | 'measure' | 'definitions'
 
-function FieldSection({ label, count, expanded, onToggle, children }: {
-  label: string; count: number; expanded: boolean; onToggle: () => void; children: ReactNode
+const fieldGroupIcons = { dimension: SchemaIcon, filterable: FunnelIcon, aggregatable: PulseIcon, measure: StarIcon, definitions: NotePenIcon }
+
+function FieldSection({ kind, label, count, expanded, onToggle, children }: {
+  kind: FieldGroup; label: string; count: number; expanded: boolean; onToggle: () => void; children: ReactNode
 }) {
   const titleId = useId()
   if (!count) return null
+  const Icon = fieldGroupIcons[kind]
   return <section className="wb-explore-field-section" role="group" aria-labelledby={titleId}>
     <h2 className="wb-explore-group-heading">
       <button type="button" className="wb-explore-group" aria-expanded={expanded} onClick={onToggle}>
+        <Icon size={15} />
         <span id={titleId} className="wb-explore-group-label">{label}</span>
         <span className="wb-explore-count">{count}</span>
         <ChevronDownIcon size={13} />
@@ -1197,23 +1207,31 @@ export function ExplorePage() {
     </div>
   )
 
+  const source = <div className="wb-explore-dataset">
+    {section ? <>
+      <span title={section.title}>{section.title}</span>
+      <strong title={form.dataset}>{shape?.name ?? form.dataset}</strong>
+    </> : <Button size="sm" variant="secondary" onClick={openSource} title={t('dashboards.editSource')}>
+      <SchemaIcon size={14} /><span>{shape?.name ?? (form.dataset || t('dashboards.groupChooseDataset'))}</span>
+      <PencilIcon size={13} />
+    </Button>}
+  </div>
+
   return (
     <main ref={mainRef} className="wb-main wb-explore wb-explore-content" data-focus={focused || undefined}
       data-resizing={fieldsResize.resizing || configResize.resizing || undefined}
       style={{ '--explore-fields-width': `${fieldsResize.width}px`, '--explore-config-width': `${configResize.width}px` } as CSSProperties}>
-      <PageHead toggle={<button type="button" className="wb-dashboard-back" aria-label={t('dashboards.back')}
-        onClick={() => navigate(returnToBoard)}>←</button>}
+      <PageHead toggle={<button type="button" className="wb-pane-switch" aria-label={t('dashboards.back')}
+        onClick={() => navigate(returnToBoard)}><ChevronLeftIcon size={17} /></button>}
         action={<div className="wb-dashboard-actions wb-explore-actions">
           {!compact ? <>
             <button type="button" className="wb-pane-switch" aria-label={t('dashboards.mobileFields')} title={t('dashboards.mobileFields')}
               aria-expanded={fieldsVisible} aria-controls="wb-explore-fields" disabled={focused} onClick={() => setFieldsOpen(!fieldsOpen)}>
               <PanelLeftIcon size={17} />
             </button>
-            <Button size="sm" variant="ghost" className="wb-explore-config-toggle"
+            <IconButton type="button" label={t('dashboards.mobileConfig')}
               aria-expanded={configVisible} aria-controls="wb-explore-config" disabled={focused}
-              onClick={() => setConfigOpen(!configOpen)}>
-              <PanelRightIcon size={16} /> {t('dashboards.mobileConfig')}
-            </Button>
+              onClick={() => setConfigOpen(!configOpen)}><PanelRightIcon size={17} /></IconButton>
           </> : null}
           <button type="button" className="wb-pane-switch" aria-label={t(focused ? 'dashboards.exitFocusCanvas' : 'dashboards.focusCanvas')}
             title={t(focused ? 'dashboards.exitFocusCanvas' : 'dashboards.focusCanvas')} aria-pressed={focused} aria-controls="wb-explore-preview"
@@ -1221,6 +1239,7 @@ export function ExplorePage() {
           <Button size="sm" variant="primary" disabled={!ready} onClick={apply}>{t('dashboards.savePanel')}</Button>
         </div>}>
         <div className="wb-dashboard-heading"><h1 className="wb-explore-title">{editing ? t('dashboards.exploreEdit') : t('dashboards.exploreNew')}</h1>
+          {compact ? null : source}
           {dirty ? <span className="wb-dashboard-dirty" role="status">{t('dashboards.unsaved')}</span> : null}</div>
       </PageHead>
       {problem ? <p className="field-error" role="alert">{problem}</p> : null}
@@ -1230,17 +1249,7 @@ export function ExplorePage() {
           <Button onClick={navigation.cancel}>{t('dashboards.keepEditing')}</Button>
           <Button variant="primary" onClick={navigation.discard}>{t('dashboards.leaveDraft')}</Button>
         </>}><span /></Modal>
-      <div className="wb-explore-toolbar">
-        <div className="wb-explore-dataset">
-          {section ? <>
-            <span title={section.title}>{section.title}</span>
-            <strong title={form.dataset}>{shape?.name ?? form.dataset}</strong>
-          </> : <Button size="sm" variant="secondary" onClick={openSource} title={t('dashboards.editSource')}>
-            <span>{shape?.name ?? (form.dataset || t('dashboards.groupChooseDataset'))}</span>
-            <PencilIcon size={13} />
-          </Button>}
-        </div>
-      </div>
+      {compact ? <div className="wb-explore-toolbar">{source}</div> : null}
       {shapeQuery.isError ? <div className="wb-dashboard-inline-status" role="alert">
         <span>{shapeQuery.error.message}</span>
         <Button size="sm" onClick={() => void shapeQuery.refetch()}>{t('common.retry')}</Button>
@@ -1258,7 +1267,8 @@ export function ExplorePage() {
         {(['fields', 'preview', 'config'] as const).map((value) => <button key={value} id={`wb-explore-mobile-${value}`} type="button" role="tab"
           tabIndex={mobileTab === value ? 0 : -1}
           aria-selected={mobileTab === value} aria-controls={`wb-explore-${value}`} data-on={mobileTab === value ? '' : undefined}
-          onClick={() => setMobileTab(value)}>{t(value === 'fields' ? 'dashboards.mobileFields' : value === 'preview' ? 'dashboards.mobilePreview' : 'dashboards.mobileConfig')}</button>)}
+          aria-label={value === 'config' ? t('dashboards.mobileConfig') : undefined}
+          onClick={() => setMobileTab(value)}>{t(value === 'fields' ? 'dashboards.mobileFields' : value === 'preview' ? 'dashboards.mobilePreview' : 'nav.settings')}</button>)}
       </div> : null}
       <div className="wb-explore-body" data-mobile-tab={singlePane ? mobileTab : undefined}>
         <aside id="wb-explore-fields" className="wb-explore-fields" role={singlePane ? 'tabpanel' : undefined}
@@ -1266,12 +1276,11 @@ export function ExplorePage() {
           hidden={!fieldsVisible} inert={!fieldsVisible}>
           {aggregateOnly ? <p className="field-hint">{t('datasets.aggregateOnlyHint')}</p> : null}
           <div className="wb-explore-search">
-            <Input aria-label={t('datasets.content.searchFields')} placeholder={t('datasets.content.searchFields')}
-              value={needle} onChange={(event) => setNeedle(event.target.value)} />
+            <PanelSearch placeholder={t('datasets.content.searchFields')} value={needle} onChange={setNeedle} icon={<SearchIcon size={15} />} />
           </div>
 
           {columnGroups.map(({ role, columns }) => (
-            <FieldSection key={role} label={t(fieldUsageLabels[role])}
+            <FieldSection key={role} kind={role} label={t(fieldUsageLabels[role])}
               count={columns.reduce((total, field) => total + field.count, role === 'aggregatable' && showExpandedCount ? 1 : 0)}
               expanded={!foldOf(role)} onToggle={() => toggleFold(role)}>
               {role === 'aggregatable' && showExpandedCount ?
@@ -1284,7 +1293,7 @@ export function ExplorePage() {
               {columns.map((field) => renderColumn(field, role))}
             </FieldSection>
           ))}
-          <FieldSection label={t('datasets.tabMeasures')} count={matchingMeasures.length}
+          <FieldSection kind="measure" label={t('datasets.tabMeasures')} count={matchingMeasures.length}
             expanded={!foldOf('measure')} onToggle={() => toggleFold('measure')}>
             {matchingMeasures.map(one => <div className="wb-explore-field-row" key={one.name}>
               <button type="button" className="wb-explore-field" title={fieldTooltip(label(one), one.name)}
@@ -1295,7 +1304,7 @@ export function ExplorePage() {
               </button>{fieldDetailsButton(one.name, () => setFieldDetails({ dataset: form.dataset, measure: measureFromShape(one) }))}
             </div>)}
           </FieldSection>
-          <FieldSection label={t('datasets.dataDefinitions')} count={matchingDefinitions.length}
+          <FieldSection kind="definitions" label={t('datasets.dataDefinitions')} count={matchingDefinitions.length}
             expanded={!foldOf('definitions')} onToggle={() => toggleFold('definitions')}>
             {matchingDefinitions.map((definition) => {
               const reference = definitionReference(definition)

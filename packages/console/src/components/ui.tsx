@@ -40,6 +40,8 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: 'sm' | 'md'
   loading?: boolean
   icon?: ReactNode
+  /** Accessible label for a square button whose visible content is an icon. */
+  iconLabel?: string
 }
 
 export function Button({
@@ -47,6 +49,7 @@ export function Button({
   size = 'md',
   loading = false,
   icon,
+  iconLabel,
   className,
   children,
   disabled,
@@ -54,8 +57,10 @@ export function Button({
 }: ButtonProps) {
   return (
     <button
-      className={cn('btn', `btn-${variant}`, size === 'sm' && 'btn-sm', className)}
+      className={cn('btn', `btn-${variant}`, size === 'sm' && 'btn-sm', iconLabel && 'btn-icon', className)}
       disabled={disabled || loading}
+      aria-label={iconLabel}
+      title={iconLabel}
       {...rest}
     >
       {loading ? <span className="spinner" aria-hidden="true" /> : icon}
@@ -787,6 +792,7 @@ export interface MenuSelect {
 }
 
 export interface MenuItem {
+  id?: string
   label: string
   title?: string
   icon?: ReactNode
@@ -807,6 +813,7 @@ export function Menu({
   panelClassName,
   triggerClassName,
   side = 'below',
+  align = 'end',
 }: {
   label: string
   items: MenuItem[]
@@ -823,6 +830,7 @@ export function Menu({
    * end of a narrow column: a panel that opens inward covers the very list it belongs to.
    */
   side?: 'below' | 'right'
+  align?: 'start' | 'end'
 }) {
   const [open, setOpen] = useState(false)
   const [position, setPosition] = useState({ top: 0, left: 0 })
@@ -921,7 +929,7 @@ export function Menu({
       const below = rect.bottom + 4 + height <= window.innerHeight - 8
       setPosition({
         top: below ? rect.bottom + 4 : Math.max(8, rect.top - 4 - height),
-        left: Math.max(8, rect.right - width),
+        left: Math.max(8, Math.min(align === 'start' ? rect.left : rect.right - width, window.innerWidth - 8 - width)),
       })
     }
     place()
@@ -940,7 +948,7 @@ export function Menu({
       window.removeEventListener('scroll', place, true)
       window.removeEventListener('resize', place)
     }
-  }, [open, panelWidth, side])
+  }, [open, panelWidth, side, align])
 
   return (
     <>
@@ -989,7 +997,7 @@ export function Menu({
               ))}
               {items.map((item) => (
                 <button
-                  key={item.label}
+                  key={item.id ?? item.label}
                   type="button"
                   title={item.title}
                   tabIndex={-1}
@@ -1007,7 +1015,7 @@ export function Menu({
                   }}
                 >
                   {item.icon}
-                  {item.label}
+                  <span className="menu-item-label">{item.label}</span>
                   {item.checked ? (
                     <span className="menu-item-check" aria-hidden="true">
                       <CheckIcon size={12} />

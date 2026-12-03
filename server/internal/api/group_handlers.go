@@ -124,7 +124,7 @@ func (a *API) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 func (a *API) handleListGroupMembers(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	result, err := a.groups.Members(r.Context(), r.PathValue("groupID"),
-		httpx.IntQuery(query.Get("page"), 1), httpx.IntQuery(query.Get("pageSize"), 20))
+		query.Get("q"), httpx.IntQuery(query.Get("page"), 1), httpx.IntQuery(query.Get("pageSize"), 20))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return

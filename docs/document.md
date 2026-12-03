@@ -8,8 +8,8 @@ have to be kept in agreement.
 
 | Field | Answers |
 | --- | --- |
-| `title` | what a person picks it by; the slug is derived from it once and never again |
-| `slug` | what a URL carries — fixed at creation, so a link keeps working after a rename |
+| `title` | the name shown to readers in the directory, document and conversation attachment |
+| `slug` | space-scoped name used by Agent tools, generated from the title unless supplied in the create request |
 | `format` | how `body` is read: `markdown`, or `html` |
 | `body` | the page itself, as text, in either format |
 | `parent_id`, `position` | the tree, and the order somebody put the siblings in |
@@ -68,9 +68,9 @@ that claims an id the application already uses is the first step of DOM clobberi
 Links open away from the application, and images are fetched with `referrer-policy: no-referrer`:
 reading a page does not tell the far end which page it was.
 
-The line at the top of the reading pane is not a summary of that table. It says what the pane is doing
-with *this* page — drawn as content, or carrying something that could run — and, in the second case,
-what agreeing to it would mean. The list stays here, for whoever changes the schema.
+Static HTML opens directly as an article. When a body needs to run scripts or apply its own styles,
+the reading pane offers to run that version and explains the choice. The Workbench document URL
+uses the document ID, so readers can follow the same link after its reference name changes.
 
 ## Reading a page as written
 
@@ -166,6 +166,23 @@ Two consequences of a frame whose own URL is `about:srcdoc` are worth naming:
 the sandbox is about what a page can touch in *this* application, not about the network the page was
 written against.
 
+## A filter shared by charts in an HTML report
+
+A report can keep a region or date selection once in the page. Its script chooses which figures
+respond and maps the selected value to a filterable field in each query. A note, a company-wide
+benchmark or a chart with no mapping can stay as it is. The selection lasts for the open report.
+
+For example, a page can show orders by channel as a bar chart and as a share-of-total chart.
+Both can use the same grouped result. Changing region updates one query and draws both charts
+from the returned rows. When the second chart needs a different aggregation, it can issue its
+own request. Each request still uses the reader's space, dataset access and the query's domain.
+
+Keep each chart instance while the selection changes and call its ECharts `setOption` method.
+Give independent queries distinct, stable `label` values. In the document script, capture a refresh
+number before the request and check it before showing either the answer or an error. This keeps a
+slow request for the previous region from replacing the latest selection. Render empty results
+and errors at the affected chart. A reader can keep using the other charts.
+
 ## Whose page it is
 
 A page has a **home**: a person, or a group. `documents.group_id` is null for a personal page and the
@@ -190,45 +207,11 @@ into a group.
 Deleting a group that still has pages is refused (`ON DELETE RESTRICT`). A page is text somebody
 wrote, and a deleted group is not a reason to lose it.
 
-## Asking for data
-
 ## How a page is addressed
 
-A page has two names, and they answer different questions.
+Workbench links to a document by its immutable ID at `/s/{space}/doc/{id}`. Renaming its title preserves that link. The library, outline and conversation attachments show the title.
 
-Its **id** is its identity: a uuid, unique across the deployment, never changed. That is what a URL
-carries — `/doc/{id}` — so a link keeps working when a page is renamed, moved between trees, or
-renamed into a word somebody else already used.
-
-Its **name** (the `slug`) is what a conversation calls it: what `document_read`, `document_write` and
-`document_edit` take, and what the tree shows beside the title. It is unique inside the tree it lives
-in and nowhere else — two people may each have a `notes`, and a group may have one too. When a run is
-handed a name it resolves it in the home that run works in: the conversation's group, or the
-speaker's own tree. A name alone does not identify a page, which is exactly why it is not in the URL.
-
-A person may choose the name when creating a page and change it afterwards. A clash is refused
-(`document_slug_taken`) rather than numbered: `-2` is what happens to a name derived from a title,
-not to one somebody typed.
-
-## Asking for data
-
-## How a page is addressed
-
-A page has two names, and they answer different questions.
-
-Its **id** is its identity: a uuid, unique across the deployment, never changed. That is what a URL
-carries — `/doc/{id}` — so a link keeps working when a page is renamed, moved between trees, or
-renamed into a word somebody else already used.
-
-Its **name** (the `slug`) is what a conversation calls it: what `document_read`, `document_write` and
-`document_edit` take, and what the tree shows beside the title. It is unique inside the tree it lives
-in and nowhere else — two people may each have a `notes`, and a group may have one too. When a run is
-handed a name it resolves it in the home that run works in: the conversation's group, or the
-speaker's own tree. A name alone does not identify a page, which is exactly why it is not in the URL.
-
-A person may choose the name when creating a page and change it afterwards. A clash is refused
-(`document_slug_taken`) rather than numbered: `-2` is what happens to a name derived from a title,
-not to one somebody typed.
+Agent tools resolve the document's `slug` within the conversation's personal or group space. `document_list` supplies the reference used by `document_read`, `document_write`, `document_edit` and `document_insert`. Separate spaces can each have a page named `notes`. A generated name gets a numeric suffix on collision. A conflicting name supplied explicitly to the API returns `document_slug_taken`. The library search also accepts these names.
 
 ## Asking for data
 
@@ -374,9 +357,9 @@ hundred bytes of metadata, so the two are two resources:
 
 | | |
 | --- | --- |
-| `GET /api/documents/{slug}` | what the page is — title, format, version, the draft's `seq`, where it sits — and the digest of each text |
-| `GET /api/documents/{slug}/body` | the published text, plain, validated by its digest |
-| `GET /api/documents/{slug}/draft/body` | the unfinished text, plain, 404 when there is none |
+| `GET /api/workbench/documents/{id}` | what the page is — title, format, version, the draft's `seq`, where it sits — and the digest of each text |
+| `GET /api/workbench/documents/{id}/body` | the published text, plain, validated by its digest |
+| `GET /api/workbench/documents/{id}/draft/body` | the unfinished text, plain, 404 when there is none |
 
 The pane asks for the metadata every few seconds, and the metadata has an ETag, so a page that has not
 moved costs a 304 and no body. The text is asked for only when its digest moves — the digest doing a

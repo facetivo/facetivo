@@ -61,6 +61,7 @@ func visibleToDashboards(actor, groups string) string {
 
 // DashboardListParams is one page of the dashboards the reader may open.
 type DashboardListParams struct {
+	Query         string
 	UserID        string
 	VisibleGroups []string
 	GroupID       *string
@@ -80,11 +81,12 @@ type DashboardListResult struct {
 // counts is a bug waiting for the first drag. The order ends in the id so two dashboards sharing a
 // name cannot land on two pages at once.
 func (r *Repo) ListDashboards(ctx context.Context, p DashboardListParams) (DashboardListResult, error) {
-	where := visibleToDashboards("$1", "$2") + homeClause("d", "$3")
+	where := visibleToDashboards("$1", "$2") + homeClause("d", "$3") +
+		` AND ($4 = '' OR strpos(lower(d.name), lower($4)) > 0 OR strpos(lower(d.description), lower($4)) > 0)`
 	var total int
 	if err := r.db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM dashboards d WHERE `+where,
-		p.UserID, platformdb.UUIDArray(p.VisibleGroups), p.GroupID).Scan(&total); err != nil {
+		p.UserID, platformdb.UUIDArray(p.VisibleGroups), p.GroupID, p.Query).Scan(&total); err != nil {
 		return DashboardListResult{}, fmt.Errorf("count dashboards: %w", err)
 	}
 
@@ -96,7 +98,7 @@ func (r *Repo) ListDashboards(ctx context.Context, p DashboardListParams) (Dashb
 		FROM dashboards d
 		WHERE `+where+`
 		ORDER BY d.group_id NULLS FIRST, lower(d.name), d.id
-		LIMIT $4 OFFSET $5`, p.UserID, platformdb.UUIDArray(p.VisibleGroups), p.GroupID,
+		LIMIT $5 OFFSET $6`, p.UserID, platformdb.UUIDArray(p.VisibleGroups), p.GroupID, p.Query,
 		pageSize, (page-1)*pageSize)
 	if err != nil {
 		return DashboardListResult{}, fmt.Errorf("list dashboards: %w", err)

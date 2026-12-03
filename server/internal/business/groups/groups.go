@@ -242,17 +242,18 @@ type MemberListResult struct {
 	PageSize int      `json:"pageSize"`
 }
 
-func (s *Service) Members(ctx context.Context, id string, page,
+func (s *Service) Members(ctx context.Context, id, query string, page,
 	pageSize int) (MemberListResult, error) {
 	if _, err := s.Get(ctx, id); err != nil {
 		return MemberListResult{}, err
 	}
 	page, pageSize = platformdb.ClampPage(page, pageSize)
-	total, err := s.repo.CountGroupMembers(ctx, id)
+	query = strings.TrimSpace(query)
+	total, err := s.repo.CountGroupMembers(ctx, id, query)
 	if err != nil {
 		return MemberListResult{}, err
 	}
-	roles, err := s.repo.GroupMembersPage(ctx, id, page, pageSize)
+	roles, err := s.repo.GroupMembersPage(ctx, id, query, page, pageSize)
 	if err != nil {
 		return MemberListResult{}, err
 	}

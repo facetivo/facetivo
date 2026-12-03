@@ -77,13 +77,26 @@ async function go(route) {
   await page.locator('.wb-global-head').waitFor()
 }
 async function ready(selector) { await page.locator(selector).first().waitFor({ state: 'visible' }) }
+async function checkPageSurface(label, selector) {
+  await ready(selector)
+  const { actual, expected } = await page.locator(selector).first().evaluate((element) => {
+    const host = element.closest('.wb-page-host')
+    const expected = getComputedStyle(host).backgroundColor
+    for (let node = element; node && host.contains(node); node = node.parentElement) {
+      const actual = getComputedStyle(node).backgroundColor
+      if (actual !== 'rgba(0, 0, 0, 0)') return { actual, expected }
+    }
+    return { actual: null, expected }
+  })
+  check(`${label} uses the primary page surface`, actual === expected, { actual, expected })
+}
 async function shot(name) {
   const target = path.join(root, '.workbuddy', `content-after-${name}.png`)
   await page.screenshot({ path: target, fullPage: true })
   screenshots.push(target)
   console.log(`Screenshot ${target}`)
 }
-async function geometry(label, rows) {
+async function geometry(label, rows, pageVariant = 'workspace') {
   const value = await page.evaluate(({ label, rows }) => {
     const box = node => {
       if (!node) return null
@@ -102,7 +115,7 @@ async function geometry(label, rows) {
   }, { label, rows })
   measurements.push(value)
   check(`${label} has no page-level horizontal overflow`, value.pageWidth <= value.viewport + 1, value)
-  const wrappingHeader = value.viewport < 768 && /^(docs|dashboards) /.test(label)
+  const wrappingHeader = pageVariant === 'workspace' && value.viewport < 768 && /^(docs|dashboards) /.test(label)
   check(`${label} content header stays within its responsive height budget`, value.header && (wrappingHeader ? value.header.height >= 48 && value.header.height <= 100 : Math.abs(value.header.height - 48) < 0.1), value.header)
   check(`${label} keeps a single global account entry`, value.accountCount === 1)
   if (value.dashboardActions && value.header) {
@@ -249,15 +262,47 @@ try {
     const routes = await page.locator('#wb-navigation a').evaluateAll(nodes => nodes.map(node => node.getAttribute('href')))
     check('Primary resources keep their original routes within the same space', ['/doc', '/dashboard', '/datasets', '/agents', '/presets'].every(route => routes.includes(`/s/${home}${route}`)), routes)
   })
+  await test('Top-level pages share the same compact header and content surface', async () => {
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 })
+      let reference
+      for (const route of ['/presets', '', '/history', '/datasets', '/doc', '/dashboard', '/agents', '/connectors', '/settings', '/members']) {
+        await go(route)
+        const heading = page.locator('.wb-main-head').getByRole('heading', { level: 1 })
+        await heading.waitFor()
+        const row = await heading.evaluate(title => {
+          const header = title.closest('.wb-main-head')
+          const box = title.getBoundingClientRect(), head = header.getBoundingClientRect()
+          const style = getComputedStyle(title)
+          const surface = title.closest('.wb-page-host')
+          const content = surface.querySelector('.wb-pane:not([inert]), .wb-datasets-body, .wb-view')
+          const nearestSurface = (element) => {
+            while (element && surface.contains(element)) {
+              const color = getComputedStyle(element).backgroundColor
+              if (color !== 'rgba(0, 0, 0, 0)') return color
+              element = element.parentElement
+            }
+            return null
+          }
+          return { height: head.height, inset: box.x - head.x, offset: box.y - head.y, font: style.fontSize,
+            weight: style.fontWeight, divider: getComputedStyle(header).borderBottomWidth, background: nearestSurface(content) }
+        })
+        reference ??= row
+        assert.deepEqual(row, reference, `Title row at ${route || '/'} (${width}px)`)
+      }
+    }
+  })
   await test('Desktop dataset directory and inline inspector', async () => {
     await go('/datasets')
     const listed = await filterDatasets(prefix)
     check('Directory row count matches the API response', await page.locator('.wb-dataset-entry').count() === listed.length, { count: listed.length })
-    await geometry('datasets 1440 light', '.wb-dataset-entry')
+    await geometry('datasets 1440 light', '.wb-dataset-entry', 'page')
     await shot('datasets')
     await page.locator('.wb-dataset-entry').filter({ hasText: fixture.dataset.name }).click()
     await ready('.wb-dataset-inspector-scroll .dataset-field-tree')
     check('Selecting a dataset opens an inline inspector rather than a modal', await page.locator('.wb-dataset-inspector').isVisible() && await page.getByRole('dialog').count() === 0 && await page.locator('.wb-dataset-directory').isVisible())
+    await checkPageSurface('Dataset directory beside the inspector', '.wb-dataset-directory')
+    await checkPageSurface('Dataset directory title row', '.wb-directory-commands')
     check('All eight saved fields are readable', await page.locator('.wb-dataset-inspector-scroll .dataset-field-label').count() === 8)
     await shot('datasets-inspection-desktop')
     await page.locator('.wb-dataset-field-toolbar input').fill('revenue')
@@ -297,14 +342,37 @@ try {
   })
 
   await test('Document reading and editing workspace', async () => {
-    await go(`/doc/${fixture.document.id}`)
+    await go('/doc')
+    await ready('.wb-document-library')
+    const librarySearch = page.getByRole('textbox', { name: 'Search documents…' })
+    check('Document library shows only the title and last edit columns', await page.locator('.wb-document-library .resource-directory-head > span').count() === 2)
+    await librarySearch.fill(fixture.document.slug)
+    const allPagesTab = page.getByRole('tab', { name: 'All pages' })
+    await allPagesTab.focus()
+    for (const view of ['My drafts', 'Outline', 'All pages']) {
+      await page.keyboard.press('ArrowRight')
+      const selected = page.getByRole('tab', { name: view, selected: true })
+      await selected.waitFor()
+      check(`Keyboard focus follows ${view}`, await selected.evaluate(element => document.activeElement === element))
+      check(`${view} keeps the directory search`, await page.locator('.resource-directory-tools input').inputValue() === fixture.document.slug)
+    }
+    const docLink = page.locator(`.wb-document-library a[href*="/doc/${fixture.document.id}"]`)
+    await docLink.waitFor()
+    check('A legacy reference finds the document without appearing in its row', await docLink.locator('.resource-directory-detail').count() === 0)
+    await docLink.click()
+    await ready('.wb-doc-reading-text h2')
+    await page.goBack()
+    await docLink.waitFor()
+    check('Browser Back restores the filtered directory', await librarySearch.inputValue() === fixture.document.slug && new URL(page.url()).searchParams.get('q') === fixture.document.slug)
+    await docLink.click()
     await ready('.wb-doc-reading-text h2')
     check('Read mode renders all eight saved Markdown sections', await page.locator('.wb-doc-reading-text h2').count() === 8)
     await geometry('docs 1440 light', '.doc-tree .wb-row')
     await shot('docs')
-    await page.locator('.wb-document-views').getByRole('button', { name: 'Source', exact: true }).click()
-    check('Read Source shows the saved Markdown', (await page.locator('.wb-document-read-source').innerText()).includes('## 8. Next steps'))
-    await page.locator('.wb-document-views').getByRole('button', { name: 'Read', exact: true }).click()
+    check('Reading keeps source, preview and publication out of the article', await page.locator('.wb-document-toolbar, .wb-doc-save').count() === 0)
+    await page.getByRole('button', { name: 'Document actions' }).click()
+    await page.getByRole('menuitem', { name: 'Copy source' }).click()
+    check('Read mode can copy the published Markdown', (await page.evaluate(() => navigator.clipboard.readText())).includes('## 8. Next steps'))
     await page.locator('.wb-doc-mode').click()
     await ready('.monaco-editor')
     await shot('docs-edit-before-desktop')
@@ -327,6 +395,10 @@ try {
     await page.locator('.wb-doc-quit').click()
     await ready('.wb-doc-mode')
     check('Exiting edit mode returns to the rendered document', await page.locator('.wb-doc-reading-text').isVisible())
+    await go('/doc?view=drafts')
+    await docLink.click()
+    await ready('.wb-doc-title')
+    check('My drafts reopens the working copy in the editor', await title.inputValue() === original)
     const published = page.waitForResponse(response => response.url().includes(`/api/workbench/documents/${fixture.document.id}`) && response.request().method() === 'PATCH')
     await page.locator('.wb-doc-save').click()
     assert.equal((await published).status(), 200)
@@ -395,7 +467,7 @@ try {
     await go('')
     await ready('.wb-composer')
     await page.getByRole('button', { name: 'More actions', exact: true }).waitFor()
-    check('Workbench home has one task heading and no generic starters', await page.getByRole('heading', { name: 'Start something', exact: true }).count() === 1 && await page.locator('.wb-starter').count() === 0)
+    check('Workbench home has one task heading and no generic starters', await page.getByRole('heading', { name: 'Give your agent a task', exact: true }).count() === 1 && await page.locator('.wb-starter').count() === 0)
     const writing = await page.locator('.wb-rich-input').boundingBox(), toolbar = await page.locator('.wb-composer-bar').boundingBox()
     const pickers = await page.locator('.wb-composer-pickers').boundingBox()
     check('Agent and model share the toolbar below the writing area', writing.y + writing.height <= toolbar.y &&
@@ -414,18 +486,19 @@ try {
     await input.press('End'); await input.press('Space'); await input.pressSequentially('review draft')
     check('Selecting a starter fills an editable draft without sending it', (await input.innerText()).includes('review draft') && prohibited.length === 0)
     check('Pictures remain inline content without a separate attachment button', await page.locator('.wb-composer-attach, .wb-composer-attachments, input[type=file]').count() === 0)
-    await geometry('chat 1440 light')
+    await geometry('chat 1440 light', undefined, 'page')
     await shot('chat')
   })
 
   await test('Dashboard overview, view/edit modes, configuration, and cards', async () => {
     await go('/dashboard')
-    await ready('.wb-dashboard-overview-row')
-    const listed = await get('/dashboards', { group: home, pageSize: '20' })
-    check('Dashboard overview uses the loaded API rows', await page.locator('.wb-dashboard-overview-row').count() === listed.items.length)
-    await geometry('dashboards index 1440 light', '.access-row')
+    const search = page.getByRole('textbox', { name: 'Search dashboards' })
+    await search.fill(fixture.dashboard.name)
+    await ready('.wb-dashboard-index .wb-leaf')
+    check('Dashboard directory shows panel counts and modification dates', await page.locator('.wb-dashboard-index .wb-leaf').filter({ hasText: fixture.dashboard.name }).locator('time').isVisible())
+    await geometry('dashboards index 1440 light', '.access-row', 'page')
     await shot('dashboards-index')
-    await page.locator('.wb-dashboard-overview-row').filter({ hasText: fixture.dashboard.name }).click()
+    await page.locator('.wb-dashboard-index .wb-leaf button').filter({ hasText: fixture.dashboard.name }).click()
     await ready('.wb-dashboard-flow')
     await ready('.wb-dashboard-card')
     check('Initial Dashboard View hides editing and deletion controls', await page.locator('.wb-dashboard-name').count() === 0 && await page.locator('.wb-dashboard-card-head [aria-label="Edit panel"]').count() === 0)
@@ -509,6 +582,21 @@ try {
     await page.setViewportSize({ width: 1440, height: 1000 })
     await go('/datasets'); await ready('.wb-dataset-directory input')
     await changeTheme(theme)
+    await test(`Open panes share the ${theme} page background`, async () => {
+      await go(`/doc/${fixture.document.id}`)
+      await ready('.wb-doc-reading')
+      const outline = page.locator('.wb-main-body > .wb-pane')
+      if (!(await outline.isVisible())) await page.locator('.wb-main-head .wb-pane-switch').first().click()
+      await checkPageSurface('Document outline alongside the article', '.wb-main-body > .wb-pane')
+      await checkPageSurface('Document outline title row', '.wb-directory-commands')
+
+      await go(`/datasets/sql?dataset=${encodeURIComponent(fixture.dataset.slug)}`)
+      for (const [name, selector] of [['Catalog', '.sql-workbench-catalog'], ['My queries', '.sql-workbench-history']]) {
+        await ready('.sql-workbench-head')
+        if (!(await page.locator(selector).isVisible())) await page.getByRole('button', { name, exact: true }).click()
+        await checkPageSurface(`Open SQL ${name}`, selector)
+      }
+    })
     for (const width of [1440, 1024, 390]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 })
       for (const [name, route, selector, rows] of [
@@ -522,7 +610,7 @@ try {
       ]) {
         await test(`${name} ${width} ${theme} layout`, async () => {
           await go(route); await ready(selector)
-          await geometry(`${name} ${width} ${theme}`, rows)
+          await geometry(`${name} ${width} ${theme}`, rows, name === 'datasets' || name === 'chat' ? 'page' : 'workspace')
           if (name === 'chat') {
             const viewport = await page.locator('.wb-aui-viewport').boundingBox(), entry = await page.locator('.wb-chat-home-composer').boundingBox()
             check(`${width} ${theme} new chat entry stays vertically centered`, entry.y > viewport.y + viewport.height * 0.25 && entry.y + entry.height / 2 < viewport.y + viewport.height * 0.75, { entry, viewport })
@@ -546,13 +634,19 @@ try {
     }
   }
 
-  await test('ResourceLanding uses compact lists of loaded resources', async () => {
+  await test('Resource routes open one searchable directory with real detail links', async () => {
     await page.setViewportSize({ width: 1440, height: 1000 })
-    for (const route of ['/doc', '/presets', '/agents', '/dashboard']) {
-      await go(route); await ready('.wb-resource-landing, .configuration-overview')
-      const box = await page.locator('.wb-resource-landing-head, .configuration-overview-head').boundingBox()
-      check(`${route} landing is not an oversized empty state`, box.height < 150 && await page.locator('.ag-empty-main').count() === 0, box)
-      await shot(`landing-${route.slice(1)}`)
+    for (const [route, entry] of [
+      ['/presets', '.resource-directory-row'], ['/agents', '.resource-directory-row'],
+      ['/doc', '.resource-directory-row'], ['/dashboard', '.wb-leaf .access-row-main'],
+    ]) {
+      await go(route)
+      await ready(`[data-directory-index] ${entry}`)
+      const directory = page.locator('[data-directory-index]')
+      check(`${route} opens one searchable directory`, await directory.getByRole('textbox').count() > 0 && await directory.locator('.wb-view').count() === 0)
+      await shot(`directory-${route.slice(1)}`)
+      await directory.locator(entry).first().click()
+      await ready('.wb-view')
     }
   })
 } catch (error) {

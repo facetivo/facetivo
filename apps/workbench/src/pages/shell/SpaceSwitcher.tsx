@@ -1,45 +1,36 @@
-import { useState } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { workbenchApi as api } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import { press } from '@console/lib/analytics'
-import { Button, Menu, Modal } from '@console/components/ui'
+import { Button, Field, Input, Menu, Modal } from '@console/components/ui'
 import type { MenuItem } from '@console/components/ui'
 import { ChevronDownIcon, GroupsIcon, PlusIcon, UserIcon } from '@console/components/icons'
-import { PERSONAL_SPACE, useSpace } from '../../state/space'
+import { PERSONAL_SPACE, spaceHref, useSpace } from '../../state/space'
 import { sectionFor, spaceSectionPath } from './Shell'
 
-/**
- * Which space you are in, and the way to another one. It sits above the sections because it is
- * above them: the sections are the same six everywhere, and what changes when you switch is whose
- * work you are looking at.
- *
- * Switching keeps the section — comparing this group's pages with your own is one click, not two —
- * except for the one section a personal space does not have.
- */
-export function SpaceSwitcher({ keep, collapsed }: { keep: string; collapsed: boolean }) {
+export function SpaceSwitcher({ keep }: { keep: string }) {
   const { t, errorText } = useI18n()
   const space = useSpace()
   const navigate = useNavigate()
   const client = useQueryClient()
+  const nameInput = useRef<HTMLInputElement>(null)
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState('')
 
-  // A setting about this place, stored by the server: the same answer on every device. A personal
-  // space has no group to name, so what it vouches for is this person's own pages — the same row
-  // that "always trust my own pages" writes from a page.
-
   const go = (key: string) => {
     if (space.is(key)) return
     const section = spaceSectionPath(sectionFor(keep), key === PERSONAL_SPACE)
-    navigate(`/s/${key}${section}`)
+    navigate(spaceHref(key, section))
   }
 
-  const create = () => {
+  const create = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (saving || !name.trim()) return
     press('space.create')
     setSaving(true)
     setFailure('')
@@ -50,26 +41,31 @@ export function SpaceSwitcher({ keep, collapsed }: { keep: string; collapsed: bo
         setName('')
         setDescription('')
         void client.invalidateQueries({ queryKey: ['groups'] })
-        navigate(`/s/${group.id}`)
+        navigate(spaceHref(group.id))
       })
       .catch((error) => setFailure(errorText(error)))
       .finally(() => setSaving(false))
   }
 
+  const groups = space.group && !space.groups.some((group) => group.id === space.group?.id)
+    ? [space.group, ...space.groups] : space.groups
   const items: MenuItem[] = [
     {
       label: t('spaces.personal'),
+      id: PERSONAL_SPACE,
       icon: <UserIcon size={15} />,
       checked: space.personal,
       onSelect: () => go(PERSONAL_SPACE),
     },
-    ...space.groups.map((group) => ({
+    ...groups.map((group) => ({
       label: group.name,
+      id: group.id,
+      title: group.name,
       icon: <GroupsIcon size={15} />,
       checked: group.id === space.key,
       onSelect: () => go(group.id),
     })),
-    ...(space.hasMoreGroups ? [{ label: t('common.loadMore'), onSelect: space.loadMoreGroups }] : []),
+    ...(space.hasMoreGroups ? [{ label: t('common.loadMore'), disabled: space.groupsLoading, onSelect: space.loadMoreGroups }] : []),
     ...(space.groupsError ? [{ label: t('common.retry'), onSelect: space.retryGroups }] : []),
     {
       label: t('spaces.new'),
@@ -82,15 +78,11 @@ export function SpaceSwitcher({ keep, collapsed }: { keep: string; collapsed: bo
 
   const trigger = (
     <span className="wb-space-trigger" title={label}>
-      <span className={`wb-space-glyph${space.personal ? ' wb-space-glyph-self' : ''}`}>
+      <span className="wb-space-glyph">
         {space.personal ? <UserIcon size={15} /> : <GroupsIcon size={15} />}
       </span>
-      {collapsed ? null : (
-        <>
-          <span className="wb-space-name">{label}</span>
-          <ChevronDownIcon size={13} />
-        </>
-      )}
+      <span className="wb-space-name">{label}</span>
+      <ChevronDownIcon size={13} />
     </span>
   )
 
@@ -98,63 +90,40 @@ export function SpaceSwitcher({ keep, collapsed }: { keep: string; collapsed: bo
     <>
       <Menu
         label={label}
-        panelWidth={244}
-        // Beside a column of names the list belongs under the name it is switching; beside a column
-        // of icons there is nothing to open under, so it opens to the right of the rail.
-        side={collapsed ? 'right' : 'below'}
+        align="start"
+        panelClassName="wb-space-menu"
+        panelWidth={288}
         trigger={trigger}
-        header={
-          <>
-            <p className="menu-panel-header-name">{label}</p>
-            <p className="menu-panel-header-meta">
-              {space.personal
-                ? t('spaces.personalHint')
-                : t(
-                    space.group?.memberCount === 1
-                      ? 'groups.memberCountOne'
-                      : 'groups.memberCountOther',
-                    { count: space.group?.memberCount ?? 0 },
-                  )}
-            </p>
-          </>
-        }
         items={items}
       />
       <Modal
         open={creating}
         busy={saving}
+        initialFocusRef={nameInput}
         onClose={() => { if (!saving) setCreating(false) }}
         title={t('spaces.newTitle')}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setCreating(false)}>
+            <Button variant="secondary" disabled={saving} onClick={() => setCreating(false)}>
               {t('common.cancel')}
             </Button>
-            <Button variant="primary" loading={saving} disabled={!name.trim()} onClick={create}>
+            <Button type="submit" form="create-space" variant="primary" loading={saving} disabled={!name.trim()}>
               {t('spaces.newTitle')}
             </Button>
           </>
         }
       >
-        <label className="wb-field">
-          <span className="wb-field-label">{t('groups.name')}</span>
-          <input
-            className="wb-search-input"
-            value={name}
-            placeholder={t('spaces.namePlaceholder')}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </label>
-        <label className="wb-field">
-          <span className="wb-field-label">{t('common.description')}</span>
-          <input
-            className="wb-search-input"
-            value={description}
-            placeholder={t('groups.descriptionPlaceholder')}
-            onChange={(event) => setDescription(event.target.value)}
-          />
-        </label>
-        {failure ? <p className="wb-field-error">{failure}</p> : null}
+        <form className="wb-space-create" id="create-space" onSubmit={create}>
+          <Field label={t('groups.name')} htmlFor="create-space-name">
+            <Input ref={nameInput} id="create-space-name" value={name} placeholder={t('spaces.namePlaceholder')}
+              disabled={saving} onChange={(event) => setName(event.target.value)} />
+          </Field>
+          <Field label={t('common.description')} htmlFor="create-space-description">
+            <Input id="create-space-description" value={description} placeholder={t('groups.descriptionPlaceholder')}
+              disabled={saving} onChange={(event) => setDescription(event.target.value)} />
+          </Field>
+          {failure ? <p className="field-error" role="alert">{failure}</p> : null}
+        </form>
       </Modal>
     </>
   )

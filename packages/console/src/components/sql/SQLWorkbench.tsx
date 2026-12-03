@@ -32,7 +32,7 @@ export interface SQLWorkbenchAPI {
 
 export function SQLWorkbench({
   title, scopeKey, runID, openRun, api, dialect, initialSQL = '', canRun = true, script = false, catalog,
-  target, domainId, completions, actions, onLoadRun, showTitle = true,
+  target, backLink, compact: containerCompact, domainId, completions, actions, onLoadRun, showTitle = true,
 }: {
   title: string
   showTitle?: boolean
@@ -45,6 +45,8 @@ export function SQLWorkbench({
   canRun?: boolean
   script?: boolean
   target: ReactNode
+  backLink?: ReactNode
+  compact?: boolean
   domainId?: string
   catalog: (insert: (text: string) => void) => ReactNode
   completions: SQLCompletion[]
@@ -56,7 +58,11 @@ export function SQLWorkbench({
   const [sql, setSQL] = useState(initialSQL)
   const [rows, setRows] = useState(500)
   const [editorSize, setEditorSize] = useState(dialect === 'dataset' ? 30 : 42)
-  const compact = useSyncExternalStore(subscribeToPanelWidth, compactPanels)
+  const drag = useRef<{ pointer: number; y: number; size: number } | null>(null)
+  const editorId = useId()
+  const resizeEditor = (size: number) => setEditorSize(Math.round(Math.max(20, Math.min(64, size))))
+  const viewportCompact = useSyncExternalStore(subscribeToPanelWidth, compactPanels)
+  const compact = containerCompact ?? viewportCompact
   const [desktopPanels, setDesktopPanels] = useState({ catalog: true, history: false })
   const [compactPanel, setCompactPanel] = useState<Panel | null>(null)
   const catalogOpen = compact ? compactPanel === 'catalog' : desktopPanels.catalog
@@ -216,9 +222,9 @@ export function SQLWorkbench({
     </aside>
   )
 
-  return <section className="sql-workbench" aria-label={title}>
+  return <section className="sql-workbench" data-compact={compact || undefined} aria-label={title}>
     <header className="sql-workbench-head" data-has-title={showTitle || undefined}>
-      {showTitle ? <h1>{title}</h1> : null}
+      {showTitle && backLink ? <div className="sql-workbench-heading">{backLink}<h1>{title}</h1></div> : showTitle ? <h1>{title}</h1> : null}
       <div className="sql-workbench-target">{target}</div>
       <div className="sql-workbench-actions" role="group" aria-label={t('sql.panels')}>
         <IconButton ref={catalogTrigger} type="button" label={t('sql.catalog')} aria-pressed={catalogOpen}
@@ -246,19 +252,37 @@ export function SQLWorkbench({
           {actions && canRun ? actions(selectedSQL, !sql.trim()) : null}
         </div>
         {issue ? <p className="sql-workbench-error" role="alert">{issue}</p> : null}
-        <div className="sql-workbench-editor" style={{ '--editor-height': `${editorSize}vh` } as CSSProperties}>
+        <div id={editorId} className="sql-workbench-editor" style={{ '--editor-height': `${editorSize}vh` } as CSSProperties}>
           <Suspense fallback={<textarea ref={fallback} aria-label={t('sql.editor')} value={sql}
             onChange={(event) => setSQL(event.target.value)} onKeyDown={(event) => {
               if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); execute(false) }
             }} />}>
             <Editor label={t('sql.editor')} value={sql} onChange={setSQL} onRun={() => execute(false)} onReady={(value) => { editor.current = value }}
-              dark={document.documentElement.dataset.theme === 'dark'} completions={completions} />
+              workbenchTheme={dialect === 'dataset'} dark={document.documentElement.dataset.theme === 'dark'} completions={completions} />
           </Suspense>
         </div>
-        <div className="sql-workbench-divider">
+        {dialect === 'dataset' ? <div className="sql-workbench-resize" role="separator" tabIndex={0} aria-orientation="horizontal"
+          aria-controls={editorId} aria-label={t('sql.editorHeight')} aria-valuemin={20} aria-valuemax={64} aria-valuenow={editorSize}
+          onPointerDown={event => {
+            if (event.button !== 0 || !event.isPrimary) return
+            drag.current = { pointer: event.pointerId, y: event.clientY, size: editorSize }
+            event.currentTarget.setPointerCapture(event.pointerId)
+          }}
+          onPointerMove={event => {
+            const origin = drag.current
+            if (origin?.pointer === event.pointerId) resizeEditor(origin.size + (event.clientY - origin.y) * 100 / window.innerHeight)
+          }}
+          onLostPointerCapture={() => { drag.current = null }}
+          onKeyDown={event => {
+            const next = { ArrowDown: editorSize + 2, ArrowUp: editorSize - 2, Home: 20, End: 64 }[event.key]
+            if (next === undefined) return
+            event.preventDefault()
+            resizeEditor(next)
+          }}
+        /> : <div className="sql-workbench-divider">
           <input type="range" min="20" max="64" value={editorSize} aria-label={t('sql.editorHeight')}
             onChange={(event) => setEditorSize(Number(event.target.value))} />
-        </div>
+        </div>}
         <section className="sql-workbench-output" aria-label={t('sql.results')}>
           <div ref={resultsHead} className="sql-workbench-results-head" tabIndex={-1}>
             <h2>{t('sql.results')}</h2>

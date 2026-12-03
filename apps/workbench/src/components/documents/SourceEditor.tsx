@@ -76,7 +76,7 @@ export default function SourceEditor({
       stopTheme()
       editor.current = null
     }
-    // Created once per mount. A document is keyed by its slug, so a new page is a new editor.
+    // Created once per mount. A document is keyed by its ID, so a new page is a new editor.
   }, [])
 
   // A change from outside — a discard, a reload after a conflict, or a run editing the page —

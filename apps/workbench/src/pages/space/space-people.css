@@ -1,0 +1,154 @@
+.wb-people-page > .wb-view {
+  overflow: auto;
+}
+
+.wb-roster {
+  width: 100%;
+  max-width: 72rem;
+  padding: var(--wb-content-gap) var(--wb-page-inset) 2rem;
+}
+
+.wb-roster-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem 1rem;
+  margin-block-end: 0.75rem;
+}
+
+.wb-roster .wb-pane-search,
+.wb-roster-add .wb-pane-search {
+  width: min(22rem, 100%);
+  min-width: 0;
+  margin: 0;
+}
+
+.wb-roster-toolbar .wb-pane-search { flex: 0 1 22rem; }
+.wb-roster-toolbar .wb-pane-search input { min-width: 0; }
+.wb-roster-add .wb-pane-search { width: 100%; }
+
+.wb-roster-summary {
+  display: flex;
+  flex: none;
+  gap: 0.5rem;
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-xs);
+}
+
+.wb-roster-summary span + span {
+  padding-inline-start: 0.5rem;
+  border-inline-start: 1px solid rgb(var(--border-light));
+}
+
+.wb-member-list {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.wb-member-list :is(th, td) {
+  box-sizing: border-box;
+  padding: 0.3125rem 0.5rem;
+  border-block-end: 1px solid rgb(var(--border-light));
+  text-align: start;
+}
+
+.wb-member-list :is(th, td):first-child { padding-inline-start: 0; }
+
+.wb-member-list th {
+  border-block-start: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-primary-alt));
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+.wb-member-list th:first-child { padding-inline-start: 0.5rem; }
+.wb-member-list td { height: 2.75rem; }
+
+.wb-member-list .wb-member-role { width: 8rem; }
+.wb-member-list .wb-member-action { width: 2.75rem; padding-inline-end: 0; }
+
+.wb-member-list .wb-member-action .icon-btn {
+  width: var(--wb-control-height);
+  height: var(--wb-control-height);
+}
+
+.wb-member-list .select-wrap { width: 100%; }
+
+.wb-member-list .select {
+  width: 100%;
+  min-height: var(--wb-control-height);
+  height: var(--wb-control-height);
+  padding-inline-start: 0.4375rem;
+  font-size: var(--font-size-xs);
+}
+
+.wb-member-role-note {
+  display: block;
+  padding-inline-start: 0.5rem;
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-xs);
+}
+
+.wb-member-identity {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.4375rem;
+  min-width: 0;
+}
+
+.wb-member-identity .avatar { flex: none; }
+
+.wb-member-name,
+.wb-member-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-member-name { font-weight: 550; }
+
+.wb-member-meta {
+  max-width: 48%;
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-xs);
+}
+
+.wb-roster-notice {
+  padding-block: 0.875rem;
+  color: rgb(var(--text-secondary));
+  font-size: var(--font-size-sm);
+}
+
+.wb-roster-candidates {
+  margin: 0.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wb-roster-candidates li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  border-block-end: 1px solid rgb(var(--border-light));
+}
+
+@container (max-width: 480px) {
+  .wb-member-list .wb-member-role { width: 6.75rem; }
+  .wb-member-list .wb-member-action { width: 2.25rem; }
+  .wb-member-meta { max-width: 42%; }
+}
+
+@container (max-width: 359px) {
+  .wb-roster-toolbar { gap: 0.5rem; }
+
+  .wb-member-list .wb-member-meta {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}

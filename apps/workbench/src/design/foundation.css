@@ -1,0 +1,228 @@
+:root {
+  --wb-content-gap: 1rem;
+  --wb-section-gap: 1.5rem;
+  --wb-control-height: 2rem;
+  --wb-list-row-height: 2.25rem;
+  --wb-editor-max: 58rem;
+  --wb-page-head-height: 3rem;
+  --wb-page-inset: clamp(1rem, 2.3vw, 2rem);
+
+  --white: 255 255 255;
+  --black: 0 0 0;
+  --gray-20: 248 249 252;
+  --gray-50: 244 246 249;
+  --gray-100: 235 239 245;
+  --gray-200: 222 227 235;
+  --gray-300: 203 211 224;
+  --gray-400: 144 154 170;
+  --gray-500: 84 94 110;
+  --gray-600: 68 79 96;
+  --gray-650: 49 61 81;
+  --gray-700: 48 54 68;
+  --gray-800: 27 38 55;
+  --gray-850: 30 37 49;
+  --gray-875: 24 30 40;
+  --gray-900: 19 24 33;
+  --green-500: 16 185 129;
+  --green-700: 4 120 87;
+  --green-800: 6 95 70;
+  --red-300: 252 165 165;
+  --red-400: 248 113 113;
+  --red-600: 220 38 38;
+  --red-700: 185 28 28;
+  --amber-500: 245 158 11;
+  --amber-700: 180 83 9;
+  --blue-400: 96 165 250;
+  --blue-600: 37 99 235;
+  --accent: 43 83 179;
+  --accent-hover: 33 65 149;
+  --accent-text: var(--white);
+  --accent-soft: 228 236 255;
+
+  --font-size-xs: 0.75rem;
+  --font-size-sm: 0.875rem;
+  --font-size-base: 1rem;
+  --markdown-font-size: 0.875rem;
+  --conversation-font-size: 0.9375rem;
+  --conversation-detail-size: 0.875rem;
+  --conversation-meta-size: 0.8125rem;
+  --conversation-line-height: 1.7;
+  --ui-scale: 1;
+
+  --theme-control-radius: 0.4375rem;
+  --theme-surface-radius: 0.625rem;
+  --theme-large-surface-radius: 0.875rem;
+  --theme-space-normal: 0.75rem;
+  --theme-space-compact: 0.375rem;
+  --wb-gutter: 1rem;
+  --wb-gutter-wide: 1.5rem;
+  --theme-motion-normal: 200ms;
+  --theme-motion-fast: 150ms;
+  --theme-button-height: 2.5rem;
+  --theme-field-height: 2.5rem;
+
+  --header-height: 3.25rem;
+  --rail-width: 13rem;
+  --rail-width-collapsed: 3.5rem;
+  --pane-width: 20rem;
+  --thread-max-width: 48rem;
+  --artifacts-width: 320px;
+
+  --text-primary: var(--gray-800);
+  --text-secondary: var(--gray-600);
+  --stream-tint: var(--text-secondary);
+  --chart-stroke: var(--blue-600);
+  --chart-series-1: var(--blue-600);
+  --chart-series-2: var(--green-700);
+  --chart-series-3: var(--amber-700);
+  --chart-series-4: var(--red-600);
+  --code-keyword: var(--blue-600);
+  --code-string: var(--green-700);
+  --code-number: var(--amber-700);
+  --code-comment: var(--gray-400);
+  --code-title: var(--gray-800);
+  --text-secondary-alt: var(--gray-500);
+  --text-tertiary: var(--gray-500);
+  --text-muted: 105 110 121;
+  --text-disabled: var(--gray-400);
+  --text-warning: var(--amber-700);
+  --text-destructive: var(--red-600);
+  --link: var(--accent);
+  --border-light: var(--gray-200);
+  --border-medium: var(--gray-300);
+  --border-heavy: var(--gray-400);
+  --focus-control: var(--link);
+  --surface-active: var(--gray-100);
+  --surface-active-alt: var(--gray-200);
+  --surface-hover: var(--gray-200);
+  --surface-primary: var(--white);
+  --surface-primary-alt: var(--gray-50);
+  --surface-secondary: var(--gray-50);
+  --surface-secondary-alt: var(--gray-200);
+  --surface-tertiary: var(--gray-100);
+  --surface-dialog: var(--white);
+  --surface-popover: var(--surface-primary);
+  --surface-canvas: var(--gray-20);
+  --surface-chat: var(--surface-primary);
+  --surface-composer: var(--surface-primary);
+  --surface-user-message: var(--surface-tertiary);
+  --surface-nav-hover: var(--surface-active);
+  --surface-nav-selected: var(--accent-soft);
+  --surface-sidebar: var(--surface-primary-alt);
+  --surface-submit: var(--accent);
+  --surface-submit-hover: var(--accent-hover);
+  --status-positive: var(--green-700);
+  --status-error: var(--red-700);
+  --status-error-subtle: 254 242 242;
+  --status-error-border: var(--red-300);
+  --button-primary: var(--accent);
+  --button-primary-hover: var(--accent-hover);
+  --text-inverted: var(--white);
+}
+
+/* Keep shared controls and portaled dialogs in the same Workbench palette. */
+:root,
+[data-theme='dark'] {
+  --cui-color-background-default: rgb(var(--surface-primary));
+  --cui-color-background-panel: rgb(var(--surface-primary));
+  --cui-color-background-muted: rgb(var(--surface-secondary));
+  --cui-color-background-hover: rgb(var(--surface-active));
+  --cui-color-background-active: rgb(var(--surface-nav-selected));
+  --cui-color-background-secondary: rgb(var(--surface-primary-alt));
+  --cui-color-stroke-default: rgb(var(--border-light));
+  --cui-color-stroke-muted: rgb(var(--border-light));
+  --cui-color-stroke-intense: rgb(var(--border-medium));
+  --cui-color-text-default: rgb(var(--text-primary));
+  --cui-color-text-muted: rgb(var(--text-secondary));
+  --cui-color-text-disabled: rgb(var(--text-disabled));
+  --cui-color-title-default: rgb(var(--text-primary));
+  --cui-color-title-muted: rgb(var(--text-secondary));
+  --cui-color-text-primary: rgb(var(--link));
+  --cui-color-text-link: rgb(var(--link));
+  --cui-radii-sm: var(--theme-control-radius);
+  --settings-accent-solid-bg: rgb(var(--button-primary));
+  --settings-accent-solid-fg: rgb(var(--accent-text));
+  --settings-neutral-fg: rgb(var(--text-secondary));
+  --settings-neutral-bg: rgb(var(--surface-secondary));
+  --settings-muted-fg: rgb(var(--text-tertiary));
+  --cui-color-accent: rgb(var(--accent));
+  --cui-color-outline: rgb(var(--link));
+  --cui-color-text-on-accent: rgb(var(--accent-text));
+}
+
+[data-theme='dark'] {
+  --accent: 155 185 255;
+  --accent-hover: 190 209 255;
+  --accent-text: 20 36 66;
+  --accent-soft: 42 58 89;
+  --text-primary: var(--gray-100);
+  --text-secondary: 170 181 198;
+  --stream-tint: var(--text-secondary);
+  --chart-stroke: var(--blue-400);
+  --chart-series-1: var(--blue-400);
+  --chart-series-2: var(--green-500);
+  --chart-series-3: var(--amber-500);
+  --chart-series-4: var(--red-400);
+  --code-keyword: var(--blue-400);
+  --code-string: 134 239 172;
+  --code-number: var(--amber-500);
+  --code-comment: var(--gray-500);
+  --code-title: var(--gray-100);
+  --text-secondary-alt: var(--gray-400);
+  --text-tertiary: var(--gray-400);
+  --text-muted: 179 182 189;
+  --text-warning: var(--amber-500);
+  --text-destructive: var(--red-400);
+  --link: var(--accent);
+  --border-light: 53 61 75;
+  --border-medium: 74 86 105;
+  --border-heavy: var(--gray-400);
+  --focus-control: var(--link);
+  --surface-active: var(--gray-700);
+  --surface-active-alt: var(--gray-700);
+  --surface-hover: var(--gray-650);
+  --surface-primary: var(--gray-850);
+  --surface-primary-alt: var(--gray-875);
+  --surface-secondary: var(--gray-875);
+  --surface-secondary-alt: var(--gray-700);
+  --surface-tertiary: var(--gray-700);
+  --surface-dialog: var(--surface-primary);
+  --surface-popover: var(--surface-primary);
+  --surface-canvas: var(--gray-900);
+  --surface-chat: var(--surface-primary);
+  --surface-composer: var(--surface-primary);
+  --surface-user-message: var(--surface-tertiary);
+  --surface-nav-hover: var(--surface-active);
+  --surface-nav-selected: var(--accent-soft);
+  --surface-sidebar: var(--surface-primary-alt);
+  --surface-submit: var(--accent);
+  --surface-submit-hover: var(--accent-hover);
+  --status-positive: var(--green-500);
+  --status-error: var(--red-400);
+  --status-error-subtle: 69 10 10;
+  --status-error-border: var(--red-300);
+  --button-primary: var(--accent);
+  --button-primary-hover: var(--accent-hover);
+  --text-inverted: var(--white);
+}
+
+html {
+  font-size: calc(100% * var(--ui-scale));
+}
+
+body {
+  margin: 0;
+  background: rgb(var(--surface-canvas));
+  color: rgb(var(--text-primary));
+  font-family: var(--font-sans);
+  font-size: var(--font-size-base);
+}
+
+
+::selection { background: rgb(var(--link) / 0.2); }
+:root .btn-primary { color: rgb(var(--accent-text)); }
+:root .btn-primary:hover:not(:disabled) {
+  color: rgb(var(--accent-text));
+  background: rgb(var(--button-primary-hover));
+  border-color: rgb(var(--button-primary-hover));
+}

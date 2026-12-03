@@ -225,14 +225,16 @@ func (r *Repo) DeleteGroup(ctx context.Context, id string, expectedVersion int64
 	return tx.Commit()
 }
 
-// CountGroupMembers is how many people are in one, and the page below is cut from the same rule: a
-// total that counted a different set would be a last page that is short for no reason.
-func (r *Repo) CountGroupMembers(ctx context.Context, groupID string) (int, error) {
+// The roster count and page use the same search criteria.
+const memberSearch = `
+	FROM users
+	JOIN group_members m ON m.user_id = users.id AND m.group_id = $1
+	WHERE users.deleted_at IS NULL
+	  AND ($2 = '' OR strpos(lower(users.name), lower($2)) > 0 OR strpos(lower(users.username), lower($2)) > 0)`
+
+func (r *Repo) CountGroupMembers(ctx context.Context, groupID, query string) (int, error) {
 	var total int
-	if err := r.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM users
-		JOIN group_members m ON m.user_id = users.id AND m.group_id = $1
-		WHERE users.deleted_at IS NULL`, groupID).Scan(&total); err != nil {
+	if err := r.db.QueryRowContext(ctx, "SELECT COUNT(*) "+memberSearch, groupID, query).Scan(&total); err != nil {
 		return 0, fmt.Errorf("count group members: %w", err)
 	}
 	return total, nil
@@ -261,19 +263,12 @@ func (r *Repo) ListGroupMemberIDs(ctx context.Context, groupID string) ([]string
 	return ids, rows.Err()
 }
 
-// GroupMemberIDsPage is one page of the names above, in the same order: a roster is read by name,
-// so the page is cut after the sort rather than before it.
-// GroupMembersPage is who is in the space, with what they may do in it. The role travels on the row
-// rather than being derived from the creator column: a space can have two people who run it.
-func (r *Repo) GroupMembersPage(ctx context.Context, groupID string, page,
+// GroupMembersPage returns the role attached to each matching account, ordered by display name.
+func (r *Repo) GroupMembersPage(ctx context.Context, groupID, query string, page,
 	pageSize int) ([]MemberRole, error) {
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT users.id, m.role
-		FROM users
-		JOIN group_members m ON m.user_id = users.id AND m.group_id = $1
-		WHERE users.deleted_at IS NULL
+	rows, err := r.db.QueryContext(ctx, "SELECT users.id, m.role "+memberSearch+`
 		ORDER BY lower(users.name) ASC, users.id ASC
-		LIMIT $2 OFFSET $3`, groupID, pageSize, (page-1)*pageSize)
+		LIMIT $3 OFFSET $4`, groupID, query, pageSize, (page-1)*pageSize)
 	if err != nil {
 		return nil, fmt.Errorf("list group members: %w", err)
 	}

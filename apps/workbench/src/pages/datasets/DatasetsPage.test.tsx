@@ -1,7 +1,12 @@
+/// <reference types="node" />
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
+import postcss from 'postcss'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Dataset, DatasetColumn } from '@console/types'
 import { workbenchApi as api } from '@console/lib/api'
 import { I18nProvider } from '@console/i18n'
@@ -10,8 +15,8 @@ import { DatasetSQLPage } from './DatasetSQLPage'
 
 vi.mock('../../state/space', () => ({ useSpace: () => ({ homeKey: 'team', href: (path: string) => `/s/team${path}` }) }))
 vi.mock('@console/components/sql/SQLWorkbench', () => ({
-  SQLWorkbench: ({ target, openRun, catalog }: { target: React.ReactNode; openRun: (id: string) => void; catalog: (insert: (text: string) => void) => React.ReactNode }) =>
-    <><h1>SQL workspace</h1>{target}<button type="button" onClick={() => openRun('run-1')}>Open a run</button>
+  SQLWorkbench: ({ target, backLink, openRun, catalog }: { backLink?: React.ReactNode; target: React.ReactNode; openRun: (id: string) => void; catalog: (insert: (text: string) => void) => React.ReactNode }) =>
+    <>{backLink}<h1>SQL workspace</h1>{target}<button type="button" onClick={() => openRun('run-1')}>Open a run</button>
       <aside aria-label="SQL catalog">{catalog(() => {})}</aside></>,
 }))
 const column = (name: string): DatasetColumn => ({ name, labels: { en: name }, description: { en: `${name} description` }, dataType: 'number', nativeType: 'numeric', expression: '', dimension: true, filterable: true, aggregatable: true, temporal: false, format: {}, position: 0 })
@@ -68,6 +73,45 @@ function mockMixedCatalog() {
   vi.mocked(api.dataset).mockImplementation(async (id) => ({ dataset: [...commerce, ...standalone].find((item) => item.id === id)! }))
 }
 
+it('keeps catalog headers and rows on the same tracks as the dataset pane narrows', async () => {
+  mount()
+  const row = await screen.findByRole('button', { name: /^Orders/ })
+  const list = row.closest('.wb-dataset-directory-scroll')!
+  const header = list.querySelector('.wb-dataset-columns')!
+  const search = screen.getByRole('textbox', { name: 'Search datasets' })
+  const css = postcss.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'datasets-content.css'), 'utf8'))
+  const stylesheet = document.createElement('style')
+  document.head.append(stylesheet)
+  try {
+    // jsdom has no layout engine. Apply each actual breakpoint's rules to the mounted directory.
+    stylesheet.textContent = css.nodes.filter(node => node.type === 'rule').join('\n')
+    const container = css.nodes.find(node => node.type === 'rule' && node.nodes.some(decl =>
+      decl.type === 'decl' && decl.prop === 'container' && decl.value === 'dataset-list / inline-size'))
+    expect(container?.type === 'rule' && list.matches(container.selector)).toBe(true)
+    const mobile = css.nodes.find(node => node.type === 'atrule' && node.name === 'media' && node.params === '(max-width: 767px)')
+    expect(mobile?.type).toBe('atrule')
+    if (mobile?.type === 'atrule') stylesheet.textContent += mobile.nodes?.join('\n')
+    expect(getComputedStyle(search.parentElement!).flexGrow).toBe('1')
+
+    for (const [width, count, tracks] of [
+      [560, 5, '16px minmax(0px, 1fr) 48px 48px 12px'],
+      [300, 3, '16px minmax(0px, 1fr) 12px'],
+    ] as const) {
+      const query = css.nodes.find(node => node.type === 'atrule' && node.name === 'container' && node.params === `dataset-list (max-width: ${width}px)`)
+      expect(query?.type).toBe('atrule')
+      if (query?.type === 'atrule') stylesheet.textContent += query.nodes?.join('\n')
+      for (const element of [header, row]) {
+        expect(getComputedStyle(element).gridTemplateColumns).toBe(tracks)
+        const visible = [...element.children].filter(child => getComputedStyle(child).display !== 'none')
+        expect(visible).toHaveLength(count)
+        expect(visible[1].textContent).toContain(element === row ? 'Orders' : 'Name')
+      }
+    }
+  } finally {
+    stylesheet.remove()
+  }
+})
+
 it('shows only unassigned datasets in Standalone and closes an out-of-scope inspector', async () => {
   mockMixedCatalog()
   mount()
@@ -80,8 +124,8 @@ it('shows only unassigned datasets in Standalone and closes an out-of-scope insp
   expect(within(directory).getAllByRole('button', { name: /^Commerce table/ })).toHaveLength(10)
 
   fireEvent.click(within(directory).getByRole('button', { name: /^Commerce table 0/ }))
-  const inspector = await screen.findByRole('region', { name: 'Dataset' })
-  expect(await within(inspector).findByRole('heading', { name: 'Commerce table 0' })).toBeVisible()
+  expect(await screen.findByRole('region', { name: 'Dataset' })).toBeVisible()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Commerce table 0' })).toBeVisible()
 
   fireEvent.click(within(filters).getByRole('button', { name: /^Standalone datasets\s*5$/ }))
   await waitFor(() => expect(api.listDatasetCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ domainId: '' })))
@@ -123,7 +167,7 @@ it('opens an inline inspector instead of a blocking modal and keeps the director
   expect(await within(inspector).findByRole('tab', { name: 'Columns 2' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('region', { name: 'Dataset directory' })).toBeVisible()
   fireEvent.click(within(inspector).getByRole('button', { name: 'Next dataset' }))
-  await waitFor(() => expect(within(inspector).getByRole('heading', { name: 'Customers' })).toBeVisible())
+  await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Customers' })).toBeVisible())
   fireEvent.click(within(inspector).getByRole('button', { name: 'Close' }))
   await waitFor(() => expect(screen.queryByRole('region', { name: 'Dataset' })).toBeNull())
   expect(screen.getByRole('button', { name: /^Customers/ })).toHaveFocus()
@@ -222,10 +266,10 @@ it('returns from a SQL run to the same dataset and directory filters', async () 
 it('server-side directory search does not unmount the selected dataset inspector', async () => {
   mount('/s/team/datasets/orders')
   const inspector = await screen.findByRole('region', { name: 'Dataset' })
-  await within(inspector).findByRole('heading', { name: 'Orders' })
+  await screen.findByRole('heading', { level: 1, name: 'Orders' })
   fireEvent.change(screen.getByRole('textbox', { name: 'Search datasets' }), { target: { value: 'missing' } })
   await waitFor(() => expect(api.listDatasetCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ home: 'team', q: 'missing' })))
-  expect(within(inspector).getByRole('heading', { name: 'Orders' })).toBeVisible()
+  expect(screen.getByRole('heading', { level: 1, name: 'Orders' })).toBeVisible()
   expect(within(inspector).getByRole('button', { name: 'Next dataset' })).toBeDisabled()
 })
 
@@ -255,9 +299,11 @@ it('returns to the directory on narrow screens without unmounting field state', 
   fireEvent.click(screen.getByRole('button', { name: 'Back to Datasets' }))
   expect(router.state.location.pathname).toBe('/s/team/datasets/orders')
   expect(inspector).toHaveAttribute('hidden')
+  expect(screen.getByRole('heading', { level: 1, name: 'Datasets' }).closest('.wb-main-head')).toHaveAttribute('data-variant', 'page')
   expect(screen.getByRole('region', { name: 'Dataset directory' })).not.toHaveAttribute('hidden')
   fireEvent.click(screen.getByRole('button', { name: 'Back to content' }))
   expect(inspector).not.toHaveAttribute('hidden')
+  expect(screen.getByRole('heading', { level: 1, name: 'Orders' }).closest('.wb-main-head')).toHaveAttribute('data-variant', 'workspace')
   expect(search).toHaveValue('Amount')
   expect(api.dataset).toHaveBeenCalledTimes(1)
 })

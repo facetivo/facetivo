@@ -1,19 +1,18 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
-import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Link, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
 import {
-  DashboardIcon, ChevronLeftIcon, ChevronRightIcon, KeyIcon, NotePenIcon,
-  SchemaIcon, PlusIcon, RobotIcon, SettingsIcon, WorkbenchIcon, UsersIcon, MenuIcon, CloseIcon,
+  DashboardIcon, KeyIcon, NotePenIcon, PanelLeftIcon,
+  SchemaIcon, RobotIcon, SettingsIcon, WorkbenchIcon, UsersIcon, MenuIcon, CloseIcon,
 } from '@console/components/icons'
 import { installPageTracking, pageChanged } from '@console/lib/analytics'
 import { rememberedSpace, spaceHref, useSpace } from '../../state/space'
 import type { MessageKey } from '@console/i18n/locales/en'
 import { AccountMenu } from './AccountMenu'
 import { SpaceSwitcher } from './SpaceSwitcher'
-import brandMark from '../../brand-mark.svg'
-import './shell.css'
+import { WorkbenchBrand } from '../../components/WorkbenchBrand'
 
 interface ShellValue {
   sidebarCollapsed: boolean
@@ -33,26 +32,42 @@ interface ShellValue {
 }
 
 const ShellContext = createContext<ShellValue | null>(null)
-type Section = 'chat' | 'docs' | 'dashboards' | 'presets' | 'datasets' | 'agents' | 'settings' | 'members' | 'connectors'
+type Section = 'chat' | 'history' | 'docs' | 'dashboards' | 'presets' | 'datasets' | 'agents' | 'settings' | 'members' | 'connectors'
 
-const sections: Array<{ path: string; section: Section; label: MessageKey; icon: ReactNode }> = [
-  { path: '', section: 'chat', label: 'nav.workbench', icon: <WorkbenchIcon size={18} /> },
-  { path: '/doc', section: 'docs', label: 'docs.title', icon: <NotePenIcon size={18} /> },
-  { path: '/dashboard', section: 'dashboards', label: 'dashboards.title', icon: <DashboardIcon size={18} /> },
-  { path: '/datasets', section: 'datasets', label: 'nav.datasets', icon: <SchemaIcon size={18} /> },
-  { path: '/agents', section: 'agents', label: 'agents.title', icon: <RobotIcon size={18} /> },
-  { path: '/presets', section: 'presets', label: 'presets.title', icon: <KeyIcon size={18} /> },
-  { path: '/settings', section: 'settings', label: 'spaces.settings', icon: <SettingsIcon size={18} /> },
+interface NavItem {
+  path: string
+  section: Section
+  label: MessageKey
+  icon: ReactNode
+}
+
+const navGroups: { label?: MessageKey; items: NavItem[] }[] = [
+  { items: [
+    { path: '', section: 'chat', label: 'nav.conversations', icon: <WorkbenchIcon size={17} /> },
+  ] },
+  { label: 'nav.resources', items: [
+    { path: '/doc', section: 'docs', label: 'docs.title', icon: <NotePenIcon size={17} /> },
+    { path: '/datasets', section: 'datasets', label: 'nav.datasets', icon: <SchemaIcon size={17} /> },
+    { path: '/dashboard', section: 'dashboards', label: 'dashboards.title', icon: <DashboardIcon size={17} /> },
+  ] },
+  { label: 'workbench.tools', items: [
+    { path: '/agents', section: 'agents', label: 'agents.title', icon: <RobotIcon size={17} /> },
+    { path: '/presets', section: 'presets', label: 'presets.title', icon: <KeyIcon size={17} /> },
+    { path: '/settings', section: 'settings', label: 'spaces.settings', icon: <SettingsIcon size={17} /> },
+  ] },
 ]
+const sections = navGroups.flatMap((group) => group.items)
 
 export function sectionFor(path: string): Section {
   const normalized = path.replace(/\/+$/, '')
+  if (normalized === '/history') return 'history'
   if (normalized === '/members') return 'members'
   if (normalized.startsWith('/connectors')) return 'connectors'
   return sections.find((one) => one.path && (normalized === one.path || normalized.startsWith(one.path + '/')))?.section ?? 'chat'
 }
 
 export function spaceSectionPath(section: Section, personal: boolean): string {
+  if (section === 'history') return '/history'
   if (section === 'members') return personal ? '' : '/members'
   if (section === 'connectors') return personal ? '/connectors' : ''
   if (section === 'settings' && personal) return ''
@@ -82,29 +97,37 @@ export function RequireUser() {
 export function Shell() {
   const { t } = useI18n()
   const { user } = useAuth()
-  const navigate = useNavigate()
   const location = useLocation()
   const space = useSpace()
   const shellRef = useRef<HTMLDivElement>(null)
   const navRef = useRef<HTMLElement>(null)
   const menuRef = useRef<HTMLButtonElement>(null)
   const [navigationOpen, setNavigationOpen] = useState(false)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth < 1180 && window.innerWidth >= 768)
+  const [sidebarPreference, setSidebarPreference] = useState<boolean | null>(() => {
+    try {
+      const saved = localStorage.getItem('wb.sidebar.collapsed')
+      return saved === null ? null : saved === '1'
+    } catch { return null }
+  })
   const [artifactsExpanded, setArtifactsExpanded] = useState(false)
   const [phone, setPhone] = useState(() => window.innerWidth < 768)
   const [{ shellWidth, railWidth }, setSize] = useState({ shellWidth: window.innerWidth, railWidth: 0 })
   const rest = location.pathname.slice(space.href().length)
   const section = sectionFor(rest)
-  const folded = !phone && sidebarCollapsed
-  const visibleSections = sections.filter((one) => one.section !== 'settings' || !space.personal)
+  const activeNav = section === 'history' ? 'chat' : section
+  const folded = !phone && (sidebarPreference ?? shellWidth < 1180)
 
+  useEffect(() => {
+    if (sidebarPreference === null) return
+    try { localStorage.setItem('wb.sidebar.collapsed', sidebarPreference ? '1' : '0') } catch { /* Keep the session preference. */ }
+  }, [sidebarPreference])
   useEffect(() => installPageTracking(), [])
   useEffect(() => { pageChanged(location.pathname) }, [location.pathname])
   useEffect(() => {
     const measure = () => {
       const narrow = window.innerWidth < 768
       setPhone(narrow)
-      const next = { shellWidth: shellRef.current?.clientWidth ?? window.innerWidth, railWidth: narrow ? 0 : navRef.current?.offsetWidth ?? 0 }
+      const next = { shellWidth: shellRef.current?.clientWidth || window.innerWidth, railWidth: narrow ? 0 : navRef.current?.offsetWidth ?? 0 }
       setSize((current) => current.shellWidth === next.shellWidth && current.railWidth === next.railWidth ? current : next)
       document.documentElement.style.setProperty('--wb-viewport-height', `${window.visualViewport?.height ?? window.innerHeight}px`)
     }
@@ -152,29 +175,27 @@ export function Shell() {
 
   const value = useMemo<ShellValue>(() => ({
     sidebarCollapsed: folded, phone, railHidden: phone, drawerOpen: phone && navigationOpen,
-    toggleSidebar: () => setSidebarCollapsed((current) => !current),
-    showRail: () => phone ? setNavigationOpen(true) : setSidebarCollapsed(false),
-    openDrawer: () => phone ? setNavigationOpen(true) : setSidebarCollapsed(false), closeDrawer: () => setNavigationOpen(false),
+    toggleSidebar: () => setSidebarPreference(!folded),
+    showRail: () => phone ? setNavigationOpen(true) : setSidebarPreference(false),
+    openDrawer: () => phone ? setNavigationOpen(true) : setSidebarPreference(false), closeDrawer: () => setNavigationOpen(false),
     shellRef, navRef, shellWidth, railWidth,
     artifactsExpanded: section === 'chat' && artifactsExpanded, setArtifactsExpanded,
   }), [folded, phone, navigationOpen, shellWidth, railWidth, section, artifactsExpanded])
 
   return <ShellContext.Provider value={value}>
     <div className="wb-app-frame">
+      <a className="wb-skip-link" href="#wb-page-content" hidden={phone && navigationOpen}>{t('workbench.skipToContent')}</a>
       <header className="wb-global-head" inert={phone && navigationOpen}>
-        {phone ? <button ref={menuRef} type="button" className="wb-pane-switch" aria-label={t('workbench.layout.navigation')} aria-expanded={navigationOpen} aria-controls="wb-navigation"
+        {phone ? <button ref={menuRef} type="button" className="wb-pane-switch" aria-label={t('workbench.layout.navigation')} title={t('workbench.layout.navigation')} aria-expanded={navigationOpen} aria-controls="wb-navigation"
           onClick={() => setNavigationOpen(!navigationOpen)}><MenuIcon size={18} /></button> : null}
-        <Link className="wb-brand" to={spaceHref(rememberedSpace(user?.id))}>
-          <img src={brandMark} alt="" width={22} height={22} />
-          <span>Facetivo</span>
+        <Link className="wb-brand" aria-label="Facetivo" to={spaceHref(rememberedSpace(user?.id))}>
+          <WorkbenchBrand />
         </Link>
-        <nav className="wb-global-links" aria-label={t('nav.primary')}>
-          <Link to={spaceHref(rememberedSpace(user?.id))}>{t('nav.workbench')}</Link>
-        </nav>
+        <div className="wb-header-space"><SpaceSwitcher keep={spaceSectionPath(section, space.personal)} /></div>
         <div className="wb-global-account">
           {!space.personal ? <Link className="wb-people-link" to={space.href('/members')} aria-label={t('spaces.people')}
-            title={space.group?.name} aria-current={section === 'members' ? 'page' : undefined}><UsersIcon size={17} /><span>{t('spaces.people')}</span></Link> : null}
-          <AccountMenu flat />
+            title={t('spaces.people')} aria-current={section === 'members' ? 'page' : undefined}><UsersIcon size={17} /></Link> : null}
+          <AccountMenu />
         </div>
       </header>
       <div className={`wb-shell${section === 'chat' && artifactsExpanded ? ' wb-artifacts-expanded' : ''}`} ref={shellRef}>
@@ -182,25 +203,24 @@ export function Shell() {
           ref={navRef} aria-label={t('nav.resources')} role={phone ? 'dialog' : undefined} aria-modal={phone && navigationOpen ? true : undefined}
           hidden={phone && !navigationOpen} inert={phone && !navigationOpen}>
           {phone ? <div className="wb-mobile-navigation-head"><span>{t('nav.resources')}</span><button type="button" className="wb-pane-switch" aria-label={t('common.close')} onClick={() => setNavigationOpen(false)}><CloseIcon size={18} /></button></div> : null}
-          <div className="wb-rail-head">
-            <SpaceSwitcher keep={spaceSectionPath(section, space.personal)} collapsed={folded} />
-          </div>
-          <div className="wb-rail-divider" />
-          <button type="button" className="wb-rail-item" aria-label={t('workbench.new')}
-            title={folded ? t('workbench.new') : undefined} onClick={() => { setNavigationOpen(false); navigate(space.href()) }}>
-            <PlusIcon size={18} />{folded ? null : <span className="wb-rail-label">{t('workbench.new')}</span>}
-          </button><div className="wb-rail-divider" />
-          <nav className="wb-rail-links">{visibleSections.map((item) => <Link key={item.path} to={space.href(item.path)}
-            className={`wb-rail-item${section === item.section ? ' wb-rail-item-on' : ''}`} aria-current={section === item.section ? 'page' : undefined}
-            aria-label={t(item.label)} title={folded ? t(item.label) : undefined} onClick={() => setNavigationOpen(false)}>
-            {item.icon}{folded ? null : <span className="wb-rail-label">{t(item.label)}</span>}
-          </Link>)}</nav>
-          {!phone ? <div className="wb-rail-bottom"><button type="button" className="wb-rail-btn wb-rail-toggle"
-            aria-label={t(folded ? 'nav.expandSidebar' : 'nav.collapseSidebar')} aria-expanded={!folded} onClick={value.toggleSidebar}>
-            {folded ? <ChevronRightIcon size={18} /> : <ChevronLeftIcon size={18} />}
-          </button></div> : null}
+          <nav className="wb-rail-links" aria-label={t('nav.primary')}>
+            {navGroups.map(({ label, items }) => <div className="wb-nav-group" key={label ?? 'conversation'}>
+              {label && !folded ? <div className="wb-nav-label">{t(label)}</div> : null}
+              {items.filter((item) => item.section !== 'settings' || !space.personal).map((item) =>
+                <Link key={item.path} to={space.href(item.path)} className="wb-rail-item"
+                  aria-current={activeNav === item.section ? 'page' : undefined}
+                  aria-label={t(item.label)} title={folded ? t(item.label) : undefined} onClick={() => setNavigationOpen(false)}>
+                  {item.icon}{folded ? null : <span className="wb-rail-label">{t(item.label)}</span>}
+                </Link>)}
+            </div>)}
+          </nav>
+          {!phone ? <button type="button" className="wb-rail-item wb-rail-toggle"
+            aria-label={t(folded ? 'nav.expandSidebar' : 'nav.collapseSidebar')} title={t(folded ? 'nav.expandSidebar' : 'nav.collapseSidebar')}
+            aria-expanded={!folded} onClick={value.toggleSidebar}>
+            <PanelLeftIcon size={17} />
+          </button> : null}
         </aside>
-        <div className="wb-page-host" inert={phone && navigationOpen}><Outlet /></div>
+        <div className="wb-page-host" id="wb-page-content" tabIndex={-1} inert={phone && navigationOpen}><Outlet /></div>
       </div>
     </div>
   </ShellContext.Provider>

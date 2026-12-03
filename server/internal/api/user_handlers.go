@@ -8,6 +8,7 @@ import (
 
 	"github.com/facetivo/facetivo/server/internal/domain"
 	"github.com/facetivo/facetivo/server/internal/platform/httpx"
+	"github.com/google/uuid"
 )
 
 // Version is overridable at build time via -ldflags "-X ...api.Version=x.y.z".
@@ -22,14 +23,31 @@ type userListResponse struct {
 
 func (a *API) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
+	excludeGroup := query.Get("excludeGroupId")
+	if excludeGroup != "" {
+		if _, err := uuid.Parse(excludeGroup); err != nil {
+			httpx.Fail(w, r, httpx.ValidationError(map[string]string{"excludeGroupId": "Choose a valid group."}))
+			return
+		}
+		access, err := a.groups.Access(r.Context(), actorFrom(r.Context()), excludeGroup)
+		if err != nil {
+			httpx.Fail(w, r, err)
+			return
+		}
+		if !access.CanManage {
+			httpx.Fail(w, r, httpx.ErrForbidden)
+			return
+		}
+	}
 	result, err := a.users.List(r.Context(), accounts.ListParams{
-		Query:    query.Get("q"),
-		Role:     query.Get("role"),
-		Status:   query.Get("status"),
-		Page:     httpx.IntQuery(query.Get("page"), 1),
-		PageSize: httpx.IntQuery(query.Get("pageSize"), 20),
-		Sort:     query.Get("sort"),
-		Order:    query.Get("order"),
+		ExcludeGroup: excludeGroup,
+		Query:        query.Get("q"),
+		Role:         query.Get("role"),
+		Status:       query.Get("status"),
+		Page:         httpx.IntQuery(query.Get("page"), 1),
+		PageSize:     httpx.IntQuery(query.Get("pageSize"), 20),
+		Sort:         query.Get("sort"),
+		Order:        query.Get("order"),
 	})
 	if err != nil {
 		httpx.Fail(w, r, err)

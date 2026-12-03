@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@console/i18n'
-import { PanelResize, PanelSearch, ResourceLanding, useContainerWidth, usePanelResize, WorkPane } from './Pane'
+import { PanelResize, PanelSearch, useContainerWidth, usePanelResize, WorkPane } from './Pane'
 
 const display = vi.hoisted(() => ({ phone: false }))
 vi.mock('./Shell', () => ({ useShell: () => ({ phone: display.phone }) }))
@@ -39,6 +39,7 @@ it('reconnects container measurement after StrictMode effect replay', () => {
 it('allows keyboard adjustment of the page-owned list width without replacing the editor', () => {
   render(wrap(pane()))
   const handle = screen.getByRole('separator', { name: 'Documents' })
+  expect(screen.getByRole('button', { name: 'Hide Documents' }).closest('.wb-directory-commands')).not.toBeNull()
   expect(handle).toHaveAttribute('aria-valuenow', '280')
   fireEvent.keyDown(handle, { key: 'ArrowRight' })
   expect(handle).toHaveAttribute('aria-valuenow', '296')
@@ -61,17 +62,23 @@ it('keeps the current editor mounted while visiting its list on narrow screens',
   render(wrap(<WorkPane label="Documents" listHref="/s/me/doc" detailSelected open onOpenChange={vi.fn()} panel={<p>Document list</p>} head={<h1>Page title</h1>}
     listAction={<button>New page</button>} action={<button>Save page</button>}><input aria-label="Draft" defaultValue="Unsaved draft" /></WorkPane>))
   const editor = screen.getByRole('textbox', { name: 'Draft' })
+  expect(screen.getByRole('heading', { name: 'Page title' }).closest('.wb-main-head')).toHaveAttribute('data-variant', 'workspace')
+  expect(document.body).toHaveFocus()
   expect(screen.queryByRole('button', { name: 'New page' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Save page' })).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: 'Back to Documents' }))
   expect(editor.closest('.wb-view')).toHaveAttribute('inert')
-  expect(screen.getByRole('heading', { name: 'Documents' })).toBeVisible()
+  expect(screen.getByRole('complementary', { name: 'Documents' })).toHaveFocus()
+  const directoryTitle = screen.getByRole('heading', { name: 'Documents' })
+  expect(directoryTitle).toBeVisible()
+  expect(directoryTitle.closest('.wb-main-head')).toHaveAttribute('data-variant', 'page')
   expect(screen.getByRole('button', { name: 'New page' })).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Save page' })).toBeNull()
   expect(editor).toHaveValue('Unsaved draft')
   fireEvent.click(screen.getByRole('button', { name: 'Back to content' }))
   expect(screen.getByRole('textbox', { name: 'Draft' })).toBe(editor)
   expect(editor.closest('.wb-view')).not.toHaveAttribute('inert')
+  expect(editor.closest('.wb-view')).toHaveFocus()
 })
 
 it('provides an explicit clear action and consumes Escape only when search text exists', () => {
@@ -118,9 +125,14 @@ it('uses the same keyboard separator contract for a right-hand panel', () => {
   expect(handle).toHaveAttribute('aria-valuenow', '280')
 })
 
-it('presents a compact resource introduction without another page header', () => {
-  render(wrap(<ResourceLanding title="Recent documents" description="In this space"><button>Existing document</button></ResourceLanding>))
-  expect(screen.getByRole('heading', { name: 'Recent documents', level: 2 })).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Existing document' })).toBeVisible()
-  expect(document.querySelector('.wb-main-head')).toBeNull()
+it('uses one full-width directory at the index, with no duplicate detail view', () => {
+  render(wrap(<WorkPane directoryIndex detailSelected={false} label="Documents" listHref="/s/me/doc" open onOpenChange={vi.fn()}
+    panel={<span>Document list</span>} head={<h1>Documents</h1>} listAction={<button>New page</button>}>
+    <p>Editor content</p>
+  </WorkPane>))
+  expect(screen.getByRole('complementary', { name: 'Documents' })).toHaveTextContent('Document list')
+  expect(screen.getByRole('heading', { name: 'Documents' }).closest('.wb-main-head')).toHaveAttribute('data-variant', 'page')
+  expect(screen.getAllByRole('button', { name: 'New page' })).toHaveLength(1)
+  expect(screen.queryByText('Editor content')).toBeNull()
+  expect(screen.queryByRole('separator')).toBeNull()
 })

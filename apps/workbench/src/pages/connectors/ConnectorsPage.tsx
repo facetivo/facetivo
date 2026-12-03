@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { workbenchApi as api, ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
@@ -9,10 +9,12 @@ import { press } from '@console/lib/analytics'
 import type { MessageKey } from '@console/i18n/locales'
 import { localizedText } from '@console/lib/text'
 import { Button, Field, Input, Modal, Select } from '@console/components/ui'
-import { CheckIcon, ChevronDownIcon, ConnectorIcon, PlusIcon, SearchIcon, SendIcon, WeComIcon, WebhookIcon, WorkbenchIcon } from '@console/components/icons'
+import { CheckIcon, ChevronDownIcon, ConnectorIcon, PlusIcon, SendIcon, WeComIcon, WebhookIcon, WorkbenchIcon } from '@console/components/icons'
 import type { Connector, ConnectorInput, IMConnectorSettings } from '@console/types'
+import { DiscardChangesDialog } from '../../components/DiscardChangesDialog'
 import { useSpace } from '../../state/space'
-import { PanelSearch, UnsavedDialog, useHeadSlot, usePaneOpen, useUnsavedNavigation, WorkPane } from '../shell/Pane'
+import { useHeadSlot, usePaneOpen, useUnsavedNavigation, WorkPane } from '../shell/Pane'
+import { ResourceDirectory, ResourceDirectoryLink } from '../../components/ResourceDirectory'
 import '../configuration.css'
 
 type ConnectorKind = ConnectorInput['kind']
@@ -79,10 +81,9 @@ function QueryFeedback({ pending, error, onRetry }: {
 }
 
 export function ConnectorsPage() {
-  const { t, locale } = useI18n()
+  const { t, locale, errorText } = useI18n()
   const { connectorId } = useParams()
   const navigate = useNavigate()
-  const location = useLocation()
   const space = useSpace()
   const [open, setOpen] = usePaneOpen('connectors')
   const [search, setSearch] = useState('')
@@ -95,31 +96,23 @@ export function ConnectorsPage() {
   return <WorkPane directoryIndex className="configuration-page configuration-connectors" label={t('connector.title')}
     listHref={space.href('/connectors')} open={open} onOpenChange={setOpen}
     headSlot={head} head={connectorId ? null : <h1 className="wb-page-title">{t('connector.title')}</h1>}
-    listAction={connectorId !== 'new' ? <Button variant="primary" size="sm" icon={<PlusIcon size={14} />}
-      onClick={() => navigate(space.href('/connectors/new'))}>{t('connector.new')}</Button> : null}
-    panel={<>
-      {items.length ? <PanelSearch value={search} onChange={setSearch} placeholder={t('connector.search')} icon={<SearchIcon size={15} />} /> : null}
-      <div className="wb-pane-scroll configuration-list connector-directory">
-        <QueryFeedback pending={connectors.isPending} error={connectors.error} onRetry={() => void connectors.refetch()} />
-        {matches.map((connector) => {
-          const current = connector.id === connectorId
-          const kind = connectionTypes.find((item) => item.kind === connector.kind)
-          const Icon = kind?.icon ?? ConnectorIcon
-          const status = t(`connector.status.${connector.status}`)
-          return <Link key={connector.id}
-            to={current ? location.pathname + location.search + location.hash : space.href(`/connectors/${encodeURIComponent(connector.id)}`)}
-            replace={current} state={current ? { ...location.state, workPaneList: undefined } : undefined}
-            className={`wb-row${current ? ' wb-row-on' : ''}`} aria-current={current ? 'page' : undefined}
-            aria-label={`${connector.name} · ${status}`}
-            title={`${connector.name} · ${t(kind?.title ?? 'connector.kind')}`}>
-            <span className="wb-row-icon"><Icon size={16} /></span>
-            <span className="wb-row-name">{connector.name}</span>
-            <span className="connector-directory-status" data-status={connector.status}>{status}</span>
-          </Link>
-        })}
-        {connectors.isSuccess && !matches.length ? <p className="wb-pane-empty" role="status">{t(items.length ? 'common.nothingMatches' : 'connector.empty')}</p> : null}
-      </div>
-    </>}>
+    listAction={connectorId !== 'new' ? <Button variant={connectorId ? 'secondary' : 'primary'} size="sm" iconLabel={t('connector.new')} icon={<PlusIcon size={16} />}
+      onClick={() => navigate(space.href('/connectors/new'))} /> : null}
+    panel={<ResourceDirectory label={t('connector.title')} columns={{ name: t('connector.name'), detail: t('connector.kind'), meta: t('drawer.status') }}
+      count={matches.length} placeholder={t('connector.search')}
+      search={search} onSearch={setSearch} pending={connectors.isPending}
+      error={connectors.isError ? errorText(connectors.error) : undefined} onRetry={() => void connectors.refetch()}
+      empty={!matches.length ? t(items.length ? 'common.nothingMatches' : 'connector.empty') : undefined}>
+      {matches.map((connector) => {
+        const kind = connectionTypes.find((item) => item.kind === connector.kind)
+        const Icon = kind?.icon ?? ConnectorIcon
+        const status = t(`connector.status.${connector.status}`)
+        return <ResourceDirectoryLink key={connector.id} href={space.href(`/connectors/${encodeURIComponent(connector.id)}`)}
+          current={connector.id === connectorId} name={connector.name} icon={<Icon size={16} />}
+          detail={t(kind?.title ?? 'connector.kind')} meta={<span className="connector-directory-status" data-status={connector.status}>{status}</span>}
+          title={`${connector.name} · ${status}`} />
+      })}
+    </ResourceDirectory>}>
     {connectorId ? <div className="automation-main">
       <ConnectorEditor key={`${space.key}:${connectorId}`} connectorId={connectorId} headSlot={head.node} />
     </div> : null}
@@ -183,20 +176,19 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
     setAccessExpanded(!!current.im && !current.im.allowedUsers.length)
   }, [current])
   const { draft, channelId, selectedKind, usersText, headersText } = editor
+  const selectedChannel = channels.find((channel) => channel.id === channelId)
   const patch = <K extends keyof ConnectorInput>(key: K, value: ConnectorInput[K]) =>
     setEditor((previous) => ({ ...previous, draft: { ...previous.draft, [key]: value } }))
   const patchIM = <K extends keyof IMConnectorSettings>(key: K, value: IMConnectorSettings[K]) =>
     setEditor((previous) => ({ ...previous, draft: { ...previous.draft, im: { ...previous.draft.im, [key]: value } } }))
-  const chooseChannel = (channel: ChannelChoice) => {
-    if (editingId || savingRef.current) return
-    setEditor({ ...draftOf(), channelId: channel.id })
+  const chooseConnection = (channel: ChannelChoice, kind: ConnectorKind | null) => {
+    if (editingId || savingRef.current || (channelId === channel.id && selectedKind === kind)) return
+    const next = draftOf()
+    next.channelId = channel.id
+    next.selectedKind = kind
+    if (kind) next.draft.kind = kind
+    setEditor(next)
     setGroupExpanded(false)
-    setError('')
-    setFields({})
-  }
-  const chooseKind = (kind: ConnectorKind) => {
-    if (editingId || savingRef.current || !channels.find((channel) => channel.id === channelId)?.kinds.includes(kind)) return
-    setEditor({ ...draftOf(), channelId, selectedKind: kind, draft: { ...blank(), kind } })
     setError('')
     setFields({})
   }
@@ -315,9 +307,8 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
     }
   }
 
-  const head = <header className="configuration-connector-head">
-    <ConnectorIcon size={18} />
-    <h1 className="configuration-editor-title">{draft.name.trim() || current?.name || t(editingId ? 'connector.title' : 'connector.new')}</h1>
+  const head = <header className="configuration-resource-head configuration-connector-head">
+    <h1 className="wb-resource-title" title={draft.name.trim() || current?.name}>{draft.name.trim() || current?.name || t(editingId ? 'connector.title' : 'connector.new')}</h1>
     {current ? <span className="configuration-inline-meta">{t(connectionTypes.find((option) => option.kind === current.kind)?.title ?? 'connector.title')}</span> : null}
     {dirty ? <span className="configuration-dirty">{t('agents.unsaved')}</span> : null}
     <Button type="submit" form="connector-settings" variant="primary" size="sm" loading={saving} disabled={deleting || !visibleKind}>{t('common.save')}</Button>
@@ -339,7 +330,8 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
                 const Icon = channel.icon
                 const selected = channelId === channel.id
                 return <button key={channel.id} className={`connector-choice${selected ? ' connector-choice-selected' : ''}`}
-                  type="button" disabled={saving} aria-pressed={selected} onClick={() => chooseChannel(channel)}>
+                  type="button" disabled={saving} aria-pressed={selected}
+                  onClick={() => { if (!selected) chooseConnection(channel, channel.kinds.length === 1 ? channel.kinds[0] : null) }}>
                   <span className="connector-choice-icon"><Icon size={18} /></span>
                   {selected && <span className="connector-choice-check"><CheckIcon size={12} /></span>}
                   <span className="connector-choice-title">{t(channel.title)}</span>
@@ -347,14 +339,14 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
               })}
             </div>
           </section>}
-          {!current && channelId && <section className="connector-section" aria-labelledby="connector-type-heading">
+          {!current && selectedChannel && selectedChannel.kinds.length > 1 && <section className="connector-section" aria-labelledby="connector-type-heading">
             <h2 id="connector-type-heading" className="connector-section-title">{t('connector.kind')}</h2>
             <div className="connector-type-grid" role="group" aria-label={t('connector.kind')}>
-              {connectionTypes.filter((option) => channels.find((channel) => channel.id === channelId)?.kinds.includes(option.kind)).map((option) => {
+              {connectionTypes.filter((option) => selectedChannel.kinds.includes(option.kind)).map((option) => {
                 const Icon = option.icon
                 const selected = visibleKind === option.kind
                 return <button key={option.kind} className={`connector-choice${selected ? ' connector-choice-selected' : ''}`}
-                  type="button" disabled={saving} aria-pressed={selected} onClick={() => chooseKind(option.kind)}>
+                  type="button" disabled={saving} aria-pressed={selected} onClick={() => chooseConnection(selectedChannel, option.kind)}>
                   <span className="connector-choice-icon"><Icon size={18} /></span>
                   {selected && <span className="connector-choice-check"><CheckIcon size={12} /></span>}
                   <span className="connector-choice-title">{t(option.choiceTitle)}</span>
@@ -478,7 +470,7 @@ function ConnectorEditor({ connectorId, headSlot }: { connectorId: string; headS
           </section>}
         </form>
       </div>}
-    <UnsavedDialog navigation={navigation} />
+    <DiscardChangesDialog {...navigation.discardPrompt} />
     <Modal open={!!deleteTarget} onClose={closeDelete} title={t('common.delete')} size="sm" busy={deleting}
       footer={<>
         <Button type="button" disabled={deleting} onClick={closeDelete}>{t('common.cancel')}</Button>

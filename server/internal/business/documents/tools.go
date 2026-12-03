@@ -426,6 +426,15 @@ data", which is what makes the failure something its reader can describe back to
 For a statement that reads multiple datasets, choose the data domain from dataset_list and pass
 its domainId in the options. A live chart fence puts domainId beside sql on the same panel.
 
+For an interactive HTML report, put shared filters in the document once. Give each chart an
+explicit mapping from the filter to a filterable field in its dataset. Leave independent charts
+alone. When several charts use the same answer, ask once and render each chart from those rows.
+For different aggregations, issue separate asks with stable chart labels. Keep a refresh counter
+so a response from a previous selection cannot repaint the current charts. Show a query error or
+an empty result beside the chart it belongs to. Keep SQL structure under the author's control:
+use predefined predicates for enumerated choices and validate typed values before building a query.
+An ECharts report initializes its charts once, then updates their options when answers arrive.
+
 The same options also carry ` + "`timeoutMs`" + `, how long the page is willing to wait. Left out, it waits
 five minutes; the value is clamped to one second through one hour. Expiry rejects with
 ` + "`code: 'timeout'`" + ` but does not cancel the server's query.

@@ -75,6 +75,13 @@ export const UserIcon = (props: IconProps) => (
   </Svg>
 )
 
+export const UserPlusIcon = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="9" cy="7" r="3.2" />
+    <path d="M2.5 19v-1.5a4 4 0 0 1 4-4h5a4 4 0 0 1 4 4V19M19 8v7m-3.5-3.5h7" />
+  </Svg>
+)
+
 export const AccessIcon = (props: IconProps) => (
   <Svg {...props}>
     <circle cx="8.6" cy="12" r="3.4" />

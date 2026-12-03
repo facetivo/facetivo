@@ -190,13 +190,14 @@ func (r *Repo) writePassword(ctx context.Context, id, hash string, first bool) e
 }
 
 type ListParams struct {
-	Query    string
-	Role     string
-	Status   string
-	Page     int
-	PageSize int
-	Sort     string
-	Order    string
+	ExcludeGroup string
+	Query        string
+	Role         string
+	Status       string
+	Page         int
+	PageSize     int
+	Sort         string
+	Order        string
 }
 
 type ListResult struct {
@@ -257,10 +258,9 @@ func (r *Repo) List(ctx context.Context, p ListParams) (ListResult, error) {
 		// The requested page fell off the end (e.g. the last row on the page was
 		// deleted); clamp to the final page instead of returning an empty view.
 		lastPage := (total + pageSize - 1) / pageSize
-		return r.List(ctx, ListParams{
-			Query: p.Query, Role: p.Role, Status: p.Status,
-			Page: lastPage, PageSize: pageSize, Sort: p.Sort, Order: p.Order,
-		})
+		p.Page = lastPage
+		p.PageSize = pageSize
+		return r.List(ctx, p)
 	}
 
 	return ListResult{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
@@ -440,6 +440,10 @@ func (r *Repo) CountByRole(ctx context.Context, role domain.Role) (int, error) {
 func buildUserFilter(p ListParams) (string, []any) {
 	clauses := []string{"deleted_at IS NULL"}
 	args := []any{}
+	if p.ExcludeGroup != "" {
+		clauses = append(clauses, "NOT EXISTS (SELECT 1 FROM group_members WHERE group_id = ? AND user_id = users.id)")
+		args = append(args, p.ExcludeGroup)
+	}
 
 	if q := strings.TrimSpace(p.Query); q != "" {
 		like := "%" + strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(q, "%", `\%`), "_", `\_`)) + "%"

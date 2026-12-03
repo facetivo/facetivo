@@ -3,7 +3,7 @@ import { Button, Field, Input } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import { useAuth } from '@console/state/auth'
 import { workbenchApi as api } from '@console/lib/api'
-import brandMark from '../brand-mark.svg'
+import { AccountPage } from '../components/AccountPage'
 
 /**
  * The password this account signed in with was typed by somebody else, so the
@@ -46,44 +46,39 @@ export function FirstPasswordPage() {
   }
 
   return (
-    <div className="login-shell">
-      <form className="login-card" onSubmit={submit}>
-        <h1 className="login-title wb-login-title">
-          <img src={brandMark} alt="" width={28} height={28} />Facetivo Workbench
-        </h1>
-        <p className="login-hint">{t('password.mustChange')}</p>
-        <Field label={t('password.current')} htmlFor="current-password">
-          <Input
-            id="current-password"
-            type="password"
-            value={current}
-            onChange={(event) => setCurrent(event.target.value)}
-            autoComplete="current-password"
-          />
-        </Field>
-        <Field label={t('password.new')} htmlFor="new-password" hint={t('password.hint')}>
-          <Input
-            id="new-password"
-            type="password"
-            value={next}
-            onChange={(event) => setNext(event.target.value)}
-            autoComplete="new-password"
-          />
-        </Field>
-        <Field label={t('password.confirm')} htmlFor="confirm-password">
-          <Input
-            id="confirm-password"
-            type="password"
-            value={confirm}
-            onChange={(event) => setConfirm(event.target.value)}
-            autoComplete="new-password"
-          />
-        </Field>
-        {error ? <p className="field-error">{error}</p> : null}
-        <Button variant="primary" type="submit" loading={busy} disabled={!current || !next || !confirm}>
-          {t('password.submit')}
-        </Button>
-      </form>
-    </div>
+    <AccountPage title={t('password.title')} onSubmit={submit}>
+      <p className="login-hint">{t('password.mustChange')}</p>
+      <Field label={t('password.current')} htmlFor="current-password">
+        <Input
+          id="current-password"
+          type="password"
+          value={current}
+          onChange={(event) => setCurrent(event.target.value)}
+          autoComplete="current-password"
+        />
+      </Field>
+      <Field label={t('password.new')} htmlFor="new-password" hint={t('password.hint')}>
+        <Input
+          id="new-password"
+          type="password"
+          value={next}
+          onChange={(event) => setNext(event.target.value)}
+          autoComplete="new-password"
+        />
+      </Field>
+      <Field label={t('password.confirm')} htmlFor="confirm-password">
+        <Input
+          id="confirm-password"
+          type="password"
+          value={confirm}
+          onChange={(event) => setConfirm(event.target.value)}
+          autoComplete="new-password"
+        />
+      </Field>
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
+      <Button variant="primary" type="submit" loading={busy} disabled={!current || !next || !confirm}>
+        {t('password.submit')}
+      </Button>
+    </AccountPage>
   )
 }

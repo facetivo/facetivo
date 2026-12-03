@@ -59,6 +59,20 @@ type documentListResponse struct {
 
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
+	if query.Get("view") == "library" {
+		result, err := h.docs.Library(r.Context(), httpx.Actor(r.Context()), query.Get("group"),
+			query.Get("q"), query.Get("filter"), httpx.IntQuery(query.Get("page"), 1), httpx.IntQuery(query.Get("pageSize"), 50))
+		if err != nil {
+			httpx.Fail(w, r, err)
+			return
+		}
+		httpx.JSON(w, http.StatusOK, result)
+		return
+	}
+	if view := query.Get("view"); view != "" && view != "tree" {
+		httpx.Fail(w, r, httpx.ValidationError(map[string]string{"view": "unknown document collection view"}))
+		return
+	}
 	result, err := h.docs.List(r.Context(), httpx.Actor(r.Context()), query.Get("group"),
 		httpx.IntQuery(query.Get("page"), 1), httpx.IntQuery(query.Get("pageSize"), 50))
 	if err != nil {

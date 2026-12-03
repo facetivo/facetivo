@@ -167,7 +167,7 @@ try {
         await go(`/doc/${doc.id}`)
         await page.locator('.wb-doc-reading-text').waitFor()
         if (width === 390) {
-          await page.getByRole('button', { name: 'Back to Documents', exact: true }).click()
+          await page.getByRole('button', { name: 'Back to Outline', exact: true }).click()
           await page.getByRole('button', { name: 'Back to content', exact: true }).click()
         } else {
           const handle = page.locator('.wb-pane-resize')

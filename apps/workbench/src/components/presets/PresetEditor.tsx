@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, Input, Select, Modal } from '@console/components/ui'
+import { TrashIcon } from '@console/components/icons'
 import { useI18n } from '@console/i18n'
 import { workbenchApi as api } from '@console/lib/api'
 import type { Preset, PresetKind, PresetPayload } from '@console/types'
@@ -100,8 +101,8 @@ export default function PresetEditor({
   })
 
   const head = (
-      <header className="wb-doc-head">
-        <h1 className="wb-doc-read-title">{title.trim() || t('presets.new')}</h1>
+      <header className="configuration-resource-head">
+        <h1 className="wb-resource-title" title={title}>{title.trim() || t('presets.new')}</h1>
         {dirty ? <span className="configuration-dirty">{t('agents.unsaved')}</span> : null}
         <div className="preset-actions">
           {preset ? (
@@ -111,10 +112,10 @@ export default function PresetEditor({
               className="btn-danger-text"
               loading={remove.isPending}
               disabled={save.isPending || remove.isPending}
+              iconLabel={t('common.delete')}
+              icon={<TrashIcon size={16} />}
               onClick={() => setConfirming(true)}
-            >
-              {t('common.delete')}
-            </Button>
+            />
           ) : null}
           <Button
             variant="primary"

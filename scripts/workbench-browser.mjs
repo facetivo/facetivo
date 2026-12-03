@@ -94,16 +94,15 @@ async function login() {
     providers: providers.items.map(({ id, name, models, ownerId }) => ({ id, name, models, ownerId })) }))
 }
 
-async function filterResources(value, expectedCount, selector = '.wb-dataset-row') {
-  const search = page.locator('.wb-main-head input').first()
+async function filterDatasets(value, expectedCount) {
+  const search = page.getByRole('textbox', { name: 'Search datasets' })
   const finished = page.waitForResponse(response => {
     const url = new URL(response.url())
-    return url.pathname.startsWith('/api/') && url.searchParams.get('q') === value && response.status() === 200
+    return url.pathname === '/api/workbench/datasets' && url.searchParams.get('q') === value && response.status() === 200
   })
   await search.fill(value)
   await finished
-  await page.waitForFunction(({ selector, count }) => document.querySelectorAll(selector).length === count,
-    { selector, count: expectedCount })
+  await page.waitForFunction(count => document.querySelectorAll('.wb-dataset-entry').length === count, expectedCount)
 }
 async function layout(label) {
   const geometry = await page.evaluate(() => {
@@ -114,8 +113,8 @@ async function layout(label) {
       return { x: box.x, y: box.y, w: box.width, h: box.height, right: box.right, bottom: box.bottom }
     }
     return { viewport: innerWidth, pageWidth: document.documentElement.scrollWidth,
-      title: rect('.wb-main-head .wb-page-title'), input: rect('.wb-main-head .wb-band-search'),
-      tools: rect('.wb-band-tools'), account: rect('.wb-global-account'), host: rect('.wb-page-host') }
+      title: rect('.wb-main-head .wb-page-title'), input: rect('.wb-dataset-toolbar input'),
+      tools: rect('.wb-dataset-toolbar'), account: rect('.wb-global-account'), host: rect('.wb-page-host') }
   })
   const { title, input, account } = geometry
   check(`${label} no horizontal overflow`, geometry.pageWidth <= geometry.viewport + 1, geometry)
@@ -165,29 +164,29 @@ try {
     await test(`Dataset layout ${width}`, async () => {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 })
       await go(`/s/${spaceA}/datasets`)
-      await ready('.wb-main-head input')
-      const data = await get('/datasets', { home: spaceA, q: prefix, pageSize: '20' })
-      await filterResources(prefix, data.items.length, '.wb-dataset-row')
+      await page.getByRole('textbox', { name: 'Search datasets' }).waitFor()
+      const data = await get('/workbench/datasets', { home: spaceA, q: prefix, groupBy: 'domain', pageSize: '20' })
+      await filterDatasets(prefix, data.sections.reduce((count, section) => count + section.items.length, 0))
       await layout(`${width}px`)
       check(`${width}px dataset filtering stays in space A`, page.url().includes(`/s/${spaceA}/datasets`) &&
-        (await page.locator('.wb-dataset-name').allTextContents()).every(text => text.includes(prefix)))
+        (await page.locator('.wb-dataset-entry .dataset-row-name').allTextContents()).every(text => text.includes(prefix)))
       if (width === 1440) await screenshot('desktop')
       if (width === 390) {
         const button = page.getByRole('button', { name: 'Open navigation', exact: true })
         const fallback = page.locator('.wb-global-head .wb-pane-switch')
         await (await button.count() ? button : fallback).click()
-        await ready('.wb-rail-drawer-open')
+        await ready('.wb-mobile-navigation:not([hidden])')
         check('Phone navigation drawer opens without account duplication',
-          await page.locator('.wb-rail-drawer-open [aria-label="Account menu"]').count() === 0)
+          await page.locator('.wb-mobile-navigation [aria-label="Account menu"]').count() === 0)
         await page.keyboard.press('Escape')
-        await page.locator('.wb-rail-drawer-open').waitFor({ state: 'hidden' })
+        await page.locator('.wb-mobile-navigation:not([hidden])').waitFor({ state: 'hidden' })
         check('Phone Escape closes drawer and restores trigger focus',
           await fallback.evaluate(node => node === document.activeElement))
       }
     })
   }
 
-  await test('Document editing preserves draft and zoom geometry', async () => {
+  await test('Document editing preserves draft across preview layouts', async () => {
     await page.setViewportSize({ width: 1440, height: 1000 })
     await go(`/s/${spaceA}/doc/${document.id}`)
     await ready('.wb-doc-head')
@@ -203,18 +202,14 @@ try {
     await page.locator('.wb-main-head > .wb-pane-switch').click()
     check('Document draft survives tree panel toggle', await title.inputValue() === drafted)
     await page.locator('.wb-main-head > .wb-pane-switch').click()
-    const zoom = page.locator('.wb-doc-zoom').first()
-    await zoom.waitFor()
-    const before = await zoom.boundingBox()
-    await zoom.focus()
+    const preview = page.getByRole('button', { name: 'Preview', exact: true })
+    await preview.focus()
     await page.keyboard.press('Enter')
-    await page.waitForFunction(() => document.querySelector('.wb-doc-zoom')?.getAttribute('aria-pressed') === 'true')
-    const expanded = await zoom.boundingBox()
-    check('Keyboard document zoom stays anchored vertically', before && expanded && Math.abs(before.y - expanded.y) <= 2, { before, expanded })
-    check('Keyboard document zoom preserves focused control', await zoom.evaluate(node => node === document.activeElement))
-    await page.keyboard.press('Enter')
+    await ready('.wb-doc-preview')
+    check('Keyboard preview selects its control', await preview.getAttribute('aria-pressed') === 'true')
+    await page.getByRole('button', { name: 'Source', exact: true }).click()
     await ready('.monaco-editor')
-    check('Document zoom restore preserves dirty title', await title.inputValue() === drafted)
+    check('Returning to source preserves the dirty title', await title.inputValue() === drafted)
     await title.fill(original)
     const quit = page.locator('.wb-doc-quit')
     await quit.click()
@@ -227,22 +222,18 @@ try {
   })
 
   for (const width of [1024, 390]) {
-    await test(`Compact document keyboard zoom ${width}`, async () => {
+    await test(`Compact document keyboard preview ${width}`, async () => {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 })
       await go(`/s/${spaceA}/doc/${document.id}`)
       await ready('.wb-doc-head')
       if (await page.locator('.wb-doc-mode').count()) await page.locator('.wb-doc-mode').click()
       await ready('.monaco-editor')
-      const zoom = page.locator('.wb-doc-zoom').first()
-      const before = await zoom.boundingBox()
-      await zoom.focus()
+      const preview = page.getByRole('button', { name: 'Preview', exact: true })
+      await preview.focus()
       await page.keyboard.press('Enter')
-      await page.waitForFunction(() => document.querySelector('.wb-doc-zoom')?.getAttribute('aria-pressed') === 'true')
-      const after = await zoom.boundingBox()
-      check(`${width}px compact zoom stays at its content corner`, before && after && Math.abs(before.x - after.x) <= 2 && Math.abs(before.y - after.y) <= 2, { before, after })
-      const focus = await page.evaluate(() => ({ cls: document.activeElement.className, tag: document.activeElement.tagName }))
-      check(`${width}px compact zoom retains keyboard focus`, await zoom.evaluate(node => node === document.activeElement), focus)
-      await zoom.focus()
+      await ready('.wb-doc-preview')
+      check(`${width}px compact preview occupies the editor`, await page.locator('.wb-document-source').isHidden() && await preview.getAttribute('aria-pressed') === 'true')
+      await page.getByRole('button', { name: 'Source', exact: true }).focus()
       await page.keyboard.press('Enter')
       await ready('.monaco-editor')
       check(`${width}px compact preview returns to the real editor`, await page.locator('.monaco-editor').isVisible())
@@ -333,7 +324,7 @@ try {
       const panelDraft = `${prefix} Browser panel ${width}`
       await field.fill(panelDraft)
       if (width === 390) await screenshot('mobile')
-      await page.locator('.wb-dashboard-back').click()
+      await page.getByRole('button', { name: 'All dashboards', exact: true }).click()
       await ready('[role="dialog"]')
       await page.getByRole('dialog').getByRole('button', { name: 'Leave and keep draft', exact: true }).click()
       await page.waitForURL(`**/dashboard/${dashboard.id}`)
@@ -345,11 +336,11 @@ try {
         await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click()
         await page.getByRole('dialog').waitFor({ state: 'hidden' })
       }
-      if (width === 390) await page.getByRole('tab', { name: 'Configuration', exact: true }).click()
+      if (width === 390) await page.getByRole('tab', { name: 'Panel settings', exact: true }).click()
       await page.getByRole('tab', { name: 'Content', exact: true }).click()
       await ready('#wb-explore-config input')
       check(`${width}px reentering Explore restores panel draft`, await field.inputValue() === panelDraft)
-      await page.locator('.wb-dashboard-back').click()
+      await page.getByRole('button', { name: 'All dashboards', exact: true }).click()
       await ready('[role="dialog"]')
       await page.getByRole('dialog').getByRole('button', { name: 'Leave and keep draft', exact: true }).click()
       await ready('.wb-dashboard-name')
@@ -398,13 +389,13 @@ try {
         check(`${width}px restoring artifacts realigns the headers`, aligned(restored), restored)
         await panel.getByRole('button', { name: 'Widen the right panel', exact: true }).click()
         await page.locator('#wb-navigation a[href$="/doc"]').click()
-        await ready('.ag-empty-title')
-        check(`${width}px switching to Documents after maximization is not blank`,
-          await page.locator('.ag-empty-title').isVisible() && await page.locator('.wb-artifacts').count() === 0)
+        await ready('.wb-document-library')
+        check(`${width}px switching to Documents after maximization opens the library`,
+          await page.locator('.wb-document-library').isVisible() && await page.locator('.wb-artifacts').count() === 0)
       } else {
         check('Phone artifact route occupies primary content', await page.locator('.aui-artifact-route').isVisible())
         await page.locator('.wb-global-head .wb-pane-switch').click()
-        await ready('.wb-rail-drawer-open')
+        await ready('.wb-mobile-navigation:not([hidden])')
         await page.locator('#wb-navigation a[href$="/doc"]').click()
         await ready('.wb-pane-inner')
         check('Phone switching to Documents after artifact is not blank', await page.locator('.wb-pane-inner').isVisible())

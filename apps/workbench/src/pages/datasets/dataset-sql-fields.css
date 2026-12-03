@@ -1,15 +1,135 @@
 .wb-main.sql-workbench-page {
-  background: rgb(var(--surface-canvas));
-}
-
-.sql-workbench-page .sql-workbench-editor {
-  border-color: rgb(var(--border-medium));
+  min-height: 0;
+  padding: 0;
   background: rgb(var(--surface-primary));
 }
 
+.sql-workbench-page .sql-workbench {
+  flex: 1 0 100%;
+  min-height: 0;
+  gap: 0;
+}
+
+.sql-workbench-page .sql-workbench-head {
+  flex: none;
+  min-height: var(--wb-page-head-height);
+  padding: 0.375rem var(--wb-page-inset);
+  border-bottom: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-primary));
+}
+
+.sql-workbench-heading {
+  grid-area: title;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.sql-workbench-page .sql-workbench-heading h1 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.sql-workbench-page .sql-workbench-target .field {
+  min-width: 0;
+}
+.sql-workbench-page .sql-workbench-body {
+  min-height: 0;
+  gap: 0;
+}
+.sql-workbench-page .sql-workbench-catalog,
+.sql-workbench-page .sql-workbench-history {
+  max-height: none;
+  padding: 0.75rem;
+  border: 0;
+  border-radius: 0;
+}
+.sql-workbench-page .sql-workbench-catalog {
+  border-inline-end: 1px solid rgb(var(--border-light));
+}
+.sql-workbench-page .sql-workbench-history {
+  border-inline-start: 1px solid rgb(var(--border-light));
+}
+.sql-workbench-page .sql-workbench-catalog h2,
+.sql-workbench-page .sql-workbench-history h2 {
+  margin-block: 0.125rem 0.75rem;
+}
+.sql-workbench-page .sql-workbench-catalog .wb-pane-search {
+  margin: 0;
+}
+.sql-catalog-dataset {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: var(--wb-control-height);
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  border-radius: var(--theme-control-radius);
+  background: transparent;
+  color: rgb(var(--text-primary));
+  text-align: start;
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.sql-catalog-dataset svg { flex: none; }
+.sql-catalog-dataset span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sql-catalog-dataset:hover { background: rgb(var(--surface-hover)); }
+.sql-catalog-dataset[aria-pressed='true'] {
+  background: rgb(var(--surface-nav-selected));
+  color: rgb(var(--link));
+}
+.sql-workbench-page .sql-workbench-center {
+  min-height: 0;
+  padding: 0.75rem var(--wb-gutter);
+  overflow: auto;
+}
+.sql-workbench-page .sql-workbench-toolbar {
+  flex: none;
+  padding: 0 0 0.75rem;
+}
+.sql-workbench-page .sql-workbench-editor {
+  flex: none;
+  border-color: rgb(var(--border-light));
+  background: rgb(var(--surface-primary));
+}
 .sql-workbench-page .sql-workbench-editor:focus-within {
   border-color: rgb(var(--link));
 }
+.sql-workbench-resize {
+  display: grid;
+  flex: none;
+  place-items: center;
+  height: 1rem;
+  cursor: row-resize;
+  touch-action: none;
+}
+.sql-workbench-resize::before {
+  content: '';
+  width: 2.25rem;
+  height: 3px;
+  border-radius: 2px;
+  background: rgb(var(--border-medium));
+}
+.sql-workbench-resize:is(:hover, :focus-visible)::before {
+  background: rgb(var(--link));
+}
+.sql-workbench-page .sql-workbench-empty {
+  margin: 0;
+  padding: 1.5rem 0.75rem;
+  text-align: center;
+}
+.sql-workbench-page .sql-workbench-grid td,
+.sql-workbench-page .sql-workbench-grid th {
+  height: 2rem;
+  border-color: rgb(var(--border-light));
+}
+.sql-workbench-page .sql-workbench-grid tbody tr:hover { background: rgb(var(--surface-primary-alt)); }
 
 .dataset-sql-fields > header {
   display: grid;
@@ -28,10 +148,15 @@
   white-space: nowrap;
 }
 
-@media (min-width: 901px) {
-  .sql-workbench-page .sql-workbench-catalog { flex-basis: clamp(15.5rem, 24vw, 20rem); }
-}
+.sql-workbench-page .sql-workbench:not([data-compact]) .sql-workbench-catalog { flex-basis: clamp(15.5rem, 24vw, 20rem); }
 
-@media (max-width: 900px) {
-  .sql-workbench-page .sql-workbench-catalog:has(.dataset-sql-fields) { max-height: min(42dvh, 21rem); }
+.sql-workbench-page .sql-workbench[data-compact] { flex-basis: auto; }
+.sql-workbench-page [data-compact] .sql-workbench-body { flex-direction: column; }
+.sql-workbench-page [data-compact] .sql-workbench-catalog,
+.sql-workbench-page [data-compact] .sql-workbench-history {
+  flex: none;
+  max-height: min(42dvh, 21rem);
+  border: 0;
+  border-bottom: 1px solid rgb(var(--border-light));
 }
+.sql-workbench-page [data-compact] .sql-workbench-center { flex: 1 0 auto; overflow: visible; }

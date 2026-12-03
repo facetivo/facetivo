@@ -16,9 +16,11 @@ import { Button, Menu, Modal } from '@console/components/ui'
 import { useI18n } from '@console/i18n'
 import type { DocumentFormat, DocumentNode } from '@console/types'
 import LoadMore from '../LoadMore'
+import { DirectoryToolbar } from '../ResourceDirectory'
 import { PanelBar, PanelSearch } from '../../pages/shell/Pane'
 
 interface Props {
+  indexSearch?: string
   /** The top-level pages of this home that have arrived, each with everything filed under it. */
   items: DocumentNode[]
   /** How many top-level pages this home has, loaded or not. */
@@ -42,11 +44,11 @@ interface Props {
    *  to nobody else. */
   viewerId: string | null
   creating?: boolean
-  onSelect: (slug: string) => void
+  onSelect: (id: string) => void
   onNew: (parentId: string | null, format: DocumentFormat) => void
-  onMove: (slug: string, parentId: string | null, beforeId: string | null) => void
+  onMove: (id: string, parentId: string | null, beforeId: string | null) => void
   /** A page changing home: into a group, or back to the person's own tree (nil). */
-  onMoveHome: (slug: string, groupId: string | null) => Promise<void>
+  onMoveHome: (id: string, groupId: string | null) => Promise<void>
   onDelete: (node: DocumentNode) => Promise<void>
 }
 
@@ -72,6 +74,7 @@ export function documentCreateItems(
 // into a tree, because the server has no opinion about what to do with a page whose parent is gone
 // and this does: it does not appear, which is the only honest thing a tree can do with an orphan.
 export default function DocumentsPanel({
+  indexSearch,
   items,
   total,
   loading,
@@ -97,7 +100,7 @@ export default function DocumentsPanel({
   const { t, errorText } = useI18n()
   const [closed, setClosed] = useState<Set<string>>(new Set())
   const [search, setSearch] = useState('')
-  const query = search.trim().toLocaleLowerCase()
+  const query = (indexSearch ?? search).trim().toLocaleLowerCase()
   // The node being dragged is in a ref as well as in state: the state paints the row, but the drop
   // handler runs in the same burst as the start of the gesture and cannot wait for a render.
   const dragged = useRef<DocumentNode | null>(null)
@@ -357,8 +360,8 @@ export default function DocumentsPanel({
                   <span className="wb-row-name">{node.title || t('docs.untitled')}</span>
                   {/* A page anybody here may open is worth marking in the tree it sits in: it is
                       the one property of a row that other people can act on. */}
-                  {node.visibility === 'public' ? (
-                    <span className="wb-row-flag" title={t('docs.visibilityPublicHint')}>
+                  {!node.groupId && node.visibility === 'public' ? (
+                    <span className="wb-row-flag" title={t('docs.audienceDeployment')}>
                       <EyeIcon size={12} />
                     </span>
                   ) : null}
@@ -399,8 +402,12 @@ export default function DocumentsPanel({
 
   return (
     <div className="wb-doc-workspace wb-document-list">
-      <PanelBar label={t('docs.title')} count={total} />
-      <PanelSearch value={search} onChange={setSearch} placeholder={t('docs.searchLoaded')} icon={<SearchIcon size={14} />} />
+      {indexSearch === undefined ? <>
+        <PanelBar label={t('docs.title')} count={total} />
+        <DirectoryToolbar>
+          <PanelSearch value={search} onChange={setSearch} placeholder={t('docs.searchLoaded')} icon={<SearchIcon size={14} />} />
+        </DirectoryToolbar>
+      </> : null}
       <p className="wb-document-loaded" role="status">{t('docs.loadedBranches', { n: children.get('')?.length ?? 0 })}</p>
       {peek
         ? createPortal(

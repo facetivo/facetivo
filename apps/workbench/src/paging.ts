@@ -1,9 +1,16 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { InfiniteData } from '@tanstack/react-query'
 import type { Paginated } from '@console/types'
 
-// The lists in this application are read by scrolling: a page arrives, and the bottom of the list
-// asks for the one after it. These are the two questions every one of them asks the same way.
+/** Keep the field responsive while paginated directories search the server. */
+export function useDirectoryQuery(search: string): string {
+  const [query, setQuery] = useState(() => search.trim())
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(search.trim()), 240)
+    return () => window.clearTimeout(timer)
+  }, [search])
+  return query
+}
 
 /** Everything that has arrived, in the order the server gave it. */
 export function useLoaded<T>(data?: InfiniteData<Paginated<T>>): T[] {

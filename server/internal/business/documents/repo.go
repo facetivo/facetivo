@@ -162,10 +162,52 @@ func (r *Repo) ListDocumentNodes(ctx context.Context, p DocumentListParams) (Doc
 	return DocumentListResult{Nodes: nodes, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
-func (r *Repo) GetDocumentBySlug(ctx context.Context, slug string) (*domain.Document, error) {
-	row := r.db.QueryRowContext(ctx,
-		`SELECT `+documentColumns+` FROM documents WHERE lower(slug) = lower($1)`, slug)
-	return scanDocument(row)
+type LibraryEntry struct {
+	ID       string                `json:"id"`
+	Title    string                `json:"title"`
+	Slug     string                `json:"slug"`
+	Format   domain.DocumentFormat `json:"format"`
+	HasDraft bool                  `json:"hasDraft"`
+	EditedAt time.Time             `json:"editedAt"`
+}
+
+type LibraryResult struct {
+	Items    []LibraryEntry `json:"items"`
+	Total    int            `json:"total"`
+	Page     int            `json:"page"`
+	PageSize int            `json:"pageSize"`
+}
+
+func (r *Repo) Library(ctx context.Context, p DocumentListParams, search string, draftsOnly bool) (LibraryResult, error) {
+	// Only the current writer's draft contributes a title, timestamp or match.
+	const source = ` FROM documents d
+		LEFT JOIN document_drafts mine ON mine.document_id = d.id AND mine.owner_id = $1
+		WHERE ` + documentHome + `
+		AND (NOT $4 OR mine.document_id IS NOT NULL)
+		AND ($5 = '' OR strpos(lower(d.slug), lower($5)) > 0 OR strpos(lower(d.title), lower($5)) > 0
+		      OR strpos(lower(mine.title), lower($5)) > 0)`
+	page, pageSize := platformdb.ClampPage(p.Page, p.PageSize)
+	result := LibraryResult{Items: []LibraryEntry{}, Page: page, PageSize: pageSize}
+	args := []any{p.OwnerID, platformdb.UUIDArray(p.VisibleGroups), p.GroupID, draftsOnly, search}
+	if err := r.db.QueryRowContext(ctx, "SELECT COUNT(*)"+source, args...).Scan(&result.Total); err != nil {
+		return result, fmt.Errorf("count document library: %w", err)
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT d.id, COALESCE(mine.title, d.title), d.slug, d.format,
+		mine.document_id IS NOT NULL, GREATEST(d.updated_at, mine.updated_at) AS edited_at`+source+`
+		ORDER BY edited_at DESC, d.id LIMIT $6 OFFSET $7`, append(args, pageSize, (page-1)*pageSize)...)
+	if err != nil {
+		return result, fmt.Errorf("list document library: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item LibraryEntry
+		if err := rows.Scan(&item.ID, &item.Title, &item.Slug, &item.Format, &item.HasDraft, &item.EditedAt); err != nil {
+			return result, fmt.Errorf("scan document library: %w", err)
+		}
+		item.EditedAt = item.EditedAt.UTC()
+		result.Items = append(result.Items, item)
+	}
+	return result, rows.Err()
 }
 
 // GetDocumentInHome reads a page by the name people use for it, in the one home that name can mean:
@@ -229,12 +271,20 @@ func (r *Repo) CreateDocument(ctx context.Context, ownerID string, groupID *stri
 	if in.Visibility != nil {
 		visibility = *in.Visibility
 	}
-	_, err := r.db.ExecContext(ctx, `
+	// The transaction applies the Agent turn's write fence to the returning insert.
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	row := tx.QueryRowContext(ctx, `
 		INSERT INTO documents (id, owner_id, group_id, parent_id, position, title, slug, format,
 			visibility, body, body_sha256, version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, `+bodyDigestSQL("$10")+`, 1, $11, $11)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, `+bodyDigestSQL("$10")+`, 1, $11, $11)
+		RETURNING `+documentColumns,
 		id, ownerID, groupID, in.ParentID, position, textOr(in.Title), slug, string(format),
 		string(visibility), textOr(in.Body), now)
+	created, err := scanDocument(row)
 	if err != nil {
 		switch {
 		case platformdb.IsUniqueViolation(err):
@@ -244,7 +294,10 @@ func (r *Repo) CreateDocument(ctx context.Context, ownerID string, groupID *stri
 		}
 		return nil, fmt.Errorf("create document: %w", err)
 	}
-	return r.GetDocumentBySlug(ctx, slug)
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit document creation: %w", err)
+	}
+	return created, nil
 }
 
 // UpdateDocument writes the fields the caller sent and bumps the version in the same statement, so

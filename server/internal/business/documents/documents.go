@@ -31,8 +31,7 @@ var documentSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*[a-z0-9]$`)
 // to the person who wrote it, and nothing of anybody else's is in it. Sharing is a later decision
 // with its own machinery (grants, links), and inventing a permission key now would lock in a
 // shape before there is anything to share with.
-// ErrSlugTaken is a name already used inside its home. A slug is what a tool and the tree call a
-// page by, so two pages in one home cannot share it.
+// ErrSlugTaken means another document in the same home already uses this Agent reference.
 var ErrSlugTaken = errors.New("document slug already in use")
 
 type Service struct {
@@ -139,6 +138,20 @@ func (s *Service) List(ctx context.Context, actor *domain.User, groupID string, 
 		OwnerID: actor.ID, GroupID: groupID, VisibleGroups: visible,
 		Page: page, PageSize: pageSize,
 	})
+}
+
+// Library lists individual pages in the current home, including the caller's own pending edits.
+func (s *Service) Library(ctx context.Context, actor *domain.User, groupID, search, filter string,
+	page, pageSize int) (LibraryResult, error) {
+	if filter != "" && filter != "drafts" {
+		return LibraryResult{}, httpx.ValidationError(map[string]string{"filter": "unknown document filter"})
+	}
+	visible, err := s.members.VisibleTo(ctx, actor)
+	if err != nil {
+		return LibraryResult{}, err
+	}
+	return s.repo.Library(ctx, DocumentListParams{OwnerID: actor.ID, GroupID: groupID,
+		VisibleGroups: visible, Page: page, PageSize: pageSize}, strings.TrimSpace(search), filter == "drafts")
 }
 
 // Get is reading a page by its identity. A URL carries the id because a name is a name inside a
@@ -751,13 +764,8 @@ func (s *Service) parent(ctx context.Context, actor *domain.User, id *string,
 	return &doc.ID, nil
 }
 
-// readable is the whole access rule for reading a page: your own, a group's you are in, or one
-// anybody here may open. The owner's pages stay in the tree either way — a public page is not
-// everybody's page, it is a page everybody may open, which is why it is reached by its slug rather
-// than by appearing in somebody else's list.
-//
-// A page in a group has no public half: who may read it is the group, and a group that could open
-// its pages to the whole deployment would be a door nobody in it agreed to.
+// Owners can read their documents. For other readers, personal documents use their visibility
+// setting and group documents inherit access from the group.
 func (s *Service) readable(ctx context.Context, actor *domain.User, doc *domain.Document) error {
 	if doc.OwnerID == actor.ID || (doc.GroupID == nil && doc.Visibility == domain.DocumentPublic) {
 		return nil

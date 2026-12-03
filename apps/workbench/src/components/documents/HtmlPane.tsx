@@ -27,13 +27,10 @@ const ScriptedDocument = lazy(() => import('./ScriptedDocument'))
 // not the schema.
 export default function HtmlPane({
   text,
-  wanted,
   running,
   onFailure,
 }: {
   text: string
-  /** The body needs a frame at all: something in it is code, a style or a handler. */
-  wanted: boolean
   /** The frame may run this body: it was allowed, or its author is writing it here. */
   running: boolean
   /** A refusal the pane above should show, or `null` once there is nothing to show. */
@@ -58,13 +55,5 @@ export default function HtmlPane({
     )
   }
 
-  // A page that needs nothing is read as content, and saying so is a note about reading rather than
-  // a state the reader decides: it stays with the page, under the text it describes. A page that
-  // does need something is already explained by the row above, so it gets no second sentence.
-  return (
-    <>
-      {wanted ? null : <p className="wb-doc-note">{t('docs.htmlNotice')}</p>}
-      <HtmlDocument text={text} />
-    </>
-  )
+  return <HtmlDocument text={text} />
 }

@@ -3,6 +3,7 @@ import Editor, { type OnMount } from '@monaco-editor/react'
 import type { editor, IPosition } from 'monaco-editor/editor/editor.api'
 import 'monaco-editor/editor/contrib/suggest/browser/suggestController'
 import '../../lib/monaco'
+import { observeEditorTheme, syncEditorTheme, workbenchEditorTheme } from '../../lib/workbenchEditorTheme'
 
 export interface SQLEditorHandle {
   selection: () => { from: number; to: number }
@@ -16,12 +17,13 @@ export interface SQLCompletion {
   detail?: string
 }
 
-export default function SQLEditor({ value, onChange, onRun, onReady, dark, label, completions }: {
+export default function SQLEditor({ value, onChange, onRun, onReady, dark, workbenchTheme = false, label, completions }: {
   value: string
   onChange: (value: string) => void
   onRun: () => void
   onReady: (editor: SQLEditorHandle | null) => void
   dark: boolean
+  workbenchTheme?: boolean
   label: string
   completions: SQLCompletion[]
 }) {
@@ -78,11 +80,14 @@ export default function SQLEditor({ value, onChange, onRun, onReady, dark, label
     })
   }
 
+  useEffect(() => workbenchTheme ? observeEditorTheme() : undefined, [workbenchTheme])
+
   const options: editor.IStandaloneEditorConstructionOptions = {
     ariaLabel: label, minimap: { enabled: false }, scrollBeyondLastLine: false,
     fontSize: 13, tabSize: 2, automaticLayout: true, padding: { top: 10, bottom: 10 }, wordWrap: 'on',
     wordBasedSuggestions: 'off', quickSuggestions: { other: true, comments: false, strings: false },
   }
-  return <Editor language="sql" height="100%" theme={dark ? 'vs-dark' : 'light'} value={value}
+  return <Editor language="sql" height="100%" theme={workbenchTheme ? workbenchEditorTheme : dark ? 'vs-dark' : 'light'}
+    beforeMount={workbenchTheme ? () => { syncEditorTheme() } : undefined} value={value}
     onChange={(next) => onChange(next ?? '')} onMount={onMount} options={options} />
 }

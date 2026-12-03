@@ -1,0 +1,58 @@
+package documents
+
+import (
+	"context"
+	"errors"
+	"os"
+	"testing"
+
+	platformdb "github.com/facetivo/facetivo/server/internal/platform/db"
+)
+
+func TestCreateDocumentReturnsInsertedPage(t *testing.T) {
+	dsn := os.Getenv("DOCUMENTS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set DOCUMENTS_TEST_DATABASE_URL to test document creation against PostgreSQL")
+	}
+	ctx := context.Background()
+	if err := platformdb.Migrate(ctx, dsn); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := platformdb.Open(ctx, dsn, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	ownerID, groupID := platformdb.NewID(), platformdb.NewID()
+	if _, err := pool.ExecContext(ctx, `INSERT INTO users (id, username, name, role_key, status)
+		VALUES ($1, $2, 'Document author', 'owner', 'active')`, ownerID, "author-"+ownerID[:8]); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, ownerID)
+	if _, err := pool.ExecContext(ctx, `INSERT INTO groups (id, name, created_by) VALUES ($1, $2, $3)`,
+		groupID, "Editorial "+groupID, ownerID); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.ExecContext(ctx, `DELETE FROM groups WHERE id = $1`, groupID)
+	defer pool.ExecContext(ctx, `DELETE FROM documents WHERE owner_id = $1`, ownerID)
+
+	// An author can keep a personal page and a group page under the same reference name.
+	repo := NewRepo(pool)
+	slug := "weekly-review"
+	first, err := repo.CreateDocument(ctx, ownerID, nil, slug, 0, DocumentWrite{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := "The editorial team's weekly review."
+	second, err := repo.CreateDocument(ctx, ownerID, &groupID, slug, 0, DocumentWrite{Body: &body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID == second.ID || second.GroupID == nil || *second.GroupID != groupID || second.Body != body {
+		t.Fatalf("group create returned the wrong page: %+v", second)
+	}
+	if _, err := repo.CreateDocument(ctx, ownerID, &groupID, slug, 1, DocumentWrite{}); !errors.Is(err, ErrSlugTaken) {
+		t.Fatalf("duplicate reference in the same group: %v", err)
+	}
+}

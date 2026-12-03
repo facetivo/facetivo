@@ -69,18 +69,13 @@ func New(repo *Repo, spaces GroupSpaces, declarations *datamodule.DatasetService
 	return &Service{repo: repo, spaces: spaces, declarations: declarations}
 }
 
-func (s *Service) List(ctx context.Context, actor *domain.User, page,
-	pageSize int, homes ...*string) (DashboardListResult, error) {
-	var home *string
-	if len(homes) > 0 {
-		home = homes[0]
-	}
+func (s *Service) List(ctx context.Context, actor *domain.User, home *string, query string, page, pageSize int) (DashboardListResult, error) {
 	visible, err := s.spaces.VisibleTo(ctx, actor)
 	if err != nil {
 		return DashboardListResult{}, err
 	}
 	return s.repo.ListDashboards(ctx, DashboardListParams{
-		UserID: actor.ID, VisibleGroups: visible, GroupID: home, Page: page, PageSize: pageSize,
+		UserID: actor.ID, VisibleGroups: visible, GroupID: home, Query: strings.TrimSpace(query), Page: page, PageSize: pageSize,
 	})
 }
 

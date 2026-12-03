@@ -1,0 +1,177 @@
+.resource-directory {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding-block-start: 0.75rem;
+}
+
+.resource-directory-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0.75rem 0.75rem;
+}
+
+.wb-page-host .resource-directory-tools .wb-pane-search {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.resource-directory-count {
+  padding-inline: 0.25rem;
+  color: rgb(var(--text-secondary));
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.resource-directory-row {
+  text-decoration: none;
+}
+
+.resource-directory-name {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.resource-directory-tag {
+  flex: none;
+  color: rgb(var(--link));
+  font-size: 0.75rem;
+}
+
+.resource-directory-row .wb-row-name {
+  min-width: 0;
+  overflow: hidden;
+  color: rgb(var(--text-primary));
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resource-directory-meta,
+.resource-directory-detail {
+  overflow: hidden;
+  color: rgb(var(--text-secondary));
+  font-size: 0.8125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resource-directory-meta { max-width: 40%; }
+.resource-directory-detail,
+.resource-directory-head { display: none; }
+
+[data-directory-index] .resource-directory {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--wb-content-gap) var(--wb-page-inset) 0;
+}
+
+[data-directory-index] .resource-directory-tools {
+  margin: 0 0 var(--wb-content-gap);
+}
+
+[data-directory-index] .resource-directory-tools .wb-pane-search {
+  max-width: 24rem;
+}
+
+[data-directory-index] .resource-directory-list {
+  padding: 0;
+  border-block-start: 1px solid rgb(var(--border-medium));
+}
+
+[data-directory-index] .resource-directory-row {
+  min-height: 2.75rem;
+  padding-inline: 0.5rem;
+  border-block-end: 1px solid rgb(var(--border-light));
+  border-radius: 0;
+}
+
+@container (min-width: 600px) {
+  [data-directory-index] .resource-directory-detail {
+    display: block;
+    width: 30%;
+  }
+
+  .resource-directory-list[data-columns='2'] {
+    --directory-tracks: 1.125rem minmax(0, 1fr) minmax(8rem, 18%);
+  }
+
+  .resource-directory-list[data-columns='3'] {
+    --directory-tracks: 1.125rem minmax(0, 2fr) minmax(0, 1.4fr) minmax(0, 1fr);
+  }
+
+  [data-directory-index] .resource-directory-list[data-columns] :is(.resource-directory-row, .resource-directory-head) {
+    display: grid;
+    grid-template-columns: var(--directory-tracks);
+    column-gap: 0.5rem;
+    padding-inline: 0.5rem;
+  }
+
+  [data-directory-index] .resource-directory-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    flex: none;
+    align-items: center;
+    min-height: 2rem;
+    border-bottom: 1px solid rgb(var(--border-light));
+    background: rgb(var(--surface-primary));
+    color: rgb(var(--text-secondary));
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+
+  .resource-directory-head > span:first-child { grid-column: 2; }
+  [data-directory-index] .resource-directory-list[data-columns] .resource-directory-detail { width: auto; grid-column: 3; }
+  [data-directory-index] .resource-directory-list[data-columns] .resource-directory-meta { grid-column: -2; }
+}
+
+.resource-directory-tools[data-has-views] {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+}
+
+.resource-directory-tools[data-has-views] .tabs {
+  max-width: 100%;
+  border-bottom: 0;
+}
+
+.resource-directory-tools[data-has-views] .wb-pane-search {
+  flex: 0 1 18rem;
+}
+
+@container (max-width: 580px) {
+  .resource-directory-tools[data-has-views] .wb-pane-search {
+    flex: 1 0 100%;
+    max-width: none;
+  }
+}
+
+.resource-directory-mobile-count { display: none; }
+
+@container (max-width: 599px) {
+  [data-directory-index] .resource-directory-mobile-count {
+    display: block;
+    padding: 0.5rem;
+    color: rgb(var(--text-secondary));
+    font-size: var(--font-size-xs);
+  }
+}
+
+@container (min-width: 600px) {
+  .resource-directory-head > :last-child,
+  .resource-directory-list[data-columns] .resource-directory-meta {
+    justify-self: end;
+    text-align: end;
+  }
+  .resource-directory-list[data-columns] .resource-directory-meta { max-width: 100%; }
+}

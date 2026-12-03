@@ -8,6 +8,7 @@ import { LoginPage } from './pages/Login'
 import { RequireUser, Shell, safeReturnTo } from './pages/shell/Shell'
 import { LegacyRedirect, SpaceHome, SpaceProvider, rememberedSpace, useSpace } from './state/space'
 
+const ConversationHistoryPage = lazy(() => import('./pages/chat/ConversationHistory').then((module) => ({ default: module.ConversationHistoryPage })))
 const ChatPage = lazy(() => import('./pages/chat/ChatPage').then((module) => ({ default: module.ChatPage })))
 const DocsPage = lazy(() => import('./pages/docs/DocsPage').then((module) => ({ default: module.DocsPage })))
 const PresetsPage = lazy(() => import('./pages/presets/PresetsPage').then((module) => ({ default: module.PresetsPage })))
@@ -18,7 +19,7 @@ const ExplorePage = lazy(() => import('./pages/dashboards/explore/ExplorePage').
 const AgentsPage = lazy(() => import('./pages/agents/AgentsPage').then((module) => ({ default: module.AgentsPage })))
 const AgentEntry = lazy(() => import('./pages/agents/AgentEntry').then((module) => ({ default: module.AgentEntry })))
 const SpaceSettingsPage = lazy(() => import('./pages/space/SpaceSettingsPage').then((module) => ({ default: module.SpaceSettingsPage })))
-const SpacePeoplePage = lazy(() => import('./pages/space/SpaceSettingsPage').then((module) => ({ default: module.SpacePeoplePage })))
+const SpacePeoplePage = lazy(() => import('./pages/space/SpacePeoplePage'))
 const SharedConversationPage = lazy(() => import('./pages/shared/SharedConversationPage').then((module) => ({ default: module.SharedConversationPage })))
 const ConnectorsPage = lazy(() => import('./pages/connectors/ConnectorsPage').then((module) => ({ default: module.ConnectorsPage })))
 
@@ -72,7 +73,7 @@ export function App() {
         >
           {/* A conversation has an address: reloading, bookmarking and going Back all work. */}
           <Route index element={page(<ChatPage />)} />
-          <Route path="history" element={page(<ChatPage />)} />
+          <Route path="history" element={page(<ConversationHistoryPage />)} />
           <Route path="c/:conversationId" element={page(<ChatPage />)} />
           {/* A page has an address too, and the tree beside it is the same sidebar. */}
           <Route path="doc" element={page(<DocsPage />)} />

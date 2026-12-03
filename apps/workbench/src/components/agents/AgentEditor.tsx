@@ -238,6 +238,9 @@ export default function AgentEditor({
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [scopeOpen, setScopeOpen] = useState(false)
+  const [currentSection, setCurrentSection] = useState('identity')
+  const scrollArea = useRef<HTMLDivElement>(null)
+  const jumpDestination = useRef<number | null>(null)
   const interfaceLanguage = useRef(locale)
   interfaceLanguage.current = locale
   const currentForm = useRef(form)
@@ -503,9 +506,26 @@ export default function AgentEditor({
   })
 
   const jump = (section: string) => {
-    const target = document.getElementById(`ag-${section}`)
+    const area = scrollArea.current
+    const target = area?.querySelector<HTMLElement>(`#ag-${section}`)
+    if (!area || !target) return
     if (target instanceof HTMLDetailsElement) target.open = true
-    target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    const margin = parseFloat(getComputedStyle(target).scrollMarginTop) || 0
+    const offset = area.scrollTop + target.getBoundingClientRect().top - area.getBoundingClientRect().top - margin
+    const top = Math.max(0, Math.min(offset, area.scrollHeight - area.clientHeight))
+    setCurrentSection(section)
+    jumpDestination.current = Math.abs(area.scrollTop - top) > 1 ? top : null
+    area.scrollTo({ top, behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  }
+
+  const trackSection = (area: HTMLDivElement) => {
+    if (jumpDestination.current !== null) return
+    const nodes = Array.from(area.querySelectorAll<HTMLElement>('.ag-section[id]'))
+    const atEnd = area.scrollTop > 0 && area.scrollTop + area.clientHeight >= area.scrollHeight - 1
+    const readingLine = area.getBoundingClientRect().top + Math.min(area.clientHeight / 5, 80)
+    const first = nodes[0]
+    const current = atEnd ? nodes.at(-1) : nodes.reverse().find((node) => node.getBoundingClientRect().top <= readingLine) ?? first
+    if (current) setCurrentSection(current.id.slice('ag-'.length))
   }
 
   if (editingId && agentQuery.isPending) {
@@ -542,7 +562,7 @@ export default function AgentEditor({
       ? t('agents.platformAgent')
       : t('agents.sharedBy', { name: agent?.ownerName || agent?.ownerId || '' })
     : ''
-  const meta = [accessMeta, providerName, modelName].filter(Boolean).join(' · ')
+  const meta = [...new Set([accessMeta, providerName, modelName].filter(Boolean))].join(' · ')
 
   const sections = [
     { id: 'identity', label: t('agents.identity') },
@@ -568,7 +588,7 @@ export default function AgentEditor({
           <AgentGlyph icon={form.icon} size={18} />
         </span>
         <div className="ag-header-text">
-          <h1 className="configuration-editor-title">{headerName.trim() || t('agents.new')}</h1>
+          <h1 className="wb-resource-title" title={headerName}>{headerName.trim() || t('agents.new')}</h1>
           <p className={`ag-header-meta${errors.name ? ' ag-header-error' : ''}`}>
             {errors.name || meta}
           </p>
@@ -609,11 +629,17 @@ export default function AgentEditor({
         {headSlot ? null : head}
 
       <nav className="ag-toc" aria-label={t('agents.sections')}>
+        <div className="ag-section-picker">
+          <Select aria-label={t('agents.sections')} value={currentSection} onChange={(event) => jump(event.target.value)}>
+            {sections.map((section) => <option key={section.id} value={section.id}>{section.label}</option>)}
+          </Select>
+        </div>
         <div className="ag-toc-inner">
           {sections.map((section) => (
             <a
               key={section.id}
               href={`#ag-${section.id}`}
+              aria-current={currentSection === section.id ? 'location' : undefined}
               className="ag-toc-item"
               onClick={(event) => { event.preventDefault(); jump(section.id) }}
             >
@@ -623,7 +649,13 @@ export default function AgentEditor({
         </div>
       </nav>
 
-      <div className="ag-scroll">
+      <div className="ag-scroll" ref={scrollArea}
+        onScroll={(event) => trackSection(event.currentTarget)}
+        onScrollEnd={(event) => {
+          const destination = jumpDestination.current
+          jumpDestination.current = null
+          if (destination !== null && Math.abs(event.currentTarget.scrollTop - destination) > 1) trackSection(event.currentTarget)
+        }}>
         <div className="ag-column">
           {agentQuery.isError ? <p role="alert">{errorText(agentQuery.error)} <Button onClick={() => void agentQuery.refetch()}>{t('docs.reload')}</Button></p> : null}
           {conflict ? <p role="alert">{t('docs.conflict')}</p> : null}
@@ -898,8 +930,8 @@ export default function AgentEditor({
                                   <ToolGlyph name={tool.icon} />
                                 </span>
                                 <span className="ag-tool-body">
-                                  <span className="ag-tool-name">{tool.name}</span>
-                                  <span className="ag-tool-desc">{tool.description}</span>
+                                  <span className="ag-tool-name" title={tool.name}>{tool.name}</span>
+                                  <span className="ag-tool-desc" title={tool.description}>{tool.description}</span>
                                 </span>
                                 <span className="ag-tool-check">
                                   {on ? <CheckIcon size={13} /> : null}
@@ -1065,7 +1097,7 @@ export default function AgentEditor({
       <Modal
         open={reloadOpen}
         onClose={() => { if (!agentQuery.isFetching) setReloadOpen(false) }}
-        title={t('agents.unsavedTitle')}
+        title={t('common.discardChangesTitle')}
         description={t('agents.unsavedDescription')}
         footer={<>
           <Button variant="secondary" disabled={agentQuery.isFetching} onClick={() => setReloadOpen(false)}>{t('common.cancel')}</Button>

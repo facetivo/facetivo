@@ -621,6 +621,14 @@ select:focus-visible {
   font-size: 0.75rem;
 }
 
+.btn-icon {
+  flex: none;
+  width: 2.125rem;
+  padding: 0;
+}
+
+.btn-icon.btn-sm { width: 1.75rem; }
+
 .btn-primary {
   background: var(--cui-color-accent);
   border-color: var(--cui-color-accent);
@@ -2219,10 +2227,18 @@ select:focus-visible {
   cursor: not-allowed;
 }
 
+.menu-item-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* A menu of places, one of which you are already in: the check sits at the far end, away from the
    names, which are what the reader is scanning. */
 .menu-item-check {
   display: inline-flex;
+  flex: none;
   margin-left: auto;
   color: var(--cui-color-text-muted);
 }

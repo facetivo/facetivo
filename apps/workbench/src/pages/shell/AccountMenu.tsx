@@ -8,8 +8,9 @@ import { useTheme } from '@console/state/theme'
 import { useToast } from '@console/state/toast'
 import { catalogs } from '@console/i18n/locales'
 import { workbenchApi as api } from '@console/lib/api'
+import { DiscardChangesDialog } from '../../components/DiscardChangesDialog'
 
-export function AccountMenu({ flat = false }: { flat?: boolean }) {
+export function AccountMenu() {
   const { t, errorText } = useI18n()
   const { user, logout } = useAuth()
   const { push } = useToast()
@@ -24,7 +25,7 @@ export function AccountMenu({ flat = false }: { flat?: boolean }) {
   }
   return <>
     <Menu label={t('layout.accountMenu')} panelWidth={232}
-      trigger={<span className="wb-account-trigger"><Avatar name={user.name} size={28} plain />{flat ? null : <span>{user.name}</span>}</span>}
+      trigger={<span className="wb-account-trigger"><Avatar name={user.name} size={28} plain /></span>}
       header={<><p className="menu-panel-header-name">{user.name}</p><p className="menu-panel-header-meta">{user.email || `@${user.username}`}</p></>}
       items={[
         { label: t('account.preferences'), icon: <SettingsIcon size={15} />, onSelect: () => setPreferences(true) },
@@ -66,23 +67,25 @@ function Preferences({ onClose }: { onClose: () => void }) {
     footer={<Button loading={saving} disabled={!dirty || !name.trim()} variant="primary" onClick={() => void save()}>{t('common.save')}</Button>}>
     <div className="dialog-stack">
       <Field label={t('account.name')}><Input value={name} disabled={saving} onChange={(event) => { setName(event.target.value); setSaved(false) }} /></Field>
-      <Field label={t('layout.language')}><Select value={locale} onChange={(event) => { const next = event.target.value; if (next === 'en' || next === 'zh') setLocale(next) }}>
-        {Object.entries(catalogs).map(([code, one]) => <option key={code} value={code}>{one.name}</option>)}
-      </Select></Field>
-      <Field label={t('layout.appearance')}><Select value={choice} onChange={(event) => { if (event.target.value === 'light' || event.target.value === 'dark') setChoice(event.target.value) }}>
-        <option value="light">{t('layout.themeLight')}</option><option value="dark">{t('layout.themeDark')}</option>
-      </Select></Field>
-      {config?.mode === 'standalone' ? <>
-        <Field label={t('account.currentPassword')}><Input type="password" autoComplete="current-password" disabled={saving} value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></Field>
-        <Field label={t('account.newPassword')} hint={t('account.passwordHint')}><Input type="password" autoComplete="new-password" disabled={saving} value={password} onChange={(event) => setPassword(event.target.value)} /></Field>
-        <Field label={t('account.confirmPassword')}><Input type="password" autoComplete="new-password" disabled={saving} value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></Field>
-      </> : null}
+      <div className="wb-preference-options">
+        <Field label={t('layout.language')}><Select value={locale} onChange={(event) => { const next = event.target.value; if (next === 'en' || next === 'zh') setLocale(next) }}>
+          {Object.entries(catalogs).map(([code, one]) => <option key={code} value={code}>{one.name}</option>)}
+        </Select></Field>
+        <Field label={t('layout.appearance')}><Select value={choice} onChange={(event) => { if (event.target.value === 'light' || event.target.value === 'dark') setChoice(event.target.value) }}>
+          <option value="light">{t('layout.themeLight')}</option><option value="dark">{t('layout.themeDark')}</option>
+        </Select></Field>
+      </div>
+      {config?.mode === 'standalone' ? <details className="wb-password-settings">
+        <summary>{t('layout.changePassword')}</summary>
+        <div className="dialog-stack">
+          <Field label={t('account.currentPassword')}><Input type="password" autoComplete="current-password" disabled={saving} value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></Field>
+          <Field label={t('account.newPassword')} hint={t('account.passwordHint')}><Input type="password" autoComplete="new-password" disabled={saving} value={password} onChange={(event) => setPassword(event.target.value)} /></Field>
+          <Field label={t('account.confirmPassword')}><Input type="password" autoComplete="new-password" disabled={saving} value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></Field>
+        </div>
+      </details> : null}
       {failure ? <p className="field-error" role="alert">{failure}</p> : null}
       {saved ? <p className="wb-settings-note" role="status">{t('common.saved')}</p> : null}
     </div>
   </Modal>
-  <Modal open={confirming} onClose={() => setConfirming(false)} title={t('agents.unsavedTitle')} size="sm"
-    footer={<><Button onClick={() => setConfirming(false)}>{t('agents.keepEditing')}</Button><Button variant="danger" onClick={onClose}>{t('agents.discard')}</Button></>}>
-    <p>{t('agents.unsaved')}</p>
-  </Modal></>
+  <DiscardChangesDialog open={confirming} onKeepEditing={() => setConfirming(false)} onDiscard={onClose} /></>
 }

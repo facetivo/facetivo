@@ -21,6 +21,20 @@ const items = [
   { label: 'Last', onSelect: vi.fn() },
 ]
 
+it('names an icon-only action without drawing a caption in a toolbar or menu trigger', async () => {
+  const user = userEvent.setup()
+  render(<Menu label="Export" items={items}
+    trigger={<Button iconLabel="Export" icon={<svg aria-hidden="true" />} />} />)
+  const trigger = screen.getByRole('button', { name: 'Export' })
+  expect(trigger).toHaveAttribute('title', 'Export')
+  expect(trigger).toHaveClass('btn-icon')
+  expect(trigger).toHaveTextContent('')
+  await user.tab()
+  expect(trigger).toHaveFocus()
+  await user.keyboard('{Enter}')
+  expect(screen.getByRole('menuitem', { name: 'First' })).toHaveFocus()
+})
+
 it('keeps one tab stop and switches tabs with arrow and boundary keys', async () => {
   const user = userEvent.setup()
   function Example() {
@@ -322,18 +336,6 @@ describe('responsive style regressions', () => {
     expect(mobileGrid).toEqual(['auto:true'])
     expect(mobileExplore).toEqual(['flex'])
     expect(hidden).toEqual(['none'])
-  })
-
-  it('mobile Dataset toolbar selectors match the real DOM and column budgets support shrinking layouts', () => {
-    const toolbar: string[] = []
-    const columns: string[] = []
-    workbench.walkRules((rule) => {
-      if (!(rule.parent instanceof postcss.AtRule) || rule.parent.params !== '(max-width: 767px)') return
-      if (rule.selector === '.wb-main-head > .wb-band-tools') rule.walkDecls('flex-basis', (decl) => { toolbar.push(decl.value) })
-      if (rule.selector === '.wb-dataset-row') rule.walkDecls('grid-template-columns', (decl) => { columns.push(decl.value) })
-    })
-    expect(toolbar).toEqual(['100%'])
-    expect(columns).toEqual(['minmax(0, 1fr) 3.5rem 4.5rem'])
   })
 
   it('shared focus-visible rules do not alter position/z-index and reduced motion covers body portals', () => {

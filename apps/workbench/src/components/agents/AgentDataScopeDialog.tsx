@@ -43,8 +43,8 @@ export function AgentDataScopeDialog({ agentId, groupId, onClose }: {
       {scope.isError ? <div><p role="alert" className="field-error">{errorText(scope.error)}</p>
         <Button size="sm" onClick={() => void scope.refetch()}>{t('common.retry')}</Button></div> : null}
       {value ? <>
-        <Field label={t('agents.dataScopeMode')}>
-          <Select value={value.custom ? 'custom' : 'inherit'} disabled={busy}
+        <Field label={t('agents.dataScopeMode')} htmlFor="agent-data-scope-mode">
+          <Select id="agent-data-scope-mode" value={value.custom ? 'custom' : 'inherit'} disabled={busy}
             onChange={(event) => setDraft({ ...value, custom: event.target.value === 'custom' })}>
             <option value="inherit">{t('agents.dataScopeInherit')}</option>
             <option value="custom">{t('agents.dataScopeCustom')}</option>

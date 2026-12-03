@@ -4,7 +4,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-quer
 import { workbenchApi as api, ApiError } from '@console/lib/api'
 import { useI18n } from '@console/i18n'
 import type { MessageKey } from '@console/i18n'
-import { Button, Combobox, EmptyState, Field, Input, Menu, Modal, Select, Spinner } from '@console/components/ui'
+import { Button, Combobox, Field, Input, Menu, Modal, Select, Spinner } from '@console/components/ui'
 import { LocalizedTextField, trimLocalizedValue, type LocalizedValue } from '@console/components/LocalizedContent'
 import type {
   Dashboard,
@@ -17,12 +17,12 @@ import type {
 import ChartCard from '../../../chart-spec/render/ChartCard'
 import type { ChartChrome } from '../../../chart-spec/render/ChartCard'
 import { BoardPalette } from '../../../chart-spec/render/palette'
-import { ChevronDownIcon, PlusIcon } from '@console/components/icons'
+import { ChevronDownIcon, DownloadIcon, MoreIcon, PencilIcon, PlusIcon } from '@console/components/icons'
 import { pickText } from '../../../chart-spec/model/text'
 import { press } from '@console/lib/analytics'
 import { useSpace } from '../../../state/space'
-import { nextPage, useLoaded } from '../../../paging'
-import { PageHead, ResourceLanding, useHeadSlot, WorkPane } from '../../shell/Pane'
+import { useDirectoryQuery, nextPage, useLoaded } from '../../../paging'
+import { PageHead, useHeadSlot, WorkPane } from '../../shell/Pane'
 import './dashboard-content.css'
 import { JsonEditor } from '../../../components/JsonEditor'
 import { dashboardDrafts } from '../../../state/dashboardDraft'
@@ -652,7 +652,6 @@ export function DashboardPage() {
     setTextEditing(null)
   }
 
-  // The dashboard settings edit its name, description and palette.
   const [settings, setSettings] = useState(false)
 
   // A text panel is written in place: no dataset, no query, just the author's words and their look.
@@ -693,9 +692,11 @@ export function DashboardPage() {
   const [confirming, setConfirming] = useState(false)
   const [paneOpen, setPaneOpen] = useState(true)
   const createSlot = useHeadSlot()
+  const [search, setSearch] = useState('')
+  const query = useDirectoryQuery(search)
   const listQuery = useInfiniteQuery({
-    queryKey: ['dashboards', space.homeKey],
-    queryFn: ({ pageParam }) => api.listDashboards({ group: space.homeKey, page: pageParam, pageSize: PAGE_SIZE }),
+    queryKey: ['dashboards', space.homeKey, query],
+    queryFn: ({ pageParam }) => api.listDashboards({ group: space.homeKey, q: query || undefined, page: pageParam, pageSize: PAGE_SIZE }),
     initialPageParam: 1,
     getNextPageParam: nextPage,
     staleTime: 30_000,
@@ -712,6 +713,9 @@ export function DashboardPage() {
     <DashboardsPanel
       items={boards}
       total={boardTotal}
+      search={search}
+      onSearch={setSearch}
+      filtered={Boolean(query)}
       folders={foldersQuery.data?.items ?? []}
       loading={listQuery.isPending || foldersQuery.isPending}
       error={listQuery.error ?? foldersQuery.error}
@@ -740,6 +744,7 @@ export function DashboardPage() {
       <WorkPane
         label={t('dashboards.title')}
         listHref={space.href('/dashboard')}
+        directoryIndex
         open={paneOpen}
         onOpenChange={setPaneOpen}
         className="wb-dashboard wb-dashboard-content wb-dashboard-index"
@@ -747,24 +752,7 @@ export function DashboardPage() {
         listAction={listAction}
         panel={panelNode}
       >
-        <ResourceLanding title={t('dashboards.title')} description={t('dashboards.newHint')}>
-          {listQuery.isPending ? <div className="panel-loading"><Spinner /></div> : listQuery.isError ? (
-            <p className="field-error" role="alert">{listQuery.error.message}</p>
-          ) : boards.length === 0 ? (
-            <EmptyState title={t('dashboards.emptyTitle')} description={t('dashboards.emptyHint')} />
-          ) : (
-            <div className="wb-dashboard-overview" role="list">
-              {boards.map((one) => <div key={one.id} role="listitem">
-                <button type="button" className="wb-dashboard-overview-row" title={one.description || one.name} onClick={() => navigate(space.href(`/dashboard/${one.id}`))}>
-                  <span className="wb-dashboard-overview-name"><strong>{one.name}</strong></span>
-                  <span className="wb-dashboard-overview-count">{t('dashboards.panelCount', { count: one.panelCount })}</span>
-                  <time dateTime={one.updatedAt} title={one.updatedAt}>{new Date(one.updatedAt).toLocaleDateString(locale)}</time>
-                </button>
-              </div>)}
-              {listQuery.hasNextPage ? <Button size="sm" loading={listQuery.isFetchingNextPage} onClick={() => void listQuery.fetchNextPage()}>{t('common.loadMore')}</Button> : null}
-            </div>
-          )}
-        </ResourceLanding>
+        {null}
       </WorkPane>
     )
   }
@@ -804,26 +792,22 @@ export function DashboardPage() {
       head={
         <div className="wb-dashboard-heading">
           {editingLayout ? <input
-            className="wb-dashboard-name"
+            className="wb-resource-title wb-dashboard-name"
             value={draft.name}
             aria-label={t('dashboards.name')}
             maxLength={120}
             onChange={(event) => commit({ ...draft, name: event.target.value })}
-          /> : <h1 className="wb-page-title" title={draft.name}>{draft.name}</h1>}
+          /> : <h1 className="wb-resource-title" title={draft.name}>{draft.name}</h1>}
           {dirty ? <span className="wb-dashboard-dirty" role="status">{t('dashboards.unsaved')}</span> : null}
         </div>
       }
       action={
-        <div className="wb-dashboard-actions" data-editing={editingLayout || dirty || undefined}>
+        <div className="wb-dashboard-actions" data-dirty={dirty || undefined}>
           {editingLayout ? (
             <Menu
               label={t('dashboards.addPanel')}
-              triggerClassName="wb-dashboard-export"
-              trigger={
-                <Button size="sm" variant="secondary" disabled={panels.length >= 60}>
-                  <PlusIcon size={13} /> {t('dashboards.addPanel')}
-                </Button>
-              }
+              trigger={<Button size="sm" variant="secondary" disabled={panels.length >= 60}
+                iconLabel={t('dashboards.addPanel')} icon={<PlusIcon size={16} />} />}
               items={[
                 { label: t('dashboards.addDataPanel'), onSelect: openAdd },
                 { label: t('dashboards.addTextPanel'), onSelect: () => openText() },
@@ -832,8 +816,10 @@ export function DashboardPage() {
             />
           ) : null}
           <Button size="sm" variant={dirty || editingLayout ? 'ghost' : 'primary'} aria-pressed={editingLayout}
+            iconLabel={editingLayout ? undefined : t('common.edit')}
+            icon={editingLayout ? undefined : <PencilIcon size={16} />}
             onClick={() => setEditingLayout((current) => !current)}>
-            {t(editingLayout ? 'dashboards.done' : 'common.edit')}
+            {editingLayout ? t('dashboards.done') : null}
           </Button>
           {dirty ? <Button
             size="sm"
@@ -844,11 +830,9 @@ export function DashboardPage() {
             {t('dashboards.save')}
           </Button> : null}
           <Menu
-            label={t('dashboards.export')}
-            triggerClassName="wb-dashboard-export"
-            // The progress is said on the button, not as a line in the board: a line would push the
-            // board down while it is being captured and put a gap at the top of the picture.
-            trigger={<Button size="sm" variant="ghost">{t(exporting ? 'dashboards.exporting' : 'dashboards.export')}</Button>}
+            label={t(exporting ? 'dashboards.exporting' : 'dashboards.export')}
+            trigger={<Button size="sm" variant="ghost" loading={Boolean(exporting)}
+              iconLabel={t(exporting ? 'dashboards.exporting' : 'dashboards.export')} icon={<DownloadIcon size={16} />} />}
             items={[
               { label: t('dashboards.exportImage'), disabled: exporting !== '', onSelect: () => void exportBoard('png') },
               { label: t('dashboards.exportPdf'), disabled: exporting !== '', onSelect: () => void exportBoard('pdf') },
@@ -861,7 +845,7 @@ export function DashboardPage() {
             label={t('dashboards.more')}
             panelWidth={190}
             trigger={
-              <span className="wb-dashboard-settings" title={t('dashboards.more')}>⋯</span>
+              <span className="wb-dashboard-settings" title={t('dashboards.more')}><MoreIcon size={16} /></span>
             }
             items={[
               { label: t('dashboards.menuSettings'), onSelect: () => setSettings(true) },
@@ -946,10 +930,9 @@ export function DashboardPage() {
                     </span>
                     {editingLayout ? <div className="wb-dashboard-section-actions">
                       {!collapsed ? <Button size="sm" variant="secondary" disabled={panels.length >= 60}
-                        onClick={() => navigate(exploreHref(undefined, section))}>
-                        <PlusIcon size={13} /> {t('dashboards.addDataPanel')}
-                      </Button> : null}
-                      <Menu label={t('dashboards.more')} trigger={<Button size="sm" variant="ghost">⋯</Button>}
+                        iconLabel={t('dashboards.addDataPanel')} icon={<PlusIcon size={16} />}
+                        onClick={() => navigate(exploreHref(undefined, section))} /> : null}
+                      <Menu label={t('dashboards.more')} trigger={<Button size="sm" variant="ghost" iconLabel={t('dashboards.more')} icon={<MoreIcon size={16} />} />}
                         items={[
                           { label: t('dashboards.renameSection'), onSelect: () => openSection(section) },
                           { label: t('dashboards.deleteSection'), tone: 'danger', onSelect: () => setSectionDeleting(section) },
@@ -1189,13 +1172,6 @@ export function DashboardPage() {
         }
       >
         <div className="dialog-stack">
-          <Field label={t('dashboards.name')}>
-            <Input
-              value={draft.name}
-              maxLength={120}
-              onChange={(event) => commit({ ...draft, name: event.target.value })}
-            />
-          </Field>
           <Field label={t('dashboards.description')}>
             <Input
               value={draft.description}

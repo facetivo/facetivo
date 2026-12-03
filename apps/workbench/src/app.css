@@ -1,321 +1,5 @@
-/* The layout retains rem-based sizing adapted from LibreChat's sidebar and chat styles. */
-:root {
-  --white: 255 255 255;
-  --black: 0 0 0;
-  --gray-20: 250 251 252;
-  --gray-50: 241 243 246;
-  --gray-100: 237 241 247;
-  --gray-200: 225 230 238;
-  --gray-300: 203 211 224;
-  --gray-400: 144 154 170;
-  --gray-500: 84 94 110;
-  --gray-600: 68 79 96;
-  --gray-650: 59 70 88;
-  --gray-700: 48 54 68;
-  --gray-800: 30 38 51;
-  --gray-850: 33 37 45;
-  --gray-875: 29 32 38;
-  --gray-900: 23 25 30;
-  --green-500: 16 185 129;
-  --green-700: 4 120 87;
-  --green-800: 6 95 70;
-  --red-300: 252 165 165;
-  --red-400: 248 113 113;
-  --red-600: 220 38 38;
-  --red-700: 185 28 28;
-  --amber-500: 245 158 11;
-  --amber-700: 180 83 9;
-  --blue-400: 96 165 250;
-  --blue-600: 37 99 235;
-  --accent: 50 86 172;
-  --accent-hover: 39 72 147;
-  --accent-text: var(--white);
-  --accent-soft: 232 238 251;
-
-  /* Every size is in rem so one root font-size scales the whole interface. The reading size is a
-     notch under the base: a transcript is skimmed in a column beside other panes, not read at
-     length, and 16px in a 480px column wraps every third word. */
-  --font-size-xs: 0.75rem;
-  --font-size-sm: 0.875rem;
-  --font-size-base: 1rem;
-  --markdown-font-size: 0.875rem;
-  --conversation-font-size: 0.9375rem;
-  --conversation-detail-size: 0.875rem;
-  --conversation-meta-size: 0.8125rem;
-  --conversation-line-height: 1.7;
-  --ui-scale: 1;
-
-  /* rounded-theme-control / rounded-theme-surface / rounded-theme-surface-lg */
-  --theme-control-radius: 0.4375rem;
-  --theme-surface-radius: 0.625rem;
-  --theme-large-surface-radius: 0.875rem;
-  --theme-space-normal: 0.75rem;
-  --theme-space-compact: 0.375rem;
-  /* Side gutters for the conversation column: one value for a phone, one for anything wider. */
-  --wb-gutter: 1rem;
-  --wb-gutter-wide: 1.5rem;
-  --theme-motion-normal: 200ms;
-  --theme-motion-fast: 150ms;
-  --theme-button-height: 2.5rem;
-  --theme-field-height: 2.5rem;
-  --theme-auth-field-height: 2.75rem;
-  --theme-auth-button-height: 3rem;
-  --theme-auth-control-radius: 1rem;
-  --theme-auth-action-radius: 0.5rem;
-
-  --header-height: 3.25rem;
-  /* Two columns, two widths. The sidebar carries names, so it is a column you can read; the list
-     beside the page is the wider one, because it is where the page's own rows are. */
-  --rail-width: 12.25rem;
-  --rail-width-collapsed: 3.25rem;
-  --pane-width: 20rem;
-  --thread-max-width: 48rem;
-  --artifacts-width: 320px;
-
-  --text-primary: var(--gray-800);
-  --text-secondary: var(--gray-600);
-  --stream-tint: var(--text-secondary);
-  /* What a chart is drawn in. One hue for every series: a bar and the line above it are the
-     same answer, not two variables being compared. */
-  --chart-stroke: var(--blue-600);
-  /* Several answers on one axis is a comparison, and a comparison has to be told apart. Same
-     primitives, in the order a reader meets them; a fifth series starts the list again. */
-  --chart-series-1: var(--blue-600);
-  --chart-series-2: var(--green-700);
-  --chart-series-3: var(--amber-700);
-  --chart-series-4: var(--red-600);
-  /* Syntax colours, named by role so a code block reads the same anywhere it appears.
-     Light uses the palette's dark end; the dark theme needs the light end of the same hues. */
-  --code-keyword: var(--blue-600);
-  --code-string: var(--green-700);
-  --code-number: var(--amber-700);
-  --code-comment: var(--gray-400);
-  --code-title: var(--gray-800);
-  --text-secondary-alt: var(--gray-500);
-  --text-tertiary: var(--gray-500);
-  --text-muted: 105 110 121;
-  --text-disabled: var(--gray-400);
-  --text-warning: var(--amber-700);
-  --text-destructive: var(--red-600);
-  --link: var(--accent);
-  --border-light: var(--gray-200);
-  --border-medium: var(--gray-300);
-  --border-heavy: var(--gray-400);
-  --focus-control: var(--gray-800);
-  --surface-active: var(--gray-100);
-  --surface-active-alt: var(--gray-200);
-  --surface-hover: var(--gray-200);
-  --surface-primary: var(--white);
-  --surface-primary-alt: var(--gray-50);
-  --surface-secondary: var(--gray-50);
-  --surface-secondary-alt: var(--gray-200);
-  --surface-tertiary: var(--gray-100);
-  --surface-dialog: var(--white);
-  --surface-popover: var(--surface-primary);
-  --surface-canvas: var(--gray-20);
-  --surface-chat: var(--white);
-  --surface-transcript: var(--surface-canvas);
-  --surface-composer: var(--surface-primary);
-  --surface-user-message: var(--surface-tertiary);
-  --surface-nav-hover: var(--surface-active-alt);
-  --surface-nav-selected: var(--accent-soft);
-  --surface-sidebar: var(--surface-primary-alt);
-  --surface-submit: var(--accent);
-  --surface-submit-hover: var(--accent-hover);
-  /* Green on a light page is dark green; the same green on a dark page has to be a light one, or
-     the mark it makes is a mark nobody can see. */
-  --status-positive: var(--green-700);
-  --status-error: var(--red-700);
-  --status-error-subtle: 254 242 242;
-  --status-error-border: var(--red-300);
-  --button-primary: var(--accent);
-  --button-primary-hover: var(--accent-hover);
-  --text-inverted: var(--white);
-}
-
-/* Keep shared controls and portaled dialogs in the same Workbench palette. */
-:root,
-[data-theme='dark'] {
-  --cui-color-background-default: rgb(var(--surface-canvas));
-  --cui-color-background-panel: rgb(var(--surface-primary));
-  --cui-color-background-muted: rgb(var(--surface-secondary));
-  --cui-color-background-hover: rgb(var(--surface-secondary));
-  --cui-color-background-active: rgb(var(--surface-nav-selected));
-  --cui-color-background-secondary: rgb(var(--surface-primary-alt));
-  --cui-color-stroke-default: rgb(var(--border-light));
-  --cui-color-stroke-muted: rgb(var(--border-light));
-  --cui-color-stroke-intense: rgb(var(--border-medium));
-  --cui-color-text-default: rgb(var(--text-primary));
-  --cui-color-text-muted: rgb(var(--text-secondary));
-  --cui-color-text-disabled: rgb(var(--text-disabled));
-  --cui-color-title-default: rgb(var(--text-primary));
-  --cui-color-title-muted: rgb(var(--text-secondary));
-  --cui-color-text-primary: rgb(var(--link));
-  --cui-color-text-link: rgb(var(--link));
-  --cui-color-accent: rgb(var(--accent));
-  --cui-color-outline: rgb(var(--link));
-  --cui-color-text-on-accent: rgb(var(--accent-text));
-}
-
-[data-theme='dark'] {
-  --accent: 164 191 255;
-  --accent-hover: 190 209 255;
-  --accent-text: 20 36 66;
-  --accent-soft: 43 59 91;
-  --text-primary: var(--gray-100);
-  --text-secondary: 170 181 198;
-  --stream-tint: var(--text-secondary);
-  --chart-stroke: var(--blue-400);
-  --chart-series-1: var(--blue-400);
-  --chart-series-2: var(--green-500);
-  --chart-series-3: var(--amber-500);
-  --chart-series-4: var(--red-400);
-  --code-keyword: var(--blue-400);
-  --code-string: 134 239 172;
-  --code-number: var(--amber-500);
-  --code-comment: var(--gray-500);
-  --code-title: var(--gray-100);
-  --text-secondary-alt: var(--gray-400);
-  --text-tertiary: var(--gray-400);
-  --text-muted: 179 182 189;
-  --text-warning: var(--amber-500);
-  --text-destructive: var(--red-400);
-  --link: var(--accent);
-  --border-light: 53 61 75;
-  --border-medium: 74 86 105;
-  --border-heavy: var(--gray-400);
-  --focus-control: var(--gray-100);
-  --surface-active: var(--gray-700);
-  --surface-active-alt: var(--gray-700);
-  --surface-hover: var(--gray-650);
-  --surface-primary: var(--gray-850);
-  --surface-primary-alt: var(--gray-875);
-  --surface-secondary: var(--gray-875);
-  --surface-secondary-alt: var(--gray-700);
-  --surface-tertiary: var(--gray-700);
-  --surface-dialog: var(--surface-primary);
-  --surface-popover: var(--surface-primary);
-  --surface-canvas: var(--gray-900);
-  --surface-chat: var(--gray-700);
-  --surface-transcript: var(--surface-canvas);
-  --surface-composer: var(--surface-primary);
-  --surface-user-message: var(--surface-tertiary);
-  --surface-nav-hover: var(--surface-active-alt);
-  --surface-nav-selected: var(--accent-soft);
-  --surface-sidebar: var(--surface-primary-alt);
-  --surface-submit: var(--accent);
-  --surface-submit-hover: var(--accent-hover);
-  --status-positive: var(--green-500);
-  --status-error: var(--red-700);
-  --status-error-subtle: 69 10 10;
-  --status-error-border: var(--red-300);
-  --button-primary: var(--accent);
-  --button-primary-hover: var(--accent-hover);
-  --text-inverted: var(--white);
-}
-
-html {
-  font-size: calc(100% * var(--ui-scale));
-}
-
-body {
-  margin: 0;
-  background: rgb(var(--surface-canvas));
-  color: rgb(var(--text-primary));
-  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-  font-size: var(--font-size-base);
-}
-
 .boot {
   height: 100%;
-}
-
-.wb-login-title {
-  display: flex;
-  align-items: center;
-  gap: 0.625rem;
-}
-
-.wb-login-title img {
-  flex: none;
-}
-
-/* Presentation: relative flex w-full grow overflow-hidden on the canvas. One row — the sidebar, the
-   page's list, and the page — because the sidebar is the one column that never leaves. */
-.wb-shell {
-  display: flex;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-  background: rgb(var(--surface-canvas));
-}
-
-/* The space, at the head of the sidebar: whose work this window is showing, and the way to another
-   one. It is a name rather than a tooltip because a name nobody reads is not a name.
-   One row in both states: folding the rail narrows it, it does not make the head taller — a head
-   that grew would push everything under it down, and back up again on the next fold. */
-.wb-rail-head {
-  display: flex;
-  height: 2.25rem;
-  flex: none;
-  align-items: center;
-  gap: 0.25rem;
-}
-
-.wb-rail-head .menu-trigger {
-  min-width: 0;
-  align-self: stretch;
-  flex: 1;
-  justify-content: flex-start;
-  padding: 0 0.375rem;
-  border-radius: 0.5rem;
-}
-
-.wb-rail-head .menu-trigger:hover,
-.wb-rail-head .menu-trigger[aria-expanded='true'] {
-  background: rgb(var(--surface-nav-hover));
-}
-
-/* Folded, the head is the glyph alone, centered on the same axis as the icons below it. */
-.wb-rail-collapsed .wb-rail-head .menu-trigger {
-  justify-content: center;
-  padding: 0;
-}
-
-.wb-space-trigger {
-  display: inline-flex;
-  min-width: 0;
-  align-items: center;
-  gap: 0.5rem;
-  color: rgb(var(--text-primary));
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-
-.wb-space-glyph {
-  display: inline-flex;
-  width: 1.375rem;
-  height: 1.375rem;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  border-radius: 0.375rem;
-  background: rgb(var(--surface-active));
-  color: rgb(var(--text-primary));
-}
-
-/* A person's own space is not a place somebody put you in: it carries no slab. */
-.wb-space-glyph-self {
-  background: transparent;
-  color: rgb(var(--text-secondary));
-}
-
-.wb-space-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* An address naming a group this account is not in: said, rather than quietly redirected. */
@@ -337,230 +21,6 @@ body {
   color: rgb(var(--text-tertiary));
   font-family: var(--font-mono);
   font-size: 0.75rem;
-}
-
-/* A catalogue split by how its rows got here: this space's own work, then what was shared in. */
-.wb-dataset-group {
-  margin-bottom: 1.25rem;
-}
-
-.wb-dataset-group-title {
-  margin: 0 0 0.5rem;
-  color: rgb(var(--text-secondary));
-  font-size: 0.8125rem;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
-
-/* Sidebar: the rail and the panel are two columns.
- *   Sidebar.tsx        — flex h-full w-full overflow-hidden
- *   ExpandedPanel.tsx  — the 52px icon rail, always present
- *   Sidebar.tsx <nav>  — the panel beside it, hidden when collapsed
- * 360px expanded and 52px collapsed come from UnifiedSidebar/constants.ts. */
-
-/* The page's name, in the header where its title is: `#notes`. It is what a conversation calls the
-   page, so it is small, monospaced and clickable — clicking it is how it is changed. */
-.wb-doc-name,
-.wb-doc-name-input {
-  flex-shrink: 0;
-  padding: 0.125rem 0.375rem;
-  border: 1px solid transparent;
-  border-radius: 0.375rem;
-  background: rgb(var(--surface-secondary));
-  color: rgb(var(--text-secondary));
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-}
-
-.wb-doc-name:hover {
-  border-color: rgb(var(--border-light));
-  color: rgb(var(--text-primary));
-}
-
-.wb-doc-name[data-problem='true'] {
-  background: rgb(var(--status-error-subtle, 254 226 226));
-  color: rgb(var(--text-destructive, 185 28 28));
-}
-
-.wb-doc-name-input {
-  width: 9rem;
-  border-color: rgb(var(--border-heavy));
-  background: rgb(var(--surface-primary));
-  color: rgb(var(--text-primary));
-  outline: none;
-}
-
-/* Everything a page keeps beside its work sits in `.wb-pane` — the sidebar is the only column that
-   is always there. */
-
-/* The sidebar: which space, which section, who is signed in. It is a readable column — names, not
-   icons alone — and folding it to icons is a choice about width, not about what it can do. */
-.wb-rail {
-  display: flex;
-  width: var(--rail-width);
-  height: 100%;
-  flex-shrink: 0;
-  flex-direction: column;
-  gap: 0.5rem;
-  padding: 0.5rem;
-  border-right: 1px solid rgb(var(--border-light));
-  background: rgb(var(--surface-sidebar));
-  transition: width var(--theme-motion-fast, 150ms) ease;
-}
-
-.wb-rail-collapsed {
-  width: var(--rail-width-collapsed);
-  padding: 0.5rem 0.375rem;
-}
-
-/* A rail control is 36px square on a 12px corner. */
-.wb-rail-btn {
-  display: flex;
-  width: 2.25rem;
-  height: 2.25rem;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  border-radius: 0.5rem;
-  background: transparent;
-  color: rgb(var(--text-primary));
-  cursor: pointer;
-  transition: background-color var(--theme-motion-fast, 150ms) ease;
-}
-
-.wb-rail-btn:hover {
-  background: rgb(var(--surface-nav-hover));
-}
-
-.wb-rail-btn[aria-pressed='true'] {
-  background: rgb(var(--surface-nav-selected));
-}
-
-.wb-rail-btn:disabled {
-  color: rgb(var(--text-disabled, var(--text-tertiary)));
-  cursor: not-allowed;
-}
-
-/* The rule between the create action and the panel links: `mx-2 border-b`. */
-.wb-rail-divider {
-  margin: 0 0.5rem;
-  border-bottom: 1px solid rgb(var(--border-light));
-}
-
-.wb-rail-collapsed .wb-rail-divider {
-  margin: 0 0.25rem;
-}
-
-.wb-rail-links {
-  display: flex;
-  min-height: 0;
-  flex-direction: column;
-  gap: 0.125rem;
-  overflow-y: auto;
-}
-
-/* A section: the icon, and the name beside it. Folding drops the name and centers the icon, which
-   is why the two states are the same button with the same padding. */
-.wb-rail-item {
-  display: flex;
-  width: 100%;
-  min-width: 0;
-  height: 2.25rem;
-  flex: none;
-  align-items: center;
-  gap: 0.625rem;
-  padding: 0 0.5rem;
-  border: 0;
-  border-radius: 0.5rem;
-  background: transparent;
-  color: rgb(var(--text-primary));
-  cursor: pointer;
-  font-size: 0.875rem;
-  font-weight: 500;
-  text-align: left;
-  transition: background-color var(--theme-motion-fast, 150ms) ease;
-}
-
-.wb-rail-item > svg {
-  flex: none;
-}
-
-.wb-rail-item:hover {
-  background: rgb(var(--surface-nav-hover));
-}
-
-.wb-rail-item-on {
-  background: rgb(var(--surface-nav-selected));
-  color: rgb(var(--text-primary));
-  font-weight: 600;
-}
-
-.wb-rail-collapsed .wb-rail-item {
-  justify-content: center;
-  padding: 0;
-}
-
-.wb-rail-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wb-rail-toggle {
-  color: rgb(var(--text-tertiary));
-}
-
-/* The foot of the rail: who is signed in, and — beside it, or under it once the rail is folded —
-   the switch that folds the rail. It lives here rather than in the head because the head is one row
-   whatever the width, and two 36px controls do not share 52px. */
-.wb-rail-bottom {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  margin-top: auto;
-}
-
-.wb-rail-collapsed .wb-rail-bottom {
-  flex-direction: column;
-}
-
-/* Who is signed in, as the account menu's trigger: the avatar alone when folded. */
-.wb-rail-account {
-  display: inline-flex;
-  min-width: 0;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.wb-rail-account-name {
-  min-width: 0;
-  overflow: hidden;
-  color: rgb(var(--text-primary));
-  font-size: 0.8125rem;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wb-rail-bottom .menu-trigger {
-  max-width: 100%;
-  min-width: 0;
-  flex: 1;
-  justify-content: flex-start;
-  padding: 0.25rem;
-  border-radius: 0.5rem;
-}
-
-.wb-rail-bottom .menu-trigger:hover,
-.wb-rail-bottom .menu-trigger[aria-expanded='true'] {
-  background: rgb(var(--surface-nav-hover));
-}
-
-.wb-rail-collapsed .wb-rail-bottom .menu-trigger {
-  flex: none;
-  padding: 0.125rem;
 }
 
 /* Lists occupy the left column on desktop and a routed page on mobile. */
@@ -702,7 +162,6 @@ body {
 
 .wb-main-slot .wb-page-title,
 .wb-main-slot .wb-title,
-.wb-main-slot .wb-header-title,
 .wb-main-slot .wb-doc-title,
 .wb-main-slot .wb-doc-read-title,
 .wb-main-slot .ag-name-input {
@@ -749,7 +208,7 @@ body {
 }
 
 .wb-main-head .btn,
-.wb-main-slot :is(.wb-doc-mode, .wb-doc-save, .wb-doc-discard, .wb-doc-quit, .wb-doc-share) {
+.wb-main-slot :is(.wb-doc-mode, .wb-doc-save, .wb-doc-quit) {
   box-sizing: border-box;
   min-height: 1.75rem;
   height: 1.75rem;
@@ -809,7 +268,6 @@ body {
   min-height: 0;
   overflow: hidden;
   border-right: 1px solid rgb(var(--border-light));
-  background: rgb(var(--surface-sidebar));
   transition:
     width var(--theme-motion-fast, 160ms) ease,
     border-right-color var(--theme-motion-fast, 160ms) ease;
@@ -1249,30 +707,6 @@ body {
   flex-shrink: 0;
 }
 
-/* The other half of having a draft: a quiet button, because publishing is the decision and this is
-   the rarer and more destructive of the two. It asks before it acts, in a dialog. */
-.wb-doc-discard {
-  flex-shrink: 0;
-  padding: 0.1875rem 0.5rem;
-  border: 1px solid rgb(var(--border-light));
-  border-radius: var(--theme-control-radius);
-  background: transparent;
-  color: rgb(var(--text-secondary));
-  font: inherit;
-  font-size: var(--font-size-xs);
-  cursor: pointer;
-}
-
-.wb-doc-discard:hover:not(:disabled) {
-  background: rgb(var(--surface-secondary));
-  color: rgb(var(--text-primary));
-}
-
-.wb-doc-discard:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
 /* Stepping out of the editor, not out of the draft: a quiet way back to the published page, so it
    never competes with publishing for the same glance. */
 .wb-doc-quit {
@@ -1401,46 +835,6 @@ body {
   color: rgb(var(--text-secondary));
   font-size: var(--font-size-xs);
   line-height: 1.5;
-}
-
-/* A page somebody else wrote: the same band, no action, and it says why nothing up there can be
-   pressed. */
-/* Who may read it, as a fact at the end of the header row: quiet when it is private, because "only
-   my groups" is the default and does not need saying, and marked when it is not. */
-.wb-doc-share {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.25rem;
-  border: 0;
-  border-radius: var(--theme-control-radius);
-  background: transparent;
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
-  line-height: 1;
-  cursor: pointer;
-}
-
-.wb-doc-share:hover {
-  background: rgb(var(--surface-secondary));
-  color: rgb(var(--text-primary));
-}
-
-.wb-doc-share[data-public='true'] {
-  color: rgb(var(--link));
-}
-
-.wb-doc-share svg {
-  flex-shrink: 0;
-}
-
-/* A note about how a page is being read, rather than a state the reader decides: it belongs with
-   the text, so it stays in it. */
-.wb-doc-note {
-  margin: 0 0 0.75rem;
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
 }
 
 /* The frame is the page: no border, and no scrollbar of its own — it is as tall as what it drew. */
@@ -1659,48 +1053,11 @@ body {
   background: rgb(var(--surface-primary-alt));
 }
 
-/* The preview and the control that says how much of the window it gets. The wrapper is what the
-   control is placed against: the preview itself scrolls, and a button inside a scroller scrolls
-   away from the corner it belongs to. */
 .wb-doc-preview-wrap {
   position: relative;
   display: flex;
   min-width: 0;
   min-height: 0;
-}
-
-.wb-doc-zoom {
-  position: absolute;
-  top: 0.5rem;
-  right: 0.625rem;
-  z-index: 3;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.5rem;
-  height: 1.5rem;
-  padding: 0;
-  border: 1px solid rgb(var(--border-light));
-  border-radius: var(--theme-control-radius);
-  background: rgb(var(--surface-primary) / 0.86);
-  color: rgb(var(--text-tertiary));
-  cursor: pointer;
-}
-
-.wb-doc-zoom:hover {
-  color: rgb(var(--text-primary));
-  background: rgb(var(--surface-secondary));
-}
-
-/* A column too narrow for two panes: the source has the whole box, and the corner opens the page
-   over it. */
-.wb-doc-panes {
-  position: relative;
-}
-
-.wb-doc-zoom[data-solo] {
-  top: 0.5rem;
-  right: 0.625rem;
 }
 
 .wb-doc-preview {
@@ -1861,16 +1218,6 @@ body {
   outline: none;
 }
 
-.wb-header-title {
-  min-width: 0;
-  overflow: hidden;
-  padding: 0 0.5rem;
-  font-size: var(--font-size-base);
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .wb-header-spacer {
   flex: 1;
 }
@@ -1908,7 +1255,7 @@ body {
 
 .wb-conversation,
 .wb-conversation .wb-composer-band {
-  background: rgb(var(--surface-transcript));
+  background: rgb(var(--surface-chat));
 }
 
 .wb-viewport-wrap {
@@ -2586,13 +1933,12 @@ body {
   white-space: nowrap;
 }
 
-/* The composer band: bg-surface-canvas relative z-10 w-full. */
 .wb-composer-band {
   position: relative;
   z-index: 10;
   width: 100%;
   padding: 0 var(--wb-gutter) var(--theme-space-normal);
-  background: rgb(var(--surface-canvas));
+  background: rgb(var(--surface-chat));
 }
 
 /* md:max-w-3xl xl:max-w-4xl, rounded-theme-surface-lg, on the composer surface.
@@ -3244,41 +2590,52 @@ body {
   font-size: var(--font-size-xs);
 }
 
-/* Login: the auth page's own shape tokens. */
+/* Sign-in and first-password share one account form. */
 .login-shell {
-  display: flex;
+  display: grid;
   height: 100%;
-  align-items: center;
-  justify-content: center;
+  overflow: auto;
+  padding: 1rem;
   background: rgb(var(--surface-canvas));
 }
 
 .login-card {
   display: flex;
-  width: 370px;
-  max-width: calc(100vw - 2rem);
+  width: min(100%, 24rem);
   flex-direction: column;
-  gap: var(--theme-space-normal);
-  padding: 1.5rem;
+  gap: 1rem;
+  margin: auto;
+  padding: clamp(1.25rem, 4vw, 2rem);
   border: 1px solid rgb(var(--border-light));
   border-radius: var(--theme-surface-radius);
   background: rgb(var(--surface-primary));
 }
 
-.login-card .input {
-  height: var(--theme-auth-field-height);
-  border-radius: var(--theme-auth-control-radius);
-}
-
-.login-card .btn {
-  height: var(--theme-auth-button-height);
-  border-radius: var(--theme-auth-action-radius);
+.wb-account-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: rgb(var(--text-secondary));
+  font-size: 0.8125rem;
+  font-weight: 600;
 }
 
 .login-title {
   margin: 0;
-  font-size: 1.25rem;
+  color: rgb(var(--text-primary));
+  font-size: 1.5rem;
+  line-height: 1.3;
   font-weight: 600;
+}
+
+.login-card .input,
+.login-card .btn {
+  min-height: var(--theme-field-height);
+  border-radius: var(--theme-control-radius);
+}
+
+.login-card .btn {
+  margin-top: 0.25rem;
 }
 
 .login-hint {
@@ -5398,14 +4755,13 @@ body {
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  background: rgb(var(--surface-canvas));
 }
 
 .ag-header {
   height: var(--header-height);
   flex-shrink: 0;
   border-bottom: 1px solid rgb(var(--border-light));
-  background: rgb(var(--surface-canvas));
+  background: rgb(var(--surface-primary));
 }
 
 /* The bar spans the column, but its contents share the form's measure: a name starting 120px to
@@ -5517,7 +4873,7 @@ body {
   flex-shrink: 0;
   overflow-x: auto;
   border-bottom: 1px solid rgb(var(--border-light));
-  background: rgb(var(--surface-canvas));
+  background: rgb(var(--surface-primary));
   scrollbar-width: none;
 }
 
@@ -6304,66 +5660,6 @@ body {
   color: rgb(var(--text-tertiary));
 }
 
-/* Adding somebody to a group: a search field, then the accounts it finds, then the roster. */
-.wb-group-add {
-  margin-bottom: 0.75rem;
-}
-
-.wb-group-candidates {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  margin-top: 0.375rem;
-}
-
-.wb-group-candidate {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.3125rem 0.4375rem;
-  border: 0;
-  border-radius: var(--theme-control-radius);
-  background: transparent;
-  color: rgb(var(--text-primary));
-  font: inherit;
-  font-size: var(--font-size-sm);
-  text-align: left;
-  cursor: pointer;
-}
-
-.wb-group-candidate:hover {
-  background: rgb(var(--surface-secondary));
-}
-
-.wb-member-list {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  margin: 0.75rem 0;
-}
-
-.wb-member {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.375rem 0.25rem;
-  border-bottom: 1px solid rgb(var(--border-light));
-}
-
-.wb-member-name {
-  color: rgb(var(--text-primary));
-  font-size: var(--font-size-sm);
-}
-
-.wb-member-meta {
-  color: rgb(var(--text-tertiary));
-  font-size: var(--font-size-xs);
-}
-
-.wb-member .icon-btn {
-  margin-left: auto;
-}
-
 /* A labelled field in a dialog: the label above, the input under it, the error under that. */
 .wb-field {
   display: block;
@@ -6454,8 +5750,8 @@ body {
   }
 
   .wb-main-slot > .wb-page-title {
-    max-width: 40%;
-    flex: 0 0 auto;
+    max-width: 100%;
+    flex: 0 1 auto;
   }
 
   .wb-main-slot .wb-band-search {
@@ -6473,59 +5769,9 @@ body {
   }
 
   .wb-main-head .btn,
-  .wb-main-slot :is(.wb-doc-mode, .wb-doc-save, .wb-doc-discard, .wb-doc-quit, .wb-doc-share) {
+  .wb-main-slot :is(.wb-doc-mode, .wb-doc-save, .wb-doc-quit) {
     min-height: 2rem;
     height: 2rem;
-  }
-
-  .wb-shell {
-    --rail-width-collapsed: 52px;
-    height: min(100dvh, var(--wb-viewport-height, 100dvh));
-  }
-
-  /* The rail is the drawer on a phone, so its width is the drawer's: what is left here is the
-     room the notch and the home bar take away. */
-  .wb-rail {
-    padding-top: max(0.5rem, env(safe-area-inset-top));
-    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
-  }
-
-  .wb-rail-btn {
-    width: 2.25rem;
-    height: 2.25rem;
-  }
-
-  /* On a phone the sidebar is a drawer: closed it is gone entirely — no column, no strip of
-     icons — and opened it slides over the page it is switching between. */
-  .wb-rail-drawer {
-    position: fixed;
-    z-index: 40;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: min(var(--rail-width), 80vw);
-    transform: translateX(-100%);
-    visibility: hidden;
-    transition: transform var(--theme-motion-fast, 150ms) ease, visibility var(--theme-motion-fast, 150ms) ease;
-  }
-
-  .wb-rail-drawer-open {
-    transform: none;
-    visibility: visible;
-    box-shadow: 0 18px 48px rgb(0 0 0 / 0.22);
-  }
-
-  .wb-rail-scrim {
-    position: fixed;
-    z-index: 39;
-    inset: 0;
-    background: rgb(0 0 0 / 0.28);
-    animation: 140ms ease-out wb-scrim-in;
-  }
-
-  @keyframes wb-scrim-in {
-    from { opacity: 0; }
-    to { opacity: 1; }
   }
 
   .wb-chat-layout {
@@ -6558,12 +5804,7 @@ body {
     padding-bottom: var(--theme-space-normal);
   }
 
-  /* A page's header on a phone is one line with room for four things: the way back, what the page
-     is called, whether it is saved, and the one action. The format icon repeats what the tree
-     already draws, the slug it is published under is a desktop errand, and "published 11 hours ago"
-     answers a question nobody asks while reading — a title with 60px to live in does ask. */
-  .wb-doc-head .wb-doc-kind,
-  .wb-doc-head .wb-doc-name {
+  .wb-doc-head .wb-doc-kind {
     display: none;
   }
 
@@ -6802,67 +6043,6 @@ body {
   overflow-y: auto;
 }
 
-.wb-dashboard-back {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 1.75rem;
-  height: 1.75rem;
-  border: 1px solid rgb(var(--border-light));
-  border-radius: 0.5rem;
-  background: transparent;
-  color: rgb(var(--text-secondary));
-  font-size: 0.875rem;
-  cursor: pointer;
-}
-
-.wb-dashboard-back:hover {
-  background: rgb(var(--surface-hover));
-}
-
-/* The title is an input with no box until it is looked at, and the same height either way: a
-   heading that grows a border on hover moves everything beside it by a pixel. */
-.wb-dashboard-name {
-  min-width: 10rem;
-  max-width: 32rem;
-  height: 2rem;
-  padding: 0 0.5rem;
-  border: 1px solid transparent;
-  border-radius: 0.5rem;
-  background: transparent;
-  color: rgb(var(--text-primary));
-  font-size: 1.0625rem;
-  font-weight: 500;
-}
-
-.wb-dashboard-name:hover {
-  border-color: rgb(var(--border-light));
-}
-
-.wb-dashboard-name:focus {
-  outline: none;
-  border-color: rgb(var(--border-medium));
-}
-
-.wb-dashboard-actions .wb-dashboard-status {
-  display: inline-flex;
-  align-items: center;
-  /* As wide as its word, sitting against the buttons: the row's spare space lives to the left of the
-     separator, where nothing is anchored to it. */
-  margin-right: 0.25rem;
-  margin-left: 0.5rem;
-  padding-left: 0.875rem;
-  border-left: 1px solid rgb(var(--border-medium));
-  color: rgb(var(--text-tertiary));
-  font-size: 0.75rem;
-}
-
-.wb-dashboard-status {
-  font-size: 0.75rem;
-  color: rgb(var(--text-tertiary));
-}
-
 .wb-dashboard-reload {
   padding: 0;
   border: 0;
@@ -6912,12 +6092,6 @@ body {
   background: transparent;
   color: rgb(var(--text-tertiary));
   border-color: transparent;
-}
-
-.wb-dashboard-group {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
 }
 
 /* ── The grid and its cards ─────────────────────────────────────────────────────────────────── */
@@ -7060,35 +6234,7 @@ body {
   font-size: 0.875rem;
 }
 
-/* The drop button on a dashboard row, which a list elsewhere does not have. */
-.access-row-drop {
-  flex: none;
-  width: 1.5rem;
-  height: 1.5rem;
-  border: 0;
-  background: transparent;
-  color: rgb(var(--text-tertiary));
-  font-size: 1rem;
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0;
-}
-
-.access-row:hover .access-row-drop,
-.access-row:focus-within .access-row-drop {
-  opacity: 1;
-}
-
-.access-row-drop:hover {
-  color: rgb(var(--text-destructive));
-}
-
 /* Fields picked from a list, as checkboxes in a row. */
-.dashboard-fields {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1rem;
-}
 
 .dashboard-field {
   display: inline-flex;
@@ -7101,10 +6247,6 @@ body {
 /* A window too narrow for twelve columns reads a dashboard as a list: the placement is kept, it is
    simply not what the page is showing right now. */
 @media (max-width: 720px) {
-  .wb-dashboard-head {
-    padding-left: 1rem;
-    padding-right: 1rem;
-  }
 
   .wb-dashboard-grid {
     grid-template-columns: minmax(0, 1fr) !important;
@@ -7128,29 +6270,10 @@ body {
   overflow: hidden;
 }
 
-.wb-explore-head {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.75rem 1.25rem;
-  border-bottom: 1px solid rgb(var(--border-light));
-  flex: none;
-}
-
 .wb-explore-title {
   font-size: 0.9375rem;
   font-weight: 500;
   color: rgb(var(--text-primary));
-}
-
-.wb-explore-hint {
-  flex: 1;
-  min-width: 0;
-  font-size: 0.75rem;
-  color: rgb(var(--text-destructive));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .wb-explore-body {
@@ -7323,33 +6446,6 @@ body {
   color: rgb(var(--text-tertiary));
 }
 
-/* An aggregate is a chip with a choice in it: the function is part of the number, not a setting
-   hidden somewhere else. */
-.wb-explore-chip-calc {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-}
-
-.wb-explore-chip-calc select {
-  height: 1.25rem;
-  padding: 0 0.125rem;
-  border: 0;
-  background: transparent;
-  color: rgb(var(--text-secondary));
-  font-size: 0.75rem;
-  cursor: pointer;
-}
-
-.wb-explore-chip-calc button {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: rgb(var(--text-tertiary));
-  font-size: 0.75rem;
-  cursor: pointer;
-}
-
 .wb-explore-add {
   height: 1.5rem;
   width: 1.5rem;
@@ -7370,26 +6466,6 @@ body {
 .wb-explore-add:disabled {
   opacity: 0.45;
   cursor: default;
-}
-
-/* The editor sits under the row it belongs to, and its first control starts where that row's chips
-   start: the label column plus the gap. */
-.wb-explore-condition {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.25rem 0 0.5rem 4.25rem;
-}
-
-.wb-explore-condition select,
-.wb-explore-condition input {
-  height: 1.75rem;
-  font-size: 0.8125rem;
-}
-
-.wb-explore-condition input {
-  flex: 1;
-  min-width: 6rem;
 }
 
 .wb-explore-preview {
@@ -7576,46 +6652,6 @@ body {
   cursor: pointer;
 }
 
-.wb-dashboard-discard:hover {
-  color: rgb(var(--text-primary));
-}
-
-/* Somebody else saved. It sits in the corner the title is not in, and it waits for an answer. */
-.wb-notice {
-  position: fixed;
-  /* The top right corner, fixed: a notice that moved with the filter bar would not be in the same
-     place twice. It covers what is under it, which is what a layer above the page does. */
-  top: 4.25rem;
-  right: 1.25rem;
-  z-index: 50;
-  width: 20rem;
-  padding: 0.75rem 0.875rem;
-  border: 1px solid rgb(var(--border-light));
-  border-radius: 0.625rem;
-  background: rgb(var(--surface-popover));
-  box-shadow: 0 10px 28px rgb(0 0 0 / 14%);
-}
-
-.wb-notice-title {
-  margin: 0 0 0.25rem;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: rgb(var(--text-primary));
-}
-
-.wb-notice-body {
-  margin: 0 0 0.625rem;
-  font-size: 0.75rem;
-  line-height: 1.5;
-  color: rgb(var(--text-secondary));
-}
-
-.wb-notice-actions {
-  display: flex;
-  gap: 0.5rem;
-  justify-content: flex-end;
-}
-
 /* Which dashboard you are looking at, said in the column you came from. */
 /* A column beside what you are reading is an index, not a wall of cards: rows, a hairline between
    them, and one of them marked. */
@@ -7684,13 +6720,6 @@ body {
   transform: rotate(-90deg);
 }
 
-.wb-fold-dot {
-  display: inline-block;
-  width: 12px;
-  height: 12px;
-  flex: none;
-}
-
 .wb-fold-more {
   flex: none;
   width: 1.5rem;
@@ -7725,19 +6754,6 @@ body {
    other rows start on. Nothing to list means nothing to space. */
 .wb-explore-condition-list:empty {
   display: none;
-}
-
-/* A date input is as wide as a date, and the two of them read as one span. */
-/* A date input is as wide as a date — its own width, not a number I picked: `2026/11/24` takes what
-   it takes, and `datetime-local` takes more because it holds more. */
-.wb-explore-condition-row .wb-explore-last {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-}
-
-.wb-explore-condition-count {
-  width: 4rem;
 }
 
 /* Long conditions stay on one line, with room for the remove button. */
@@ -7802,74 +6818,6 @@ body {
   margin: 0;
   font-size: 0.75rem;
   color: rgb(var(--text-destructive, 220 38 38));
-}
-
-/* The catalogue is a list, not a stack of cards: one line per dataset, the same fields in the same
-   place on every line, and a hairline between them. A card with three pills in it cannot be read
-   down a column, and reading down a column is what a catalogue is for. */
-.wb-dataset-list {
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid rgb(var(--border-light));
-}
-
-.wb-dataset-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 13rem) 5.5rem 5.5rem;
-  align-items: center;
-  gap: 1rem;
-  width: 100%;
-  padding: 0.5rem 0;
-  border: 0;
-  border-bottom: 1px solid rgb(var(--border-light));
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.wb-dataset-row:hover,
-.wb-dataset-row:focus-within {
-  background: rgb(var(--surface-secondary));
-}
-
-.wb-dataset-name {
-  font-weight: 600;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: rgb(var(--text-primary));
-  font-size: 0.8125rem;
-}
-
-/* A tag, not a pill: it names a property of the row rather than something to press. */
-.wb-dataset-tag {
-  margin-left: 0.4375rem;
-  padding: 0.0625rem 0.3125rem;
-  border-radius: 0.1875rem;
-  background: rgb(var(--surface-secondary));
-  color: rgb(var(--text-secondary));
-  font-size: 0.6875rem;
-  font-weight: 500;
-}
-
-.wb-dataset-source {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: rgb(var(--text-secondary));
-  font-size: 0.75rem;
-}
-
-.wb-dataset-count {
-  justify-self: end;
-  color: rgb(var(--text-tertiary));
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 /* Tool results in a conversation, rendered as the thing the tool produced: a query as a card with a
@@ -8341,32 +7289,35 @@ body {
   font-size: 0.8125rem;
 }
 
-.wb-member-role-note {
-  font-size: 0.75rem;
-  color: var(--cui-color-text-muted);
-}
-
 /* A published selection, read outside the app: one column, no chrome, nothing to press. */
 /* The published page is the conversation, minus everything that belongs to its owner: the same
    column, the same type, the same bubble. A share that looked like a different product would make a
    reader learn a second way of reading what they were already reading. */
 .wb-shared {
-  min-height: 100vh;
-  padding: 2.5rem 0 6rem;
+  height: 100%;
+  overflow: auto;
+  padding: 0 0 4rem;
   background: var(--cui-color-background-default);
+}
+
+.wb-shared > .wb-account-brand {
+  min-height: 3rem;
+  padding-inline: var(--wb-gutter-wide);
+  border-block-end: 1px solid rgb(var(--border-light));
 }
 
 .wb-shared-head {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
-  padding-bottom: 0.75rem;
+  gap: 0.5rem;
+  padding-block: 0.5rem 1rem;
   border-bottom: 1px solid var(--cui-color-stroke-default);
 }
 
 .wb-shared-title {
   margin: 0;
-  font-size: 1.15rem;
+  overflow-wrap: anywhere;
+  font-size: clamp(1.25rem, 2vw, 1.75rem);
   font-weight: 600;
   color: var(--cui-color-text-default);
 }
@@ -8380,7 +7331,16 @@ body {
   text-align: center;
 }
 
+.wb-shared-tool > summary {
+  padding: 0.5rem;
+  border-radius: var(--theme-control-radius);
+  background: rgb(var(--surface-secondary));
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
 .wb-shared-tool {
+  min-width: 0;
   font-size: 0.8125rem;
   color: var(--cui-color-text-muted);
 }
@@ -8858,8 +7818,7 @@ body {
 
 @media (hover: none), (pointer: coarse) {
   .wb-dashboard-card-act:not(:disabled),
-  .wb-dashboard-card-grip,
-  .access-row-drop {
+  .wb-dashboard-card-grip {
     opacity: 1;
   }
 }
@@ -8889,15 +7848,6 @@ body {
   .wb-band-tools .select {
     min-width: 0;
     width: 100%;
-  }
-
-  .wb-dataset-row {
-    grid-template-columns: minmax(0, 1fr) 3.5rem 4.5rem;
-    gap: 0.375rem 0.5rem;
-  }
-
-  .wb-dataset-name {
-    grid-column: 1 / -1;
   }
 
   .wb-explore-body {
@@ -9714,13 +8664,6 @@ body {
   border-bottom: 0;
 }
 
-
-/* The export trigger is a word, not the usual square menu glyph. */
-.wb-dashboard-actions .menu-trigger.wb-dashboard-export {
-  width: auto;
-  padding: 0 0.625rem;
-  font-size: 0.8125rem;
-}
 
 /* A text panel is the author's page: the words keep their line breaks and their own ink. */
 .wb-chart-text {

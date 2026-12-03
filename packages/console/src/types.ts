@@ -172,6 +172,7 @@ export interface Paginated<T> {
 }
 
 export interface UserListQuery {
+  excludeGroupId?: string
   q?: string
   role?: string
   status?: string
@@ -666,6 +667,15 @@ export interface DocumentNode {
   visibility: DocumentVisibility
   version: number
   updatedAt: string
+}
+
+export interface DocumentLibraryEntry {
+  id: string
+  title: string
+  slug: string
+  format: DocumentFormat
+  hasDraft: boolean
+  editedAt: string
 }
 
 /** One page, body and all. */

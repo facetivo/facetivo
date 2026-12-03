@@ -131,8 +131,8 @@ func listHome(r *http.Request) *string {
 
 func (h *Handler) ListDashboards(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	result, err := h.service.List(r.Context(), httpx.Actor(r.Context()),
-		httpx.IntQuery(query.Get("page"), 1), httpx.IntQuery(query.Get("pageSize"), 20), listHome(r))
+	result, err := h.service.List(r.Context(), httpx.Actor(r.Context()), listHome(r), query.Get("q"),
+		httpx.IntQuery(query.Get("page"), 1), httpx.IntQuery(query.Get("pageSize"), 20))
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
